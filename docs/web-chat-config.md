@@ -184,15 +184,17 @@ it — so blur is limited to the composer and header by default and never used o
 ## Implementation status
 
 Released: the resolver and its schema, `chat-appearance.json`, the composer bar, its
-controls, both bubble sides, and the chat panel frame (all four read their paint from config;
-token styles previously hardcoded in component CSS are gone).
+controls, both bubble sides, and the chat panel frame on both mounts — the desktop column and
+the phone page (all read their paint from config; token styles previously hardcoded in
+component CSS are gone). The chat mount also records `(profile, agent)` and replaces itself
+when either changes.
 
 Not built:
 
 - per-agent overrides: storage, the serve-time merge and the editor — deferred to the port,
   see [Storage](#storage-the-existing-per-agent-store-schema-deferred-to-the-port);
-- mount identity and agent-keyed caches, so switching agents reloads correctly;
-- the phone chat page painting its frame from `chat-shell.json` (only the desktop column does);
+- agent-keyed caches and the structural hash that chooses repaint over remount; the mount
+  identity itself now exists, so replacing a surface for a different agent is possible;
 - decoration keys beyond `backdrop`: `gradient`, `border.inner`, `texture`.
 
 Nothing in this document has been verified in a browser yet; the evidence so far is the UI
