@@ -1,0 +1,28 @@
+{
+  "common": {
+    "scale": { "type_px": null, "type_px_coarse": null },
+    "gap_px": null,
+    "user": {
+      "align": "end",
+      "background": "accent",
+      "max_width_pct": 85,
+      "radius_px": null,
+      "padding_px": null,
+      "meta": { "show": false, "position": "above" }
+    },
+    "agent": {
+      "align": "start",
+      "background": "tint",
+      "max_width_pct": 100,
+      "radius_px": null,
+      "padding_px": null,
+      "meta": { "show": false, "position": "below" }
+    },
+    "markdown": { "inline_code": true, "links": true }
+  },
+  "desktop": {},
+  "mobile": {},
+  "widget": {
+    "user": { "max_width_pct": 92 }
+  }
+}

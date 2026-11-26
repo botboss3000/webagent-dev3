@@ -330,7 +330,7 @@ for (const viewport of VIEWPORTS) {
           assert.ok(shell, 'chat panel is mounted in the column');
           assert.ok(shell.headerChildren >= 1, 'the chat header grid is mounted');
           assert.ok(shell.footerChildren >= 1, 'the composer grid fills the footer region');
-          assert.equal(shell.innerChildren, 0, 'transcript region is empty');
+          assert.ok(shell.innerChildren >= 1, 'the placeholder bubbles fill the transcript region');
           assert.ok(shell.height > 300, `chat panel fills the height (${shell.height}px)`);
 
           // Dragging the divider left widens the column and clamps at the config floor.
@@ -499,7 +499,11 @@ for (const viewport of VIEWPORTS) {
           assert.ok(phoneShell, 'chat panel is mounted on a phone');
           assert.ok(phoneShell.headerChildren >= 1, 'the chat header grid is mounted on a phone');
           assert.ok(phoneShell.footerChildren >= 1, 'the composer grid fills the footer region on a phone');
-          assert.equal(phoneShell.innerChildren, 0, 'transcript region is empty');
+          // The hidden desktop dock mounts its own copy of the shell, so scope the bubbles to the page.
+          const pageBubbles = await page.evaluate(
+            () => document.querySelectorAll('#page-body .chat-surface #chat-messages-inner > *').length,
+          );
+          assert.ok(pageBubbles >= 1, `the placeholder bubbles fill the phone transcript (${pageBubbles})`);
           assert.ok(phoneShell.height > 300, `chat panel fills the height (${phoneShell.height}px)`);
 
           // The mobile chat header carries the sidebar control from chat-header.json.
