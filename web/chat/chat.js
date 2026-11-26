@@ -32,13 +32,20 @@ async function resolveProfile(mount) {
   return config?.[mount]?.narrow_follows_mobile === true ? 'mobile' : mount;
 }
 
-export async function mountChat(host, mount = 'desktop') {
-  if (!host || host.dataset.mounted === 'yes') return host;
+export async function mountChat(host, mount = 'desktop', agent = '') {
+  if (!host) return host;
+  const profile = await resolveProfile(mount);
+  // A host keeps the identity it was filled for, so a different agent or profile replaces it.
+  const identity = `${profile}|${agent}`;
+  if (host.dataset.chatMount === identity) return host;
   const response = await fetch(PARTIAL, { headers: { accept: 'text/html' } });
   if (!response.ok) throw new Error(`chat shell ${response.status}`);
+  host.replaceChildren();
   host.innerHTML = await response.text();
   host.dataset.mounted = 'yes';
-  host.dataset.profile = await resolveProfile(mount);
+  host.dataset.profile = profile;
+  host.dataset.chatMount = identity;
+  host.dataset.chatAgent = agent;
   await mountChatHeader(host.querySelector('.chat-panel-head'));
   await mountMessages(host.querySelector('#chat-messages'), host.dataset.profile);
   await mountComposer(host.querySelector('#composer'));

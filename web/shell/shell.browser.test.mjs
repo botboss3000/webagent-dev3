@@ -328,6 +328,11 @@ for (const viewport of VIEWPORTS) {
 
           const shell = await probeShell(page);
           assert.ok(shell, 'chat panel is mounted in the column');
+          // The mount records what it was filled for, so another agent can replace it later.
+          const mountId = await page.evaluate(
+            () => document.getElementById('chat-panel').dataset.chatMount || '',
+          );
+          assert.ok(mountId.startsWith('desktop|'), `the panel records its mount identity (${mountId})`);
           assert.ok(shell.headerChildren >= 1, 'the chat header grid is mounted');
           assert.ok(shell.footerChildren >= 1, 'the composer grid fills the footer region');
           assert.ok(shell.innerChildren >= 1, 'the placeholder bubbles fill the transcript region');
