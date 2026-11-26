@@ -7,15 +7,40 @@ import { mountComposer } from './composer/composer.js';
 import { mountMessages } from './messages/messages.js';
 
 const PARTIAL = new URL(`./chat.html?v=${WEB_ASSET_VERSION}`, import.meta.url);
+const SHELL_CONFIG = '/config/web/chat/chat-shell.json';
 
-export async function mountChat(host) {
+let shellConfig;
+
+async function loadShellConfig() {
+  if (shellConfig !== undefined) return shellConfig;
+  shellConfig = null;
+  try {
+    const response = await fetch(SHELL_CONFIG, { headers: { accept: 'application/json' } });
+    if (response.ok) shellConfig = await response.json();
+  } catch {
+    // Without the config each mount keeps the profile it declared.
+  }
+  return shellConfig;
+}
+
+// The mount declares its profile; narrow_follows_mobile decides whether a narrow window hands over.
+async function resolveProfile(mount) {
+  if (mount === 'mobile') return mount;
+  const narrow = window.matchMedia('(max-width: 800px)').matches;
+  if (!narrow) return mount;
+  const config = await loadShellConfig();
+  return config?.[mount]?.narrow_follows_mobile === true ? 'mobile' : mount;
+}
+
+export async function mountChat(host, mount = 'desktop') {
   if (!host || host.dataset.mounted === 'yes') return host;
   const response = await fetch(PARTIAL, { headers: { accept: 'text/html' } });
   if (!response.ok) throw new Error(`chat shell ${response.status}`);
   host.innerHTML = await response.text();
   host.dataset.mounted = 'yes';
+  host.dataset.profile = await resolveProfile(mount);
   await mountChatHeader(host.querySelector('.chat-panel-head'));
-  await mountMessages(host.querySelector('#chat-messages'));
+  await mountMessages(host.querySelector('#chat-messages'), host.dataset.profile);
   await mountComposer(host.querySelector('#composer'));
   return host;
 }

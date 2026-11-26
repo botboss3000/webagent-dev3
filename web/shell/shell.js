@@ -444,7 +444,7 @@ async function mountChatColumn(config) {
   const profile = applyChatShellProfile(chatShellProfile(config, 'column'));
   if (profile.chat_is !== 'column') return;
   const { mountChat } = await import('../chat/chat.js');
-  await mountChat(host);
+  await mountChat(host, 'desktop');
   wireChatDivider(profile);
 }
 

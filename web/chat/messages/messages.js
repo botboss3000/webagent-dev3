@@ -22,9 +22,9 @@ function merge(base, override) {
   return merged;
 }
 
-function messageProfile(config) {
-  const narrow = window.matchMedia('(max-width: 800px)').matches;
-  return merge(config?.common || {}, config?.[narrow ? 'mobile' : 'desktop'] || {});
+/* The mount declares its profile, so the config keys follow the caller, not the window width. */
+function messageProfile(config, profile) {
+  return merge(config?.common || {}, config?.[profile] || {});
 }
 
 /* Every size here is a token, so a coarse pointer widens the bubbles without a second sheet. */
@@ -48,7 +48,7 @@ function injectStyles() {
 }
 
 /* Mounts the bubbles into the transcript container the chat partial provides. */
-export async function mountMessages(host) {
+export async function mountMessages(host, profile = 'desktop') {
   if (!host || host.dataset.mounted === 'yes') return host;
   injectStyles();
   let config = null;
@@ -58,7 +58,7 @@ export async function mountMessages(host) {
   } catch {
     // Without the config the bubbles still render, on token defaults.
   }
-  const spec = messageProfile(config);
+  const spec = messageProfile(config, profile);
   if (typeof spec.gap_px === 'number') host.style.setProperty('--bubble-gap', `${spec.gap_px}px`);
   // The rows go into the transcript's inner list, which carries the column gap.
   const list = host.querySelector('.chat-messages-inner') || host;

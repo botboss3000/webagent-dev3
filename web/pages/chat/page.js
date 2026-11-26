@@ -12,5 +12,5 @@ export async function render(host) {
   const page = document.createElement('div');
   page.className = 'chat-page';
   host.append(page);
-  await mountChat(page);
+  await mountChat(page, 'mobile');
 }
