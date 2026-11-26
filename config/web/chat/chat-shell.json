@@ -3,11 +3,16 @@
   "version": 1,
   "common": {
     "surface": {
-      "background": "transparent",
-      "border": "none",
-      "radius": "0",
-      "shadow": "none",
-      "backdrop_filter": "none"
+      "style": "plain",
+      "fill": null,
+      "fill_alpha": null,
+      "ink": "auto",
+      "border": null,
+      "border_tone": null,
+      "elevation": null,
+      "backdrop": { "blur_px": null, "saturate": null },
+      "radius_px": null,
+      "padding_px": null
     },
     "column": {
       "default_width_px": 380,

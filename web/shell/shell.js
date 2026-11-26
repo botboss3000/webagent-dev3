@@ -443,6 +443,9 @@ async function mountChatColumn(config) {
   if (!host) return;
   const profile = applyChatShellProfile(chatShellProfile(config, 'column'));
   if (profile.chat_is !== 'column') return;
+  // The panel frame paints from the same surface block as every other configured element.
+  const { paintSurface } = await import('../components/appearance/appearance.js');
+  await paintSurface(host, profile.surface || { style: 'plain' });
   const { mountChat } = await import('../chat/chat.js');
   await mountChat(host, 'desktop');
   wireChatDivider(profile);
