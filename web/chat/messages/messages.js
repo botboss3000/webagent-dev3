@@ -35,8 +35,7 @@ const STYLES = `
 .bubble-row-agent { justify-content: flex-start; }
 .bubble { padding: var(--bubble-pad); border-radius: var(--bubble-radius);
   font-size: var(--font-body); line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
-.bubble-user { background: var(--accent); color: var(--bg-0); }
-.bubble-agent { background: var(--bg-tint); color: var(--fg-1); }
+/* User and agent paints come from chat-messages.json through the shared resolver. */
 `;
 
 function injectStyles() {
@@ -59,6 +58,13 @@ export async function mountMessages(host, profile = 'desktop') {
     // Without the config the bubbles still render, on token defaults.
   }
   const spec = messageProfile(config, profile);
+  // Bubble paint and ink come from each side's surface block through the shared resolver.
+  let paintSurface = null;
+  try {
+    ({ paintSurface } = await import('../../components/appearance/appearance.js'));
+  } catch {
+    // Without the resolver the bubbles keep their token styling.
+  }
   if (typeof spec.gap_px === 'number') host.style.setProperty('--bubble-gap', `${spec.gap_px}px`);
   // The rows go into the transcript's inner list, which carries the column gap.
   const list = host.querySelector('.chat-messages-inner') || host;
@@ -70,6 +76,7 @@ export async function mountMessages(host, profile = 'desktop') {
     const bubble = document.createElement('div');
     bubble.className = `bubble bubble-${message.role}`;
     if (typeof side.max_width_pct === 'number') bubble.style.maxWidth = `${side.max_width_pct}%`;
+    if (paintSurface && side.surface) paintSurface(bubble, side.surface);
     bubble.textContent = message.text;
     row.append(bubble);
     list.append(row);

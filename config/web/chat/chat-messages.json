@@ -4,19 +4,19 @@
     "gap_px": null,
     "user": {
       "align": "end",
-      "background": "accent",
       "max_width_pct": 85,
       "radius_px": null,
       "padding_px": null,
-      "meta": { "show": false, "position": "above" }
+      "meta": { "show": false, "position": "above" },
+      "surface": { "style": "plain", "fill": "accent", "ink": "auto" }
     },
     "agent": {
       "align": "start",
-      "background": "tint",
       "max_width_pct": 100,
       "radius_px": null,
       "padding_px": null,
-      "meta": { "show": false, "position": "below" }
+      "meta": { "show": false, "position": "below" },
+      "surface": { "style": "plain", "fill": "tint", "ink": "auto" }
     },
     "markdown": { "inline_code": true, "links": true }
   },

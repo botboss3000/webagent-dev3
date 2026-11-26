@@ -440,6 +440,10 @@ for (const viewport of VIEWPORTS) {
               tallest: Math.max(...heights, 0),
               radius: parseFloat(styles.borderTopLeftRadius),
               background: styles.backgroundColor,
+              fillVar: el.style.getPropertyValue('--surface-fill'),
+              surfaceName: el.dataset.surface,
+              hasRule: Boolean(document.getElementById('surface-styles')),
+              ruleLength: document.getElementById('surface-styles')?.textContent?.length ?? 0,
               border: styles.borderTopWidth,
               padding: styles.paddingTop,
               grid: el.querySelector('.composer-grid')?.getBoundingClientRect().height ?? 0,
@@ -458,7 +462,11 @@ for (const viewport of VIEWPORTS) {
             Math.abs(bar.radius - bar.tallest / 2) <= 1,
             `the radius follows one row of controls, not the bar height (${bar.radius} vs ${bar.tallest / 2})`,
           );
-          assert.notEqual(bar.background, 'rgba(0, 0, 0, 0)', 'the bar carries the panel surface');
+          assert.notEqual(
+            bar.background,
+            'rgba(0, 0, 0, 0)',
+            `the bar carries the panel surface ${JSON.stringify(bar)}`,
+          );
           assert.equal(bar.border, '0px', 'the bar has no border');
           assert.equal(bar.padding, '0px', 'the bar takes no padding unless the config sets it');
 

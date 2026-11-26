@@ -10,6 +10,13 @@ import { icon } from '../../components/icon/icon.js';
 // One specimen per component id. A component without a specimen is still listed,
 // with a note saying so, so the gallery can never quietly skip a component.
 const SPECIMENS = {
+  appearance: `
+    <div class="g-row">
+      <span class="badge" style="background: var(--bg-elev)">elev</span>
+      <span class="badge" style="background: var(--bg-tint)">tint</span>
+      <span class="badge" style="background: var(--accent); color: var(--bg-0)">accent</span>
+      <span class="badge" style="border: var(--border-width) solid var(--border)">line</span>
+    </div>`,
   badge: `
     <div class="g-row">
       <span class="badge">Default</span>

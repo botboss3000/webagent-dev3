@@ -6,6 +6,12 @@
 
 export const components = [
   {
+    id: 'appearance',
+    title: 'Appearance',
+    summary: 'Resolves a surface block into paint: fill, border, elevation, blur and ink.',
+    js: 'appearance/appearance.js',
+  },
+  {
     id: 'badge',
     title: 'Badge and avatar',
     summary: 'Small status pill and the identity circle it sits beside.',

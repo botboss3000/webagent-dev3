@@ -2,6 +2,8 @@
 // that come from config/web/chat/chat-footer.json. A control the config does not name
 // is not rendered, and a row with no controls takes no space.
 
+import { paintSurface } from '../../components/appearance/appearance.js';
+
 const CONFIG = '/config/web/chat/chat-footer.json';
 
 const CONTROLS = {
@@ -91,8 +93,9 @@ function applyControlSizes(surface, profile) {
 /* Sizes the bar from its own controls and applies the surface settings the config names.
    There are no fallbacks: an absent height is the tallest control (0 when there is none),
    an absent radius is half the height, and absent padding means no padding at all. */
-function applySurface(surface, profile) {
-  const spec = profile?.surface || {};
+async function applySurface(surface, profile) {
+  // A config that names no surface keeps the built-in panel look, as the spec promises.
+  const spec = { style: 'panel', fill: 'elev', ink: 'auto', ...(profile?.surface || {}) };
   const controls = [...surface.querySelectorAll('.composer-btn, .composer-input')];
   const tallest = controls.reduce((max, el) => Math.max(max, el.getBoundingClientRect().height), 0);
   // Rows stack, so the bar must also cover the grid it holds: the tallest single control
@@ -110,7 +113,14 @@ function applySurface(surface, profile) {
     : pad == null
       ? ''
       : `${pad}px`;
-  surface.classList.toggle('is-transparent', spec.background === 'transparent');
+  // Paint and ink come from the shared resolver: the colour lands synchronously, then the recipe.
+  void paintSurface(surface, spec);
+  for (const [id, settings] of Object.entries(profile?.controls || {})) {
+    if (id === 'default' || !settings?.surface) continue;
+    const painted =
+      surface.querySelector(`.composer-btn-${id}`) || (id === 'input' ? surface.querySelector('.composer-input') : null);
+    if (painted) void paintSurface(painted, settings.surface);
+  }
 }
 
 /* Rows are keyed by number, so a profile can override one row and inherit the rest. */
@@ -155,7 +165,7 @@ async function renderComposer(host, profile, state) {
   surface.append(grid);
   applyControlSizes(surface, profile);
   host.replaceChildren(surface);
-  applySurface(surface, profile);
+  await applySurface(surface, profile);
   return { surface, grid };
 }
 

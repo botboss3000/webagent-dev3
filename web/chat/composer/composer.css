@@ -53,18 +53,13 @@
   width: var(--control-size);
   height: var(--control-size);
   min-width: var(--control-size);
-  border: none;
-  border-radius: var(--r-pill);
-  background: var(--bg-tint);
-  color: var(--fg-2);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: background 0.12s ease, color 0.12s ease, transform 0.06s ease;
 }
 
 .composer-btn:hover {
-  background: var(--bg-tint-2);
-  color: var(--fg-1);
+  background-color: color-mix(in srgb, var(--surface-fill) 88%, var(--surface-ink));
 }
 
 .composer-btn:active {
@@ -76,35 +71,18 @@
   outline-offset: 2px;
 }
 
-/* Stop is the red square; send is the emphatic action; mic and attach stay neutral. */
-.composer-btn-stop {
-  color: var(--danger);
-}
-
-.composer-btn-send {
-  background: var(--accent);
-  color: var(--bg-0);
-}
-
-.composer-btn-send:hover {
-  background: var(--accent-hover);
-  color: var(--bg-0);
-}
+/* Stop and send take their colour from their own surface block in chat-footer.json. */
 
 
-/* The composer surface: the bar that holds the rows. Panel-like by default — the same
-   surface as cards and tiles — as tall as its largest control, with a pill radius of
-   half that height. composer.js writes --composer-height and --composer-radius from the
-   rendered controls, and config/web/chat/chat-footer.json can override either. */
+/* The composer surface: the bar that holds the rows, as tall as its largest control with a
+   pill radius of half that height. Paint and ink come from the chat-footer.json surface
+   block through the shared resolver. */
 .composer-surface {
   display: flex;
   align-items: center;
   width: 100%;
   min-height: var(--composer-height);
-  border: none;
   border-radius: var(--composer-radius);
-  background: var(--bg-elev);
-  box-shadow: var(--elevation-1-ambient), var(--elevation-1-drop), var(--elevation-1-contact);
   pointer-events: auto;
 }
 
@@ -112,12 +90,6 @@
 .composer-surface .composer-grid {
   gap: 0;
   max-width: none;
-}
-
-/* Config may ask for a flat bar: no surface tint behind the controls. */
-.composer-surface.is-transparent {
-  background: none;
-  box-shadow: none;
 }
 
 /* A configured size can sit under the touch minimum: the button keeps its visual box and gains

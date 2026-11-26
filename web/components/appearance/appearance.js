@@ -1,0 +1,200 @@
+// Resolves a component's surface block against the shared styles and writes it onto the element.
+// One schema for every painted element. A key set to null paints nothing; an omitted key
+// inherits the named style, then the component default. See docs/web-chat-config.json.
+
+const CONFIG = '/config/web/chat/chat-appearance.json';
+
+// Tone names are the only colour vocabulary a config may name; each resolves to one token.
+const TONES = {
+  page: '--bg-0',
+  elev: '--bg-elev',
+  tint: '--bg-tint',
+  tint_2: '--bg-tint-2',
+  accent: '--accent',
+  accent_soft: '--accent-soft',
+  danger: '--danger',
+};
+
+const BORDERS = {
+  line: '--border',
+  hairline: '--border-soft',
+  strong: '--border-strong',
+};
+
+const BORDER_TONES = {
+  muted: '--border',
+  accent: '--accent',
+  danger: '--danger',
+  success: '--success',
+};
+
+const PAGE_INK = 'var(--fg-1)';
+const DARK_INK = '#0d0d0d';
+const LIGHT_INK = '#ffffff';
+
+let sharedStyles;
+
+/* Loads the shared style recipes once; a missing file leaves every surface on its own keys. */
+export async function loadSharedStyles() {
+  if (sharedStyles !== undefined) return sharedStyles;
+  sharedStyles = {};
+  try {
+    const response = await fetch(CONFIG, { headers: { accept: 'application/json' } });
+    if (response.ok) sharedStyles = (await response.json())?.styles || {};
+  } catch {
+    // Token styling stays in place when the styles file cannot be read.
+  }
+  return sharedStyles;
+}
+
+// A literal colour is used as written; anything else is a tone name resolved to its token.
+function isLiteral(value) {
+  return typeof value === 'string' && (/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value) || /^(rgb|hsl)a?\(/i.test(value));
+}
+
+// A { light, dark } pair follows the active theme; a single value is used as written.
+function themeValue(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return document.body.classList.contains('light-mode') ? value.light : value.dark;
+  }
+  return value;
+}
+
+function colour(value) {
+  const resolved = themeValue(value);
+  if (resolved === null || resolved === undefined) return null;
+  if (isLiteral(resolved)) return resolved;
+  const token = TONES[resolved];
+  return token ? `var(${token})` : null;
+}
+
+function borderValue(spec) {
+  const token = BORDERS[spec.border];
+  if (!token) return null;
+  const tone = BORDER_TONES[spec.border_tone];
+  return `var(--border-width) solid var(${tone || token})`;
+}
+
+function shadowValue(spec) {
+  const level = spec.elevation;
+  if (!Number.isInteger(level) || level < 0 || level > 4) return null;
+  if (level === 0) return 'none';
+  return `var(--elevation-${level}-ambient), var(--elevation-${level}-drop), var(--elevation-${level}-contact)`;
+}
+
+function backdropValue(spec) {
+  const backdrop = spec.backdrop || {};
+  const parts = [];
+  if (typeof backdrop.blur_px === 'number') parts.push(`blur(${backdrop.blur_px}px)`);
+  if (typeof backdrop.saturate === 'number') parts.push(`saturate(${backdrop.saturate})`);
+  return parts.length ? parts.join(' ') : null;
+}
+
+function radiusValue(spec) {
+  if (spec.radius_px === 'pill') return 'calc(var(--control-size) / 2)';
+  if (typeof spec.radius_px === 'number') return `${spec.radius_px}px`;
+  return null;
+}
+
+/* The named style under the component's own keys: a key on the component wins, null included. */
+export function resolveSurface(surface, styles) {
+  const base = styles?.[surface?.style] || {};
+  const resolved = { ...base };
+  for (const [key, value] of Object.entries(surface || {})) {
+    if (key === 'style') continue;
+    if (key === 'backdrop' && value && base.backdrop) {
+      resolved.backdrop = { ...base.backdrop, ...value };
+      continue;
+    }
+    resolved[key] = value;
+  }
+  resolved.style = surface?.style || 'custom';
+  return resolved;
+}
+
+// Relative luminance of the painted background, so auto ink can pick a readable tone.
+function luminanceOf(element) {
+  const painted = getComputedStyle(element).backgroundColor;
+  const parts = painted.match(/[\d.]+/g);
+  if (!parts) return null;
+  const [r, g, b, a] = parts.map(Number);
+  if (Number.isFinite(a) && a === 0) return null;
+  const channel = (value) => {
+    const c = value / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+}
+
+// Contrast against white and against near-black, choosing whichever reads better.
+function autoInk(element) {
+  const luminance = luminanceOf(element);
+  if (luminance === null) return PAGE_INK;
+  const onLight = (1.05 / (luminance + 0.05));
+  const onDark = ((luminance + 0.05) / 0.05);
+  return onLight >= onDark ? DARK_INK : LIGHT_INK;
+}
+
+function inkValue(spec, element, fillPainted) {
+  const ink = spec.ink;
+  if (ink === null || ink === undefined || ink === 'inherit') return null;
+  if (ink === 'auto') {
+    if (!fillPainted) return PAGE_INK;
+    return autoInk(element);
+  }
+  if (ink === 'theme') return PAGE_INK;
+  return colour(ink);
+}
+
+// The paint rule is written once, synchronously, so a surface is never measured before it paints.
+const RULE = `[data-surface] {
+  background-color: var(--surface-fill);
+  border: var(--surface-border);
+  box-shadow: var(--surface-shadow);
+  color: var(--surface-ink);
+  -webkit-backdrop-filter: var(--surface-backdrop);
+  backdrop-filter: var(--surface-backdrop);
+}`;
+let ruleAdded = false;
+function ensureStyles() {
+  if (ruleAdded || typeof document === 'undefined') return;
+  ruleAdded = true;
+  const style = document.createElement('style');
+  style.id = 'surface-styles';
+  style.textContent = RULE;
+  document.head.append(style);
+}
+
+/* Writes one resolved surface: paint as variables, geometry inline only when configured. */
+export function applySurface(element, spec) {
+  if (!element) return element;
+  ensureStyles();
+  element.dataset.surface = spec.style;
+  const set = (name, value) => {
+    if (value === null || value === undefined) element.style.removeProperty(name);
+    else element.style.setProperty(name, value);
+  };
+  const fill = colour(spec.fill);
+  const alpha = typeof spec.fill_alpha === 'number' ? ` ${Math.round(spec.fill_alpha * 100)}%, transparent)` : '';
+  const painted = fill ? (alpha ? `color-mix(in srgb, ${fill}${alpha}` : fill) : null;
+  set('--surface-fill', painted);
+  set('--surface-border', borderValue(spec));
+  set('--surface-shadow', shadowValue(spec));
+  set('--surface-backdrop', backdropValue(spec));
+  // Ink is resolved after the fill is on the element, so auto can read what was painted.
+  set('--surface-ink', inkValue(spec, element, Boolean(painted)));
+  // Radius, padding and height stay off the element unless configured, so a component's own
+  // rule keeps applying when the config is silent.
+  element.style.borderRadius = radiusValue(spec) || '';
+  element.style.padding = typeof spec.padding_px === 'number' ? `${spec.padding_px}px` : '';
+  element.style.height = typeof spec.height_px === 'number' ? `${spec.height_px}px` : '';
+  return element;
+}
+
+/* Paints an element from its component config: colours first, then the recipe's structure.
+   Styles carry structure only, so the first pass is already the finished colour. */
+export async function paintSurface(element, surface, agentStyles) {
+  applySurface(element, resolveSurface(surface, {}));
+  const styles = { ...(await loadSharedStyles()), ...(agentStyles || {}) };
+  return applySurface(element, resolveSurface(surface, styles));
+}

@@ -1,7 +1,9 @@
 {
   "common": {
     "surface": {
-      "background": "panel",
+      "style": "panel",
+      "fill": "elev",
+      "ink": "auto",
       "height_px": null,
       "radius_px": null,
       "padding_px": null
@@ -15,23 +17,28 @@
         "max_rows": null,
         "enter_behavior": null,
         "draft_persistence": false,
-        "size_px": null
+        "size_px": null,
+        "surface": { "style": "plain", "fill": null, "ink": "inherit" }
       },
       "attach": {
         "multiple": false,
-        "size_px": null
+        "size_px": null,
+        "surface": { "style": "chip", "fill": "tint", "ink": "auto" }
       },
       "mic": {
         "label": "Dictate",
-        "size_px": null
+        "size_px": null,
+        "surface": { "style": "chip", "fill": "tint", "ink": "auto" }
       },
       "stop": {
         "label": "Stop",
-        "size_px": null
+        "size_px": null,
+        "surface": { "style": "chip", "fill": null, "ink": "danger" }
       },
       "send": {
         "label": "Send",
-        "size_px": null
+        "size_px": null,
+        "surface": { "style": "chip", "fill": "accent", "ink": "auto" }
       }
     },
     "commands": {
