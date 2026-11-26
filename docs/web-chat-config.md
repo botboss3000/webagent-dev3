@@ -123,6 +123,28 @@ Validation: unknown style or tone names and malformed hex are rejected; a fill/i
 poor contrast is warned rather than blocked; an unknown control id is dropped with one log
 line rather than thrown; the save returns the resolved document.
 
+### Storage: the existing per-agent store, schema deferred to the port
+
+Decided: the overlay lives in the **existing revision-fenced per-agent config store**, as one
+document per agent, rather than a new table. That inherits ownership and authorization
+checks, atomic save and conflict detection, and keeps one answer to "what is this agent's
+configuration".
+
+Deferred to the `ui/` → `web/` port: the **document schema**. Today that store describes the
+current `ui/` chat configuration — `chat.json` and the session-dropdown overlay — and a
+`web/` appearance overlay is a different shape: file-path keys plus a `styles` block. Writing
+that shape into the live store now would add a schema the port is about to replace, so the
+overlay document kind, its serve-time merge and its validation land with the port:
+
+1. a `web` document kind beside the existing ones, validated against this page's schema;
+2. `GET /config/web/chat/<file>?agent=<id>` merging base → profile → agent, with `ETag` from
+   the agent's config revision;
+3. the editor on the agent's Config tab, one row per JSON file, inherited value beside each
+   key.
+
+Until then the appearance layer resolves from the app files alone, and an agent's overrides
+simply do not apply — which is the current, honest behaviour.
+
 ## Resolution and swapping between agents
 
 - **Cache key:** `(agent, profile, config revision)` — never a single global config.
@@ -167,7 +189,8 @@ token styles previously hardcoded in component CSS are gone).
 
 Not built:
 
-- per-agent overrides: storage, the server-side merge, and the editor;
+- per-agent overrides: storage, the serve-time merge and the editor — deferred to the port,
+  see [Storage](#storage-the-existing-per-agent-store-schema-deferred-to-the-port);
 - mount identity and agent-keyed caches, so switching agents reloads correctly;
 - the phone chat page painting its frame from `chat-shell.json` (only the desktop column does);
 - decoration keys beyond `backdrop`: `gradient`, `border.inner`, `texture`.

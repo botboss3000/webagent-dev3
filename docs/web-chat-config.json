@@ -115,6 +115,14 @@
   },
   "agent_config": {
     "document": "one agent-owned override document keyed by file path, with an optional styles block",
+    "storage": {
+      "decision": "reuse the existing revision-fenced per-agent config store, one document per agent",
+      "merge_point": "serve time: GET /config/web/chat/<file>?agent=<id> merges app base, then profile, then agent",
+      "etag": "derived from the agent config revision, so a repeat mount is a 304",
+      "document_kind": "web appearance overlay: { styles, <config file path>: <partial config> }",
+      "deferred_to_port": "the web document kind, its serve-time merge and its validation land with the ui to web port, because the live store still describes the ui chat configuration",
+      "until_then": "the appearance layer resolves from app files alone and agent overrides do not apply"
+    },
     "example": {
       "styles": { "agent_glass": { "border": "line", "backdrop": { "blur_px": 18 }, "radius_px": 14 } },
       "web/chat/chat-footer.json": {
