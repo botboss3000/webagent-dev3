@@ -859,14 +859,15 @@ async fn an_idle_plane_gives_its_connected_slot_back() {
         pool::UserPlane::new(sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap());
     plane.slot = Some(std::sync::Arc::new(permit));
     states.insert("first".to_owned(), plane);
-    // A second, more recently used plane is kept while the oldest idle one gives way.
-    let mut newer =
-        pool::UserPlane::new(sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap());
-    newer.touch();
+    // A second plane, still held by a Store handle, is kept while the idle one gives way.
+    let newer = pool::UserPlane::new(sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap());
+    let held = newer.clone();
     states.insert("second".to_owned(), newer);
-    let removed = pool::evict_oldest_idle(&mut states).expect("an idle plane");
+    let removed =
+        pool::evict_random_idle(&mut states, &mut rand::thread_rng()).expect("an idle plane");
     assert!(removed.slot.is_some());
     drop(removed);
     assert_eq!(pool::free_connected_slots(), free);
     assert!(states.contains_key("second"));
+    drop(held);
 }

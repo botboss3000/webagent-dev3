@@ -404,24 +404,32 @@ async fn fill(app: &App) -> Value {
     let bound = u64::try_from(webagent_storage::pool::max_connected_users()).unwrap_or(0);
     let free = u64::try_from(slots.available()).unwrap_or(0);
     let waiting = u64::try_from(slots.waiting()).unwrap_or(0);
-    let (process, api_storage) =
+    let (process, mut api_storage) =
         tokio::task::spawn_blocking(|| (process(), webagent_storage::pool::in_force()))
             .await
             .unwrap_or_default();
-    // What each loop process recorded when it started (`loop_members.settings`).
-    let loop_storage = match sqlx::query_as::<_, (i64, Option<String>)>(
-        "SELECT idx,settings FROM loop_members ORDER BY idx",
+    api_storage["counters"] = webagent_storage::pool::counters();
+    // What each loop process recorded when it started (`loop_members.settings`) and its slot
+    // counters as of its last report (`loop_members.counters`, every few seconds).
+    let loop_storage = match sqlx::query_as::<_, (i64, Option<String>, Option<String>)>(
+        "SELECT idx,settings,counters FROM loop_members ORDER BY idx",
     )
     .fetch_all(&app.store.app_pool)
     .await
     {
-        Ok(rows) => json!(rows
-            .into_iter()
-            .map(|(index, settings)| json!({
-                "index": index,
-                "settings": settings.and_then(|text| serde_json::from_str::<Value>(&text).ok()),
-            }))
-            .collect::<Vec<_>>()),
+        Ok(rows) => {
+            let parse = |text: Option<String>| {
+                text.and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            };
+            json!(rows
+                .into_iter()
+                .map(|(index, settings, counters)| json!({
+                    "index": index,
+                    "settings": parse(settings),
+                    "counters": parse(counters),
+                }))
+                .collect::<Vec<_>>())
+        }
         Err(error) => json!(reason(error.into())),
     };
     let inputs = Inputs {

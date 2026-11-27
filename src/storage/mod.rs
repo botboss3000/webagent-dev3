@@ -341,6 +341,8 @@ impl Store {
                 let known = webagent_storage::pool::set_up_key(&path)
                     .is_some_and(|key| webagent_storage::pool::is_set_up(&key));
                 let pool = if known {
+                    // SLOT-COUNTERS: this account's plane was evicted or released earlier.
+                    webagent_storage::pool::note_reopen();
                     webagent_storage::pool::connect_pool(&path, true, true).await?
                 } else {
                     open_pool(&path, true, true).await?
@@ -1546,6 +1548,27 @@ impl Store {
                 .await;
             if let Err(error) = written {
                 tracing::warn!(%error, "Loop member storage values not recorded");
+            }
+        }
+        // SLOT-COUNTERS: a serving member records its slot counters at most every
+        // `COUNTERS_EVERY` seconds (one small write; the heartbeat itself runs every 2 s).
+        const COUNTERS_EVERY: u64 = 10;
+        static LAST_COUNTERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let now = crate::now();
+        let last = LAST_COUNTERS.load(std::sync::atomic::Ordering::Relaxed);
+        if joined
+            && state == webagent_engine::partition::MemberState::Serving
+            && now.saturating_sub(last) >= COUNTERS_EVERY
+        {
+            LAST_COUNTERS.store(now, std::sync::atomic::Ordering::Relaxed);
+            let written = sqlx::query("UPDATE loop_members SET counters=? WHERE idx=? AND owner=?")
+                .bind(webagent_storage::pool::counters().to_string())
+                .bind(member.index)
+                .bind(owner)
+                .execute(&self.app_pool)
+                .await;
+            if let Err(error) = written {
+                tracing::warn!(%error, "Loop member slot counters not recorded");
             }
         }
         Ok(joined)

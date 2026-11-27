@@ -219,15 +219,18 @@ async fn set_up_schema(pool: SqlitePool, events: bool, runs: bool) -> Result<Sql
         .execute(&pool)
         .await?;
         // The storage values the member process runs with ([`in_force`]), written once at its
-        // start; read only by the administrator's Capacity answer.
+        // start, and its slot counters ([`counters`]), written every few seconds; read only by
+        // the administrator's Capacity answer.
         let member_columns = sqlx::query("PRAGMA table_info(loop_members)")
             .fetch_all(&pool)
             .await?;
-        if !member_columns
-            .iter()
-            .any(|row| row.get::<String, _>("name") == "settings")
-        {
-            add_column(&pool, "loop_members", "settings", "TEXT").await?;
+        for column in ["settings", "counters"] {
+            if !member_columns
+                .iter()
+                .any(|row| row.get::<String, _>("name") == column)
+            {
+                add_column(&pool, "loop_members", column, "TEXT").await?;
+            }
         }
     }
     if runs {
@@ -465,6 +468,8 @@ pub struct SlotQueue {
     permits: Arc<tokio::sync::Semaphore>,
     waiters: AtomicUsize,
     idle: tokio::sync::Notify,
+    /// Waits refused at their deadline (each answered 503), since the queue was made.
+    timeouts: AtomicU64,
 }
 
 /// Counts one waiting request while it lives.
@@ -490,6 +495,7 @@ impl SlotQueue {
             permits: Arc::new(tokio::sync::Semaphore::new(slots)),
             waiters: AtomicUsize::new(0),
             idle: tokio::sync::Notify::new(),
+            timeouts: AtomicU64::new(0),
         })
     }
 
@@ -507,6 +513,11 @@ impl SlotQueue {
     /// Requests waiting for a slot right now.
     pub fn waiting(&self) -> usize {
         self.waiters.load(Ordering::Acquire)
+    }
+
+    /// Waits refused at their deadline since the queue was made.
+    pub fn timeouts(&self) -> u64 {
+        self.timeouts.load(Ordering::Relaxed)
     }
 
     /// An account's last Store handle dropped: wake one waiter to run an eviction pass. Without
@@ -546,7 +557,10 @@ impl SlotQueue {
             tokio::select! {
                 biased;
                 permit = &mut acquire => return permit.map_err(|_| Busy),
-                () = &mut expiry => return Err(Busy),
+                () = &mut expiry => {
+                    self.timeouts.fetch_add(1, Ordering::Relaxed);
+                    return Err(Busy);
+                }
                 () = self.idle.notified() => {
                     // Another waiter besides this one may need the next idle plane.
                     if free_one().await && self.waiting() > 1 {
@@ -746,31 +760,91 @@ pub fn release_disconnected(states: &mut HashMap<String, UserPlane>) -> Vec<User
         .collect()
 }
 
-/// Remove the least recently used idle plane, freeing its connections and its
-/// [`UserPlane::slot`]; `None` when every connected plane is in use.
+/// A plane no Store handle holds (only the registry owns its gate), other than the
+/// administrator's: the only kind a slot waiter may evict.
+fn evictable(id: &str, plane: &UserPlane) -> bool {
+    id != "admin" && Arc::strong_count(&plane.context_gate) == 1
+}
+
+/// Remove one idle plane chosen at random by `rng`, freeing its connections and its
+/// [`UserPlane::slot`]; `None` when every connected plane is in use. Random, not least recently
+/// used: when more accounts than slots are active on a steady rhythm (each polls every few
+/// seconds), LRU evicts exactly the account needed next, so nearly every request paid an
+/// eviction and a reopen and 300 users on 256 slots collapsed (measured 9.6-22.4 runs a
+/// minute; work/unified-plan/storage-bound-cliff.md). A random victim keeps most requests on an
+/// open database. Two passes under the registry write lock, no allocation and no sort.
 #[must_use]
-pub fn evict_oldest_idle(states: &mut HashMap<String, UserPlane>) -> Option<UserPlane> {
-    // One pass under the registry write lock: the caller may reach this often while slots are
-    // full, so no allocation of every entry and no sort.
-    let oldest = states
+pub fn evict_random_idle(
+    states: &mut HashMap<String, UserPlane>,
+    rng: &mut impl rand::Rng,
+) -> Option<UserPlane> {
+    let count = states.iter().filter(|(id, p)| evictable(id, p)).count();
+    if count == 0 {
+        return None;
+    }
+    let pick = rng.gen_range(0..count);
+    let id = states
         .iter()
-        .filter(|(id, state)| *id != "admin" && Arc::strong_count(&state.context_gate) == 1)
-        .min_by_key(|(_, state)| state.last_use.load(Ordering::Relaxed))
-        .map(|(id, _)| id.clone());
-    oldest.and_then(|id| states.remove(&id))
+        .filter(|(id, p)| evictable(id, p))
+        .nth(pick)
+        .map(|(id, _)| id.clone())?;
+    states.remove(&id)
 }
 
 /// One eviction pass for a request waiting for a slot: give back the slots of planes that hold
-/// no connection and no Store handle (they keep no thread), or, when there are none, evict the
-/// least recently used idle plane. The caller drops the returned planes after releasing the
+/// no connection and no Store handle (they keep no thread), or, when there are none, evict one
+/// idle plane chosen at random. The caller drops the returned planes after releasing the
 /// registry lock; each one's slot is then free.
 #[must_use]
 pub fn free_one_slot(states: &mut HashMap<String, UserPlane>) -> Vec<UserPlane> {
+    free_one_slot_with(states, &mut rand::thread_rng())
+}
+
+/// [`free_one_slot`] with the caller's random source (tests pass a seeded one).
+#[must_use]
+pub fn free_one_slot_with(
+    states: &mut HashMap<String, UserPlane>,
+    rng: &mut impl rand::Rng,
+) -> Vec<UserPlane> {
     let mut freed = release_disconnected(states);
+    RELEASED.fetch_add(freed.len() as u64, Ordering::Relaxed);
     if freed.is_empty() {
-        freed.extend(evict_oldest_idle(states));
+        if let Some(plane) = evict_random_idle(states, rng) {
+            EVICTIONS.fetch_add(1, Ordering::Relaxed);
+            freed.push(plane);
+        }
     }
     freed
+}
+
+/// SLOT-COUNTERS: since this process started, planes evicted with connections by a slot
+/// waiter, planes without connections released for one, and account databases opened again
+/// after either (`note_reopen`). Read only by the administrator's Capacity answer.
+static EVICTIONS: AtomicU64 = AtomicU64::new(0);
+static RELEASED: AtomicU64 = AtomicU64::new(0);
+static REOPENS: AtomicU64 = AtomicU64::new(0);
+
+/// Count one account database opened again after its plane was evicted or released.
+pub fn note_reopen() {
+    REOPENS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// This process's slot counters (SLOT-COUNTERS) and the slot queue now: slots open, requests
+/// waiting, and waits refused with 503 at `connect_wait_ms` since start; `at` is when read.
+pub fn counters() -> serde_json::Value {
+    let queue = connected_slots();
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    serde_json::json!({
+        "evictions": EVICTIONS.load(Ordering::Relaxed),
+        "released": RELEASED.load(Ordering::Relaxed),
+        "reopens": REOPENS.load(Ordering::Relaxed),
+        "open": max_connected_users().saturating_sub(queue.available()),
+        "waiting": queue.waiting(),
+        "wait_timeouts": queue.timeouts(),
+        "at": at,
+    })
 }
 
 /// Registered user databases kept before idle ones are dropped. An idle entry holds no
@@ -1034,6 +1108,7 @@ mod registry_tests {
         let refused = queue.take(deadline(50), || async { false }).await;
         assert!(matches!(refused, Err(Busy)));
         assert_eq!(queue.waiting(), 0);
+        assert_eq!(queue.timeouts(), 1);
     }
 
     #[tokio::test]
@@ -1047,6 +1122,89 @@ mod registry_tests {
         assert!(plane.in_use.lock().unwrap().upgrade().is_none());
         let again = plane.handle_use();
         assert_eq!(Arc::strong_count(&again), 1);
+    }
+
+    /// Accounts reached in a fixed cycle, more accounts than slots, each miss evicting through
+    /// [`evict_random_idle`] with every slot held by a plane: the bound is never passed and a
+    /// steady share of visits finds its database open. Floor 50 %: with 20 accounts on 16
+    /// slots a random victim keeps about 62 % (the lowest of 300 simulated seeds 60 %), while
+    /// least-recently-used eviction keeps 0 % on this pattern, the cliff this replaces.
+    #[tokio::test]
+    async fn a_cyclic_pattern_over_more_accounts_than_slots_keeps_a_hit_floor() {
+        use rand::SeedableRng;
+        const SLOTS: usize = 16;
+        const ACCOUNTS: usize = 20;
+        const ROUNDS: usize = 200;
+        let queue = SlotQueue::new(SLOTS);
+        let mut rng = rand::rngs::StdRng::seed_from_u64(7);
+        let mut states = HashMap::new();
+        let mut hits = 0;
+        for _ in 0..ROUNDS {
+            for account in 0..ACCOUNTS {
+                let id = format!("user-{account}");
+                if states.contains_key(&id) {
+                    hits += 1;
+                    continue;
+                }
+                let permit = match queue.try_take() {
+                    Some(permit) => permit,
+                    None => {
+                        let evicted = evict_random_idle(&mut states, &mut rng);
+                        assert!(
+                            evicted.is_some(),
+                            "a full registry of idle planes gives way"
+                        );
+                        drop(evicted);
+                        queue.try_take().expect("the evicted plane's slot")
+                    }
+                };
+                let mut plane =
+                    UserPlane::new(SqlitePool::connect_lazy("sqlite::memory:").unwrap());
+                plane.slot = Some(Arc::new(permit));
+                states.insert(id, plane);
+                assert!(states.len() <= SLOTS, "the bound is never passed");
+                assert_eq!(states.len() + queue.available(), SLOTS);
+            }
+        }
+        let rate = hits as f64 / (ROUNDS * ACCOUNTS) as f64;
+        assert!(rate >= 0.5, "hit rate {rate}");
+    }
+
+    /// A plane some Store handle still holds is never chosen, whatever the random draw; the
+    /// administrator's is never chosen either.
+    #[tokio::test]
+    async fn a_plane_with_a_live_handle_is_never_evicted() {
+        use rand::SeedableRng;
+        for seed in 0..50 {
+            let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+            let mut states = planes(3);
+            states.insert(
+                "admin".to_owned(),
+                UserPlane::new(SqlitePool::connect_lazy("sqlite::memory:").unwrap()),
+            );
+            let held = (states["user-0"].clone(), states["user-2"].clone());
+            let evicted = evict_random_idle(&mut states, &mut rng).expect("user-1 is idle");
+            assert!(states.contains_key("user-0") && states.contains_key("user-2"));
+            assert!(!states.contains_key("user-1"));
+            assert!(evict_random_idle(&mut states, &mut rng).is_none());
+            assert!(states.contains_key("admin"));
+            drop((held, evicted));
+        }
+    }
+
+    #[tokio::test]
+    async fn slot_passes_are_counted() {
+        let before = counters();
+        let mut states = planes(1);
+        // A plane holding no connection is released, not evicted.
+        let freed = free_one_slot(&mut states);
+        assert_eq!(freed.len(), 1);
+        let after = counters();
+        // Other tests share the process counters: they only ever grow.
+        assert!(after["released"].as_u64() >= Some(before["released"].as_u64().unwrap() + 1));
+        drop(freed);
+        note_reopen();
+        assert!(counters()["reopens"].as_u64() > before["reopens"].as_u64());
     }
 
     #[tokio::test]
