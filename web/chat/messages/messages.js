@@ -33,7 +33,9 @@ const STYLES = `
 .bubble-row { display: flex; }
 .bubble-row-user { justify-content: flex-end; }
 .bubble-row-agent { justify-content: flex-start; }
-.bubble { padding: var(--bubble-pad); border-radius: var(--bubble-radius);
+/* The corner is half the height of a one-line bubble (one line of text plus its padding), so a
+   single line is a pill and a longer bubble keeps the same corner. radius_px in config overrides it. */
+.bubble { padding: var(--bubble-pad); border-radius: var(--bubble-radius, calc(0.5lh + var(--bubble-pad)));
   font-size: var(--font-body); line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
 /* User and agent paints come from chat-messages.json through the shared resolver. */
 `;
@@ -46,14 +48,12 @@ function injectStyles() {
   document.head.append(style);
 }
 
+// The bubbles when chat-messages.json is absent or names no surface: no fill, no border, and
+// the theme's text colour (black in light, white in dark).
+const BUBBLE_DEFAULT = { style: 'plain', fill: null, ink: 'theme' };
+const BUILT_IN = { common: { user: {}, agent: {} } };
+
 /* Mounts the bubbles into the transcript container the chat partial provides. */
-// The bubble surfaces used when chat-messages.json cannot be read, so bubbles keep their fill.
-const BUILT_IN = {
-  common: {
-    user: { surface: { style: 'plain', fill: 'accent', ink: 'auto' } },
-    agent: { surface: { style: 'plain', fill: 'tint', ink: 'auto' } },
-  },
-};
 
 export async function mountMessages(host, profile = 'desktop') {
   if (!host || host.dataset.mounted === 'yes') return host;
@@ -62,9 +62,9 @@ export async function mountMessages(host, profile = 'desktop') {
   try {
     const response = await fetch(CONFIG, { headers: { accept: 'application/json' } });
     if (response.ok) config = await response.json();
-    else console.warn(`messages: ${CONFIG} answered ${response.status}; using the built-in surfaces`);
+    else console.warn(`messages: ${CONFIG} answered ${response.status}; using the coded defaults`);
   } catch (error) {
-    console.warn(`messages: ${CONFIG} unreadable; using the built-in surfaces`, error);
+    console.warn(`messages: ${CONFIG} unreadable; using the coded defaults`, error);
   }
   config ??= BUILT_IN;
   const spec = messageProfile(config, profile);
@@ -86,7 +86,8 @@ export async function mountMessages(host, profile = 'desktop') {
     const bubble = document.createElement('div');
     bubble.className = `bubble bubble-${message.role}`;
     if (typeof side.max_width_pct === 'number') bubble.style.maxWidth = `${side.max_width_pct}%`;
-    if (paintSurface && side.surface) paintSurface(bubble, side.surface);
+    if (typeof side.radius_px === 'number') bubble.style.setProperty('--bubble-radius', `${side.radius_px}px`);
+    if (paintSurface) paintSurface(bubble, side.surface || BUBBLE_DEFAULT);
     bubble.textContent = message.text;
     row.append(bubble);
     list.append(row);

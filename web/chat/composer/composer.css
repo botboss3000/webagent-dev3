@@ -45,6 +45,15 @@
   justify-content: flex-end;
 }
 
+/* Drops the browser's default button grey and border with zero specificity, so the painted
+   surface always wins and a button never animates from grey to its configured look on mount. */
+:where(.composer-btn) {
+  appearance: none;
+  background: none;
+  border: none;
+  color: inherit;
+}
+
 /* The one composer button: controls differ by icon, colour and variant class only. */
 .composer-btn {
   display: inline-flex;

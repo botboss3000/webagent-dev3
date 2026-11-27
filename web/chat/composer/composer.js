@@ -28,6 +28,11 @@ const BUILT_IN = {
   },
 };
 
+// What the bar and any control without its own surface block look like: no fill, no border,
+// and the theme's text colour (black in light, white in dark) for text and icons.
+const BAR_DEFAULT = { style: 'plain', fill: null, ink: 'theme' };
+const CONTROL_DEFAULT = { style: 'plain', fill: null, ink: 'inherit' };
+
 const ROWS = 3;
 const CELLS = ['left', 'center', 'right'];
 
@@ -109,8 +114,8 @@ function applyControlSizes(surface, profile) {
    There are no fallbacks: an absent height is the tallest control (0 when there is none),
    an absent radius is half the height, and absent padding means no padding at all. */
 async function applySurface(surface, profile) {
-  // A config that names no surface keeps the built-in panel look, as the spec promises.
-  const spec = { style: 'panel', fill: 'elev', ink: 'auto', ...(profile?.surface || {}) };
+  // A config that names no surface gets the coded default: transparent, theme text colour.
+  const spec = { ...BAR_DEFAULT, ...(profile?.surface || {}) };
   const controls = [...surface.querySelectorAll('.composer-btn, .composer-input')];
   const tallest = controls.reduce((max, el) => Math.max(max, el.getBoundingClientRect().height), 0);
   // Rows stack, so the bar must also cover the grid it holds: the tallest single control
@@ -130,11 +135,12 @@ async function applySurface(surface, profile) {
       : `${pad}px`;
   // Paint and ink come from the shared resolver: the colour lands synchronously, then the recipe.
   void paintSurface(surface, spec);
-  for (const [id, settings] of Object.entries(profile?.controls || {})) {
-    if (id === 'default' || !settings?.surface) continue;
-    const painted =
-      surface.querySelector(`.composer-btn-${id}`) || (id === 'input' ? surface.querySelector('.composer-input') : null);
-    if (painted) void paintSurface(painted, settings.surface);
+  // Every rendered control is painted: its own surface block, else the transparent default.
+  for (const painted of surface.querySelectorAll('.composer-btn, .composer-input')) {
+    const id = painted.classList.contains('composer-input')
+      ? 'input'
+      : [...painted.classList].find((name) => name.startsWith('composer-btn-'))?.slice('composer-btn-'.length);
+    void paintSurface(painted, profile?.controls?.[id]?.surface || CONTROL_DEFAULT);
   }
 }
 

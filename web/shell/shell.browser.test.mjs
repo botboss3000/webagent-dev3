@@ -469,10 +469,10 @@ for (const viewport of VIEWPORTS) {
             Math.abs(bar.radius - bar.tallest / 2) <= 1,
             `the radius follows one row of controls, not the bar height (${bar.radius} vs ${bar.tallest / 2})`,
           );
-          assert.notEqual(
+          assert.equal(
             bar.background,
             'rgba(0, 0, 0, 0)',
-            `the bar carries the panel surface ${JSON.stringify(bar)}`,
+            `with no surface block the bar is transparent ${JSON.stringify(bar)}`,
           );
           assert.equal(bar.border, '0px', 'the bar has no border');
           assert.equal(bar.padding, '0px', 'the bar takes no padding unless the config sets it');
@@ -713,10 +713,8 @@ async function surfaceContrast(page) {
       };
       return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
     };
-    // Only surfaces whose ink `auto` chose (white or near-black); a configured ink is the config's call.
-    const auto = (node) => ['#ffffff', '#0d0d0d'].includes(node.style.getPropertyValue('--surface-ink'));
     const nodes = document.querySelectorAll('.bubble[data-surface], .composer-surface[data-surface], .composer-btn[data-surface]');
-    return [...nodes].filter(auto).map((node) => {
+    return [...nodes].map((node) => {
       const a = luminance(parse(getComputedStyle(node).color));
       const b = luminance(background(node));
       return { name: node.className.split(' ').slice(0, 2).join(' '), ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) };
@@ -734,6 +732,8 @@ test('chat text stays readable in both themes and across a theme switch', async 
     await page.waitForSelector('.bubble[data-surface]');
     await page.waitForSelector('.composer-surface[data-surface]');
     for (const theme of ['light', 'dark after switching', 'light after switching back']) {
+      // Let the controls' 0.12s colour fade finish before measuring.
+      await page.waitForTimeout(400);
       const rows = await surfaceContrast(page);
       assert.ok(rows.length >= 5, `bubbles, composer and its buttons are painted (${theme})`);
       for (const row of rows) assert.ok(row.ratio >= 4.5, `${row.name} reads at ${row.ratio.toFixed(1)}:1 in ${theme}`);
@@ -743,7 +743,7 @@ test('chat text stays readable in both themes and across a theme switch', async 
   });
 });
 
-test('the composer and bubble fills survive unreadable chat config', async () => {
+test('with no chat config the composer and bubbles use the transparent coded defaults', async () => {
   const missing = ['/config/web/chat/chat-footer.json', '/config/web/chat/chat-messages.json', '/config/web/chat/chat-appearance.json'];
   await withPage(true, async ({ browser, origin }) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -752,8 +752,36 @@ test('the composer and bubble fills survive unreadable chat config', async () =>
     await page.waitForSelector('.composer-surface .composer-input');
     const buttons = await page.$$eval('.composer-surface .composer-btn', (nodes) => nodes.length);
     assert.ok(buttons >= 2, `the built-in composer layout has its buttons (${buttons})`);
-    const fills = await page.$$eval('.bubble', (nodes) => nodes.map((node) => getComputedStyle(node).backgroundColor));
-    assert.ok(fills.length > 0 && fills.every((fill) => !/rgba\(0, 0, 0, 0\)|transparent/.test(fill)), `bubbles keep a fill: ${fills.join(', ')}`);
+    // With no config the bubbles and buttons are transparent, borderless and in the theme's text colour.
+    const looks = await page.$$eval('.bubble, .composer-btn', (nodes) => {
+      const ink = getComputedStyle(document.body).getPropertyValue('--fg-1').trim();
+      const probe = document.createElement('span');
+      probe.style.color = ink;
+      document.body.append(probe);
+      const expected = getComputedStyle(probe).color;
+      probe.remove();
+      return nodes.map((node) => {
+        const style = getComputedStyle(node);
+        return { fill: style.backgroundColor, border: style.borderTopStyle, colour: style.color, expected };
+      });
+    });
+    assert.ok(looks.length > 0, 'bubbles and buttons are rendered');
+    // Every bubble's corner is half a one-line bubble's height, so a single line is a pill.
+    const corners = await page.$$eval('.bubble', (nodes) =>
+      nodes.map((node) => {
+        const style = getComputedStyle(node);
+        const oneLine = parseFloat(style.lineHeight) + 2 * parseFloat(style.paddingTop);
+        return { radius: parseFloat(style.borderTopLeftRadius), half: oneLine / 2 };
+      }),
+    );
+    for (const corner of corners) {
+      assert.ok(Math.abs(corner.radius - corner.half) <= 0.5, `pill corner: ${JSON.stringify(corner)}`);
+    }
+    for (const look of looks) {
+      assert.equal(look.fill, 'rgba(0, 0, 0, 0)', `no fill: ${JSON.stringify(look)}`);
+      assert.equal(look.border, 'none', `no border: ${JSON.stringify(look)}`);
+      assert.equal(look.colour, look.expected, `theme text colour: ${JSON.stringify(look)}`);
+    }
     await page.close();
   }, missing);
 });
