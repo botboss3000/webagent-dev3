@@ -98,6 +98,14 @@ pub struct Written(
 );
 
 impl Written {
+    /// Whether `at` is what this process last wrote for (`user`, `kind`): nothing to write.
+    #[must_use]
+    pub fn is_current(&self, user: &str, kind: &'static str, at: Option<u64>) -> bool {
+        self.0
+            .lock()
+            .is_ok_and(|written| written.get(&(user.to_owned(), kind)) == Some(&at))
+    }
+
     pub async fn set(
         &self,
         pool: &SqlitePool,

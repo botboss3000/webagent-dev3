@@ -23,6 +23,10 @@
 //!   counts (an under-count), and the usage feed catches up at the run's next flush, which
 //!   adds the difference from the run record's own totals.
 //!
+//! R2: the writer also runs, outside the loop's lock, the requester-slot reconcile a finished
+//! run's save asks for ([`Record::Reconcile`], one per drain, after the drain's statements) and
+//! the approval-expiry due row of an account visit ([`Record::Action`]); both are idempotent.
+//!
 //! One writer per `app.db` file in a process ([`start`]); a process without one (the API,
 //! tests) writes directly.
 use crate::usage_ledger::{self, RunParty, RunTotals, Turn};
@@ -46,8 +50,17 @@ pub const STOP_DEADLINE: Duration = Duration::from_secs(5);
 /// Longest wait between two attempts of a failed transaction.
 const MAX_BACKOFF: Duration = Duration::from_secs(2);
 
+/// A deferred action on the shared database that is not one of the writer's own statements
+/// (R2: an approval-expiry due row). Run after the batch's statements commit, in queue order,
+/// retried like a transaction; it must be idempotent.
+pub type Action = Arc<
+    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>
+        + Send
+        + Sync,
+>;
+
 /// One deferred shared-database write.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub enum Record {
     /// One model call: the requester's and (when charged) the agent's daily counts on `day`,
     /// with the run's usage feed flush when one was due at `at`.
@@ -65,6 +78,23 @@ pub enum Record {
         totals: RunTotals,
         at: i64,
     },
+    /// R2: a run finished: reconcile the requester run slots once its save has committed
+    /// (the process's registered reconcile, [`Started::set_reconcile`]). Several in one drain
+    /// run one reconcile, which covers every changed account.
+    Reconcile,
+    /// R2: an idempotent action, named for the logs.
+    Action(&'static str, Action),
+}
+
+impl std::fmt::Debug for Record {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Turn { requester, day, .. } => write!(f, "Turn({requester}, {day})"),
+            Self::Flush { run, .. } => write!(f, "Flush({run})"),
+            Self::Reconcile => f.write_str("Reconcile"),
+            Self::Action(name, _) => write!(f, "Action({name})"),
+        }
+    }
 }
 
 impl Record {
@@ -83,9 +113,41 @@ impl Record {
                         .map(|agent| (usage_ledger::AGENT, agent.clone(), *day)),
                 )
                 .collect(),
-            Self::Flush { .. } => Vec::new(),
+            Self::Flush { .. } | Self::Reconcile | Self::Action(..) => Vec::new(),
         }
     }
+
+    /// Whether this record is one of the writer's own statements (written in the batch's
+    /// transaction).
+    fn statement(&self) -> bool {
+        matches!(self, Self::Turn { .. } | Self::Flush { .. })
+    }
+}
+
+/// An [`Action`] from an async closure.
+pub fn action<F, Fut>(f: F) -> Action
+where
+    F: Fn() -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = Result<()>> + Send + 'static,
+{
+    Arc::new(
+        move || -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>> {
+            Box::pin(f())
+        },
+    )
+}
+
+/// The process's requester-slot reconcile, registered by the loop that started the writer.
+pub type Reconcile = Action;
+
+/// Reconciles the writers of this process have completed; the scheduler retries claims a
+/// full requester refused when this moves (a finished run's slot is free only after it).
+static RECONCILED: AtomicU64 = AtomicU64::new(0);
+
+/// How many queued reconciles have completed in this process.
+#[must_use]
+pub fn reconciled() -> u64 {
+    RECONCILED.load(Ordering::Acquire)
 }
 
 /// The writer's live settings (`scheduler.writer_queue`, `writer_interval_ms`,
@@ -137,6 +199,7 @@ pub struct Writer {
     commits: AtomicU64,
     failed_attempts: AtomicU64,
     stopping: AtomicBool,
+    reconcile: Mutex<Option<Reconcile>>,
 }
 
 struct Queue {
@@ -166,6 +229,7 @@ impl Writer {
             commits: AtomicU64::new(0),
             failed_attempts: AtomicU64::new(0),
             stopping: AtomicBool::new(false),
+            reconcile: Mutex::new(None),
         });
         writer.configure(settings);
         writer
@@ -203,7 +267,10 @@ impl Writer {
             room.as_mut().enable();
             {
                 let mut queue = self.lock();
-                if !queue.open {
+                // Without a registered reconcile the caller reconciles itself.
+                if !queue.open
+                    || (matches!(record, Record::Reconcile) && self.reconcile_hook().is_none())
+                {
                     return Err(record);
                 }
                 if queue.records.len() + queue.in_flight < self.queue_size.load(Ordering::Relaxed) {
@@ -248,6 +315,48 @@ impl Writer {
             commits: self.commits.load(Ordering::Relaxed),
             failed_attempts: self.failed_attempts.load(Ordering::Relaxed),
         }
+    }
+
+    fn reconcile_hook(&self) -> Option<Reconcile> {
+        self.reconcile
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    /// Apply `batch`: its statements in one transaction, then its actions in order, then one
+    /// reconcile when any record asked for it. `done` keeps what already succeeded, so a retry
+    /// repeats only the rest (actions and the reconcile are idempotent anyway).
+    async fn apply(&self, pool: &SqlitePool, batch: &[Record], done: &mut Applied) -> Result<()> {
+        if !done.statements {
+            if batch.iter().any(Record::statement) {
+                write(pool, batch).await?;
+            }
+            done.statements = true;
+        }
+        let actions: Vec<&Action> = batch
+            .iter()
+            .filter_map(|record| match record {
+                Record::Action(_, action) => Some(action),
+                _ => None,
+            })
+            .collect();
+        while done.actions < actions.len() {
+            (actions[done.actions])().await?;
+            done.actions += 1;
+        }
+        if !done.reconciled
+            && batch
+                .iter()
+                .any(|record| matches!(record, Record::Reconcile))
+        {
+            if let Some(reconcile) = self.reconcile_hook() {
+                reconcile().await?;
+                RECONCILED.fetch_add(1, Ordering::AcqRel);
+            }
+            done.reconciled = true;
+        }
+        Ok(())
     }
 
     /// Take the next batch (in queue order), or `None` when nothing is queued.
@@ -311,8 +420,9 @@ impl Writer {
                 continue;
             };
             let mut backoff = Duration::from_millis(self.interval_ms.load(Ordering::Relaxed));
+            let mut done = Applied::default();
             loop {
-                match write(&pool, &batch).await {
+                match self.apply(&pool, &batch, &mut done).await {
                     Ok(()) => {
                         self.settle(&batch, true);
                         break;
@@ -358,7 +468,15 @@ impl Writer {
     }
 }
 
-/// Write `batch` in one transaction, in order.
+/// What of a batch has been applied (see `Writer::apply`).
+#[derive(Default)]
+struct Applied {
+    statements: bool,
+    actions: usize,
+    reconciled: bool,
+}
+
+/// Write `batch`'s statements in one transaction, in order (other records are skipped).
 async fn write(pool: &SqlitePool, batch: &[Record]) -> Result<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     for record in batch {
@@ -379,6 +497,7 @@ async fn write(pool: &SqlitePool, batch: &[Record]) -> Result<()> {
             Record::Flush { run, totals, at } => {
                 usage_ledger::flush_in(&mut tx, run, None, *totals, *at).await?;
             }
+            Record::Reconcile | Record::Action(..) => {}
         }
     }
     tx.commit().await?;
@@ -433,6 +552,16 @@ pub struct Started {
 }
 
 impl Started {
+    /// Register the process's requester-slot reconcile; from then on [`Record::Reconcile`] is
+    /// queued instead of being run by the caller.
+    pub fn set_reconcile(&self, reconcile: Reconcile) {
+        *self
+            .writer
+            .reconcile
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(reconcile);
+    }
+
     /// The writer, for live settings and counters.
     #[must_use]
     pub fn writer(&self) -> &Arc<Writer> {
@@ -879,6 +1008,111 @@ mod tests {
             5
         );
         assert_eq!(used(&pool, REQUESTER, "u5", 11).await.unwrap(), 5);
+        started.stop(STOP_DEADLINE).await;
+    }
+
+    /// R2: a finished run's reconcile is refused without a registered reconcile (the caller
+    /// runs it itself), queued with one; several in one drain run one reconcile, after the
+    /// batch's statements have committed, and the process's reconcile count moves after it.
+    #[tokio::test]
+    async fn queued_reconciles_run_once_after_the_batch_statements() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool(&dir).await;
+        let started = start(
+            &pool,
+            Settings {
+                queue: 4_096,
+                interval_ms: 1_000,
+                batch: 500,
+            },
+        )
+        .unwrap();
+        assert!(
+            submit(&pool, Record::Reconcile).await.is_err(),
+            "no registered reconcile: the caller reconciles"
+        );
+        let calls = Arc::new(AtomicU64::new(0));
+        let seen = Arc::new(AtomicU64::new(u64::MAX));
+        {
+            let (calls, seen, pool) = (calls.clone(), seen.clone(), pool.clone());
+            started.set_reconcile(action(move || {
+                let (calls, seen, pool) = (calls.clone(), seen.clone(), pool.clone());
+                async move {
+                    calls.fetch_add(1, Ordering::AcqRel);
+                    // The turns queued before the reconcile are already stored.
+                    seen.store(used(&pool, REQUESTER, "u7", 40).await?, Ordering::Release);
+                    Ok(())
+                }
+            }));
+        }
+        let before = reconciled();
+        // The writer drains at most once a second here: all of these go in one batch.
+        for _ in 0..3 {
+            submit(&pool, turn("u7", None, 40)).await.unwrap();
+            submit(&pool, Record::Reconcile).await.unwrap();
+        }
+        settled(started.writer()).await;
+        assert_eq!(
+            calls.load(Ordering::Acquire),
+            1,
+            "one reconcile for the drain"
+        );
+        assert_eq!(
+            seen.load(Ordering::Acquire),
+            3,
+            "after the batch's statements"
+        );
+        assert!(
+            reconciled() > before,
+            "claims refused for a full requester try again"
+        );
+        started.stop(STOP_DEADLINE).await;
+    }
+
+    /// R2: a failing action is retried until it succeeds, in order after the batch's
+    /// statements, which are not written twice.
+    #[tokio::test]
+    async fn a_failing_action_is_retried_without_writing_the_statements_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool(&dir).await;
+        let started = start(
+            &pool,
+            Settings {
+                queue: 4_096,
+                interval_ms: 10,
+                batch: 500,
+            },
+        )
+        .unwrap();
+        let attempts = Arc::new(AtomicU64::new(0));
+        let failing = {
+            let attempts = attempts.clone();
+            action(move || {
+                let attempts = attempts.clone();
+                async move {
+                    if attempts.fetch_add(1, Ordering::AcqRel) < 2 {
+                        anyhow::bail!("due row write failed");
+                    }
+                    Ok(())
+                }
+            })
+        };
+        submit(&pool, turn("u8", None, 41)).await.unwrap();
+        submit(&pool, Record::Action("approval_expiry", failing))
+            .await
+            .unwrap();
+        settled(started.writer()).await;
+        assert_eq!(
+            attempts.load(Ordering::Acquire),
+            3,
+            "two failures, then done"
+        );
+        assert_eq!(
+            used(&pool, REQUESTER, "u8", 41).await.unwrap(),
+            1,
+            "the turn is written once"
+        );
+        assert!(started.writer().stats().failed_attempts >= 2);
         started.stop(STOP_DEADLINE).await;
     }
 }

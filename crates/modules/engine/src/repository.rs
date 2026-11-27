@@ -1134,7 +1134,19 @@ impl<
                 run["status"].as_str(),
                 Some("completed" | "cancelled" | "failed")
             ) {
-                crate::send_future(self.admission.reconcile_requester_slots()).await?;
+                // LOOP-WRITER R2: in a loop process the reconcile is queued behind this run's
+                // usage records and run by the shared-database writer outside the loop's lock
+                // (the save above has committed; a later reconcile only frees the slot later).
+                // Elsewhere, or while that writer stops, it runs here as before.
+                if crate::send_future(crate::usage_writer::submit(
+                    self.app_pool,
+                    crate::usage_writer::Record::Reconcile,
+                ))
+                .await
+                .is_err()
+                {
+                    crate::send_future(self.admission.reconcile_requester_slots()).await?;
+                }
             }
             // Evidence after authority: the review log is copied from the committed run
             // and can never fail or stall the save.

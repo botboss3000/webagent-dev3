@@ -338,6 +338,19 @@ impl<
             } else {
                 None
             };
+            // LOOP-WRITER R2: the writer runs the requester-slot reconcile a finished run asks
+            // for, outside the loop's lock. The reconcile covers every changed account under
+            // the state root, so this process's own store serves for all of them.
+            if let Some(writer) = &writer {
+                let store = app.store.records().clone();
+                writer.set_reconcile(crate::usage_writer::action(move || {
+                    let store = store.clone();
+                    async move {
+                        crate::send_future(AdmissionEffects::reconcile_requester_slots(&store))
+                            .await
+                    }
+                }));
+            }
             let heartbeat_app = app.clone();
             let heartbeat_owner = owner.clone();
             let member = crate::partition::own().unwrap_or_default();
@@ -492,9 +505,12 @@ impl<
                     // ago offers its remembered queued runs without being opened; a run its
                     // last claim refused waits for a run to end (a slot release) instead of
                     // being tried on every pass. Component trouble or shutoff forgets all.
+                    // A queued reconcile (R2) frees a finished run's requester slot after the run
+                    // ended; refused claims are tried again once it has run, too.
                     let releases = RELEASES
                         .load(Ordering::Acquire)
-                        .wrapping_add(crate::wake::slots_freed());
+                        .wrapping_add(crate::wake::slots_freed())
+                        .wrapping_add(crate::usage_writer::reconciled());
                     if restore_sweep {
                         own_work.clear();
                     }
@@ -638,16 +654,49 @@ impl<
                             // A failed reconciliation leaves the expiry due now: the account
                             // stays visited and the next complete pass stores the real one.
                             let expires = if expiry_known { expires } else { Some(0) };
-                            if let Err(error) = crate::send_future(APPROVAL_EXPIRIES.set(
-                                ScopedStorage::application_pool(user_app.store.records()),
-                                crate::ports::Records::current_user_id(user_app.store.records()),
+                            let pool =
+                                ScopedStorage::application_pool(user_app.store.records()).clone();
+                            let account =
+                                crate::ports::Records::current_user_id(user_app.store.records())
+                                    .to_owned();
+                            // LOOP-WRITER R2: a changed due row is queued for the shared-database
+                            // writer instead of written under the account's lock; written
+                            // directly when no writer runs.
+                            let queued = if APPROVAL_EXPIRIES.is_current(
+                                &account,
                                 crate::due::APPROVAL,
                                 expires,
-                            ))
-                            .await
-                            {
-                                complete = false;
-                                tracing::warn!("Approval expiry not stored: {error}");
+                            ) {
+                                true
+                            } else {
+                                let (due_pool, due_account) = (pool.clone(), account.clone());
+                                let action = crate::usage_writer::action(move || {
+                                    let (pool, account) = (due_pool.clone(), due_account.clone());
+                                    async move {
+                                        APPROVAL_EXPIRIES
+                                            .set(&pool, &account, crate::due::APPROVAL, expires)
+                                            .await
+                                    }
+                                });
+                                crate::send_future(crate::usage_writer::submit(
+                                    &pool,
+                                    crate::usage_writer::Record::Action("approval_expiry", action),
+                                ))
+                                .await
+                                .is_ok()
+                            };
+                            if !queued {
+                                if let Err(error) = crate::send_future(APPROVAL_EXPIRIES.set(
+                                    &pool,
+                                    &account,
+                                    crate::due::APPROVAL,
+                                    expires,
+                                ))
+                                .await
+                                {
+                                    complete = false;
+                                    tracing::warn!("Approval expiry not stored: {error}");
+                                }
                             }
                         }
                         // Only a pass that finished every step is remembered; a deferred step

@@ -328,6 +328,10 @@ in `config/engine/loop-runtime.json`. A full queue makes the run step wait; noth
   run's next flush, which adds the difference from the run record's own totals in the account
   database (the durable source). The daily turn counts are not repaired. Before the Plus tier bills
   from `usage_daily`, add a reconcile from the run records' totals.
+- **Also queued (R2):** the requester-slot reconcile after a run finishes (one per drain, after
+  that drain's records; a crash before it leaves the slot to the next reconcile, so the next
+  admission waits a little longer, never less) and the approval-expiry due row of an account visit
+  (written again on the next visit if lost).
 - **Limits stay safe:** the daily-limit check adds the process's queued turns. Another loop
   process's turns are seen after its next drain, so a requester on several loops can pass a daily
   limit by at most one model call per loop, as calls already in flight could before.
