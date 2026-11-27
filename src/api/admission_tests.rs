@@ -13,10 +13,11 @@ use tower::ServiceExt;
 
 const SHORT: Duration = Duration::from_millis(20);
 
+/// A new named chat (an unnamed creation would return the caller's untouched draft).
 async fn session(app: &App) -> String {
     create_session(
         State(app.clone()),
-        Json(json!({"client_request_id":uuid()})),
+        Json(json!({"client_request_id":uuid(),"title":"Test chat"})),
     )
     .await
     .unwrap()
@@ -237,7 +238,7 @@ async fn new_chat(app: &App, caller: &Caller) -> String {
         caller,
         "POST",
         "/api/v3/sessions",
-        json!({"client_request_id":uuid(),"agent_id":"shared_default"}),
+        json!({"client_request_id":uuid(),"agent_id":"shared_default","title":"Test chat"}),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{chat}");

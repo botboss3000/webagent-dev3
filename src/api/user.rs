@@ -36,6 +36,11 @@ fn session_access_error(error: anyhow::Error) -> crate::ApiError {
             axum::http::StatusCode::FORBIDDEN,
             "Conversation authority unavailable".into(),
         )
+    } else if webagent_host_core::retryable_capacity(&error) {
+        // A full account-database budget, a pool timeout or no thread says nothing about the
+        // chat: the retryable 503 every other route gives, not "not found" (a client would
+        // give up on a chat it was just handed, or leave another draft behind).
+        crate::ApiError::from(error)
     } else {
         crate::ApiError(
             axum::http::StatusCode::NOT_FOUND,
@@ -1245,6 +1250,27 @@ pub(crate) fn messaging_router() -> Router<App> {
             "/sessions/{id}/messages",
             post(send).layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)),
         )
+}
+
+#[cfg(test)]
+mod session_access_error_tests {
+    use super::*;
+
+    /// Capacity refusals while resolving a chat are the retryable 503, not "not found"; access
+    /// refusals and everything else keep their answers.
+    #[test]
+    fn capacity_refusals_resolving_a_chat_are_retryable_not_not_found() {
+        let busy = session_access_error(anyhow::Error::new(webagent_storage::pool::Busy));
+        assert_eq!(busy.0, axum::http::StatusCode::SERVICE_UNAVAILABLE);
+        let no_thread = session_access_error(
+            anyhow::Error::new(std::io::Error::from_raw_os_error(11)).context("open account"),
+        );
+        assert_eq!(no_thread.0, axum::http::StatusCode::SERVICE_UNAVAILABLE);
+        let missing = session_access_error(anyhow::anyhow!("Session not found"));
+        assert_eq!(missing.0, axum::http::StatusCode::NOT_FOUND);
+        let other = session_access_error(anyhow::Error::new(sqlx::Error::RowNotFound));
+        assert_eq!(other.0, axum::http::StatusCode::NOT_FOUND);
+    }
 }
 
 #[cfg(test)]

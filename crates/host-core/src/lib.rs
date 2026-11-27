@@ -10,7 +10,7 @@ mod notifications;
 mod run_fence;
 mod store;
 
-pub use error::{bad, conflict, Api, ApiError};
+pub use error::{bad, conflict, retryable_capacity, Api, ApiError};
 pub use store::StoreCore;
 pub use webagent_configuration::digest;
 

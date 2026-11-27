@@ -859,9 +859,10 @@ mod tests {
         )
         .await
         .unwrap();
+        // A named chat: an unnamed creation now returns the untouched chat above (draft reuse).
         let Json(next) = create_session(
             State(app.clone()),
-            Json(json!({"client_request_id":uuid()})),
+            Json(json!({"client_request_id":uuid(),"title":"Next"})),
         )
         .await
         .unwrap();

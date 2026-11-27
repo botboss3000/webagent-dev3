@@ -2,7 +2,10 @@
 
 POST /api/v3/sessions uses agent_id or shared_default when omitted. Reuse the
 same client_request_id and exact body after interruption. A changed body under
-that ID is HTTP 409; a new ID may intentionally create another session. Tenant,
+that ID is HTTP 409. A new ID creates another session, except that an unnamed
+creation (no title, no expected_conversation_privacy) returns the caller's newest
+untouched chat for that agent while it has no message (user decision 2026-11-27:
+for every caller; the former `reuse_draft` flag is no longer read). Tenant,
 agent admission and session limits remain host checks; callers never choose the
 storage owner.
 

@@ -200,10 +200,12 @@ pub(crate) async fn create_session(State(app): State<App>, Json(body): Json<Valu
     let unnamed = body.get("title").is_none_or(|title| {
         title.is_null() || title.as_str().is_some_and(|text| text.trim().is_empty())
     });
-    // The New control keeps an untouched conversation instead of leaving another blank one.
-    let draft_reuse = body["reuse_draft"] == true
-        && unnamed
-        && body.get("expected_conversation_privacy").is_none();
+    // Creating a chat reuses the caller's untouched one for that agent instead of leaving
+    // another blank one (user decision 11-27): by default, for every caller, so drafts never
+    // pile up against the chat limit. `reuse_draft` is no longer read (older clients still
+    // send it). A new `client_request_id` therefore returns the same draft until it has a
+    // message; a named chat or a requested privacy still starts a new one.
+    let draft_reuse = unnamed && body.get("expected_conversation_privacy").is_none();
     if draft_reuse {
         let agent_id = body
             .get("agent_id")
@@ -220,6 +222,10 @@ pub(crate) async fn create_session(State(app): State<App>, Json(body): Json<Valu
             None
         };
         if let Some(existing) = draft {
+            // As a fresh creation and a receipt replay: the chat is in the application directory
+            // before its id is handed out (a draft whose registration failed would otherwise
+            // send its first message to a "not found").
+            finish_session_creation(&app.store, &existing).await?;
             return Ok(Json(existing));
         }
     }
@@ -1050,13 +1056,99 @@ mod session_creation_recovery_tests {
         );
     }
 
+    /// A reused draft is registered in the application directory before its id is handed out,
+    /// also when its first registration failed, so its first message finds it.
+    #[tokio::test]
+    async fn a_reused_draft_is_registered_before_it_is_returned() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.shared_schema().await.unwrap();
+        let create = |request: &str| {
+            let (app, body) = (app.clone(), json!({"client_request_id":request}));
+            async move {
+                create_session(State(app), Json(body)).await.unwrap().0["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            }
+        };
+        let sid = create("registered-first").await;
+        // As if its registration had failed: the directory row is missing.
+        sqlx::query("DELETE FROM shared_sessions WHERE session_id=?")
+            .bind(&sid)
+            .execute(&app.store.app_pool)
+            .await
+            .unwrap();
+        assert!(app.store.shared_directory(&sid).await.unwrap().is_none());
+        assert_eq!(create("registered-again").await, sid);
+        assert!(app.store.shared_directory(&sid).await.unwrap().is_some());
+    }
+
+    /// Another account's draft and a draft for another agent are never returned: each
+    /// account and agent keeps its own.
+    #[tokio::test]
+    async fn an_untouched_draft_is_reused_only_by_its_account_and_agent() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.shared_schema().await.unwrap();
+        let _catalog = crate::runtime_tests::selection_fixture(&app).await;
+        let create = |app: App, request: &str, agent: &str| {
+            let body = json!({"client_request_id":request,"agent_id":agent});
+            async move {
+                create_session(State(app), Json(body)).await.unwrap().0["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            }
+        };
+        let mine = create(app.clone(), "mine", "shared_default").await;
+        // Another agent: its own chat.
+        let other_agent = create(app.clone(), "mine-agent-a", "agent-a").await;
+        assert_ne!(other_agent, mine);
+        assert_eq!(
+            create(app.clone(), "mine-again", "shared_default").await,
+            mine
+        );
+        // Another account: its own chat, never this one.
+        let member = app
+            .store
+            .create_user_account("draft-member", "fixture-only-password-hash")
+            .await
+            .unwrap();
+        let id = member["user_id"].as_str().unwrap().to_owned();
+        app.store
+            .update_account_access(
+                &id,
+                1,
+                crate::access::AccountStatus::Active,
+                app.store.full_user_tier().await,
+            )
+            .await
+            .unwrap();
+        app.store
+            .set_agent_membership(
+                &id,
+                "shared_default",
+                crate::access::Relationship::Member,
+                0,
+            )
+            .await
+            .unwrap();
+        let mut other = app.clone();
+        other.store = app.store.for_user(&id).await.unwrap();
+        let theirs = create(other.clone(), "theirs", "shared_default").await;
+        assert_ne!(theirs, mine);
+        assert_eq!(
+            create(other, "theirs-again", "shared_default").await,
+            theirs
+        );
+    }
+
     #[tokio::test]
     async fn anonymous_creation_reuses_the_untouched_conversation() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         app.store.shared_schema().await.unwrap();
         let first = create_session(
             State(app.clone()),
-            Json(json!({"client_request_id":"draft-one","reuse_draft":true})),
+            Json(json!({"client_request_id":"draft-one"})),
         )
         .await
         .unwrap()
@@ -1065,13 +1157,27 @@ mod session_creation_recovery_tests {
         assert_eq!(
             create_session(
                 State(app.clone()),
-                Json(json!({"client_request_id":"draft-two","reuse_draft":true})),
+                Json(json!({"client_request_id":"draft-two"})),
             )
             .await
             .unwrap()
             .0["id"],
             json!(sid)
         );
+        // By default for every caller: the old flag, even set to false, changes nothing, and
+        // the chat count does not grow.
+        let count = app.store.live_session_count().await.unwrap();
+        assert_eq!(
+            create_session(
+                State(app.clone()),
+                Json(json!({"client_request_id":"draft-flag-off","reuse_draft":false})),
+            )
+            .await
+            .unwrap()
+            .0["id"],
+            json!(sid)
+        );
+        assert_eq!(app.store.live_session_count().await.unwrap(), count);
         // An untouched conversation stays out of the session list.
         let listed = sessions(State(app.clone()), Query(SessionListArgs { status: None }))
             .await
@@ -1098,7 +1204,7 @@ mod session_creation_recovery_tests {
         assert_ne!(
             create_session(
                 State(app.clone()),
-                Json(json!({"client_request_id":"draft-three","reuse_draft":true})),
+                Json(json!({"client_request_id":"draft-three"})),
             )
             .await
             .unwrap()

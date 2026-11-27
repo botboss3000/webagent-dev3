@@ -7,7 +7,7 @@ use tower::ServiceExt;
 async fn session(app: &App) -> String {
     create_session(
         State(app.clone()),
-        Json(json!({"client_request_id":uuid()})),
+        Json(json!({"client_request_id":uuid(),"title":"Test chat"})),
     )
     .await
     .unwrap()

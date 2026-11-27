@@ -36,7 +36,7 @@ impl IntoResponse for ApiError {
 /// 503 with a retry hint, never 500. A database that stayed locked past its busy timeout is not
 /// in this list: it can fail a handler after earlier statements committed, and a client repeating
 /// such a request could repeat those effects, so it stays a 500 (API-SLOT-WAIT).
-fn retryable_capacity(error: &anyhow::Error) -> bool {
+pub fn retryable_capacity(error: &anyhow::Error) -> bool {
     error
         .chain()
         .any(|cause| match cause.downcast_ref::<sqlx::Error>() {
