@@ -548,6 +548,11 @@ pub(super) fn router(app: App) -> Router {
             axum::routing::delete(revoke_auth_session),
         )
         .route("/auth/change-password", post(change_password))
+        .route(
+            "/auth/email",
+            get(email_view).put(email_request).delete(email_remove),
+        )
+        .route("/auth/email/resend", post(email_resend))
         .route("/auth/logout", post(logout))
         .merge(user_api::router())
         .merge(agent_members::router())
@@ -587,6 +592,7 @@ pub(super) fn router(app: App) -> Router {
         .route("/api/v3/auth/access-mode",get(registration::access_mode))
         .route("/api/v3/auth/setup-status",get(setup_status))
         .route("/api/v3/auth/setup-admin",post(setup_admin))
+        .route("/api/v3/auth/email/verify",post(email_verify))
         .nest("/api/v3",api)
         .nest("/api/v3/admin/messaging",messaging)
         .route("/health/live",get(||async{Json(json!({"status":"alive"}))}))

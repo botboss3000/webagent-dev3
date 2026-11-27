@@ -28,6 +28,10 @@ pub struct Limits {
     pub per_address_per_hour: i64,
     /// Mail to one address in any 24 hours.
     pub per_address_per_day: i64,
+    /// Verification links one account may ask for in any hour.
+    pub verification_per_account_per_hour: i64,
+    /// Verification links one account may ask for in any 24 hours.
+    pub verification_per_account_per_day: i64,
 }
 
 /// The parsed live settings.
@@ -158,6 +162,8 @@ impl Settings {
                 "per_day",
                 "per_address_per_hour",
                 "per_address_per_day",
+                "verification_per_account_per_hour",
+                "verification_per_account_per_day",
             ],
         )?;
         let retry_minutes = match top.get("retry_minutes") {
@@ -184,6 +190,18 @@ impl Settings {
                 per_day: number(limits, "per_day", 1, 100_000)?,
                 per_address_per_hour: number(limits, "per_address_per_hour", 1, 100)?,
                 per_address_per_day: number(limits, "per_address_per_day", 1, 1_000)?,
+                verification_per_account_per_hour: number(
+                    limits,
+                    "verification_per_account_per_hour",
+                    1,
+                    100,
+                )?,
+                verification_per_account_per_day: number(
+                    limits,
+                    "verification_per_account_per_day",
+                    1,
+                    1_000,
+                )?,
             },
             retry_minutes,
         })

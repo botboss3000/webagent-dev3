@@ -257,6 +257,52 @@
       "min": 1,
       "max": 1000,
       "bounds": "validator"
+    },
+    {
+      "id": "notifications.mail.limits.verification_per_account_per_hour",
+      "description": "Most email confirmation links one account can ask for in any hour.",
+      "type": "integer",
+      "pointer": "/limits/verification_per_account_per_hour",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "3 confirmation mails an hour per account",
+        "limit resending verification links",
+        "how often someone can ask for a new confirm link"
+      ],
+      "areas": [
+        "mail",
+        "limits",
+        "accounts"
+      ],
+      "unit": "links",
+      "min": 1,
+      "max": 100,
+      "bounds": "validator"
+    },
+    {
+      "id": "notifications.mail.limits.verification_per_account_per_day",
+      "description": "Most email confirmation links one account can ask for in any 24 hours.",
+      "type": "integer",
+      "pointer": "/limits/verification_per_account_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "10 verification mails a day per account",
+        "daily cap on confirm links",
+        "stop one account sending many confirmation mails"
+      ],
+      "areas": [
+        "mail",
+        "limits",
+        "accounts"
+      ],
+      "unit": "links",
+      "min": 1,
+      "max": 1000,
+      "bounds": "validator"
     }
   ],
   "excluded": {

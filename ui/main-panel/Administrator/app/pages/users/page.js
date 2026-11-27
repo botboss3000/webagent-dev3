@@ -10,7 +10,7 @@ export async function mountUsers(host){
       const wrap=el('div','members-table-wrap'),table=el('table','members-table');
       const head=el('thead'),tr=el('tr');for(const label of ['User','Experience','Sessions','Messages','Last login','Status','Actions'])tr.append(el('th','',label));head.append(tr);table.append(head);const tbody=el('tbody');table.append(tbody);
       for(const account of rows){
-        const row=el('tr'),name=el('td');name.append(el('div','members-user-name',account.profile?.display_name||account.username),el('div','members-user-sub',account.username));row.append(name);
+        const row=el('tr'),name=el('td');name.append(el('div','members-user-name',account.profile?.display_name||account.username),el('div','members-user-sub',account.username));if(account.role!=='guest')name.append(emailLine(account));row.append(name);
         const tierCell=el('td'),select=el('select','ac-input ac-config-sel');select.setAttribute('aria-label','Tier for '+account.username);
         for(const tier of tiers.tiers){if(tier.id==='anonymous'&&account.role!=='guest')continue;const option=el('option','',tier.name||tier.id);option.value=tier.id;select.append(option);}select.value=account.tier_id;select.disabled=account.user_id==='admin'||account.role==='guest';tierCell.append(select);
         if(canEnd(tiers.order,account.tier_id))tierCell.append(endDate(account,(until,control)=>save({tier_until:until},control)));
@@ -43,4 +43,13 @@ function endDate(account,save){
   label.append(input);wrap.append(label);
   if(account.tier_until){const clear=button('No end',()=>save(null,clear));wrap.append(clear);}
   return wrap;
+}
+// The account's email: masked and tagged verified, with a Show button that asks the server
+// for the full address (the server records each Show as an event).
+function emailLine(account){
+  const line=el('div','members-user-sub');
+  if(!account.email?.verified){line.textContent='No verified email';return line;}
+  const text=el('span','',account.email.masked+' (verified)');line.append(text,' ');
+  const show=button('Show',async()=>{show.disabled=true;try{const data=await request('/admin/access/accounts/'+encodeURIComponent(account.user_id)+'/email');text.textContent=(data.email||'—')+' (verified)';show.remove();}catch(error){text.textContent=error.message;show.disabled=false;}});
+  line.append(show);return line;
 }

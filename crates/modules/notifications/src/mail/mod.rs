@@ -104,3 +104,44 @@ pub fn test_message(to: &str) -> Message {
             .into(),
     }
 }
+
+/// The verification mail: fixed text and the link; nothing typed by anyone but the address.
+#[must_use]
+pub fn verify_message(to: &str, link: &str) -> Message {
+    Message {
+        to: to.to_owned(),
+        subject: "Confirm your email address for WebAgent".into(),
+        body: format!(
+            "Someone asked to use this email address for a WebAgent account.\n\n\
+             To confirm it, open this link within 24 hours:\n{link}\n\n\
+             If this was not you, ignore this mail. Nothing changes until the link is opened.\n"
+        ),
+    }
+}
+
+/// Sent instead of a link when the address already belongs to another account.
+#[must_use]
+pub fn address_in_use_message(to: &str) -> Message {
+    Message {
+        to: to.to_owned(),
+        subject: "Your email address was entered on WebAgent".into(),
+        body: "Someone asked to use this email address for a WebAgent account, but it already \
+               belongs to an account. Nothing was changed.\n\n\
+               If this was not you, ignore this mail.\n"
+            .into(),
+    }
+}
+
+/// Sent to the old address after the account's address changed.
+#[must_use]
+pub fn address_changed_message(to: &str) -> Message {
+    Message {
+        to: to.to_owned(),
+        subject: "The email address on your WebAgent account was changed".into(),
+        body: "The email address on your WebAgent account was changed to another address. \
+               Mail about the account now goes there.\n\n\
+               If you did not do this, sign in and change your password, or ask the \
+               administrator for help.\n"
+            .into(),
+    }
+}

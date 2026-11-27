@@ -1,5 +1,5 @@
 {
-  "_instructions": "Account mail, read live by the API's mail sender (crates/modules/notifications/src/mail). smtp: the submission server (host name only; port 465 with tls implicit, or 587 with tls starttls), the user name it signs in with, the sender address and name, and an optional reply_to. The SMTP password is never here: the sender reads it from /run/webagent/mail/smtp-password inside the API container (from /etc/webagent/<instance>/mail/smtp-password, owner root, group 1100, mode 0640), and refuses a file others can read. app_url: the https:// address links in mails open (never taken from a request). Mail counts as set up when host, username, from_address and app_url are all filled in; until then every mail feature answers 'Mail is not set up on this server'. Without the password file mail stays queued. limits: durable caps counted from the outbox (a restart does not reset them): all mail per_minute and per_day, and mail to one address per_address_per_hour and per_address_per_day; mail over a cap is held back (counted, never sent) while the request answers as usual. retry_minutes: waits before each retry after a temporary failure (4xx reply, network or TLS), then the mail is given up; permanent failures (5xx) are given up at once. Sent, failed and dropped mails keep no content; their counts are deleted after 7 days.",
+  "_instructions": "Account mail, read live by the API's mail sender (crates/modules/notifications/src/mail). smtp: the submission server (host name only; port 465 with tls implicit, or 587 with tls starttls), the user name it signs in with, the sender address and name, and an optional reply_to. The SMTP password is never here: the sender reads it from /run/webagent/mail/smtp-password inside the API container (from /etc/webagent/<instance>/mail/smtp-password, owner root, group 1100, mode 0640), and refuses a file others can read. app_url: the https:// address links in mails open (never taken from a request). Mail counts as set up when host, username, from_address and app_url are all filled in; until then every mail feature answers 'Mail is not set up on this server'. Without the password file mail stays queued. limits: durable caps counted from the outbox (a restart does not reset them): all mail per_minute and per_day, mail to one address per_address_per_hour and per_address_per_day, and verification links one account may ask for (verification_per_account_per_hour, verification_per_account_per_day); mail over a cap is held back (counted, never sent) while the request answers as usual. retry_minutes: waits before each retry after a temporary failure (4xx reply, network or TLS), then the mail is given up; permanent failures (5xx) are given up at once. Sent, failed and dropped mails keep no content; their counts are deleted after 7 days.",
   "smtp": {
     "host": "",
     "port": 465,
@@ -14,7 +14,9 @@
     "per_minute": 30,
     "per_day": 500,
     "per_address_per_hour": 3,
-    "per_address_per_day": 6
+    "per_address_per_day": 6,
+    "verification_per_account_per_hour": 3,
+    "verification_per_account_per_day": 10
   },
   "retry_minutes": [
     1,

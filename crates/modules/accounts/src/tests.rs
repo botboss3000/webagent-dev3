@@ -2303,3 +2303,445 @@ async fn address_lookup_is_keyed_stable_and_ignores_case() {
         .await
         .unwrap();
 }
+
+mod email_verification {
+    use super::*;
+    use crate::email;
+    use webagent_notifications::mail::{Message, Settings};
+
+    fn settings() -> Settings {
+        let mut value: Value =
+            serde_json::from_slice(include_bytes!("../../../../config/notifications/mail.json"))
+                .unwrap();
+        value["smtp"]["host"] = json!("smtp.example.com");
+        value["smtp"]["username"] = json!("sender");
+        value["smtp"]["from_address"] = json!("noreply@example.com");
+        value["app_url"] = json!("https://app.example.com");
+        Settings::parse(&serde_json::to_vec(&value).unwrap()).unwrap()
+    }
+    fn set_up() -> Result<Settings, crate::api::Error> {
+        Ok(settings())
+    }
+
+    /// The newest queued mail: its kind and message.
+    async fn last_mail(f: &Fixture) -> Option<(String, Message)> {
+        let row: Option<(String, Vec<u8>)> = sqlx::query_as(
+            "SELECT kind,content FROM mail_outbox WHERE status='queued' ORDER BY id DESC LIMIT 1",
+        )
+        .fetch_optional(&f.pool)
+        .await
+        .unwrap();
+        row.map(|(kind, content)| {
+            (
+                kind,
+                Message::from_value(&f.codec.unseal(&content).unwrap()).unwrap(),
+            )
+        })
+    }
+    async fn mails(f: &Fixture) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM mail_outbox")
+            .fetch_one(&f.pool)
+            .await
+            .unwrap()
+    }
+    /// Ask for a link to `address` and return the token from the mail.
+    async fn link(f: &Fixture, id: &str, address: &str, now: i64) -> String {
+        f.repo()
+            .request_email_verification(&settings(), id, address, now)
+            .await
+            .unwrap();
+        let (kind, message) = last_mail(f).await.unwrap();
+        assert_eq!(kind, "verify_email");
+        assert_eq!(message.to, address);
+        let token = message
+            .body
+            .split("https://app.example.com/app#verify=")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_owned();
+        assert_eq!(token.len(), 64);
+        token
+    }
+    fn person(id: &str) -> Value {
+        json!({"_user_id": id, "_credential": "person", "_role": "user"})
+    }
+    fn host() -> ApiHost {
+        ApiHost {
+            admin: std::sync::atomic::AtomicBool::new(false),
+            gate: tokio::sync::Mutex::new(()),
+        }
+    }
+    fn at(now: u64) -> crate::AdmissionContext {
+        crate::AdmissionContext {
+            now,
+            client: std::net::Ipv4Addr::new(203, 0, 113, 9).into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn unusable_links_are_refused_and_a_fresh_one_works_once() {
+        let f = Fixture::new().await;
+        let id = f.active("linkowner").await;
+        let r = f.repo();
+        let s = settings();
+        let now = 1_000_000;
+        // Links an hour apart, so no cap holds one back.
+        let t = |k: i64| now + k * 3_601;
+        // Unknown and malformed.
+        assert!(!r.verify_email(&s, &"0".repeat(64), now).await.unwrap());
+        assert!(!r.verify_email(&s, "not-a-token", now).await.unwrap());
+        // Expired.
+        let old = link(&f, &id, "owner@example.com", t(0)).await;
+        assert!(!r.verify_email(&s, &old, t(0) + 86_400).await.unwrap());
+        // Replaced by a newer link.
+        let first = link(&f, &id, "owner@example.com", t(1)).await;
+        let _second = link(&f, &id, "owner@example.com", t(2)).await;
+        assert!(!r.verify_email(&s, &first, t(2) + 1).await.unwrap());
+        // Another purpose.
+        let mut tx = f.pool.begin().await.unwrap();
+        let other = crate::account_tokens::issue(
+            &mut tx,
+            &id,
+            "password_reset",
+            None,
+            &f.codec
+                .seal(&json!({"address":"owner@example.com"}))
+                .unwrap(),
+            t(2),
+            600,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert!(!r.verify_email(&s, &other, t(2) + 1).await.unwrap());
+        // Stale: the account's generation changed (a password change) after the link.
+        let stale = link(&f, &id, "owner@example.com", t(3)).await;
+        let generation = r.account_by_id(&id).await.unwrap().unwrap()["generation"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        r.replace_user_password(&id, &generation, "fixture-password-hash-replacement", "g2")
+            .await
+            .unwrap();
+        assert!(!r.verify_email(&s, &stale, t(3) + 1).await.unwrap());
+        // Fresh: accepted once, then refused.
+        let fresh = link(&f, &id, "owner@example.com", t(4)).await;
+        assert!(r.verify_email(&s, &fresh, t(4) + 1).await.unwrap());
+        assert!(!r.verify_email(&s, &fresh, t(4) + 2).await.unwrap());
+        let account = r.account_by_id(&id).await.unwrap().unwrap();
+        assert_eq!(account["email"], "owner@example.com");
+        assert_eq!(account["email_verified_at"], t(4) + 1);
+    }
+
+    #[tokio::test]
+    async fn verifying_raises_auth_epoch_and_keeps_the_generation() {
+        let f = Fixture::new().await;
+        let id = f.active("epochowner").await;
+        let r = f.repo();
+        let before = r.auth_epoch(&id).await.unwrap().unwrap();
+        let generation = r.account_by_id(&id).await.unwrap().unwrap()["generation"].clone();
+        let token = link(&f, &id, "epoch@example.com", 10).await;
+        // Asking for a link writes only the token: the account row is unchanged.
+        assert_eq!(r.auth_epoch(&id).await.unwrap().unwrap(), before);
+        assert!(r.verify_email(&settings(), &token, 11).await.unwrap());
+        assert_eq!(r.auth_epoch(&id).await.unwrap().unwrap(), before + 1);
+        assert_eq!(
+            r.account_by_id(&id).await.unwrap().unwrap()["generation"],
+            generation
+        );
+    }
+
+    #[tokio::test]
+    async fn a_verified_address_belongs_to_one_account() {
+        let f = Fixture::new().await;
+        let alice = f.active("alicemail").await;
+        let bob = f.active("bobmail").await;
+        let r = f.repo();
+        let token = link(&f, &alice, "Shared@Example.com", 10).await;
+        assert!(r.verify_email(&settings(), &token, 11).await.unwrap());
+        // Bob asks for the same address (any case): no link, the owner is told, nothing changes.
+        r.request_email_verification(&settings(), &bob, "shared@example.com", 12)
+            .await
+            .unwrap();
+        let (kind, message) = last_mail(&f).await.unwrap();
+        assert_eq!(kind, "address_in_use");
+        assert!(!message.body.contains("verify="));
+        let mut tx = f.pool.begin().await.unwrap();
+        assert_eq!(
+            crate::account_tokens::issued_since(&mut tx, &bob, "verify_email", 0)
+                .await
+                .unwrap(),
+            0
+        );
+        drop(tx);
+        assert!(r.account_by_id(&bob).await.unwrap().unwrap()["email"].is_null());
+        assert_eq!(
+            r.account_by_id(&alice).await.unwrap().unwrap()["email"],
+            "Shared@Example.com"
+        );
+        // An unused address verifies for Bob.
+        let own = link(&f, &bob, "bob@example.com", 13).await;
+        assert!(r.verify_email(&settings(), &own, 14).await.unwrap());
+        // Alice changes her address: the old one is told, and it becomes free.
+        let next = link(&f, &alice, "alice@example.com", 15).await;
+        assert!(r.verify_email(&settings(), &next, 16).await.unwrap());
+        let (kind, message) = last_mail(&f).await.unwrap();
+        assert_eq!(
+            (kind.as_str(), message.to.as_str()),
+            ("address_changed", "Shared@Example.com")
+        );
+        // An hour later (the address's hourly cap counted three mails): Bob may take it.
+        let freed = link(&f, &bob, "shared@example.com", 17 + 3_601).await;
+        assert!(r
+            .verify_email(&settings(), &freed, 18 + 3_601)
+            .await
+            .unwrap());
+    }
+
+    #[tokio::test]
+    async fn the_fourth_link_in_an_hour_is_held_with_the_same_answer() {
+        let f = Fixture::new().await;
+        let id = f.active("capowner").await;
+        let h = host();
+        let attempts = LoginAttempts::default();
+        let mut answers = Vec::new();
+        for minute in 0..4u64 {
+            let answer = email::request_in(
+                &f.repo(),
+                &h,
+                &attempts,
+                &person(&id),
+                &json!({"email":"cap@example.com"}),
+                at(1_000 + minute * 60),
+                set_up,
+            )
+            .await
+            .unwrap()
+            .0;
+            answers.push(answer);
+            assert_eq!(mails(&f).await, i64::try_from(minute.min(2)).unwrap() + 1);
+        }
+        assert!(answers.windows(2).all(|pair| pair[0] == pair[1]));
+    }
+
+    #[tokio::test]
+    async fn answers_for_a_used_and_an_unused_address_are_identical() {
+        let f = Fixture::new().await;
+        let alice = f.active("usedowner").await;
+        let bob = f.active("asker").await;
+        let token = link(&f, &alice, "used@example.com", 10).await;
+        assert!(f
+            .repo()
+            .verify_email(&settings(), &token, 11)
+            .await
+            .unwrap());
+        let h = host();
+        let attempts = LoginAttempts::default();
+        let ask = |address: &'static str| {
+            let f = &f;
+            let (h, attempts, bob) = (&h, &attempts, bob.clone());
+            async move {
+                serde_json::to_vec(
+                    &email::request_in(
+                        &f.repo(),
+                        h,
+                        attempts,
+                        &person(&bob),
+                        &json!({ "email": address }),
+                        at(100),
+                        set_up,
+                    )
+                    .await
+                    .unwrap()
+                    .0,
+                )
+                .unwrap()
+            }
+        };
+        let used = ask("used@example.com").await;
+        let unused = ask("fresh@example.com").await;
+        assert_eq!(
+            String::from_utf8(used).unwrap().replace("used@", "X@"),
+            String::from_utf8(unused).unwrap().replace("fresh@", "X@")
+        );
+    }
+
+    #[tokio::test]
+    async fn only_people_may_use_the_address_routes() {
+        let f = Fixture::new().await;
+        let id = f.active("routeowner").await;
+        let h = host();
+        let attempts = LoginAttempts::default();
+        for (credential, role) in [
+            ("person", "guest"),
+            ("test_persona", "user"),
+            ("widget", "user"),
+            ("agent_browser", "user"),
+        ] {
+            let doc = json!({"_user_id": id, "_credential": credential, "_role": role});
+            let refused = email::request_in(
+                &f.repo(),
+                &h,
+                &attempts,
+                &doc,
+                &json!({"email":"route@example.com"}),
+                at(10),
+                set_up,
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                matches!(refused, crate::api::Error::Public(status, _) if status == axum::http::StatusCode::FORBIDDEN),
+                "{credential}/{role}"
+            );
+            assert!(email::view(&f.repo(), &doc, 10).await.is_err());
+        }
+        assert_eq!(mails(&f).await, 0);
+        let allowed = email::request_in(
+            &f.repo(),
+            &h,
+            &attempts,
+            &person(&id),
+            &json!({"email":"route@example.com"}),
+            at(10),
+            set_up,
+        )
+        .await
+        .unwrap();
+        assert_eq!(allowed.0["ok"], true);
+        let view = email::view(&f.repo(), &person(&id), 10).await.unwrap().0;
+        assert_eq!(view["pending"], "r…@example.com");
+        assert!(view["email"].is_null());
+        // Not set up: the one refusal.
+        let refused = email::request_in(
+            &f.repo(),
+            &h,
+            &attempts,
+            &person(&id),
+            &json!({"email":"route@example.com"}),
+            at(11),
+            || {
+                Err(crate::api::Error::Public(
+                    axum::http::StatusCode::CONFLICT,
+                    "x".into(),
+                ))
+            },
+        )
+        .await;
+        assert!(refused.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_address_changes_only_with_the_current_password() {
+        let f = Fixture::new().await;
+        let id = f.active("pwowner").await;
+        let hash = crate::hash_password("fixture-current-words".into())
+            .await
+            .unwrap();
+        let mut record = f.repo().account_by_id(&id).await.unwrap().unwrap();
+        record["password_hash"] = json!(hash);
+        f.save(&id, &record).await;
+        let token = link(&f, &id, "first@example.com", 10).await;
+        assert!(f
+            .repo()
+            .verify_email(&settings(), &token, 11)
+            .await
+            .unwrap());
+        let h = host();
+        let attempts = LoginAttempts::default();
+        let ask = |body: Value| {
+            let (f, h, attempts, id) = (&f, &h, &attempts, id.clone());
+            async move {
+                email::request_in(&f.repo(), h, attempts, &person(&id), &body, at(20), set_up).await
+            }
+        };
+        let before = mails(&f).await;
+        assert!(ask(json!({"email":"second@example.com"})).await.is_err());
+        assert!(
+            ask(json!({"email":"second@example.com","current_password":"wrong-words-here"}))
+                .await
+                .is_err()
+        );
+        assert_eq!(mails(&f).await, before);
+        assert!(ask(
+            json!({"email":"second@example.com","current_password":"fixture-current-words"})
+        )
+        .await
+        .is_ok());
+        assert_eq!(mails(&f).await, before + 1);
+    }
+
+    #[tokio::test]
+    async fn removal_needs_no_paid_plan_and_frees_the_address() {
+        let f = Fixture::new().await;
+        let id = f.active("removeowner").await;
+        let hash = crate::hash_password("fixture-current-words".into())
+            .await
+            .unwrap();
+        let mut record = f.repo().account_by_id(&id).await.unwrap().unwrap();
+        record["password_hash"] = json!(hash);
+        f.save(&id, &record).await;
+        let token = link(&f, &id, "remove@example.com", 10).await;
+        assert!(f
+            .repo()
+            .verify_email(&settings(), &token, 11)
+            .await
+            .unwrap());
+        let h = host();
+        let attempts = LoginAttempts::default();
+        let body = json!({"current_password":"fixture-current-words"});
+        // A billing record keeps the address.
+        let mut paid = f.repo().account_by_id(&id).await.unwrap().unwrap();
+        paid["paid"] = json!({"until": 99, "reference": "r"});
+        f.save(&id, &paid).await;
+        assert!(
+            email::remove(&f.repo(), &h, &attempts, &person(&id), &body, 12)
+                .await
+                .is_err()
+        );
+        paid.as_object_mut().unwrap().remove("paid");
+        f.save(&id, &paid).await;
+        assert!(
+            email::remove(&f.repo(), &h, &attempts, &person(&id), &json!({}), 13)
+                .await
+                .is_err()
+        );
+        email::remove(&f.repo(), &h, &attempts, &person(&id), &body, 14)
+            .await
+            .unwrap();
+        assert!(f.repo().account_by_id(&id).await.unwrap().unwrap()["email"].is_null());
+        let other = f.active("nextowner").await;
+        let again = link(&f, &other, "remove@example.com", 15).await;
+        assert!(f
+            .repo()
+            .verify_email(&settings(), &again, 16)
+            .await
+            .unwrap());
+    }
+
+    #[tokio::test]
+    async fn mails_carry_no_account_text() {
+        let f = Fixture::new().await;
+        let id = f.active("Mallory <a href=x>").await;
+        link(&f, &id, "victim@example.com", 10).await;
+        let (_, message) = last_mail(&f).await.unwrap();
+        assert!(!message.body.contains("Mallory") && !message.subject.contains("Mallory"));
+        assert!(!message.body.contains("href"));
+    }
+
+    #[test]
+    fn masks_keep_one_letter_and_the_domain() {
+        assert_eq!(email::mask("alice@example.com"), "a…@example.com");
+        assert_eq!(
+            email::admin_summary(&json!({"email":"bob@example.com","email_verified_at":5})),
+            json!({"verified": true, "masked": "b…@example.com"})
+        );
+        assert_eq!(
+            email::admin_summary(&json!({"email":"bob@example.com"})),
+            json!({"verified": false, "masked": null})
+        );
+    }
+}

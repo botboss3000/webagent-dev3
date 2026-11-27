@@ -7,8 +7,9 @@ use anyhow::{ensure, Result};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 
 /// Adds the plain columns to databases created before they existed: `auth_epoch` (new rows
-/// start at 0), `is_test_account` (0 for every existing account) and `widget_trial_started`
-/// (none).
+/// start at 0), `is_test_account` (0 for every existing account), `widget_trial_started`
+/// (none) and `email_lookup` (the keyed lookup value of the verified address; unique, none
+/// until an address is verified).
 pub(crate) async fn ensure_auth_epoch_column(pool: &SqlitePool) -> Result<()> {
     let columns = sqlx::query("PRAGMA table_info(user_accounts)")
         .fetch_all(pool)
@@ -35,6 +36,17 @@ pub(crate) async fn ensure_auth_epoch_column(pool: &SqlitePool) -> Result<()> {
             .execute(pool)
             .await?;
     }
+    if !has("email_lookup") {
+        sqlx::query("ALTER TABLE user_accounts ADD COLUMN email_lookup BLOB")
+            .execute(pool)
+            .await?;
+    }
+    sqlx::query(
+        "CREATE UNIQUE INDEX IF NOT EXISTS user_accounts_email ON user_accounts(email_lookup) \
+         WHERE email_lookup IS NOT NULL",
+    )
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -86,6 +98,40 @@ pub(crate) async fn update(
     .rows_affected();
     ensure!(changed == 1, "Account not found");
     Ok(())
+}
+
+/// Replaces the record together with its verified-address lookup value (`None` clears it) and
+/// raises `auth_epoch`. The unique index refuses an address another account already holds.
+pub(crate) async fn set_email(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    sealed: &[u8],
+    lookup: Option<&[u8]>,
+) -> Result<()> {
+    let changed = sqlx::query(
+        "UPDATE user_accounts SET value=?,email_lookup=?,auth_epoch=auth_epoch+1 WHERE user_id=?",
+    )
+    .bind(sealed)
+    .bind(lookup)
+    .bind(user_id)
+    .execute(conn)
+    .await?
+    .rows_affected();
+    ensure!(changed == 1, "Account not found");
+    Ok(())
+}
+
+/// The account whose verified address has lookup value `lookup` (indexed, no decryption).
+pub(crate) async fn user_for_email(
+    conn: &mut SqliteConnection,
+    lookup: &[u8],
+) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT user_id FROM user_accounts WHERE email_lookup=?")
+            .bind(lookup)
+            .fetch_optional(conn)
+            .await?,
+    )
 }
 
 /// Takes the database write lock on the row without changing it (no epoch change).
@@ -196,13 +242,18 @@ pub(crate) async fn auth_epoch(pool: &SqlitePool, user_id: &str) -> Result<Optio
 mod tests {
     use std::path::{Path, PathBuf};
 
-    /// Statements that write `user_accounts`; only this file may contain them outside tests.
+    /// Statement prefixes that write a table (followed by the table name).
     const WRITES: [&str; 5] = [
-        "UPDATE user_accounts",
-        "DELETE FROM user_accounts",
-        "INSERT INTO user_accounts",
-        "INSERT OR IGNORE INTO user_accounts",
-        "REPLACE INTO user_accounts",
+        "UPDATE ",
+        "DELETE FROM ",
+        "INSERT INTO ",
+        "INSERT OR IGNORE INTO ",
+        "REPLACE INTO ",
+    ];
+    /// Account tables and the one file allowed to write each outside tests.
+    const OWNERS: [(&str, &str); 2] = [
+        ("user_accounts", "account_rows.rs"),
+        ("account_tokens", "account_tokens.rs"),
     ];
 
     fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -274,7 +325,6 @@ mod tests {
     fn account_rows_have_one_writer() {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let root = manifest.join("../../..");
-        let own = manifest.join("src/account_rows.rs").canonicalize().unwrap();
         let mut files = Vec::new();
         for dir in ["src", "crates", "abilities"] {
             rust_files(&root.join(dir), &mut files);
@@ -282,22 +332,34 @@ mod tests {
         assert!(files.len() > 100, "workspace sources not found");
         let mut offenders = Vec::new();
         for path in files {
-            if path.canonicalize().ok().as_deref() == Some(own.as_path()) {
-                continue;
-            }
             let text = std::fs::read_to_string(&path).unwrap_or_default();
             let Some(code) = production_part(&path, &text) else {
                 continue;
             };
             // Statements may be split over lines: compare with whitespace collapsed.
             let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
-            if WRITES.iter().any(|write| code.contains(write)) {
-                offenders.push(path.display().to_string());
+            for (table, owner) in OWNERS {
+                let own = manifest.join("src").join(owner).canonicalize().unwrap();
+                if path.canonicalize().ok().as_deref() == Some(own.as_path()) {
+                    continue;
+                }
+                // The table name must end there (`user_accounts_x` is another table).
+                let writes = WRITES.iter().any(|write| {
+                    code.match_indices(&format!("{write}{table}"))
+                        .any(|(at, found)| {
+                            !code[at + found.len()..]
+                                .starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                        })
+                });
+                if writes {
+                    offenders.push(format!("{table}: {}", path.display()));
+                }
             }
         }
         assert!(
             offenders.is_empty(),
-            "user_accounts written outside account_rows.rs (auth_epoch would not move): {offenders:?}"
+            "account tables written outside their one writer (user_accounts: auth_epoch would \
+             not move): {offenders:?}"
         );
     }
 }

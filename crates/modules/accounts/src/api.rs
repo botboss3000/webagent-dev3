@@ -71,8 +71,10 @@ pub async fn accounts<C: RecordCodec, H: Host>(
 ) -> Api {
     host.administrator(identity).await?;
     let mut accounts = Vec::new();
-    for record in repo.list_account_states().await? {
+    for raw in repo.list_account_records().await? {
+        let record = crate::access_records::state(&raw);
         let mut account = host.account_view(&record)?;
+        account["email"] = crate::email::admin_summary(&raw);
         let id = record["user_id"]
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("Account has no stable identity"))?;

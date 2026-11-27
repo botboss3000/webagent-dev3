@@ -80,14 +80,21 @@ impl<C: RecordCodec> Repository<'_, C> {
         )
     }
     pub async fn list_account_states(&self) -> Result<Vec<Value>> {
+        Ok(self
+            .list_account_records()
+            .await?
+            .iter()
+            .map(state)
+            .collect())
+    }
+    /// Whole account records (first 1,000 by username), for views that also need fields the
+    /// public state leaves out, such as the administrator's address summary.
+    pub(crate) async fn list_account_records(&self) -> Result<Vec<Value>> {
         let blobs: Vec<Vec<u8>> =
             sqlx::query_scalar("SELECT value FROM user_accounts ORDER BY username LIMIT 1000")
                 .fetch_all(self.app_pool)
                 .await?;
-        blobs
-            .iter()
-            .map(|blob| Ok(state(&self.unseal(blob)?)))
-            .collect()
+        blobs.iter().map(|blob| self.unseal(blob)).collect()
     }
     pub async fn account_state_in(
         &self,

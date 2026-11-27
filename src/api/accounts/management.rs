@@ -148,3 +148,13 @@ pub(crate) async fn revoke_account_session(
     .await
     .map_err(Into::into)
 }
+/// The full verified address of an account, recorded as an event.
+pub(crate) async fn account_email(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path(id): Path<String>,
+) -> Api {
+    webagent_accounts::email::admin_show(&app.store.accounts_repository(), &app, &identity, &id)
+        .await
+        .map_err(Into::into)
+}

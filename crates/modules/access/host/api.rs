@@ -982,6 +982,10 @@ pub fn router() -> Router<App> {
             get(account_management::account_sessions),
         )
         .route(
+            "/accounts/{id}/email",
+            get(account_management::account_email),
+        )
+        .route(
             "/accounts/{id}/sessions/{session_id}",
             axum::routing::delete(account_management::revoke_account_session),
         )

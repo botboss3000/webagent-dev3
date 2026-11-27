@@ -188,3 +188,8 @@ body.light-mode .account-status { color: var(--fg-2); }
     margin: 18px 0 6px;
     color: var(--fg-1);
   }
+
+/* Email address section: a small tag beside the address; actions wrap on phones. */
+.account-email-tag { display: inline-block; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; font-size: 12px; color: var(--fg-2); }
+.account-email-confirmed { color: var(--success); border-color: rgba(var(--success-rgb), 0.4); }
+.account-email-actions { flex-wrap: wrap; }

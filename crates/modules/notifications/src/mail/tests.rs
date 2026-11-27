@@ -195,6 +195,8 @@ async fn caps_hold_the_mail_over_the_limit_and_count_it() {
         per_day: 10,
         per_address_per_hour: 3,
         per_address_per_day: 6,
+        verification_per_account_per_hour: 3,
+        verification_per_account_per_day: 10,
     };
     let now = 1_000_000;
     assert_eq!(queue(&pool, &limits, b"one", now).await, Queued::Queued);

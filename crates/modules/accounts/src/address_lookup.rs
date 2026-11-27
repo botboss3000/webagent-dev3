@@ -13,7 +13,7 @@ use crate::{RecordCodec, Repository};
 
 const KEY_DOC: &str = "address_lookup_key";
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -28,10 +28,18 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
         .flatten()
 }
 
+/// The lookup value of `address` under `key` (case-insensitive). Callers inside a write
+/// transaction read the key first, so making it never waits on their own lock.
+pub(crate) fn lookup_with(key: &hmac::Key, address: &str) -> Vec<u8> {
+    hmac::sign(key, address.to_ascii_lowercase().as_bytes())
+        .as_ref()
+        .to_vec()
+}
+
 impl<C: RecordCodec> Repository<'_, C> {
     /// The installation's lookup key, made on first use. Concurrent first uses agree: only the
     /// first insert is kept and every caller reads the stored key back.
-    async fn address_lookup_key(&self) -> Result<hmac::Key> {
+    pub(crate) async fn address_lookup_key(&self) -> Result<hmac::Key> {
         let read = || async move {
             sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
                 .bind(KEY_DOC)
@@ -63,10 +71,7 @@ impl<C: RecordCodec> Repository<'_, C> {
 
     /// The keyed lookup value of `address` (case-insensitive).
     pub async fn address_lookup(&self, address: &str) -> Result<Vec<u8>> {
-        let key = self.address_lookup_key().await?;
-        Ok(hmac::sign(&key, address.to_ascii_lowercase().as_bytes())
-            .as_ref()
-            .to_vec())
+        Ok(lookup_with(&self.address_lookup_key().await?, address))
     }
 }
 

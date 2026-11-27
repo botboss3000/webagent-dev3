@@ -138,6 +138,7 @@ pub(crate) const ROUTES: &[Route] = &[
     // The agent owner's Dashboard and the Plan panel's tier: people only.
     none("/api/v3/agents/{id}/dashboard"),
     none("/api/v3/plan"),
+    none("/api/v3/admin/access/accounts/{id}/email"),
     none("/api/v3/admin/access/accounts/{id}/sessions"),
     none("/api/v3/admin/access/accounts/{id}/sessions/{session_id}"),
     none("/api/v3/admin/access/agents/{id}/ability-permissions"),
@@ -263,6 +264,11 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/agents/{id}/ui-elements/{scope}/{name}"),
     public("/api/v3/auth/access-mode"),
     none("/api/v3/auth/change-password"),
+    // Own email address: people only (guests, test personas refused in the handler).
+    none("/api/v3/auth/email"),
+    none("/api/v3/auth/email/resend"),
+    // A mailed verification link, opened signed out or in another browser.
+    public("/api/v3/auth/email/verify"),
     public("/api/v3/auth/guest-login"),
     public("/api/v3/auth/login"),
     none("/api/v3/auth/logout"),

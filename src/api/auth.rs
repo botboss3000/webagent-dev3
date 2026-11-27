@@ -4,8 +4,9 @@ use super::{
     HeaderValue, Json, Next, Query, Request, Response, State, StatusCode, Value,
 };
 pub(crate) use crate::account_authentication::{
-    change_password, list_auth_sessions, login, logout, me, revoke_auth_session, session_policy,
-    setup_admin, setup_status, update_profile, update_session_policy,
+    change_password, email_remove, email_request, email_resend, email_verify, email_view,
+    list_auth_sessions, login, logout, me, revoke_auth_session, session_policy, setup_admin,
+    setup_status, update_profile, update_session_policy,
 };
 use axum::response::IntoResponse;
 use std::sync::Arc;

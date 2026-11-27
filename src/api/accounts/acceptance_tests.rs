@@ -954,3 +954,123 @@ async fn test_accounts_lose_chats_idle_past_retention_and_people_keep_theirs() {
         "active"
     );
 }
+
+/// R2 wiring: an address verified from one sign-in raises `auth_epoch`; another sign-in of the
+/// same account is rebuilt at the new epoch on its next request and still allowed. The public
+/// verify route answers one refusal text.
+#[tokio::test]
+async fn verified_address_keeps_other_sign_ins_and_links_refuse_with_one_text() {
+    let (_root, app) = crate::runtime_tests::fixture().await;
+    let account = app
+        .store
+        .create_user_account("mailverify", "fixture-long-password-hash")
+        .await
+        .unwrap();
+    let id = account["user_id"].as_str().unwrap().to_owned();
+    app.store
+        .update_account_access(&id, 1, crate::access::AccountStatus::Active, "free")
+        .await
+        .unwrap();
+    let generation = app.store.account_by_id(&id).await.unwrap().unwrap()["generation"].clone();
+    let mut cookies = Vec::new();
+    for _ in 0..2 {
+        let token = uuid();
+        app.store
+            .put(
+                &format!("auth:{}", digest(&json!(token))),
+                &json!({"user_id":id,"csrf":"fixture","expires":now()+3600,"generation":generation}),
+            )
+            .await
+            .unwrap();
+        cookies.push(format!("v3_session={token}"));
+    }
+    let get = |cookie: String, uri: &'static str| {
+        let app = app.clone();
+        async move {
+            let response = router(app)
+                .oneshot(
+                    Request::builder()
+                        .uri(uri)
+                        .header("cookie", cookie)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), 65_536)
+                .await
+                .unwrap();
+            (
+                status,
+                serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null),
+            )
+        }
+    };
+    assert_eq!(
+        get(cookies[0].clone(), "/api/v3/auth/me").await.0,
+        StatusCode::OK
+    );
+    let mut settings: Value =
+        serde_json::from_slice(include_bytes!("../../../config/notifications/mail.json")).unwrap();
+    settings["smtp"]["host"] = json!("smtp.example.com");
+    settings["smtp"]["username"] = json!("sender");
+    settings["smtp"]["from_address"] = json!("noreply@example.com");
+    settings["app_url"] = json!("https://app.example.com");
+    let settings =
+        webagent_notifications::mail::Settings::parse(&serde_json::to_vec(&settings).unwrap())
+            .unwrap();
+    let repo = app.store.accounts_repository();
+    let at = i64::try_from(now()).unwrap();
+    repo.request_email_verification(&settings, &id, "verify@example.com", at)
+        .await
+        .unwrap();
+    let content: Vec<u8> =
+        sqlx::query_scalar("SELECT content FROM mail_outbox WHERE kind='verify_email'")
+            .fetch_one(&app.store.app_pool)
+            .await
+            .unwrap();
+    let body = app.store.unseal(&content).unwrap()["body"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let token = body
+        .split("#verify=")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap();
+    let before = repo.auth_epoch(&id).await.unwrap().unwrap();
+    // The change is made from the second sign-in's account (any sign-in may open the link).
+    assert!(repo.verify_email(&settings, token, at + 1).await.unwrap());
+    assert_eq!(repo.auth_epoch(&id).await.unwrap().unwrap(), before + 1);
+    // The first sign-in's next request is rebuilt at the new epoch and still allowed.
+    let (status, view) = get(cookies[0].clone(), "/api/v3/auth/email").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(view["email"], "verify@example.com");
+    assert_eq!(
+        get(cookies[1].clone(), "/api/v3/auth/me").await.0,
+        StatusCode::OK
+    );
+    // A used link and a junk one get the same refusal through the public route.
+    for sent in [token.to_owned(), "junk".to_owned()] {
+        let response = router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v3/auth/email/verify")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "token": sent }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"], webagent_accounts::email::LINK_REFUSED);
+    }
+}

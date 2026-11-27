@@ -25,6 +25,8 @@ pub enum Admission {
     Registration,
     Guest,
     PasswordChange,
+    /// Email address requests and verification links (`/auth/email*`).
+    Email,
 }
 /// Connection identity and the host's admission clock belong to one request.
 #[derive(Clone, Copy)]
@@ -129,6 +131,8 @@ pub struct AddressLimits {
     pub registration: u32,
     pub guest: u32,
     pub password_change: u32,
+    /// Email address changes, resends and verification-link confirmations.
+    pub email: u32,
     pub pairing: u32,
     /// Every `/api/` request; only for addresses a trusted front names.
     pub api: u32,
@@ -140,6 +144,7 @@ impl Default for AddressLimits {
             registration: 10,
             guest: 30,
             password_change: 5,
+            email: 10,
             pairing: 10,
             api: 600,
         }
@@ -201,6 +206,7 @@ impl RequestLimits {
             ("per_address_per_minute.registration", a.registration),
             ("per_address_per_minute.guest", a.guest),
             ("per_address_per_minute.password_change", a.password_change),
+            ("per_address_per_minute.email", a.email),
             ("per_address_per_minute.pairing", a.pairing),
             ("per_address_per_minute.api", a.api),
             ("per_user_per_minute.chat_send", u.chat_send),
@@ -468,6 +474,7 @@ impl LoginAttempts {
             Admission::Registration => caps.registration,
             Admission::Guest => caps.guest,
             Admission::PasswordChange => caps.password_change,
+            Admission::Email => caps.email,
         } as usize;
         let per_account = kind == Admission::Login && !client.is_unspecified();
         if windows.count(&lane, now) >= cap || (per_account && windows.count(&account, now) >= 5) {

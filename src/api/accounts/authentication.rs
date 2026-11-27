@@ -136,6 +136,94 @@ pub(crate) async fn change_password(
     .await
     .map_err(Into::into)
 }
+type Peer = Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>;
+fn admission(
+    app: &App,
+    peer: Peer,
+    headers: &HeaderMap,
+) -> std::result::Result<webagent_accounts::AdmissionContext, ApiError> {
+    Ok(webagent_accounts::AdmissionContext {
+        now: now(),
+        client: throttle_client(app, peer, headers)?,
+    })
+}
+pub(crate) async fn email_view(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
+    webagent_accounts::email::view(&app.store.accounts_repository(), &doc, now())
+        .await
+        .map_err(Into::into)
+}
+pub(crate) async fn email_request(
+    State(app): State<App>,
+    peer: Peer,
+    headers: HeaderMap,
+    Extension(doc): Extension<Value>,
+    Json(body): Json<Value>,
+) -> Api {
+    let request = admission(&app, peer, &headers)?;
+    webagent_accounts::email::request(
+        &app.store.accounts_repository(),
+        &app,
+        &app.login_attempts,
+        &doc,
+        &body,
+        request,
+    )
+    .await
+    .map_err(Into::into)
+}
+pub(crate) async fn email_resend(
+    State(app): State<App>,
+    peer: Peer,
+    headers: HeaderMap,
+    Extension(doc): Extension<Value>,
+) -> Api {
+    let request = admission(&app, peer, &headers)?;
+    webagent_accounts::email::resend(
+        &app.store.accounts_repository(),
+        &app,
+        &app.login_attempts,
+        &doc,
+        request,
+    )
+    .await
+    .map_err(Into::into)
+}
+pub(crate) async fn email_remove(
+    State(app): State<App>,
+    Extension(doc): Extension<Value>,
+    Json(body): Json<Value>,
+) -> Api {
+    webagent_accounts::email::remove(
+        &app.store.accounts_repository(),
+        &app,
+        &app.login_attempts,
+        &doc,
+        &body,
+        now(),
+    )
+    .await
+    .map_err(Into::into)
+}
+/// Public: the link may be opened signed out or in another browser.
+pub(crate) async fn email_verify(
+    State(app): State<App>,
+    peer: Peer,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Api {
+    let request = admission(&app, peer, &headers)?;
+    webagent_accounts::email::verify(
+        &app.store.accounts_repository(),
+        &app,
+        &app.login_attempts,
+        &headers,
+        &body,
+        app.secure,
+        request,
+    )
+    .await
+    .map_err(Into::into)
+}
 pub(crate) async fn logout(
     State(app): State<App>,
     headers: HeaderMap,

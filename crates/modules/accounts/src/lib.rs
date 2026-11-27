@@ -1,6 +1,7 @@
 //! Account identity, encrypted persistence and authentication lifecycle.
 //! The host supplies its existing application pool and Storage codec.
 mod account_rows;
+mod account_tokens;
 mod address_lookup;
 mod authentication;
 mod repository;
@@ -72,6 +73,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
    CREATE TABLE IF NOT EXISTS user_profiles(user_id TEXT PRIMARY KEY REFERENCES user_accounts(user_id),value BLOB NOT NULL);")
    .execute(self.app_pool).await?;
         webagent_notifications::mail::outbox::schema(self.app_pool).await?;
+        account_tokens::schema(self.app_pool).await?;
         account_rows::ensure_auth_epoch_column(self.app_pool).await
     }
     /// The account's plain `auth_epoch`, raised by every change to its row. `None` (no row, or
@@ -148,6 +150,7 @@ mod access_records;
 pub use access_records::{AccessMutation, InitialAccess, PaidGrant, TierSources};
 
 pub mod api;
+pub mod email;
 
 pub fn account_status(account: &Value) -> Result<AccountStatus> {
     let id = account["user_id"]
