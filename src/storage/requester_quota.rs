@@ -26,6 +26,29 @@ pub(crate) fn limit_refusal(error: &anyhow::Error) -> bool {
 }
 /// How long a person counts as one of an agent's users after their last message (seconds).
 const AGENT_USER_WINDOW: i64 = 30 * 86_400;
+/// One state root's slot reconcile: passes run one at a time under `lock`; `started` counts the
+/// passes begun and `completed` holds the number of the newest pass that finished without error.
+#[derive(Default)]
+struct ReconcileFlight {
+    lock: tokio::sync::Mutex<()>,
+    started: std::sync::atomic::AtomicU64,
+    completed: std::sync::atomic::AtomicU64,
+}
+/// The reconcile flight of the state root `root` (keyed like the left-behind sweep, so parallel
+/// test roots never share one).
+fn reconcile_flight(root: &std::path::Path) -> std::sync::Arc<ReconcileFlight> {
+    static FLIGHTS: std::sync::LazyLock<
+        std::sync::Mutex<
+            std::collections::HashMap<std::path::PathBuf, std::sync::Arc<ReconcileFlight>>,
+        >,
+    > = std::sync::LazyLock::new(Default::default);
+    FLIGHTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(root.to_path_buf())
+        .or_default()
+        .clone()
+}
 impl Store {
     pub(super) async fn requester_slots_schema(&self) -> Result<()> {
         // Checked once per state root and process; every admission ran it before.
@@ -146,13 +169,34 @@ impl Store {
             tracing::warn!("Requester slot reconciliation deferred: {error}");
         }
     }
+    /// Bring the slot table up to date with every account changed since the last pass.
+    ///
+    /// One pass at a time per state root, single-flight: a caller takes the result of a pass
+    /// that began after it arrived and finished without error while it waited, instead of
+    /// walking the changed accounts again. So every caller still returns after a pass that
+    /// started after it arrived (what its own pass gave before), and N callers arriving
+    /// together wait for at most two passes, not N.
     pub(crate) async fn reconcile_requester_slots(&self) -> Result<()> {
-        // One reconcile at a time per process: a second caller waits and then finds only the
-        // accounts written meanwhile, instead of reading the same accounts concurrently.
-        static RECONCILE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        use std::sync::atomic::Ordering::SeqCst;
+        let flight = reconcile_flight(&self.root);
+        // Read before waiting: a pass numbered above this began after this caller arrived.
+        let arrived = flight.started.load(SeqCst);
         let waiting = webagent_chat::admission_metrics::RECONCILE_WAIT.start();
-        let _one = RECONCILE.lock().await;
+        let _one = flight.lock.lock().await;
         drop(waiting);
+        if flight.completed.load(SeqCst) > arrived {
+            webagent_chat::admission_metrics::RECONCILE_SHARED
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Ok(());
+        }
+        // Numbered before it reads anything, so a caller arriving from here on runs after it.
+        let pass = flight.started.fetch_add(1, SeqCst) + 1;
+        self.reconcile_pass().await?;
+        flight.completed.store(pass, SeqCst);
+        Ok(())
+    }
+    /// One reconcile pass; [`Self::reconcile_requester_slots`] runs it under its root's lock.
+    async fn reconcile_pass(&self) -> Result<()> {
         let _pass = webagent_chat::admission_metrics::RECONCILE_PASS.start();
         self.requester_slots_schema().await?;
         self.sweep_left_behind_slots().await;
@@ -2209,5 +2253,50 @@ mod tests {
             .requester_claim_ready_within(&runs[0], "loop-test", capacity(10))
             .await
             .unwrap());
+    }
+    /// Single-flight reconcile (admission-lock design G4, test 8): callers arriving together
+    /// share passes, at most two for sixteen of them.
+    #[tokio::test]
+    async fn concurrent_reconciles_share_passes() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (_root, one, _two, _actor) = setup().await;
+        let flight = reconcile_flight(&one.root);
+        let before = flight.started.load(SeqCst);
+        let results =
+            futures_util::future::join_all((0..16).map(|_| one.reconcile_requester_slots())).await;
+        assert!(results.iter().all(Result::is_ok));
+        let passes = flight.started.load(SeqCst) - before;
+        assert!((1..=2).contains(&passes), "{passes} passes for 16 callers");
+    }
+    /// A caller never takes the result of a pass that began before it arrived: the run that
+    /// finished in between has its slot given back in that caller's own count.
+    #[tokio::test]
+    async fn a_reconcile_that_began_before_a_caller_arrived_is_not_shared() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (_root, one, _two, actor) = setup().await;
+        one.reserve_requester_run(&run("first", &actor))
+            .await
+            .unwrap();
+        // Refused while the first run holds the requester's one place.
+        let refused = one
+            .reserve_requester_run(&run("blocked", &actor))
+            .await
+            .unwrap_err();
+        assert!(limit_refusal(&refused), "{refused}");
+        // A pass begins (it holds the lock), then the first run finishes, then a new
+        // reservation arrives while that pass is still going.
+        let flight = reconcile_flight(&one.root);
+        let guard = flight.lock.lock().await;
+        let pass = flight.started.fetch_add(1, SeqCst) + 1;
+        let mut finished = run("first", &actor);
+        finished["status"] = json!("cancelled");
+        one.put("run:first", &finished).await.unwrap();
+        let second = run("second", &actor);
+        let (reserved, ()) = tokio::join!(one.reserve_requester_run(&second), async {
+            // The earlier pass ends without having seen the finished run.
+            flight.completed.store(pass, SeqCst);
+            drop(guard);
+        });
+        reserved.unwrap();
     }
 }
