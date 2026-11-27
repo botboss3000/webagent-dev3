@@ -1,5 +1,5 @@
 """Broker sidekick (remote Rust test half): live switch, pause, source mirroring, fetch bounds, kept steps and trust checks."""
-import hashlib,importlib.util,io,json,os,tarfile,tempfile,time,types,unittest
+import contextlib,hashlib,importlib.util,io,json,os,tarfile,tempfile,time,types,unittest
 from pathlib import Path
 SERVICE=Path(__file__).parents[1]/"build-service"
 def load(name):
@@ -271,6 +271,78 @@ class HalfTests(unittest.TestCase):
         self.assertEqual(state["done"],["doctests","tests/a-0123456789abcdef"]);self.assertNotIn("b half",state["partial"])
         rest=executor.Executor.suite_remainder(state["selection"],state["done"])[2]
         self.assertNotIn("--doc",rest);self.assertNotIn("tests/a-",rest);self.assertIn("tests/b-",rest);self.assertIn("export X=1",rest)
+class StaleHoldTests(unittest.TestCase):
+    """The hold (job.lock) is freed on every end, a lost end is retried, and a hold left by a job that finished
+    on the server reads as free and is repaired, while a queued, running or unknown job keeps it. The real
+    sidekick program runs each verb in a temporary state folder."""
+    X="a"*8+"-0000-0000-0000-"+"0"*12;Y="b"*8+"-0000-0000-0000-"+"0"*12
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();root=Path(self.temp.name)
+        self.saved={k:getattr(helper,k)for k in ("STATE","OUTPUT","REPLAY","LOCK","STATUS","ACCEPTING","run","free_bytes")}
+        helper.STATE=root/"sidekick";helper.OUTPUT=root/"sidekick/work/output";helper.REPLAY=root/"sidekick/work/replay"
+        helper.LOCK=helper.STATE/"job.lock";helper.STATUS=helper.STATE/"status.json";helper.ACCEPTING=helper.STATE/"accepting.json"
+        self.docker=[];helper.run=lambda argv,timeout=60,**kw:self.docker.append(argv)or types.SimpleNamespace(stdout="",returncode=0)
+        helper.free_bytes=lambda:10**13
+        self.w=worker(state=str(root/"jobs"));Path(self.w.config["state_root"]).mkdir()
+        self.w.sidekick_call=lambda settings,*words,**kw:self.verb(*words)
+        self.down=0;self.sent=[];self.saved_run=executor.subprocess.run;executor.subprocess.run=self.transport
+    def tearDown(self):
+        for k,v in self.saved.items():setattr(helper,k,v)
+        executor.subprocess.run=self.saved_run;self.temp.cleanup()
+    def verb(self,*words):
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out):helper.VERBS[words[0]](list(words[1:]))
+        return out.getvalue()
+    def transport(self,argv,**kw):
+        """subprocess.run of the SSH argv: the words after user@host are the verb; down>0 drops that many calls."""
+        words=argv[argv.index(SETTINGS["user"]+"@"+SETTINGS["host"])+1:];self.sent.append(words)
+        if self.down:
+            self.down-=1
+            if self.on_drop:self.on_drop()
+            return types.SimpleNamespace(returncode=255,stdout=b"",stderr=b"Timeout, server not responding")
+        self.verb(*words);return types.SimpleNamespace(returncode=0,stdout=b"{}",stderr=b"")
+    on_drop=None
+    def begin(self,job):return json.loads(self.verb("begin",job))["decision"]
+    def receipt(self,job,status):(Path(self.w.config["state_root"])/(job+".json")).write_text(json.dumps({"job_id":job,"status":status}))
+    def holder(self):return (json.loads(helper.LOCK.read_text())if helper.LOCK.exists()else{}).get("job_id")
+    def test_every_end_of_a_held_job_frees_the_sidekick(self):
+        for result,verb in (("passed","end"),("fallback","end"),("cancelled","cancel"),("failed","cancel")):
+            self.assertEqual(self.begin(self.X),"accepted")
+            self.assertIsNone(self.w.sidekick_release(SETTINGS,{"job_id":self.X},result))
+            self.assertEqual(self.sent[-1][0],verb);self.assertIsNone(self.holder())
+            self.assertEqual(json.loads(helper.STATUS.read_text())["state"],"idle")
+    def test_a_lost_end_is_retried_until_the_sidekick_answers(self):
+        self.assertEqual(self.begin(self.X),"accepted");self.down=2
+        retry=self.w.sidekick_release({**SETTINGS,"release_retry_seconds":0},{"job_id":self.X},"fallback")
+        retry.join(30);self.assertFalse(retry.is_alive())
+        self.assertEqual([w[0]for w in self.sent],["end"]*3);self.assertIsNone(self.holder())
+    def test_a_retried_end_never_frees_a_hold_another_job_took(self):
+        self.assertEqual(self.begin(self.X),"accepted");self.down=1
+        # While X's end is lost, the hold passes to Y (as after the sidekick's stale-lock age).
+        self.on_drop=lambda:helper.write_json(helper.LOCK,{"job_id":self.Y,"at":time.time()})
+        retry=self.w.sidekick_release({**SETTINGS,"release_retry_seconds":0},{"job_id":self.X},"cancelled")
+        retry.join(30);self.assertEqual(self.holder(),self.Y);self.assertEqual(self.docker,[["docker","ps","-aq","--filter","label="+helper.LABEL]])
+    def test_a_hold_of_a_finished_job_reads_as_free_and_is_repaired(self):
+        for status in ("failed","completed","cancelled","interrupted","uncertain","needs_decision"):
+            self.assertEqual(self.begin(self.X),"accepted");self.receipt(self.X,status);record={}
+            self.assertIsNone(self.w.sidekick_status(SETTINGS,record)["busy"])
+            self.assertEqual(record,{"repaired_hold":self.X});self.assertIsNone(self.holder())
+            self.assertEqual(json.loads(helper.STATUS.read_text())["state"],"idle")
+    def test_a_queued_running_or_unknown_job_keeps_its_hold(self):
+        self.assertEqual(self.begin(self.X),"accepted")
+        for status in ("queued","running",None):
+            if status:self.receipt(self.X,status)
+            else:(Path(self.w.config["state_root"])/(self.X+".json")).unlink()
+            record={}
+            self.assertEqual(self.w.sidekick_status(SETTINGS,record)["busy"]["job_id"],self.X);self.assertEqual(record,{})
+            # The guard that stops two jobs sharing the sidekick is unchanged.
+            self.assertEqual(self.begin(self.Y),"busy")
+        (Path(self.w.config["state_root"])/(self.X+".json")).write_text("{")
+        self.assertEqual(self.w.sidekick_status(SETTINGS,{})["busy"]["job_id"],self.X)
+    def test_a_new_job_claims_a_sidekick_a_finished_job_left_held(self):
+        self.assertEqual(self.begin(self.X),"accepted");self.receipt(self.X,"failed");state={};job={"job_id":self.Y}
+        self.w.sidekick_claim(job,SETTINGS,state)
+        self.assertTrue(state["held"]);self.assertEqual(self.holder(),self.Y);self.assertEqual(job["sidekick"]["repaired_hold"],self.X)
 class ReplayTests(unittest.TestCase):
     """Retained tests replayed on the sidekick: only missing executables are sent; staged hashes must match."""
     def setUp(self):
@@ -363,7 +435,7 @@ class BootstrapTests(unittest.TestCase):
 class ConfigTests(unittest.TestCase):
     def test_enabled_sidekick_needs_protected_key_paths(self):
         source=(SERVICE/"config.py").read_text()
-        self.assertIn('"remote_tests","sidekick","production"}-RESOURCE_KEYS-TUNING_KEYS',source)
+        self.assertIn('"remote_tests","sidekick","production"',source)
         self.assertEqual(json.loads((SERVICE/"scheduler-defaults.json").read_text())["sidekick"]["enabled"],False)
         self.assertIn('"sidekick.py"',(SERVICE/"install.py").read_text())
     def test_production_release_settings_are_bounded(self):

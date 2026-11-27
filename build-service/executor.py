@@ -229,6 +229,14 @@ class Executor:
     def tuning(self,key,default):
         """A build tuning value from the scheduler config (scheduler-defaults.json fills unset keys)."""
         return (self.config.get("scheduler")or{}).get(key,default)
+    def pids_limit_args(self):
+        """Tasks (threads count) one build phase container may run. The test phase runs 8 tests at once, each opening
+        app fixtures whose SQLite connections are one thread each (application pool up to 8, shared pools 4, account
+        pools 2) plus runtimes and supervised processes: measured 11-27 its peak reached 254 and 256 of the former
+        256 limit, and at 256 a fixture's database open failed with EAGAIN (os error 11). The dependency phase also
+        reached 256. 1024 matches the API container's limit and still stops a runaway fork.
+        Config: scheduler-defaults.json -> phase_pids_limit."""
+        return ["--pids-limit",str(self.tuning("phase_pids_limit",1024))]
     def cpu_weight_args(self,phase,job=None):
         """The live release compile runs beside the full suite inside the build slice's CPU
         quota; give it the lowest weight so timing-sensitive tests get CPU first and the
@@ -303,7 +311,7 @@ class Executor:
         timeout=max(1,timeout-admission_seconds);identity=None;success=False;diagnostic_complete=False;primary=False
         parent="webagent-build-"+self.config["instance"]+".slice"
         create=["docker","create","--name",name,"--cgroup-parent",parent,"--label","webagent.scheduler.instance="+self.config["instance"],"--label","webagent.scheduler.job="+jobhex,"--label","webagent.scheduler.phase="+phase,
-            "--cap-drop","ALL","--security-opt","no-new-privileges","--pids-limit","256","--user",str(self.config["service_uid"])+":"+str(self.config["service_gid"]),
+            "--cap-drop","ALL","--security-opt","no-new-privileges",*self.pids_limit_args(),"--user",str(self.config["service_uid"])+":"+str(self.config["service_gid"]),
             "--network","bridge"if network else"none","--mount","type=bind,src="+str(source)+",dst=/build"+(""if phase=="test"else",readonly"),
             "--mount","type=bind,src="+str(output)+",dst=/output",*(["--mount","type=bind,src="+str(cargo_home)+",dst=/output/cargo"]if cargo_home else[]),"-w","/build",
             "-e","CARGO_HOME=/output/cargo","-e","CARGO_TARGET_DIR=/output/target","-e","CARGO_BUILD_JOBS="+str(self.tuning("cargo_build_jobs",int(CARGO_BUILD_JOBS))),"-e","CARGO_INCREMENTAL="+self.incremental(job,profile),"--env","RUSTFLAGS="+RUSTFLAGS,
@@ -510,9 +518,28 @@ class Executor:
         """The sidekick program this broker release ships; None outside an installed release."""
         path=Path(__file__).with_name("sidekick.py")
         return path.read_bytes()if path.is_file()else None
+    def sidekick_job_finished(self,job_id):
+        """True only when this broker's receipt for job_id exists and is no longer queued or running. A missing or
+        unreadable receipt (a production release id, a pruned job, a save in progress) counts as live."""
+        if not isinstance(job_id,str)or not re.fullmatch(r"[a-f0-9-]{36}",job_id):return False
+        try:value=json.loads((Path(self.config["state_root"])/(job_id+".json")).read_text())
+        except (OSError,ValueError):return False
+        return isinstance(value,dict)and value.get("job_id")==job_id and value.get("status")not in {"queued","running"}
+    def sidekick_repair(self,settings,status,record):
+        """A hold left by a job that has finished here (its end call was lost, e.g. the sidekick stopped
+        answering) is freed through the sidekick's own cancel verb, which frees only a hold that job still owns
+        and kills only that job's containers. A hold of a queued or running job, or of an unknown one, stays."""
+        held=(status.get("busy")or{}).get("job_id")
+        if not self.sidekick_job_finished(held):return status
+        self.sidekick_call(settings,"cancel",held,timeout=60)
+        record["repaired_hold"]=held
+        return self.sidekick_json(settings,"status",timeout=30)
+    def sidekick_status(self,settings,record,timeout=30):
+        """The sidekick's status, with a stale hold of a finished job repaired first."""
+        return self.sidekick_repair(settings,self.sidekick_json(settings,"status",timeout=timeout),record)
     def sidekick_sync(self,settings,record):
         """Health check plus version sync: push this release's sidekick program when the hashes differ."""
-        status=self.sidekick_json(settings,"status",timeout=30)
+        status=self.sidekick_status(settings,record)
         program=self.sidekick_program()
         if program is not None and status.get("code_sha256")!=hashlib.sha256(program).hexdigest():
             sha=hashlib.sha256(program).hexdigest()
@@ -720,10 +747,21 @@ class Executor:
         state["linked"]=linked;state["proof"]=self.linked_smoke(self.smoke_artifact(stable/"linked-smoke-result.json"))
         return logs
     def sidekick_release(self,settings,job,result):
-        """Free the sidekick; a stop or error also kills its containers. Never fails the job."""
-        try:subprocess.run(self.sidekick_argv(settings,*(["end",job["job_id"],result]if result in {"passed","fallback"}else["cancel",job["job_id"]])),
-            capture_output=True,timeout=60)
-        except (OSError,subprocess.SubprocessError):pass
+        """Free the sidekick; a stop or error also kills its containers. Never fails the job. When the call does
+        not get through (the sidekick stopped answering), a background thread retries every release_retry_seconds
+        (default 60) up to release_retry_attempts (default 120) times; status reads repair what is still left."""
+        argv=self.sidekick_argv(settings,*(["end",job["job_id"],result]if result in {"passed","fallback"}else["cancel",job["job_id"]]))
+        def send():
+            try:return subprocess.run(argv,capture_output=True,timeout=60).returncode==0
+            except (OSError,subprocess.SubprocessError):return False
+        if send():return None
+        delay=float(settings.get("release_retry_seconds",60));attempts=int(settings.get("release_retry_attempts",120))
+        def retry():
+            for _ in range(attempts):
+                time.sleep(delay)
+                if send():return
+        worker=threading.Thread(target=retry,name="sidekick-release-retry",daemon=True);worker.start()
+        return worker
 
     # Fixed RAM BuildKit workspace and proof. Config: build-service/scheduler-defaults.json -> package_ram_bytes, package_tmpfs_bytes, reserve_percent.
     @contextlib.contextmanager

@@ -5238,7 +5238,7 @@ class Broker:
         state=executor.sidekick_state();live=None
         if settings.get("enabled")is True and all(isinstance(settings.get(k),str)for k in ("host","user","key","known_hosts")):
             try:
-                record={};status=executor.sidekick_sync(settings,record)if args["action"]=="on"else json.loads(executor.sidekick_call(settings,"status",timeout=20))
+                record={};status=executor.sidekick_sync(settings,record)if args["action"]=="on"else executor.sidekick_status(settings,record,timeout=20)
                 live={"reachable":True,"accepting":status.get("accepting"),"busy":status.get("busy"),"version":status.get("version"),
                     "program_current":status.get("code_sha256")==(hashlib.sha256(executor.sidekick_program()).hexdigest()if executor.sidekick_program()else None),
                     "free_gb":round((status.get("free_bytes")or 0)/2**30),**record}

@@ -201,6 +201,7 @@ compare stage times. The build-speed keys:
 | `cpu_phase_weights` | `{}` (every step weighs 1) | integers 1–10 | Multiplies a step's share of the spare budget, e.g. `{"test": 2}` gives the full suite twice the release compile's share while both run. |
 | `release_cpu_shares` | 2 | 2–1024 | Docker CPU weight of the release compile: the lowest, so the suite beside it wins contended CPU. |
 | `cargo_build_jobs` | 10 | 1–64 | `CARGO_BUILD_JOBS` for engine compiles and tests (plugin and workspace builds keep 3). |
+| `phase_pids_limit` | 1024 | 256–16384 | `--pids-limit` (processes and threads) of every build phase container. The suite at 8 test threads peaked at 254–256 of the former 256 and failed with os error 11; the dependency compile also reached 256. 1024 matches the API container. |
 | `test_threads` | 8 | 1–64 | `--test-threads` for the full suite and retained-test replays. Part of the test fingerprint, so a change runs the suite once instead of reusing its result. |
 
 How the split works: each running step gets its floor, and the rest of the budget
@@ -870,6 +871,16 @@ for `pause_seconds`; after `max_failures` in a row it switches itself off with t
 (`status` shows it; `on` clears it). Busy or switched-off declines and real compile or
 test failures change nothing. The job's `sidekick` record has the decision and reason (for a test
 failure, the failing test names and first panic line, and `failing_tests`).
+
+**The hold.** `begin` writes the sidekick's `job.lock` (`buildctl sidekick status` shows it as `busy`; its
+`status.json` says `running`); `end` or `cancel` from the same job frees it, and every end of the test half
+sends one. When that call does not get through (the sidekick stopped answering), a background thread
+retries it every `release_retry_seconds` (default 60, 10-3600) up to `release_retry_attempts` times (default
+120, 1-1000). Every status read (`buildctl sidekick status`, each job's claim, production releases) also
+repairs a hold whose job's receipt here is no longer queued or running: it sends that job's `cancel`, which
+frees only a hold that job still owns, and reports `repaired_hold`. A hold of a queued, running or unknown
+job (no receipt here, e.g. a production release) stays; the sidekick itself still lets a new job take a hold
+older than `stale_lock_seconds` (2 h). While held, other jobs test on the server; none waits.
 
 **Per job.** Before the release compile starts, the server checks the sidekick's
 program hash (pushing this release's `sidekick.py` when it differs) and takes the job lock

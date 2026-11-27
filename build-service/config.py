@@ -13,11 +13,11 @@ def memory_policy_digest(policy):
  return hashlib.sha256(json.dumps(memory_policy(policy),sort_keys=True,separators=(",",":")).encode()).hexdigest()
 CPU_KEYS={"cpu_budget_millis","cpu_priority"}
 # Build tuning (see build-service/README.md "Tuning settings"); read when the broker starts.
-TUNING_KEYS={"cargo_build_jobs","test_threads","release_cpu_shares","cpu_floor_millis","cpu_phase_weights"}
+TUNING_KEYS={"cargo_build_jobs","test_threads","release_cpu_shares","cpu_floor_millis","cpu_phase_weights","phase_pids_limit"}
 def validate_tuning(policy):
  """Bound build parallelism and CPU sharing; values outside these ranges are refused."""
  cores=os.cpu_count()or 1
- for key,low,high in [("cargo_build_jobs",1,64),("test_threads",1,64),("release_cpu_shares",2,1024)]:
+ for key,low,high in [("cargo_build_jobs",1,64),("test_threads",1,64),("release_cpu_shares",2,1024),("phase_pids_limit",256,16384)]:
   if type(policy.get(key))is not int or not low<=policy[key]<=high:raise ValueError("Invalid build tuning: "+key)
  floors=policy.get("cpu_floor_millis")
  if not isinstance(floors,dict)or "default"not in floors or any(not isinstance(k,str)or type(v)is not int or not 100<=v<=cores*1000 for k,v in floors.items()):raise ValueError("Invalid build tuning: cpu_floor_millis")
@@ -153,11 +153,11 @@ def validate(value):
  # "remote_tests" is its name before the rename, still accepted so existing installation files load.
  for name in ("sidekick","remote_tests"):
   remote=policy.get(name,{"enabled":False})
-  if not isinstance(remote,dict)or set(remote)-{"enabled","host","user","key","known_hosts","pause_seconds","max_failures","trust_test_failures"}or type(remote.get("enabled"))is not bool or type(remote.get("trust_test_failures",True))is not bool:raise ValueError("Invalid broker sidekick policy")
+  if not isinstance(remote,dict)or set(remote)-{"enabled","host","user","key","known_hosts","pause_seconds","max_failures","trust_test_failures","release_retry_seconds","release_retry_attempts"}or type(remote.get("enabled"))is not bool or type(remote.get("trust_test_failures",True))is not bool:raise ValueError("Invalid broker sidekick policy")
   if remote["enabled"]and(not re.fullmatch(r"[A-Za-z0-9.-]{1,253}",str(remote.get("host","")))or not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}",str(remote.get("user","")))
       or not all(isinstance(remote.get(k),str)and re.fullmatch(r"/etc/webagent/[A-Za-z0-9_./-]+",remote[k])and".."not in remote[k]for k in ("key","known_hosts"))):
    raise ValueError("Broker sidekick policy requires a host, a user and protected key paths under /etc/webagent")
-  for key,low,high in (("pause_seconds",60,86400),("max_failures",1,20)):
+  for key,low,high in (("pause_seconds",60,86400),("max_failures",1,20),("release_retry_seconds",10,3600),("release_retry_attempts",1,1000)):
    if key in remote and(type(remote[key])is not int or not low<=remote[key]<=high):raise ValueError("Invalid broker sidekick policy: "+key)
  # Production releases (production.py): build on the sidekick or the main server, and the
  # main-server build's CPU and memory share.

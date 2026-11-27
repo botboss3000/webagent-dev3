@@ -297,6 +297,15 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(tuned.tuning("test_threads",8),6);self.assertEqual(worker.tuning("test_threads",8),8)
         source=(ROOT/"build-service/executor.py").read_text()
         self.assertIn('*self.test_stack_env(phase),*self.test_tmpfs_args(phase),*self.cpu_weight_args(phase,job),image,"sleep","infinity"]',source)
+    def test_phase_containers_get_the_configured_task_cap(self):
+        """256 tasks failed the suite with os error 11 (jobs 0845a771, 3c8f129d, 97485a46); the cap is a setting now."""
+        self.assertEqual(executor.Executor(None,None,{}).pids_limit_args(),["--pids-limit","1024"])
+        self.assertEqual(executor.Executor(None,None,{"scheduler":{"phase_pids_limit":4096}}).pids_limit_args(),["--pids-limit","4096"])
+        defaults=json.loads((ROOT/"build-service/scheduler-defaults.json").read_text())
+        self.assertEqual(defaults["phase_pids_limit"],1024)
+        source=(ROOT/"build-service/executor.py").read_text()
+        self.assertIn('"no-new-privileges",*self.pids_limit_args(),"--user"',source)
+        self.assertNotIn('"--pids-limit","256","--user",str(self.config',source)
     def test_only_rust_test_phases_keep_tmp_in_ram_with_exec(self):
         self.assertEqual(executor.Executor.test_tmpfs_args("test"),["--tmpfs","/tmp:rw,exec,nosuid,nodev,size=2g,mode=1777"])
         for phase in ("compile_test","compile_linked","compile_release","linked_smoke","live_smoke","dependency"):
