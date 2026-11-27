@@ -331,7 +331,9 @@ in `config/engine/loop-runtime.json`. A full queue makes the run step wait; noth
 - **Also queued (R2):** the requester-slot reconcile after a run finishes (one per drain, after
   that drain's records; a crash before it leaves the slot to the next reconcile, so the next
   admission waits a little longer, never less) and the approval-expiry due row of an account visit
-  (written again on the next visit if lost).
+  (written again on the next visit if lost). Either one that fails 5 times in a row is logged and
+  skipped, so it cannot hold the writer; the usage records themselves are retried until `app.db`
+  takes them.
 - **Limits stay safe:** the daily-limit check adds the process's queued turns. Another loop
   process's turns are seen after its next drain, so a requester on several loops can pass a daily
   limit by at most one model call per loop, as calls already in flight could before.

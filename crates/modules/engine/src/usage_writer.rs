@@ -23,6 +23,10 @@
 //!   counts (an under-count), and the usage feed catches up at the run's next flush, which
 //!   adds the difference from the run record's own totals.
 //!
+//! R2b: an action or a reconcile that fails `MAX_ATTEMPTS` times in a row is logged and
+//! skipped, so it cannot hold every later drain; the batch's own statements are retried without
+//! limit (see `MAX_ATTEMPTS` for why).
+//!
 //! R2: the writer also runs, outside the loop's lock, the requester-slot reconcile a finished
 //! run's save asks for ([`Record::Reconcile`], one per drain, after the drain's statements) and
 //! the approval-expiry due row of an account visit ([`Record::Action`]); both are idempotent.
@@ -182,6 +186,8 @@ pub struct Stats {
     pub commits: u64,
     /// Transactions that failed and were retried.
     pub failed_attempts: u64,
+    /// Actions and reconciles skipped after repeated failures (R2b).
+    pub skipped: u64,
 }
 
 /// The writer of one `app.db` file.
@@ -198,6 +204,8 @@ pub struct Writer {
     written: AtomicU64,
     commits: AtomicU64,
     failed_attempts: AtomicU64,
+    /// Actions and reconciles skipped after `MAX_ATTEMPTS` failures.
+    skipped: AtomicU64,
     stopping: AtomicBool,
     reconcile: Mutex<Option<Reconcile>>,
 }
@@ -228,6 +236,7 @@ impl Writer {
             written: AtomicU64::new(0),
             commits: AtomicU64::new(0),
             failed_attempts: AtomicU64::new(0),
+            skipped: AtomicU64::new(0),
             stopping: AtomicBool::new(false),
             reconcile: Mutex::new(None),
         });
@@ -314,6 +323,7 @@ impl Writer {
             written: self.written.load(Ordering::Relaxed),
             commits: self.commits.load(Ordering::Relaxed),
             failed_attempts: self.failed_attempts.load(Ordering::Relaxed),
+            skipped: self.skipped.load(Ordering::Relaxed),
         }
     }
 
@@ -342,7 +352,32 @@ impl Writer {
             })
             .collect();
         while done.actions < actions.len() {
-            (actions[done.actions])().await?;
+            match (actions[done.actions])().await {
+                Ok(()) => {}
+                // R2b: an action is not the writer's own statement and may fail for reasons of
+                // its own; after `MAX_ATTEMPTS` failures in a row it is skipped (its caller
+                // writes it again on a later visit), so later drains go on.
+                Err(error) if done.failures + 1 < MAX_ATTEMPTS => {
+                    done.failures += 1;
+                    return Err(error);
+                }
+                Err(error) => {
+                    let name = batch
+                        .iter()
+                        .filter_map(|record| match record {
+                            Record::Action(name, _) => Some(*name),
+                            _ => None,
+                        })
+                        .nth(done.actions)
+                        .unwrap_or("action");
+                    tracing::warn!(
+                        action = name,
+                        "Shared-database action skipped after {MAX_ATTEMPTS} failures: {error:#}"
+                    );
+                    self.skipped.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            done.failures = 0;
             done.actions += 1;
         }
         if !done.reconciled
@@ -351,9 +386,25 @@ impl Writer {
                 .any(|record| matches!(record, Record::Reconcile))
         {
             if let Some(reconcile) = self.reconcile_hook() {
-                reconcile().await?;
-                RECONCILED.fetch_add(1, Ordering::AcqRel);
+                match reconcile().await {
+                    Ok(()) => {
+                        RECONCILED.fetch_add(1, Ordering::AcqRel);
+                    }
+                    // The reconcile opens account databases (slot waits, other files): not
+                    // app.db's failure domain, so it is skipped like an action. The next
+                    // finished run, admission or account visit reconciles again (it covers
+                    // every changed account).
+                    Err(error) if done.failures + 1 < MAX_ATTEMPTS => {
+                        done.failures += 1;
+                        return Err(error);
+                    }
+                    Err(error) => {
+                        tracing::warn!("Shared-database reconcile skipped after {MAX_ATTEMPTS} failures: {error:#}");
+                        self.skipped.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
             }
+            done.failures = 0;
             done.reconciled = true;
         }
         Ok(())
@@ -474,7 +525,16 @@ struct Applied {
     statements: bool,
     actions: usize,
     reconciled: bool,
+    /// Failures in a row of the current action or of the reconcile.
+    failures: u32,
 }
+
+/// R2b: attempts of one action or of a drain's reconcile before it is skipped. The batch's
+/// statements are retried without limit instead: they are the writer's own upserts on tables
+/// it created, with bound values clamped to their column types, so their only failures are
+/// `app.db`'s own (locked, full, unreadable), the same failure domain as every other write the
+/// loop makes; skipping them would lose usage counts while the database is the problem.
+const MAX_ATTEMPTS: u32 = 5;
 
 /// Write `batch`'s statements in one transaction, in order (other records are skipped).
 async fn write(pool: &SqlitePool, batch: &[Record]) -> Result<()> {
@@ -1114,5 +1174,63 @@ mod tests {
         );
         assert!(started.writer().stats().failed_attempts >= 2);
         started.stop(STOP_DEADLINE).await;
+    }
+
+    /// R2b: an action that always fails is skipped after `MAX_ATTEMPTS` attempts; the drain and
+    /// the later ones go on (their turns are written, a later action runs).
+    #[tokio::test]
+    async fn a_permanently_failing_action_does_not_stop_later_drains() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool(&dir).await;
+        let started = start(
+            &pool,
+            Settings {
+                queue: 4_096,
+                interval_ms: 1,
+                batch: 500,
+            },
+        )
+        .unwrap();
+        let attempts = Arc::new(AtomicU64::new(0));
+        let broken = {
+            let attempts = attempts.clone();
+            action(move || {
+                let attempts = attempts.clone();
+                async move {
+                    attempts.fetch_add(1, Ordering::AcqRel);
+                    anyhow::bail!("this due row can never be written")
+                }
+            })
+        };
+        let later = Arc::new(AtomicU64::new(0));
+        let fine = {
+            let later = later.clone();
+            action(move || {
+                let later = later.clone();
+                async move {
+                    later.fetch_add(1, Ordering::AcqRel);
+                    Ok(())
+                }
+            })
+        };
+        submit(&pool, Record::Action("approval_expiry", broken))
+            .await
+            .unwrap();
+        submit(&pool, turn("u9", None, 42)).await.unwrap();
+        settled(started.writer()).await;
+        submit(&pool, turn("u9", None, 42)).await.unwrap();
+        submit(&pool, Record::Action("approval_expiry", fine))
+            .await
+            .unwrap();
+        settled(started.writer()).await;
+        assert_eq!(attempts.load(Ordering::Acquire), u64::from(MAX_ATTEMPTS));
+        assert_eq!(later.load(Ordering::Acquire), 1, "a later action ran");
+        assert_eq!(
+            used(&pool, REQUESTER, "u9", 42).await.unwrap(),
+            2,
+            "both drains wrote"
+        );
+        let stats = started.stop(STOP_DEADLINE).await;
+        assert_eq!(stats.skipped, 1);
     }
 }
