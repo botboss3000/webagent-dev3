@@ -1,7 +1,7 @@
 {
-  "_instructions": "Composer placement and control settings. Three rows of three cells; a cell lists control ids from web/chat/controls/<id>/ and a control the config does not name is not rendered. common.surface paints the bar: fill \"tint\" sits a step off the page background (darker in light, lighter in dark), margin_px is the gap to the panel edges (a number, or [top, right, bottom, left]). controls.default (or a named control) sets size_px / size_px_coarse (the circle), space_px (room around it, where the bar colour shows; neighbours sit two spaces apart) and hit_px (smallest touch target; the whole box already counts). Controls with no surface block are solid page-background circles with the theme's text colour.",
+  "_instructions": "Composer placement and control settings. Three rows of three cells; a cell lists control ids from web/chat/controls/<id>/ and a control the config does not name is not rendered. common.surface paints the bar: style \"glass\" (a recipe in config/web/styles.json) makes the \"tint\" fill 50% see-through and frosts the messages behind it, margin_px is the gap to the panel edges (a number, or [top, right, bottom, left]). controls.default (or a named control) sets size_px / size_px_coarse (the circle), space_px (room around it, where the bar colour shows; neighbours sit two spaces apart) and hit_px (smallest touch target; the whole box already counts). Controls with no surface block are solid page-background circles with the theme's text colour.",
   "common": {
-    "surface": { "fill": "tint", "margin_px": [0, 12, 12, 12] },
+    "surface": { "style": "glass", "fill": "tint", "margin_px": [0, 12, 12, 12] },
     "controls": {
       "default": { "size_px": 34, "size_px_coarse": 40, "space_px": 4, "hit_px": 44 },
       "input": { "label": "Message", "rows": 1 }

@@ -2,7 +2,8 @@
 // One schema for every painted element. A key set to null paints nothing; an omitted key
 // inherits the named style, then the component default. See docs/web-chat-config.json.
 
-const CONFIG = '/config/web/chat/chat-appearance.json';
+// Shared style recipes for every surface in web/ (flat, raised, floating, glass, ...).
+const CONFIG = '/config/web/styles.json';
 
 // Tone names are the only colour vocabulary a config may name; each resolves to one token.
 const TONES = {
@@ -76,11 +77,21 @@ function borderValue(spec) {
   return `var(--border-width) solid var(${tone || token})`;
 }
 
+// The light-catching edge of a glass or raised surface: a line along the top, or all round.
+const HIGHLIGHTS = {
+  top: 'inset 0 1px 0 0 var(--highlight)',
+  inner: 'inset 0 0 0 1px var(--highlight)',
+};
+
 function shadowValue(spec) {
   const level = spec.elevation;
-  if (!Number.isInteger(level) || level < 0 || level > 4) return null;
-  if (level === 0) return 'none';
-  return `var(--elevation-${level}-ambient), var(--elevation-${level}-drop), var(--elevation-${level}-contact)`;
+  const parts = [];
+  if (Number.isInteger(level) && level > 0 && level <= 4) {
+    parts.push(`var(--elevation-${level}-ambient), var(--elevation-${level}-drop), var(--elevation-${level}-contact)`);
+  }
+  if (HIGHLIGHTS[spec.highlight]) parts.push(HIGHLIGHTS[spec.highlight]);
+  if (parts.length) return parts.join(', ');
+  return level === 0 ? 'none' : null;
 }
 
 function backdropValue(spec) {

@@ -83,6 +83,14 @@ function startServer(admin, missing = []) {
         widget: {},
       }));
     }
+    // Style recipes: the glass recipe the composer bar names, as config/web/styles.json.
+    if (url.pathname === '/config/web/styles.json') {
+      return send(200, JSON.stringify({
+        styles: {
+          glass: { fill_alpha: 0.5, backdrop: { blur_px: 8, saturate: 1.4 }, elevation: 2, highlight: 'inner' },
+        },
+      }));
+    }
     // Bubbles: agent on the tint, user on the stronger tint, as config/web/chat/chat-messages.json.
     if (url.pathname === '/config/web/chat/chat-messages.json') {
       return send(200, JSON.stringify({
@@ -105,7 +113,7 @@ function startServer(admin, missing = []) {
         JSON.stringify({
           version: 2,
           common: {
-            surface: { fill: 'tint', margin_px: [0, 12, 12, 12] },
+            surface: { style: 'glass', fill: 'tint', margin_px: [0, 12, 12, 12] },
             controls: {
               default: { size_px: 34, size_px_coarse: 40, space_px: 4, hit_px: 44 },
               input: { label: 'Message', placeholder: null, rows: 1 },
@@ -477,6 +485,8 @@ for (const viewport of VIEWPORTS) {
               hasRule: Boolean(document.getElementById('surface-styles')),
               ruleLength: document.getElementById('surface-styles')?.textContent?.length ?? 0,
               border: styles.borderTopWidth,
+              backdrop: styles.backdropFilter,
+              shadow: styles.boxShadow,
               padding: styles.paddingTop,
               grid: el.querySelector('.composer-grid')?.getBoundingClientRect().height ?? 0,
               size: right[0]?.width ?? 0,
@@ -500,13 +510,18 @@ for (const viewport of VIEWPORTS) {
             `the radius follows one row of controls, not the bar height (${bar.radius} vs ${bar.tallest / 2})`,
           );
           // chat-footer.json fills the bar with the tint, one step off the page background.
-          assert.equal(bar.fillVar, 'var(--bg-tint)', `the bar takes the configured tint ${JSON.stringify(bar)}`);
+          assert.ok(bar.fillVar.includes('var(--bg-tint)'), `the bar takes the configured tint ${JSON.stringify(bar)}`);
           assert.notEqual(
             bar.background,
             await page.evaluate(() => getComputedStyle(document.body).backgroundColor),
             `the tinted bar stands apart from the page background ${JSON.stringify(bar)}`,
           );
-          assert.equal(bar.border, '0px', 'the bar has no border');
+          // The glass recipe: a half see-through tint, frosted backdrop and an inner highlight edge.
+          assert.equal(bar.surfaceName, 'glass', `the bar names the glass recipe ${JSON.stringify(bar)}`);
+          assert.match(bar.background, /\/ 0\.5\)$/, `the glass fill is half see-through ${JSON.stringify(bar)}`);
+          assert.equal(bar.backdrop, 'blur(8px) saturate(1.4)', `the glass frosts what is behind ${JSON.stringify(bar)}`);
+          assert.match(bar.shadow, /inset/, `the glass carries a highlight edge ${JSON.stringify(bar)}`);
+          assert.equal(bar.border, '0px', 'the glass edge is a highlight, not a border that changes the size');
           // controls.default: 34px circles with 4px of bar colour around each, so neighbours sit
           // 8px apart, a row is 42px tall, and the 44px hit_px reaches past the 42px box.
           assert.equal(bar.size, 34, `buttons take size_px ${JSON.stringify(bar)}`);
@@ -837,7 +852,7 @@ test('chat text stays readable in both themes and across a theme switch', async 
 });
 
 test('with no chat config the composer and bubbles use the coded defaults', async () => {
-  const missing = ['/config/web/chat/chat-footer.json', '/config/web/chat/chat-messages.json', '/config/web/chat/chat-appearance.json'];
+  const missing = ['/config/web/chat/chat-footer.json', '/config/web/chat/chat-messages.json', '/config/web/styles.json'];
   await withPage(true, async ({ browser, origin }) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     page.setDefaultTimeout(8000);

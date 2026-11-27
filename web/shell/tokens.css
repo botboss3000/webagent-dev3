@@ -39,8 +39,9 @@
   --danger-soft: rgba(var(--danger-rgb), 0.08);
   --danger-mid: rgba(var(--danger-rgb), 0.25);
 
-  /* Shadow ink */
+  /* Shadow ink, and the light-catching edge of glass and raised surfaces */
   --shadow-rgb: 0, 0, 0;
+  --highlight: rgba(255, 255, 255, 0.09);
   --border-width: 1px;
 
   /* Depth knob: every neutral shadow alpha is multiplied by --shadow-strength */
@@ -120,6 +121,7 @@ body.light-mode {
   --danger-mid: rgba(var(--danger-rgb), 0.25);
 
   --shadow-rgb: 120, 124, 135;
+  --highlight: rgba(255, 255, 255, 0.75);
 
   --elevation-1-ambient: 0 0 20px 0 rgba(var(--shadow-rgb), calc(0.07 * var(--shadow-strength)));
   --elevation-1-drop: 0 10px 24px -10px rgba(var(--shadow-rgb), calc(0.16 * var(--shadow-strength)));

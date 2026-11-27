@@ -116,16 +116,18 @@ test('press: shrink and wash on down, activate once, cancel on drag-off, vibrate
     const touch = (type, point) =>
       cdp.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [{ x: point.x, y: point.y }] : [] });
     await touch('touchStart', round);
-    await page.waitForTimeout(120);
+    await page.waitForFunction(() => window.__pulses.length === 1);
     await touch('touchEnd');
-    await page.waitForTimeout(400);
+    await page.waitForFunction(() => window.__pulses.length === 2);
     assert.deepEqual(await page.evaluate(() => window.__pulses), [10, 6], 'a tap pulses on down and release');
     assert.equal(await page.evaluate(() => window.__clicks), 2, 'a tap activates');
+    await page.evaluate(() => (window.__pulses = []));
     await touch('touchStart', round);
+    await page.waitForFunction(() => window.__pulses.length === 1);
     await touch('touchMove', { x: round.x + 80, y: round.y });
     await touch('touchEnd');
     await page.waitForTimeout(400);
-    assert.deepEqual(await page.evaluate(() => window.__pulses), [10, 6, 10], 'a cancelled touch pulses only on down');
+    assert.deepEqual(await page.evaluate(() => window.__pulses), [10], 'a cancelled touch pulses only on down');
     assert.equal(await page.evaluate(() => window.__clicks), 2, 'a cancelled touch does not activate');
 
     assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);

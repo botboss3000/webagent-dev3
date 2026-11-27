@@ -11,6 +11,7 @@ import { consumeBack } from './history-back.js';
 import { installEnvironment } from './environment.js';
 import { installViewport } from './viewport.js';
 import { installPress } from '../components/press/press.js';
+import { loadSharedStyles } from '../components/appearance/appearance.js';
 
 // The phone header switch shows a chat bubble on the panel and a back chevron on chat.
 const CHAT_ICON =
@@ -281,6 +282,8 @@ async function renderRoute() {
 /* ── Boot ── */
 async function boot() {
   void installPress();
+  // Fetch the style recipes before any surface mounts, so a recipe never lands a frame late.
+  void loadSharedStyles();
   applyTheme();
   applyCollapse();
 
