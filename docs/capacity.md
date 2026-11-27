@@ -138,6 +138,7 @@ weight to the shares that produce it. Check the result in
 | Run ceiling | same file, `scheduler.max_active_runs` | 10 | Agent runs executing at once on the whole server, across all loops. 1–64. | Read when the loop process starts. |
 | Background workers | same file, `scheduler.max_background_workers` | 4 | Background tasks (detached tool calls, follow-ups) at once, per loop process. | Loop start. |
 | Media requests | same file, `scheduler.max_media_requests` | 8 | Media (voice, images) requests at once. | Loop start. |
+| Slot recount interval | same file, `scheduler.slot_reconcile_seconds` (absent = 30) | 30 | Seconds between the periodic full recounts of run slots in each API and loop process (section 4b). 5–3600. | Read live before each wait. |
 | Administrator reserve | `config/access/policy.json`, `run_limits.reserved_admin_runs` | 1 | Run slots ordinary accounts cannot take, so an administrator can always start a run. | Read live. |
 | Per-agent cap | same file, `run_limits.max_active_runs_per_agent` | `null` = half the run ceiling, at least 2 | Active runs one agent may have at once for non-administrators. | Read live. |
 | Command budgets | same file, `run_limits.concurrent_commands_per_run` (2), `concurrent_commands_per_user` (4), `command_cpu_seconds_per_run` (3600), `command_cpu_seconds_per_user_day` (14400) | as shown | How many shell commands run at once and how much processor time they may use. | Read live. |
@@ -337,6 +338,28 @@ in `config/engine/loop-runtime.json`. A full queue makes the run step wait; noth
 - **Limits stay safe:** the daily-limit check adds the process's queued turns. Another loop
   process's turns are seen after its next drain, so a requester on several loops can pass a daily
   limit by at most one model call per loop, as calls already in flight could before.
+
+## 4b. When run slots are recounted (admission-lock R5)
+
+A full recount (`reconcile_requester_slots`, every account changed since the last one) runs once
+when a process is ready (no longer after a fixed minute: the open-account-database cap bounds what it
+and the start-up scans open together), then every `scheduler.slot_reconcile_seconds`, after each
+finished run (the loop's writer, section 4a) and before a reservation is refused (then it counts
+again; only that second refusal is final and raises the owner's alert). A reservation below every
+limit does not walk the accounts: it waits only for the start-up recount and, in its own
+transaction before counting, takes back the set-aside slot of every run resumed since (paused,
+stopped, parked or in recovery, now going again).
+
+- **Freed slots** (finished runs) can stay counted until the next recount: stricter only, and a
+  refusal recounts first, so no request is refused because of it.
+- **What can still be under-counted:** an open run with no slot row at all is counted at the latest
+  one interval later (default 30 s). Every admission path reserves its slot in `app.db` before the
+  account transaction that writes the run commits, so this needs a lost or restored `app.db`, a
+  process stalled for more than 600 s between those two commits (the left-behind sweep frees the
+  slot first), or a run from before slots existed. A failed run that is resumed takes its slot back
+  at its claim or at the next recount.
+- **Counters:** `GET /api/v3/admin/system/admission` reports `reconcile_pass` (count, time),
+  `retake_check` (time), `refusal_passes` and the rest of the admission counters.
 
 ## 5. More than one machine
 

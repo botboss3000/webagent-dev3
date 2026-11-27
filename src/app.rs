@@ -1183,7 +1183,12 @@ async fn serve_loop(app: App, lock: Option<std::fs::File>, stop: CancellationTok
     recover(&app, true).await?;
     app.ready.store(true, Ordering::Release);
     let slots = app.store.clone();
-    tokio::spawn(async move { slots.prime_requester_slots().await });
+    let runtime_path = app.runtime_path.clone();
+    tokio::spawn(async move {
+        slots
+            .prime_requester_slots(move || slot_reconcile_interval(&runtime_path))
+            .await
+    });
     // Load the local inference model and embed the skill catalog before the first message;
     // best effort, so a failure only slows the first list_skills. Loop 0 only: the model is
     // loaded once for the installation, not once per loop.
@@ -1280,6 +1285,16 @@ async fn serve_loop(app: App, lock: Option<std::fs::File>, stop: CancellationTok
     Ok(())
 }
 
+/// Admission-lock R5: the wait between periodic requester-slot reconcile passes, read live
+/// from the runtime file (`scheduler.slot_reconcile_seconds`); an unreadable file keeps the
+/// default.
+fn slot_reconcile_interval(path: &std::path::Path) -> Duration {
+    Duration::from_secs(loop_runtime::Config::read(path).map_or(
+        webagent_engine::runtime::config::DEFAULT_SLOT_RECONCILE_SECONDS,
+        |config| config.scheduler.slot_reconcile_seconds,
+    ))
+}
+
 /// The HTTP API; `close_pools` is false when a loop in this process still needs them.
 async fn serve_api(app: App, close_pools: bool, stop: CancellationToken) -> Result<()> {
     restore_worker_control(&app).await?;
@@ -1290,7 +1305,12 @@ async fn serve_api(app: App, close_pools: bool, stop: CancellationToken) -> Resu
     .await?;
     tracing::info!("WebAgent v3 API ready");
     let slots = app.store.clone();
-    tokio::spawn(async move { slots.prime_requester_slots().await });
+    let runtime_path = app.runtime_path.clone();
+    tokio::spawn(async move {
+        slots
+            .prime_requester_slots(move || slot_reconcile_interval(&runtime_path))
+            .await
+    });
     let notification_relay = tokio::spawn(futures_util::FutureExt::boxed(
         api::notifications::service(app.clone()),
     ));

@@ -349,6 +349,9 @@ async fn the_sixth_of_six_admitted_at_once_waits_for_a_place() {
         .await
         .unwrap();
     app.store.release_run_place(ended).await.unwrap();
+    // The loop's writer runs a full pass after a run finishes (admission-lock R5: a claim no
+    // longer runs one itself).
+    app.store.reconcile_requester_slots().await.unwrap();
     let (owner, run) = &waiting[0];
     assert!(owner
         .requester_claim_ready_within(run, "loop-test", capacity(10))

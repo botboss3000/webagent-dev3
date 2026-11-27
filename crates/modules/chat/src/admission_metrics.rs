@@ -76,6 +76,10 @@ pub static RECONCILE_PASS: Timer = Timer::new();
 pub static RECONCILE_ACCOUNTS: AtomicU64 = AtomicU64::new(0);
 /// Reconcile callers that took the result of a pass another caller ran after they arrived.
 pub static RECONCILE_SHARED: AtomicU64 = AtomicU64::new(0);
+/// The check before each count for set-aside slots whose run is going again (R5).
+pub static RETAKE_CHECK: Timer = Timer::new();
+/// Reservations that would have been refused and ran a full pass before counting again (R5).
+pub static REFUSAL_PASSES: AtomicU64 = AtomicU64::new(0);
 /// The slot reserve's own `app.db` write transaction, from begin to commit.
 pub static SLOT_TRANSACTION: Timer = Timer::new();
 
@@ -93,6 +97,8 @@ pub fn report() -> Value {
         "reconcile_accounts": RECONCILE_ACCOUNTS.load(Relaxed),
         "reconcile_shared": RECONCILE_SHARED.load(Relaxed),
         "slot_transaction": SLOT_TRANSACTION.report(),
+        "retake_check": RETAKE_CHECK.report(),
+        "refusal_passes": REFUSAL_PASSES.load(Relaxed),
     })
 }
 
@@ -123,10 +129,12 @@ mod tests {
             "reconcile_wait",
             "reconcile_pass",
             "slot_transaction",
+            "retake_check",
         ] {
             assert!(report[name]["count"].is_u64(), "{name}");
         }
         assert!(report["reconcile_accounts"].is_u64());
         assert!(report["reconcile_shared"].is_u64());
+        assert!(report["refusal_passes"].is_u64());
     }
 }

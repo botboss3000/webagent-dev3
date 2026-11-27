@@ -65,6 +65,15 @@ pub struct Scheduler {
     /// Most records in one of the writer's transactions (1 to 5,000).
     #[serde(default = "default_writer_batch")]
     pub writer_batch: usize,
+    /// Seconds between the periodic full passes of the requester-slot reconcile (5 to 3,600;
+    /// admission-lock R5), read live before each wait.
+    #[serde(default = "default_slot_reconcile_seconds")]
+    pub slot_reconcile_seconds: u64,
+}
+/// Default seconds between periodic requester-slot reconcile passes.
+pub const DEFAULT_SLOT_RECONCILE_SECONDS: u64 = 30;
+fn default_slot_reconcile_seconds() -> u64 {
+    DEFAULT_SLOT_RECONCILE_SECONDS
 }
 fn default_writer_queue() -> usize {
     crate::usage_writer::DEFAULT_QUEUE
@@ -276,6 +285,7 @@ impl<C: SchemaCatalog> Default for Config<C> {
                 writer_queue: default_writer_queue(),
                 writer_interval_ms: default_writer_interval_ms(),
                 writer_batch: default_writer_batch(),
+                slot_reconcile_seconds: default_slot_reconcile_seconds(),
             },
             context: Context {
                 max_context_bytes: 262144,
@@ -362,6 +372,7 @@ impl<C: SchemaCatalog> Config<C> {
             || !(16..=65_536).contains(&self.scheduler.writer_queue)
             || !(1..=1_000).contains(&self.scheduler.writer_interval_ms)
             || !(1..=5_000).contains(&self.scheduler.writer_batch)
+            || !(5..=3_600).contains(&self.scheduler.slot_reconcile_seconds)
             || self.cache.document_budget_bytes > 268435456
             || self.cache.context_budget_bytes > 67108864
         {

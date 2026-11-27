@@ -268,6 +268,29 @@
       "min": 0,
       "max": 1000,
       "bounds": "proposed"
+    },
+    {
+      "id": "loop.scheduler.slot_reconcile_seconds",
+      "description": "Seconds between the server's periodic recount of run slots, which gives back the places of finished runs and counts runs left without one.",
+      "type": "integer",
+      "pointer": "/scheduler/slot_reconcile_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "recount run slots every minute",
+        "give back finished runs' places sooner",
+        "run slot check every 10 seconds"
+      ],
+      "areas": [
+        "server",
+        "performance",
+        "runs"
+      ],
+      "unit": "seconds",
+      "min": 5,
+      "max": 3600,
+      "bounds": "validator"
     }
   ],
   "excluded": {

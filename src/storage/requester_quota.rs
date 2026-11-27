@@ -1,5 +1,20 @@
 //! Application-wide requester slots. An absent canonical commit stays reserved for
 //! [`LEFT_BEHIND_SECONDS`]; after that a slot whose run is in no account's run index is given back.
+//!
+//! When the slot table is brought up to date (admission-lock R5): a full pass (every account
+//! changed since the last one) runs once at start-up, then every
+//! `scheduler.slot_reconcile_seconds` (live setting, default 30), after each finished run (the
+//! loop's writer), and before a reservation is refused (then the count is taken again). A
+//! reservation below every limit does not walk the accounts: it waits only for the start-up
+//! pass and first takes back, in its own transaction, the set-aside slot of every run resumed
+//! since (a cheap check of the `released=2` rows), so a resumed run is counted before a new one.
+//! Freed slots can therefore stay counted until the next pass, which is only stricter.
+//! The case that remains: an open run with no slot row at all is counted at the latest one
+//! periodic interval later. Reserve-before-create rules it out on every admission path (the slot
+//! commits in `app.db` before the account transaction that writes the run, `participation.rs`
+//! `activate_message` then `admit_shared_message`'s commit), so it needs a lost or restored
+//! `app.db`, a process stalled for [`LEFT_BEHIND_SECONDS`] between those two commits (the
+//! left-behind sweep then frees the slot first), or a run from before slots existed.
 use super::*;
 /// How long a held slot whose run is not (or no longer) in its account's run index keeps its
 /// place: admission takes the slot before the run's own commit, so a younger one may be an
@@ -158,16 +173,31 @@ impl Store {
         }
         Ok(())
     }
-    /// The first reconcile of a process reads every account (nothing is marked applied yet);
-    /// run it once soon after start-up so no request waits for it. It waits a minute so it
-    /// does not open every account while the start-up passes (the scan's first look, storage
-    /// limits) still hold theirs: each open connection is a thread, and together they reached
-    /// the container's task limit. A failure only leaves that work to the first admission.
-    pub(crate) async fn prime_requester_slots(&self) {
-        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-        if let Err(error) = self.reconcile_requester_slots().await {
-            tracing::warn!("Requester slot reconciliation deferred: {error}");
+    /// The start-up pass, as soon as the process reports ready, then a pass every
+    /// `interval()` (read live before each wait). The first pass of a process reads every
+    /// account (nothing is marked applied yet); reservations wait for it instead of walking
+    /// the accounts themselves. It no longer waits a minute first: the cap on connected account
+    /// databases (`user_database_pools.max_connected`) bounds what it and the start-up scans
+    /// open together, which the minute's wait was for before that cap existed.
+    pub(crate) async fn prime_requester_slots(&self, interval: impl Fn() -> std::time::Duration) {
+        loop {
+            if let Err(error) = self.reconcile_requester_slots().await {
+                tracing::warn!("Requester slot reconciliation deferred: {error}");
+            }
+            tokio::time::sleep(interval()).await;
         }
+    }
+    /// Wait until this process has finished one full pass for this state root (the start-up
+    /// pass): it is the one that counts runs a crash left without a slot. A caller shares the
+    /// pass in flight (any completed pass serves) instead of starting a second walk; only when
+    /// none has started does it run one itself.
+    async fn first_pass_done(&self) -> Result<()> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let flight = reconcile_flight(&self.root);
+        if flight.completed.load(SeqCst) > 0 {
+            return Ok(());
+        }
+        self.reconcile_after(&flight, 0).await
     }
     /// Bring the slot table up to date with every account changed since the last pass.
     ///
@@ -181,6 +211,12 @@ impl Store {
         let flight = reconcile_flight(&self.root);
         // Read before waiting: a pass numbered above this began after this caller arrived.
         let arrived = flight.started.load(SeqCst);
+        self.reconcile_after(&flight, arrived).await
+    }
+    /// Take `flight`'s lock and return once a pass numbered above `arrived` has finished,
+    /// running it here unless another caller's did.
+    async fn reconcile_after(&self, flight: &ReconcileFlight, arrived: u64) -> Result<()> {
+        use std::sync::atomic::Ordering::SeqCst;
         let waiting = webagent_chat::admission_metrics::RECONCILE_WAIT.start();
         let _one = flight.lock.lock().await;
         drop(waiting);
@@ -306,10 +342,21 @@ impl Store {
             .await?;
             for rid in open {
                 let slotted: Option<i64> =
-                    sqlx::query_scalar("SELECT 1 FROM requester_run_slots WHERE run_id=?")
+                    sqlx::query_scalar("SELECT released FROM requester_run_slots WHERE run_id=?")
                         .bind(&rid)
                         .fetch_optional(&self.app_pool)
                         .await?;
+                // A finished run resumed (its slot given back) is counted again.
+                if slotted == Some(1) {
+                    records.push((
+                        rid,
+                        owner.clone(),
+                        owner.clone(),
+                        String::new(),
+                        Slot::Retake,
+                    ));
+                    continue;
+                }
                 if slotted.is_some() {
                     continue;
                 }
@@ -457,7 +504,7 @@ impl Store {
                         .await?;
                 }
                 Slot::Retake => {
-                    sqlx::query("UPDATE requester_run_slots SET released=0,sequence=(SELECT COALESCE(MAX(sequence),0)+1 FROM requester_run_slots),reserved_at=? WHERE run_id=? AND owner_id=? AND released=2")
+                    sqlx::query("UPDATE requester_run_slots SET released=0,sequence=(SELECT COALESCE(MAX(sequence),0)+1 FROM requester_run_slots),reserved_at=? WHERE run_id=? AND owner_id=? AND released IN (1,2)")
                         .bind(now)
                         .bind(rid)
                         .bind(owner)
@@ -473,6 +520,16 @@ impl Store {
         tx.commit().await?;
         Self::mark_seen("requester_slots", changed)
     }
+    /// A finished run resumed (admission-lock R5): its given-back slot becomes set aside, so
+    /// the next reservation's check takes it back before counting.
+    pub(crate) async fn set_aside_given_back_slot(&self, run: &str) -> Result<()> {
+        self.requester_slots_schema().await?;
+        sqlx::query("UPDATE requester_run_slots SET released=2 WHERE run_id=? AND released=1")
+            .bind(run)
+            .execute(&self.app_pool)
+            .await?;
+        Ok(())
+    }
     pub(crate) async fn reserve_requester_run(&self, run: &Value) -> Result<()> {
         self.reserve_requester_slot(run).await.map(|_| ())
     }
@@ -484,7 +541,53 @@ impl Store {
     /// it was stopped, paused or parked takes it again without that check (it then waits its
     /// turn at claim, so resuming never fails or loses work).
     async fn reserve_requester_slot(&self, run: &Value) -> Result<access::authority::LiveAccess> {
-        self.reconcile_requester_slots().await?;
+        self.first_pass_done().await?;
+        match self.reserve_counted(run, false).await {
+            // Admission-lock R5: a refusal may rest on a slot freed since the last pass. Bring
+            // the table up to date (a pass that starts after this caller arrived) and count
+            // again; only that second refusal is final and raises the owner's alert.
+            Err(error) if limit_refusal(&error) => {
+                webagent_chat::admission_metrics::REFUSAL_PASSES
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                self.reconcile_requester_slots().await?;
+                self.reserve_counted(run, true).await
+            }
+            reserved => reserved,
+        }
+    }
+    /// The slots set aside (`released=2`) whose run is going again in its owner's run index
+    /// (resumed, retried or approved since the last pass), read before the reservation's
+    /// transaction so no account is opened while it holds the `app.db` writer.
+    async fn resumed_set_aside(&self) -> Result<Vec<(String, String)>> {
+        let _check = webagent_chat::admission_metrics::RETAKE_CHECK.start();
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT run_id,owner_id FROM requester_run_slots WHERE released=2")
+                .fetch_all(&self.app_pool)
+                .await?;
+        let mut resumed = Vec::new();
+        for (rid, owner) in rows {
+            let pool = self.for_user(&owner).await?.pool.clone();
+            let status: Option<String> =
+                sqlx::query_scalar("SELECT status FROM run_index WHERE id=?")
+                    .bind(&rid)
+                    .fetch_optional(&pool)
+                    .await?;
+            if matches!(
+                status.as_deref(),
+                Some("queued" | "running" | "waiting_approval" | "waiting_external")
+            ) {
+                resumed.push((rid, owner));
+            }
+        }
+        Ok(resumed)
+    }
+    /// One counted reservation (see [`Self::reserve_requester_slot`]); `alert` raises the
+    /// owner's alert on a refusal.
+    async fn reserve_counted(
+        &self,
+        run: &Value,
+        alert: bool,
+    ) -> Result<access::authority::LiveAccess> {
         let rid = run["id"]
             .as_str()
             .ok_or_else(|| anyhow!("Run id missing"))?;
@@ -506,6 +609,9 @@ impl Store {
         };
         let mut owner_alert = None;
         let mut agent_alerts = Vec::new();
+        // Checked once per state root and process; a pass normally made it already.
+        self.requester_slots_schema().await?;
+        let resumed = self.resumed_set_aside().await?;
         let slot_transaction = webagent_chat::admission_metrics::SLOT_TRANSACTION.start();
         let mut tx = self.app_pool.begin().await?;
         // Force app writer ownership before reading count; two canonical owners must
@@ -514,13 +620,22 @@ impl Store {
             .bind(rid)
             .execute(&mut *tx)
             .await?;
+        // A resumed run is counted before this one: its set-aside slot is taken back in this
+        // transaction, before any count (the Retake of a full pass, for these rows only).
+        for (resumed_rid, owner) in &resumed {
+            sqlx::query("UPDATE requester_run_slots SET released=0,sequence=(SELECT COALESCE(MAX(sequence),0)+1 FROM requester_run_slots),reserved_at=? WHERE run_id=? AND owner_id=? AND released=2")
+                .bind(now)
+                .bind(resumed_rid)
+                .bind(owner)
+                .execute(&mut *tx)
+                .await?;
+        }
         let existing=sqlx::query("SELECT requester_id,owner_id,session_id,released FROM requester_run_slots WHERE run_id=?").bind(rid).fetch_optional(&mut *tx).await?;
         if let Some(row) = existing {
             let released = row.get::<i64, _>("released");
             if row.get::<String, _>("requester_id") != actor
                 || row.get::<String, _>("owner_id") != self.current_user_id()
                 || row.get::<String, _>("session_id") != sid
-                || released == 1
                 || matches!(
                     run["status"].as_str(),
                     Some("completed" | "cancelled" | "failed")
@@ -528,7 +643,9 @@ impl Store {
             {
                 return Err(anyhow!("Requester reservation mismatch"));
             }
-            if released == 2 {
+            // A finished run whose slot was given back and that runs again (a failed run
+            // resumed) takes it again like a set-aside one, without the limits' check.
+            if released == 1 || released == 2 {
                 sqlx::query("UPDATE requester_run_slots SET released=0,sequence=(SELECT COALESCE(MAX(sequence),0)+1 FROM requester_run_slots),first_at=?,reserved_at=? WHERE run_id=?")
                     .bind(first_at)
                     .bind(now)
@@ -562,7 +679,7 @@ impl Store {
                 Ok(alerts) => alerts,
                 Err(error) => {
                     drop(tx);
-                    if let Some((kind, limit)) = refused_alert(&access, &error) {
+                    if let Some((kind, limit)) = refused_alert(&access, &error).filter(|_| alert) {
                         self.owner_alert(&access, &kind, 100, limit).await;
                     }
                     return Err(error);
@@ -575,13 +692,15 @@ impl Store {
                     .await?;
                 if going >= i64::from(runs) {
                     drop(tx);
-                    self.owner_alert(
-                        &access,
-                        webagent_engine::usage_ledger::ALERT_RUNS,
-                        100,
-                        runs,
-                    )
-                    .await;
+                    if alert {
+                        self.owner_alert(
+                            &access,
+                            webagent_engine::usage_ledger::ALERT_RUNS,
+                            100,
+                            runs,
+                        )
+                        .await;
+                    }
                     return Err(anyhow!(OWNER_RUNS_FULL));
                 }
                 let before = u64::try_from(going).unwrap_or(0);
@@ -1218,6 +1337,9 @@ mod tests {
         two.reconcile_requester_slots().await.unwrap();
         let legacy = run("legacy", &actor);
         one.put("run:legacy", &legacy).await.unwrap();
+        // Admission-lock R5: a run without any slot row is counted by the next full pass
+        // (periodic, after a finished run, or before a refusal), no longer by every reservation.
+        two.reconcile_requester_slots().await.unwrap();
         assert!(two
             .reserve_requester_run(&run("blocked-by-legacy", &actor))
             .await
@@ -2298,5 +2420,282 @@ mod tests {
             drop(guard);
         });
         reserved.unwrap();
+    }
+    // Admission-lock R5: recount only before a refusal, retake check before every count,
+    // start-up and periodic passes.
+    fn passes(store: &Store) -> u64 {
+        reconcile_flight(&store.root)
+            .started
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn with_status(run: &Value, status: &str) -> Value {
+        let mut run = run.clone();
+        run["status"] = json!(status);
+        run
+    }
+    async fn released(store: &Store, rid: &str) -> Option<i64> {
+        sqlx::query_scalar("SELECT released FROM requester_run_slots WHERE run_id=?")
+            .bind(rid)
+            .fetch_optional(&store.app_pool)
+            .await
+            .unwrap()
+    }
+    /// A run is set aside (paused), then resumed the way the resume route does it (its status
+    /// only; no reservation).
+    async fn paused_then_resumed(store: &Store, run: &Value) {
+        let rid = run["id"].as_str().unwrap();
+        store
+            .put(&format!("run:{rid}"), &with_status(run, "paused"))
+            .await
+            .unwrap();
+        store.reconcile_requester_slots().await.unwrap();
+        assert_eq!(
+            released(store, rid).await,
+            Some(2),
+            "set aside while paused"
+        );
+        store
+            .put(&format!("run:{rid}"), &with_status(run, "queued"))
+            .await
+            .unwrap();
+    }
+
+    /// At the limit, a run resumed since the last pass is counted before a new one: the new
+    /// one is refused (after one recount), and the resumed run holds its slot again.
+    #[tokio::test]
+    async fn a_resumed_run_is_counted_before_a_new_one_at_the_limit() {
+        let (_root, one, _two, actor) = setup().await;
+        let first = run("first", &actor);
+        one.reserve_requester_run(&first).await.unwrap();
+        paused_then_resumed(&one, &first).await;
+        let before = passes(&one);
+        let refused = one
+            .reserve_requester_run(&run("second", &actor))
+            .await
+            .unwrap_err();
+        assert!(limit_refusal(&refused), "{refused}");
+        assert_eq!(passes(&one), before + 1, "a refusal recounts once");
+        assert_eq!(released(&one, "first").await, Some(0));
+    }
+
+    /// Below the limit no reservation walks the accounts: a resumed run is taken back by the
+    /// check alone, and other reservations run no pass either.
+    #[tokio::test]
+    async fn below_the_limit_no_reservation_runs_a_full_pass() {
+        let (_root, one, two, actor) = setup().await;
+        level_runs(&one, "shared_default", 3).await;
+        let first = run("first", &actor);
+        one.reserve_requester_run(&first).await.unwrap();
+        paused_then_resumed(&one, &first).await;
+        let before = passes(&one);
+        one.reserve_requester_run(&run("second", &actor))
+            .await
+            .unwrap();
+        two.reserve_requester_run(&run("third", two.current_user_id()))
+            .await
+            .unwrap();
+        assert_eq!(passes(&one), before, "no full pass below the limit");
+        assert_eq!(
+            released(&one, "first").await,
+            Some(0),
+            "taken back by the check"
+        );
+    }
+
+    /// A run finished just before is seen on the refusal path: the first count refuses on its
+    /// stale slot, the recount frees it, and the reservation is admitted.
+    #[tokio::test]
+    async fn a_run_finished_just_before_is_seen_before_refusing() {
+        let (_root, one, _two, actor) = setup().await;
+        let first = run("first", &actor);
+        one.reserve_requester_run(&first).await.unwrap();
+        one.put("run:first", &with_status(&first, "completed"))
+            .await
+            .unwrap();
+        let before = passes(&one);
+        one.reserve_requester_run(&run("second", &actor))
+            .await
+            .unwrap();
+        assert_eq!(passes(&one), before + 1);
+    }
+
+    /// Reservations at the limit at once never exceed it, though each refusal recounts.
+    #[tokio::test]
+    async fn reservations_at_once_at_the_limit_never_exceed_it() {
+        let (_root, one, two, actor) = setup().await;
+        one.reconcile_requester_slots().await.unwrap();
+        let runs: Vec<Value> = (0..4)
+            .map(|n| run(&format!("at-once-{n}"), &actor))
+            .collect();
+        let results = futures_util::future::join_all(runs.iter().enumerate().map(|(n, run)| {
+            let store = if n % 2 == 0 { &one } else { &two };
+            store.reserve_requester_run(run)
+        }))
+        .await;
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        let held: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM requester_run_slots WHERE requester_id=? AND released=0",
+        )
+        .bind(&actor)
+        .fetch_one(&one.app_pool)
+        .await
+        .unwrap();
+        assert_eq!(held, 1);
+    }
+
+    /// An open run left without any slot row (as after a lost `app.db`) is counted by the
+    /// next periodic pass: the pass after it appeared holds a slot for it.
+    #[tokio::test]
+    async fn the_periodic_pass_counts_a_run_left_without_a_slot() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (_root, one, _two, actor) = setup().await;
+        let flight = reconcile_flight(&one.root);
+        let ticking = one.clone();
+        let ticker = tokio::spawn(async move {
+            ticking
+                .prime_requester_slots(|| std::time::Duration::from_millis(50))
+                .await
+        });
+        let wait_for = |target: u64| {
+            let flight = flight.clone();
+            async move {
+                tokio::time::timeout(std::time::Duration::from_secs(60), async {
+                    while flight.completed.load(SeqCst) < target {
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .expect("the periodic pass runs");
+            }
+        };
+        wait_for(1).await;
+        let orphan = run("orphan", &actor);
+        one.put("run:orphan", &orphan).await.unwrap();
+        assert_eq!(released(&one, "orphan").await, None);
+        let next = flight.started.load(SeqCst) + 1;
+        wait_for(next).await;
+        ticker.abort();
+        assert_eq!(released(&one, "orphan").await, Some(0));
+    }
+
+    /// While the start-up pass runs, a reservation waits for it and starts no second pass.
+    #[tokio::test]
+    async fn a_reservation_during_the_start_up_pass_waits_and_starts_no_second() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (_root, one, _two, actor) = setup().await;
+        let flight = reconcile_flight(&one.root);
+        assert_eq!(flight.started.load(SeqCst), 0);
+        let start_up = flight.lock.lock().await;
+        let pass = flight.started.fetch_add(1, SeqCst) + 1;
+        let first = run("first", &actor);
+        let mut reserving = Box::pin(one.reserve_requester_run(&first));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(20), &mut reserving)
+                .await
+                .is_err()
+        );
+        flight.completed.store(pass, SeqCst);
+        drop(start_up);
+        reserving.await.unwrap();
+        assert_eq!(flight.started.load(SeqCst), 1, "no second pass");
+    }
+
+    /// A failed run that is resumed takes its given-back slot again: before R5 its claim was
+    /// refused ("Requester reservation mismatch") and it was never counted. Counted at once when
+    /// the resume route marks it, or at the next pass when it did not.
+    #[tokio::test]
+    async fn a_resumed_failed_run_is_counted_and_can_start() {
+        let (_root, one, _two, actor) = setup().await;
+        let first = run("first", &actor);
+        let resumed = with_status(&first, "queued");
+        one.reserve_requester_run(&first).await.unwrap();
+        let fail = || {
+            let (one, first, resumed) = (&one, &first, &resumed);
+            async move {
+                one.put("run:first", &with_status(&first, "failed"))
+                    .await
+                    .unwrap();
+                one.reconcile_requester_slots().await.unwrap();
+                assert_eq!(
+                    released(&one, "first").await,
+                    Some(1),
+                    "given back when it failed"
+                );
+                one.put("run:first", resumed).await.unwrap();
+            }
+        };
+        // Its claim takes the given-back slot again (before R5: "Requester reservation mismatch").
+        fail().await;
+        one.requester_claim_ready_within(&resumed, "loop-test", capacity(10))
+            .await
+            .unwrap();
+        assert_eq!(released(&one, "first").await, Some(0));
+        // Without the resume route's mark (a crash in between) the next pass takes it back.
+        fail().await;
+        one.reconcile_requester_slots().await.unwrap();
+        assert_eq!(released(&one, "first").await, Some(0));
+        // With the route's mark it is counted before a new one at the limit.
+        fail().await;
+        one.set_aside_given_back_slot("first").await.unwrap();
+        let refused = one
+            .reserve_requester_run(&run("second", &actor))
+            .await
+            .unwrap_err();
+        assert!(limit_refusal(&refused), "{refused}");
+        assert_eq!(released(&one, "first").await, Some(0));
+    }
+
+    /// Every caller that builds a new run (`prepare_message`, `prepare_followup`) hands it to a
+    /// writer that reserves its slot before the run is written (admission, first message,
+    /// follow-up entry): reserve-before-create is what keeps runs without a slot out of the
+    /// count. A new caller must do the same, then be listed here.
+    #[test]
+    fn every_new_run_reaches_a_reserving_writer() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut found = std::collections::BTreeSet::new();
+        let mut dirs = vec![root.join("src"), root.join("crates")];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                let name = path.to_string_lossy().into_owned();
+                if !name.ends_with(".rs") || name.ends_with("tests.rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                // Built so this test's own source does not match.
+                let calls = [
+                    concat!("prepare_", "message("),
+                    concat!("prepare_", "followup("),
+                ];
+                if text.lines().any(|line| {
+                    calls.iter().any(|call| line.contains(call)) && !line.contains("fn prepare_")
+                }) {
+                    found.insert(
+                        path.strip_prefix(root)
+                            .unwrap()
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                }
+            }
+        }
+        let reviewed: std::collections::BTreeSet<String> = [
+            "crates/modules/chat/host/api/message_admission.rs",
+            "crates/modules/chat/host/followup_queue.rs",
+            "crates/modules/chat/host/session_messaging.rs",
+            "crates/modules/extensions/host/modules.rs",
+            "src/api/direct_messages.rs",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(
+            found, reviewed,
+            "check each new caller reserves before it writes the run"
+        );
     }
 }

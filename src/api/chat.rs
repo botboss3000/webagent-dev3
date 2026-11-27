@@ -779,6 +779,14 @@ pub(crate) async fn command(
         }
         return Err(error.into());
     }
+    if action == "resume" {
+        // A failed run gave its slot back: mark it set aside, so the next reservation's check
+        // counts the resumed run before a new one (admission-lock R5). Best effort: the next
+        // full recount takes it back too.
+        if let Err(error) = app.store.set_aside_given_back_slot(&id).await {
+            tracing::warn!(run = %id, %error, "Resumed run's slot not marked set aside");
+        }
+    }
     if resolved {
         // The reviewer's decision resolves the uncertain write that held the queue.
         if let Some(sid) = result["session_id"].as_str() {
