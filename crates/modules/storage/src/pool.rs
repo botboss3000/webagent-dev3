@@ -218,6 +218,17 @@ async fn set_up_schema(pool: SqlitePool, events: bool, runs: bool) -> Result<Sql
         )
         .execute(&pool)
         .await?;
+        // The storage values the member process runs with ([`in_force`]), written once at its
+        // start; read only by the administrator's Capacity answer.
+        let member_columns = sqlx::query("PRAGMA table_info(loop_members)")
+            .fetch_all(&pool)
+            .await?;
+        if !member_columns
+            .iter()
+            .any(|row| row.get::<String, _>("name") == "settings")
+        {
+            add_column(&pool, "loop_members", "settings", "TEXT").await?;
+        }
     }
     if runs {
         sqlx::raw_sql("CREATE TABLE IF NOT EXISTS action_lock(singleton INTEGER PRIMARY KEY CHECK(singleton=1),revision INTEGER NOT NULL); INSERT OR IGNORE INTO action_lock VALUES(1,0); CREATE TABLE IF NOT EXISTS action_index(id TEXT PRIMARY KEY,resource TEXT NOT NULL,intent_key TEXT NOT NULL,state TEXT NOT NULL); CREATE INDEX IF NOT EXISTS action_intent ON action_index(resource,intent_key);").execute(&pool).await?;
@@ -617,6 +628,33 @@ pub fn set_connect_wait_ms(millis: u64) {
 /// How long a request waits for a free account-database slot.
 pub fn connect_wait_ms() -> u64 {
     CONNECT_WAIT_MS.load(Ordering::Relaxed)
+}
+
+/// Threads in the runtime's blocking pool (`process.max_blocking_threads`), recorded by `main`
+/// when it builds the runtime; 0 until then. Reported only ([`in_force`]).
+static MAX_BLOCKING_THREADS: AtomicUsize = AtomicUsize::new(0);
+
+/// Record the blocking-pool size the runtime was built with.
+pub fn set_max_blocking_threads(threads: usize) {
+    MAX_BLOCKING_THREADS.store(threads, Ordering::Relaxed);
+}
+
+/// The storage bounds this process runs with (each read once at its start) and its container's
+/// task limit (`null` when unlimited or unreadable): what the settings file said when the
+/// process started, not what it says now. Read-only report for the administrator.
+pub fn in_force() -> serde_json::Value {
+    let tasks_max = std::fs::read_to_string("/sys/fs/cgroup/pids.max")
+        .ok()
+        .and_then(|text| text.trim().parse::<u64>().ok());
+    let blocking = MAX_BLOCKING_THREADS.load(Ordering::Relaxed);
+    serde_json::json!({
+        "max_connected": max_connected_users(),
+        "max_connections": pool_connections(),
+        "idle_seconds": idle_seconds(),
+        "connect_wait_ms": connect_wait_ms(),
+        "max_blocking_threads": (blocking > 0).then_some(blocking),
+        "tasks_max": tasks_max,
+    })
 }
 
 /// The shared application database is one plane, not one per account, so its pool stays fixed.

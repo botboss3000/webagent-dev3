@@ -89,6 +89,8 @@ struct Inputs {
     process: Process,
     access: Value,
     thresholds: (Thresholds, bool),
+    /// The storage values in force in this API process and in each loop process.
+    storage: Value,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
@@ -313,6 +315,7 @@ fn capacity_view(inputs: &Inputs, now: i64) -> Value {
         "refusals": not_measured("R2"),
         "worker": not_measured("R3"),
         "access_checks": access,
+        "storage_in_force": inputs.storage,
     })
 }
 
@@ -401,9 +404,26 @@ async fn fill(app: &App) -> Value {
     let bound = u64::try_from(webagent_storage::pool::max_connected_users()).unwrap_or(0);
     let free = u64::try_from(slots.available()).unwrap_or(0);
     let waiting = u64::try_from(slots.waiting()).unwrap_or(0);
-    let process = tokio::task::spawn_blocking(process)
-        .await
-        .unwrap_or_default();
+    let (process, api_storage) =
+        tokio::task::spawn_blocking(|| (process(), webagent_storage::pool::in_force()))
+            .await
+            .unwrap_or_default();
+    // What each loop process recorded when it started (`loop_members.settings`).
+    let loop_storage = match sqlx::query_as::<_, (i64, Option<String>)>(
+        "SELECT idx,settings FROM loop_members ORDER BY idx",
+    )
+    .fetch_all(&app.store.app_pool)
+    .await
+    {
+        Ok(rows) => json!(rows
+            .into_iter()
+            .map(|(index, settings)| json!({
+                "index": index,
+                "settings": settings.and_then(|text| serde_json::from_str::<Value>(&text).ok()),
+            }))
+            .collect::<Vec<_>>()),
+        Err(error) => json!(reason(error.into())),
+    };
     let inputs = Inputs {
         loops,
         limits: limits(app).map_err(reason),
@@ -412,6 +432,7 @@ async fn fill(app: &App) -> Value {
         process,
         access: webagent_engine::runtime::revision_shadow::report(&app.store.app_pool).await,
         thresholds: thresholds(),
+        storage: json!({"api": api_storage, "loops": loop_storage}),
     };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -476,6 +497,8 @@ mod tests {
             },
             access: json!({"mode": "shadow", "kinds": {"fence": {"checks": 9, "changed": 1, "disagreements": 0}}}),
             thresholds: (SHIPPED, true),
+            storage: json!({"api": {"max_connected": 256, "max_connections": 4, "tasks_max": 2048},
+                "loops": [{"index": 0, "settings": {"max_connected": 256, "max_connections": 4}}]}),
         }
     }
 
@@ -601,6 +624,19 @@ mod tests {
     fn the_shipped_settings_file_parses_to_the_fallback_values() {
         let bytes = include_bytes!("../../../config/system/capacity.json");
         assert_eq!(parse_thresholds(bytes).unwrap(), SHIPPED);
+    }
+
+    #[test]
+    fn the_storage_values_in_force_are_reported_as_recorded() {
+        let view = capacity_view(&inputs(), 0);
+        assert_eq!(view["storage_in_force"]["api"]["max_connections"], 4);
+        assert_eq!(view["storage_in_force"]["api"]["tasks_max"], 2048);
+        assert_eq!(
+            view["storage_in_force"]["loops"][0]["settings"]["max_connected"],
+            256
+        );
+        // Reported only: it never changes the verdict.
+        assert_eq!(view["verdict"]["state"], "normal");
     }
 
     #[test]

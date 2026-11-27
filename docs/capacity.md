@@ -148,6 +148,11 @@ weight to the shares that produce it. Check the result in
 | Runtime blocking threads | same file, `process.max_blocking_threads` | 256 | Threads the runtime may add for blocking work; each is one task against the limit. 8–256. | Process start. |
 | Browser limits | `config/browser/browser-limits.json`: `max_running_per_app` (5), `max_running_per_user` (4), `idle_seconds` (180), `queued_idle_seconds` (30), `max_wait_seconds` (600); also `min_extension_version` (0.2.0), the oldest Browser Extension that may take actions | as shown | Private browsers running at once, per server and per user, and how fast idle ones close while others wait. | Read live for each new browser. |
 
+The storage values each running process actually uses (read at its start, so they can differ
+from the file until the next release) and each process's container task limit are in
+`storage_in_force` of the administrator's `GET /api/v3/admin/system/capacity`: `api` for the
+answering API process, `loops` for each agent-loop process as it recorded them at its start.
+
 The JSON files under `config/` are the app's single live settings files. Change them in the
 administrator's All Settings pages or through a broker task; each has a settings descriptor that
 states its range.

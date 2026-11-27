@@ -277,6 +277,7 @@ fn main() -> Result<()> {
             .ok()
             .and_then(|settings| webagent_storage::settings::max_blocking_threads(&settings).ok())
             .unwrap_or(webagent_storage::settings::DEFAULT_MAX_BLOCKING_THREADS);
+    webagent_storage::pool::set_max_blocking_threads(blocking_threads);
     tokio::runtime::Builder::new_multi_thread()
         .max_blocking_threads(blocking_threads)
         .enable_all()

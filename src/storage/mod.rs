@@ -1528,9 +1528,25 @@ impl Store {
         owner: &str,
         state: webagent_engine::partition::MemberState,
     ) -> Result<bool> {
-        self.engine_repository()
+        let joined = self
+            .engine_repository()
             .beat_loop_member(member, owner, state)
-            .await
+            .await?;
+        // A starting member records the storage values it runs with, for the administrator's
+        // Capacity answer (the API cannot see another process's). Best effort: a failure only
+        // leaves that report empty.
+        if joined && state == webagent_engine::partition::MemberState::Starting {
+            let written = sqlx::query("UPDATE loop_members SET settings=? WHERE idx=? AND owner=?")
+                .bind(webagent_storage::pool::in_force().to_string())
+                .bind(member.index)
+                .bind(owner)
+                .execute(&self.app_pool)
+                .await;
+            if let Err(error) = written {
+                tracing::warn!(%error, "Loop member storage values not recorded");
+            }
+        }
+        Ok(joined)
     }
     /// The loop count when every loop of it is live (readiness), else `None`.
     pub async fn loops_ready(&self) -> Result<Option<u32>> {
