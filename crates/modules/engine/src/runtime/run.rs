@@ -4332,6 +4332,7 @@ impl<
                         app.save(&mut run).await?;
                         continue;
                     }
+                    background_compaction::finish_fold_before_check(&sid).await;
                     if let Some(mut finished) = background_compaction::running(&sid) {
                         run["phase"] = json!("compacting");
                         app.save(&mut run).await?;
@@ -4346,6 +4347,15 @@ impl<
                                 break;
                             }
                         }
+                        continue;
+                    }
+                    // A fold can finish between its start in this pass and the check above (its
+                    // job then has left the registry): stored but not yet applied, it would end
+                    // the run without the fold. The next pass applies a done job or retries a
+                    // failed one; both leave the job idle, so this cannot repeat.
+                    let stored = app.store.get(&background_compaction::key(&sid)).await?;
+                    if stored.is_some_and(|job| job["state"] == "done" || job["state"] == "failed")
+                    {
                         continue;
                     }
                     if app.apply_steering(&mut run).await? {

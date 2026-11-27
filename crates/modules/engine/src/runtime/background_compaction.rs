@@ -75,6 +75,39 @@ pub fn register(sid: &str) -> watch::Sender<bool> {
     sender
 }
 
+/// Test seam: sessions whose compaction-only check first waits until their live fold has
+/// finished, which puts the fold's completion in the gap between its start and that check.
+#[cfg(any(test, feature = "test-support"))]
+static FINISH_BEFORE_CHECK: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Test seam: make `sid`'s compaction-only check wait for its live fold to finish first.
+#[cfg(any(test, feature = "test-support"))]
+pub fn fixture_finish_fold_before_check(sid: &str) {
+    FINISH_BEFORE_CHECK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push(sid.to_owned());
+}
+
+/// For a session marked by `fixture_finish_fold_before_check` (tests only), wait until its live
+/// fold has finished and left the registry; otherwise, and always in production, nothing.
+pub async fn finish_fold_before_check(sid: &str) {
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        let marked = FINISH_BEFORE_CHECK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .any(|marked| marked == sid);
+        if let (true, Some(mut finished)) = (marked, running(sid)) {
+            // `finish` signals and leaves the registry in one step, so it is gone once this wakes.
+            let _ = finished.wait_for(|done| *done).await;
+        }
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = sid;
+}
+
 /// Signal waiters after the job's state is stored, then forget it.
 pub fn finish(sid: &str, sender: watch::Sender<bool>) {
     let _ = sender.send(true);

@@ -1193,6 +1193,17 @@ async fn native_skill_catalog_marks_supplied_guidance_and_rebuilds_selected_afte
 /// System retries it in the same compaction-only run.
 #[tokio::test]
 async fn failed_same_model_fold_retries_a_requested_fold_with_system() {
+    same_model_fold_retried_with_system(false).await;
+}
+
+/// The same, with each fold finishing between its start and the compaction-only run's check
+/// for a live fold (on a loaded machine a fast summary can): the run still applies it.
+#[tokio::test]
+async fn a_fold_finished_before_the_compaction_only_check_is_applied() {
+    same_model_fold_retried_with_system(true).await;
+}
+
+async fn same_model_fold_retried_with_system(finish_in_gap: bool) {
     use axum::routing::post;
     let (_root, mut app) = fixture().await;
     let config_path = app.compaction_config_path.clone();
@@ -1226,6 +1237,9 @@ async fn failed_same_model_fold_retries_a_requested_fold_with_system() {
     });
     app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
     let sid = conversation(&app).await;
+    if finish_in_gap {
+        webagent_engine::runtime::background_compaction::fixture_finish_fold_before_check(&sid);
+    }
     let id = queued(&app, &sid).await;
     let mut run = app.run(&id).await.unwrap();
     run["compaction_only"] = json!(true);
