@@ -378,6 +378,28 @@ impl Store {
         {
             return Err(anyhow!("Participation revision changed"));
         }
+        // PANEL ANSWER (admission-lock design G5): an answered panel written with this
+        // message is checked again under this transaction's write lock. If anything changed it
+        // since the admission read it (another answer, the loop redrawing it), the answer is
+        // refused instead of overwriting that change.
+        let panels = format!("base_component:{sid}:");
+        for (key, answered) in docs.iter().filter(|(key, _)| key.starts_with(&panels)) {
+            let stored = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+                .bind(key)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or_else(|| anyhow!("Panel not found"))?;
+            let stored = self.unseal(&stored)?;
+            if stored["artifact"]["lifecycle"]["user_state"].is_string() {
+                return Err(anyhow!("Panel already answered"));
+            }
+            let answered_from = answered["revision"]
+                .as_u64()
+                .and_then(|revision| revision.checked_sub(1));
+            if answered_from.is_none() || stored["revision"].as_u64() != answered_from {
+                return Err(anyhow!("Panel changed; reload it before answering"));
+            }
+        }
         let eligible = kind != "human_message" && current["active"] == true;
         let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM run_index WHERE session_id=? AND status NOT IN ('completed','cancelled','failed','parked')").bind(sid).fetch_one(&mut *tx).await?;
         let review: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM docs WHERE key=?")

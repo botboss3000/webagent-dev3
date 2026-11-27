@@ -227,6 +227,14 @@ pub(crate) async fn send_message(
         receipt_key,
         json!({"digest":digest(&body),"result":prepared.result}),
     ));
+    // When the sender owns the chat, its turn record is in this database: it commits with the
+    // message, so no crash can leave the message admitted and the turn uncounted (design G5).
+    // `record_admitted_turn` below then finds it and only prunes old records.
+    if crate::shared_chat::actor(&app) == app.store.current_user_id() {
+        if let Some(message_id) = prepared.message["run_id"].as_str() {
+            docs.push(super::agent_members::turn_record(&agent_id, message_id));
+        }
+    }
     let result = app
         .store
         .admit_shared_message(docs, &id, prepared.kind, &prepared.message)
@@ -370,6 +378,13 @@ pub(super) fn admission_error(error: anyhow::Error) -> ApiError {
         conflict(&error.to_string())
     } else if error.to_string() == "Session already has an active run" {
         conflict("Resolve the existing run first")
+    } else if matches!(
+        error.to_string().as_str(),
+        "Panel already answered" | "Panel changed; reload it before answering"
+    ) {
+        conflict(&error.to_string())
+    } else if error.to_string() == "Panel not found" {
+        ApiError(StatusCode::NOT_FOUND, "Panel not found".into())
     } else {
         ApiError::from(error)
     }

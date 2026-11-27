@@ -482,3 +482,85 @@ async fn a_slot_left_by_a_failed_admission_is_reused_or_given_back() {
     assert_eq!(freed, 1);
     assert_eq!(held(&app, &admin).await, 3);
 }
+
+/// Turn records of the default agent in the administrator's own database.
+async fn admin_turns(app: &App) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT key FROM docs WHERE key>='turn:shared_default:' AND key<'turn:shared_default;'",
+    )
+    .fetch_all(&app.store.pool)
+    .await
+    .unwrap()
+}
+
+/// R3 (design G5): an answer whose panel changed after the admission read it is refused in
+/// the admission's own transaction, and nothing of it is written; the turn record written
+/// with a message commits or rolls back with it.
+#[tokio::test]
+async fn a_panel_answer_is_checked_again_in_the_admission_transaction() {
+    let (_root, app) = fixture().await;
+    let sid = session(&app).await;
+    let key = format!("base_component:{sid}:panel-1");
+    let open = |revision: u64| {
+        json!({"session_id":sid,"revision":revision,
+            "artifact":{"authority":"user_reply","lifecycle":{}}})
+    };
+    let answered = |revision: u64| {
+        json!({"session_id":sid,"revision":revision,
+            "artifact":{"authority":"user_reply","lifecycle":{"user_state":"answered"}}})
+    };
+    let admit = |turn: &str| {
+        let message = json!({"role":"user","content":"Yes","run_id":uuid(),"author_id":"admin"});
+        let docs = vec![
+            (key.clone(), answered(2)),
+            agent_members::turn_record("shared_default", turn),
+        ];
+        let store = app.store.clone();
+        let sid = sid.clone();
+        async move {
+            store
+                .admit_shared_message(docs, &sid, "human_message", &message)
+                .await
+        }
+    };
+    // Redrawn by the loop after the admission read revision 1: refused, nothing written.
+    app.store.put(&key, &open(2)).await.unwrap();
+    let error = admit("redrawn").await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Panel changed; reload it before answering"
+    );
+    // Answered meanwhile: refused.
+    app.store.put(&key, &answered(2)).await.unwrap();
+    let error = admit("answered").await.unwrap_err();
+    assert_eq!(error.to_string(), "Panel already answered");
+    assert!(
+        admin_turns(&app).await.is_empty(),
+        "refused answers record no turn"
+    );
+    // Unchanged since the read: the answer and its turn record commit together.
+    app.store.put(&key, &open(1)).await.unwrap();
+    admit("kept").await.unwrap();
+    let stored = app.store.get(&key).await.unwrap().unwrap();
+    assert_eq!(stored["artifact"]["lifecycle"]["user_state"], "answered");
+    assert_eq!(admin_turns(&app).await.len(), 1);
+}
+
+/// R3 (design G5): a message sent by the chat's owner is counted once (recorded in its
+/// transaction, found again after it), and recording still prunes records past 31 days.
+#[tokio::test]
+async fn an_owners_message_is_counted_once_and_old_counts_are_pruned() {
+    let (_root, app) = fixture().await;
+    let sid = session(&app).await;
+    let old = format!(
+        "turn:shared_default:{:012}:old-message",
+        crate::now() - 40 * 86_400
+    );
+    app.store.put(&old, &json!(0)).await.unwrap();
+    chat::send_message(app.clone(), sid, message("Hello"))
+        .await
+        .unwrap();
+    let turns = admin_turns(&app).await;
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    assert_ne!(turns[0], old);
+}

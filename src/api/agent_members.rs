@@ -400,8 +400,17 @@ async fn turns_since(view: &Store, agent: &str, since: i64) -> anyhow::Result<i6
             .await?,
     )
 }
-/// Records one admitted message for the acting user; a replayed message id is
-/// recorded once, and entries older than the longest window are pruned.
+/// The turn record of `message_id` for `agent`, for a caller that writes it in its own
+/// transaction on the sender's database.
+pub(crate) fn turn_record(agent: &str, message_id: &str) -> (String, Value) {
+    let now = unix_now();
+    (
+        format!("{}{now:012}:{message_id}", turn_prefix(agent)),
+        json!(now),
+    )
+}
+/// Records one admitted message for the acting user; a replayed message id (or one written
+/// with its message) is recorded once, and entries older than the longest window are pruned.
 pub(crate) async fn record_turn(app: &App, agent: &str, message_id: &str) -> anyhow::Result<()> {
     let view = app.store.for_user(crate::shared_chat::actor(app)).await?;
     let prefix = turn_prefix(agent);
@@ -416,15 +425,13 @@ pub(crate) async fn record_turn(app: &App, agent: &str, message_id: &str) -> any
             .bind(format!("{}%:{}", literal(&prefix), literal(message_id)))
             .fetch_optional(&view.pool)
             .await?;
-    if seen.is_some() {
-        return Ok(());
+    if seen.is_none() {
+        let (key, value) = turn_record(agent, message_id);
+        view.put(&key, &value).await?;
     }
-    let now = unix_now();
-    view.put(&format!("{prefix}{now:012}:{message_id}"), &json!(now))
-        .await?;
     sqlx::query("DELETE FROM docs WHERE key>=? AND key<?")
         .bind(&prefix)
-        .bind(format!("{prefix}{:012}", now - 31 * 86_400))
+        .bind(format!("{prefix}{:012}", unix_now() - 31 * 86_400))
         .execute(&view.pool)
         .await?;
     Ok(())
