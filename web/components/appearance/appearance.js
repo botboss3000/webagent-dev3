@@ -10,6 +10,7 @@ const TONES = {
   elev: '--bg-elev',
   tint: '--bg-tint',
   tint_2: '--bg-tint-2',
+  tint_strong: '--bg-tint-strong',
   accent: '--accent',
   accent_soft: '--accent-soft',
   danger: '--danger',
@@ -113,16 +114,24 @@ export function resolveSurface(surface, styles) {
 }
 
 // Relative luminance of the painted background, so auto ink can pick a readable tone.
+let probe = null;
+function rgbaOf(colour) {
+  probe ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  probe.clearRect(0, 0, 1, 1);
+  probe.fillStyle = colour;
+  probe.fillRect(0, 0, 1, 1);
+  return Array.from(probe.getImageData(0, 0, 1, 1).data);
+}
+
 function luminanceOf(element) {
   // A running background transition reports the old colour, so read the target with it off.
   const transition = element.style.transition;
   element.style.transition = 'none';
   const painted = getComputedStyle(element).backgroundColor;
   element.style.transition = transition;
-  const parts = painted.match(/[\d.]+/g);
-  if (!parts) return null;
-  const [r, g, b, a] = parts.map(Number);
-  if (Number.isFinite(a) && a === 0) return null;
+  // Computed palette colours come back as oklab(); a canvas pixel gives sRGB for any syntax.
+  const [r, g, b, a] = rgbaOf(painted);
+  if (a === 0) return null;
   const channel = (value) => {
     const c = value / 255;
     return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;

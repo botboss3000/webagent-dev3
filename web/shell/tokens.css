@@ -149,6 +149,7 @@ body,
   --bg-2: color-mix(in oklab, var(--bg-0) 93%, var(--fg-1));
   --bg-elev-2: color-mix(in oklab, var(--bg-elev) 90%, var(--fg-1));
   --bg-tint-2: color-mix(in oklab, var(--bg-tint) 82%, var(--fg-1));
+  --bg-tint-strong: color-mix(in oklab, var(--bg-tint) 70%, var(--bg-tint-2));
   --border-soft: color-mix(in oklab, var(--border) 55%, var(--bg-0));
   --border-strong: color-mix(in oklab, var(--border) 65%, var(--fg-1));
   --fg-2: color-mix(in oklab, var(--fg-1) 65%, var(--fg-3));

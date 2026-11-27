@@ -82,6 +82,14 @@ function startServer(admin, missing = []) {
         widget: {},
       }));
     }
+    // Bubbles: agent on the tint, user on the stronger tint, as config/web/chat/chat-messages.json.
+    if (url.pathname === '/config/web/chat/chat-messages.json') {
+      return send(200, JSON.stringify({
+        common: { user: { surface: { fill: 'tint_strong' } }, agent: { surface: { fill: 'tint' } } },
+        desktop: {},
+        mobile: {},
+      }));
+    }
     // Composer placement: the four buttons in the third row, attach left, the rest right.
     if (url.pathname === '/config/web/chat/chat-footer.json') {
       return send(
@@ -89,6 +97,7 @@ function startServer(admin, missing = []) {
         JSON.stringify({
           version: 2,
           common: {
+            surface: { fill: 'tint' },
             controls: { input: { label: 'Message', placeholder: null, rows: 1 } },
             commands: { fallback: 'message', entries: {} },
             active: {
@@ -469,10 +478,12 @@ for (const viewport of VIEWPORTS) {
             Math.abs(bar.radius - bar.tallest / 2) <= 1,
             `the radius follows one row of controls, not the bar height (${bar.radius} vs ${bar.tallest / 2})`,
           );
-          assert.equal(
+          // chat-footer.json fills the bar with the tint, one step off the page background.
+          assert.equal(bar.fillVar, 'var(--bg-tint)', `the bar takes the configured tint ${JSON.stringify(bar)}`);
+          assert.notEqual(
             bar.background,
             await page.evaluate(() => getComputedStyle(document.body).backgroundColor),
-            `with no surface block the bar is filled with the page background ${JSON.stringify(bar)}`,
+            `the tinted bar stands apart from the page background ${JSON.stringify(bar)}`,
           );
           assert.equal(bar.border, '0px', 'the bar has no border');
           assert.equal(bar.padding, '0px', 'the bar takes no padding unless the config sets it');
@@ -698,11 +709,14 @@ test('a pull refreshes, and a longer pull runs the hard refresh', async () => {
 // eye sees (each layer composited over the ones behind it).
 async function surfaceContrast(page) {
   return page.evaluate(() => {
+    // Computed palette colours come back as oklab(); a canvas pixel gives sRGB for any syntax.
+    const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
     const parse = (value) => {
-      const parts = value.match(/[\d.]+/g);
-      if (!parts) return null;
-      const [r, g, b, a = 1] = parts.map(Number);
-      return { r, g, b, a };
+      probe.clearRect(0, 0, 1, 1);
+      probe.fillStyle = value;
+      probe.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
+      return { r, g, b, a: a / 255 };
     };
     const background = (node) => {
       const layers = [];
@@ -750,6 +764,13 @@ test('chat text stays readable in both themes and across a theme switch', async 
       const rows = await surfaceContrast(page);
       assert.ok(rows.length >= 5, `bubbles, composer and its buttons are painted (${theme})`);
       for (const row of rows) assert.ok(row.ratio >= 4.5, `${row.name} reads at ${row.ratio.toFixed(1)}:1 in ${theme}`);
+      // chat-messages.json tints both sides differently, each a step off the page.
+      const fills = await page.evaluate(() => {
+        const of = (selector) => getComputedStyle(document.querySelector(selector)).backgroundColor;
+        return { user: of('.bubble-user'), agent: of('.bubble-agent'), page: getComputedStyle(document.body).backgroundColor };
+      });
+      assert.notEqual(fills.user, fills.agent, `user and agent bubbles differ in ${theme} ${JSON.stringify(fills)}`);
+      assert.notEqual(fills.agent, fills.page, `agent bubbles stand off the page in ${theme} ${JSON.stringify(fills)}`);
       await page.click('#theme-toggle');
     }
     await page.close();
