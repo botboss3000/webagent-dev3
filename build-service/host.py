@@ -2933,6 +2933,12 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         finally:
             for path in contexts.values():path.unlink(missing_ok=True)
 
+    # Both role images copy from the same lazily loaded OCI dependency context (`voice`). BuildKit
+    # merges that source between the concurrent builds and reads it through one build's client
+    # session; when that build ends first, the other's read fails with these errors (jobs 7fb55d77,
+    # 7d35b1ea, a1f7a2a9, f156476b). Such a role is built once more, alone, on the same daemon.
+    BUILDKIT_SESSION_LOST=("no active session","the client connection is closing","error reading from server")
+
     def _build_packaged(self,contexts,job_id):
         """Package already verified artifacts; BuildKit does not execute Cargo in this context.
 
@@ -2953,11 +2959,17 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         # The daemon's profile names the API stage whenever it builds it (the larger image).
         with self.executor.packager(job,role="api"if "api"in contexts else next(iter(contexts)))as builder:
             running={role:self.executor.background(lambda role=role:build(builder,role),"image-"+role)for role in contexts}
-            results={};failure=None
+            results={};failure=None;lost=[]
             for role,handle in running.items():
                 try:results[role]=handle.result()
+                except Exception as error:
+                    if any(mark in str(error)for mark in self.BUILDKIT_SESSION_LOST):lost.append(role)
+                    else:failure=failure or error
                 except BaseException as error:failure=failure or error
             if failure is not None:raise failure
+            for role in lost:
+                image,log=build(builder,role)
+                results[role]=(image,"Rebuilt alone: its first build lost the BuildKit session it shared with the parallel build.\n"+log)
         return results
 
 

@@ -498,6 +498,32 @@ class OverlappedPackagingTests(unittest.TestCase):
         self.assertEqual(log,"suite log\napi built\nloop built\n");self.assertEqual(order,["tests"])
         self.assertEqual(list((root/"execution"/job["job_id"]).glob("package-*.tar")),[])
         self.assertEqual({t["phase"]for t in job["phase_timings"]},{"packaging_api","packaging_loop","image_build_api","image_build_loop"})
+    def test_a_build_that_lost_the_shared_buildkit_session_is_rebuilt_alone(self):
+        runner,job,daemons,root=self.runner(SimpleNamespace(result=lambda:"suite log\n"))
+        import threading;calls=[];lock=threading.Lock()
+        def command(argv,**kwargs):
+            if argv[:2]==["docker","buildx"]:
+                role=argv[argv.index("--target")+1]
+                with lock:calls.append(role);first=calls.count(role)==1
+                if role=="api"and first:
+                    raise RuntimeError("failed to solve: DeadlineExceeded: failed to compute cache key: no active session for qkeqq: context deadline exceeded")
+                return role+" built\n"
+            return "sha256:"+("a"if "api"in argv[-1]else"b")*64
+        runner.command=command
+        image,log=runner.build(b"source",job["job_id"],"api")
+        self.assertEqual(image,"sha256:"+"a"*64);self.assertEqual(sorted(calls),["api","api","loop"])
+        self.assertEqual(calls[-1],"api");self.assertIn("Rebuilt alone",log);self.assertEqual(set(job["image_receipts"]),{"api","loop"})
+        # Any other image build failure still fails the job without a second build.
+        runner,job,daemons,root=self.runner(SimpleNamespace(result=lambda:"suite log\n"));calls.clear()
+        def broken(argv,**kwargs):
+            if argv[:2]==["docker","buildx"]:
+                calls.append(argv[argv.index("--target")+1])
+                if calls[-1]=="api":raise RuntimeError("failed to solve: process did not complete successfully: exit code 1")
+                return "loop built\n"
+            return "sha256:"+"b"*64
+        runner.command=broken
+        with self.assertRaisesRegex(RuntimeError,"exit code 1"):runner.build(b"source",job["job_id"],"api")
+        self.assertEqual(sorted(calls),["api","loop"]);self.assertNotIn("image_receipts",job)
     def test_failed_tests_record_no_image_or_checkpoint(self):
         def result():raise ValueError("suite failed")
         runner,job,daemons,root=self.runner(SimpleNamespace(result=result))
