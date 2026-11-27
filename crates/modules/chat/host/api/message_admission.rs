@@ -128,7 +128,11 @@ pub(crate) async fn send_message(
             return Ok((StatusCode::ACCEPTED, Json(stopped)));
         }
     }
+    let waiting = webagent_chat::admission_metrics::GATE_WAIT.start();
     let _guard = app.gate.lock().await;
+    drop(waiting);
+    // Declared after the guard, so it is dropped (and records) just before the gate is released.
+    let _held = webagent_chat::admission_metrics::GATE_HOLD.start();
     let agent_id = session_agent_id(&app, &id).await?;
     let receipt_key = format!(
         "receipt:message:{id}:{}:{request_id}",

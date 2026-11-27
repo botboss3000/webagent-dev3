@@ -101,6 +101,12 @@ async fn revision_shadow(State(app): State<App>) -> Api {
     ))
 }
 
+/// Admission timing counters of this API process (admission-lock design G6): gate wait and
+/// hold, slot reconcile passes and accounts walked, slot transaction. Counts and times only.
+async fn admission() -> Api {
+    Ok(Json(webagent_chat::admission_metrics::report()))
+}
+
 /// A loop row not renewed within this many seconds is stale (the loop renews every 2 s;
 /// `webagent_engine::repository::MEMBER_FRESH_SECONDS` is the readiness limit).
 const LOOP_FRESH_SECONDS: i64 = 10;
@@ -184,6 +190,7 @@ pub(crate) fn router() -> Router<App> {
         .route("/capacity", get(capacity::capacity))
         .route("/summary", get(summary))
         .route("/revision-shadow", get(revision_shadow))
+        .route("/admission", get(admission))
         .route("/dashboard", get(dashboard))
         .route("/dashboard/{section}", get(section))
         .route("/{metric}", get(metric))
@@ -285,6 +292,7 @@ mod tests {
             }
         }
         for name in [
+            "admission",
             "capacity",
             "dashboard",
             "dashboard/history",

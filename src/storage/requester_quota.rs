@@ -150,7 +150,10 @@ impl Store {
         // One reconcile at a time per process: a second caller waits and then finds only the
         // accounts written meanwhile, instead of reading the same accounts concurrently.
         static RECONCILE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let waiting = webagent_chat::admission_metrics::RECONCILE_WAIT.start();
         let _one = RECONCILE.lock().await;
+        drop(waiting);
+        let _pass = webagent_chat::admission_metrics::RECONCILE_PASS.start();
         self.requester_slots_schema().await?;
         self.sweep_left_behind_slots().await;
         // Read canonical WAL snapshots before the app writer. New admissions reserve
@@ -173,6 +176,8 @@ impl Store {
             if !path.exists() {
                 continue;
             }
+            webagent_chat::admission_metrics::RECONCILE_ACCOUNTS
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             // Reuse the account's cached pool: a fresh connection per account on every admission
             // spawned a thread and reopened the database. Range bounds use the docs key index.
             let pool = self.for_user(&owner).await?.pool.clone();
@@ -457,6 +462,7 @@ impl Store {
         };
         let mut owner_alert = None;
         let mut agent_alerts = Vec::new();
+        let slot_transaction = webagent_chat::admission_metrics::SLOT_TRANSACTION.start();
         let mut tx = self.app_pool.begin().await?;
         // Force app writer ownership before reading count; two canonical owners must
         // never both observe the same spare account capacity.
@@ -544,6 +550,7 @@ impl Store {
             sqlx::query("INSERT INTO requester_run_slots(run_id,requester_id,owner_id,session_id,sequence,agent_id,admin,agent_owner,paid,first_at,reserved_at) VALUES(?,?,?,?,(SELECT COALESCE(MAX(sequence),0)+1 FROM requester_run_slots),?,?,?,?,?,?)").bind(rid).bind(actor).bind(self.current_user_id()).bind(sid).bind(agent).bind(admin).bind(&access.agent_owner_id).bind(paid).bind(first_at).bind(now).execute(&mut *tx).await?;
         }
         tx.commit().await?;
+        drop(slot_transaction);
         if let Some((level, runs)) = owner_alert {
             self.owner_alert(
                 &access,
