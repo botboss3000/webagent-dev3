@@ -456,7 +456,7 @@ class RetryRegistrationRecoveryTests(unittest.TestCase):
 
 
 class OverlappedPackagingTests(unittest.TestCase):
-    """Both images build on one BuildKit daemon at once, beside a deferred test replay."""
+    """Both images build on one BuildKit daemon one after another (api first), beside a deferred test replay."""
     def runner(self,tests,fail_build=None):
         import contextlib,threading,test_admin_build as fixtures
         from unittest.mock import patch
@@ -469,15 +469,15 @@ class OverlappedPackagingTests(unittest.TestCase):
         worker.preflight_packaging=lambda job,blob:{}
         worker.engine=lambda *args,defer_tests=False:(root/"artifacts",tests)
         worker.package=lambda blob,artifacts,entries,role,destination,recipe_transform:destination.write_bytes(role.encode())
-        daemons=[];both=threading.Barrier(2,timeout=5)
+        daemons=[];self.order=[]
         @contextlib.contextmanager
         def packager(job,role):
             daemons.append(role);yield "builder"
         worker.packager=packager
         def command(argv,**kwargs):
+            if argv[:2]==["docker","exec"]:self.order.append("clear");return "0\n"
             if argv[:2]==["docker","buildx"]:
-                role=argv[argv.index("--target")+1]
-                both.wait()  # Fails unless both image builds are in flight together.
+                role=argv[argv.index("--target")+1];self.order.append(role)
                 if role==fail_build:raise RuntimeError("image build failed")
                 return role+" built\n"
             return "sha256:"+("a"if "api"in argv[-1]else"b")*64
@@ -498,32 +498,33 @@ class OverlappedPackagingTests(unittest.TestCase):
         self.assertEqual(log,"suite log\napi built\nloop built\n");self.assertEqual(order,["tests"])
         self.assertEqual(list((root/"execution"/job["job_id"]).glob("package-*.tar")),[])
         self.assertEqual({t["phase"]for t in job["phase_timings"]},{"packaging_api","packaging_loop","image_build_api","image_build_loop"})
-    def test_a_build_that_lost_the_shared_buildkit_session_is_rebuilt_alone(self):
+    def test_roles_build_one_after_another_after_clearing_partial_downloads(self):
         runner,job,daemons,root=self.runner(SimpleNamespace(result=lambda:"suite log\n"))
-        import threading;calls=[];lock=threading.Lock()
-        def command(argv,**kwargs):
-            if argv[:2]==["docker","buildx"]:
-                role=argv[argv.index("--target")+1]
-                with lock:calls.append(role);first=calls.count(role)==1
-                if role=="api"and first:
-                    raise RuntimeError("failed to solve: DeadlineExceeded: failed to compute cache key: no active session for qkeqq: context deadline exceeded")
-                return role+" built\n"
-            return "sha256:"+("a"if "api"in argv[-1]else"b")*64
-        runner.command=command
-        image,log=runner.build(b"source",job["job_id"],"api")
-        self.assertEqual(image,"sha256:"+"a"*64);self.assertEqual(sorted(calls),["api","api","loop"])
-        self.assertEqual(calls[-1],"api");self.assertIn("Rebuilt alone",log);self.assertEqual(set(job["image_receipts"]),{"api","loop"})
-        # Any other image build failure still fails the job without a second build.
-        runner,job,daemons,root=self.runner(SimpleNamespace(result=lambda:"suite log\n"));calls.clear()
-        def broken(argv,**kwargs):
-            if argv[:2]==["docker","buildx"]:
-                calls.append(argv[argv.index("--target")+1])
-                if calls[-1]=="api":raise RuntimeError("failed to solve: process did not complete successfully: exit code 1")
-                return "loop built\n"
-            return "sha256:"+"b"*64
-        runner.command=broken
-        with self.assertRaisesRegex(RuntimeError,"exit code 1"):runner.build(b"source",job["job_id"],"api")
-        self.assertEqual(sorted(calls),["api","loop"]);self.assertNotIn("image_receipts",job)
+        runner.build(b"source",job["job_id"],"api")
+        # No build may depend on another build's session for the shared dependency read (5a16e190).
+        self.assertEqual(self.order,["clear","api","loop"]);self.assertEqual(job["package_ingests_cleared"],[0])
+        source=(Path(__file__).parents[1]/"build-service/host.py").read_text()
+        body=source[source.index("    def _build_packaged(self,contexts,job_id):"):source.index("    def export(self, images, destination):")]
+        self.assertNotIn("background(",body)
+    def test_a_role_that_lost_its_session_is_rebuilt_once_after_clearing(self):
+        for error in ("failed to solve: DeadlineExceeded: failed to compute cache key: no active session for qkeqq: context deadline exceeded",
+                      "failed to solve: failed to compute cache key: failed to copy: unsupported offset"):
+            runner,job,daemons,root=self.runner(SimpleNamespace(result=lambda:"suite log\n"));order=self.order
+            def command(argv,error=error,**kwargs):
+                if argv[:2]==["docker","exec"]:order.append("clear");return "1\n"
+                if argv[:2]==["docker","buildx"]:
+                    role=argv[argv.index("--target")+1];order.append(role)
+                    if role=="api"and order.count("api")==1:raise RuntimeError(error)
+                    return role+" built\n"
+                return "sha256:"+("a"if "api"in argv[-1]else"b")*64
+            runner.command=command
+            image,log=runner.build(b"source",job["job_id"],"api")
+            self.assertEqual(order,["clear","api","clear","api","loop"]);self.assertIn("Rebuilt once",log)
+            self.assertEqual(set(job["image_receipts"]),{"api","loop"});self.assertEqual(job["package_ingests_cleared"],[1,1])
+        # Any other image build failure fails the job at once: no second build, no later role.
+        runner,job,daemons,root=self.runner(SimpleNamespace(result=lambda:"suite log\n"),fail_build="api")
+        with self.assertRaisesRegex(RuntimeError,"image build failed"):runner.build(b"source",job["job_id"],"api")
+        self.assertEqual(self.order,["clear","api"]);self.assertNotIn("image_receipts",job)
     def test_failed_tests_record_no_image_or_checkpoint(self):
         def result():raise ValueError("suite failed")
         runner,job,daemons,root=self.runner(SimpleNamespace(result=result))

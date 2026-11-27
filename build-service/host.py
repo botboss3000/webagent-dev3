@@ -2933,16 +2933,27 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         finally:
             for path in contexts.values():path.unlink(missing_ok=True)
 
-    # Both role images copy from the same lazily loaded OCI dependency context (`voice`). BuildKit
-    # merges that source between the concurrent builds and reads it through one build's client
-    # session; when that build ends first, the other's read fails with these errors (jobs 7fb55d77,
-    # 7d35b1ea, a1f7a2a9, f156476b). Such a role is built once more, alone, on the same daemon.
-    BUILDKIT_SESSION_LOST=("no active session","the client connection is closing","error reading from server")
+    # Both role images copy from the same lazily loaded OCI dependency context (`voice`, 821 MB, read
+    # from the local layout in dependency-cache/bases through the client's BuildKit session). Built at
+    # the same time, BuildKit merged that read between the two builds; when the build owning the
+    # session ended first, the other's read stopped part-way (jobs 7fb55d77, 7d35b1ea, a1f7a2a9,
+    # f156476b, 5a16e190) and left a partial download in the persistent cache volume, which every later
+    # read then failed to resume ("unsupported offset"). So the roles build one after another, partial
+    # downloads are cleared before the first build, and a role that still loses its session is built
+    # once more after clearing them.
+    BUILDKIT_SESSION_LOST=("no active session","the client connection is closing","error reading from server","unsupported offset")
+    BUILDKIT_INGEST="/var/lib/buildkit/runc-overlayfs/content/ingest"
+
+    def _clear_buildkit_ingests(self,builder,job):
+        """Remove partial downloads from this daemon's cache volume. Safe before or between builds: the
+        packager owns the volume exclusively and no build is running, so none is in use."""
+        count=self.command(["docker","exec",builder,"sh","-c",'d='+self.BUILDKIT_INGEST+'; n=$(ls -A "$d" 2>/dev/null | wc -l); rm -rf "$d"/* 2>/dev/null; echo "$n"'],timeout=60).strip()
+        job.setdefault("package_ingests_cleared",[]).append(int(count)if count.isdigit()else count[-40:])
 
     def _build_packaged(self,contexts,job_id):
         """Package already verified artifacts; BuildKit does not execute Cargo in this context.
 
-        contexts maps role to its packaging archive; the roles build concurrently on one daemon,
+        contexts maps role to its packaging archive; the roles build one after another on one daemon,
         which alone may own the persistent package cache."""
         job=getattr(self.job_context,"job",None)
         if job is None or job["job_id"]!=job_id:raise ValueError("Owned packaging job required")
@@ -2958,18 +2969,15 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             return image,log
         # The daemon's profile names the API stage whenever it builds it (the larger image).
         with self.executor.packager(job,role="api"if "api"in contexts else next(iter(contexts)))as builder:
-            running={role:self.executor.background(lambda role=role:build(builder,role),"image-"+role)for role in contexts}
-            results={};failure=None;lost=[]
-            for role,handle in running.items():
-                try:results[role]=handle.result()
+            self._clear_buildkit_ingests(builder,job)
+            results={}
+            for role in contexts:
+                try:results[role]=build(builder,role)
                 except Exception as error:
-                    if any(mark in str(error)for mark in self.BUILDKIT_SESSION_LOST):lost.append(role)
-                    else:failure=failure or error
-                except BaseException as error:failure=failure or error
-            if failure is not None:raise failure
-            for role in lost:
-                image,log=build(builder,role)
-                results[role]=(image,"Rebuilt alone: its first build lost the BuildKit session it shared with the parallel build.\n"+log)
+                    if not any(mark in str(error)for mark in self.BUILDKIT_SESSION_LOST):raise
+                    self._clear_buildkit_ingests(builder,job)
+                    image,log=build(builder,role)
+                    results[role]=(image,"Rebuilt once: the first build lost its BuildKit session part-way through a dependency read.\n"+log)
         return results
 
 

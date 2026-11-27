@@ -17,13 +17,23 @@ def fingerprint(root, jobs):
     # Only terminal job records: running jobs rewrite theirs on every phase change.
     paths = [root/(k+".json") for k,j in sorted(jobs.items()) if j.get("status") in DONE]
     return [(str(p), hashlib.sha256(p.read_bytes()).hexdigest()) for p in paths]
+# Steps a running job lists in active_phases ({"id","phase",...} records, not phase strings) that only compile,
+# test or package; any other step (rollback save, container swap, promotion) holds pruning back.
+SAFE_STEPS = {"dependency","compile_test","compile_release","compile_linked","test","linked_smoke","live_smoke",
+    "engine_metadata","plugin_compile","plugin_test","fmt","early_ui_tests","packaging_api","packaging_loop",
+    "packaging_browser","image_build_api","image_build_loop","image_build_browser"}
+def active_steps(job):
+    """Step names of a job's active_phases. Before 2026-11-27 they went into set() as dicts and the pruner crashed with
+    TypeError whenever a build ran in a safe phase (35 times in 24 h); an unreadable entry counts as unsafe."""
+    steps=job.get("active_phases")
+    return {a.get("phase") if isinstance(a,dict) else "unreadable" for a in (steps if isinstance(steps,list) else [])}
 def build_busy(root):
     """Reason to hold back, or None: a running job outside the compile/test phases, or awaiting a decision."""
     for p in root.glob("*.json"):
         try:j=load(p)
         except (OSError,ValueError):return "unreadable job record "+p.name
         if j.get("status")=="needs_decision":return "decision-waiting build"
-        if j.get("status")=="running" and (j.get("phase") not in SAFE_PHASES or set(j.get("active_phases") or [])-SAFE_PHASES):
+        if j.get("status")=="running" and (j.get("phase") not in SAFE_PHASES or active_steps(j)-SAFE_STEPS):
             return "build in a release or rollback phase"
     return None
 def status(root, reason):
