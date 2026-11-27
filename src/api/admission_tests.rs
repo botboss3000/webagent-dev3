@@ -564,3 +564,112 @@ async fn an_owners_message_is_counted_once_and_old_counts_are_pruned() {
     assert_eq!(turns.len(), 1, "{turns:?}");
     assert_ne!(turns[0], old);
 }
+
+/// R4: the chat snapshot takes the gate shared: it runs while an admission or another
+/// snapshot holds the gate, and an exclusive holder (as chat deletion) still keeps it out.
+#[tokio::test]
+async fn a_snapshot_shares_the_gate_and_an_exclusive_holder_keeps_it_out() {
+    let (_root, app) = fixture().await;
+    let sid = session(&app).await;
+    let take = || snapshot(State(app.clone()), Path(sid.clone()));
+    let before = app.gate.exclusive_count();
+    // An admission (or another snapshot) holds the gate shared: the snapshot still runs.
+    let admitting = app.gate.shared().await;
+    let (first, second) = tokio::join!(take(), take());
+    first.unwrap();
+    second.unwrap();
+    drop(admitting);
+    // An exclusive holder keeps it out until it lets go.
+    let held = app.gate.lock().await;
+    let mut waiting = Box::pin(take());
+    assert!(tokio::time::timeout(SHORT, &mut waiting).await.is_err());
+    drop(held);
+    waiting.await.unwrap();
+    assert_eq!(
+        app.gate.exclusive_count(),
+        before + 1,
+        "the snapshots took no exclusive hold"
+    );
+}
+
+/// Observer audit rows of chat `sid`.
+async fn audit_rows(app: &App, sid: &str) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM shared_observation_audit WHERE session_id=?")
+        .bind(sid)
+        .fetch_one(&app.store.app_pool)
+        .await
+        .unwrap_or(0)
+}
+
+/// R4: an observer's snapshot still records exactly one audit row, also when two run at once.
+#[tokio::test]
+async fn an_observers_snapshot_is_audited_once_under_the_shared_gate() {
+    let (_root, app) = fixture().await;
+    let sid = session(&app).await;
+    let mut observer = app.clone();
+    observer.chat_access = Some(crate::shared_chat::SessionAccess {
+        actor_id: "admin".into(),
+        owner_id: app.store.current_user_id().into(),
+        session_id: sid.clone(),
+        agent_id: "shared_default".into(),
+        kind: crate::shared_chat::AccessKind::Observer,
+    });
+    let take = || snapshot(State(observer.clone()), Path(sid.clone()));
+    take().await.unwrap();
+    assert_eq!(audit_rows(&app, &sid).await, 1);
+    let (first, second) = tokio::join!(take(), take());
+    first.unwrap();
+    second.unwrap();
+    assert_eq!(audit_rows(&app, &sid).await, 3);
+}
+
+/// R4: with a since-cursor, a message admitted while a snapshot runs is never skipped: it is in
+/// that snapshot, or in the next poll from the cursor that snapshot returned (the cursor is
+/// read in the same read transaction as the rows).
+#[tokio::test]
+async fn a_message_admitted_during_a_snapshot_is_in_it_or_the_next_poll() {
+    use axum::extract::Query;
+    let (_root, app) = fixture().await;
+    let sid = session(&app).await;
+    let poll = |since: i64| {
+        let (app, sid) = (app.clone(), sid.clone());
+        async move {
+            let revision = app.store.get(&key("session", &sid)).await.unwrap().unwrap()
+                ["history_revision"]
+                .as_u64()
+                .unwrap_or(0);
+            let args = SnapshotArgs {
+                since: Some(since),
+                history_revision: Some(revision),
+            };
+            snapshot_query(State(app), Path(sid), Query(args))
+                .await
+                .unwrap()
+                .0
+        }
+    };
+    let texts = |body: &Value| -> Vec<String> {
+        body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["role"] == "user")
+            .map(|item| item["content"].as_str().unwrap_or("").to_owned())
+            .collect()
+    };
+    let mut since = poll(0).await["last_seq"].as_i64().unwrap();
+    for n in 0..5 {
+        let text = format!("during snapshot {n}");
+        let (during, sent) = tokio::join!(
+            poll(since),
+            chat::send_message(app.clone(), sid.clone(), message(&text))
+        );
+        sent.unwrap();
+        let after = poll(during["last_seq"].as_i64().unwrap()).await;
+        assert!(
+            texts(&during).contains(&text) || texts(&after).contains(&text),
+            "{text} skipped: {during} / {after}"
+        );
+        since = after["last_seq"].as_i64().unwrap();
+    }
+}

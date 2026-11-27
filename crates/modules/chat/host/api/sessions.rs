@@ -412,7 +412,11 @@ pub(crate) async fn snapshot_query(
     Path(id): Path<String>,
     Query(args): Query<SnapshotArgs>,
 ) -> Api {
-    let _guard = app.gate.lock().await;
+    // Shared mode (admission-lock R4): the snapshot only reads (plus an append-only observer
+    // audit row), so it runs alongside admissions and other snapshots; chat deletion, archive
+    // and every other exclusive writer still keep it out. No account stripe: a read needs none.
+    // The message cursor is read in the same read transaction as the rows it bounds.
+    let _guard = app.gate.shared().await;
     let _session = app
         .store
         .get(&key("session", &id))
