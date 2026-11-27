@@ -52,8 +52,10 @@ function messageProfile(config, profile) {
 const STYLES = `
 .chat-messages-inner { display: flex; flex-direction: column; gap: var(--bubble-gap, 10px); }
 .bubble-row { display: flex; }
-.bubble-row-user { justify-content: flex-end; }
-.bubble-row-agent { justify-content: flex-start; }
+/* Each side's space to its panel edge. User bubbles default to the bubble padding, so a bubble's
+   edge sits as far in from the right as an unfilled agent reply's text sits from the left. */
+.bubble-row-user { justify-content: flex-end; padding-inline-end: var(--bubble-edge-user, var(--bubble-pad)); }
+.bubble-row-agent { justify-content: flex-start; padding-inline-start: var(--bubble-edge-agent, 0px); }
 /* The corner is half the height of a one-line bubble (one line of text plus its padding), so a
    single line is a pill and a longer bubble keeps the same corner. radius_px in config overrides it. */
 .bubble { padding: var(--bubble-pad); border-radius: var(--bubble-radius, calc(0.5lh + var(--bubble-pad)));
@@ -97,6 +99,11 @@ export async function mountMessages(host, profile = 'desktop') {
     // Without the resolver the bubbles keep their token styling.
   }
   if (typeof spec.gap_px === 'number') host.style.setProperty('--bubble-gap', `${spec.gap_px}px`);
+  // edge_px per side overrides its space to the panel edge (see the row rules above).
+  for (const side of ['user', 'agent']) {
+    const edge = spec[side]?.edge_px;
+    host.style.setProperty(`--bubble-edge-${side}`, typeof edge === 'number' && edge >= 0 ? `${edge}px` : '');
+  }
   // The rows go into the transcript's inner list, which carries the column gap.
   const list = host.querySelector('.chat-messages-inner') || host;
   // Room above the first message and below the last, inside the scroll: 0 unless configured.

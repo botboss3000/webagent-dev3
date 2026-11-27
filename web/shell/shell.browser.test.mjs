@@ -839,6 +839,19 @@ test('chat text stays readable in both themes and across a theme switch', async 
       });
       const userShadow = await page.$eval('.bubble-user', (node) => getComputedStyle(node).boxShadow);
       assert.match(userShadow, /inset/, `user bubbles are raised: shadow and top highlight in ${theme}`);
+      // A user bubble's edge sits as far in from the right as an agent reply's text from the left.
+      const insets = await page.evaluate(() => {
+        const scroller = document.querySelector('#chat-panel .chat-messages');
+        const box = scroller.getBoundingClientRect();
+        const contentRight = box.left + scroller.clientWidth;
+        const range = document.createRange();
+        range.selectNodeContents(scroller.querySelector('.bubble-agent'));
+        return {
+          agentText: range.getBoundingClientRect().left - box.left,
+          userEdge: contentRight - scroller.querySelector('.bubble-user').getBoundingClientRect().right,
+        };
+      });
+      assert.ok(insets.userEdge > 0 && Math.abs(insets.userEdge - insets.agentText) <= 0.5, `user and agent sit evenly from their edges in ${theme} ${JSON.stringify(insets)}`);
       assert.equal(fills.agent, 'rgba(0, 0, 0, 0)', `agent replies have no bubble in ${theme} ${JSON.stringify(fills)}`);
       assert.notEqual(fills.user, fills.page, `user bubbles stand off the page in ${theme} ${JSON.stringify(fills)}`);
       assert.notEqual(fills.user, fills.composer, `user bubbles differ from the composer in ${theme} ${JSON.stringify(fills)}`);
