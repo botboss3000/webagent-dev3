@@ -12,7 +12,7 @@ Needs: Rust targets for the platform, the Tauri CLI (`cargo tauri`), and per pla
 Linux WebKitGTK dev packages; Windows MinGW-w64 and NSIS (`makensis`); Android the SDK
 and NDK (ANDROID_HOME, NDK_HOME) and Java 17+; macOS a Mac (CI) with Xcode.
 """
-import argparse, glob, json, os, shutil, subprocess, sys, zipfile
+import argparse, glob, json, os, shutil, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 
 SHELL = Path(__file__).resolve().parent
@@ -31,6 +31,11 @@ APP_FOLDERS = ["ui", "web", "abilities", "config", "plugins/gates", "plugins/eng
 # pack (a drop-in pack the core build does not include) and the developer docs.
 APP_EXCLUDE = ["ui/main-panel/Administrator", "web/admin", "abilities/Administrator", "docs"]
 FEATURES = "linked-context,stable-abilities"
+# Phones with 16 KB memory pages (and Google Play since 2025-11) need every native library's
+# LOAD segments aligned to 16 KB. NDK 27 links with 4 KB unless told, so each Android target gets
+# the linker argument and the release build checks every library in the APK with readelf.
+ANDROID_PAGE_SIZE = 16384
+ANDROID_LINK_ARG = f"-C link-arg=-Wl,-z,max-page-size={ANDROID_PAGE_SIZE}"
 
 
 def run(argv, **kw):
@@ -50,7 +55,52 @@ def android_env(env):
         env[f"CC_{key}"] = str(tools / f"{triple}26-clang")
         env[f"AR_{key}"] = str(tools / "llvm-ar")
         env[f"CARGO_TARGET_{key.upper()}_LINKER"] = str(tools / f"{triple}26-clang")
+        # Per target, so host build scripts keep their flags. (A RUSTFLAGS variable would override
+        # this; the alignment check after the build catches that.)
+        flags = f"CARGO_TARGET_{key.upper()}_RUSTFLAGS"
+        env[flags] = f"{env.get(flags, '')} {ANDROID_LINK_ARG}".strip()
     return env
+
+
+def unaligned_segments(listing, page=ANDROID_PAGE_SIZE):
+    """The LOAD lines of `readelf -lW` output whose alignment is below `page`; raises when the
+    output has no LOAD line at all (not a program listing, so nothing was proven)."""
+    loads = [line.strip() for line in listing.splitlines() if line.split()[:1] == ["LOAD"]]
+    if not loads:
+        raise ValueError("no LOAD segments in the readelf output")
+    return [line for line in loads if int(line.split()[-1], 16) < page]
+
+
+def check_page_alignment(apks, readelf, page=ANDROID_PAGE_SIZE):
+    """Fail unless every native library in the APKs has all LOAD segments aligned to `page`."""
+    if not apks:
+        sys.exit("16 KB alignment check: no APK found")
+    bad, count = [], 0
+    with tempfile.TemporaryDirectory() as scratch:
+        for apk in apks:
+            with zipfile.ZipFile(apk) as archive:
+                for name in archive.namelist():
+                    if not (name.startswith("lib/") and name.endswith(".so")):
+                        continue
+                    library = Path(archive.extract(name, scratch))
+                    listing = subprocess.run([readelf, "-lW", str(library)], check=True,
+                                             capture_output=True, text=True).stdout
+                    count += 1
+                    bad += [f"{Path(apk).name}:{name}: {line}" for line in unaligned_segments(listing, page)]
+    if bad:
+        sys.exit(f"16 KB alignment check failed ({len(bad)} segments):\n" + "\n".join(bad))
+    if not count:
+        sys.exit("16 KB alignment check: no native libraries in the APKs")
+    print(f"16 KB alignment: {count} native libraries in {len(apks)} APKs, every LOAD segment aligned to >= {page}")
+
+
+def find_readelf(env):
+    """The NDK's llvm-readelf, else the system readelf; a missing tool fails the build."""
+    llvm = Path(env["NDK_HOME"]) / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+    tool = str(llvm) if llvm.exists() else shutil.which("readelf")
+    if not tool:
+        sys.exit("16 KB alignment check: neither llvm-readelf nor readelf is installed")
+    return tool
 
 
 NETWORK_SECURITY = """<?xml version="1.0" encoding="utf-8"?>
@@ -190,6 +240,9 @@ def main():
         prepare_android()
         run(["cargo", "tauri", "android", "build", *profile, "--apk",
              "--target", *[ANDROID_ABI[t][1] for t in TARGETS["android"]]], cwd=SHELL, env=env)
+        suffix = "debug" if args.debug else "unsigned"
+        check_page_alignment(sorted(glob.glob(str(SHELL / f"gen/android/app/build/outputs/apk/**/*-{suffix}.apk"),
+                                              recursive=True)), find_readelf(env))
         if not args.debug:
             sign_apks(env)
         print("outputs:", *glob.glob(str(SHELL / "gen/android/app/build/outputs/apk/**/*.apk"), recursive=True))

@@ -1,0 +1,72 @@
+"""Android 16 KB page alignment in crates/app-shell/package.py: the linker argument per target
+and the readelf check that fails the build."""
+import importlib.util
+import stat
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+MODULE = Path(__file__).resolve().parents[1] / "crates/app-shell/package.py"
+spec = importlib.util.spec_from_file_location("package_under_test", MODULE)
+package = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(package)
+
+
+def listing(*aligns):
+    rows = "".join(f"  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x001000 0x001000 R   {a}\n"
+                   for a in aligns)
+    return ("Program Headers:\n  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align\n"
+            + rows + "  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 RW  0\n")
+
+
+class Alignment(unittest.TestCase):
+    def test_every_android_target_gets_the_linker_argument_without_losing_its_own_flags(self):
+        env = {"ANDROID_HOME": "/sdk", "NDK_HOME": "/sdk/ndk/27", "JAVA_HOME": "/jdk",
+               "CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS": "-C opt-level=s"}
+        package.android_env(env)
+        self.assertEqual(env["CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS"], package.ANDROID_LINK_ARG)
+        self.assertEqual(env["CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS"], "-C opt-level=s " + package.ANDROID_LINK_ARG)
+        self.assertIn("max-page-size=16384", package.ANDROID_LINK_ARG)
+        self.assertNotIn("RUSTFLAGS", env)
+
+    def test_segments_below_16_kb_are_reported_and_output_without_loads_is_refused(self):
+        self.assertEqual(package.unaligned_segments(listing("0x4000", "0x10000")), [])
+        bad = package.unaligned_segments(listing("0x4000", "0x1000"))
+        self.assertEqual(len(bad), 1)
+        self.assertTrue(bad[0].endswith("0x1000"))
+        with self.assertRaises(ValueError):
+            package.unaligned_segments("not an ELF\n")
+
+    def check(self, aligned):
+        """check_page_alignment over an APK holding two libraries, with a fake readelf whose
+        output depends on the library's file name."""
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            apk = folder / "app-universal-release-unsigned.apk"
+            with zipfile.ZipFile(apk, "w") as archive:
+                archive.writestr("lib/arm64-v8a/libgood.so", b"x")
+                archive.writestr("lib/x86_64/libother.so", b"x")
+                archive.writestr("assets/not-native.so.txt", b"x")
+            fake = folder / "readelf"
+            fake.write_text("#!/bin/sh\ncase \"$2\" in *libother.so) cat <<'EOT'\n"
+                            + listing(aligned) + "EOT\n;; *) cat <<'EOT'\n" + listing("0x4000") + "EOT\n;; esac\n")
+            fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+            package.check_page_alignment([str(apk)], str(fake))
+
+    def test_check_passes_when_every_library_is_aligned(self):
+        self.check("0x4000")
+
+    def test_check_fails_the_build_naming_the_library(self):
+        with self.assertRaises(SystemExit) as raised:
+            self.check("0x1000")
+        self.assertIn("lib/x86_64/libother.so", str(raised.exception))
+        self.assertNotIn("libgood", str(raised.exception))
+
+    def test_check_fails_with_no_apk(self):
+        with self.assertRaises(SystemExit):
+            package.check_page_alignment([], "readelf")
+
+
+if __name__ == "__main__":
+    unittest.main()
