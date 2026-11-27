@@ -114,7 +114,11 @@ export function resolveSurface(surface, styles) {
 
 // Relative luminance of the painted background, so auto ink can pick a readable tone.
 function luminanceOf(element) {
+  // A running background transition reports the old colour, so read the target with it off.
+  const transition = element.style.transition;
+  element.style.transition = 'none';
   const painted = getComputedStyle(element).backgroundColor;
+  element.style.transition = transition;
   const parts = painted.match(/[\d.]+/g);
   if (!parts) return null;
   const [r, g, b, a] = parts.map(Number);
@@ -126,13 +130,13 @@ function luminanceOf(element) {
   return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
 }
 
-// Contrast against white and against near-black, choosing whichever reads better.
+// Contrast of white text and of near-black text on the fill, choosing whichever reads better.
 function autoInk(element) {
   const luminance = luminanceOf(element);
   if (luminance === null) return PAGE_INK;
-  const onLight = (1.05 / (luminance + 0.05));
-  const onDark = ((luminance + 0.05) / 0.05);
-  return onLight >= onDark ? DARK_INK : LIGHT_INK;
+  const whiteText = 1.05 / (luminance + 0.05);
+  const darkText = (luminance + 0.05) / 0.05;
+  return whiteText >= darkText ? LIGHT_INK : DARK_INK;
 }
 
 function inkValue(spec, element, fillPainted) {
@@ -163,12 +167,35 @@ function ensureStyles() {
   style.id = 'surface-styles';
   style.textContent = RULE;
   document.head.append(style);
+  watchTheme();
+}
+
+// The resolved spec each painted element was last given, so a theme change can repaint it.
+const painted = new WeakMap();
+
+/* Repaints every surface when the theme flips: `auto` ink and `{ light, dark }` fills are
+   resolved against the theme that was active at paint time, so they must be resolved again. */
+function watchTheme() {
+  const body = document.body;
+  if (!body || typeof MutationObserver === 'undefined') return;
+  let light = body.classList.contains('light-mode');
+  new MutationObserver(() => {
+    const now = body.classList.contains('light-mode');
+    if (now === light) return;
+    light = now;
+    // Document order paints a surface before the surfaces inside it.
+    for (const element of document.querySelectorAll('[data-surface]')) {
+      const spec = painted.get(element);
+      if (spec) applySurface(element, spec);
+    }
+  }).observe(body, { attributes: true, attributeFilter: ['class'] });
 }
 
 /* Writes one resolved surface: paint as variables, geometry inline only when configured. */
 export function applySurface(element, spec) {
   if (!element) return element;
   ensureStyles();
+  painted.set(element, spec);
   element.dataset.surface = spec.style;
   const set = (name, value) => {
     if (value === null || value === undefined) element.style.removeProperty(name);
@@ -176,13 +203,13 @@ export function applySurface(element, spec) {
   };
   const fill = colour(spec.fill);
   const alpha = typeof spec.fill_alpha === 'number' ? ` ${Math.round(spec.fill_alpha * 100)}%, transparent)` : '';
-  const painted = fill ? (alpha ? `color-mix(in srgb, ${fill}${alpha}` : fill) : null;
-  set('--surface-fill', painted);
+  const paint = fill ? (alpha ? `color-mix(in srgb, ${fill}${alpha}` : fill) : null;
+  set('--surface-fill', paint);
   set('--surface-border', borderValue(spec));
   set('--surface-shadow', shadowValue(spec));
   set('--surface-backdrop', backdropValue(spec));
   // Ink is resolved after the fill is on the element, so auto can read what was painted.
-  set('--surface-ink', inkValue(spec, element, Boolean(painted)));
+  set('--surface-ink', inkValue(spec, element, Boolean(paint)));
   // Radius, padding and height stay off the element unless configured, so a component's own
   // rule keeps applying when the config is silent.
   element.style.borderRadius = radiusValue(spec) || '';

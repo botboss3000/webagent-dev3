@@ -14,6 +14,20 @@ const CONTROLS = {
   send: () => import('../controls/send/send.js'),
 };
 
+// The layout used when chat-footer.json cannot be read, so the composer never disappears:
+// the field beside its buttons when idle, the field above them when active.
+const BUILT_IN = {
+  common: {
+    idle: { rows: { '1': { left: ['attach'], center: ['input'], right: ['stop', 'mic', 'send'] } } },
+    active: {
+      rows: {
+        '1': { left: [], center: ['input'], right: [] },
+        '2': { left: ['attach'], center: [], right: ['stop', 'mic', 'send'] },
+      },
+    },
+  },
+};
+
 const ROWS = 3;
 const CELLS = ['left', 'center', 'right'];
 
@@ -36,11 +50,12 @@ function merge(base, override) {
 async function loadConfig() {
   try {
     const response = await fetch(CONFIG, { headers: { accept: 'application/json' } });
-    if (!response.ok) return null;
-    return await response.json();
-  } catch {
-    return null;
+    if (response.ok) return await response.json();
+    console.warn(`composer: ${CONFIG} answered ${response.status}; using the built-in layout`);
+  } catch (error) {
+    console.warn(`composer: ${CONFIG} unreadable; using the built-in layout`, error);
   }
+  return BUILT_IN;
 }
 
 function composerProfile(config) {

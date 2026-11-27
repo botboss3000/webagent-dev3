@@ -47,6 +47,14 @@ function injectStyles() {
 }
 
 /* Mounts the bubbles into the transcript container the chat partial provides. */
+// The bubble surfaces used when chat-messages.json cannot be read, so bubbles keep their fill.
+const BUILT_IN = {
+  common: {
+    user: { surface: { style: 'plain', fill: 'accent', ink: 'auto' } },
+    agent: { surface: { style: 'plain', fill: 'tint', ink: 'auto' } },
+  },
+};
+
 export async function mountMessages(host, profile = 'desktop') {
   if (!host || host.dataset.mounted === 'yes') return host;
   injectStyles();
@@ -54,9 +62,11 @@ export async function mountMessages(host, profile = 'desktop') {
   try {
     const response = await fetch(CONFIG, { headers: { accept: 'application/json' } });
     if (response.ok) config = await response.json();
-  } catch {
-    // Without the config the bubbles still render, on token defaults.
+    else console.warn(`messages: ${CONFIG} answered ${response.status}; using the built-in surfaces`);
+  } catch (error) {
+    console.warn(`messages: ${CONFIG} unreadable; using the built-in surfaces`, error);
   }
+  config ??= BUILT_IN;
   const spec = messageProfile(config, profile);
   // Bubble paint and ink come from each side's surface block through the shared resolver.
   let paintSurface = null;

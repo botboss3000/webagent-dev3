@@ -25,13 +25,15 @@ const TYPES = {
 
 // Serves web/ plus the two API answers the shell asks for. `admin` decides what
 // /api/v3/auth/me reports, which is what gates the Administrator group.
-function startServer(admin) {
+// `missing` lists config paths answered 404, to exercise the built-in fallbacks.
+function startServer(admin, missing = []) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
     const send = (status, body, type = 'application/json; charset=utf-8') => {
       response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
       response.end(body);
     };
+    if (missing.includes(url.pathname)) return send(404, '{"error":"not found"}');
 
     if (url.pathname === '/api/v3/auth/me') {
       return send(200, JSON.stringify({ is_admin: admin, user_id: 'fixture', csrf_token: 'fixture' }));
@@ -128,9 +130,9 @@ function startServer(admin) {
   });
 }
 
-async function withPage(admin, run) {
+async function withPage(admin, run, missing = []) {
   const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-  const { server, origin } = await startServer(admin);
+  const { server, origin } = await startServer(admin, missing);
   const browser = await chromium.launch({
     headless: true,
     executablePath: process.env.CHROMIUM_PATH,
@@ -677,4 +679,81 @@ test('a pull refreshes, and a longer pull runs the hard refresh', async () => {
     assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);
     await context.close();
   });
+});
+
+// Text contrast of every painted chat surface: the text colour against the background the
+// eye sees (each layer composited over the ones behind it).
+async function surfaceContrast(page) {
+  return page.evaluate(() => {
+    const parse = (value) => {
+      const parts = value.match(/[\d.]+/g);
+      if (!parts) return null;
+      const [r, g, b, a = 1] = parts.map(Number);
+      return { r, g, b, a };
+    };
+    const background = (node) => {
+      const layers = [];
+      for (let at = node; at; at = at.parentElement) {
+        const colour = parse(getComputedStyle(at).backgroundColor);
+        if (colour && colour.a > 0) {
+          layers.push(colour);
+          if (colour.a >= 1) break;
+        }
+      }
+      let out = { r: 255, g: 255, b: 255 };
+      for (const c of layers.reverse()) {
+        out = { r: c.r * c.a + out.r * (1 - c.a), g: c.g * c.a + out.g * (1 - c.a), b: c.b * c.a + out.b * (1 - c.a) };
+      }
+      return out;
+    };
+    const luminance = (c) => {
+      const f = (v) => {
+        const x = v / 255;
+        return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+    };
+    // Only surfaces whose ink `auto` chose (white or near-black); a configured ink is the config's call.
+    const auto = (node) => ['#ffffff', '#0d0d0d'].includes(node.style.getPropertyValue('--surface-ink'));
+    const nodes = document.querySelectorAll('.bubble[data-surface], .composer-surface[data-surface], .composer-btn[data-surface]');
+    return [...nodes].filter(auto).map((node) => {
+      const a = luminance(parse(getComputedStyle(node).color));
+      const b = luminance(background(node));
+      return { name: node.className.split(' ').slice(0, 2).join(' '), ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) };
+    });
+  });
+}
+
+test('chat text stays readable in both themes and across a theme switch', async () => {
+  await withPage(true, async ({ browser, origin }) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(8000);
+    // Start in light, the theme the inverted ink choice broke.
+    await page.addInitScript(() => localStorage.setItem('webagent.web.theme', 'light'));
+    await page.goto(`${origin}/web/index.html`, { waitUntil: 'load' });
+    await page.waitForSelector('.bubble[data-surface]');
+    await page.waitForSelector('.composer-surface[data-surface]');
+    for (const theme of ['light', 'dark after switching', 'light after switching back']) {
+      const rows = await surfaceContrast(page);
+      assert.ok(rows.length >= 5, `bubbles, composer and its buttons are painted (${theme})`);
+      for (const row of rows) assert.ok(row.ratio >= 4.5, `${row.name} reads at ${row.ratio.toFixed(1)}:1 in ${theme}`);
+      await page.click('#theme-toggle');
+    }
+    await page.close();
+  });
+});
+
+test('the composer and bubble fills survive unreadable chat config', async () => {
+  const missing = ['/config/web/chat/chat-footer.json', '/config/web/chat/chat-messages.json', '/config/web/chat/chat-appearance.json'];
+  await withPage(true, async ({ browser, origin }) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(8000);
+    await page.goto(`${origin}/web/index.html`, { waitUntil: 'load' });
+    await page.waitForSelector('.composer-surface .composer-input');
+    const buttons = await page.$$eval('.composer-surface .composer-btn', (nodes) => nodes.length);
+    assert.ok(buttons >= 2, `the built-in composer layout has its buttons (${buttons})`);
+    const fills = await page.$$eval('.bubble', (nodes) => nodes.map((node) => getComputedStyle(node).backgroundColor));
+    assert.ok(fills.length > 0 && fills.every((fill) => !/rgba\(0, 0, 0, 0\)|transparent/.test(fill)), `bubbles keep a fill: ${fills.join(', ')}`);
+    await page.close();
+  }, missing);
 });
