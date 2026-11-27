@@ -4,7 +4,17 @@ A main-panel page is a folder `ui/main-panel/<id>/` containing a `page.json`. No
 
 ## Administrator pages
 
-A page only administrators may use goes in `ui/main-panel/Administrator/<id>/` instead (today: App, Builds, Host Admin). Everything under `ui/main-panel/Administrator/` is served only to a signed-in administrator's own browser sign-in; anyone else, including a chat widget and the diagnostics (agent) browser, gets the same 404 as a missing file, and the catalog lists these pages (with `"admin": true`) only to that administrator. Builds without the `administrator` feature never serve the folder. A public page's administrator-only section goes in its own file there and is loaded with a dynamic `import()` only for administrators (example: `notifications/` imports `../Administrator/notifications/alerts.js`). Page ids stay unique across both folders. The administrator APIs keep their own role checks.
+A page only administrators may use goes in `ui/main-panel/Administrator/<id>/` instead (today: App, Builds, Host Admin). Everything under `ui/main-panel/Administrator/` is served only to a signed-in administrator's own browser sign-in; anyone else, including a chat widget and the diagnostics (agent) browser, gets the same 404 as a missing file, and the catalog lists these pages (with `"admin": true`) only to that administrator. Builds without the `administrator` feature never serve the folder. A public page's administrator-only section goes in its own file there and is loaded with a dynamic `import()` only for administrators (example: `web/pages/notifications/` imports `web/admin/notifications/alerts.js`). Page ids stay unique across both folders. The administrator APIs keep their own role checks.
+
+## Pages moved to web/
+
+Pages are moving one at a time into the new UI in `web/` (rules: `web/README.md`). A moved page's
+files live in `web/pages/<id>/` (or `web/admin/pages/<id>/` for an administrator page, served
+only to administrators like `ui/main-panel/Administrator/`). Its `page.js` exports `start(mount)`,
+which loads the page's own HTML and CSS through `web/shell/page-assets.js` and then runs it. The
+old folder keeps only `page.json` (with `entry` and no `html`/`css`) and a one-line stub entry,
+`export { start } from '/web/pages/<id>/page.js';`, so the old shell and the new shell mount the
+same single copy until `/app` switches to `web/`. Edit a moved page in `web/`, never the stub.
 
 ## page.json (required)
 

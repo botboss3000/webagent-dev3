@@ -223,7 +223,7 @@ for (const viewport of VIEWPORTS) {
         // Sidebar renders the signed-in groups and the agent list from the API.
         await page.waitForSelector('#sidebar-nav .nav-item');
         const groups = await page.$$eval('.nav-group-title', (nodes) => nodes.map((node) => node.textContent));
-        assert.deepEqual(groups, ['Administrator', 'Session Management', 'Agent Management', 'Wiki']);
+        assert.deepEqual(groups, ['Administrator', 'Session Management', 'Agent Management', 'Wiki', 'Account']);
         const agentLabels = await page.$$eval('.nav-item .nav-label', (nodes) => nodes.map((node) => node.textContent));
         assert.ok(agentLabels.includes('Fixture Agent'), 'agent from /api/v3/agents is listed');
         assert.ok(agentLabels.includes('New agent'), 'New agent entry is listed');

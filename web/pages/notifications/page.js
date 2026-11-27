@@ -1,0 +1,12 @@
+// Notifications, moved from ui/main-panel/notifications/ (that folder now holds a stub that
+// re-exports this start). The administrator alerts section loads from web/admin/notifications/.
+
+import { mountPageAssets } from '../../shell/page-assets.js';
+import { start as startNotifications } from './notifications-page.js';
+
+export const meta = { title: 'Notifications' };
+
+export async function start(mount) {
+  await mountPageAssets(mount, import.meta.url, { css: ['notifications.css'] });
+  return startNotifications(mount);
+}

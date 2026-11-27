@@ -95,7 +95,7 @@ const SPECIMENS = {
       <button type="button" class="tile"><span class="tile-head"><span class="tile-title">Models</span></span><span class="tile-hint">Assignments and connections</span></button>
     </div>`,
   icon: `
-    <div class="g-row g-icons">${['grid', 'users', 'cpu', 'settings', 'hammer', 'layers', 'message', 'bot', 'plus', 'book', 'menu', 'sidebar', 'sun', 'moon']
+    <div class="g-row g-icons">${['grid', 'users', 'cpu', 'settings', 'hammer', 'layers', 'message', 'bot', 'plus', 'book', 'bell', 'chart', 'menu', 'sidebar', 'sun', 'moon']
       .map((name) => icon(name, 20))
       .join('')}</div>`,
   refresh: `

@@ -11,9 +11,11 @@ page the app keeps has moved here, `ui/` is deleted.
   Copy what a new page needs from `ui/shared/` into `web/` instead, so deleting `ui/`
   breaks nothing.
 - Each new page carries its own styles and does not rely on `ui/shell/app.css`.
-- To switch a page of the current app over, keep its `ui/main-panel/<page>/page.json`
-  and make its entry module re-export the new page:
-  `export {start} from '/web/<page>/page.js';`.
+- Pages move, they are not copied: a page's files go to `web/pages/<id>/` (administrator
+  pages to `web/admin/pages/<id>/`), its `page.js` exports `start(mount)` and loads its own
+  HTML and CSS with `shell/page-assets.js`, and `ui/main-panel/<page>/` keeps only `page.json`
+  and a one-line stub entry: `export { start } from '/web/pages/<id>/page.js';`. The new shell
+  starts a moved page once and keeps its mount, as the old shell did.
 - Colours come from `shell/tokens.css`. Each theme sets three base colours (`--bg-0`,
   `--fg-1`, `--brand`) and mix strengths; every other surface, border, text and accent
   colour is computed from them. Only the status hues and shadow ink are fixed. Use the

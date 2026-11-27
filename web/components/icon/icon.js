@@ -11,6 +11,8 @@ const PATHS = {
   message: '<path d="M4 5h16v11H9l-5 4V5z"/>',
   bot: '<rect x="4" y="8" width="16" height="11" rx="3"/><circle cx="9" cy="13" r="1.3"/><circle cx="15" cy="13" r="1.3"/><path d="M12 4v4M9 19v2M15 19v2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  chart: '<path d="M4 4v16h16"/><path d="M8 15l3.5-4 3 2.5L19 8"/>',
   book: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5V21"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   // A panel with its sidebar: rounded outline, divider a third of the way in. Opens the sidebar.

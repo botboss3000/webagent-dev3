@@ -27,6 +27,10 @@ const state = {
   agents: [],
   route: '',
   pages: new Map(),
+  // Moved pages start once and stay mounted (their timers and listeners survive navigation):
+  // the key each module was loaded under, and the mount it started in.
+  keys: new Map(),
+  mounts: new Map(),
 };
 
 /* ── Theme: OS default, with a remembered per-browser override ── */
@@ -155,6 +159,7 @@ function renderNav() {
         { iconName: 'cpu', label: 'Models', href: '#/admin/models' },
         { iconName: 'settings', label: 'Settings', href: '#/admin/settings' },
         { iconName: 'hammer', label: 'Builds', href: '#/admin/builds' },
+        { iconName: 'chart', label: 'Session metrics', href: '#/session-metrics' },
         { iconName: 'layers', label: 'Components', href: '/web/admin/gallery/' },
       ]),
     );
@@ -176,6 +181,8 @@ function renderNav() {
   host.append(navGroup('Agent Management', agentItems));
 
   host.append(navGroup('Wiki', [{ iconName: 'book', label: 'Wiki', href: '#/wiki' }]));
+
+  host.append(navGroup('Account', [{ iconName: 'bell', label: 'Notifications', href: '#/notifications' }]));
 
   markActive();
 }
@@ -203,6 +210,8 @@ async function resolvePage(route) {
   if (route.startsWith('/chat')) return loadPage('../pages/chat/page.js', 'chat');
   if (route.startsWith('/wiki')) return loadPage('../pages/wiki/page.js', 'wiki');
   if (route.startsWith('/account')) return loadPage('../pages/account/page.js', 'account');
+  if (route.startsWith('/notifications')) return loadPage('../pages/notifications/page.js', 'notifications');
+  if (route.startsWith('/session-metrics')) return loadPage('../pages/session-metrics/page.js', 'session-metrics');
   const admin = route.match(/^\/admin\/([a-z-]+)$/);
   if (admin) {
     const name = admin[1];
@@ -217,8 +226,29 @@ async function loadPage(specifier, key) {
   if (!state.pages.has(key)) {
     const module = await import(specifier);
     state.pages.set(key, module);
+    state.keys.set(module, key);
   }
   return state.pages.get(key);
+}
+
+/* A page moved from ui/ starts once in its own mount, which is shown again on later visits. */
+async function showMounted(body, page) {
+  const key = state.keys.get(page);
+  let mount = state.mounts.get(key);
+  if (!mount) {
+    mount = document.createElement('div');
+    mount.className = 'page-mount';
+    mount.dataset.pageMount = key;
+    state.mounts.set(key, mount);
+    body.append(mount);
+    try {
+      await page.start(mount);
+    } catch (error) {
+      mount.replaceChildren(noteLine(`${page.meta?.title || 'This page'} could not load: ${error.message}`));
+      console.error(error);
+    }
+  }
+  mount.hidden = false;
 }
 
 function missingPage(title) {
@@ -263,13 +293,18 @@ async function renderRoute() {
   const noteHost = document.getElementById('page-note');
   const body = document.getElementById('page-body');
   if (!body) return;
-  body.replaceChildren();
+  // Persistent mounts are hidden, not removed; everything else is redrawn per visit.
+  for (const child of [...body.children]) {
+    if (child.dataset.pageMount) child.hidden = true;
+    else child.remove();
+  }
   try {
     const page = await resolvePage(state.route);
     const meta = page.meta || {};
     if (titleHost) titleHost.textContent = meta.title || 'Page';
     if (noteHost) noteHost.textContent = meta.note || '';
-    page.render(body, { route: state.route, me: state.me, agents: state.agents });
+    if (typeof page.start === 'function') await showMounted(body, page);
+    else page.render(body, { route: state.route, me: state.me, agents: state.agents });
   } catch (error) {
     if (titleHost) titleHost.textContent = 'Page';
     if (noteHost) noteHost.textContent = '';
