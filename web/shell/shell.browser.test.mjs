@@ -89,6 +89,8 @@ function startServer(admin, missing = []) {
         common: {
           padding_top_px: 24,
           padding_bottom_px: 80,
+          fade_top_px: 20,
+          fade_bottom_px: 60,
           user: { max_width_pct: 80, surface: { fill: 'tint_strong' } },
           agent: { surface: { fill: null } },
         },
@@ -825,6 +827,9 @@ test('chat text stays readable in both themes and across a theme switch', async 
       // padding_top_px / padding_bottom_px space the transcript inside its scroll.
       const pads = await page.$eval('#chat-panel .chat-messages-inner', (node) => [getComputedStyle(node).paddingTop, getComputedStyle(node).paddingBottom]);
       assert.deepEqual(pads, ['24px', '80px'], `transcript padding comes from config in ${theme}`);
+      // fade_top_px / fade_bottom_px mask the scroll's edges.
+      const mask = await page.$eval('#chat-panel .chat-messages', (node) => getComputedStyle(node).maskImage || getComputedStyle(node).webkitMaskImage);
+      assert.ok(mask.includes('20px') && mask.includes('calc(100% - 60px)'), `the transcript fades at both edges in ${theme}: ${mask}`);
       await page.click('#theme-toggle');
     }
     await page.close();
@@ -871,6 +876,8 @@ test('with no chat config the composer and bubbles use the coded defaults', asyn
     // With no config the transcript has no top or bottom padding.
     const pads = await page.$eval('.chat-messages-inner', (node) => [getComputedStyle(node).paddingTop, getComputedStyle(node).paddingBottom]);
     assert.deepEqual(pads, ['0px', '0px'], 'no config means no transcript padding');
+    const mask = await page.$eval('.chat-messages', (node) => getComputedStyle(node).maskImage || getComputedStyle(node).webkitMaskImage);
+    assert.equal(mask, 'none', 'no config means no fade');
     const inputFill = await page.$eval('.composer-input', (node) => getComputedStyle(node).backgroundColor);
     assert.equal(inputFill, 'rgba(0, 0, 0, 0)', 'the input does not repaint the bar fill');
     // Every bubble's corner is half a one-line bubble's height, so a single line is a pill.

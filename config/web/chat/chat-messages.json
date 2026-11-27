@@ -1,8 +1,10 @@
 {
-  "_instructions": "Bubble settings for the web chat transcript, per side (user, agent) under common, desktop or mobile. surface paints a bubble with the shared resolver: fill names a palette tone. AI-app style: user messages are \"tint_strong\" bubbles capped at max_width_pct of the column; agent replies have no fill (fill null), so they read as plain text on the page, full width, and stay distinct from the \"tint\" composer. padding_top_px and padding_bottom_px add room above the first message and below the last, inside the scroll (0 when absent).",
+  "_instructions": "Bubble settings for the web chat transcript, per side (user, agent) under common, desktop or mobile. surface paints a bubble with the shared resolver: fill names a palette tone. AI-app style: user messages are \"tint_strong\" bubbles capped at max_width_pct of the column; agent replies have no fill (fill null), so they read as plain text on the page, full width, and stay distinct from the \"tint\" composer. padding_top_px and padding_bottom_px add room above the first message and below the last, inside the scroll, so they clear the header and composer; fade_top_px and fade_bottom_px fade messages out over that many pixels at the top and bottom edges (0 or absent: no padding, no fade). Keep each padding at least its fade so the first and last messages are fully visible at either end.",
   "common": {
-    "padding_top_px": 0,
-    "padding_bottom_px": 0,
+    "padding_top_px": 24,
+    "padding_bottom_px": 72,
+    "fade_top_px": 24,
+    "fade_bottom_px": 64,
     "user": {
       "max_width_pct": 80,
       "surface": {
@@ -16,5 +18,10 @@
     }
   },
   "desktop": {},
-  "mobile": {}
+  "mobile": {
+    "padding_top_px": 56,
+    "padding_bottom_px": 76,
+    "fade_top_px": 48,
+    "fade_bottom_px": 72
+  }
 }

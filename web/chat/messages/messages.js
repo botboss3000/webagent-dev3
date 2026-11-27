@@ -103,6 +103,15 @@ export async function mountMessages(host, profile = 'desktop') {
   for (const [key, side] of [['padding_top_px', 'paddingTop'], ['padding_bottom_px', 'paddingBottom']]) {
     list.style[side] = typeof spec[key] === 'number' && spec[key] >= 0 ? `${spec[key]}px` : '';
   }
+  // Messages fade out over the top and bottom edges of the scroll, fixed to the edges as they
+  // scroll, so text dissolves under the header and composer instead of being cut. 0 is no fade.
+  const fade = (key) => (typeof spec[key] === 'number' && spec[key] > 0 ? spec[key] : 0);
+  const [top, bottom] = [fade('fade_top_px'), fade('fade_bottom_px')];
+  const mask = top || bottom
+    ? `linear-gradient(to bottom, transparent, #000 ${top}px, #000 calc(100% - ${bottom}px), transparent)`
+    : '';
+  host.style.maskImage = mask;
+  host.style.webkitMaskImage = mask;
   list.replaceChildren();
   for (const message of SAMPLES) {
     const side = (message.role === 'user' ? spec.user : spec.agent) || {};
