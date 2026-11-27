@@ -1054,7 +1054,17 @@ impl<
                     super::batch::settle_cut_off_writes::<A>(&mut run);
                     let review = false;
                     let name = run["pending"]["name"].as_str().unwrap_or("").to_owned();
-                    if run["pending"]["state"] == "executing" && !A::is_read(&name) {
+                    let permitted = resume
+                        && !app.shutoff().await?
+                        && user_app.run_model_authorized(&run).await
+                        && user_app
+                            .chat
+                            .participation_allows_run(user_app.store.records(), &run)
+                            .await?;
+                    // The worker keeps the job's outcome: the run's next step asks it
+                    // (W1 part B) instead of settling the call as unknown here, under the gate.
+                    let resumed = permitted && super::resume::mark::<A>(&mut run);
+                    if run["pending"]["state"] == "executing" && !A::is_read(&name) && !resumed {
                         let retry = A::retry(&name);
                         let call_id = run["pending"]["call_id"].as_str().unwrap_or("").to_owned();
                         let args = run["pending"]["arguments"].clone();
@@ -1067,13 +1077,6 @@ impl<
                     run["error"] = json!("Tool outcome is uncertain after interruption");
                     if !review {
                         run["uncertain"] = json!(false);
-                        let permitted = resume
-                            && !app.shutoff().await?
-                            && user_app.run_model_authorized(&run).await
-                            && user_app
-                                .chat
-                                .participation_allows_run(user_app.store.records(), &run)
-                                .await?;
                         run["status"] = json!(if permitted { "queued" } else { "stopped" });
                         run["error"] = Value::Null;
                     } else if user_app

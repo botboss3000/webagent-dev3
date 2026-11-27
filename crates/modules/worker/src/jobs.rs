@@ -99,6 +99,8 @@ pub enum Resume {
     Done(Value),
     /// Still running: wait for it.
     Wait(watch::Receiver<()>),
+    /// Its acknowledgement could not be written, so nothing ran (W1 part B).
+    NotStarted,
     Unknown,
 }
 
@@ -107,6 +109,14 @@ pub enum Resume {
 pub fn unknown() -> Value {
     json!({"status":"failed","error_kind":"unknown_job",
         "output":"The tool worker keeps no result for this call"})
+}
+
+/// The result a resume gets for a call whose acknowledgement could not be written: the
+/// caller was gone before the call started, so it had no effect (W1 part B).
+#[must_use]
+pub fn not_started() -> Value {
+    json!({"status":"failed","error_kind":"not_started","no_effect":true,
+        "output":"The tool worker never started this call"})
 }
 
 /// What a call that ended without a result (its caller hung up, its task panicked) is
@@ -187,7 +197,8 @@ impl Jobs {
         Admission::Resume(match &job.state {
             State::Running(running) => Resume::Wait(running.subscribe()),
             State::Finished(Some(result), ..) => Resume::Done(result.clone()),
-            State::NotStarted(_) | State::Finished(None, ..) => Resume::Unknown,
+            State::NotStarted(_) => Resume::NotStarted,
+            State::Finished(None, ..) => Resume::Unknown,
         })
     }
 
@@ -195,6 +206,7 @@ impl Jobs {
     pub async fn outcome(&self, id: &str, resume: Resume) -> Value {
         match resume {
             Resume::Done(result) => result,
+            Resume::NotStarted => not_started(),
             Resume::Unknown => unknown(),
             Resume::Wait(mut finished) => {
                 // Ends when the running state (and its sender) is replaced.
@@ -369,13 +381,44 @@ mod tests {
         let jobs = Jobs::default();
         run(&jobs, "a").not_started();
         assert!(jobs.not_started("a"));
-        // A resume finds nothing to report; a retry with the same id runs it.
+        // A resume learns that nothing ran (and runs nothing); a retry with the same id
+        // runs it.
         assert!(matches!(
             jobs.admit("a", WS, "file_write", true),
-            Admission::Resume(Resume::Unknown)
+            Admission::Resume(Resume::NotStarted)
         ));
+        assert!(jobs.not_started("a"), "a resume never takes the call over");
         run(&jobs, "a").finish(&json!({"status":"success"}), 20);
         assert!(!jobs.not_started("a"));
+    }
+
+    #[tokio::test]
+    async fn a_resume_after_a_caller_restart_reports_each_state_and_runs_nothing() {
+        let jobs = std::sync::Arc::new(Jobs::default());
+        // Finished, its answer never read: the stored result.
+        let done = json!({"status":"success","output":"written"});
+        run(&jobs, "done").finish(&done, 40);
+        assert_eq!(resumed(&jobs, "done", "file_write", WS).await, done);
+        // Never started: no effect.
+        run(&jobs, "never").not_started();
+        let never = resumed(&jobs, "never", "file_write", WS).await;
+        assert_eq!(never, not_started());
+        assert_eq!(never["no_effect"], true);
+        // Unknown to this worker (another process, or dropped): unknown_job.
+        assert_eq!(resumed(&jobs, "gone", "file_write", WS).await, unknown());
+        // Still running: the resume waits for its result.
+        let entry = run(&jobs, "running");
+        let waiting = match jobs.admit("running", WS, "file_write", true) {
+            Admission::Resume(resume @ Resume::Wait(_)) => resume,
+            _ => panic!("a resume of a running call waits"),
+        };
+        let waiter = {
+            let jobs = std::sync::Arc::clone(&jobs);
+            tokio::spawn(async move { jobs.outcome("running", waiting).await })
+        };
+        let result = json!({"status":"success","output":"late"});
+        entry.finish(&result, 30);
+        assert_eq!(waiter.await.expect("waiter"), result);
     }
 
     #[tokio::test]

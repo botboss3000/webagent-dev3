@@ -1404,6 +1404,11 @@ impl<
         cancel: &CancellationToken,
         agent_id: &str,
     ) -> Result<std::ops::ControlFlow<()>> {
+        // A write a loop restart cut off: its outcome comes from the worker, never a rerun.
+        if super::resume::marked(&run) {
+            drop(_guard);
+            return Self::resume_cut_off(app, run, id, generation, cancel).await;
+        }
         // A user message arrived before these calls started: skip every remaining call so
         // the model sees the message first and re-issues whatever still applies.
         if run["pending"].is_null() && run["batch"].is_null() && app.message_pending(&run).await? {
@@ -1948,6 +1953,9 @@ impl<
         }
         run["pending"]["failure"] = Value::Null;
         run["pending"]["state"] = json!("executing");
+        // The worker job id of this dispatch, saved with it: a loop restart that cuts the
+        // call off asks the worker for this job's outcome (W1 part B, `resume.rs`).
+        run["pending"]["job_id"] = json!(uuid());
         run["pending"]["human_approved"] = json!(run["pending"]["decision"] == "approve");
         run["pending"]["decision"] = json!("consumed");
         let current = app
@@ -2007,15 +2015,20 @@ impl<
         let mut tool_task = tokio::task::JoinSet::new();
         // The call has its own token: once detached it outlives this run step.
         let call_cancel = app.stop.child_token();
-        tool_task.spawn(app.clone().call(
-            sid.clone(),
-            id.clone(),
-            generation.clone(),
+        let job_id = run["pending"]["job_id"].as_str().unwrap_or("").to_owned();
+        tool_task.spawn(tools::transport::with_job(
             name.clone(),
-            args.clone(),
-            pending_id.clone(),
-            run["pending"]["policy_version"].as_u64().unwrap_or(0),
-            call_cancel.clone(),
+            job_id,
+            app.clone().call(
+                sid.clone(),
+                id.clone(),
+                generation.clone(),
+                name.clone(),
+                args.clone(),
+                pending_id.clone(),
+                run["pending"]["policy_version"].as_u64().unwrap_or(0),
+                call_cancel.clone(),
+            ),
         ));
         // Build calls keep their broker-job path.
         let detachable = !matches!(name.as_str(), "v3_build_work" | "build_work");

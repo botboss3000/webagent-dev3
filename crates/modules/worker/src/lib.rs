@@ -349,6 +349,10 @@ impl Drop for Registered<'_> {
     }
 }
 
+/// The `name` of a resume sent by a restarted caller (W1 part B); the call's own tool is in
+/// `resume_name`. No tool has this name, so a worker without resume support refuses it.
+pub const RESUME_TOOL: &str = "worker_job_resume";
+
 /// The caller's side of one call: the socket's write half and, for an acknowledged call,
 /// its entry in the job table, which stores the result before it is written.
 struct Reply<'a> {
@@ -424,7 +428,15 @@ async fn handle(
     if let Some((request, id)) = tracked.and_then(|r| Some((r, r["id"].as_str()?))) {
         jobs.limit(&request["job_table"]);
         let workspace = request["workspace"].as_str().unwrap_or_default();
-        match jobs.admit(id, workspace, name, request["resume"] == true) {
+        let resume = request["resume"] == true;
+        // A caller resuming after its own restart (W1 part B) names the call's tool in
+        // `resume_name` and sends `name` [`RESUME_TOOL`], which no worker runs: a worker that
+        // ignores `resume` answers "Unknown tool" instead of running the call again.
+        let job_name = match request["resume_name"].as_str() {
+            Some(original) if resume => original,
+            _ => name,
+        };
+        match jobs.admit(id, workspace, job_name, resume) {
             jobs::Admission::Run(entry) => {
                 if acknowledge(&mut client_write, id, jobs.instance())
                     .await
@@ -1083,6 +1095,60 @@ mod tests {
         assert_eq!(lines[0]["ack"], true);
         assert_eq!(lines[1]["result"]["status"], "success", "{lines:?}");
         assert_eq!(std::fs::read_to_string(&note).expect("note"), "x");
+    }
+
+    /// The resume a caller sends after its own restart (W1 part B).
+    fn restart_resume(id: &str, name: &str) -> Value {
+        json!({"version":2,"id":id,"name":RESUME_TOOL,"resume_name":name,
+            "workspace":WORKSPACE,"ack":true,"resume":true})
+    }
+
+    #[tokio::test]
+    async fn a_resume_after_a_caller_restart_reports_the_call_and_never_runs_it() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let (config, jobs) = (test_config(&dir), jobs::Jobs::default());
+        let note = note(&dir);
+        // Finished, its answer lost with the caller: the stored result, not a second write.
+        let first = handled(&config, &jobs, &write(&note, "done", "first"), true)
+            .await
+            .expect("reply");
+        std::fs::write(&note, "changed since").expect("change");
+        let resumed = handled(&config, &jobs, &restart_resume("done", "file_write"), true)
+            .await
+            .expect("reply");
+        assert_eq!(resumed[0]["ack"], true);
+        assert_eq!(resumed[1], first[1], "{resumed:?}");
+        assert_eq!(
+            std::fs::read_to_string(&note).expect("note"),
+            "changed since"
+        );
+        // Never started (the caller was gone before the acknowledgement): no effect, and
+        // the resume does not start it either.
+        let other = note.with_file_name("other.txt");
+        assert!(handled(&config, &jobs, &write(&other, "never", "x"), false)
+            .await
+            .is_none());
+        for _ in 0..2 {
+            let lines = handled(&config, &jobs, &restart_resume("never", "file_write"), true)
+                .await
+                .expect("reply");
+            assert_eq!(lines[1]["result"]["error_kind"], "not_started", "{lines:?}");
+            assert_eq!(lines[1]["result"]["no_effect"], true);
+            assert!(!other.exists(), "a resume never runs the call");
+        }
+        // Unknown to this worker, or named for another tool: unknown_job, nothing runs.
+        for (id, name) in [("gone", "file_write"), ("done", "shell")] {
+            let lines = handled(&config, &jobs, &restart_resume(id, name), true)
+                .await
+                .expect("reply");
+            assert_eq!(lines[1]["result"]["error_kind"], "unknown_job", "{lines:?}");
+        }
+        // Without `resume`, the resume tool name is refused like any unknown tool.
+        let mut plain = restart_resume("plain", "file_write");
+        plain.as_object_mut().expect("object").remove("resume");
+        plain.as_object_mut().expect("object").remove("ack");
+        let lines = handled(&config, &jobs, &plain, true).await.expect("reply");
+        assert_eq!(lines[0]["result"]["output"], "Unknown tool", "{lines:?}");
     }
 
     #[tokio::test]

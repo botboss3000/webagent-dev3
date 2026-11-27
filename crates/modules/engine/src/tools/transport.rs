@@ -370,6 +370,164 @@ where
     Ok(None)
 }
 
+tokio::task_local! {
+    /// The worker job id a run saved for the tool call it is dispatching (W1 part B), with
+    /// the tool's name. The first worker call of that name in the scope takes it.
+    static JOB: std::cell::RefCell<Option<(String, String)>>;
+}
+
+/// Runs `call`, one tool call `name` of a run, so that its worker call uses `job_id`, which
+/// the run saved before dispatching (W1 part B): after a loop restart cuts the call off,
+/// [`resume_job`] asks the worker for that job's outcome. Only the first worker call
+/// named `name` takes the id; any other call in `call` gets a fresh one, so a tool that
+/// makes other worker calls first never lends them its id.
+pub async fn with_job<T>(
+    name: String,
+    job_id: String,
+    call: impl std::future::Future<Output = T>,
+) -> T {
+    JOB.scope(std::cell::RefCell::new(Some((name, job_id))), call)
+        .await
+}
+
+/// The saved job id for a worker call `name`, taken at most once per scope.
+fn saved_job(name: &str) -> Option<String> {
+    JOB.try_with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let ours = slot
+            .as_ref()
+            .is_some_and(|(tool, id)| tool == name && uuid::Uuid::parse_str(id).is_ok());
+        if ours {
+            slot.take().map(|(_, id)| id)
+        } else {
+            None
+        }
+    })
+    .ok()
+    .flatten()
+}
+
+/// The `name` of a resume sent after a loop restart; the worker's `RESUME_TOOL`. No tool
+/// has it, so a worker that does not know `resume` refuses it instead of running the call.
+const RESUME_TOOL: &str = "worker_job_resume";
+
+/// What the worker reports for job `job_id` (tool `name`, workspace `session`), which a
+/// run dispatched before a loop restart cut it off (W1 part B). It never runs anything and
+/// waits while the job still runs. `Ok` is the job's own result. The worker reporting that
+/// the job never started (its acknowledgement could not be written) fails as not sent and
+/// `retried`, which the run reports as "did not start, no effect". Anything else (the
+/// worker keeps nothing for the job, cannot be reached through the retry schedule, or
+/// answers without an acknowledgement as an older worker does) fails as possibly sent.
+pub async fn resume_job(
+    name: &str,
+    session: &str,
+    socket: &std::path::Path,
+    job_id: &str,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    let settings = Settings::read(&webagent_configuration::paths::checkout());
+    resume_on(name, session, socket, job_id, cancel, &settings).await
+}
+
+/// [`resume_job`] on the retry schedule of `settings`.
+async fn resume_on(
+    name: &str,
+    session: &str,
+    socket: &std::path::Path,
+    job_id: &str,
+    cancel: CancellationToken,
+    settings: &Settings,
+) -> Result<Value> {
+    use failure::{Code, Delivery, Failure, Stage};
+    let start = std::time::Instant::now();
+    let fail = |stage, code, delivery, io: Option<&std::io::Error>| {
+        Failure::transport(stage, code, delivery, start, job_id, io)
+    };
+    let possibly_sent = |failure: Failure| Failure {
+        delivery: Delivery::PossiblySent,
+        ..failure
+    };
+    // The worker keeps nothing for the job: its answer is lost.
+    let unknown = || {
+        fail(
+            Stage::ResponseRead,
+            Code::DisconnectedResponse,
+            Delivery::PossiblySent,
+            None,
+        )
+    };
+    let malformed = || {
+        fail(
+            Stage::ResponseValidation,
+            Code::MalformedResponse,
+            Delivery::PossiblySent,
+            None,
+        )
+    };
+    if uuid::Uuid::parse_str(session).is_err() || uuid::Uuid::parse_str(job_id).is_err() {
+        return Err(malformed().into());
+    }
+    let mut request = json!({"version":webagent_context_contracts::execution::WORKER_PROTOCOL,
+        "id":job_id,"name":RESUME_TOOL,"resume_name":name,"workspace":session,
+        "ack":true,"resume":true})
+    .to_string()
+    .into_bytes();
+    request.push(b'\n');
+    let link = Link {
+        socket,
+        id: job_id,
+        cancel: &cancel,
+        fail: &fail,
+    };
+    let mut lost = unknown();
+    for delay in std::iter::once(&std::time::Duration::ZERO).chain(&settings.delays) {
+        tokio::select! {
+            _ = cancel.cancelled() => return Err(fail(Stage::Connect, Code::Cancelled, Delivery::PossiblySent, None).into()),
+            () = tokio::time::sleep(*delay) => {}
+        }
+        let line = match attempt(&link, &request, true).await.map_err(|error| {
+            match error.downcast::<Failure>() {
+                Ok(failure) => anyhow::Error::from(possibly_sent(failure)),
+                Err(error) => error,
+            }
+        })? {
+            Attempt::Reply(line, Some(_)) => line,
+            // An answer without an acknowledgement: a worker that does not resume.
+            Attempt::Reply(_, None) => return Err(lost.into()),
+            Attempt::NotConnected(failure)
+            | Attempt::Lost(failure, _)
+            | Attempt::Acked(failure, ..) => {
+                lost = possibly_sent(failure);
+                continue;
+            }
+        };
+        let value = serde_json::from_str::<Value>(&line).map_err(|_| malformed())?;
+        if value["id"].as_str() != Some(job_id) {
+            return Err(malformed().into());
+        }
+        return match value["result"]["error_kind"].as_str() {
+            Some("not_started") if value["result"]["no_effect"] == true => Err(Failure {
+                retried: true,
+                ..fail(
+                    Stage::Acknowledge,
+                    Code::NotAcknowledged,
+                    Delivery::NotSent,
+                    None,
+                )
+            }
+            .into()),
+            Some("unknown_job") => Err(unknown().into()),
+            _ => {
+                let content = webagent_context_contracts::execution::worker_reply(value, job_id)
+                    .map_err(|_| malformed())?;
+                outcome::rpc("tool-worker", job_id).map_err(|_| malformed())?;
+                Ok(content)
+            }
+        };
+    }
+    Err(lost.into())
+}
+
 async fn execute_rpc(
     name: &str,
     args: &Value,
@@ -412,7 +570,10 @@ async fn execute_on(
     use failure::{Code, Delivery, Failure, Stage};
     let host = matches!(peer, Peer::Host);
     let start = std::time::Instant::now();
-    let request_id = uuid::Uuid::new_v4().to_string();
+    let request_id = (!host)
+        .then(|| saved_job(name))
+        .flatten()
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let fail = |stage, code, delivery, io: Option<&std::io::Error>| {
         let mut error = Failure::transport(stage, code, delivery, start, &request_id, io);
         error.request_id = args["request_id"]
@@ -649,6 +810,8 @@ mod ack_tests {
         OtherInstance,
         /// Acknowledge, then answer that no result is kept.
         Unknown,
+        /// Acknowledge, then answer that the call never started (W1 part B).
+        NotStarted,
         /// `n` queued lines, then acknowledge and answer.
         Queued(usize),
     }
@@ -677,6 +840,11 @@ mod ack_tests {
                     Step::OtherInstance => ack("two") + &ok,
                     Step::Unknown => {
                         ack("one") + &answer(json!({"status":"failed","error_kind":"unknown_job"}))
+                    }
+                    Step::NotStarted => {
+                        ack("one")
+                            + &answer(json!({"status":"failed","error_kind":"not_started",
+                                "no_effect":true}))
                     }
                     Step::Queued(n) => {
                         let queued = json!({"version":2,"id":id,"queued":true}).to_string() + "\n";
@@ -854,6 +1022,159 @@ mod ack_tests {
             assert_eq!(value["code"], "disconnected_response");
             server.await.expect("worker");
         }
+    }
+
+    const JOB: &str = "00000000-0000-4000-8000-0000000000b0";
+
+    async fn resumed(socket: &Path, settings: &Settings) -> anyhow::Result<Value> {
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            super::resume_on(
+                "commit_and_push",
+                SESSION,
+                socket,
+                JOB,
+                CancellationToken::new(),
+                settings,
+            ),
+        )
+        .await
+        .expect("resume finished")
+    }
+
+    #[tokio::test]
+    async fn a_restarted_caller_gets_the_jobs_own_result_and_never_runs_it() {
+        let (_dir, path) = socket();
+        let server = worker(UnixListener::bind(&path).expect("bind"), vec![Step::Ack]);
+        let result = resumed(&path, &settings(0)).await.expect("result");
+        assert_eq!(result["output"], "ok");
+        let seen = server.await.expect("worker");
+        // A name no tool has, the call's tool beside it, and nothing to run with.
+        assert_eq!(seen[0]["name"], "worker_job_resume");
+        assert_eq!(seen[0]["resume_name"], "commit_and_push");
+        assert_eq!(seen[0]["id"], JOB);
+        assert_eq!(seen[0]["resume"], true);
+        assert_eq!(seen[0]["ack"], true);
+        assert!(seen[0].get("arguments").is_none());
+        assert!(seen[0].get("trusted").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_job_the_worker_never_started_had_no_effect() {
+        let (_dir, path) = socket();
+        let server = worker(
+            UnixListener::bind(&path).expect("bind"),
+            vec![Step::NotStarted],
+        );
+        let value = failure(resumed(&path, &settings(0)).await);
+        assert_eq!(value["stage"], "acknowledge");
+        assert_eq!(value["code"], "not_acknowledged");
+        assert_eq!(value["delivery"], "not_sent");
+        assert_eq!(value["retried"], true);
+        assert!(refused_before_dispatch(&value).is_some());
+        server.await.expect("worker");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_unreachable_or_older_worker_leaves_the_job_possibly_sent() {
+        // The worker keeps nothing (restarted or dropped it), or answers without an
+        // acknowledgement as a worker without resume does.
+        for step in [Step::Unknown, Step::Answer] {
+            let (_dir, path) = socket();
+            let server = worker(UnixListener::bind(&path).expect("bind"), vec![step]);
+            let value = failure(resumed(&path, &settings(2)).await);
+            assert_eq!(value["delivery"], "possibly_sent");
+            assert!(refused_before_dispatch(&value).is_none());
+            assert_eq!(server.await.expect("worker").len(), 1, "asked once");
+        }
+        // No worker through the whole schedule: the job was sent, so its outcome is unknown,
+        // never "did not start".
+        let (_dir, path) = socket();
+        let value = failure(resumed(&path, &settings(2)).await);
+        assert_eq!(value["delivery"], "possibly_sent");
+        assert!(refused_before_dispatch(&value).is_none());
+        // Acknowledged, then cut off on every try (the worker went away): unknown too.
+        let server = worker(
+            UnixListener::bind(&path).expect("bind"),
+            vec![Step::AckDrop, Step::AckDrop, Step::AckDrop],
+        );
+        let value = failure(resumed(&path, &settings(2)).await);
+        assert_eq!(value["delivery"], "possibly_sent");
+        assert_eq!(server.await.expect("worker").len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_resume_waits_while_the_job_still_runs() {
+        let (_dir, path) = socket();
+        let listener = UnixListener::bind(&path).expect("bind");
+        let (finish, finished) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accept");
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.expect("request");
+            let mut stream = reader.into_inner();
+            let ack = json!({"version":2,"id":JOB,"ack":true,"instance":"one"});
+            stream
+                .write_all(format!("{ack}\n").as_bytes())
+                .await
+                .expect("ack");
+            finished.await.expect("finish");
+            let answer =
+                json!({"version":2,"id":JOB,"result":{"status":"success","output":"late"}});
+            stream
+                .write_all(format!("{answer}\n").as_bytes())
+                .await
+                .expect("answer");
+        });
+        let client = tokio::spawn({
+            let path = path.clone();
+            async move { resumed(&path, &settings(0)).await }
+        });
+        finish.send(()).expect("signal");
+        assert_eq!(
+            client.await.expect("client").expect("result")["output"],
+            "late"
+        );
+        server.await.expect("worker");
+    }
+
+    #[tokio::test]
+    async fn only_the_first_worker_call_named_for_the_tool_takes_the_saved_job_id() {
+        let (_dir, path) = socket();
+        let server = worker(
+            UnixListener::bind(&path).expect("bind"),
+            vec![Step::Ack, Step::Ack, Step::Ack],
+        );
+        let settings = settings(0);
+        super::with_job("file_write".into(), JOB.into(), async {
+            for name in ["file_read", "file_write", "file_write"] {
+                execute_on(
+                    name,
+                    &json!({"path":"a.txt","content":"x"}),
+                    SESSION,
+                    &path,
+                    None,
+                    CancellationToken::new(),
+                    Peer::Worker(&settings),
+                )
+                .await
+                .expect("call");
+            }
+        })
+        .await;
+        let seen = server.await.expect("worker");
+        assert_ne!(
+            seen[0]["id"], JOB,
+            "another tool's call never borrows the id"
+        );
+        assert_eq!(seen[1]["id"], JOB);
+        assert_ne!(seen[2]["id"], JOB, "taken once");
+        // Outside the scope every call gets a fresh id.
+        let (_dir, path) = socket();
+        let server = worker(UnixListener::bind(&path).expect("bind"), vec![Step::Ack]);
+        call(&path, &settings).await.expect("call");
+        assert_ne!(server.await.expect("worker")[0]["id"], JOB);
     }
 
     #[tokio::test]
