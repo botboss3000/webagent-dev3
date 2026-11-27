@@ -887,20 +887,33 @@ mod registry_tests {
         );
     }
 
-    /// Wait (bounded) until `queue` counts `n` waiters.
-    async fn until_waiting(queue: &SlotQueue, n: usize) {
-        for _ in 0..1000 {
-            if queue.waiting() == n {
+    /// Yields this test's single-thread runtime until `done`, at most [`YIELDS`] times. A
+    /// spawned waiter runs at the first yield, so this counts scheduler turns, never time: a
+    /// loaded machine cannot make it give up early.
+    async fn until(mut done: impl FnMut() -> bool, what: &str) {
+        for _ in 0..YIELDS {
+            if done() {
                 return;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            tokio::task::yield_now().await;
         }
-        panic!("expected {n} waiters, found {}", queue.waiting());
+        assert!(done(), "{what}");
+    }
+
+    /// Scheduler turns [`until`] allows; one or two suffice.
+    const YIELDS: usize = 1000;
+
+    /// Wait until `queue` counts `n` waiters.
+    async fn until_waiting(queue: &SlotQueue, n: usize) {
+        until(|| queue.waiting() == n, &format!("expected {n} waiters")).await;
     }
 
     fn deadline(millis: u64) -> tokio::time::Instant {
         tokio::time::Instant::now() + std::time::Duration::from_millis(millis)
     }
+
+    /// A deadline no test reaches: these tests decide by wakes, not by the clock.
+    const NEVER_MS: u64 = 3_600_000;
 
     #[tokio::test]
     async fn slot_waiters_are_served_first_come_without_polling() {
@@ -910,7 +923,7 @@ mod registry_tests {
         let waiter = |queue: Arc<SlotQueue>, passes: Arc<AtomicUsize>| {
             tokio::spawn(async move {
                 queue
-                    .take(deadline(10_000), || {
+                    .take(deadline(NEVER_MS), || {
                         passes.fetch_add(1, Ordering::SeqCst);
                         async { false }
                     })
@@ -954,7 +967,7 @@ mod registry_tests {
             );
             tokio::spawn(async move {
                 queue
-                    .take(deadline(10_000), || {
+                    .take(deadline(NEVER_MS), || {
                         passes.fetch_add(1, Ordering::SeqCst);
                         let freed = idle.load(Ordering::SeqCst)
                             && registry.lock().unwrap().take().is_some();
@@ -968,11 +981,8 @@ mod registry_tests {
         assert_eq!(passes.load(Ordering::SeqCst), 1);
         idle.store(true, Ordering::SeqCst);
         queue.plane_went_idle();
-        let permit = tokio::time::timeout(std::time::Duration::from_secs(5), waiter)
-            .await
-            .expect("woken by the idle plane")
-            .unwrap()
-            .expect("a slot");
+        until(|| waiter.is_finished(), "woken by the idle plane").await;
+        let permit = waiter.await.unwrap().expect("a slot");
         assert!(passes.load(Ordering::SeqCst) >= 2);
         drop(permit);
         assert_eq!(queue.waiting(), 0);

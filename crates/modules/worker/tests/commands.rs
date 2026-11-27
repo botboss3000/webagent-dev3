@@ -51,12 +51,15 @@ async fn worker() -> Worker {
         browser: webagent_worker::browser::Settings::container(),
     };
     tokio::spawn(serve(config));
-    for _ in 0..100 {
+    // Wait for the socket itself, not for a fixed second: a loaded machine only delays it.
+    // The minute is a guard against a worker that never starts.
+    for _ in 0..6000 {
         if socket.exists() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    assert!(socket.exists(), "the worker never opened its socket");
     Worker { dir, socket }
 }
 
@@ -99,6 +102,35 @@ impl Worker {
         let reply: Value = serde_json::from_slice(&line).expect("reply is JSON");
         reply["result"].clone()
     }
+}
+
+/// Forks up to 100 children. Past the 16-process allowance the tree is held (children and
+/// parent sleep) until something stops it, so the supervisor's measurement always sees it:
+/// a burst that ended between two measurements made the outcome depend on load. In the
+/// build's test containers the kernel limit is not applied (root ignores `RLIMIT_NPROC`, and
+/// for the service user it would count host tasks the container cannot see), so there only
+/// the supervisor stops the tree.
+const FORKS: &str = "import os, time\npids = []\ntry:\n for i in range(100):\n  pid = os.fork()\n  if pid == 0:\n   time.sleep(600)\n   os._exit(0)\n  pids.append(pid)\n print('uncapped', flush=True)\nexcept OSError as e:\n print('capped', len(pids), e.errno, flush=True)\nif len(pids) >= 16:\n time.sleep(600)\nfor pid in pids:\n os.kill(pid, 9)";
+
+/// The [`FORKS`] command never ran more than 16 processes unstopped: the supervisor stopped
+/// the tree once it passed the allowance (exit 126), or the kernel limit refused a fork
+/// (errno 11) within the allowance and the command ended by itself.
+fn assert_forks_stay_under_16(forks: &Value) {
+    let output = forks["output"].as_str().expect("text");
+    if forks["exit_code"] == 126 {
+        assert!(output.contains("more than 16 processes"), "{forks}");
+        return;
+    }
+    assert_eq!(forks["exit_code"], 0, "{forks}");
+    let started: u64 = output
+        .strip_prefix("capped ")
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|count| count.parse().ok())
+        .unwrap_or_else(|| panic!("{forks}"));
+    assert!(
+        started <= 16 && output.trim_end().ends_with(" 11"),
+        "{forks}"
+    );
 }
 
 /// Tight command limits in the worker's live limits file, read by the next command.
@@ -493,31 +525,9 @@ async fn sandbox_commands_run_under_resource_limits() {
     let big = std::fs::metadata(worker.workspace().join("sandbox/big")).expect("partial file");
     assert!(big.len() <= 1024 * 1024);
     let forks = worker
-        .sandbox(
-            "sandbox_python",
-            json!({"code":"import os, time\npids = []\ntry:\n for i in range(100):\n  pid = os.fork()\n  if pid == 0:\n   time.sleep(5)\n   os._exit(0)\n  pids.append(pid)\n print('uncapped')\nexcept OSError as e:\n print('capped', len(pids), e.errno)\nfor pid in pids:\n os.kill(pid, 9)"}),
-        )
+        .sandbox("sandbox_python", json!({ "code": FORKS }))
         .await;
-    // The kernel limit refuses the fork (errno 11) where it can apply; otherwise the
-    // supervisor stops the command once it passes its allowance.
-    let output = forks["output"].as_str().expect("text");
-    match output.strip_prefix("capped ") {
-        Some(rest) => {
-            let started: u64 = rest
-                .split_whitespace()
-                .next()
-                .and_then(|count| count.parse().ok())
-                .unwrap_or_else(|| panic!("{forks}"));
-            assert!(
-                started <= 16 && output.trim_end().ends_with(" 11"),
-                "{forks}"
-            );
-        }
-        None => {
-            assert_eq!(forks["exit_code"], 126, "{forks}");
-            assert!(output.contains("more than 16 processes"), "{forks}");
-        }
-    }
+    assert_forks_stay_under_16(&forks);
 }
 
 async fn sandbox_commands_stop_at_the_folder_cap() {
@@ -675,48 +685,29 @@ async fn commands_are_stopped_past_their_whole_trees_limits() {
             .contains("more than 128 MB of memory"),
         "{memory}"
     );
-    // Two busy processes pass 10 CPU seconds together in about five seconds.
-    let started = Instant::now();
+    // Two busy processes pass 10 CPU seconds together. The bound is in processor time, not
+    // wall time, so a loaded machine only makes it slower: under 20 s means the tree's total
+    // was counted (each process alone would reach 10 s, 20 s together) and the supervisor
+    // stopped it soon after.
     let cpu = worker
         .call(
             "shell",
             json!({"command":"python3 -c 'while 1: pass' & python3 -c 'while 1: pass'"}),
-            60,
+            600,
         )
         .await;
     assert_eq!(cpu["exit_code"], 152, "{cpu}");
-    assert!(cpu["output"]
-        .as_str()
-        .expect("text")
-        .contains("more than 10 seconds of CPU time"));
-    assert!(started.elapsed() < Duration::from_secs(30), "{cpu}");
-    let forks = worker
-        .call(
-            "python",
-            json!({"code":"import os, time\npids = []\ntry:\n for i in range(100):\n  pid = os.fork()\n  if pid == 0:\n   time.sleep(5)\n   os._exit(0)\n  pids.append(pid)\n print('uncapped')\nexcept OSError as e:\n print('capped', len(pids), e.errno)\nfor pid in pids:\n os.kill(pid, 9)"}),
-            60,
-        )
-        .await;
-    // The kernel limit refuses the fork (errno 11) where it can apply; otherwise the
-    // supervisor stops the command once it passes its allowance.
-    let output = forks["output"].as_str().expect("text");
-    match output.strip_prefix("capped ") {
-        Some(rest) => {
-            let started: u64 = rest
-                .split_whitespace()
-                .next()
-                .and_then(|count| count.parse().ok())
-                .unwrap_or_else(|| panic!("{forks}"));
-            assert!(
-                started <= 16 && output.trim_end().ends_with(" 11"),
-                "{forks}"
-            );
-        }
-        None => {
-            assert_eq!(forks["exit_code"], 126, "{forks}");
-            assert!(output.contains("more than 16 processes"), "{forks}");
-        }
-    }
+    assert!(
+        cpu["output"]
+            .as_str()
+            .expect("text")
+            .contains("more than 10 seconds of CPU time"),
+        "{cpu}"
+    );
+    let spent = cpu["cpu_seconds"].as_f64().expect("cpu seconds");
+    assert!((10.0..20.0).contains(&spent), "{cpu}");
+    let forks = worker.call("python", json!({ "code": FORKS }), 60).await;
+    assert_forks_stay_under_16(&forks);
 }
 
 fn main() {
