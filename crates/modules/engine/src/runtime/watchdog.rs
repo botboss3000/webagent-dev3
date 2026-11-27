@@ -57,6 +57,12 @@ impl Progress {
         self.stage.store(stage as u8, Ordering::Relaxed);
         self.revision.fetch_add(1, Ordering::Release);
     }
+
+    /// How many times progress was reported (tests).
+    #[cfg(test)]
+    pub fn reports(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
 }
 
 #[derive(Debug, PartialEq)]

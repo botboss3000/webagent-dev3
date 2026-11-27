@@ -438,7 +438,7 @@ impl<
                         .div_ceil(1000)
                 {
                     progress.at(Stage::Recovery);
-                    if crate::send_future(Self::recover(&app, false))
+                    if crate::send_future(Self::recover_with(&app, false, Some(&progress)))
                         .await
                         .is_err()
                     {

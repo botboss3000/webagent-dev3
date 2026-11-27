@@ -890,10 +890,23 @@ impl<
     }
     // After a restart, put safe unfinished work back in the queue. An interrupted
     // external write is held for review because its effect may already have happened.
-    // The loop's process-wide lock is held per account, taken after the account is open
-    // ([`open_then_lock`]), so a pool with no free account-database slot never stops the
-    // other runs' steps while this pass waits.
+    // The loop's process-wide lock is held per account, taken after the account is open, so a
+    // pool with no free account-database slot never stops the other runs' steps while this
+    // pass waits. LOOP-GATE-G2: and only for an account with something to take back
+    // ([`recovery_needed`], read without the lock; the decisions are made again under it):
+    // taking the lock for every account queued the pass behind run steps once per account,
+    // and at a few hundred busy accounts it outlasted the watchdog (tester, 11-27).
     pub async fn recover(app: &Self, startup: bool) -> Result<()> {
+        Self::recover_with(app, startup, None).await
+    }
+    /// [`Self::recover`], reporting progress to the loop's watchdog after every account, so a
+    /// long pass over many accounts is not taken for a stalled dispatcher (one account that
+    /// never finishes still is).
+    pub async fn recover_with(
+        app: &Self,
+        startup: bool,
+        progress: Option<&super::watchdog::Progress>,
+    ) -> Result<()> {
         // Only boot recovery obeys the optional resume control. Uncertain effects
         // are always classified, and ordinary lease recovery retains its behavior.
         let resume = if !startup {
@@ -913,178 +926,154 @@ impl<
         let mut live: Option<Vec<String>> = None;
         let own = crate::partition::own().unwrap_or_default();
         for user in app.user_ids(startup).await? {
-            let (opened, _guard) =
-                open_then_lock(app.for_user_view(&user), &app.handles.gate).await;
-            let user_app = match opened {
+            let user_app = match app.for_user_view(&user).await {
                 Ok(view) => view,
                 Err(error) => {
                     tracing::warn!(%error, "Account skipped: its storage could not be opened");
                     continue;
                 }
             };
-            for view in user_app.store.active_runs().await? {
-                let Some(id) = view["id"].as_str() else {
-                    continue;
-                };
-                if startup && status(&view) == "paused" {
-                    let mut run = user_app.run(id).await?;
-                    if !Self::cancelled_context_pause(&run, now() as i64) {
+            let runs = user_app.store.active_runs().await?;
+            let tasks = user_app.store.background_scan(None).await?;
+            let mine: std::collections::HashSet<String> = if startup {
+                std::collections::HashSet::new()
+            } else {
+                app.active.lock().await.keys().cloned().collect()
+            };
+            let needed = recovery_needed(&runs, &tasks, startup, &mine);
+            // Built here, run only under the lock inside `account_turn` (futures are lazy).
+            let work = async {
+                for view in user_app.store.active_runs().await? {
+                    let Some(id) = view["id"].as_str() else {
+                        continue;
+                    };
+                    if startup && status(&view) == "paused" {
+                        let mut run = user_app.run(id).await?;
+                        if !Self::cancelled_context_pause(&run, now() as i64) {
+                            continue;
+                        }
+                        if !resume
+                            || app.shutoff().await?
+                            || !user_app.run_model_authorized(&run).await
+                            || !user_app
+                                .chat
+                                .participation_allows_run(user_app.store.records(), &run)
+                                .await?
+                        {
+                            continue;
+                        }
+                        run["status"] = json!("queued");
+                        run["error"] = json!("Recovered after interruption");
+                        user_app.save_override(&mut run).await?;
                         continue;
                     }
-                    if !resume
-                        || app.shutoff().await?
-                        || !user_app.run_model_authorized(&run).await
-                        || !user_app
-                            .chat
-                            .participation_allows_run(user_app.store.records(), &run)
-                            .await?
+                    if !matches!(status(&view), "running" | "waiting_external")
+                        || (!startup && app.active.lock().await.contains_key(id))
                     {
                         continue;
                     }
-                    run["status"] = json!("queued");
-                    run["error"] = json!("Recovered after interruption");
-                    user_app.save_override(&mut run).await?;
-                    continue;
-                }
-                if !matches!(status(&view), "running" | "waiting_external")
-                    || (!startup && app.active.lock().await.contains_key(id))
-                {
-                    continue;
-                }
-                // A `running` run is taken back only when its lease lapsed or the loop holding it
-                // is not a live member: a loop renews its runs' leases every 5 s, so a run another
-                // live loop is executing is left alone. A failed read skips it until next pass.
-                if status(&view) == "running" {
-                    let lease = match user_app.store.run_lease(id).await {
-                        Ok(lease) => lease,
-                        Err(error) => {
-                            tracing::warn!(run_id = %id, %error, "Run lease unreadable; recovery retries next pass");
-                            continue;
-                        }
-                    };
-                    if live.is_none() {
-                        let except = startup.then_some(own.index);
-                        match app.store.live_loop_owners(except).await {
-                            Ok(mut owners) => {
-                                if !startup {
-                                    owners.extend(crate::partition::member_owner());
-                                }
-                                live = Some(owners);
-                            }
+                    // A `running` run is taken back only when its lease lapsed or the loop holding it
+                    // is not a live member: a loop renews its runs' leases every 5 s, so a run another
+                    // live loop is executing is left alone. A failed read skips it until next pass.
+                    if status(&view) == "running" {
+                        let lease = match user_app.store.run_lease(id).await {
+                            Ok(lease) => lease,
                             Err(error) => {
-                                tracing::warn!(%error, "Loop members unreadable; recovery retries next pass");
+                                tracing::warn!(run_id = %id, %error, "Run lease unreadable; recovery retries next pass");
                                 continue;
                             }
+                        };
+                        if live.is_none() {
+                            let except = startup.then_some(own.index);
+                            match app.store.live_loop_owners(except).await {
+                                Ok(mut owners) => {
+                                    if !startup {
+                                        owners.extend(crate::partition::member_owner());
+                                    }
+                                    live = Some(owners);
+                                }
+                                Err(error) => {
+                                    tracing::warn!(%error, "Loop members unreadable; recovery retries next pass");
+                                    continue;
+                                }
+                            }
+                        }
+                        if !lease_lost(&lease, now() as i64, live.as_deref().unwrap_or_default()) {
+                            continue;
                         }
                     }
-                    if !lease_lost(&lease, now() as i64, live.as_deref().unwrap_or_default()) {
-                        continue;
-                    }
-                }
-                let mut run = user_app.run(id).await?;
-                if status(&run) == "waiting_external"
-                    || (status(&run) == "running" && Self::pending_build_finish(&run))
-                {
-                    if status(&run) == "running" {
-                        run["pending"]["external_job"] = json!({"kind":"v3_build",
+                    let mut run = user_app.run(id).await?;
+                    if status(&run) == "waiting_external"
+                        || (status(&run) == "running" && Self::pending_build_finish(&run))
+                    {
+                        if status(&run) == "running" {
+                            run["pending"]["external_job"] = json!({"kind":"v3_build",
                     "task_id":run["pending"]["arguments"]["task_id"],
                     "expected_inputs_sha256":run["pending"]["arguments"]["expected_inputs_sha256"],
                     "submitted_at":now()});
-                        run["status"] = json!("waiting_external");
-                        run["error"] = Value::Null;
-                        user_app.save_override(&mut run).await?;
-                    }
-                    // Following the job only reads its receipt, so a model that is not yet
-                    // authorized (as just after a deploy restarts this loop) does not stop it;
-                    // the scheduler re-checks the model before the run continues.
-                    let stop = if !resume {
-                        Some("startup resume disabled")
-                    } else if app.shutoff().await? {
-                        Some("shutoff")
-                    } else {
-                        None
-                    };
-                    if let Some(reason) = stop {
-                        tracing::warn!(run_id = %id, reason, "Build-waiting run stopped at recovery");
-                        run["status"] = json!("stopped");
-                        run["error"] = json!("Build result awaits authorized resume");
-                        user_app.save_override(&mut run).await?;
+                            run["status"] = json!("waiting_external");
+                            run["error"] = Value::Null;
+                            user_app.save_override(&mut run).await?;
+                        }
+                        // Following the job only reads its receipt, so a model that is not yet
+                        // authorized (as just after a deploy restarts this loop) does not stop it;
+                        // the scheduler re-checks the model before the run continues.
+                        let stop = if !resume {
+                            Some("startup resume disabled")
+                        } else if app.shutoff().await? {
+                            Some("shutoff")
+                        } else {
+                            None
+                        };
+                        if let Some(reason) = stop {
+                            tracing::warn!(run_id = %id, reason, "Build-waiting run stopped at recovery");
+                            run["status"] = json!("stopped");
+                            run["error"] = json!("Build result awaits authorized resume");
+                            user_app.save_override(&mut run).await?;
+                            continue;
+                        }
+                        if status(&run) == "waiting_external"
+                            && user_app.message_pending(&run).await.unwrap_or(false)
+                            && Self::detach_build(&user_app, &mut run).await?
+                        {
+                            continue;
+                        }
+                        let poll = tokio::time::timeout(
+                            Duration::from_secs(3),
+                            Self::build_result(&user_app, &run),
+                        )
+                        .await
+                        .unwrap_or_else(|_| Err(anyhow!("Broker read timed out")));
+                        Self::follow_build(&user_app, &mut run, poll).await?;
                         continue;
                     }
-                    if status(&run) == "waiting_external"
-                        && user_app.message_pending(&run).await.unwrap_or(false)
-                        && Self::detach_build(&user_app, &mut run).await?
+                    if status(&run) != "running" {
+                        continue;
+                    }
+                    if (run["pending"]["state"] == "executing"
+                        && !A::is_read(run["pending"]["name"].as_str().unwrap_or("")))
+                        || super::batch::executing_write::<A>(&run)
                     {
-                        continue;
-                    }
-                    let poll = tokio::time::timeout(
-                        Duration::from_secs(3),
-                        Self::build_result(&user_app, &run),
-                    )
-                    .await
-                    .unwrap_or_else(|_| Err(anyhow!("Broker read timed out")));
-                    Self::follow_build(&user_app, &mut run, poll).await?;
-                    continue;
-                }
-                if status(&run) != "running" {
-                    continue;
-                }
-                if (run["pending"]["state"] == "executing"
-                    && !A::is_read(run["pending"]["name"].as_str().unwrap_or("")))
-                    || super::batch::executing_write::<A>(&run)
-                {
-                    user_app
-                        .actions
-                        .interrupt_run(user_app.store.records(), &run)
-                        .await?;
-                    // A restart cut off a write: the agent gets a result naming the cause
-                    // and asking it to check for a partial effect; the repeat guard
-                    // remembers the call. No write waits for a review card.
-                    match Self::restart_cause(app) {
-                        Some(cause) => {
-                            run["restart_interruption"] =
-                                json!({"kind":"runtime_restart","cause":cause,"recorded_at":now()});
-                        }
-                        None if run["restart_interruption"].is_null() => {
-                            run["restart_interruption"] =
-                                json!({"kind":"unexpected_restart","recorded_at":now()});
-                        }
-                        None => {}
-                    }
-                    super::batch::settle_cut_off_writes::<A>(&mut run);
-                    let review = false;
-                    let name = run["pending"]["name"].as_str().unwrap_or("").to_owned();
-                    let permitted = resume
-                        && !app.shutoff().await?
-                        && user_app.run_model_authorized(&run).await
-                        && user_app
-                            .chat
-                            .participation_allows_run(user_app.store.records(), &run)
+                        user_app
+                            .actions
+                            .interrupt_run(user_app.store.records(), &run)
                             .await?;
-                    // The worker keeps the job's outcome: the run's next step asks it
-                    // (W1 part B) instead of settling the call as unknown here, under the gate.
-                    let resumed = permitted && super::resume::mark::<A>(&mut run);
-                    if run["pending"]["state"] == "executing" && !A::is_read(&name) && !resumed {
-                        let retry = A::retry(&name);
-                        let call_id = run["pending"]["call_id"].as_str().unwrap_or("").to_owned();
-                        let args = run["pending"]["arguments"].clone();
-                        tools::retry_guard::record(&mut run, &name, &args, &call_id, None, &retry);
-                        let result = super::batch::cut_off_result(&run, &retry);
-                        Self::append_tool(&mut run, &result)?;
-                    }
-                    run["status"] = json!("recovery");
-                    run["uncertain"] = json!(true);
-                    run["error"] = json!("Tool outcome is uncertain after interruption");
-                    if !review {
-                        run["uncertain"] = json!(false);
-                        run["status"] = json!(if permitted { "queued" } else { "stopped" });
-                        run["error"] = Value::Null;
-                    } else if user_app
-                        .actions
-                        .recover_results(user_app.store.records(), &mut run)
-                        .await?
-                    {
-                        run["uncertain"] = json!(false);
+                        // A restart cut off a write: the agent gets a result naming the cause
+                        // and asking it to check for a partial effect; the repeat guard
+                        // remembers the call. No write waits for a review card.
+                        match Self::restart_cause(app) {
+                            Some(cause) => {
+                                run["restart_interruption"] = json!({"kind":"runtime_restart","cause":cause,"recorded_at":now()});
+                            }
+                            None if run["restart_interruption"].is_null() => {
+                                run["restart_interruption"] =
+                                    json!({"kind":"unexpected_restart","recorded_at":now()});
+                            }
+                            None => {}
+                        }
+                        super::batch::settle_cut_off_writes::<A>(&mut run);
+                        let review = false;
+                        let name = run["pending"]["name"].as_str().unwrap_or("").to_owned();
                         let permitted = resume
                             && !app.shutoff().await?
                             && user_app.run_model_authorized(&run).await
@@ -1092,43 +1081,83 @@ impl<
                                 .chat
                                 .participation_allows_run(user_app.store.records(), &run)
                                 .await?;
-                        run["status"] = json!(if permitted { "queued" } else { "stopped" });
-                        run["error"] =
-                            json!("Recovered committed action result without replaying its effect");
-                    }
-                } else {
-                    let allowed = user_app.run_model_authorized(&run).await;
-                    run["status"] = json!(if !resume || app.shutoff().await? || !allowed {
-                        "stopped"
+                        // The worker keeps the job's outcome: the run's next step asks it
+                        // (W1 part B) instead of settling the call as unknown here, under the gate.
+                        let resumed = permitted && super::resume::mark::<A>(&mut run);
+                        if run["pending"]["state"] == "executing" && !A::is_read(&name) && !resumed
+                        {
+                            let retry = A::retry(&name);
+                            let call_id =
+                                run["pending"]["call_id"].as_str().unwrap_or("").to_owned();
+                            let args = run["pending"]["arguments"].clone();
+                            tools::retry_guard::record(
+                                &mut run, &name, &args, &call_id, None, &retry,
+                            );
+                            let result = super::batch::cut_off_result(&run, &retry);
+                            Self::append_tool(&mut run, &result)?;
+                        }
+                        run["status"] = json!("recovery");
+                        run["uncertain"] = json!(true);
+                        run["error"] = json!("Tool outcome is uncertain after interruption");
+                        if !review {
+                            run["uncertain"] = json!(false);
+                            run["status"] = json!(if permitted { "queued" } else { "stopped" });
+                            run["error"] = Value::Null;
+                        } else if user_app
+                            .actions
+                            .recover_results(user_app.store.records(), &mut run)
+                            .await?
+                        {
+                            run["uncertain"] = json!(false);
+                            let permitted = resume
+                                && !app.shutoff().await?
+                                && user_app.run_model_authorized(&run).await
+                                && user_app
+                                    .chat
+                                    .participation_allows_run(user_app.store.records(), &run)
+                                    .await?;
+                            run["status"] = json!(if permitted { "queued" } else { "stopped" });
+                            run["error"] = json!(
+                                "Recovered committed action result without replaying its effect"
+                            );
+                        }
                     } else {
-                        "queued"
-                    });
-                    if run["pending"]["state"] == "executing" {
-                        run["pending"]["state"] = json!("requested");
-                    }
-                    if let Some(items) = run["batch"].as_array_mut() {
-                        for item in items {
-                            if item["state"] == "executing" {
-                                item["state"] = json!("requested");
-                                item["pending"]["state"] = json!("requested");
+                        let allowed = user_app.run_model_authorized(&run).await;
+                        run["status"] = json!(if !resume || app.shutoff().await? || !allowed {
+                            "stopped"
+                        } else {
+                            "queued"
+                        });
+                        if run["pending"]["state"] == "executing" {
+                            run["pending"]["state"] = json!("requested");
+                        }
+                        if let Some(items) = run["batch"].as_array_mut() {
+                            for item in items {
+                                if item["state"] == "executing" {
+                                    item["state"] = json!("requested");
+                                    item["pending"]["state"] = json!("requested");
+                                }
                             }
                         }
+                        // Keep a recorded failure visible while the run retries. A clean
+                        // resume clears the pause note, so the restart leaves no trace.
+                        if !resume {
+                            run["error"] = json!(
+                                "Automatic startup resume is disabled; explicit resume required"
+                            );
+                        } else if !run["error"]
+                            .as_str()
+                            .is_some_and(|e| e.starts_with("Retrying"))
+                        {
+                            run["error"] = Value::Null;
+                        }
                     }
-                    // Keep a recorded failure visible while the run retries. A clean
-                    // resume clears the pause note, so the restart leaves no trace.
-                    if !resume {
-                        run["error"] =
-                            json!("Automatic startup resume is disabled; explicit resume required");
-                    } else if !run["error"]
-                        .as_str()
-                        .is_some_and(|e| e.starts_with("Retrying"))
-                    {
-                        run["error"] = Value::Null;
-                    }
+                    user_app.save_override(&mut run).await?;
                 }
-                user_app.save_override(&mut run).await?;
-            }
-            Self::follow_detached_builds(&user_app).await?;
+                Self::follow_detached_builds(&user_app).await?;
+                Ok::<(), anyhow::Error>(())
+            };
+            account_turn(&app.handles.gate, progress, needed, work).await?;
         }
         // With several loops, the run places of a loop that is gone (killed, still restarting)
         // go back now rather than when that loop starts again.
@@ -1156,6 +1185,53 @@ impl<
         }
         Ok(())
     }
+}
+
+/// LOOP-GATE-G2: whether recovery has anything to look at in one account, from its active runs
+/// and background tasks read without the loop's lock: at start-up a paused run (a reclaimable
+/// context pause) or any running or build-waiting run; on a periodic pass a build-waiting run or
+/// a running run this process is not executing (`mine`); and any detached task following a
+/// build. Every decision is made again under the lock; this only skips accounts with none.
+pub(crate) fn recovery_needed(
+    runs: &[Value],
+    tasks: &[Value],
+    startup: bool,
+    mine: &std::collections::HashSet<String>,
+) -> bool {
+    let run_needs = runs.iter().any(|view| {
+        let id = view["id"].as_str().unwrap_or_default();
+        match status(view) {
+            "paused" => startup,
+            "waiting_external" => true,
+            "running" => startup || !mine.contains(id),
+            _ => false,
+        }
+    });
+    run_needs
+        || tasks.iter().any(|task| {
+            task["detached"] == true
+                && task["status"] == "running"
+                && task["external_pending"].is_object()
+        })
+}
+
+/// LOOP-GATE-G2: one account's turn in a recovery pass. With `needed`, take the loop's lock,
+/// run `work` (the account's recovery, made entirely under the lock) and let the lock go before
+/// the next account; without, leave the lock alone. Either way tell the watchdog the pass moved.
+pub(crate) async fn account_turn(
+    gate: &tokio::sync::Mutex<()>,
+    progress: Option<&super::watchdog::Progress>,
+    needed: bool,
+    work: impl std::future::Future<Output = Result<()>>,
+) -> Result<()> {
+    if needed {
+        let _guard = gate.lock().await;
+        work.await?;
+    }
+    if let Some(progress) = progress {
+        progress.at(super::watchdog::Stage::Recovery);
+    }
+    Ok(())
 }
 
 /// LOOP-GATE-SLOT: opening an account can wait up to `connect_wait_ms` for a free
@@ -1832,5 +1908,159 @@ mod tests {
             gate.try_lock().is_ok(),
             "the lock is given back after the account"
         );
+    }
+
+    /// LOOP-GATE-G2: accounts are locked only when recovery has something to look at.
+    #[test]
+    fn recovery_locks_only_accounts_with_runs_to_take_back() {
+        let mine: std::collections::HashSet<String> = ["r1".to_owned()].into_iter().collect();
+        let run = |id: &str, status: &str| json!({"id": id, "status": status});
+        let none: Vec<Value> = Vec::new();
+        // Periodic pass: this process's own running run, queued and approval-waiting runs: skip.
+        assert!(!recovery_needed(
+            &[
+                run("r1", "running"),
+                run("r2", "queued"),
+                run("r3", "waiting_approval")
+            ],
+            &none,
+            false,
+            &mine
+        ));
+        // A running run this process does not execute (lease may have lapsed): look.
+        assert!(recovery_needed(
+            &[run("r4", "running")],
+            &none,
+            false,
+            &mine
+        ));
+        // A build-waiting run: look, on every pass.
+        assert!(recovery_needed(
+            &[run("r1", "waiting_external")],
+            &none,
+            false,
+            &mine
+        ));
+        // A paused run only at start-up.
+        assert!(!recovery_needed(
+            &[run("r5", "paused")],
+            &none,
+            false,
+            &mine
+        ));
+        assert!(recovery_needed(&[run("r5", "paused")], &none, true, &mine));
+        // At start-up every running run is looked at, whatever `mine` says.
+        assert!(recovery_needed(&[run("r1", "running")], &none, true, &mine));
+        // A detached task following a build: look; a finished or plain task: skip.
+        let following = json!({"detached": true, "status": "running", "external_pending": {}});
+        assert!(recovery_needed(&none, &[following], false, &mine));
+        let finished = json!({"detached": true, "status": "completed", "external_pending": {}});
+        let plain = json!({"detached": false, "status": "running", "external_pending": {}});
+        assert!(!recovery_needed(&none, &[finished, plain], false, &mine));
+    }
+
+    /// LOOP-GATE-G2: a pass over many accounts while run steps keep asking for the lock
+    /// completes, lets a waiting run step in between every two locked accounts, and reports
+    /// progress once per account. Deterministic: one thread, tokio's first-come lock, and an
+    /// order log instead of timing.
+    #[tokio::test]
+    async fn a_recovery_pass_yields_the_lock_between_accounts() {
+        let gate = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+        let order = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let progress = super::super::watchdog::Progress::new();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // A busy run step: always waiting for the lock again as soon as it let it go.
+        let steps = {
+            let (gate, order, stop) = (gate.clone(), order.clone(), stop.clone());
+            tokio::spawn(async move {
+                while !stop.load(std::sync::atomic::Ordering::Acquire) {
+                    let _step = gate.lock().await;
+                    order.lock().unwrap().push("step".into());
+                    tokio::task::yield_now().await;
+                }
+            })
+        };
+        tokio::task::yield_now().await;
+        let before = progress.reports();
+        let accounts = 40;
+        for account in 0..accounts {
+            // Every fourth account has something to take back; the others are skipped unlocked.
+            let needed = account % 4 == 0;
+            let order = order.clone();
+            account_turn(&gate, Some(&progress), needed, async move {
+                order.lock().unwrap().push(format!("account {account}"));
+                tokio::task::yield_now().await;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        steps.await.unwrap();
+        assert_eq!(
+            progress.reports() - before,
+            accounts,
+            "progress after every account"
+        );
+        let order = order.lock().unwrap().clone();
+        let locked: Vec<usize> = order
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.starts_with("account"))
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(
+            locked.len(),
+            10,
+            "only the accounts with work took the lock"
+        );
+        for pair in locked.windows(2) {
+            assert!(
+                order[pair[0] + 1..pair[1]]
+                    .iter()
+                    .any(|entry| entry == "step"),
+                "a run step ran between two locked accounts: {:?}",
+                &order[pair[0]..=pair[1]]
+            );
+        }
+    }
+
+    /// LOOP-GATE-G2: an account skipped because its running run was this process's own is
+    /// looked at on the next pass once that changes (the run's task ended without settling it,
+    /// or its lease lapsed), and a run that turns build-waiting after the read likewise: each
+    /// pass reads afresh, so a change after one pass's read is seen by the next.
+    #[test]
+    fn a_run_that_becomes_recoverable_after_the_read_is_seen_by_the_next_pass() {
+        let run = |id: &str, status: &str| json!({"id": id, "status": status});
+        let none: Vec<Value> = Vec::new();
+        let mut mine: std::collections::HashSet<String> = ["r1".to_owned()].into_iter().collect();
+        // Pass 1 reads: r1 runs here; nothing to take back.
+        assert!(!recovery_needed(
+            &[run("r1", "running")],
+            &none,
+            false,
+            &mine
+        ));
+        // Meanwhile r1's task ends without settling the run (or another loop's lease lapses).
+        mine.remove("r1");
+        assert!(recovery_needed(
+            &[run("r1", "running")],
+            &none,
+            false,
+            &mine
+        ));
+        // A queued run that turns build-waiting between two reads.
+        assert!(!recovery_needed(
+            &[run("r2", "queued")],
+            &none,
+            false,
+            &mine
+        ));
+        assert!(recovery_needed(
+            &[run("r2", "waiting_external")],
+            &none,
+            false,
+            &mine
+        ));
     }
 }
