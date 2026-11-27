@@ -18,6 +18,28 @@ pub fn settings_path(root: &Path) -> PathBuf {
     root.join("config/storage-settings.json")
 }
 
+/// The live settings file as found under `roots` (a process passes `live::roots()`, the same
+/// lookup `read_settings` uses once the process's live-file writer is installed); `{}` when
+/// there is none.
+pub fn read_live_settings_from(roots: &[PathBuf]) -> Result<Value> {
+    match live::parsed_from(roots, LIVE_SETTINGS, SETTINGS_LIMIT, parse) {
+        Err(error) if live::missing(&error) => Ok(json!({})),
+        other => other,
+    }
+}
+
+/// The runtime's blocking-pool size at process start: `process.max_blocking_threads` from the
+/// live settings file under `roots`. `main` needs it before the runtime exists, so before the
+/// live-file writer that makes `read_settings` choose the live file; reading
+/// `read_settings(state root)` there found no file and always started with the default.
+/// A missing or invalid value gives the default (an invalid file is refused by `Store::open`).
+pub fn start_blocking_threads(roots: &[PathBuf]) -> usize {
+    read_live_settings_from(roots)
+        .ok()
+        .and_then(|settings| max_blocking_threads(&settings).ok())
+        .unwrap_or(DEFAULT_MAX_BLOCKING_THREADS)
+}
+
 // A missing file keeps encryption on; a malformed one stops writes instead of exposing
 // data (a broken live edit serves its last good version).
 pub fn read_settings(root: &Path) -> Result<Value> {

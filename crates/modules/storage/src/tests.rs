@@ -827,6 +827,26 @@ fn account_pool_and_runtime_bounds_are_validated() {
     }
 }
 
+/// The runtime starts with the live file's blocking-pool size, read before any live-file
+/// writer exists; with no live file it keeps the default.
+#[test]
+fn the_runtime_starts_with_the_live_files_blocking_threads() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join(settings::LIVE_SETTINGS);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, br#"{"process":{"max_blocking_threads":96}}"#).unwrap();
+    assert_ne!(96, settings::DEFAULT_MAX_BLOCKING_THREADS);
+    assert_eq!(
+        settings::start_blocking_threads(&[root.path().to_path_buf()]),
+        96
+    );
+    let empty = tempfile::tempdir().unwrap();
+    assert_eq!(
+        settings::start_blocking_threads(&[empty.path().to_path_buf()]),
+        settings::DEFAULT_MAX_BLOCKING_THREADS
+    );
+}
+
 #[tokio::test]
 /// A slot is taken by a connected plane and given back when the plane is evicted while idle.
 /// (Async: dropping a sqlx pool closes it, which needs a Tokio context.)

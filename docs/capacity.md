@@ -185,6 +185,17 @@ states its range.
    400 users, a 20 s model: before the bound held, the API reached 1,011 threads, 362 account
    databases and refused 44 requests with HTTP 500; after it, see the verification in
    `work/unified-plan/api-task-limit.md`.
+   **Loop container:** every loop process (`scheduler.loops` of them, one container) has the
+   same per-process worst case as the API: `max_connected` × `max_connections` + the blocking
+   pool + C workers + the fixed pools (application 8, administrator 4, 4 per open agent
+   database). With the shipped values on a 12-thread server and 20 agents that is
+   1,024 + 256 + 12 + 92 ≈ 1,390 tasks per loop process. Rule: **loop container limit ≥ loops ×
+   per-loop worst case + headroom** (about 10 %, for reducers and tool helpers), so 2 loops need
+   about 3,100 and the development server sets 4,096 (`container_capacity.loop.pids_limit` in the
+   broker's host config, applied at broker start). Check it again before raising
+   `scheduler.loops`: the broker's own floor of 512 per loop process does not cover this worst
+   case. Reaching it needs each loop to hold `max_connected` account databases at once (more than
+   loops × 256 accounts active together); idle blocking threads exit after 10 s.
 7. **Builds:** if the server builds, keep `cargo_build_jobs` at most C − 2 and `test_threads` at
    most C − 4 (broker README, "Tuning settings"); the low build weight keeps the app responsive
    even then.
