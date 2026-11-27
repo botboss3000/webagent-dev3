@@ -56,7 +56,8 @@ export function capacityModel(view,{nowMs=Date.now(),fetchedAtMs=nowMs}={}){
  const loopTile=unavailable(loops)?{value:'Unavailable',level:'unavailable'}
   :{value:loops.serving+' of '+loops.count+' serving',level:loops.serving===loops.count&&loops.count>0?'normal':'problem'};
  const runTile=unavailable(runs)?{value:'Unavailable',level:'unavailable'}:gaugeField('',runs.holding_places);
- const dbTile=gaugeField('',databases.open);
+ // Idle account databases keep their slot until another account needs one: waiting requests are the signal.
+ const dbTile={...gaugeField('',databases.open),level:count(databases.waiting)?(databases.waiting>0?'watch':'normal'):'unavailable'};
  const taskTile=unavailable(api)?{value:'Unavailable',level:'unavailable'}:gaugeField('',api.tasks);
  const tiles=[
   {key:'places',section:'runs',label:'Run places',value:runTile.value,level:runTile.level},
@@ -85,7 +86,7 @@ export function capacityModel(view,{nowMs=Date.now(),fetchedAtMs=nowMs}={}){
   later('Claim refusals by reason',runs.claim_refusals),
  ]});
  sections.push({id:'databases',title:'Databases',fields:[
-  gaugeField('Account databases open in the API',databases.open),
+  gaugeField('Account databases open in the API (idle ones keep their slot until another account needs it)',databases.open),
   plain('Requests waiting for a database slot',databases.waiting),
   later('Refused for want of a slot',databases.refused),
   later('Each loop\'s account databases',databases.loops),

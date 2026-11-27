@@ -223,14 +223,11 @@ fn capacity_view(inputs: &Inputs, now: i64) -> Value {
         }
     };
 
+    // An idle account database keeps its slot until another account needs it (then the least
+    // recently used one is evicted), so "all slots open" is normal under use and not judged; a
+    // request waiting for a slot is the signal.
     let (open, bound, waiting) = inputs.databases;
-    let open_gauge = gauge(
-        &mut verdict,
-        "account databases open",
-        open,
-        Some(bound),
-        watch,
-    );
+    let open_gauge = json!({"now": open, "max": bound, "level": Level::Normal.name()});
     if waiting > 0 {
         verdict.note(Level::Watch, || {
             format!("{waiting} requests waiting for an account database")
@@ -524,11 +521,27 @@ mod tests {
         let view = capacity_view(&near, 0);
         assert_eq!(view["verdict"]["state"], "watch");
         assert_eq!(view["verdict"]["reasons"], json!(["run places 8 of 10"]));
-        near.databases = (192, 192, 3);
+        near.loops.as_mut().unwrap()["runs_in_progress"] = json!(10);
         let view = capacity_view(&near, 0);
         assert_eq!(view["verdict"]["state"], "problem");
+        assert_eq!(view["verdict"]["reasons"], json!(["run places 10 of 10"]));
+    }
+
+    #[test]
+    fn all_database_slots_open_is_normal_and_only_waiting_requests_count() {
+        let mut full = inputs();
+        full.databases = (192, 192, 0);
+        let view = capacity_view(&full, 0);
+        assert_eq!(view["verdict"]["state"], "normal", "{view}");
+        assert_eq!(view["databases"]["open"]["level"], "normal");
+        full.databases = (192, 192, 3);
+        let view = capacity_view(&full, 0);
+        assert_eq!(view["verdict"]["state"], "watch");
         assert_eq!(view["databases"]["waiting"], 3);
-        assert_eq!(view["verdict"]["reasons"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            view["verdict"]["reasons"],
+            json!(["3 requests waiting for an account database"])
+        );
     }
 
     #[test]

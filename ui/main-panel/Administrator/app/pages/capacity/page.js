@@ -64,7 +64,7 @@ export async function mountCapacity(host){
     const [symbol,word]=MARKS[tile.level]||MARKS.unavailable;entry.state.textContent=symbol+' '+word;
   }
   function paintField(row,field){
-    row.dataset.level=field.level||'';
+    row.root.dataset.level=field.level||'';
     row.label.textContent=field.label;row.label.hidden=!field.label;
     const [symbol]=field.level?MARKS[field.level]||MARKS.unavailable:[''];
     row.value.textContent=(field.level&&field.level!=='normal'?symbol+' ':'')+field.value;

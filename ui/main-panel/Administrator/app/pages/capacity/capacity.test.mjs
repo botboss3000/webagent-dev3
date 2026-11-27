@@ -28,6 +28,10 @@ test('a quiet server reads Normal with each number against its limit', () => {
   assert.equal(tile(model,'databases').value,'14 of 192');
   assert.equal(tile(model,'tasks').value,'123 of 1024');
   assert.equal(model.tiles.length,6);
+  const full=capacityModel(view({databases:{...view().databases,open:gauge(192,192),waiting:0}}),{nowMs:0});
+  assert.equal(tile(full,'databases').level,'normal');
+  const waiting=capacityModel(view({databases:{...view().databases,open:gauge(192,192),waiting:2}}),{nowMs:0});
+  assert.equal(tile(waiting,'databases').level,'watch');
   assert.equal(field(model,'api','Container memory').value,'512 MiB of 2.0 GiB');
   assert.equal(field(model,'runs','Runs holding a place (server ceiling)').bar,0.1);
 });
