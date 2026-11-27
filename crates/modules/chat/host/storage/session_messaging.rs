@@ -2,6 +2,31 @@
 use super::*;
 use anyhow::bail;
 impl Store {
+    /// [`Store::live_session_count`] on the caller's connection only (here the commit's own
+    /// transaction), so the count needs no second account connection.
+    async fn live_session_count_on(
+        &self,
+        connection: &mut sqlx::SqliteConnection,
+    ) -> Result<usize> {
+        let now = i64::try_from(crate::now()).unwrap_or(i64::MAX);
+        if let Some((facts, _)) =
+            webagent_storage::revisions::read_session_facts(connection, |raw| self.unseal(raw), now)
+                .await
+        {
+            return Ok(facts
+                .iter()
+                .filter(|s| s.status.as_deref() != Some("deleted"))
+                .count());
+        }
+        let mut live = 0;
+        for raw in webagent_storage::docs::scan(connection, "session:").await? {
+            if self.decode_document(connection, &raw).await?["status"] != "deleted" {
+                live += 1;
+            }
+        }
+        Ok(live)
+    }
+
     /// Commit an authorized send and optional new session in the owner's user transaction.
     pub(crate) async fn messaging_commit(
         &self,
@@ -58,7 +83,9 @@ impl Store {
             if exists != 0 {
                 bail!("Destination already exists");
             }
-            let sessions = self.live_session_count().await?;
+            // On this transaction's connection: a second one could never come from a
+            // one-wide account pool while this transaction holds it.
+            let sessions = self.live_session_count_on(&mut tx).await?;
             let access = self
                 .live_access(self.current_user_id(), entry["agent_id"].as_str().unwrap())
                 .await?;

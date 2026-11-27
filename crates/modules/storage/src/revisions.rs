@@ -630,6 +630,24 @@ pub async fn session_facts(
     now: i64,
 ) -> Option<Vec<SessionFacts>> {
     let mut tx = pool.begin().await.ok()?;
+    let (facts, refreshed) = read_session_facts(&mut tx, unseal, now).await?;
+    tx.commit().await.ok()?;
+    if !refreshed.is_empty() {
+        // Best effort: a failed write only means the next reader decrypts again.
+        let _ = store_session_facts(pool, &refreshed).await;
+    }
+    Some(facts)
+}
+
+/// [`session_facts`] read on the caller's connection only (for example inside a write
+/// transaction, where taking a second connection from a one-wide account pool would wait for
+/// ever). Returns the facts and, with their record counters, those it had to decrypt; storing
+/// them is left to the caller (`session_facts` stores them after its read).
+pub async fn read_session_facts(
+    connection: &mut sqlx::SqliteConnection,
+    unseal: impl Fn(&[u8]) -> anyhow::Result<serde_json::Value>,
+    now: i64,
+) -> Option<(Vec<SessionFacts>, Vec<(i64, SessionFacts)>)> {
     let rows = sqlx::query(
         "SELECT substr(d.key,9) AS id, r.record, i.checked, i.status, i.agent_id, i.parent_id,
             i.created_at, i.flags, i.deleted_since
@@ -639,7 +657,7 @@ pub async fn session_facts(
     )
     .bind("session:")
     .bind(format!("session:{}", char::MAX))
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut *connection)
     .await
     .ok()?;
     let mut facts = Vec::with_capacity(rows.len());
@@ -664,7 +682,7 @@ pub async fn session_facts(
         }
         let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
             .bind(format!("session:{id}"))
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut *connection)
             .await
             .ok()?;
         let earlier = (stored_status.as_deref() == Some("deleted"))
@@ -676,12 +694,7 @@ pub async fn session_facts(
         }
         facts.push(fact);
     }
-    tx.commit().await.ok()?;
-    if !refreshed.is_empty() {
-        // Best effort: a failed write only means the next reader decrypts again.
-        let _ = store_session_facts(pool, &refreshed).await;
-    }
-    Some(facts)
+    Some((facts, refreshed))
 }
 
 async fn store_session_facts(

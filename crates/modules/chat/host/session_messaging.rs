@@ -1053,6 +1053,38 @@ mod tests {
         );
         assert!(entry["template"]["input"].as_array().unwrap().is_empty());
     }
+    /// A one-wide account pool (`max_connections` 1): the start_session commit, its session
+    /// count included, must use only its transaction's connection. A second connection can never
+    /// be had while the transaction holds the only one, so a nested acquire fails at the pool
+    /// timeout every time, whatever the timing.
+    #[tokio::test]
+    async fn a_new_session_commits_on_a_one_connection_account_pool() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let (_, run) = prepared(
+            &app,
+            "start_session",
+            json!({"text":"Investigate this on one connection","title":"One connection"}),
+            true,
+            false,
+        )
+        .await;
+        let before = app.store.list("session:").await.unwrap().len();
+        let mut narrow = app.clone();
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(app.store.root.join("user_data/admin/admin.db"))
+            .foreign_keys(true)
+            .busy_timeout(std::time::Duration::from_secs(5));
+        narrow.store.pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(std::time::Duration::from_secs(2))
+            .connect_with(options)
+            .await
+            .unwrap();
+        let result = execute_run(&narrow, &run).await.unwrap();
+        assert_eq!(result["output"]["session_created"], true);
+        assert_eq!(app.store.list("session:").await.unwrap().len(), before + 1);
+        assert_eq!(execute_run(&narrow, &run).await.unwrap(), result);
+    }
     #[tokio::test]
     async fn delegation_handoff_commits_only_with_the_approved_child_and_replays_once() {
         let (_root, app) = crate::runtime_tests::fixture().await;
