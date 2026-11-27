@@ -204,10 +204,12 @@ export function applySurface(element, spec) {
   const fill = colour(spec.fill);
   const alpha = typeof spec.fill_alpha === 'number' ? ` ${Math.round(spec.fill_alpha * 100)}%, transparent)` : '';
   const paint = fill ? (alpha ? `color-mix(in srgb, ${fill}${alpha}` : fill) : null;
-  set('--surface-fill', paint);
-  set('--surface-border', borderValue(spec));
-  set('--surface-shadow', shadowValue(spec));
-  set('--surface-backdrop', backdropValue(spec));
+  // Paint is always written, "none" included: custom properties inherit, so an unset value would
+  // repaint the enclosing surface's fill, border, shadow or blur on this element. Ink alone inherits.
+  set('--surface-fill', paint ?? 'transparent');
+  set('--surface-border', borderValue(spec) ?? 'none');
+  set('--surface-shadow', shadowValue(spec) ?? 'none');
+  set('--surface-backdrop', backdropValue(spec) ?? 'none');
   // Ink is resolved after the fill is on the element, so auto can read what was painted.
   set('--surface-ink', inkValue(spec, element, Boolean(paint)));
   // Radius, padding and height stay off the element unless configured, so a component's own

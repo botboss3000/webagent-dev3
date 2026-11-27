@@ -471,8 +471,8 @@ for (const viewport of VIEWPORTS) {
           );
           assert.equal(
             bar.background,
-            'rgba(0, 0, 0, 0)',
-            `with no surface block the bar is transparent ${JSON.stringify(bar)}`,
+            await page.evaluate(() => getComputedStyle(document.body).backgroundColor),
+            `with no surface block the bar is filled with the page background ${JSON.stringify(bar)}`,
           );
           assert.equal(bar.border, '0px', 'the bar has no border');
           assert.equal(bar.padding, '0px', 'the bar takes no padding unless the config sets it');
@@ -743,7 +743,7 @@ test('chat text stays readable in both themes and across a theme switch', async 
   });
 });
 
-test('with no chat config the composer and bubbles use the transparent coded defaults', async () => {
+test('with no chat config the composer and bubbles use the coded defaults', async () => {
   const missing = ['/config/web/chat/chat-footer.json', '/config/web/chat/chat-messages.json', '/config/web/chat/chat-appearance.json'];
   await withPage(true, async ({ browser, origin }) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -752,8 +752,12 @@ test('with no chat config the composer and bubbles use the transparent coded def
     await page.waitForSelector('.composer-surface .composer-input');
     const buttons = await page.$$eval('.composer-surface .composer-btn', (nodes) => nodes.length);
     assert.ok(buttons >= 2, `the built-in composer layout has its buttons (${buttons})`);
-    // With no config the bubbles and buttons are transparent, borderless and in the theme's text colour.
+    // With no config the bubbles are transparent and the buttons are solid circles in the page
+    // background colour; all are borderless and in the theme's text colour. The buttons fade
+    // their fill in over 0.12s on mount, so let that finish before measuring.
+    await page.waitForTimeout(400);
     const looks = await page.$$eval('.bubble, .composer-btn', (nodes) => {
+      const pageFill = getComputedStyle(document.body).backgroundColor;
       const ink = getComputedStyle(document.body).getPropertyValue('--fg-1').trim();
       const probe = document.createElement('span');
       probe.style.color = ink;
@@ -762,10 +766,22 @@ test('with no chat config the composer and bubbles use the transparent coded def
       probe.remove();
       return nodes.map((node) => {
         const style = getComputedStyle(node);
-        return { fill: style.backgroundColor, border: style.borderTopStyle, colour: style.color, expected };
+        const button = node.classList.contains('composer-btn');
+        const box = node.getBoundingClientRect();
+        return {
+          fill: style.backgroundColor,
+          wantFill: button ? pageFill : 'rgba(0, 0, 0, 0)',
+          round: !button || Math.abs(parseFloat(style.borderTopLeftRadius) - box.width / 2) <= 0.5,
+          border: style.borderTopStyle,
+          colour: style.color,
+          expected,
+        };
       });
     });
     assert.ok(looks.length > 0, 'bubbles and buttons are rendered');
+    // A surface with no fill of its own paints nothing, even inside a filled one.
+    const inputFill = await page.$eval('.composer-input', (node) => getComputedStyle(node).backgroundColor);
+    assert.equal(inputFill, 'rgba(0, 0, 0, 0)', 'the input does not repaint the bar fill');
     // Every bubble's corner is half a one-line bubble's height, so a single line is a pill.
     const corners = await page.$$eval('.bubble', (nodes) =>
       nodes.map((node) => {
@@ -778,7 +794,8 @@ test('with no chat config the composer and bubbles use the transparent coded def
       assert.ok(Math.abs(corner.radius - corner.half) <= 0.5, `pill corner: ${JSON.stringify(corner)}`);
     }
     for (const look of looks) {
-      assert.equal(look.fill, 'rgba(0, 0, 0, 0)', `no fill: ${JSON.stringify(look)}`);
+      assert.equal(look.fill, look.wantFill, `fill: ${JSON.stringify(look)}`);
+      assert.ok(look.round, `buttons are circles: ${JSON.stringify(look)}`);
       assert.equal(look.border, 'none', `no border: ${JSON.stringify(look)}`);
       assert.equal(look.colour, look.expected, `theme text colour: ${JSON.stringify(look)}`);
     }

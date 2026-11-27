@@ -28,10 +28,13 @@ const BUILT_IN = {
   },
 };
 
-// What the bar and any control without its own surface block look like: no fill, no border,
-// and the theme's text colour (black in light, white in dark) for text and icons.
-const BAR_DEFAULT = { style: 'plain', fill: null, ink: 'theme' };
-const CONTROL_DEFAULT = { style: 'plain', fill: null, ink: 'inherit' };
+// What the bar and any control without its own surface block look like: a solid fill in the
+// page background colour, no border, round (the bar a pill, each button a circle), and the
+// theme's text colour (black in light, white in dark) for text and icons. The input has no fill
+// of its own, so it shows the bar behind it.
+const BAR_DEFAULT = { style: 'plain', fill: 'page', ink: 'theme' };
+const CONTROL_DEFAULT = { style: 'plain', fill: 'page', ink: 'inherit', radius_px: 'pill' };
+const INPUT_DEFAULT = { style: 'plain', fill: null, ink: 'inherit' };
 
 const ROWS = 3;
 const CELLS = ['left', 'center', 'right'];
@@ -140,7 +143,7 @@ async function applySurface(surface, profile) {
     const id = painted.classList.contains('composer-input')
       ? 'input'
       : [...painted.classList].find((name) => name.startsWith('composer-btn-'))?.slice('composer-btn-'.length);
-    void paintSurface(painted, profile?.controls?.[id]?.surface || CONTROL_DEFAULT);
+    void paintSurface(painted, profile?.controls?.[id]?.surface || (id === 'input' ? INPUT_DEFAULT : CONTROL_DEFAULT));
   }
 }
 

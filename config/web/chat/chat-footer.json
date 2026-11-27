@@ -1,5 +1,5 @@
 {
-  "_instructions": "Composer placement and control settings. Three rows of three cells; a cell lists control ids from web/chat/controls/<id>/ and a control the config does not name is not rendered. No surface keys here: the bar and every control use the coded default, transparent with the theme's text colour. Add a surface block to the bar or a control to paint it.",
+  "_instructions": "Composer placement and control settings. Three rows of three cells; a cell lists control ids from web/chat/controls/<id>/ and a control the config does not name is not rendered. No surface keys here: the bar and every control use the coded default, a solid page-background fill, round, with the theme's text colour. Add a surface block to the bar or a control to paint it.",
   "common": {
     "controls": {
       "input": { "label": "Message", "rows": 1 }
