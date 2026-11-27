@@ -3,7 +3,13 @@
 // and a row with no controls takes no space. Profiles are the same four blocks as the
 // composer, so a control can appear in one view and not in another.
 
+import { paintSurface } from '../../components/appearance/appearance.js';
+
 const CONFIG = '/config/web/chat/chat-header.json';
+
+// What a header control without its own surface block looks like: a solid circle in the page
+// background colour, no border, with the theme's text colour (black in light, white in dark).
+const CONTROL_DEFAULT = { style: 'plain', fill: 'page', ink: 'theme', radius_px: 'pill' };
 
 const CONTROLS = {
   sidebar: () => import('../controls/sidebar/sidebar.js'),
@@ -101,6 +107,10 @@ export async function mountChatHeader(host) {
 
   applyControlSizes(grid, profile);
   host.replaceChildren(grid);
+  // Every placed control is painted: its own surface block, else the solid default.
+  for (const element of grid.querySelectorAll('[data-chat-control]')) {
+    void paintSurface(element, profile?.controls?.[element.dataset.chatControl]?.surface || CONTROL_DEFAULT);
+  }
   host.dataset.mounted = 'yes';
   return host;
 }

@@ -527,6 +527,19 @@ for (const viewport of VIEWPORTS) {
             () => document.querySelectorAll('#page-body .chat-panel-head .sidebar-button').length,
           );
           assert.equal(phoneHeadControls, 1, 'the mobile chat header carries the sidebar control');
+          // With no surface block it is a solid circle in the page background colour.
+          await page.waitForTimeout(400);
+          const headButton = await page.$eval('#page-body .chat-panel-head .sidebar-button', (node) => {
+            const style = getComputedStyle(node);
+            return {
+              fill: style.backgroundColor,
+              page: getComputedStyle(document.body).backgroundColor,
+              radius: parseFloat(style.borderTopLeftRadius),
+              half: node.getBoundingClientRect().width / 2,
+            };
+          });
+          assert.equal(headButton.fill, headButton.page, `header control is page-filled ${JSON.stringify(headButton)}`);
+          assert.ok(Math.abs(headButton.radius - headButton.half) <= 0.5, `header control is a circle ${JSON.stringify(headButton)}`);
 
           // The content header is hidden on the chat route, so the way back is the
           // sidebar: open it from the chat header and pick the sessions entry.
