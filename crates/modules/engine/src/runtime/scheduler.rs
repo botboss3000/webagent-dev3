@@ -193,7 +193,10 @@ impl<
     /// (C9: a component outage under load opened all accounts under the dispatch gate). An
     /// account whose read failed or that still holds a paused run (one running in this loop
     /// just now) is noted again for the next sweep. True when every account was read; a
-    /// failure leaves the sweep pending for the next pass.
+    /// failure leaves the sweep pending for the next pass. Called without the loop's lock:
+    /// each account is opened first and then holds the lock for its restores
+    /// ([`super::recovery::open_then_lock`]), so a full account-database pool never stops the
+    /// other runs' steps; an account that could not be opened is noted for the next sweep.
     async fn restore_sweep(app: &Self, every: bool) -> bool {
         let users = if every {
             let Ok(users) = crate::send_future(app.user_ids(true)).await else {
@@ -206,7 +209,10 @@ impl<
         let mut complete = true;
         for user in users {
             let restored = crate::send_future(async {
-                let view = app.for_user_view(&user).await.ok()?;
+                let (view, _guard) =
+                    super::recovery::open_then_lock(app.for_user_view(&user), &app.handles.gate)
+                        .await;
+                let view = view.ok()?;
                 let runs = view.store.scheduler_runs().await.ok()?;
                 let mut done = true;
                 let mut paused = false;
@@ -424,6 +430,7 @@ impl<
                 }
                 progress.at(Stage::DispatchGate);
                 let _guard = crate::send_future(app.handles.gate.lock()).await;
+                let mut sweep_now = false;
                 let shutoff = crate::send_future(app.shutoff()).await;
                 let pauses = super::components::COMPONENT_PAUSES.load(Ordering::Acquire);
                 if pauses != seen_pauses {
@@ -436,16 +443,21 @@ impl<
                     ))
                 {
                     restore_sweep = true;
-                } else if restore_sweep {
+                } else {
+                    sweep_now = restore_sweep;
+                }
+                // The account scan, the restore sweep and the passes over idle accounts no longer
+                // hold the loop's process-wide lock; each account's restores, commands,
+                // follow-ups, approvals and claims run under it, taken after the account is
+                // open (LOOP-GATE-SLOT), so no account is handled half-locked and no wait for an
+                // account-database slot holds it.
+                drop(_guard);
+                if sweep_now {
                     progress.at(Stage::UserScan);
                     let complete = crate::send_future(Self::restore_sweep(&app, full_sweep)).await;
                     full_sweep &= !complete;
                     restore_sweep = !complete;
                 }
-                // The account scan and the passes over idle accounts no longer hold the loop's
-                // process-wide lock; each account's commands, follow-ups, approvals and claims
-                // run under it, so no account is handled half-locked.
-                drop(_guard);
                 if let Ok(false) = shutoff {
                     progress.at(Stage::UserScan);
                     let users = match crate::send_future(app.user_ids(false)).await {

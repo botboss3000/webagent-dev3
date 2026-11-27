@@ -356,7 +356,8 @@ impl<
     /// Show board notes on app-owned broker tasks in their owning chats, once each. An
     /// active chat gets a background notice (at most `WAKES_PER_HOUR` wakes; later notes
     /// wait); a chat the user stopped keeps the note for its next message; a stopped,
-    /// inactive or deleted chat is reported back so the board answers the sender.
+    /// inactive or deleted chat is reported back so the board answers the sender. The board
+    /// calls and the account lookups run outside the loop's lock; each note's writes hold it.
     async fn follow_board(app: &Self) -> Result<()> {
         use super::board_delivery as board;
         let Ok(waiting) = board::call(&json!({"action":"undelivered","user":"app"})).await else {
@@ -399,6 +400,8 @@ impl<
                     .collect();
                 owner = Self::session_in(app, &rest, sid).await?;
             }
+            // Taken after the lookup above opened the accounts (see `open_then_lock`).
+            let _guard = app.handles.gate.lock().await;
             let outcome = match owner {
                 None => "gone",
                 Some((_, session)) if session["status"] != "active" => "inactive",
@@ -887,8 +890,10 @@ impl<
     }
     // After a restart, put safe unfinished work back in the queue. An interrupted
     // external write is held for review because its effect may already have happened.
+    // The loop's process-wide lock is held per account, taken after the account is open
+    // ([`open_then_lock`]), so a pool with no free account-database slot never stops the
+    // other runs' steps while this pass waits.
     pub async fn recover(app: &Self, startup: bool) -> Result<()> {
-        let _guard = app.handles.gate.lock().await;
         // Only boot recovery obeys the optional resume control. Uncertain effects
         // are always classified, and ordinary lease recovery retains its behavior.
         let resume = if !startup {
@@ -908,7 +913,9 @@ impl<
         let mut live: Option<Vec<String>> = None;
         let own = crate::partition::own().unwrap_or_default();
         for user in app.user_ids(startup).await? {
-            let user_app = match app.for_user_view(&user).await {
+            let (opened, _guard) =
+                open_then_lock(app.for_user_view(&user), &app.handles.gate).await;
+            let user_app = match opened {
                 Ok(view) => view,
                 Err(error) => {
                     tracing::warn!(%error, "Account skipped: its storage could not be opened");
@@ -1123,6 +1130,7 @@ impl<
         // With several loops, the run places of a loop that is gone (killed, still restarting)
         // go back now rather than when that loop starts again.
         if !startup && own.loops > 1 {
+            let _guard = app.handles.gate.lock().await;
             let released = match app.store.live_loop_owners(None).await {
                 Ok(mut live) => {
                     live.extend(crate::partition::member_owner());
@@ -1145,6 +1153,18 @@ impl<
         }
         Ok(())
     }
+}
+
+/// LOOP-GATE-SLOT: opening an account can wait up to `connect_wait_ms` for a free
+/// account-database slot. Open it first and only then take the loop's process-wide lock
+/// (`gate`), so a full pool delays this account alone, never every other run's steps (build
+/// protocol C4). The caller keeps the guard for that account's work.
+pub(crate) async fn open_then_lock<'g, V>(
+    open: impl std::future::Future<Output = V>,
+    gate: &'g tokio::sync::Mutex<()>,
+) -> (V, tokio::sync::MutexGuard<'g, ()>) {
+    let opened = open.await;
+    (opened, gate.lock().await)
 }
 
 /// A short name for a background broker job's notice row: the check kind or "Release build".
@@ -1758,5 +1778,56 @@ mod tests {
         let next = next_step(&no_digest, &json!({"status":"completed"})).unwrap();
         assert!(next.contains("action=finish"));
         assert!(!next.contains("expected_inputs_sha256"));
+    }
+
+    /// LOOP-GATE-SLOT: while one account waits for an account-database slot (a private queue
+    /// with its only slot held), the loop's lock stays free for other runs' steps; the lock is
+    /// taken only once the slot comes, and the account then works under it. No timing decides
+    /// the result: the slot is handed over explicitly and the lock is probed with `try_lock`.
+    #[tokio::test]
+    async fn a_full_account_pool_does_not_hold_the_loop_lock() {
+        let gate = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+        let slots = webagent_storage::pool::SlotQueue::new(1);
+        let held = slots.try_take().expect("the only slot");
+        let (started, opening) = tokio::sync::oneshot::channel();
+        let (opened, got_lock) = tokio::sync::oneshot::channel();
+        let (finish, done) = tokio::sync::oneshot::channel::<()>();
+        let account = {
+            let (gate, slots) = (gate.clone(), slots.clone());
+            tokio::spawn(async move {
+                let open = async {
+                    let _ = started.send(());
+                    // A deadline far away: only the explicit hand-over below ends the wait.
+                    let far = tokio::time::Instant::now() + Duration::from_secs(3600);
+                    slots.take(far, || async { false }).await
+                };
+                let (slot, _guard) = open_then_lock(open, &gate).await;
+                let _ = opened.send(slot.is_ok());
+                let _ = done.await;
+            })
+        };
+        opening.await.unwrap();
+        // Let the account task reach its wait in the slot queue.
+        while slots.waiting() == 0 {
+            tokio::task::yield_now().await;
+        }
+        // Another run's step takes the loop's lock at once, and again, while the account waits.
+        for _ in 0..3 {
+            let step = gate
+                .try_lock()
+                .expect("the lock is free during the slot wait");
+            drop(step);
+            tokio::task::yield_now().await;
+        }
+        // The slot is released: the account gets it, then the lock, and holds it for its work.
+        drop(held);
+        assert!(got_lock.await.unwrap(), "the account got its slot");
+        assert!(gate.try_lock().is_err(), "the account works under the lock");
+        finish.send(()).unwrap();
+        account.await.unwrap();
+        assert!(
+            gate.try_lock().is_ok(),
+            "the lock is given back after the account"
+        );
     }
 }
