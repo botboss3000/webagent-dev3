@@ -10,6 +10,7 @@ import { installPullToRefresh, wireRefreshButton } from '../components/refresh/r
 import { consumeBack } from './history-back.js';
 import { installEnvironment } from './environment.js';
 import { installViewport } from './viewport.js';
+import { installPress } from '../components/press/press.js';
 
 // The phone header switch shows a chat bubble on the panel and a back chevron on chat.
 const CHAT_ICON =
@@ -279,6 +280,7 @@ async function renderRoute() {
 
 /* ── Boot ── */
 async function boot() {
+  void installPress();
   applyTheme();
   applyCollapse();
 

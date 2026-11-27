@@ -1,0 +1,12 @@
+{
+  "_instructions": "Press effect for every clickable control in web/ (web/components/press/). On down the control shrinks to scale_round (round icon buttons) or scale_wide (rows, tiles, text buttons) and a wash of its text colour fades in over fade_in_ms at wash_opacity (a tint step: darker in light, lighter in dark). On release it springs back over release_ms, holds the wash hold_ms, then fades it out over fade_out_ms. Moving more than cancel_slop_px past the edge, or scrolling, cancels the press and its click. vibrate requests a pulse of down_ms on touch down and up_ms on release (Android; iOS has no vibration API).",
+  "scale_round": 0.92,
+  "scale_wide": 0.98,
+  "wash_opacity": 0.14,
+  "fade_in_ms": 80,
+  "hold_ms": 150,
+  "fade_out_ms": 250,
+  "release_ms": 150,
+  "cancel_slop_px": 8,
+  "vibrate": { "enabled": true, "down_ms": 10, "up_ms": 6 }
+}

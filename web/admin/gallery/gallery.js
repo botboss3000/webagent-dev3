@@ -6,6 +6,7 @@
 
 import { components } from '../../components/components.js';
 import { icon } from '../../components/icon/icon.js';
+import { installPress } from '../../components/press/press.js';
 
 // One specimen per component id. A component without a specimen is still listed,
 // with a note saying so, so the gallery can never quietly skip a component.
@@ -62,6 +63,11 @@ const SPECIMENS = {
       ${['plus', 'sidebar', 'message']
         .map((name) => `<button type="button" class="sidebar-button" data-control-box aria-label="${name}" style="background: var(--bg-0)">${icon(name, 18)}</button>`)
         .join('')}
+    </div>`,
+  press: `
+    <div class="g-row">
+      <button type="button" class="sidebar-button" aria-label="Round press">${icon('plus', 18)}</button>
+      <button type="button" class="btn">Wide press</button>
     </div>`,
   'sidebar-button': `
     <button type="button" class="sidebar-button" aria-label="Menu" title="Menu">
@@ -141,6 +147,7 @@ function card(component) {
 }
 
 function boot() {
+  void installPress();
   const host = document.getElementById('gallery-grid');
   if (!host) return;
   document.getElementById('gallery-count').textContent = String(components.length);

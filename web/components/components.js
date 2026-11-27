@@ -61,6 +61,13 @@ export const components = [
     css: 'list/list.css',
   },
   {
+    id: 'press',
+    title: 'Press',
+    summary: 'Android-style press: shrink and a fading tint on down, spring back and fade out on release, vibration on touch, cancel on drag-off.',
+    css: 'press/press.css',
+    js: 'press/press.js',
+  },
+  {
     id: 'refresh',
     title: 'Refresh',
     summary: 'Two-stage pull to refresh or hard refresh, plus the header hard-refresh button.',

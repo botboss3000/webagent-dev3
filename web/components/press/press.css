@@ -1,0 +1,47 @@
+/* Press effect (press.js). The wash is a layer of the control's own text colour, so it is a
+   tint step on any fill: darker in light, lighter in dark. It fades in on down and out after
+   the hold; the shrink uses the scale property so it never fights a control's own transform. */
+
+[data-press] {
+  position: relative;
+  isolation: isolate;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease,
+    border-color 0.12s ease,
+    box-shadow 0.12s ease,
+    scale var(--press-release, 150ms) cubic-bezier(0.2, 0.9, 0.3, 1.25);
+}
+
+[data-press]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--press-out, 250ms) ease;
+}
+
+[data-press][data-press-wash]::before {
+  opacity: var(--press-wash-opacity, 0.14);
+  transition-duration: var(--press-in, 80ms);
+}
+
+[data-press='round'][data-press-state='down'] {
+  scale: var(--press-scale-round, 0.92);
+  transition-duration: 0.12s, 0.12s, 0.12s, 0.12s, var(--press-in, 80ms);
+}
+
+[data-press='wide'][data-press-state='down'] {
+  scale: var(--press-scale-wide, 0.98);
+  transition-duration: 0.12s, 0.12s, 0.12s, 0.12s, var(--press-in, 80ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-press][data-press-state='down'] {
+    scale: none;
+  }
+}

@@ -1,0 +1,137 @@
+// Browser fixture for the press effect, on the gallery's press specimen: a full press shrinks,
+// washes, activates once and fades back; a drag-off cancels with no click; touch vibrates on
+// down and release, and only on down when cancelled.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const WEB = path.resolve(HERE, '../..');
+const CONFIG = path.resolve(WEB, '../config/web/press.json');
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+};
+
+function startServer() {
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1');
+    const send = (status, body, type = 'application/json; charset=utf-8') => {
+      response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
+      response.end(body);
+    };
+    try {
+      if (url.pathname === '/config/web/press.json') return send(200, await readFile(CONFIG));
+      if (!url.pathname.startsWith('/web/')) return send(404, '{}');
+      const file = path.join(WEB, url.pathname.slice('/web/'.length));
+      return send(200, await readFile(file), TYPES[path.extname(file)] || 'application/octet-stream');
+    } catch {
+      return send(404, '{}');
+    }
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve({ server, origin: `http://127.0.0.1:${server.address().port}` }));
+  });
+}
+
+const ROUND = '[data-component="press"] .sidebar-button';
+const WIDE = '[data-component="press"] .btn';
+
+test('press: shrink and wash on down, activate once, cancel on drag-off, vibrate on touch', async () => {
+  const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+  const { server, origin } = await startServer();
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    page.setDefaultTimeout(8000);
+    await page.addInitScript(() => {
+      window.__pulses = [];
+      navigator.vibrate = (ms) => (window.__pulses.push(ms), true);
+      window.__clicks = 0;
+      document.addEventListener('click', (event) => {
+        if (event.target.closest?.('[data-component="press"]')) window.__clicks += 1;
+      });
+    });
+    await page.goto(`${origin}/web/admin/gallery/index.html`, { waitUntil: 'load' });
+    await page.waitForSelector(ROUND);
+    await page.waitForTimeout(200);
+
+    const look = (selector) =>
+      page.$eval(selector, (node) => ({
+        state: node.dataset.pressState ?? null,
+        wash: Number(getComputedStyle(node, '::before').opacity),
+        scale: getComputedStyle(node).scale,
+      }));
+    const centre = async (selector) => {
+      await page.locator(selector).scrollIntoViewIfNeeded();
+      const box = await page.locator(selector).boundingBox();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+
+    // Full mouse press on the round button: shrinks to 0.92 with the wash fully in.
+    const round = await centre(ROUND);
+    await page.mouse.move(round.x, round.y);
+    await page.mouse.down();
+    await page.waitForTimeout(250);
+    const held = await look(ROUND);
+    assert.equal(held.state, 'down', 'the control is pressed');
+    assert.equal(held.scale, '0.92', `round controls shrink to scale_round ${JSON.stringify(held)}`);
+    assert.ok(Math.abs(held.wash - 0.14) < 0.01, `the wash fades in to wash_opacity ${JSON.stringify(held)}`);
+    await page.mouse.up();
+    await page.waitForTimeout(60);
+    const released = await look(ROUND);
+    assert.equal(released.state, null, 'release springs back');
+    assert.ok(released.wash > 0.1, `the wash holds after release ${JSON.stringify(released)}`);
+    await page.waitForTimeout(600);
+    assert.equal((await look(ROUND)).wash, 0, 'then fades out');
+    assert.equal(await page.evaluate(() => window.__clicks), 1, 'a full press activates once');
+    assert.deepEqual(await page.evaluate(() => window.__pulses), [], 'a mouse never vibrates');
+
+    // Wide controls take the slight shrink.
+    const wide = await centre(WIDE);
+    await page.mouse.move(wide.x, wide.y);
+    await page.mouse.down();
+    await page.waitForTimeout(250);
+    assert.equal((await look(WIDE)).scale, '0.98', 'wide controls shrink to scale_wide');
+
+    // Drag off past the slop and release: cancelled, no click, and coming back does not re-press.
+    await page.mouse.move(wide.x, wide.y + 120, { steps: 4 });
+    await page.mouse.move(wide.x, wide.y, { steps: 4 });
+    assert.equal((await look(WIDE)).state, null, 're-entry stays cancelled');
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => window.__clicks), 1, 'a cancelled press does not activate');
+
+    // Touch: a tap vibrates on down and release; a touch dragged off only on down.
+    const cdp = await context.newCDPSession(page);
+    const touch = (type, point) =>
+      cdp.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [{ x: point.x, y: point.y }] : [] });
+    await touch('touchStart', round);
+    await page.waitForTimeout(120);
+    await touch('touchEnd');
+    await page.waitForTimeout(400);
+    assert.deepEqual(await page.evaluate(() => window.__pulses), [10, 6], 'a tap pulses on down and release');
+    assert.equal(await page.evaluate(() => window.__clicks), 2, 'a tap activates');
+    await touch('touchStart', round);
+    await touch('touchMove', { x: round.x + 80, y: round.y });
+    await touch('touchEnd');
+    await page.waitForTimeout(400);
+    assert.deepEqual(await page.evaluate(() => window.__pulses), [10, 6, 10], 'a cancelled touch pulses only on down');
+    assert.equal(await page.evaluate(() => window.__clicks), 2, 'a cancelled touch does not activate');
+
+    assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);
+    await context.close();
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
