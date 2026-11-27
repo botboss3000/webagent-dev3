@@ -44,7 +44,7 @@
       "upload": 30
     }
   },
-  "revision": 70,
+  "revision": 76,
   "run_limits": {
     "agent_daily_turns": null,
     "command_cpu_seconds_per_run": 3600,
@@ -182,7 +182,7 @@
         "runs_at_once": 9,
         "widgets": "yes"
       },
-      "revision": 6
+      "revision": 12
     }
   }
 }
