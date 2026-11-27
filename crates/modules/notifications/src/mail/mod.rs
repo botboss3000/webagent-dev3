@@ -172,3 +172,17 @@ pub fn password_changed_message(to: &str) -> Message {
             .into(),
     }
 }
+
+/// Sent to the verified address after a recovery code was used to sign in.
+#[must_use]
+pub fn recovery_code_used_message(to: &str, left: usize) -> Message {
+    Message {
+        to: to.to_owned(),
+        subject: "A WebAgent recovery code was used".into(),
+        body: format!(
+            "A recovery code was used to sign in to your WebAgent account. {left} unused codes \
+             are left.\n\nIf this was not you, sign in, change your password and make new \
+             recovery codes, or ask the administrator for help.\n"
+        ),
+    }
+}

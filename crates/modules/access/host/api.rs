@@ -990,6 +990,11 @@ pub fn router() -> Router<App> {
             axum::routing::post(account_management::account_password_reset),
         )
         .route(
+            "/accounts/{id}/second-factors",
+            get(account_management::account_second_factors)
+                .delete(account_management::remove_account_second_factors),
+        )
+        .route(
             "/accounts/{id}/sessions/{session_id}",
             axum::routing::delete(account_management::revoke_account_session),
         )

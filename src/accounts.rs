@@ -66,7 +66,8 @@ impl Store {
 /// Host recovery command for a locked-out administrator: `webagent-v3 --recover-admin`, run
 /// by the user on the server (`sudo docker exec -it webagent-dev-v3 <app binary> --recover-admin`).
 /// It asks for a new password twice without echo, writes it through the one account writer
-/// (new generation: every administrator sign-in ends) and prints one line. Not an HTTP route.
+/// (new generation: every administrator sign-in ends), removes the administrator's second
+/// factors and prints one line. Not an HTTP route.
 pub async fn recover_admin() -> Result<()> {
     use std::io::IsTerminal;
     anyhow::ensure!(
@@ -78,11 +79,12 @@ pub async fn recover_admin() -> Result<()> {
     anyhow::ensure!(first == second, "The two passwords differ; nothing changed");
     let store = Store::open(&webagent_configuration::paths::state()).await?;
     recover_admin_with(&store, first).await?;
-    println!("Done; every sign-in of admin ended");
+    println!("Done; every sign-in of admin ended and its second factors were removed");
     Ok(())
 }
 
-/// The recovery itself: the administrator account gets `password` and a new generation.
+/// The recovery itself: the administrator account gets `password` and a new generation, and
+/// loses its second factors.
 pub(crate) async fn recover_admin_with(store: &Store, password: String) -> Result<()> {
     anyhow::ensure!(
         webagent_accounts::password_length_ok(&password),
@@ -104,7 +106,9 @@ pub(crate) async fn recover_admin_with(store: &Store, password: String) -> Resul
         &hash,
         &uuid::Uuid::new_v4().to_string(),
     )
-    .await
+    .await?;
+    // A lost authenticator is the usual reason to be locked out: remove the second factors too.
+    repo.remove_second_factors("admin").await
 }
 
 /// One line from the terminal with echo off (`stty -echo` around the read).

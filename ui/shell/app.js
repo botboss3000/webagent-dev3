@@ -43,8 +43,8 @@ import { renderAgentDirectory } from '../main-panel/agents/pages/config/page.js'
 import { mountSelectionTable } from '../main-panel/agents/pages/model/page.js';
 import { mountSessionsPage } from '../main-panel/agents/pages/sessions/page.js';
 import { mountAvailableModels } from '../main-panel/account/available-models.js';
-import { handleEmailLink, mountForgotPassword } from './email-link.js';
-let availableModelsDispose,linkedBrowsersDispose,emailDispose;
+import { handleEmailLink, mountForgotPassword, secondStep } from './email-link.js';
+let availableModelsDispose,linkedBrowsersDispose,emailDispose,secondFactorDispose;
 let selectionTable;
 let agentSelectionQueue=Promise.resolve();
 let sessionsPage=null,sessionsGeneration=0;
@@ -590,7 +590,7 @@ function abilityDriftFor(me){
 function out(){if(document.body.classList.contains('app-restricted'))return;
   // Signing out drops administrator pages from the shell, not only from view.
   catalogUser=null;if(mainPages.some(page=>page.admin))void loadMainPages().catch(()=>{});
-  void clearConversations();abilityDriftFor(null);issues.stop();disposeSessionsPage();widget?.hide();accountMe=null;agentTabsGeneration++;agentTabsReady=false;agentTabOrder=['config'];syncAgentTabs();availableModelsDispose?.();availableModelsDispose=null;linkedBrowsersDispose?.();linkedBrowsersDispose=null;emailDispose?.();emailDispose=null;window.dispatchEvent(new Event('v3-identity-changed'));loadGuestPolicy();csrf='';chat.disconnect();clearInterval(poll);clearInterval(accessNoticePoll);closeMobileNav();closeAccountMenu();$('app').hidden=true;privateVisible(true);window.__boot?.reveal();}
+  void clearConversations();abilityDriftFor(null);issues.stop();disposeSessionsPage();widget?.hide();accountMe=null;agentTabsGeneration++;agentTabsReady=false;agentTabOrder=['config'];syncAgentTabs();availableModelsDispose?.();availableModelsDispose=null;linkedBrowsersDispose?.();linkedBrowsersDispose=null;emailDispose?.();emailDispose=null;secondFactorDispose?.();secondFactorDispose=null;window.dispatchEvent(new Event('v3-identity-changed'));loadGuestPolicy();csrf='';chat.disconnect();clearInterval(poll);clearInterval(accessNoticePoll);closeMobileNav();closeAccountMenu();$('app').hidden=true;privateVisible(true);window.__boot?.reveal();}
 async function refresh(){if(accountMe&&!accountMe.is_admin){state=await api('/user/status');$('shutoff').hidden=true;chat.runs(state.runs||[]);return;}state=await api('/status');agentModel=state.model||agentModel;
 // The agent settings widgets belong to the agents page, which loads on first navigation.
 if($('connection')){$('shutoff').querySelector('span').textContent=state.shutoff?'Execution shut off — enable':'Shut off execution';$('connection').textContent=state.provider?.connected?'Connected':'Connection required';$('connect').hidden=!!state.provider?.connected;$('disconnect').hidden=!state.provider?.connected;if(document.activeElement!==$('model'))$('model').value=agentModel||state.model||'';$('device').replaceChildren();const login=state.provider?.login;if(login?.verification_url){const link=document.createElement('a');link.href=login.verification_url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open ChatGPT authorization';const code=document.createElement('p');code.textContent='Code: '+login.user_code+' — '+(login.status||'Waiting');$('device').append(link,code);}}chat.runs(state.runs||[]);}
@@ -776,6 +776,14 @@ $('login-form').onsubmit=async event=>{
     const body={username:String(data.get('username')).trim(),password:data.get('password')};
     if(registerMode)body.display_name=String(data.get('display_name')).trim();
     const result=await api(registerMode?'/auth/register':'/auth/login','POST',body);
+    // An account with a second factor answers with a step token; the cookie comes after the code.
+    if(result.second_factor){
+      $('registration-status').textContent='';
+      const signed=await secondStep(result.step);
+      if(!signed)return;
+      csrf=signed.csrf_token;$('login-form').reset();await boot();
+      return;
+    }
     if(result.pending_approval){
       $('login-password').value='';
       $('registration-status').textContent='Account created and waiting for administrator approval.';
@@ -898,6 +906,13 @@ loadAccountControls=async function(){
   if(accountMe?.role!=='guest')void import('../main-panel/account/email.js').then(({mountEmail})=>{
     if(!accountMe||!$('account-email'))return;
     emailDispose?.();emailDispose=mountEmail($('account-email'),api);
+  }).catch(()=>{});
+  // People only, like the address: the authenticator app and recovery codes.
+  secondFactorDispose?.();secondFactorDispose=null;
+  if($('account-second-factor'))$('account-second-factor').hidden=accountMe?.role==='guest';
+  if(accountMe?.role!=='guest')void import('../main-panel/account/second-factor.js').then(({mountSecondFactor})=>{
+    if(!accountMe||!$('account-second-factor'))return;
+    secondFactorDispose?.();secondFactorDispose=mountSecondFactor($('account-second-factor'),api,token=>{csrf=token;});
   }).catch(()=>{});
   void loadPlanPanel();
   try{

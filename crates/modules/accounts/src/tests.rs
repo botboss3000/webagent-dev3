@@ -2907,27 +2907,92 @@ mod email_verification {
     async fn the_reset_request_answer_is_the_same_for_every_address() {
         let f = Fixture::new().await;
         verified(&f, "sameanswer", "known@example.com").await;
+        let suspended = verified(&f, "suspendedone", "away@example.com").await;
+        let mut record = f.repo().account_by_id(&suspended).await.unwrap().unwrap();
+        record["status"] = json!("suspended");
+        f.save(&suspended, &record).await;
         let h = host();
         let attempts = LoginAttempts::default();
         let headers = axum::http::HeaderMap::new();
         let mut answers = Vec::new();
-        for address in ["known@example.com", "unknown@example.com"] {
-            let reply = crate::password_reset::request(
+        let mut rows = Vec::new();
+        for (minute, address) in [
+            "known@example.com",
+            "unknown@example.com",
+            "away@example.com",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (status, axum::Json(body)) = crate::password_reset::request_in(
                 &f.repo(),
                 &h,
                 &attempts,
                 &headers,
                 &json!({ "email": address }),
                 false,
-                at(300),
+                at(300 + 60 * u64::try_from(minute).unwrap()),
+                set_up,
+            )
+            .await
+            .unwrap();
+            answers.push((status, body.to_string()));
+            rows.push(mails_of(&f, "password_reset").await.len());
+        }
+        // Identical status and body for a verified active, an unknown and a suspended address.
+        assert!(answers.iter().all(|answer| *answer == answers[0]));
+        assert_eq!(answers[0].0, axum::http::StatusCode::ACCEPTED);
+        // Only the verified active account got a link.
+        assert_eq!(rows, vec![1, 1, 1]);
+        assert_eq!(
+            mails_of(&f, "password_reset").await[0].to,
+            "known@example.com"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_sixth_reset_request_in_a_minute_from_one_address_is_refused() {
+        let f = Fixture::new().await;
+        let h = host();
+        let attempts = LoginAttempts::default();
+        let headers = axum::http::HeaderMap::new();
+        for n in 0..6 {
+            let reply = crate::password_reset::request_in(
+                &f.repo(),
+                &h,
+                &attempts,
+                &headers,
+                &json!({"email":"nobody@example.com"}),
+                false,
+                at(1_000 + n),
+                set_up,
             )
             .await;
-            // Mail is not set up in this checkout's live file: the fixed refusal, the same
-            // for both addresses (the queued-or-not path is covered above).
-            answers.push(format!("{reply:?}"));
+            if n < 5 {
+                assert!(reply.is_ok(), "request {n}");
+            } else {
+                assert!(
+                    matches!(reply, Err(crate::api::Error::Public(status, _)) if status == axum::http::StatusCode::TOO_MANY_REQUESTS)
+                );
+            }
         }
-        assert_eq!(answers[0], answers[1]);
-        assert!(crate::password_reset::REQUESTED.starts_with("If an account"));
+        // Another client address is still admitted in the same minute.
+        let other = crate::AdmissionContext {
+            now: 1_005,
+            client: std::net::Ipv4Addr::new(198, 51, 100, 7).into(),
+        };
+        assert!(crate::password_reset::request_in(
+            &f.repo(),
+            &h,
+            &attempts,
+            &headers,
+            &json!({"email":"nobody@example.com"}),
+            false,
+            other,
+            set_up,
+        )
+        .await
+        .is_ok());
     }
 
     #[tokio::test]
@@ -2974,5 +3039,431 @@ mod email_verification {
             .unwrap();
         let message = &mails_of(&f, "password_reset").await[0];
         assert!(!message.body.contains("Mallory") && !message.subject.contains("Mallory"));
+    }
+
+    /// An active account with a real password hash, and its person sign-in document.
+    async fn person_with_password(f: &Fixture, name: &str) -> (String, Value) {
+        let id = f.active(name).await;
+        let hash = crate::hash_password(concat!("fixture", "-sign-words").into())
+            .await
+            .unwrap();
+        let mut record = f.repo().account_by_id(&id).await.unwrap().unwrap();
+        record["password_hash"] = json!(hash);
+        f.save(&id, &record).await;
+        let doc = json!({"_user_id": id, "_credential": "person", "_role": "user",
+            "_auth_key": format!("auth:{name}-sign-in")});
+        (id, doc)
+    }
+    /// The current (pending or enabled) authenticator secret, read as the server holds it.
+    async fn secret_of(f: &Fixture, id: &str) -> Vec<u8> {
+        let sealed: Vec<u8> =
+            sqlx::query_scalar("SELECT value FROM account_factors WHERE user_id=?")
+                .bind(id)
+                .fetch_one(&f.pool)
+                .await
+                .unwrap();
+        let value = f.codec.unseal(&sealed).unwrap();
+        let hex = value["totp"]["secret"]
+            .as_str()
+            .or(value["pending"]["secret"].as_str())
+            .unwrap()
+            .to_owned();
+        (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+            .collect()
+    }
+    fn code(secret: &[u8], now: i64) -> String {
+        crate::account_factors::code_at(secret, now / 30)
+    }
+    /// Re-authenticate, set up and enable the authenticator at `now`; returns the recovery codes.
+    async fn enable(f: &Fixture, id: &str, doc: &Value, now: u64) -> Vec<String> {
+        let h = host();
+        let attempts = LoginAttempts::default();
+        crate::second_factor::reauth(
+            &f.repo(),
+            &h,
+            &attempts,
+            doc,
+            &json!({"password": concat!("fixture", "-sign-words")}),
+            now,
+        )
+        .await
+        .unwrap();
+        let setup = crate::second_factor::totp_setup(&f.repo(), &h, doc, now)
+            .await
+            .unwrap()
+            .0;
+        assert!(setup["link"]
+            .as_str()
+            .unwrap()
+            .starts_with("otpauth://totp/"));
+        let secret = secret_of(f, id).await;
+        let response = crate::second_factor::totp_enable(
+            &f.repo(),
+            &h,
+            doc,
+            &axum::http::HeaderMap::new(),
+            &json!({"code": code(&secret, i64::try_from(now).unwrap())}),
+            false,
+            now,
+        )
+        .await
+        .unwrap();
+        assert!(
+            response.headers().get("set-cookie").is_some(),
+            "the current sign-in is re-issued"
+        );
+        let body = axum::body::to_bytes(response.into_body(), 65_536)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        body["recovery_codes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|code| code.as_str().unwrap().to_owned())
+            .collect()
+    }
+    async fn sign_in(f: &Fixture, name: &str, now: u64) -> axum::response::Response {
+        crate::authentication_api::login(
+            &f.repo(),
+            &host(),
+            &LoginAttempts::default(),
+            &axum::http::HeaderMap::new(),
+            &json!({"username": name, "password": concat!("fixture", "-sign-words")}),
+            false,
+            at(now),
+        )
+        .await
+        .unwrap()
+    }
+    async fn json_of(response: axum::response::Response) -> Value {
+        serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), 65_536)
+                .await
+                .unwrap(),
+        )
+        .unwrap()
+    }
+    async fn second(
+        f: &Fixture,
+        attempts: &LoginAttempts,
+        body: Value,
+        now: u64,
+    ) -> Result<axum::response::Response, crate::api::Error> {
+        crate::second_factor::second_step(
+            &f.repo(),
+            &host(),
+            attempts,
+            &axum::http::HeaderMap::new(),
+            &body,
+            false,
+            at(now),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_second_factor_turns_the_password_into_a_step_token_and_no_cookie() {
+        let f = Fixture::new().await;
+        let (id, doc) = person_with_password(&f, "stepowner").await;
+        // Without a factor: the cookie as today.
+        let plain = sign_in(&f, "stepowner", 1_000).await;
+        assert!(plain.headers().get("set-cookie").is_some());
+        let codes = enable(&f, &id, &doc, 2_000).await;
+        assert_eq!(codes.len(), 10);
+        // With a factor: no cookie, a step token.
+        let stepped = sign_in(&f, "stepowner", 3_000).await;
+        assert!(stepped.headers().get("set-cookie").is_none());
+        let body = json_of(stepped).await;
+        assert_eq!(body["second_factor"], true);
+        let step = body["step"].as_str().unwrap().to_owned();
+        let secret = secret_of(&f, &id).await;
+        let attempts = LoginAttempts::default();
+        // A wrong code is refused; the right one signs in with a cookie.
+        assert!(second(
+            &f,
+            &attempts,
+            json!({"step": step, "code": "000000"}),
+            3_010
+        )
+        .await
+        .is_err());
+        let done = second(
+            &f,
+            &attempts,
+            json!({"step": step, "code": code(&secret, 3_010)}),
+            3_010,
+        )
+        .await
+        .unwrap();
+        assert!(done.headers().get("set-cookie").is_some());
+        // The used step token is dead; the same TOTP step is never accepted twice.
+        assert!(second(
+            &f,
+            &attempts,
+            json!({"step": step, "code": code(&secret, 3_010)}),
+            3_011
+        )
+        .await
+        .is_err());
+        let again = json_of(sign_in(&f, "stepowner", 3_012).await).await["step"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(second(
+            &f,
+            &attempts,
+            json!({"step": again, "code": code(&secret, 3_010)}),
+            3_012
+        )
+        .await
+        .is_err());
+        // The next step is accepted.
+        assert!(second(
+            &f,
+            &attempts,
+            json!({"step": again, "code": code(&secret, 3_040)}),
+            3_040
+        )
+        .await
+        .is_ok());
+    }
+
+    #[tokio::test]
+    async fn step_tokens_die_after_five_tries_or_five_minutes_and_wrong_codes_count() {
+        let f = Fixture::new().await;
+        let (id, doc) = person_with_password(&f, "triesowner").await;
+        enable(&f, &id, &doc, 2_000).await;
+        let secret = secret_of(&f, &id).await;
+        let attempts = LoginAttempts::default();
+        let step = json_of(sign_in(&f, "triesowner", 3_000).await).await["step"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        for _ in 0..5 {
+            assert!(second(
+                &f,
+                &attempts,
+                json!({"step": step, "code": "000000"}),
+                3_001
+            )
+            .await
+            .is_err());
+        }
+        // Five wrong codes: blocked like five wrong passwords, and the token is dead.
+        assert!(matches!(
+            attempts
+                .login_gate(
+                    &crate::LoginProtection::default(),
+                    std::net::Ipv4Addr::new(203, 0, 113, 9).into(),
+                    "triesowner",
+                    3_002
+                )
+                .await,
+            crate::LoginGate::Blocked { .. }
+        ));
+        assert!(second(
+            &f,
+            &LoginAttempts::default(),
+            json!({"step": step, "code": code(&secret, 3_002)}),
+            3_002
+        )
+        .await
+        .is_err());
+        // After 5 minutes a fresh token is refused even with the right code.
+        let late = json_of(sign_in(&f, "triesowner", 4_000).await).await["step"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(second(
+            &f,
+            &LoginAttempts::default(),
+            json!({"step": late, "code": code(&secret, 4_300)}),
+            4_300
+        )
+        .await
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn a_recovery_code_works_once() {
+        let f = Fixture::new().await;
+        let (id, doc) = person_with_password(&f, "recoveryowner").await;
+        let codes = enable(&f, &id, &doc, 2_000).await;
+        let attempts = LoginAttempts::default();
+        let step = json_of(sign_in(&f, "recoveryowner", 3_000).await).await["step"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(second(
+            &f,
+            &attempts,
+            json!({"step": step, "recovery_code": codes[0].to_lowercase()}),
+            3_001
+        )
+        .await
+        .is_ok());
+        let step = json_of(sign_in(&f, "recoveryowner", 3_002).await).await["step"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(second(
+            &f,
+            &attempts,
+            json!({"step": step, "recovery_code": codes[0]}),
+            3_003
+        )
+        .await
+        .is_err());
+        assert!(second(
+            &f,
+            &attempts,
+            json!({"step": step, "recovery_code": codes[1]}),
+            3_004
+        )
+        .await
+        .is_ok());
+        let summary = f.repo().second_factor_summary(&id).await.unwrap();
+        assert_eq!(summary, json!({"totp": true, "recovery_codes_left": 8}));
+    }
+
+    #[tokio::test]
+    async fn sign_in_method_changes_need_a_fresh_proof_and_end_other_sign_ins() {
+        let f = Fixture::new().await;
+        let (id, doc) = person_with_password(&f, "reauthowner").await;
+        let h = host();
+        let attempts = LoginAttempts::default();
+        // No proof yet: setup refused.
+        assert!(crate::second_factor::totp_setup(&f.repo(), &h, &doc, 1_000)
+            .await
+            .is_err());
+        // A wrong password does not count as a proof.
+        assert!(crate::second_factor::reauth(
+            &f.repo(),
+            &h,
+            &attempts,
+            &doc,
+            &json!({"password":"wrong-words"}),
+            1_000
+        )
+        .await
+        .is_err());
+        let before = f.repo().account_by_id(&id).await.unwrap().unwrap()["generation"].clone();
+        let epoch = f.repo().auth_epoch(&id).await.unwrap().unwrap();
+        enable(&f, &id, &doc, 1_000).await;
+        // Enabling gave a new generation (every other sign-in ends) and raised auth_epoch.
+        let after = f.repo().account_by_id(&id).await.unwrap().unwrap();
+        assert_ne!(after["generation"], before);
+        assert!(f.repo().auth_epoch(&id).await.unwrap().unwrap() > epoch);
+        // Eleven minutes later the proof is stale: turning it off is refused.
+        let off = crate::second_factor::totp_disable(
+            &f.repo(),
+            &h,
+            &doc,
+            &axum::http::HeaderMap::new(),
+            false,
+            1_000 + 660,
+        )
+        .await;
+        assert!(off.is_err());
+        // With a fresh proof (password and a code), allowed.
+        let secret = secret_of(&f, &id).await;
+        crate::second_factor::reauth(
+            &f.repo(),
+            &h,
+            &attempts,
+            &doc,
+            &json!({"password": concat!("fixture", "-sign-words"), "code": code(&secret, 1_700)}),
+            1_700,
+        )
+        .await
+        .unwrap();
+        // The password alone is not enough once a factor is on.
+        let other = json!({"_user_id": id, "_credential": "person", "_role": "user", "_auth_key": "auth:other"});
+        assert!(crate::second_factor::reauth(
+            &f.repo(),
+            &h,
+            &attempts,
+            &other,
+            &json!({"password": concat!("fixture", "-sign-words")}),
+            1_710
+        )
+        .await
+        .is_err());
+        assert!(crate::second_factor::totp_disable(
+            &f.repo(),
+            &h,
+            &doc,
+            &axum::http::HeaderMap::new(),
+            false,
+            1_720
+        )
+        .await
+        .is_ok());
+        assert_eq!(
+            f.repo().second_factor_summary(&id).await.unwrap()["totp"],
+            false
+        );
+        // No route returns a secret: the summary holds only flags and counts.
+        assert!(!f
+            .repo()
+            .second_factor_summary(&id)
+            .await
+            .unwrap()
+            .to_string()
+            .contains("secret"));
+    }
+
+    #[tokio::test]
+    async fn only_people_use_the_factor_routes_and_administrators_alone_remove_them() {
+        let f = Fixture::new().await;
+        let (id, doc) = person_with_password(&f, "factoradmin").await;
+        enable(&f, &id, &doc, 1_000).await;
+        let h = host();
+        for (credential, role) in [
+            ("person", "guest"),
+            ("test_persona", "user"),
+            ("widget", "user"),
+            ("agent_browser", "user"),
+        ] {
+            let other = json!({"_user_id": id, "_credential": credential, "_role": role, "_auth_key": "auth:x"});
+            assert!(
+                crate::second_factor::summary(&f.repo(), &other)
+                    .await
+                    .is_err(),
+                "{credential}"
+            );
+            assert!(
+                crate::second_factor::totp_setup(&f.repo(), &h, &other, 1_001)
+                    .await
+                    .is_err()
+            );
+        }
+        let identity = json!({"_user_id": "admin"});
+        assert!(
+            crate::second_factor::admin_remove(&f.repo(), &h, &identity, &id)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            f.repo().second_factor_summary(&id).await.unwrap()["totp"],
+            true
+        );
+        h.admin.store(true, Ordering::SeqCst);
+        crate::second_factor::admin_remove(&f.repo(), &h, &identity, &id)
+            .await
+            .unwrap();
+        assert_eq!(
+            f.repo().second_factor_summary(&id).await.unwrap()["totp"],
+            false
+        );
+        // Without a factor the password signs in with a cookie again.
+        assert!(sign_in(&f, "factoradmin", 2_000)
+            .await
+            .headers()
+            .get("set-cookie")
+            .is_some());
     }
 }

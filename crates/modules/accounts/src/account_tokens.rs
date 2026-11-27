@@ -17,6 +17,12 @@ use sqlx::{Row, SqliteConnection, SqlitePool};
 pub(crate) const VERIFY_EMAIL: &str = "verify_email";
 /// Password reset links.
 pub(crate) const PASSWORD_RESET: &str = "password_reset";
+/// The second sign-in step after a correct password (5 minutes, at most 5 tries).
+pub(crate) const LOGIN_STEP: &str = "login_step";
+/// A fresh proof for one sign-in (10 minutes), keyed by that sign-in's record key.
+pub(crate) const REAUTH: &str = "reauth";
+/// Tries a second-step token allows.
+pub(crate) const STEP_TRIES: i64 = 5;
 const RETENTION_SECONDS: i64 = 7 * 24 * 60 * 60;
 const PRUNE_ROWS: i64 = 500;
 
@@ -25,13 +31,25 @@ pub(crate) async fn schema(pool: &SqlitePool) -> Result<()> {
     sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS account_tokens(token_hash BLOB PRIMARY KEY,
             user_id TEXT NOT NULL,purpose TEXT NOT NULL,to_lookup BLOB,created_at INTEGER NOT NULL,
-            expires_at INTEGER NOT NULL,used_at INTEGER,value BLOB NOT NULL);
+            expires_at INTEGER NOT NULL,used_at INTEGER,value BLOB NOT NULL,
+            tries INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX IF NOT EXISTS account_tokens_owner
             ON account_tokens(user_id,purpose,created_at);
         CREATE INDEX IF NOT EXISTS account_tokens_end ON account_tokens(expires_at);",
     )
     .execute(pool)
     .await?;
+    // Tables made before second-step tokens existed get the tries counter.
+    let has_tries: Option<String> = sqlx::query_scalar(
+        "SELECT name FROM pragma_table_info('account_tokens') WHERE name='tries'",
+    )
+    .fetch_optional(pool)
+    .await?;
+    if has_tries.is_none() {
+        sqlx::query("ALTER TABLE account_tokens ADD COLUMN tries INTEGER NOT NULL DEFAULT 0")
+            .execute(pool)
+            .await?;
+    }
     Ok(())
 }
 
@@ -161,6 +179,72 @@ pub(crate) async fn retire(
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// Count one try of a second-step token: its owner, sealed value and try number while it is
+/// unused, unexpired and under [`STEP_TRIES`]; `None` otherwise (the token is then dead). The
+/// token stays usable until [`consume`] succeeds.
+pub(crate) async fn try_step(
+    conn: &mut SqliteConnection,
+    token: &str,
+    now: i64,
+) -> Result<Option<(String, Vec<u8>)>> {
+    if !well_formed(token) {
+        return Ok(None);
+    }
+    let row = sqlx::query(
+        "UPDATE account_tokens SET tries=tries+1 WHERE token_hash=? AND purpose=? \
+         AND used_at IS NULL AND expires_at>? AND tries<? RETURNING user_id,value",
+    )
+    .bind(digest(token))
+    .bind(LOGIN_STEP)
+    .bind(now)
+    .bind(STEP_TRIES)
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.map(|row| (row.get("user_id"), row.get("value"))))
+}
+
+/// Record a fresh proof for the sign-in whose record key is `auth_key`.
+pub(crate) async fn record_reauth(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    auth_key: &str,
+    value: &[u8],
+    now: i64,
+) -> Result<()> {
+    // Issuing retires the account's earlier proofs (any sign-in): only the newest counts.
+    issue(
+        conn,
+        user_id,
+        REAUTH,
+        Some(&digest(auth_key)),
+        value,
+        now,
+        600,
+    )
+    .await?;
+    Ok(())
+}
+
+/// Whether the sign-in `auth_key` of `user_id` proved itself within the last 10 minutes.
+pub(crate) async fn reauth_fresh(
+    pool: &SqlitePool,
+    user_id: &str,
+    auth_key: &str,
+    now: i64,
+) -> Result<bool> {
+    let found: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM account_tokens WHERE user_id=? AND purpose=? AND to_lookup=? \
+         AND used_at IS NULL AND expires_at>? LIMIT 1",
+    )
+    .bind(user_id)
+    .bind(REAUTH)
+    .bind(digest(auth_key))
+    .bind(now)
+    .fetch_optional(pool)
+    .await?;
+    Ok(found.is_some())
 }
 
 /// Retire every unused token of `user_id`, whatever its purpose (a password change).

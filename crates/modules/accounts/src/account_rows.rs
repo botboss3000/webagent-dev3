@@ -36,6 +36,13 @@ pub(crate) async fn ensure_auth_epoch_column(pool: &SqlitePool) -> Result<()> {
             .execute(pool)
             .await?;
     }
+    if !has("has_second_factor") {
+        sqlx::query(
+            "ALTER TABLE user_accounts ADD COLUMN has_second_factor INTEGER NOT NULL DEFAULT 0",
+        )
+        .execute(pool)
+        .await?;
+    }
     if !has("email_lookup") {
         sqlx::query("ALTER TABLE user_accounts ADD COLUMN email_lookup BLOB")
             .execute(pool)
@@ -119,6 +126,37 @@ pub(crate) async fn set_email(
     .rows_affected();
     ensure!(changed == 1, "Account not found");
     Ok(())
+}
+
+/// Replaces the record together with its plain second-factor flag and raises `auth_epoch`.
+pub(crate) async fn set_second_factor(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    sealed: &[u8],
+    enabled: bool,
+) -> Result<()> {
+    let changed = sqlx::query(
+        "UPDATE user_accounts SET value=?,has_second_factor=?,auth_epoch=auth_epoch+1 \
+         WHERE user_id=?",
+    )
+    .bind(sealed)
+    .bind(i64::from(enabled))
+    .bind(user_id)
+    .execute(conn)
+    .await?
+    .rows_affected();
+    ensure!(changed == 1, "Account not found");
+    Ok(())
+}
+
+/// Whether the account asks for a second sign-in step, from the plain flag (no decryption).
+pub(crate) async fn has_second_factor(pool: &SqlitePool, user_id: &str) -> Result<bool> {
+    let value: Option<i64> =
+        sqlx::query_scalar("SELECT has_second_factor FROM user_accounts WHERE user_id=?")
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(value == Some(1))
 }
 
 /// The account whose verified address has lookup value `lookup` (indexed, no decryption).
@@ -251,9 +289,10 @@ mod tests {
         "REPLACE INTO ",
     ];
     /// Account tables and the one file allowed to write each outside tests.
-    const OWNERS: [(&str, &str); 2] = [
+    const OWNERS: [(&str, &str); 3] = [
         ("user_accounts", "account_rows.rs"),
         ("account_tokens", "account_tokens.rs"),
+        ("account_factors", "account_factors.rs"),
     ];
 
     fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

@@ -26,7 +26,7 @@ fn public(status: StatusCode, message: &str) -> Error {
 
 /// The signed-in person's account id; guests, test personas, widgets and agent browsers are
 /// refused (the route table already keeps widgets and agent browsers out).
-fn person(doc: &Value) -> Result<&str, Error> {
+pub(crate) fn person(doc: &Value) -> Result<&str, Error> {
     if doc["_role"] == "guest" {
         return Err(public(StatusCode::FORBIDDEN, "Register an account first"));
     }

@@ -115,3 +115,47 @@ export function mountForgotPassword(toggle, form) {
     finally { submit.disabled = false; }
   };
 }
+
+// The second sign-in step: a 6-digit code from the authenticator app, or a recovery code.
+// Resolves to the sign-in answer (cookie set by the server) or null when the person goes back.
+export function secondStep(step) {
+  return new Promise(resolve => {
+    const {card, text, close} = panel('Enter your code');
+    close.remove();
+    let recovery = false;
+    const label = el('label', 'Code from your authenticator app');
+    label.htmlFor = 'second-step-code';
+    Object.assign(label.style, {display: 'block', margin: '4px 0'});
+    const input = el('input');
+    Object.assign(input, {id: 'second-step-code', inputMode: 'numeric', autocomplete: 'one-time-code', maxLength: 6, pattern: '[0-9]*'});
+    Object.assign(input.style, {width: '100%', boxSizing: 'border-box', padding: '10px', font: 'inherit', fontSize: '20px', letterSpacing: '4px', borderRadius: '6px', border: '1px solid var(--border, #555)', background: 'var(--bg-1, #2a2a2a)', color: 'inherit'});
+    const go = button('Sign in');
+    const swap = button('Use a recovery code');
+    const back = button('Back');
+    const shade = card.parentElement;
+    const finish = value => { shade.remove(); resolve(value); };
+    swap.onclick = () => {
+      recovery = !recovery;
+      label.textContent = recovery ? 'One of your recovery codes' : 'Code from your authenticator app';
+      Object.assign(input, recovery ? {inputMode: 'text', autocomplete: 'off', maxLength: 13, pattern: '.*'} : {inputMode: 'numeric', autocomplete: 'one-time-code', maxLength: 6, pattern: '[0-9]*'});
+      swap.textContent = recovery ? 'Use the authenticator app' : 'Use a recovery code';
+      input.value = '';
+      input.focus();
+    };
+    back.onclick = () => finish(null);
+    go.onclick = async () => {
+      go.disabled = true;
+      text.textContent = 'Checking…';
+      try {
+        const response = await fetch('/api/v3/auth/login/second-factor', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({step, ...(recovery ? {recovery_code: input.value.trim()} : {code: input.value.trim()})})});
+        const data = await response.json().catch(() => ({}));
+        if (response.ok) return finish(data);
+        text.textContent = response.status === 401 ? 'That code is not right. Try the newest code, or go back and sign in again.' : (data.error || 'Try again in a moment.');
+      } catch { text.textContent = 'The app could not be reached. Try again in a moment.'; }
+      finally { go.disabled = false; }
+    };
+    input.addEventListener('keydown', event => { if (event.key === 'Enter') go.click(); });
+    card.append(label, input, go, swap, back, text);
+    input.focus();
+  });
+}

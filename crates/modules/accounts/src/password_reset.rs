@@ -210,12 +210,30 @@ pub async fn request<C: RecordCodec, H: Host>(
     secure: bool,
     request: crate::AdmissionContext,
 ) -> Result<(StatusCode, Json<Value>), Error> {
+    request_in(repo, host, attempts, headers, body, secure, request, || {
+        Settings::live()
+            .ok()
+            .filter(Settings::configured)
+            .ok_or_else(|| public(StatusCode::CONFLICT, mail::NOT_SET_UP))
+    })
+    .await
+}
+
+/// [`request`] with the mail settings supplied (tests pass set-up settings).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn request_in<C: RecordCodec, H: Host>(
+    repo: &Repository<'_, C>,
+    host: &H,
+    attempts: &LoginAttempts,
+    headers: &axum::http::HeaderMap,
+    body: &Value,
+    secure: bool,
+    request: crate::AdmissionContext,
+    settings: fn() -> Result<Settings, Error>,
+) -> Result<(StatusCode, Json<Value>), Error> {
     crate::authentication_api::origin(headers, secure)?;
     admit(attempts, host, request).await?;
-    let settings = Settings::live()
-        .ok()
-        .filter(Settings::configured)
-        .ok_or_else(|| public(StatusCode::CONFLICT, mail::NOT_SET_UP))?;
+    let settings = settings()?;
     let address = body["email"]
         .as_str()
         .map(str::trim)

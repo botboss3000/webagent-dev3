@@ -174,3 +174,33 @@ pub(crate) async fn account_password_reset(
     .await
     .map_err(Into::into)
 }
+/// An account's second factors: on or off and recovery codes left (administrators only).
+pub(crate) async fn account_second_factors(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path(id): Path<String>,
+) -> Api {
+    webagent_accounts::second_factor::admin_summary(
+        &app.store.accounts_repository(),
+        &app,
+        &identity,
+        &id,
+    )
+    .await
+    .map_err(Into::into)
+}
+/// Remove an account's second factors (administrators only; every sign-in of it ends).
+pub(crate) async fn remove_account_second_factors(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path(id): Path<String>,
+) -> Api {
+    webagent_accounts::second_factor::admin_remove(
+        &app.store.accounts_repository(),
+        &app,
+        &identity,
+        &id,
+    )
+    .await
+    .map_err(Into::into)
+}

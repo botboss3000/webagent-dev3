@@ -265,6 +265,118 @@ pub(crate) async fn password_reset_confirm(
     .await
     .map_err(Into::into)
 }
+/// Public: the second sign-in step after a correct password.
+pub(crate) async fn login_second_factor(
+    State(app): State<App>,
+    peer: Peer,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> std::result::Result<Response, ApiError> {
+    let request = admission(&app, peer, &headers)?;
+    let result: std::result::Result<Response, ApiError> =
+        webagent_accounts::second_factor::second_step(
+            &app.store.accounts_repository(),
+            &app,
+            &app.login_attempts,
+            &headers,
+            &body,
+            app.secure,
+            request,
+        )
+        .await
+        .map_err(Into::into);
+    if matches!(&result, Err(error) if error.0 == StatusCode::UNAUTHORIZED) {
+        crate::api::notifications::alert(&app, "login_failed");
+    }
+    result
+}
+pub(crate) async fn auth_reauth(
+    State(app): State<App>,
+    Extension(doc): Extension<Value>,
+    Json(body): Json<Value>,
+) -> Api {
+    webagent_accounts::second_factor::reauth(
+        &app.store.accounts_repository(),
+        &app,
+        &app.login_attempts,
+        &doc,
+        &body,
+        now(),
+    )
+    .await
+    .map_err(Into::into)
+}
+pub(crate) async fn auth_second_factors(
+    State(app): State<App>,
+    Extension(doc): Extension<Value>,
+) -> Api {
+    webagent_accounts::second_factor::summary(&app.store.accounts_repository(), &doc)
+        .await
+        .map_err(Into::into)
+}
+pub(crate) async fn auth_totp_setup(
+    State(app): State<App>,
+    Extension(doc): Extension<Value>,
+) -> Api {
+    webagent_accounts::second_factor::totp_setup(
+        &app.store.accounts_repository(),
+        &app,
+        &doc,
+        now(),
+    )
+    .await
+    .map_err(Into::into)
+}
+pub(crate) async fn auth_totp_enable(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Extension(doc): Extension<Value>,
+    Json(body): Json<Value>,
+) -> std::result::Result<Response, ApiError> {
+    webagent_accounts::second_factor::totp_enable(
+        &app.store.accounts_repository(),
+        &app,
+        &doc,
+        &headers,
+        &body,
+        app.secure,
+        now(),
+    )
+    .await
+    .map_err(Into::into)
+}
+pub(crate) async fn auth_totp_disable(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Extension(doc): Extension<Value>,
+) -> std::result::Result<Response, ApiError> {
+    webagent_accounts::second_factor::totp_disable(
+        &app.store.accounts_repository(),
+        &app,
+        &doc,
+        &headers,
+        app.secure,
+        now(),
+    )
+    .await
+    .map_err(Into::into)
+}
+pub(crate) async fn auth_recovery_codes(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Extension(doc): Extension<Value>,
+) -> std::result::Result<Response, ApiError> {
+    webagent_accounts::second_factor::new_recovery_codes(
+        &app.store.accounts_repository(),
+        &app,
+        &doc,
+        &headers,
+        app.secure,
+        now(),
+    )
+    .await
+    .map_err(Into::into)
+}
 pub(crate) async fn logout(
     State(app): State<App>,
     headers: HeaderMap,

@@ -140,6 +140,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/plan"),
     none("/api/v3/admin/access/accounts/{id}/email"),
     none("/api/v3/admin/access/accounts/{id}/password-reset"),
+    none("/api/v3/admin/access/accounts/{id}/second-factors"),
     none("/api/v3/admin/access/accounts/{id}/sessions"),
     none("/api/v3/admin/access/accounts/{id}/sessions/{session_id}"),
     none("/api/v3/admin/access/agents/{id}/ability-permissions"),
@@ -274,6 +275,15 @@ pub(crate) const ROUTES: &[Route] = &[
     // Forgotten password: ask for a link, then choose a new password from it (signed out).
     public("/api/v3/auth/password-reset"),
     public("/api/v3/auth/password-reset/confirm"),
+    // The second sign-in step after a correct password (signed out; a step token, no cookie).
+    public("/api/v3/auth/login/second-factor"),
+    // Re-authentication and the authenticator: people only (guests, test personas refused).
+    none("/api/v3/auth/reauth"),
+    none("/api/v3/auth/second-factors"),
+    none("/api/v3/auth/totp/setup"),
+    none("/api/v3/auth/totp/enable"),
+    none("/api/v3/auth/totp"),
+    none("/api/v3/auth/recovery-codes"),
     public("/api/v3/auth/guest-login"),
     public("/api/v3/auth/login"),
     none("/api/v3/auth/logout"),

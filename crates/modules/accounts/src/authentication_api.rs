@@ -128,6 +128,21 @@ pub(crate) async fn login_admitted<C: RecordCodec, H: Host>(
     if host.account_view(proof.account_state()).is_err() {
         return Err(unauthorized());
     }
+    // An account with a second factor gets a one-time step token and no cookie yet.
+    if crate::account_rows::has_second_factor(repo.app_pool, &proof.identity().user_id).await? {
+        let step = repo
+            .issue_login_step(
+                &proof.identity().user_id,
+                proof.generation(),
+                i64::try_from(now).unwrap_or(i64::MAX),
+            )
+            .await?;
+        return Ok(Json(
+            json!({"second_factor": true, "methods": ["totp", "recovery"],
+            "step": step}),
+        )
+        .into_response());
+    }
     repo.record_user_login(&proof.identity().user_id, now)
         .await?;
     attempts.successful_login(client, username).await;
