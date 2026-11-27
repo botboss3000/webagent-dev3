@@ -1,7 +1,6 @@
 {
-  "$comment": "Design specification for the web chat appearance and configuration layer. Describes the hardwired rules, the built-in fallback tokens, every JSON structure, the per-agent override model, and what is deliberately out of scope.",
+  "$comment": "Design specification for the web chat appearance and configuration layer. Describes the hardwired rules, the built-in fallback tokens, every JSON structure, the per-agent override model, and what is deliberately out of scope. Build status lives only in web-chat-config.md, so the two cannot disagree.",
   "spec_version": 1,
-  "status": "design agreed; implementation pending",
   "scope": {
     "in_scope": [
       "one shared surface schema for every painted element",
@@ -41,12 +40,32 @@
       "width_token": "--border-width"
     },
     "elevation": {
-      "levels": [0, 1, 2, 3, 4],
-      "tokens": ["--elevation-N-ambient", "--elevation-N-drop", "--elevation-N-contact"]
+      "levels": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "tokens": [
+        "--elevation-N-ambient",
+        "--elevation-N-drop",
+        "--elevation-N-contact"
+      ]
     },
     "verified_theme_values": {
-      "light": { "--bg-0": "#f5f5f5", "--bg-elev": "#ffffff", "--bg-tint": "#e8e8e8", "--fg-1": "#000000" },
-      "dark": { "--bg-0": "#0d0d0d", "--bg-elev": "#1c1c1c", "--bg-tint": "#2a2a2a", "--fg-1": "#ffffff" }
+      "light": {
+        "--bg-0": "#f5f5f5",
+        "--bg-elev": "#ffffff",
+        "--bg-tint": "#e8e8e8",
+        "--fg-1": "#000000"
+      },
+      "dark": {
+        "--bg-0": "#0d0d0d",
+        "--bg-elev": "#1c1c1c",
+        "--bg-tint": "#2a2a2a",
+        "--fg-1": "#ffffff"
+      }
     }
   },
   "surface_schema": {
@@ -57,38 +76,90 @@
     "border": "line | hairline | strong | null",
     "border_tone": "muted | accent | danger | success | hex | null",
     "elevation": "integer 0..4 | null",
-    "backdrop": { "blur_px": "number | null", "saturate": "number | null" },
-    "ink": "inherit | auto | theme | tone name | hex",
+    "backdrop": {
+      "blur_px": "number | null",
+      "saturate": "number | null"
+    },
+    "ink": "inherit | auto | theme | tone name | colour literal; auto judges contrast on the fill composited over the surface behind it when fill_alpha < 1",
     "radius_px": "number | pill | null",
     "padding_px": "number | null",
     "height_px": "number | null"
   },
   "merge_rules": {
     "objects": "merge key by key",
-    "arrays": "replace entirely",
-    "null": "explicitly paint nothing for that key",
+    "keyed_lists": "lists whose items carry an id (controls, commands) merge by id; an overlay changes the items it names, removes one with {id, removed: true}, and items the app adds later still appear",
+    "row_lists": "active and idle rows replace whole; any control id missing from every row is appended to the last row",
+    "other_arrays": "replace entirely",
+    "null": "explicitly paint nothing for that key; kept through the merge and shown as 'none', distinct from inherited",
     "omitted_key": "inherit the enclosing value",
     "delete_to_inherit": "an overlay stops overriding a key by not mentioning it",
-    "order": ["app base", "profile (desktop|mobile|widget)", "agent overlay"]
+    "implementation": "one shared merge module imported by every web/ config reader",
+    "order": [
+      "app base",
+      "profile (desktop|mobile|widget)",
+      "agent overlay"
+    ]
   },
   "styles": {
     "$comment": "Recipes hold structure only, never colour, so a style change cannot repaint an agent that referenced it.",
     "shared_file": "config/web/chat/chat-appearance.json",
     "shared": {
-      "plain": { "border": null, "elevation": null, "backdrop": { "blur_px": null, "saturate": null }, "radius_px": null },
-      "panel": { "border": null, "elevation": 1, "backdrop": { "blur_px": null, "saturate": null }, "radius_px": null },
-      "glass": { "border": "line", "border_tone": "muted", "elevation": null, "backdrop": { "blur_px": 14, "saturate": null }, "radius_px": null },
-      "chip": { "border": null, "elevation": null, "backdrop": { "blur_px": null, "saturate": null }, "radius_px": "pill" }
+      "plain": {
+        "border": null,
+        "elevation": null,
+        "backdrop": {
+          "blur_px": null,
+          "saturate": null
+        },
+        "radius_px": null
+      },
+      "panel": {
+        "border": null,
+        "elevation": 1,
+        "backdrop": {
+          "blur_px": null,
+          "saturate": null
+        },
+        "radius_px": null
+      },
+      "glass": {
+        "border": "line",
+        "border_tone": "muted",
+        "elevation": null,
+        "backdrop": {
+          "blur_px": 14,
+          "saturate": null
+        },
+        "radius_px": null
+      },
+      "chip": {
+        "border": null,
+        "elevation": null,
+        "backdrop": {
+          "blur_px": null,
+          "saturate": null
+        },
+        "radius_px": "pill"
+      }
     },
     "agent_scoped": {
       "file": "agent overlay document, styles key",
       "visibility": "resolved only for that agent's mounts",
       "collision": "an agent style may reuse a shared name; it wins only inside that agent"
     },
-    "deferred_keys": ["gradient", "border.inner", "texture", "backdrop.saturate"]
+    "deferred_keys": [
+      "gradient",
+      "border.inner",
+      "texture",
+      "backdrop.saturate"
+    ]
   },
   "component_files": {
     "config/web/chat/chat-footer.json": {
+      "components": [
+        "composer",
+        "controls"
+      ],
       "surface": "the composer bar: style, fill, ink, fill_alpha, radius_px, padding_px, height_px",
       "controls": "one block per control (attach, input, mic, stop, send, default), each with label, size_px, hit_px, multiple/rows where relevant, and its own surface",
       "active": "rows of control ids for the streaming state",
@@ -96,12 +167,19 @@
       "commands": "slash-command entries and their delivery"
     },
     "config/web/chat/chat-messages.json": {
+      "components": [
+        "bubble.user",
+        "bubble.agent"
+      ],
       "user": "align, max_width_pct, meta, surface (fill and ink for the user bubble)",
       "agent": "align, max_width_pct, meta, surface",
       "gap_px": "the uniform gap between messages",
       "markdown": "inline_code, links"
     },
     "config/web/chat/chat-shell.json": {
+      "components": [
+        "frame"
+      ],
       "surface": "the chat panel frame itself: style, fill, border, elevation, radius_px, backdrop",
       "column": "widths, flex basis, draggable",
       "divider": "hit width, grip size",
@@ -111,25 +189,54 @@
     "config/web/chat/chat-appearance.json": {
       "styles": "the shared recipes above",
       "tones": "optional app-wide named colour pairs"
+    },
+    "config/web/chat/chat-header.json": {
+      "components": [
+        "header"
+      ],
+      "surface": "the chat header bar"
     }
   },
   "agent_config": {
-    "document": "one agent-owned override document keyed by file path, with an optional styles block",
+    "document": "one agent-owned override document keyed by component name (never by config file path), with an optional styles block",
     "storage": {
       "decision": "reuse the existing revision-fenced per-agent config store, one document per agent",
-      "merge_point": "serve time: GET /config/web/chat/<file>?agent=<id> merges app base, then profile, then agent",
-      "etag": "derived from the agent config revision, so a repeat mount is a 304",
-      "document_kind": "web appearance overlay: { styles, <config file path>: <partial config> }",
+      "merge_point": "serve time: GET /config/web/chat/<file>?agent=<id> merges app base, then profile, then the agent's entries for the components that file owns",
+      "etag": "derived from the app base revision and the agent config revision, so editing either reaches open browsers and a repeat mount is a 304",
+      "document_kind": "web appearance overlay: { styles, <component name>: <partial config> }",
       "deferred_to_port": "the web document kind, its serve-time merge and its validation land with the ui to web port, because the live store still describes the ui chat configuration",
       "until_then": "the appearance layer resolves from app files alone and agent overrides do not apply"
     },
     "example": {
-      "styles": { "agent_glass": { "border": "line", "backdrop": { "blur_px": 18 }, "radius_px": 14 } },
-      "web/chat/chat-footer.json": {
-        "common": { "surface": { "style": "agent_glass", "fill": { "light": "#2563eb", "dark": "#1c1c1c" }, "fill_alpha": 0.55, "ink": "auto" } }
+      "styles": {
+        "agent_glass": {
+          "border": "line",
+          "backdrop": {
+            "blur_px": 18
+          },
+          "radius_px": 14
+        }
       },
-      "web/chat/chat-messages.json": {
-        "common": { "user": { "surface": { "fill": "#2f6df6", "ink": "auto" } } }
+      "composer": {
+        "common": {
+          "surface": {
+            "style": "agent_glass",
+            "fill": {
+              "light": "#2563eb",
+              "dark": "#1c1c1c"
+            },
+            "fill_alpha": 0.55,
+            "ink": "#ffffff"
+          }
+        }
+      },
+      "bubble.user": {
+        "common": {
+          "surface": {
+            "fill": "accent",
+            "ink": "auto"
+          }
+        }
       }
     },
     "why_one_document": [
@@ -138,23 +245,36 @@
       "stays readable at 360-412 px instead of a column per file"
     ],
     "validation": [
-      "unknown style or tone name is rejected",
-      "malformed hex is rejected",
-      "fill and ink contrast is checked and warned, not blocked",
+      "values are untrusted: agent owners need not be administrators",
+      "colours parse exactly: tone name, #rgb/#rrggbb/#rrggbbaa, or rgb()/rgba()/hsl()/hsla() with numeric arguments only; url(), var(), ';', braces, comments and other functions are rejected",
+      "numbers are range-checked: fill_alpha 0..1, elevation 0..4, blur, radius, padding and height within fixed bounds",
+      "unknown style, tone or component name is rejected",
+      "a colour literal in an agent overlay must be a {light, dark} pair",
+      "fill and ink contrast is computed in both themes, over the surface behind when fill_alpha < 1, and warned, not blocked",
       "an unknown control id is dropped with one log line, never thrown",
       "the save returns the resolved document so the editor shows effective values"
     ],
-    "editor": "the agents table cell shows a summary (files overridden, override count); opening it uses the shared settings register with one row per JSON file"
+    "editor": "the agents table cell shows a summary (components overridden, override count); opening it uses the shared settings register with one row per component, showing the inherited value beside each key and 'none' for an explicit null",
+    "why_component_names": "splitting or renaming a config file during the port never orphans saved overrides"
   },
   "resolution": {
-    "cache_key": ["agent_id", "profile", "config_revision"],
-    "mount_identity": ["agent_id", "profile"],
+    "cache_key": [
+      "agent_id",
+      "profile",
+      "app_base_revision",
+      "agent_config_revision"
+    ],
+    "mount_identity": [
+      "agent_id",
+      "profile"
+    ],
     "structural_hash": "hash of style, rows and control ids; equal means repaint, different means remount",
     "swap_policy": {
       "same agent same session": "nothing to do",
       "same agent other profile": "apply that profile's overlay, reuse the base",
       "different agent": "load that agent's merged config, repaint or remount by the structural hash",
-      "config edited while open": "revision changes, reload, then repaint or remount"
+      "config edited while open": "revision changes, reload, then repaint or remount",
+      "app config edited": "base revision changes, every agent's cached entry is invalid, reload, then repaint or remount"
     },
     "retention": "keep the last few resolved configs so toggling between two agents needs no reload"
   },
