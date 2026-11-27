@@ -12,7 +12,14 @@ use sqlx::{Row, SqliteConnection, SqlitePool};
 use super::Limits;
 
 /// Kinds of account mail; anything else is refused at queue time.
-pub const KINDS: [&str; 4] = ["test", "verify_email", "address_in_use", "address_changed"];
+pub const KINDS: [&str; 6] = [
+    "test",
+    "verify_email",
+    "address_in_use",
+    "address_changed",
+    "password_reset",
+    "password_changed",
+];
 /// How long finished rows (counts only) are kept.
 pub const RETENTION_SECONDS: i64 = 7 * 24 * 60 * 60;
 /// Most rows one retention pass changes.

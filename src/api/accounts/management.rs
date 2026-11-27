@@ -158,3 +158,19 @@ pub(crate) async fn account_email(
         .await
         .map_err(Into::into)
 }
+/// Send the account's own reset mail to its verified address (administrators only).
+pub(crate) async fn account_password_reset(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path(id): Path<String>,
+) -> Api {
+    webagent_accounts::password_reset::admin_send(
+        &app.store.accounts_repository(),
+        &app,
+        &identity,
+        &id,
+        crate::now(),
+    )
+    .await
+    .map_err(Into::into)
+}

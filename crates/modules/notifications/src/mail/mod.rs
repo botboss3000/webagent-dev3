@@ -145,3 +145,30 @@ pub fn address_changed_message(to: &str) -> Message {
             .into(),
     }
 }
+
+/// The password reset mail: fixed text and the link; nothing typed by anyone but the address.
+#[must_use]
+pub fn reset_message(to: &str, link: &str) -> Message {
+    Message {
+        to: to.to_owned(),
+        subject: "Reset your WebAgent password".into(),
+        body: format!(
+            "Someone asked to reset the password of the WebAgent account that uses this email \
+             address.\n\nTo choose a new password, open this link within 30 minutes:\n{link}\n\n\
+             If this was not you, ignore this mail. Your password stays as it is.\n"
+        ),
+    }
+}
+
+/// Sent to the verified address after the account's password changed.
+#[must_use]
+pub fn password_changed_message(to: &str) -> Message {
+    Message {
+        to: to.to_owned(),
+        subject: "Your WebAgent password was changed".into(),
+        body: "The password of your WebAgent account was changed, and every sign-in of the \
+               account was ended.\n\nIf you did not do this, reset your password from the \
+               sign-in page right away, or ask the administrator for help.\n"
+            .into(),
+    }
+}

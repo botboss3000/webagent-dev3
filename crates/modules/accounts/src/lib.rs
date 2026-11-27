@@ -151,6 +151,7 @@ pub use access_records::{AccessMutation, InitialAccess, PaidGrant, TierSources};
 
 pub mod api;
 pub mod email;
+pub mod password_reset;
 
 pub fn account_status(account: &Value) -> Result<AccountStatus> {
     let id = account["user_id"]

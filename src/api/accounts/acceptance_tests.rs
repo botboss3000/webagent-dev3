@@ -1074,3 +1074,68 @@ async fn verified_address_keeps_other_sign_ins_and_links_refuse_with_one_text() 
         assert_eq!(body["error"], webagent_accounts::email::LINK_REFUSED);
     }
 }
+
+/// R3: the host recovery command gives the administrator a new password and a new
+/// generation: an earlier administrator sign-in is refused, the new password signs in.
+#[tokio::test]
+async fn recovery_command_replaces_the_administrator_password_and_ends_sign_ins() {
+    let (_root, app) = fixture_uninitialized().await;
+    let first = concat!("first", "-secret");
+    let next = concat!("recovered", "-words");
+    app.store.delete("admin").await.unwrap();
+    setup_admin(
+        State(app.clone()),
+        None,
+        HeaderMap::new(),
+        Json(json!({"username":"operator","password":first})),
+    )
+    .await
+    .unwrap();
+    let old = login(
+        State(app.clone()),
+        None,
+        HeaderMap::new(),
+        Json(json!({"username":"operator","password":first})),
+    )
+    .await
+    .unwrap();
+    let cookie = old.headers().get("set-cookie").unwrap().to_str().unwrap();
+    let cookie = cookie.split(';').next().unwrap().to_owned();
+    assert!(
+        crate::accounts::recover_admin_with(&app.store, "short".into())
+            .await
+            .is_err()
+    );
+    crate::accounts::recover_admin_with(&app.store, next.into())
+        .await
+        .unwrap();
+    let me = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/api/v3/auth/me")
+                .header("cookie", cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(me.status(), StatusCode::UNAUTHORIZED);
+    let wrong = login(
+        State(app.clone()),
+        None,
+        HeaderMap::new(),
+        Json(json!({"username":"operator","password":first})),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(wrong.0, StatusCode::UNAUTHORIZED);
+    let valid = login(
+        State(app.clone()),
+        None,
+        HeaderMap::new(),
+        Json(json!({"username":"operator","password":next})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(valid.status(), StatusCode::OK);
+}

@@ -221,9 +221,33 @@ impl<C: RecordCodec> Repository<'_, C> {
         // Read-then-write: take the write lock first, so a concurrent writer makes this wait
         // (busy_timeout) instead of failing with 'database is locked'.
         let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        self.replace_password_in(
+            &mut tx,
+            user_id,
+            expected_generation,
+            password_hash,
+            generation,
+        )
+        .await?;
+        tx.commit().await?;
+        webagent_notifications::mail::wake();
+        Ok(())
+    }
+
+    /// The password change inside the caller's write transaction: new hash and generation
+    /// (every sign-in ends, `auth_epoch` +1), every waiting link of the account retired, and a
+    /// "your password was changed" mail queued to a verified address when mail is set up.
+    pub(crate) async fn replace_password_in(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        user_id: &str,
+        expected_generation: &str,
+        password_hash: &str,
+        generation: &str,
+    ) -> Result<()> {
         let row = sqlx::query("SELECT value FROM user_accounts WHERE user_id=?")
             .bind(user_id)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
         let mut account = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
         if account["generation"] != expected_generation {
@@ -234,7 +258,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         account["password_hash"] = json!(password_hash);
         account["generation"] = json!(generation);
-        crate::account_rows::update(&mut tx, user_id, None, &self.seal(&account)?).await?;
+        crate::account_rows::update(tx, user_id, None, &self.seal(&account)?).await?;
         if user_id == ADMIN_ID {
             let legacy = json!({"username":account["username"],
                 "password_hash":password_hash,"generation":generation});
@@ -243,15 +267,20 @@ impl<C: RecordCodec> Repository<'_, C> {
                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             )
             .bind(self.seal(&legacy)?)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
         }
         sqlx::query("INSERT INTO events(session_id,kind,payload) VALUES('','password_changed',?)")
             .bind(self.seal(&json!({"user_id":user_id}))?)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
-        tx.commit().await?;
-        Ok(())
+        let now = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_secs(),
+        )?;
+        crate::account_tokens::retire_all(tx, user_id, now).await?;
+        self.queue_password_changed(tx, &account, now).await
     }
 
     /// Guests are durable independent identities, never password accounts.

@@ -2744,4 +2744,235 @@ mod email_verification {
             json!({"verified": false, "masked": null})
         );
     }
+
+    /// Queued mails of `kind`, newest first.
+    async fn mails_of(f: &Fixture, kind: &str) -> Vec<Message> {
+        let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT content FROM mail_outbox WHERE kind=? AND status='queued' ORDER BY id DESC",
+        )
+        .bind(kind)
+        .fetch_all(&f.pool)
+        .await
+        .unwrap();
+        rows.iter()
+            .map(|content| Message::from_value(&f.codec.unseal(content).unwrap()).unwrap())
+            .collect()
+    }
+    fn reset_token(message: &Message) -> String {
+        message
+            .body
+            .split("https://app.example.com/app#reset=")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_owned()
+    }
+    /// An active account with a verified address.
+    async fn verified(f: &Fixture, name: &str, address: &str) -> String {
+        let id = f.active(name).await;
+        let token = link(f, &id, address, 10).await;
+        assert!(f
+            .repo()
+            .verify_email(&settings(), &token, 11)
+            .await
+            .unwrap());
+        id
+    }
+
+    #[tokio::test]
+    async fn only_a_verified_active_person_gets_a_reset_link() {
+        let f = Fixture::new().await;
+        let r = f.repo();
+        let s = settings();
+        let id = verified(&f, "resetowner", "reset@example.com").await;
+        // Unknown and unverified (pending link only) addresses: nothing queued.
+        r.request_password_reset(&s, "nobody@example.com", 100)
+            .await
+            .unwrap();
+        let unverified = f.active("unverified").await;
+        link(&f, &unverified, "pending@example.com", 100).await;
+        r.request_password_reset(&s, "pending@example.com", 101)
+            .await
+            .unwrap();
+        assert!(mails_of(&f, "password_reset").await.is_empty());
+        // Suspended: nothing queued.
+        let mut record = r.account_by_id(&id).await.unwrap().unwrap();
+        record["status"] = json!("suspended");
+        f.save(&id, &record).await;
+        r.request_password_reset(&s, "reset@example.com", 102)
+            .await
+            .unwrap();
+        assert!(mails_of(&f, "password_reset").await.is_empty());
+        // Active and verified (any case): one link to the verified address.
+        record["status"] = json!("active");
+        f.save(&id, &record).await;
+        r.request_password_reset(&s, "RESET@example.com", 103)
+            .await
+            .unwrap();
+        let sent = mails_of(&f, "password_reset").await;
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].to, "reset@example.com");
+        assert_eq!(reset_token(&sent[0]).len(), 64);
+    }
+
+    #[tokio::test]
+    async fn a_reset_link_dies_with_newer_links_and_account_changes() {
+        let f = Fixture::new().await;
+        let r = f.repo();
+        let s = settings();
+        let id = verified(&f, "resetlinks", "links@example.com").await;
+        let hash = || crate::hash_password("fixture-next-words".into());
+        // A newer link retires the older one.
+        r.request_password_reset(&s, "links@example.com", 200)
+            .await
+            .unwrap();
+        let older = reset_token(&mails_of(&f, "password_reset").await[0]);
+        r.request_password_reset(&s, "links@example.com", 201)
+            .await
+            .unwrap();
+        let newer = reset_token(&mails_of(&f, "password_reset").await[0]);
+        assert_ne!(older, newer);
+        assert!(r
+            .confirm_password_reset(&older, &hash().await.unwrap(), 202)
+            .await
+            .unwrap()
+            .is_none());
+        // A password change since the link (new generation) kills it.
+        let generation = r.account_by_id(&id).await.unwrap().unwrap()["generation"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        r.replace_user_password(&id, &generation, "fixture-password-hash-replacement", "g9")
+            .await
+            .unwrap();
+        assert!(r
+            .confirm_password_reset(&newer, &hash().await.unwrap(), 203)
+            .await
+            .unwrap()
+            .is_none());
+        // An address change since the link kills it.
+        r.request_password_reset(&s, "links@example.com", 3_900)
+            .await
+            .unwrap();
+        let before_move = reset_token(&mails_of(&f, "password_reset").await[0]);
+        let moved = link(&f, &id, "moved@example.com", 3_901).await;
+        assert!(r.verify_email(&s, &moved, 3_902).await.unwrap());
+        assert!(r
+            .confirm_password_reset(&before_move, &hash().await.unwrap(), 3_903)
+            .await
+            .unwrap()
+            .is_none());
+        // Expired after 30 minutes.
+        r.request_password_reset(&s, "moved@example.com", 4_000)
+            .await
+            .unwrap();
+        let late = reset_token(&mails_of(&f, "password_reset").await[0]);
+        assert!(r
+            .confirm_password_reset(&late, &hash().await.unwrap(), 4_000 + 1_800)
+            .await
+            .unwrap()
+            .is_none());
+        // The newest live link works once.
+        r.request_password_reset(&s, "moved@example.com", 8_000)
+            .await
+            .unwrap();
+        let fresh = reset_token(&mails_of(&f, "password_reset").await[0]);
+        let before = r.account_by_id(&id).await.unwrap().unwrap()["generation"].clone();
+        assert_eq!(
+            r.confirm_password_reset(&fresh, &hash().await.unwrap(), 8_001)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some(id.as_str())
+        );
+        assert!(r
+            .confirm_password_reset(&fresh, &hash().await.unwrap(), 8_002)
+            .await
+            .unwrap()
+            .is_none());
+        let after = r.account_by_id(&id).await.unwrap().unwrap();
+        // New generation: every earlier sign-in is refused on its next request.
+        assert_ne!(after["generation"], before);
+        assert!(crate::verify_password(
+            after["password_hash"].as_str().unwrap().into(),
+            "fixture-next-words".into()
+        )
+        .await
+        .unwrap());
+    }
+
+    #[tokio::test]
+    async fn the_reset_request_answer_is_the_same_for_every_address() {
+        let f = Fixture::new().await;
+        verified(&f, "sameanswer", "known@example.com").await;
+        let h = host();
+        let attempts = LoginAttempts::default();
+        let headers = axum::http::HeaderMap::new();
+        let mut answers = Vec::new();
+        for address in ["known@example.com", "unknown@example.com"] {
+            let reply = crate::password_reset::request(
+                &f.repo(),
+                &h,
+                &attempts,
+                &headers,
+                &json!({ "email": address }),
+                false,
+                at(300),
+            )
+            .await;
+            // Mail is not set up in this checkout's live file: the fixed refusal, the same
+            // for both addresses (the queued-or-not path is covered above).
+            answers.push(format!("{reply:?}"));
+        }
+        assert_eq!(answers[0], answers[1]);
+        assert!(crate::password_reset::REQUESTED.starts_with("If an account"));
+    }
+
+    #[tokio::test]
+    async fn administrators_alone_send_a_reset_and_never_see_the_link() {
+        let f = Fixture::new().await;
+        let id = verified(&f, "adminreset", "helped@example.com").await;
+        let h = host();
+        let identity = json!({"_user_id": "admin"});
+        let refused =
+            crate::password_reset::admin_send_in(&f.repo(), &h, &identity, &id, 500, set_up)
+                .await
+                .unwrap_err();
+        assert!(
+            matches!(refused, crate::api::Error::Public(status, _) if status == axum::http::StatusCode::FORBIDDEN)
+        );
+        assert!(mails_of(&f, "password_reset").await.is_empty());
+        h.admin.store(true, Ordering::SeqCst);
+        let answer =
+            crate::password_reset::admin_send_in(&f.repo(), &h, &identity, &id, 501, set_up)
+                .await
+                .unwrap()
+                .0;
+        assert_eq!(answer["sent"], true);
+        assert!(!answer.to_string().contains("reset="));
+        assert_eq!(mails_of(&f, "password_reset").await.len(), 1);
+        // An account without a verified address: "no verified address", nothing queued.
+        let plain = f.active("noaddress").await;
+        let answer =
+            crate::password_reset::admin_send_in(&f.repo(), &h, &identity, &plain, 502, set_up)
+                .await
+                .unwrap()
+                .0;
+        assert_eq!(answer["sent"], false);
+        assert_eq!(mails_of(&f, "password_reset").await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn reset_mail_carries_no_account_text() {
+        let f = Fixture::new().await;
+        verified(&f, "Mallory <b>", "victim2@example.com").await;
+        f.repo()
+            .request_password_reset(&settings(), "victim2@example.com", 600)
+            .await
+            .unwrap();
+        let message = &mails_of(&f, "password_reset").await[0];
+        assert!(!message.body.contains("Mallory") && !message.subject.contains("Mallory"));
+    }
 }

@@ -195,7 +195,13 @@ body.app-restricted #session-new-header-btn { display: none !important; }
 .private-access-sign-in form {display:flex;flex-direction:column;gap:10px;width:100%;margin:0;}
 .private-access-sign-in input {width:100%;padding:8px 10px;background:var(--bg-0);border:var(--border-width) solid var(--border);border-radius:6px;color:var(--fg-1);font:13px var(--font-sans);box-sizing:border-box;}
 .private-access-sign-in button {width:100%;padding:8px;border:0;border-radius:6px;background:var(--brand);color:var(--bg-0);font:650 14px var(--font-sans);cursor:pointer;}
-.private-access-sign-in #register-toggle {background:transparent;color:var(--accent);font-size:12px;}
+.private-access-sign-in #register-toggle, .private-access-sign-in #forgot-password {background:transparent;color:var(--accent);font-size:12px;-webkit-tap-highlight-color:transparent;}
+/* Forgotten password: its own small form under the sign-in form, stacked under its label. */
+.private-access-sign-in #forgot-form {margin-top:10px;}
+.private-access-sign-in #forgot-form[hidden] {display:none;}
+.private-access-sign-in #forgot-form label {color:var(--fg-2);font-size:12px;}
+.private-access-sign-in #forgot-form [role=status] {color:var(--fg-3);font-size:12px;margin:0;}
+.private-access-sign-in #forgot-form [role=status]:empty {display:none;}
 #login-title {color:var(--fg-2);font-weight:600;font-size:13px;}
 #registration-status {color:var(--fg-3);font-size:12px;margin:0;}
 /* Sits directly below Sign in; takes no gap while it has nothing to say. */

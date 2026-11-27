@@ -19,10 +19,16 @@
 <input id="login-password" name="password" placeholder="Password" aria-label="Password" type="password" autocomplete="current-password" aria-describedby="login-password-error" required>
 <!-- app.js owns credential feedback; keep it directly below the password field. -->
 <p id="login-password-error" class="password-error" role="status" aria-live="polite" hidden></p>
+<button id="forgot-password" type="button" aria-expanded="false" aria-controls="forgot-form">Forgot password?</button>
 <button id="login-submit" type="submit">Sign in</button>
 <p id="registration-status" role="status" aria-live="polite"></p>
 <button id="register-toggle" type="button">Create an account</button>
 <button id="guest-login" type="button" hidden>Continue as guest</button>
+</form><form id="forgot-form" aria-label="Reset a forgotten password" hidden>
+<label for="forgot-email">Email address of your account</label>
+<input id="forgot-email" name="email" type="email" inputmode="email" autocomplete="email" maxlength="254" required>
+<button type="submit">Send link</button>
+<p role="status" aria-live="polite"></p>
 </form></div>
 
     <div class="private-access-approval" role="note" hidden>

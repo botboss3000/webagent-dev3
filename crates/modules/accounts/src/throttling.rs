@@ -27,6 +27,8 @@ pub enum Admission {
     PasswordChange,
     /// Email address requests and verification links (`/auth/email*`).
     Email,
+    /// Password reset requests and confirmations (`/auth/password-reset*`).
+    PasswordReset,
 }
 /// Connection identity and the host's admission clock belong to one request.
 #[derive(Clone, Copy)]
@@ -133,6 +135,8 @@ pub struct AddressLimits {
     pub password_change: u32,
     /// Email address changes, resends and verification-link confirmations.
     pub email: u32,
+    /// Password reset requests and their confirmations.
+    pub password_reset: u32,
     pub pairing: u32,
     /// Every `/api/` request; only for addresses a trusted front names.
     pub api: u32,
@@ -145,6 +149,7 @@ impl Default for AddressLimits {
             guest: 30,
             password_change: 5,
             email: 10,
+            password_reset: 5,
             pairing: 10,
             api: 600,
         }
@@ -207,6 +212,7 @@ impl RequestLimits {
             ("per_address_per_minute.guest", a.guest),
             ("per_address_per_minute.password_change", a.password_change),
             ("per_address_per_minute.email", a.email),
+            ("per_address_per_minute.password_reset", a.password_reset),
             ("per_address_per_minute.pairing", a.pairing),
             ("per_address_per_minute.api", a.api),
             ("per_user_per_minute.chat_send", u.chat_send),
@@ -475,6 +481,7 @@ impl LoginAttempts {
             Admission::Guest => caps.guest,
             Admission::PasswordChange => caps.password_change,
             Admission::Email => caps.email,
+            Admission::PasswordReset => caps.password_reset,
         } as usize;
         let per_account = kind == Admission::Login && !client.is_unspecified();
         if windows.count(&lane, now) >= cap || (per_account && windows.count(&account, now) >= 5) {

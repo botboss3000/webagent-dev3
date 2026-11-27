@@ -23,6 +23,7 @@ export async function mountUsers(host){
           const access=button(account.status==='active'?'Restrict':'Authorize',()=>save({status:account.status==='active'?'suspended':'active'},access));actions.append(access);
           if(account.role!=='guest'){const role=button(account.role==='administrator'?'Remove admin':'Make admin',()=>{if(window.confirm('Change App Administrator appointment for '+account.username+'?'))save({tier_id:account.tier_id==='administrator'?'free':'administrator',tier_until:null},role);});actions.append(role);}
         }
+        if(account.email?.verified){const reset=button('Send password reset',async()=>{reset.disabled=true;status.textContent='Sending…';try{const data=await request('/admin/access/accounts/'+encodeURIComponent(account.user_id)+'/password-reset','POST',{});status.textContent=data.message||'Sent';}catch(e){status.textContent=e.message;}reset.disabled=false;});actions.append(reset);}
         const manage=button('Profile & sign-ins',()=>openAccountManager(account,host,status));actions.append(manage);
         tbody.append(row);
       }

@@ -15,6 +15,8 @@ use sqlx::{Row, SqliteConnection, SqlitePool};
 
 /// Email verification links.
 pub(crate) const VERIFY_EMAIL: &str = "verify_email";
+/// Password reset links.
+pub(crate) const PASSWORD_RESET: &str = "password_reset";
 const RETENTION_SECONDS: i64 = 7 * 24 * 60 * 60;
 const PRUNE_ROWS: i64 = 500;
 
@@ -158,6 +160,16 @@ pub(crate) async fn retire(
     .bind(purpose)
     .execute(conn)
     .await?;
+    Ok(())
+}
+
+/// Retire every unused token of `user_id`, whatever its purpose (a password change).
+pub(crate) async fn retire_all(conn: &mut SqliteConnection, user_id: &str, now: i64) -> Result<()> {
+    sqlx::query("UPDATE account_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL")
+        .bind(now)
+        .bind(user_id)
+        .execute(conn)
+        .await?;
     Ok(())
 }
 

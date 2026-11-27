@@ -1,6 +1,6 @@
 //! Thin HTTP adapters preserve the existing host State extractor and authenticated identity.
 use crate::*;
-use axum::{extract::Path, Extension, Json};
+use axum::{extract::Path, response::IntoResponse, Extension, Json};
 pub(crate) async fn login(
     State(app): State<App>,
     peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
@@ -213,6 +213,47 @@ pub(crate) async fn email_verify(
 ) -> Api {
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::email::verify(
+        &app.store.accounts_repository(),
+        &app,
+        &app.login_attempts,
+        &headers,
+        &body,
+        app.secure,
+        request,
+    )
+    .await
+    .map_err(Into::into)
+}
+/// Public: ask for a reset link (always the same 202 answer).
+pub(crate) async fn password_reset(
+    State(app): State<App>,
+    peer: Peer,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> std::result::Result<Response, ApiError> {
+    let request = admission(&app, peer, &headers)?;
+    webagent_accounts::password_reset::request(
+        &app.store.accounts_repository(),
+        &app,
+        &app.login_attempts,
+        &headers,
+        &body,
+        app.secure,
+        request,
+    )
+    .await
+    .map(IntoResponse::into_response)
+    .map_err(Into::into)
+}
+/// Public: choose a new password from a reset link (never signs in).
+pub(crate) async fn password_reset_confirm(
+    State(app): State<App>,
+    peer: Peer,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Api {
+    let request = admission(&app, peer, &headers)?;
+    webagent_accounts::password_reset::confirm(
         &app.store.accounts_repository(),
         &app,
         &app.login_attempts,

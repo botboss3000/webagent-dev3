@@ -822,6 +822,10 @@ pub(crate) async fn run_process() -> Result<()> {
         // The local inference service (embeddings), started by the API as a child process.
         return webagent_inference::serve();
     }
+    if std::env::args().nth(1).as_deref() == Some("--recover-admin") {
+        // Host recovery for a locked-out administrator (run by the user, never a route).
+        return crate::accounts::recover_admin().await;
+    }
     if std::env::args().nth(1).as_deref() == Some("--config-match-eval") {
         // Score the matcher against request sets (crates/modules/inference/eval/*-set.jsonl).
         return webagent_inference::evaluate(&std::env::args().skip(2).collect::<Vec<_>>());

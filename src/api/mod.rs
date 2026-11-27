@@ -593,6 +593,8 @@ pub(super) fn router(app: App) -> Router {
         .route("/api/v3/auth/setup-status",get(setup_status))
         .route("/api/v3/auth/setup-admin",post(setup_admin))
         .route("/api/v3/auth/email/verify",post(email_verify))
+        .route("/api/v3/auth/password-reset",post(password_reset))
+        .route("/api/v3/auth/password-reset/confirm",post(password_reset_confirm))
         .nest("/api/v3",api)
         .nest("/api/v3/admin/messaging",messaging)
         .route("/health/live",get(||async{Json(json!({"status":"alive"}))}))

@@ -5,8 +5,9 @@ use super::{
 };
 pub(crate) use crate::account_authentication::{
     change_password, email_remove, email_request, email_resend, email_verify, email_view,
-    list_auth_sessions, login, logout, me, revoke_auth_session, session_policy, setup_admin,
-    setup_status, update_profile, update_session_policy,
+    list_auth_sessions, login, logout, me, password_reset, password_reset_confirm,
+    revoke_auth_session, session_policy, setup_admin, setup_status, update_profile,
+    update_session_policy,
 };
 use axum::response::IntoResponse;
 use std::sync::Arc;

@@ -43,7 +43,7 @@ import { renderAgentDirectory } from '../main-panel/agents/pages/config/page.js'
 import { mountSelectionTable } from '../main-panel/agents/pages/model/page.js';
 import { mountSessionsPage } from '../main-panel/agents/pages/sessions/page.js';
 import { mountAvailableModels } from '../main-panel/account/available-models.js';
-import { handleEmailLink } from './email-link.js';
+import { handleEmailLink, mountForgotPassword } from './email-link.js';
 let availableModelsDispose,linkedBrowsersDispose,emailDispose;
 let selectionTable;
 let agentSelectionQueue=Promise.resolve();
@@ -1153,3 +1153,4 @@ start();
 import '../shared/header-feedback/header-feedback.js';
 // An email confirmation link (`/app#verify=...`) opens its own panel, signed in or out.
 handleEmailLink();
+mountForgotPassword($('forgot-password'),$('forgot-form'));
