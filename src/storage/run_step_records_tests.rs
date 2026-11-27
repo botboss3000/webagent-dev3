@@ -1,0 +1,360 @@
+//! Run step records S1 (`work/unified-plan/run-step-records-design.md` section 6): a run save
+//! keeps what it wrote (T3), writes an equal session projection no more (T4), checks the
+//! session once (T5) and reads the stored metadata once (T6); a store already scoped to an
+//! agent is reused (T1); a whole document is read with one statement (T2). Each test has the
+//! refused or changed side next to the allowed side, and "another process" is a second
+//! `Store` over the same files, whose kept copies are its own.
+use super::session::SessionLifecycle;
+use super::*;
+use webagent_storage::revisions::document_counter;
+
+async fn fixture() -> (tempfile::TempDir, Store, Store) {
+    let root = tempfile::tempdir().unwrap();
+    let loop_store = Store::open(root.path()).await.unwrap();
+    let api_store = Store::open(root.path()).await.unwrap();
+    loop_store
+        .put(
+            "session:s",
+            &json!({"id":"s","agent_id":"shared_default",
+                "participation":{"active":true,"revision":1,"generation":1}}),
+        )
+        .await
+        .unwrap();
+    (root, loop_store, api_store)
+}
+
+fn queued_run(id: &str) -> Value {
+    json!({"id":id,"session_id":"s","agent_id":"shared_default","status":"queued",
+        "run_revision":0,"lease_epoch":0,"generation":"fixture","participation_generation":1,
+        "updated_at":1000,
+        "input":[{"type":"message","role":"user","content":"first"}]})
+}
+
+/// The copy this store keeps for `key` at the counter now stored, if any.
+async fn kept(store: &Store, key: &str) -> Option<Value> {
+    let counter = document_counter(&store.pool, key).await?;
+    store
+        .context_cache
+        .lock()
+        .unwrap()
+        .counted_records
+        .get(&store.context_cache_key(key), counter)
+        .map(|value| (*value).clone())
+}
+
+/// A fresh decode: a store over the same files that has kept nothing for `key`.
+async fn fresh(root: &tempfile::TempDir, key: &str) -> Value {
+    Store::open(root.path())
+        .await
+        .unwrap()
+        .get(key)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// T3: after each save kind the kept run is exactly what a fresh read decodes, and the next
+/// read answers from it. A finished run is kept without its input, as it is stored.
+#[tokio::test]
+async fn a_saved_run_is_kept_as_a_fresh_read_decodes_it() {
+    let (root, store, _) = fixture().await;
+    let mut run = queued_run("r");
+    store
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    let after_status = kept(&store, "run:r").await.expect("status save kept");
+    assert_eq!(after_status, fresh(&root, "run:r").await);
+    assert_eq!(store.get("run:r").await.unwrap().unwrap(), after_status);
+
+    run["status"] = json!("running");
+    run["input"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"working"}]}));
+    store
+        .save_run(&mut run, "model_output", &json!({"output":[]}))
+        .await
+        .unwrap();
+    let after_model = kept(&store, "run:r").await.expect("model save kept");
+    assert_eq!(after_model, fresh(&root, "run:r").await);
+    assert_eq!(after_model["input"].as_array().unwrap().len(), 2);
+
+    run["input"].as_array_mut().unwrap().extend([
+        json!({"type":"function_call","call_id":"c1","name":"file_read","arguments":"{}"}),
+        json!({"type":"function_call_output","call_id":"c1","output":"result"}),
+    ]);
+    store
+        .save_run(&mut run, "tool_result", &json!({}))
+        .await
+        .unwrap();
+    let after_tool = kept(&store, "run:r").await.expect("tool save kept");
+    assert_eq!(after_tool, fresh(&root, "run:r").await);
+    assert_eq!(after_tool["input"].as_array().unwrap().len(), 4);
+
+    run["status"] = json!("failed");
+    run["error"] = json!("fixture failure");
+    store
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    let finished = kept(&store, "run:r").await.expect("terminal save kept");
+    assert_eq!(finished, fresh(&root, "run:r").await);
+    assert_eq!(finished["input"], json!([]));
+    assert_eq!(finished["status"], "failed");
+}
+
+/// T3: another process's save between ours and our next read is seen (the counter moved),
+/// and a save whose transaction fails after the run write keeps nothing.
+#[tokio::test]
+async fn a_kept_run_gives_way_to_another_write_and_a_failed_save_keeps_nothing() {
+    let (root, store, api_store) = fixture().await;
+    let mut run = queued_run("r");
+    store
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    assert!(kept(&store, "run:r").await.is_some());
+    // The other process saves its own read of the run.
+    let mut theirs = api_store.get("run:r").await.unwrap().unwrap();
+    theirs["status"] = json!("running");
+    theirs["phase"] = json!("written elsewhere");
+    api_store
+        .save_run(&mut theirs, "run_status", &json!({}))
+        .await
+        .unwrap();
+    assert!(kept(&store, "run:r").await.is_none(), "counter moved");
+    let seen = store.get("run:r").await.unwrap().unwrap();
+    assert_eq!(seen["phase"], "written elsewhere");
+    assert_eq!(seen, fresh(&root, "run:r").await);
+
+    // Refused inside the transaction after the run write (an empty terminal reply).
+    let mut ours = seen.clone();
+    ours["status"] = json!("completed");
+    ours["phase"] = json!("never committed");
+    let refused = store
+        .save_run(
+            &mut ours,
+            "model_output",
+            &json!({"output":[],"terminal_text":""}),
+        )
+        .await;
+    assert!(refused.is_err());
+    let after = store.get("run:r").await.unwrap().unwrap();
+    assert_eq!(after["phase"], "written elsewhere");
+    assert_eq!(after, fresh(&root, "run:r").await);
+}
+
+/// T3: a run over the kept record limit (1 MB) is not kept and still reads correctly.
+#[tokio::test]
+async fn a_run_over_the_kept_limit_is_read_from_the_database() {
+    let (root, store, _) = fixture().await;
+    let mut run = queued_run("big");
+    run["input"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"message","role":"user","content":"x".repeat(1_100_000)}));
+    store
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    assert!(kept(&store, "run:big").await.is_none());
+    let read = store.get("run:big").await.unwrap().unwrap();
+    assert_eq!(read, fresh(&root, "run:big").await);
+    assert_eq!(
+        read["input"][1]["content"].as_str().unwrap().len(),
+        1_100_000
+    );
+}
+
+/// T4: an equal projection is not written again (the session counter stays put), a newer
+/// one is written, and an older one is refused, as before.
+#[tokio::test]
+async fn an_equal_projection_is_not_written_again() {
+    let (_root, store, _) = fixture().await;
+    let mut run = queued_run("p");
+    run["tool_result_projection"] = json!({"revision":1,"assignments":{"c1":"kept"}});
+    store
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    let session = store.get("session:s").await.unwrap().unwrap();
+    assert_eq!(session["tool_result_projection"]["revision"], 1);
+    let first = document_counter(&store.pool, "session:s").await.unwrap();
+
+    store
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    assert_eq!(
+        document_counter(&store.pool, "session:s").await.unwrap(),
+        first,
+        "equal projection: no session write"
+    );
+
+    run["tool_result_projection"] = json!({"revision":2,"assignments":{"c1":"newer"}});
+    store
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    let second = document_counter(&store.pool, "session:s").await.unwrap();
+    assert!(second > first, "newer projection written");
+    assert_eq!(
+        store.get("session:s").await.unwrap().unwrap()["tool_result_projection"]["revision"],
+        2
+    );
+
+    run["tool_result_projection"] = json!({"revision":1,"assignments":{"c1":"older"}});
+    store
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    assert_eq!(
+        document_counter(&store.pool, "session:s").await.unwrap(),
+        second
+    );
+    assert_eq!(
+        store.get("session:s").await.unwrap().unwrap()["tool_result_projection"]["assignments"]
+            ["c1"],
+        "newer"
+    );
+}
+
+/// T5: with the second session check gone, an archived session and a removed participant
+/// are still refused by the save, and an active participating session saves.
+#[tokio::test]
+async fn the_single_session_check_still_refuses_archived_and_removed() {
+    let (_root, store, api_store) = fixture().await;
+    let mut run = queued_run("a");
+    store
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    run["status"] = json!("running");
+    store
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+
+    // The other process takes the agent out of the conversation.
+    let mut session = api_store.get("session:s").await.unwrap().unwrap();
+    session["participation"] = json!({"active":false,"revision":2,"generation":2});
+    api_store.put("session:s", &session).await.unwrap();
+    let mut removed = run.clone();
+    removed["phase"] = json!("after removal");
+    let refused = store.save_run(&mut removed, "run_status", &json!({})).await;
+    assert!(refused.is_err(), "removed participant refused");
+
+    // Taken back in (a new participation generation), the run that carries it saves.
+    session["participation"] = json!({"active":true,"revision":3,"generation":3});
+    api_store.put("session:s", &session).await.unwrap();
+    run["participation_generation"] = json!(3);
+    store
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+
+    // The other process archives the conversation.
+    let revision = api_store.get("session:s").await.unwrap().unwrap()["revision"]
+        .as_u64()
+        .unwrap_or(0);
+    api_store
+        .lifecycle_session(
+            "s",
+            &SessionLifecycle {
+                client_request_id: "archive".into(),
+                expected_revision: revision,
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get("session:s").await.unwrap().unwrap()["status"],
+        "archived"
+    );
+    let refused = store.save_run(&mut run, "run_status", &json!({})).await;
+    assert!(refused.is_err(), "archived session refused");
+}
+
+/// T1: a store scoped to an agent is reused for that same agent without a registry query,
+/// while the agent stays registered; any other id still queries the registry, and an
+/// unregistered agent is refused.
+#[tokio::test]
+async fn a_store_scoped_to_an_agent_is_reused_only_for_that_agent() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    store
+        .create_admin_account("owner", "fixture-password-hash", "generation")
+        .await
+        .unwrap();
+    let id = "run_step_t1_agent";
+    let pool = crate::agent_storage::open_agent_pool(&store.root, id)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO agents VALUES(?,?,'','openai_subscription','','active',?,1,1,1)")
+        .bind(id)
+        .bind(id)
+        .bind(store.seal(&json!({"owner_id":"admin"})).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    store.register_agent(id, "admin").await.unwrap();
+    let scoped = store.for_agent(id).await.unwrap();
+    // Removing the registry row by hand (no pool change) shows which calls query it.
+    sqlx::query("DELETE FROM agent_directory WHERE id=?")
+        .bind(id)
+        .execute(&store.app_pool)
+        .await
+        .unwrap();
+    let again = scoped
+        .for_agent(id)
+        .await
+        .expect("same id: no registry query");
+    assert_eq!(again.agent_id, id);
+    assert!(
+        store.for_agent(id).await.is_err(),
+        "other handle queries it"
+    );
+    assert!(scoped.for_agent("run_step_t1_other").await.is_err());
+    // The supported removal closes the pool, so the same id is checked and refused again.
+    sqlx::query("INSERT INTO agent_directory(id,owner_id) VALUES(?,'admin')")
+        .bind(id)
+        .execute(&store.app_pool)
+        .await
+        .unwrap();
+    store.unregister_agent(id).await.unwrap();
+    assert!(scoped.for_agent(id).await.is_err(), "deleted agent refused");
+}
+
+/// T2: a whole document is read with one plain statement; a document split into input rows
+/// under any key is still rebuilt from its rows in one read transaction.
+#[tokio::test]
+async fn a_whole_document_reads_alone_and_a_split_one_with_its_rows() {
+    let (_root, store, _) = fixture().await;
+    store
+        .put("turn:whole", &json!({"plain":"value"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get("turn:whole").await.unwrap(),
+        Some(json!({"plain":"value"}))
+    );
+    assert_eq!(store.get("turn:missing").await.unwrap(), None);
+    let mut run = queued_run("split");
+    store
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    // The split metadata copied under a key without a counter still finds its rows.
+    sqlx::query(
+        "INSERT INTO docs(key,value) SELECT 'turn:split',value FROM docs WHERE key='run:split'",
+    )
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    let copy = store.get("turn:split").await.unwrap().unwrap();
+    assert_eq!(copy["input"], run["input"]);
+    assert!(copy.get("_recovery_input").is_none());
+}

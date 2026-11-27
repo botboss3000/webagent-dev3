@@ -105,6 +105,58 @@ impl StoreCore {
                 webagent_chat::shared::require_participation_in(self, tx, value).await?;
             }
         }
+        self.store_document(tx, key, value, None).await?;
+        Ok(())
+    }
+
+    /// The run save's write of `run:{id}` (RUN-STEP-RECORDS T3, T5, T6). The caller already
+    /// checked, in this same transaction and before any write, that the session is active and
+    /// that the run still participates whenever [`Self::write_document`] would check them (the
+    /// engine's `save_run_inner` checks a superset), so they are not read again here.
+    /// `prior_input` is the stored run's `_recovery_input` reference, read and unsealed by the
+    /// caller in this transaction under the run's writer lock (`None`: no stored run, or one
+    /// without split input), so the stored metadata is not read and unsealed a second time.
+    ///
+    /// Returns the run as a fresh read of this write decodes it, with the run counter read in
+    /// this transaction right after the write. Keep it only after the transaction commits
+    /// ([`Self::keep_saved_document`]); a failed or uncertain commit keeps nothing. `None`
+    /// when the counter could not be read (nothing is kept then).
+    pub async fn write_run_document(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        key: &str,
+        value: &Value,
+        prior_input: Option<&Value>,
+    ) -> Result<Option<(i64, Value)>> {
+        if !key.starts_with("run:") {
+            bail!("Only run documents are written as run saves");
+        }
+        let stored = self
+            .store_document(tx, key, value, Some(prior_input))
+            .await?;
+        let counter = revisions::document_counter(&mut **tx, key).await;
+        Ok(counter.map(|counter| (counter, stored)))
+    }
+
+    /// Keep a document a committed write stored, tagged with the counter that write's
+    /// transaction read after it (see [`Self::write_run_document`]). The next counted read
+    /// answers from it with one counter statement while no other write has moved the counter.
+    pub fn keep_saved_document(&self, key: &str, counter: i64, value: Value) {
+        if revisions::counted(key).is_some() {
+            self.keep_document(key, counter, value);
+        }
+    }
+
+    /// Prepare, split and store `value` under `key` in `tx`; returns the logical document (what
+    /// a fresh read decodes). `prior_input`: `Some` when the caller already read the stored
+    /// run's `_recovery_input` reference in `tx` (run saves only).
+    async fn store_document(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        key: &str,
+        value: &Value,
+        prior_input: Option<Option<&Value>>,
+    ) -> Result<Value> {
         let prepared;
         let value = if key.starts_with("session:") {
             prepared =
@@ -125,7 +177,10 @@ impl StoreCore {
         };
         let metadata;
         let stored = if key.starts_with("run:") && value["input"].is_array() {
-            metadata = recovery::save_run_input(tx, self, key, value).await?;
+            metadata = match prior_input {
+                Some(prior) => recovery::save_run_input_after(tx, self, key, value, prior).await?,
+                None => recovery::save_run_input(tx, self, key, value).await?,
+            };
             &metadata
         } else {
             value
@@ -136,7 +191,12 @@ impl StoreCore {
             self.encode_for_pool(self.pool_for(key), stored)?
         };
         docs::upsert(tx, key, &encoded).await?;
-        Ok(())
+        // Only the run save keeps what it wrote; other writers need no copy.
+        Ok(if prior_input.is_some() {
+            value.clone()
+        } else {
+            Value::Null
+        })
     }
 
     /// Read and authenticate a namespace-selected document, reconstructing split
@@ -148,7 +208,18 @@ impl StoreCore {
         if revisions::counted(key).is_some() {
             return self.counted_document(key).await;
         }
-        let mut tx = self.pool_for(key).begin().await?;
+        // RUN-STEP-RECORDS T2: one SELECT is one committed snapshot, so a document stored
+        // whole needs no BEGIN/COMMIT around it. Only a document split into input rows is read
+        // again, metadata and rows together, in one read transaction.
+        let pool = self.pool_for(key);
+        let Some(raw) = docs::read(&mut *pool.acquire().await?, key).await? else {
+            return Ok(None);
+        };
+        let value = self.unseal(&raw)?;
+        if value.get("_recovery_input").is_none() {
+            return Ok(Some(value));
+        }
+        let mut tx = pool.begin().await?;
         let result = match docs::read(&mut tx, key).await? {
             Some(raw) => Some(self.decode_document(&mut tx, &raw).await?),
             None => None,

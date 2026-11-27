@@ -53,6 +53,8 @@ pub(crate) use requester_quota::{
     limit_refusal, AGENT_USERS_BUSY, AGENT_USERS_FULL, OWNER_RUNS_FULL,
 };
 mod review;
+#[cfg(test)]
+mod run_step_records_tests;
 mod scan;
 pub(crate) use scan::WriteMarks;
 #[path = "../../crates/modules/chat/host/storage/shared_chat.rs"]
@@ -399,6 +401,19 @@ impl Store {
     pub async fn for_agent(&self, agent_id: &str) -> Result<Self> {
         if !access::valid_agent_id(agent_id) {
             return Err(anyhow!("Invalid agent identity"));
+        }
+        // RUN-STEP-RECORDS T1: a handle already scoped to `agent_id` passed this registry check
+        // (or is the shared default) when it was made, and holds that agent's pool and key.
+        // Reuse it while the pool is still registered: deleting an agent removes its pool from
+        // `agent_states`, so a deleted agent falls through to the full check below. Any other
+        // id always queries `agent_directory`. Not an access decision: every decision still
+        // reads the registry itself (`live_access`), and the run step's own `for_agent` starts
+        // from the account's default-scoped handle, so it still queries the registry.
+        if self.agent_id == agent_id
+            && self.agent_cipher.is_some()
+            && self.agent_states.read().await.contains_key(agent_id)
+        {
+            return Ok(self.clone());
         }
         if agent_id != "shared_default" {
             let found: Option<String> =

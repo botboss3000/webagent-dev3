@@ -24,6 +24,29 @@ pub trait Records: webagent_access::storage::RecordCodec + Sync {
     ) -> impl Future<Output = Result<()>> + Send + 'a
     where
         'c: 'a;
+    /// The run save's write of `run:{id}`: the save already checked, in `tx` and before any
+    /// write, the active session and participation [`Self::write_document`] would check, and
+    /// passes the stored run's `_recovery_input` reference it read in `tx` (`prior_input`).
+    /// Returns (run counter read in `tx` after the write, the run as a fresh read decodes it)
+    /// for [`Self::keep_saved_document`] after commit. The default writes through
+    /// [`Self::write_document`] and keeps nothing.
+    fn write_run_document<'a, 'c>(
+        &'a self,
+        tx: &'a mut Transaction<'c, Sqlite>,
+        key: &'a str,
+        value: &'a Value,
+        _prior_input: Option<&'a Value>,
+    ) -> impl Future<Output = Result<Option<(i64, Value)>>> + Send + 'a
+    where
+        'c: 'a,
+    {
+        async move {
+            self.write_document(tx, key, value).await?;
+            Ok(None)
+        }
+    }
+    /// Keep a run the committed save wrote, under the counter its transaction read.
+    fn keep_saved_document(&self, _key: &str, _counter: i64, _value: Value) {}
     /// Copy a committed run's bounded health record into the administrator review log.
     /// Evidence only: implementations must never fail or delay authority.
     fn review_log<'a>(&'a self, _run: &'a Value) -> impl Future<Output = ()> + Send + 'a {

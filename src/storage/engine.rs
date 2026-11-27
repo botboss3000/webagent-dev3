@@ -58,6 +58,21 @@ impl Records for Store {
     {
         StoreCore::write_document(self, tx, key, value)
     }
+    fn write_run_document<'a, 'c>(
+        &'a self,
+        tx: &'a mut sqlx::Transaction<'c, sqlx::Sqlite>,
+        key: &'a str,
+        value: &'a Value,
+        prior_input: Option<&'a Value>,
+    ) -> impl std::future::Future<Output = Result<Option<(i64, Value)>>> + Send + 'a
+    where
+        'c: 'a,
+    {
+        StoreCore::write_run_document(self, tx, key, value, prior_input)
+    }
+    fn keep_saved_document(&self, key: &str, counter: i64, value: Value) {
+        StoreCore::keep_saved_document(self, key, counter, value)
+    }
     fn review_log<'a>(
         &'a self,
         run: &'a Value,

@@ -546,6 +546,9 @@ impl<
                 run["status"].as_str(),
                 Some("completed" | "cancelled" | "failed")
             );
+            // RUN-STEP-RECORDS T6: the stored metadata's split-input reference, read here under
+            // the run's writer lock, is handed to the write below instead of read again.
+            let mut prior_input = None;
             if let Some(raw) =
                 sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
                     .bind(format!("run:{rid}"))
@@ -558,6 +561,7 @@ impl<
                 // corruption-checking reconstruction on that path. write_document
                 // still verifies retained items before committing any input delta.
                 let metadata = self.records.unseal(&raw)?;
+                prior_input = metadata.get("_recovery_input").cloned();
                 if metadata["history_removed"] == true {
                     return Err(anyhow!("Run removed by Undo"));
                 }
@@ -671,10 +675,17 @@ impl<
                 }
             }
             persisted["run_revision"] = json!(expected + 1);
-            crate::send_future(self.records.write_document(
+            // RUN-STEP-RECORDS T5: the active-session and participation checks above ran in
+            // this transaction before any write and cover every case `write_document` checks
+            // (it checks non-finished runs; participation unless stopped or recovery), so the
+            // run write does not read the session twice more. T3: it returns the stored run
+            // with the counter read right after the write, kept below once COMMIT succeeds.
+            let run_key = format!("run:{rid}");
+            let saved = crate::send_future(self.records.write_run_document(
                 &mut tx,
-                &format!("run:{rid}"),
+                &run_key,
                 &persisted,
+                prior_input.as_ref(),
             ))
             .await?;
             // Large model and tool outputs live in interactions and the run checkpoint.
@@ -1031,11 +1042,15 @@ impl<
                     crate::send_future(self.records.session_record_in(&mut tx, sid)).await?
                 {
                     let mut changed = false;
+                    // RUN-STEP-RECORDS T4: an equal value is not written again, so the session
+                    // counter stays put and kept copies stay current; a newer one is written
+                    // and an older one is refused, as before.
                     if let Some(state) = projection {
                         if state["revision"].as_u64().unwrap_or(0)
                             >= session["tool_result_projection"]["revision"]
                                 .as_u64()
                                 .unwrap_or(0)
+                            && session["tool_result_projection"] != *state
                         {
                             session["tool_result_projection"] = state.clone();
                             changed = true;
@@ -1044,6 +1059,7 @@ impl<
                     if let Some(state) = context_state {
                         if state["clock"].as_u64().unwrap_or(0)
                             >= session["tool_context_state"]["clock"].as_u64().unwrap_or(0)
+                            && session["tool_context_state"] != *state
                         {
                             session["tool_context_state"] = state.clone();
                             changed = true;
@@ -1077,6 +1093,11 @@ impl<
                 .execute(&mut *tx).await?;
             }
             tx.commit().await?;
+            // T3: only a committed save is kept; the next run read costs one counter statement
+            // while no other writer has moved the counter.
+            if let Some((counter, stored)) = saved {
+                self.records.keep_saved_document(&run_key, counter, stored);
+            }
             self.records.invalidate(&[
                 format!("run:{}", run["id"].as_str().unwrap()),
                 format!("session:{}", run["session_id"].as_str().unwrap()),

@@ -142,6 +142,28 @@ pub async fn save_run_input<C: ScopedCodec>(
     key: &str,
     value: &Value,
 ) -> Result<Value> {
+    let previous = match sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+        .bind(key)
+        .fetch_optional(&mut *tx)
+        .await?
+    {
+        Some(raw) => codec.unseal(&raw)?.get("_recovery_input").cloned(),
+        None => None,
+    };
+    save_run_input_after(tx, codec, key, value, previous.as_ref()).await
+}
+
+/// [`save_run_input`] for a caller that already read and unsealed the stored run metadata in
+/// this same transaction, under the run's writer lock and with no write to `run:{id}` since
+/// (the engine's run save reads it for its fences): `prior` is that metadata's
+/// `_recovery_input` reference, `None` when there was no stored run or no split input.
+pub async fn save_run_input_after<C: ScopedCodec>(
+    tx: &mut SqliteConnection,
+    codec: &C,
+    key: &str,
+    value: &Value,
+    prior: Option<&Value>,
+) -> Result<Value> {
     let rid = value["id"]
         .as_str()
         .ok_or_else(|| anyhow!("Run has no id"))?;
@@ -160,18 +182,11 @@ pub async fn save_run_input<C: ScopedCodec>(
     // sealed metadata before any mutation. Legacy records decrypt once to
     // establish content hashes; manifest-backed saves skip that decryption.
     let mut prior_manifest = None;
-    if let Some(raw) = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-        .bind(key)
-        .fetch_optional(&mut *tx)
-        .await?
-    {
-        let previous = codec.unseal(&raw)?;
-        if let Some(reference) = previous.get("_recovery_input") {
-            if reference["version"] != 1 || reference["count"].as_u64() != Some(rows.len() as u64) {
-                return Err(anyhow!("Incomplete or unsupported recovery input"));
-            }
-            prior_manifest = recovery_manifest(reference, rows.len())?;
+    if let Some(reference) = prior {
+        if reference["version"] != 1 || reference["count"].as_u64() != Some(rows.len() as u64) {
+            return Err(anyhow!("Incomplete or unsupported recovery input"));
         }
+        prior_manifest = recovery_manifest(reference, rows.len())?;
     }
     let mut previous_hashes = Vec::with_capacity(rows.len());
     for (ordinal, row) in rows.iter().enumerate() {

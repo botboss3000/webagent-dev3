@@ -11,6 +11,33 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Longest kept review history, in seconds (one year).
 const REVIEW_RETENTION_SECONDS: i64 = 365 * 24 * 60 * 60;
 
+/// RUN-STEP-RECORDS T9: entries each memo below keeps before it starts again empty.
+const MEMO_ENTRIES: usize = 4096;
+
+/// What this process last wrote to the review log per run (digest of everything in the
+/// record except `updated_at`), and each spawned session's tree root once found. Keys carry
+/// the storage root and account, so stores over other files or accounts never share an entry.
+/// Evidence only: an entry can only skip writing a record equal to the one already written.
+static WRITTEN: std::sync::LazyLock<std::sync::Mutex<HashMap<String, [u8; 32]>>> =
+    std::sync::LazyLock::new(Default::default);
+static ROOTS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn memo_get<V: Clone>(memo: &std::sync::Mutex<HashMap<String, V>>, key: &str) -> Option<V> {
+    memo.lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(key)
+        .cloned()
+}
+
+fn memo_put<V>(memo: &std::sync::Mutex<HashMap<String, V>>, key: String, value: V) {
+    let mut memo = memo.lock().unwrap_or_else(|error| error.into_inner());
+    if memo.len() >= MEMO_ENTRIES && !memo.contains_key(&key) {
+        memo.clear();
+    }
+    memo.insert(key, value);
+}
+
 /// The tool names a release's changed paths own: a plugin tool folder names its tool, and a
 /// Rust module that declares a `TOOLS` constant owns every name in it.
 async fn tools_in_paths(paths: &[String]) -> std::collections::BTreeSet<String> {
@@ -160,6 +187,25 @@ impl Store {
         };
         let session_id = run["session_id"].as_str().unwrap_or("");
         let root = self.root_session(session_id).await;
+        // T9: a save that changed nothing the record carries but its time writes nothing, so
+        // `updated_at` shows the record's last change. A changed record is written as before.
+        let memo_key = self.memo_key(run_id);
+        let content = json!([
+            session_id,
+            root,
+            self.current_user_id(),
+            run["agent_id"],
+            run["status"],
+            webagent_engine::output::public_run_model(run),
+            run["run_health"]
+        ]);
+        let digest: [u8; 32] = {
+            use sha2::Digest;
+            sha2::Sha256::digest(serde_json::to_vec(&content).unwrap_or_default()).into()
+        };
+        if memo_get(&WRITTEN, &memo_key) == Some(digest) {
+            return;
+        }
         let updated_at = run["updated_at"].as_i64().unwrap_or(0);
         let record = json!({
             "run_id": run_id,
@@ -174,7 +220,7 @@ impl Store {
         let Ok(sealed) = self.seal(&record) else {
             return;
         };
-        let _ = sqlx::query(
+        let written = sqlx::query(
             "INSERT INTO run_health(run_id,user_id,session_id,root_session_id,agent_id,status,updated_at,record)
              VALUES(?,?,?,?,?,?,?,?)
              ON CONFLICT(run_id) DO UPDATE SET
@@ -191,7 +237,8 @@ impl Store {
         .bind(updated_at.max(1))
         .bind(&sealed)
         .execute(&self.review_pool)
-        .await;
+        .await
+        .is_ok();
         // A run that saw a released job carries its changed paths; keep them so a review
         // can tell which tools a release touched.
         if let Some(releases) = run["run_health"]["releases"].as_array() {
@@ -215,16 +262,41 @@ impl Store {
                 .await;
             }
         }
+        if written {
+            memo_put(&WRITTEN, memo_key, digest);
+        }
+    }
+
+    /// The memo key for `id` under this store's files and account.
+    fn memo_key(&self, id: &str) -> String {
+        format!(
+            "{}\u{0}{}\u{0}{id}",
+            self.root.display(),
+            self.current_user_id()
+        )
     }
 
     /// The session tree root recorded for `session_id`, itself when it has no spawn record.
+    /// A spawn record is written once, with its new session, and never changed, so a found
+    /// root is kept for the session (T9); a session without one is looked up again each time.
     async fn root_session(&self, session_id: &str) -> String {
-        self.get(&format!("core_spawn_origin:{session_id}"))
+        let memo_key = self.memo_key(session_id);
+        if let Some(root) = memo_get(&ROOTS, &memo_key) {
+            return root;
+        }
+        match self
+            .get(&format!("core_spawn_origin:{session_id}"))
             .await
             .ok()
             .flatten()
             .and_then(|origin| origin["root_session_id"].as_str().map(str::to_owned))
-            .unwrap_or_else(|| session_id.to_owned())
+        {
+            Some(root) => {
+                memo_put(&ROOTS, memo_key, root.clone());
+                root
+            }
+            None => session_id.to_owned(),
+        }
     }
 
     /// Decode stored review views for the administrator issues query: one session
@@ -772,6 +844,48 @@ mod tests {
         assert_eq!(views[0]["run_health"]["failed"], json!(1));
         assert_eq!(views[0]["user_id"], json!("admin"));
         assert_eq!(views[0]["sessions"].is_null(), true, "raw view only");
+    }
+
+    /// RUN-STEP-RECORDS T9: a save that changes nothing the record carries but its time
+    /// writes nothing (a row changed by hand stays as it is); a changed health is written;
+    /// a store over other files writes its own row for the same run id.
+    #[tokio::test]
+    async fn an_unchanged_run_health_is_not_written_again() {
+        let (_root, store) = fixture().await;
+        let mut run = failed_run("t9", "root");
+        store
+            .save_run(&mut run, "run_status", &json!({}))
+            .await
+            .unwrap();
+        sqlx::query("UPDATE run_health SET status='marked' WHERE run_id='t9'")
+            .execute(&store.review_pool)
+            .await
+            .unwrap();
+        run["updated_at"] = json!(2000);
+        store
+            .save_run(&mut run, "run_status", &json!({}))
+            .await
+            .unwrap();
+        let status = |pool: SqlitePool| async move {
+            sqlx::query_scalar::<_, String>("SELECT status FROM run_health WHERE run_id='t9'")
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        };
+        assert_eq!(status(store.review_pool.clone()).await, "marked", "skipped");
+        run["run_health"]["failed"] = json!(2);
+        store
+            .save_run(&mut run, "run_status", &json!({}))
+            .await
+            .unwrap();
+        assert_eq!(status(store.review_pool.clone()).await, "queued", "written");
+        let (_other_root, other) = fixture().await;
+        let mut same = failed_run("t9", "root");
+        other
+            .save_run(&mut same, "run_status", &json!({}))
+            .await
+            .unwrap();
+        assert_eq!(status(other.review_pool.clone()).await, "queued");
     }
 
     /// A sub-agent's run files under its tree root, so one session filter finds it.
