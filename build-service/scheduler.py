@@ -470,6 +470,12 @@ class Scheduler:
         committed=set(git("diff-tree","--root","--no-commit-id","--name-only","-r",commit).decode().splitlines())
         released=job.get("write_claim_release",{})
         historical=bool(released and released.get("commit")==commit and released.get("release_id")==job["job_id"] and released.get("generation")==job.get("source_generation"))
+        def inherited(relative,data,mode):
+            """The commit's parent already held these bytes and executable bit: another writer committed them first."""
+            parent=subprocess.run(["git","-C",str(source),"show",commit+"^:"+relative],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10)
+            entry=git("ls-tree",commit,"--",relative).split(None,1)
+            return parent.returncode==0 and parent.stdout==data and bool(entry) and not(int(entry[0],8)^mode)&0o100
+        earlier=False
         for archive in job.get("changed_paths",[]):
             if not archive.startswith("v3/"):raise ValueError("Read-only shared asset change")
             relative=ownership.source_path(archive);expected=files.get(archive)
@@ -483,8 +489,14 @@ class Scheduler:
                 if base_files is None:base_files=self.broker.scheduler_entries((Path(self.broker.state)/job["job_id"]/"base.tar").read_bytes())
                 prior=base_files.get(archive)
                 # Same rule as release.source_differs: bytes plus the executable bit.
-                if data is None or prior is None or prior[1]!=data or (prior[0]^expected[0])&0o100:raise ValueError("Release path absent from selected commit")
+                if data is None or prior is None or prior[1]!=data or (prior[0]^expected[0])&0o100:
+                    # A live config/** save the live committer committed before this commit: the commit
+                    # holds the released bytes (checked above) and its parent already held them too.
+                    if data is None or not inherited(relative,data,expected[0]):raise ValueError("Release path absent from selected commit")
+                    earlier=True
             promoted[relative]=None if data is None else hashlib.sha256(data).hexdigest()
+        # Still bound to this release: an earlier writer's paths count only when the commit commits a released path.
+        if earlier and not committed.intersection(promoted):raise ValueError("Release path absent from selected commit")
         acceptance=args.get("acceptance")
         if not isinstance(acceptance,list)or not 1<=len(acceptance)<=32 or any(not isinstance(a,dict)or set(a)!={"check","passed"}or not isinstance(a["check"],str)or not 1<=len(a["check"])<=200 or a["passed"]is not True for a in acceptance):
             raise ValueError("Bounded explicit acceptance results required")

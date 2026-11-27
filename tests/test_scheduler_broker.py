@@ -465,13 +465,42 @@ class SchedulerBrokerTests(unittest.TestCase):
         live=self.runner.source
         def git(*args):return subprocess.run(["git","-C",str(live),*args],stdout=subprocess.PIPE,check=True).stdout.decode().strip()
         git("add","docs/keep.md");git("commit","-qm","seed unchanged file")
-        (live/"README.md").write_text("published\n");commit=git("rev-parse","HEAD")
+        # A later commit that commits no released path is not this release's commit.
+        git("commit","--allow-empty","-qm","unrelated later commit");commit=git("rev-parse","HEAD")
         job["changed_paths"]=["v3/README.md","v3/docs/keep.md"]
         with self.assertRaisesRegex(ValueError,"Release path absent"):
             self.action(item["task_id"],"acceptance",job_id=job["job_id"],commit=commit,acceptance=[{"check":"fixture","passed":True}])
         (live/"README.md").write_text("other\n");git("commit","-qam","unrelated");(live/"README.md").write_text("published\n");git("commit","-qam","release")
         result,_=self.action(item["task_id"],"acceptance",job_id=job["job_id"],commit=git("rev-parse","HEAD"),acceptance=[{"check":"fixture","passed":True}])
         self.assertEqual(result["state"],"validating")
+    def test_acceptance_allows_released_path_another_writer_committed_first(self):
+        """A live save the live committer committed earlier passes only when parent, commit and release bytes agree."""
+        item=self.begin("inherited-path-task");self.write(item,"README.md","published\n");self.write(item,"docs/live.json","76\n")
+        tree=Path(item["workspace_path"]).parent;base=(tree/"baseline.tar").read_bytes()
+        job,_=self.publish(item);(self.broker.state/job["job_id"]/"base.tar").write_bytes(base)
+        live=self.runner.source
+        def git(*args):return subprocess.run(["git","-C",str(live),*args],stdout=subprocess.PIPE,check=True).stdout.decode().strip()
+        def accept(commit):
+            return self.action(item["task_id"],"acceptance",job_id=job["job_id"],commit=commit,acceptance=[{"check":"fixture","passed":True}])[0]
+        job["changed_paths"]=["v3/README.md","v3/docs/live.json"]
+        (live/"README.md").write_text("original\n");git("commit","-qam","base")
+        # Refused: the live committer committed other bytes than the release deployed.
+        (live/"docs/live.json").write_text("77\n");git("add","docs/live.json");git("commit","-qm","live save 77")
+        (live/"docs/live.json").write_text("76\n");(live/"README.md").write_text("published\n")
+        git("commit","-qm","release","--","README.md");stale=git("rev-parse","HEAD")
+        with self.assertRaisesRegex(ValueError,"Commit bytes differ from release"):accept(stale)
+        # Refused: a merge lists no paths, and its first parent held other bytes for the live file.
+        git("commit","-qam","live save 76");other=git("rev-parse","HEAD")
+        merge=git("commit-tree","HEAD^{tree}","-p",stale,"-p",other,"-m","merge");git("reset","-q","--soft",merge)
+        with self.assertRaisesRegex(ValueError,"Release path absent"):accept(merge)
+        (live/"README.md").write_text("other\n");git("commit","-qam","unrelated")
+        (live/"README.md").write_text("published\n");git("commit","-qam","release");commit=git("rev-parse","HEAD")
+        # Refused: a released deletion still must be committed.
+        job["changed_paths"]=["v3/README.md","v3/docs/live.json","v3/docs/gone.md"]
+        with self.assertRaisesRegex(ValueError,"Release path absent"):accept(commit)
+        # Allowed: parent == commit == release for the live file; the commit commits the rest.
+        job["changed_paths"]=["v3/README.md","v3/docs/live.json"]
+        self.assertEqual(accept(commit)["state"],"validating")
     def test_changed_promoted_source_rejects_completion(self):
         """Fresh completion validation catches an edit made after acceptance."""
         item=self.begin("changed-promoted-task");self.write(item,"README.md","published\n");job,commit=self.publish(item)
