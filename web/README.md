@@ -14,3 +14,8 @@ page the app keeps has moved here, `ui/` is deleted.
 - To switch a page of the current app over, keep its `ui/main-panel/<page>/page.json`
   and make its entry module re-export the new page:
   `export {start} from '/web/<page>/page.js';`.
+- Colours come from `shell/tokens.css`. Each theme sets three base colours (`--bg-0`,
+  `--fg-1`, `--brand`) and mix strengths; every other surface, border, text and accent
+  colour is computed from them. Only the status hues and shadow ink are fixed. Use the
+  tokens, never a hex value. An element with `data-palette` that sets its own base
+  colours recomputes the whole palette inside it.

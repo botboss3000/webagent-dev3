@@ -475,7 +475,7 @@ body.chat-route .content-body {
 #chat-divider.resizing::before {
   height: var(--chat-divider-grip-height-active, 56px);
   margin-top: calc(var(--chat-divider-grip-height-active, 56px) / -2);
-  background: rgba(var(--brand-rgb), 0.67);
+  background: color-mix(in oklab, var(--brand) 67%, transparent);
 }
 
 #chat-divider:focus-visible {
@@ -493,7 +493,7 @@ body.chat-route .content-body {
   opacity: 0;
   background: radial-gradient(
     100px circle at 50% var(--drag-y, 50%),
-    rgba(var(--brand-rgb), 0.22),
+    color-mix(in oklab, var(--brand) 22%, transparent),
     transparent 65%
   );
   transition: opacity 0.35s ease;

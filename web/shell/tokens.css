@@ -1,71 +1,47 @@
 /* WebAgent web/ design tokens.
-   Copied from ui/shared/css/design-system.css so web/ owns its palette and never
-   imports /ui/. Same token names, same formulas: change a raw swatch here and the
-   whole new UI follows. Fonts are system stacks because web/ ships no binaries. */
+   Started as a copy of ui/shared/css/design-system.css; web/ owns its palette and never
+   imports /ui/. Fonts are system stacks because web/ ships no binaries.
+
+   Palette: each theme sets three base colours (--bg-0 page, --fg-1 text, --brand) plus
+   mix strengths; every other surface, border, text and accent colour is computed from them,
+   so changing a base re-colours the whole UI. Status hues (success, warning, danger) and
+   shadow ink stay fixed. The formulas live in the PALETTE block below, declared on every
+   palette scope: an element with data-palette that sets its own base colours recomputes
+   all of them (a custom property otherwise inherits the value already computed above). */
 
 :root {
-  /* Brand / accent — dark default = white */
+  /* Base colours — dark theme */
+  --bg-0: #0d0d0d;
+  --fg-1: #ffffff;
   --brand: #ffffff;
-  --brand-strong: #e6e6e6;
-  --brand-rgb: 255, 255, 255;
 
-  /* Secondary tone — neutral grey */
-  --purple: #d9d9d9;
-  --purple-strong: #bfbfbf;
-  --purple-rgb: 217, 217, 217;
+  /* Mix strengths (oklab). Raised surfaces lift toward white; tints and borders move
+     toward the text colour; muted text moves toward the page. */
+  --palette-lift: 8%;
+  --palette-tint: 15%;
+  --palette-border: 19%;
+  --palette-muted: 34%;
+  --palette-brand-strong: 9%;
+  --palette-accent-soft: 8%;
+  --palette-accent-mid: 19%;
+  --palette-accent-line: 33%;
 
-  /* Status hues */
+  /* Fixed status hues */
   --success: #22c55e;
   --success-rgb: 34, 197, 94;
   --warning: #eab308;
   --warning-rgb: 234, 179, 8;
   --danger: #ef4444;
   --danger-rgb: 239, 68, 68;
-
-  /* Neutral ink for hairlines and shadows */
-  --ink-rgb: 255, 255, 255;
-  --shadow-rgb: 0, 0, 0;
-
-  /* Surfaces: --bg-0, --bg-elev and --bg-tint are the raw swatches;
-     every other step derives from them plus the text anchors. */
-  /* Dark theme: the page is the darker grey and every raised surface (sidebar,
-     cards, tiles) a lighter grey — no pure black underneath. */
-  --bg-0: #0d0d0d;
-  --bg-0-rgb: 13, 13, 13;
-  --bg-1: color-mix(in oklab, var(--bg-0) 97%, var(--fg-1));
-  --bg-2: color-mix(in oklab, var(--bg-0) 93%, var(--fg-1));
-  --bg-elev: #1c1c1c;
-  --bg-elev-2: color-mix(in oklab, var(--bg-elev) 90%, var(--fg-1));
-  --bg-tint: #2a2a2a;
-  --bg-tint-2: color-mix(in oklab, var(--bg-tint) 82%, var(--fg-1));
-  --border: #333333;
-  --border-soft: color-mix(in oklab, var(--border) 55%, var(--bg-0));
-  --border-strong: color-mix(in oklab, var(--border) 65%, var(--fg-1));
-  --border-width: 1px;
-
-  --fg-1: #ffffff;
-  --fg-2: color-mix(in oklab, var(--fg-1) 65%, var(--fg-3));
-  --fg-3: #a3a3a3;
-  --fg-4: color-mix(in oklab, var(--fg-3) 70%, var(--bg-0));
-
-  --ambient-2-rgb: 64, 64, 64;
-
-  /* Derived semantic tokens — wiring, not palette */
-  --accent: var(--brand);
-  --accent-hover: var(--brand-strong);
-  --accent-soft: rgba(var(--brand-rgb), 0.08);
-  --accent-mid: rgba(var(--brand-rgb), 0.19);
-  --accent-line: rgba(var(--brand-rgb), 0.33);
   --success-soft: rgba(var(--success-rgb), 0.19);
   --success-mid: rgba(var(--success-rgb), 0.4);
   --warning-soft: rgba(var(--warning-rgb), 0.19);
   --danger-soft: rgba(var(--danger-rgb), 0.08);
   --danger-mid: rgba(var(--danger-rgb), 0.25);
 
-  /* Bubbles stay theme-derived; only the borders are named here. */
-  --user-bubble-border: var(--border);
-  --agent-bubble-border: var(--border);
-  --chat-pill-border: var(--border);
+  /* Shadow ink */
+  --shadow-rgb: 0, 0, 0;
+  --border-width: 1px;
 
   /* Depth knob: every neutral shadow alpha is multiplied by --shadow-strength */
   --shadow-strength: 1;
@@ -115,14 +91,21 @@
   --row-h: 38px;
 }
 
-body.light-mode {
-  --brand: #000000;
-  --brand-strong: #1a1a1a;
-  --brand-rgb: 0, 0, 0;
 
-  --purple: #262626;
-  --purple-strong: #404040;
-  --purple-rgb: 38, 38, 38;
+body.light-mode {
+  /* Base colours — light theme */
+  --bg-0: #f5f5f5;
+  --fg-1: #000000;
+  --brand: #000000;
+
+  --palette-lift: 80%;
+  --palette-tint: 4%;
+  --palette-border: 13%;
+  --palette-muted: 53%;
+  --palette-brand-strong: 22%;
+  --palette-accent-soft: 14%;
+  --palette-accent-mid: 38%;
+  --palette-accent-line: 38%;
 
   --success: #16a34a;
   --success-rgb: 22, 163, 74;
@@ -130,41 +113,13 @@ body.light-mode {
   --warning-rgb: 202, 138, 4;
   --danger: #dc2626;
   --danger-rgb: 220, 38, 38;
-
-  --ink-rgb: 120, 124, 135;
-  --shadow-rgb: 120, 124, 135;
-
-  /* Inverted from the app's light palette: the page is the tinted grey and every
-     raised surface (sidebar, cards, tiles) is white. */
-  --bg-0: #f5f5f5;
-  --bg-0-rgb: 245, 245, 245;
-  --bg-1: color-mix(in oklab, var(--bg-0) 97%, var(--fg-1));
-  --bg-2: color-mix(in oklab, var(--bg-0) 93%, var(--fg-1));
-  --bg-elev: #ffffff;
-  --bg-elev-2: color-mix(in oklab, var(--bg-elev) 90%, var(--fg-1));
-  --bg-tint: #e8e8e8;
-  --bg-tint-2: color-mix(in oklab, var(--bg-tint) 82%, var(--fg-1));
-  --border: #cccccc;
-  --border-soft: color-mix(in oklab, var(--border) 55%, var(--bg-0));
-  --border-strong: color-mix(in oklab, var(--border) 65%, var(--fg-1));
-
-  --fg-1: #000000;
-  --fg-2: color-mix(in oklab, var(--fg-1) 65%, var(--fg-3));
-  --fg-3: #666666;
-  --fg-4: color-mix(in oklab, var(--fg-3) 70%, var(--bg-0));
-
-  --ambient-2-rgb: 217, 217, 217;
-
-  --accent: var(--brand);
-  --accent-hover: var(--brand-strong);
-  --accent-soft: rgba(var(--brand-rgb), 0.14);
-  --accent-mid: rgba(var(--brand-rgb), 0.38);
-  --accent-line: rgba(var(--brand-rgb), 0.38);
   --success-soft: rgba(var(--success-rgb), 0.12);
   --success-mid: rgba(var(--success-rgb), 0.38);
   --warning-soft: rgba(var(--warning-rgb), 0.19);
   --danger-soft: rgba(var(--danger-rgb), 0.1);
   --danger-mid: rgba(var(--danger-rgb), 0.25);
+
+  --shadow-rgb: 120, 124, 135;
 
   --elevation-1-ambient: 0 0 20px 0 rgba(var(--shadow-rgb), calc(0.07 * var(--shadow-strength)));
   --elevation-1-drop: 0 10px 24px -10px rgba(var(--shadow-rgb), calc(0.16 * var(--shadow-strength)));
@@ -178,6 +133,38 @@ body.light-mode {
   --elevation-4-ambient: 0 0 40px 0 rgba(var(--shadow-rgb), calc(0.1 * var(--shadow-strength)));
   --elevation-4-drop: 0 26px 56px -18px rgba(var(--shadow-rgb), calc(0.22 * var(--shadow-strength)));
   --elevation-4-contact: 0 8px 24px -6px rgba(var(--shadow-rgb), calc(0.16 * var(--shadow-strength)));
+}
+
+/* PALETTE: computed colours. Declared on :root, body (where the light theme sets its bases)
+   and every [data-palette] scope, so each recomputes from its own base colours. */
+:root,
+body,
+[data-palette] {
+  --bg-elev: color-mix(in oklab, var(--bg-0), white var(--palette-lift));
+  --bg-tint: color-mix(in oklab, var(--bg-0), var(--fg-1) var(--palette-tint));
+  --border: color-mix(in oklab, var(--bg-0), var(--fg-1) var(--palette-border));
+  --fg-3: color-mix(in oklab, var(--fg-1), var(--bg-0) var(--palette-muted));
+
+  --bg-1: color-mix(in oklab, var(--bg-0) 97%, var(--fg-1));
+  --bg-2: color-mix(in oklab, var(--bg-0) 93%, var(--fg-1));
+  --bg-elev-2: color-mix(in oklab, var(--bg-elev) 90%, var(--fg-1));
+  --bg-tint-2: color-mix(in oklab, var(--bg-tint) 82%, var(--fg-1));
+  --border-soft: color-mix(in oklab, var(--border) 55%, var(--bg-0));
+  --border-strong: color-mix(in oklab, var(--border) 65%, var(--fg-1));
+  --fg-2: color-mix(in oklab, var(--fg-1) 65%, var(--fg-3));
+  --fg-4: color-mix(in oklab, var(--fg-3) 70%, var(--bg-0));
+
+  --brand-strong: color-mix(in oklab, var(--brand), var(--bg-0) var(--palette-brand-strong));
+  --accent: var(--brand);
+  --accent-hover: var(--brand-strong);
+  --accent-soft: color-mix(in oklab, var(--brand) var(--palette-accent-soft), transparent);
+  --accent-mid: color-mix(in oklab, var(--brand) var(--palette-accent-mid), transparent);
+  --accent-line: color-mix(in oklab, var(--brand) var(--palette-accent-line), transparent);
+
+  /* Bubbles stay theme-derived; only the borders are named here. */
+  --user-bubble-border: var(--border);
+  --agent-bubble-border: var(--border);
+  --chat-pill-border: var(--border);
 }
 
 /* Base page: palette-driven glow over the base surface, same as the current app. */
@@ -197,8 +184,8 @@ body {
   line-height: 1.5;
   color: var(--fg-1);
   background:
-    radial-gradient(70% 50% at 0% 0%, rgba(var(--brand-rgb), 0.06), transparent 60%),
-    radial-gradient(60% 50% at 100% 100%, rgba(var(--ambient-2-rgb), 0.05), transparent 60%),
+    radial-gradient(70% 50% at 0% 0%, color-mix(in oklab, var(--brand) 6%, transparent), transparent 60%),
+    radial-gradient(60% 50% at 100% 100%, color-mix(in oklab, var(--border) 5%, transparent), transparent 60%),
     var(--bg-0);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
