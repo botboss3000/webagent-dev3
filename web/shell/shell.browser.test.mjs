@@ -86,7 +86,12 @@ function startServer(admin, missing = []) {
     // Bubbles: agent on the tint, user on the stronger tint, as config/web/chat/chat-messages.json.
     if (url.pathname === '/config/web/chat/chat-messages.json') {
       return send(200, JSON.stringify({
-        common: { user: { surface: { fill: 'tint_strong' } }, agent: { surface: { fill: 'tint' } } },
+        common: {
+          padding_top_px: 24,
+          padding_bottom_px: 80,
+          user: { surface: { fill: 'tint_strong' } },
+          agent: { surface: { fill: 'tint' } },
+        },
         desktop: {},
         mobile: {},
       }));
@@ -811,6 +816,9 @@ test('chat text stays readable in both themes and across a theme switch', async 
       });
       assert.notEqual(fills.user, fills.agent, `user and agent bubbles differ in ${theme} ${JSON.stringify(fills)}`);
       assert.notEqual(fills.agent, fills.page, `agent bubbles stand off the page in ${theme} ${JSON.stringify(fills)}`);
+      // padding_top_px / padding_bottom_px space the transcript inside its scroll.
+      const pads = await page.$eval('#chat-panel .chat-messages-inner', (node) => [getComputedStyle(node).paddingTop, getComputedStyle(node).paddingBottom]);
+      assert.deepEqual(pads, ['24px', '80px'], `transcript padding comes from config in ${theme}`);
       await page.click('#theme-toggle');
     }
     await page.close();
@@ -854,6 +862,9 @@ test('with no chat config the composer and bubbles use the coded defaults', asyn
     });
     assert.ok(looks.length > 0, 'bubbles and buttons are rendered');
     // A surface with no fill of its own paints nothing, even inside a filled one.
+    // With no config the transcript has no top or bottom padding.
+    const pads = await page.$eval('.chat-messages-inner', (node) => [getComputedStyle(node).paddingTop, getComputedStyle(node).paddingBottom]);
+    assert.deepEqual(pads, ['0px', '0px'], 'no config means no transcript padding');
     const inputFill = await page.$eval('.composer-input', (node) => getComputedStyle(node).backgroundColor);
     assert.equal(inputFill, 'rgba(0, 0, 0, 0)', 'the input does not repaint the bar fill');
     // Every bubble's corner is half a one-line bubble's height, so a single line is a pill.

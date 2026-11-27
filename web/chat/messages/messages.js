@@ -99,6 +99,10 @@ export async function mountMessages(host, profile = 'desktop') {
   if (typeof spec.gap_px === 'number') host.style.setProperty('--bubble-gap', `${spec.gap_px}px`);
   // The rows go into the transcript's inner list, which carries the column gap.
   const list = host.querySelector('.chat-messages-inner') || host;
+  // Room above the first message and below the last, inside the scroll: 0 unless configured.
+  for (const [key, side] of [['padding_top_px', 'paddingTop'], ['padding_bottom_px', 'paddingBottom']]) {
+    list.style[side] = typeof spec[key] === 'number' && spec[key] >= 0 ? `${spec[key]}px` : '';
+  }
   list.replaceChildren();
   for (const message of SAMPLES) {
     const side = (message.role === 'user' ? spec.user : spec.agent) || {};
