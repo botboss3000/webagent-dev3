@@ -1,6 +1,7 @@
 {
   "harness_bridge": {
     "answer_seconds": 1800,
+    "busy_wait_seconds": 600,
     "client": {
       "harness_seconds": 1680,
       "heartbeat_seconds": 5,
@@ -11,6 +12,7 @@
     },
     "client_online_seconds": 120,
     "heartbeat_timeout_seconds": 15,
+    "max_parallel_calls_per_link": 4,
     "offer_lease_seconds": 15,
     "pairing_code_seconds": 600,
     "poll_hold_seconds": 10,

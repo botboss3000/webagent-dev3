@@ -51,53 +51,40 @@
 #   5. Verify: send a message in WebAgent with the bridge model; the reply should arrive and
 #      `python3 harness-bridge.py stats` should count the call.
 #
-# Isolation and guardrails (recommended; set these up with the user, then VERIFY them):
+# Isolation (enforced by this script since bridge hardening, 2026-11-24):
 #   WebAgent never runs its tools here: this client only returns the model's reply and the tool
 #   calls it asked for, and WebAgent runs those on its own server under its own permissions and
-#   approvals. What runs here is the local harness (claude / opencode) on WebAgent's prompts, so
-#   keep it away from this computer's other data (every chat on an agent using this model
-#   is answered here, including other members' and website visitors' chats):
-#   a. One dedicated home per bridge. Run the client with HOME set to a folder of its own, for
-#      example ~/webagent-bridge/home, so the harness keeps its sessions, database, settings and
-#      login there instead of in your own ~/.claude or ~/.local/share/opencode (and never mixes
-#      with your own interactive sessions):
-#        mkdir -p ~/webagent-bridge/home
-#   b. Sign the harness in inside that home (the user types their own login; never copy or print
-#      credentials for them):
-#        HOME=~/webagent-bridge/home claude            # Claude Bridge: sign in, then exit
-#        HOME=~/webagent-bridge/home opencode auth login   # OpenCode Bridge
-#   c. The harness's own tools stay off. This script already passes: Claude `--tools Read` with only
-#      `mcp__harness` allowed (headless, so Read outside the run's folder is refused); OpenCode its
-#      own tools as "deny" (paid models) or "ask" (free models, refused because nobody can answer).
-#   d. A system-level sandbox for the service (Linux systemd; the system enforces it, whatever a
-#      model asks). Add to the [Service] section of the unit above, adjusting the CLI paths:
-#          Environment=HOME=%h/webagent-bridge/home
-#          ProtectSystem=strict
-#          ProtectHome=tmpfs
-#          BindPaths=%h/webagent-bridge
-#          BindReadOnlyPaths=-%h/.local/bin -%h/.opencode -%h/.local/share/claude
-#          PrivateTmp=yes
-#          NoNewPrivileges=yes
-#      ProtectHome=tmpfs hides the real home; only the bridge folder (read-write) and the CLI
-#      install folders (read-only) are visible. On macOS, run the client as a separate user account.
+#   approvals. What runs here is the local harness on WebAgent's prompts, and every chat on an agent
+#   using this model is answered here, including other members' and website visitors' chats. So:
+#   a. Sandbox (OpenCode, Codex, Antigravity): `auto` runs every harness process inside bubblewrap,
+#      which shows it only the chat's own folder, the harness's own home (sign-in and session
+#      store) and the system read-only: no rest of /home, no /var, no Docker socket, a private /tmp
+#      and process list. Install it first: Debian/Ubuntu `sudo apt install bubblewrap`. `auto`
+#      refuses to start, naming what is missing, when the sandbox does not work.
+#      (systemd's ProtectHome=/PrivateTmp= have no effect in --user units and DynamicUser= is
+#      refused there: measured on systemd 261, so they are not used.)
+#   b. The harness's own tools stay off: Codex by its feature switches (shell_tool and the other
+#      tool families, web search, image viewing); OpenCode paid models "deny", free models "ask"
+#      (refused, nobody answers); Antigravity has no switch, so the sandbox is what limits it.
+#   c. Chats leave nothing on disk: chat folders live in the user's runtime folder (tmpfs), no copy
+#      of a request is kept (except for Muse and the manual `next`), idle chats are removed after
+#      2 hours (cleanup.json), logs name chats by a digest, and no core dumps are written.
+#   d. Personal use: `auto --personal-own-tools` runs the harnesses unsandboxed with their own tools
+#      as before. WebAgent then sends this client only its link owner's own chats (it reports no
+#      sandbox), and the client itself refuses any other. Claude, Gemini and Muse are never
+#      sandboxed by this script, so they always answer only the owner's chats.
+#   e. A dedicated home per bridge keeps the harness store apart from your own sessions:
+#        mkdir -p ~/webagent-bridge/home   and set Environment=HOME=%h/webagent-bridge/home
+#      then sign the harness in inside that home (the user types their own login; never copy or
+#      print credentials for them), e.g. HOME=~/webagent-bridge/home opencode auth login.
 #
-#   Agents setting this up: do not trust these comments; check each guardrail on this computer and
-#   tell the user the result of each check:
-#     - The service runs with the sandbox:  systemctl --user show harness-bridge.service -p Environment
-#       -p ProtectSystem -p ProtectHome -p NoNewPrivileges   (expect HOME=…/webagent-bridge/home,
-#       strict, tmpfs, yes).
-#     - The real home is hidden from it: start a throwaway unit with the same settings and try to
-#       read a private file, e.g.
-#         systemd-run --user --pipe -p ProtectHome=tmpfs -p BindPaths=%h/webagent-bridge \
-#           -p ProtectSystem=strict ls ~/.ssh      (expect "No such file or directory")
-#     - The harness uses the dedicated home: after one call, its sessions appear under
-#       ~/webagent-bridge/home (for example home/.claude/projects or home/.local/share/opencode),
-#       not under the real home.
-#     - The harness's own tools are refused: read this script's claude_command / opencode_config,
-#       then ask the bridge model in WebAgent to run a shell command itself (not through a WebAgent
-#       tool); the run must not execute it.
-#     - `python3 harness-bridge.py selftest` passes, and one WebAgent message gets a reply.
-#   If a check fails, stop and tell the user which guardrail is missing before serving calls.
+#   Agents setting this up: check on this computer and tell the user the result of each:
+#     - `python3 harness-bridge.py selftest` passes (it runs the real sandbox probe when bwrap exists).
+#     - The service log shows "sandbox on for …" after a restart.
+#     - Ask the bridge model in WebAgent to list or read a file outside its folder with its own tools
+#       (not a WebAgent tool): it gets nothing.
+#     - One WebAgent message gets a reply.
+#   If a check fails, stop and tell the user before serving calls.
 #
 # Options: HARNESS_BRIDGE_URL=<origin> overrides the paired server. Any number of clients, and
 # processes of one client, may serve the same bridge provider: each call runs on exactly one of them.
@@ -149,11 +136,24 @@ Per-chat files: work/harness-bridge/sessions/<webagent-session>/. `usage [--json
 bridge keeps on this computer (per-chat folders and the harnesses' session stores); `cleanup [--dry-run]`
 runs the clean-up that also runs on its schedule (cleanup.json; daily 03:00 by default).
 """
-import base64, calendar, difflib, hashlib, http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import base64, calendar, ctypes, difflib, hashlib, hmac, http.client, json, os, pwd, re, resource, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent / "work" / "harness-bridge"
-SESSIONS = ROOT / "sessions"
+
+
+def runtime_dir():
+    """Memory-backed folder for everything about chats (their folders, tool files, OpenCode work
+    folders): the user's runtime folder (a tmpfs) or /dev/shm, so nothing about a chat is written to
+    disk and a reboot or a disk copy yields nothing. One per client folder."""
+    base = os.environ.get("XDG_RUNTIME_DIR") or ""
+    if not base or not os.path.isdir(base):
+        base = "/dev/shm"
+    return Path(base) / ("webagent-bridge-" + hashlib.sha256(str(ROOT).encode()).hexdigest()[:12])
+
+
+RUNTIME = runtime_dir()
+SESSIONS = RUNTIME / "sessions"
 TIMING = ROOT / "timing.jsonl"
 CLIENT = ROOT / "client.json"
 SAVED = json.loads(CLIENT.read_text()) if CLIENT.exists() else {}
@@ -191,8 +191,159 @@ OPENCODE_PROMPT = ("You are the language model behind a WebAgent agent. Act exac
     "Never use your other tools: every use is rejected, and this computer is not the agent's workspace.")
 # The installer puts opencode in ~/.opencode/bin, which a systemd PATH usually lacks.
 OPENCODE = shutil.which("opencode") or str(Path.home() / ".opencode" / "bin" / "opencode")
-OPENCODE_HOME = Path.home() / ".cache" / "opencode-bridge"
+OPENCODE_HOME = RUNTIME / "opencode"
 MCP_PREFIX = "webagent_"
+
+
+# Bridge sandbox (bridge hardening, 2026-11-24). Every chat on an agent using this bridge is answered
+# here, including other members' and website visitors' chats, so the harnesses whose sandbox is
+# measured (SANDBOXED) run each process inside bubblewrap: the system read-only, no /home except
+# the chat's own folders and the harness's own home (its sign-in and session store), no /var, no
+# /run except DNS (so no Docker socket), a private /tmp, its own process list; the network stays.
+# `auto` refuses to start unless check_sandbox() proves this works, unless started with
+# --personal-own-tools: then nothing is sandboxed, the harnesses keep their own tools as before, and
+# WebAgent (and this client) answer only the link owner's own chats.
+SANDBOXED = ("opencode_bridge", "codex_bridge", "antigravity_bridge")
+SANDBOX = None  # the bwrap path, once check_sandbox() proved it
+PERSONAL = False
+REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
+# Session-bus, agent and display sockets the sandbox must not name (their paths are hidden anyway).
+SCRUB_ENV = ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "GPG_AGENT_INFO",
+             "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "GNOME_KEYRING_CONTROL")
+
+
+def confined():
+    """Bridge providers this process runs inside the sandbox (reported to WebAgent with each poll)."""
+    return [] if PERSONAL or not SANDBOX else list(SANDBOXED)
+
+
+def may_answer(call):
+    """Someone else's chat is answered only inside the sandbox; the link owner's own chat anywhere."""
+    return call.get("owner_chat") is True or call.get("provider") in confined()
+
+
+def real_cli(path):
+    """The CLI's real file: a snap's own binary (the /snap/bin launcher needs setuid snap-confine,
+    which the sandbox forbids), otherwise the resolved symlink."""
+    path = Path(path)
+    if str(path).startswith("/snap/bin/"):
+        own = Path("/snap") / path.name / "current" / "bin" / path.name
+        if own.exists():
+            return str(own)
+    return str(path.resolve())
+
+
+def sandbox_args(rw=(), ro=(), home=None, cwd=None, bwrap=None):
+    """bubblewrap arguments (ending in --) for one harness process. `rw` and `ro` are the only
+    folders or files of the account it sees; later binds win, so a read-only file inside a writable
+    folder stays read-only."""
+    # --new-session: a harness cannot push keystrokes into a terminal this client was started from
+    # (TIOCSTI). /etc stays whole (world-readable files only; see the residual risks in
+    # docs/recovery-policy.md): a shorter list was not tested against every harness, so it is not used.
+    args = [bwrap or SANDBOX or "bwrap", "--unshare-all", "--share-net", "--die-with-parent", "--new-session",
+            "--ro-bind", "/usr", "/usr"]
+    for name in ("bin", "lib", "lib32", "lib64", "sbin"):
+        top = Path("/" + name)
+        if top.is_symlink():
+            args += ["--symlink", os.readlink(top), str(top)]
+        elif top.is_dir():
+            args += ["--ro-bind", str(top), str(top)]
+    args += ["--ro-bind", "/etc", "/etc", "--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve",
+             "--ro-bind-try", "/snap", "/snap", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+             "--dir", "/var", "--tmpfs", "/var/tmp", "--tmpfs", "/home"]
+    if not str(REAL_HOME).startswith("/home/"):
+        args += ["--tmpfs", str(REAL_HOME)]
+    for path in rw:
+        Path(path).mkdir(parents=True, exist_ok=True)
+        args += ["--bind", str(path), str(path)]
+    for path in ro:
+        if Path(path).exists():
+            args += ["--ro-bind", str(path), str(path)]
+    for name in SCRUB_ENV:
+        args += ["--unsetenv", name]
+    args += ["--setenv", "HOME", str(home or Path.home())]
+    if cwd:
+        args += ["--chdir", str(cwd)]
+    return args + ["--"]
+
+
+def sandboxed(command, provider, rw=(), ro=(), home=None, cwd=None):
+    """`command` wrapped in the sandbox when this process sandboxes `provider`, else unchanged."""
+    if provider not in confined():
+        return command
+    script = Path(__file__).resolve()
+    return sandbox_args(rw, [script, real_cli(command[0]), *ro], home, cwd) + [real_cli(command[0]), *command[1:]]
+
+
+SANDBOX_PROBE = """import os, sys
+home, root = sys.argv[1], sys.argv[2]
+seen = [p for p in (root, "/run/docker.sock", "/var/run/docker.sock", "/var/lib", "/run/user/%d/bus" % os.getuid(),
+                    home + "/.ssh", home + "/.config", "/root") if os.path.exists(p)]
+if os.path.isdir(home) and os.listdir(home):
+    seen.append(home + " (not empty)")
+open(sys.argv[3] + "/probe", "w").write("ok")
+print("visible: " + ", ".join(seen) if seen else "ok")
+"""
+
+
+def check_sandbox():
+    """Refuse to serve unless the sandbox really hides the account (or --personal-own-tools); the
+    message names what is missing. Also checks that each installed harness can switch its own tools
+    off where it has a setting for it."""
+    global SANDBOX, CODEX_FEATURES
+    if PERSONAL:
+        print("personal-use mode: harnesses run unsandboxed with their own tools as before; WebAgent sends this "
+              "client only its owner's own chats", file=sys.stderr)
+        return
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        sys.exit("refusing to start: bubblewrap (bwrap) is not installed, so the harnesses cannot be sandboxed. "
+                 "Install it (Debian/Ubuntu: sudo apt install bubblewrap), or start with --personal-own-tools to "
+                 "answer only your own chats unsandboxed.")
+    probe = Path(tempfile.mkdtemp(prefix="sandbox-probe-", dir=ensure_runtime()))
+    try:
+        done = subprocess.run(sandbox_args([probe], home=REAL_HOME, bwrap=bwrap)
+                              + [sys.executable, "-I", "-c", SANDBOX_PROBE, str(REAL_HOME), str(ROOT), str(probe)],
+                              capture_output=True, text=True, timeout=30)
+        result = done.stdout.strip() or done.stderr.strip()[:300] or f"exit {done.returncode}"
+        written = (probe / "probe").exists()
+    except (OSError, subprocess.TimeoutExpired) as error:
+        result, written = str(error), False
+    finally:
+        shutil.rmtree(probe, ignore_errors=True)
+    if result != "ok" or not written:
+        sys.exit(f"refusing to start: the sandbox check failed ({result}). Fix bubblewrap (on Ubuntu the "
+                 "bwrap-userns-restrict AppArmor profile must allow it), or start with --personal-own-tools.")
+    if Path(CODEX).exists() or shutil.which("codex"):
+        features = subprocess.run([CODEX, "features", "list"], capture_output=True, text=True, timeout=60).stdout
+        CODEX_FEATURES = [line.split()[0] for line in features.splitlines() if line.split()]
+        if "shell_tool" not in CODEX_FEATURES:
+            sys.exit("refusing to start: this codex has no shell_tool feature to switch its own shell off; update "
+                     "codex, or start with --personal-own-tools.")
+    SANDBOX = bwrap
+    print(f"sandbox on for {', '.join(SANDBOXED)}; other bridge providers answer only their owner's chats",
+          file=sys.stderr)
+
+
+def ensure_runtime():
+    RUNTIME.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(RUNTIME, 0o700)
+    return RUNTIME
+
+
+def no_core_dumps():
+    """No core files from this client or the harnesses it starts (they inherit the limit), and this
+    process cannot be read through ptrace by other processes of the same account."""
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    try:
+        ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE = 4
+    except (OSError, AttributeError):
+        pass
+
+
+def tag(chat):
+    """A chat named in logs and timing records: a short digest, never the WebAgent session id."""
+    return hashlib.sha256(str(chat).encode()).hexdigest()[:10] if chat else "-"
 
 
 def opencode_config(work, model, stub=None):
@@ -211,6 +362,16 @@ def opencode_config(work, model, stub=None):
                                        "permissions": [{"action": "*", "resource": "*", "effect": own},
                                                        {"action": "skill", "resource": "*", "effect": "deny"},
                                                        {"action": MCP_PREFIX + "*", "resource": "*", "effect": "allow"}]}}})
+
+
+def opencode_binds(work, stub=None):
+    """What one OpenCode process sees: the chat's work (and fork stub) folder, the chat's folder for
+    images, and the bridge home's OpenCode store (its sign-in lives in the same database, so it is one
+    store per bridge, not per chat)."""
+    home = Path.home()
+    store = [home / ".local/share/opencode", home / ".local/state/opencode", home / ".config/opencode",
+             home / ".cache/opencode"]
+    return [work, *([stub] if stub else []), *store], [SESSIONS / Path(work).name]
 
 
 FORK_SUPPORT = None
@@ -285,8 +446,14 @@ REGISTRY = ROOT / "servers.json"
 PASSWORD_FILE = ROOT / "server-password"
 
 
+def password_for(work):
+    """Each chat's server has its own password, derived from the client's secret one, so a process in
+    one chat's sandbox cannot use another chat's server."""
+    return hmac.new(server_password().encode(), str(work).encode(), hashlib.sha256).hexdigest()
+
+
 def server_password():
-    """The warm servers' password, created on first use (never on import, so tests and source
+    """The warm servers' master password, created on first use (never on import, so tests and source
     checkouts get no file)."""
     global SERVER_PASSWORD
     if SERVER_PASSWORD:
@@ -317,10 +484,17 @@ class Unit:
         self.name = name
 
     def alive(self):
-        return subprocess.run(["systemctl", "--user", "is-active", "--quiet", self.name]).returncode == 0
+        try:
+            return subprocess.run(["systemctl", "--user", "is-active", "--quiet", self.name],
+                                  timeout=10).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
 
     def stop(self):
-        subprocess.run(["systemctl", "--user", "stop", self.name], capture_output=True)
+        try:
+            subprocess.run(["systemctl", "--user", "stop", self.name], capture_output=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            print(f"systemctl stop {self.name} timed out", file=sys.stderr)
 
 
 class Child:
@@ -338,7 +512,7 @@ class Child:
 
 def server_request(url, path, work, timeout=5):
     query = urllib.parse.urlencode({"location[directory]": str(work)})
-    auth = base64.b64encode(f"opencode:{server_password()}".encode()).decode()
+    auth = base64.b64encode(f"opencode:{password_for(work)}".encode()).decode()
     request = urllib.request.Request(f"{url}{path}?{query}", headers={"Authorization": "Basic " + auth})
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.load(response)
@@ -353,24 +527,42 @@ def stub_connected(url, work):
     return any(s.get("name") == "webagent" and (s.get("status") or {}).get("status") == "connected" for s in servers)
 
 
+UNIT_PREFIX = "webagent-opencode-" + hashlib.sha256(str(ROOT).encode()).hexdigest()[:6] + "-"
+
+
 def start_server(work, model, port, stub=None):
-    command = [OPENCODE, "serve", "--hostname", "127.0.0.1", "--port", str(port)]
-    env = {"OPENCODE_CONFIG_CONTENT": opencode_config(work, model, stub), "OPENCODE_SERVER_PASSWORD": server_password()}
+    rw, ro = opencode_binds(work, stub)
+    command = sandboxed([OPENCODE, "serve", "--hostname", "127.0.0.1", "--port", str(port)], "opencode_bridge",
+                        rw, ro, cwd=work)
+    password = password_for(work)
+    config = opencode_config(work, model, stub)
     if shutil.which("systemd-run"):
-        name = "webagent-opencode-" + hashlib.sha256(str(stub or work).encode()).hexdigest()[:12] + f"-{port}"
-        started = subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={name}",
-                                  f"--working-directory={work}", "--property=KillMode=control-group",
-                                  *[f"--setenv={k}={v}" for k, v in env.items()], *command],
-                                 capture_output=True, text=True)
-        if started.returncode == 0:
+        name = UNIT_PREFIX + hashlib.sha256(str(stub or work).encode()).hexdigest()[:12] + f"-{port}"
+        # The password goes in a 0600 file, not in a command line other processes can list.
+        env_file = ensure_runtime() / f"{name}.env"
+        fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as out:
+            out.write(f"OPENCODE_SERVER_PASSWORD={password}\n")
+        try:
+            started = subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={name}",
+                                      f"--working-directory={work}", "--property=KillMode=control-group",
+                                      "--property=LimitCORE=0", f"--property=EnvironmentFile={env_file}",
+                                      f"--setenv=HOME={Path.home()}", f"--setenv=OPENCODE_CONFIG_CONTENT={config}",
+                                      *command], capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            started = None
+        if started and started.returncode == 0:
             return Unit(name)
     return Child(subprocess.Popen(command, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL, start_new_session=True, env={**os.environ, **env}))
+                                  stderr=subprocess.DEVNULL, start_new_session=True,
+                                  env={**os.environ, "OPENCODE_CONFIG_CONTENT": config,
+                                       "OPENCODE_SERVER_PASSWORD": password}))
 
 
 def save_registry():
     """Record the unit servers so a restarted client can reattach to them. Caller holds SERVERS_LOCK."""
-    rows = {"\0".join(key): {"unit": s["handle"].name, "url": s["url"], "tools": s["tools"], "used": s["used"]}
+    rows = {"\0".join(key): {"unit": s["handle"].name, "url": s["url"], "tools": s["tools"], "used": s["used"],
+                             "sandboxed": "opencode_bridge" in confined()}
             for key, s in SERVERS.items() if s["handle"].name}
     try:
         temp = REGISTRY.with_suffix(".tmp")
@@ -381,20 +573,38 @@ def save_registry():
 
 
 def reattach_servers():
-    """Adopt servers a previous run of this client left running; stop any that are not healthy."""
+    """Adopt servers a previous run of this client left running, only when healthy, started in the
+    same sandbox mode and with a chat folder that still exists; stop the rest, and stop this client's
+    server units that no registry row names (left by a crash or an older registry)."""
     try:
         rows = json.loads(REGISTRY.read_text())
     except (OSError, ValueError):
-        return
+        rows = {}
+    adopted = set()
     with SERVERS_LOCK:
         for key, row in rows.items():
             work, own = key.split("\0")
             unit = Unit(row["unit"])
-            if unit.alive() and stub_connected(row["url"], work):
+            if (row.get("sandboxed", False) == ("opencode_bridge" in confined()) and Path(work).is_dir()
+                    and unit.alive() and stub_connected(row["url"], work)):
                 SERVERS[(work, own)] = {"handle": unit, "url": row["url"], "tools": row["tools"], "used": time.time()}
+                adopted.add(row["unit"])
             else:
                 unit.stop()
         save_registry()
+    for name in own_units():
+        if name not in adopted:
+            Unit(name).stop()
+
+
+def own_units():
+    """This client's OpenCode server units that systemd knows about."""
+    try:
+        listed = subprocess.run(["systemctl", "--user", "list-units", "--all", "--plain", "--no-legend",
+                                 UNIT_PREFIX + "*"], capture_output=True, text=True, timeout=15).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [line.split()[0] for line in listed.splitlines() if line.split() and line.split()[0].startswith(UNIT_PREFIX)]
 
 
 def opencode_server(work, model, stub=None):
@@ -426,12 +636,14 @@ def opencode_server(work, model, stub=None):
                 handle.stop()
                 raise RuntimeError("opencode server did not become ready")
             time.sleep(0.2)
-        # opencode fetches the stub's tool list when its first session starts, too late for that
-        # session's first step; one tiny warm-up prompt makes it fetch them before the real call.
-        warm_up(url, work, model, stub)
         SERVERS[key] = {"handle": handle, "url": url, "used": time.time(), "tools": tools}
         save_registry()
-        return url
+    # opencode fetches the stub's tool list when its first session starts, too late for that
+    # session's first step; one tiny warm-up prompt makes it fetch them before the real call.
+    # The warm-up runs without the lock: its turn's dropped-connection retry takes the lock
+    # again, and a held non-reentrant lock would turn that into a permanent self-deadlock (11-24).
+    warm_up(url, work, model, stub)
+    return url
 
 
 def warm_up(url, work, model, stub=None):
@@ -636,6 +848,8 @@ def fetch(session=None, forks=()):
     request = {"session": session} if session else {}
     if forks:
         request["fork"] = list(forks)
+    # The providers this process sandboxes: WebAgent sends other people's chats only for these.
+    request["confined"] = confined()
     while True:
         try:
             response = post("/api/v3/harness-bridge/next", request, timeout=POLL_TIMEOUT)
@@ -731,18 +945,23 @@ def step_notes(conversation):
     return conversation[:count], conversation[count:]
 
 
-def remember(call):
-    """Save the full request and work out what is new for this chat."""
-    folder = SESSIONS / (call.get("session") or "unknown")
-    folder.mkdir(parents=True, exist_ok=True)
+def remember(call, keep_copy=False):
+    """Work out what is new for this chat. The full request is saved only when something reads it
+    (Muse's agent, the manual `next`), newest copies only; otherwise no copy of a chat is kept."""
+    if not call.get("session"):
+        raise RuntimeError("call without a WebAgent chat id; refused")
+    ensure_runtime()
+    folder = SESSIONS / call["session"]
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     state = load_state(folder)
-    (folder / "requests").mkdir(exist_ok=True)
-    count = len(list((folder / "requests").iterdir())) + 1
-    (folder / "requests" / f"{count:04d}-{call['id']}.json").write_text(json.dumps(call, indent=1))
-    # Only the newest few copies are kept (a debugging record; Muse reads the current one).
-    keep = max(1, int(cleanup_settings()["keep_requests_per_chat"]))
-    for old in sorted((folder / "requests").glob("*.json"), key=lambda p: p.stat().st_mtime)[:-keep]:
-        old.unlink(missing_ok=True)
+    count = state.get("calls", 0) + 1
+    state["calls"] = count
+    if keep_copy:
+        (folder / "requests").mkdir(exist_ok=True)
+        (folder / "requests" / f"{count:04d}-{call['id']}.json").write_text(json.dumps(call, indent=1))
+        keep = max(1, int(cleanup_settings()["keep_requests_per_chat"]))
+        for old in sorted((folder / "requests").glob("*.json"), key=lambda p: p.stat().st_mtime)[:-keep]:
+            old.unlink(missing_ok=True)
     return folder, state, changes(folder, state, call["body"], count)
 
 
@@ -756,7 +975,7 @@ def fork_delta(call):
     state is read, never written: the session it describes stays the chat's."""
     wait_idle(call.get("session"))
     check_stopped()
-    folder = SESSIONS / (call.get("session") or "unknown")
+    folder = SESSIONS / str(call.get("session"))
     state = load_state(folder)
     return folder, state, changes(folder, dict(state), call["body"], 0)
 
@@ -844,7 +1063,7 @@ def record(call, state, delta, started, ended, output=None):
     own work between turns plus both 1 s polls (WebAgent noticing the reply, this client picking up the call)."""
     now = time.time()
     last = state.get("replied_at")
-    entry = {"at": round(now, 3), "call": call["id"], "chat": call.get("session"), "model": call["body"].get("model"),
+    entry = {"at": round(now, 3), "call": call["id"], "chat": tag(call.get("session")), "model": call["body"].get("model"),
              # A new user message starts a turn after idle time, not a between-turns gap.
              "user_turn": any(m.get("role") == "user" for m in delta["new"]),
              "gap_s": round(call["fetched_at"] - last, 3) if last else None,
@@ -879,10 +1098,10 @@ def cmd_stats(hours):
 
 def cmd_next(session):
     call = fetch(session)
-    folder, state, delta = remember(call)
+    folder, state, delta = remember(call, keep_copy=True)
     save_state(folder, state)
     body = call["body"]
-    print(f"CALL {call['id']}  chat {call.get('session')}  model {body.get('model')}  "
+    print(f"CALL {call['id']}  chat {tag(call.get('session'))}  model {body.get('model')}  "
           f"effort {body.get('reasoning_effort', 'default')}  request #{delta['count']}")
     print(f"full request: {folder}/requests/")
     if delta["instructions"] is not None:
@@ -1100,7 +1319,7 @@ class StallWatch:
 
     def listen(self):
         url = self.server + "/api/event?directory=" + urllib.parse.quote(str(self.work))
-        auth = base64.b64encode(f"opencode:{server_password()}".encode()).decode()
+        auth = base64.b64encode(f"opencode:{password_for(self.work)}".encode()).decode()
         try:
             self.response = urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": "Basic " + auth}),
                                                    timeout=HARNESS_SECS)
@@ -1154,9 +1373,12 @@ class StallWatch:
         command = [OPENCODE, "run", "--server", self.server, "--agent", "webagent-bridge", "-m", self.model,
                    "--format", "json"]
         try:
-            result = subprocess.run(command, input="Reply with the single word OK. Do not use tools.", cwd=self.work,
+            rw, ro = opencode_binds(self.work)
+            result = subprocess.run(sandboxed(command, "opencode_bridge", rw, ro, cwd=self.work),
+                                    input="Reply with the single word OK. Do not use tools.", cwd=self.work,
                                     capture_output=True, text=True, timeout=PROBE_SECS,
-                                    env={**os.environ, "OPENCODE_SERVER_PASSWORD": server_password()})
+                                    env={**os.environ, "PWD": str(self.work),
+                                         "OPENCODE_SERVER_PASSWORD": password_for(self.work)})
         except subprocess.TimeoutExpired:
             return f"probe got no answer within {PROBE_SECS} s"
         events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
@@ -1218,7 +1440,9 @@ def opencode_turn_once(command, prompt, work, model, stub=None):
     # The prompt goes on stdin: a fresh session's full history can exceed the 128 KiB argument cap.
     # `opencode run` takes its directory from PWD, not the process cwd; without it every chat is /home/ar.
     started_ms = time.time() * 1000
-    process = start_harness(command, cwd=work, env={**os.environ, "PWD": str(work), "OPENCODE_SERVER_PASSWORD": server_password()})
+    rw, ro = opencode_binds(work, stub)
+    process = start_harness(sandboxed(command, "opencode_bridge", rw, ro, cwd=work), cwd=work,
+                            env={**os.environ, "PWD": str(work), "OPENCODE_SERVER_PASSWORD": password_for(work)})
     stop = lambda: interrupt(process)
     timer = threading.Timer(HARNESS_SECS, stop)
     timer.start()
@@ -1323,11 +1547,16 @@ def answer_opencode(call, folder, state, delta):
     body = call["body"]
     model = body.get("model", "")
     fresh = not resumable(state, "opencode_session", delta)
-    prompt = prompt_for(call, delta, fresh, listed=False)
     work = OPENCODE_HOME / folder.name
     work.mkdir(parents=True, exist_ok=True)
     (work / "tools.json").write_text(json.dumps([t["function"] for t in tools_of(body).values()]))
-    run = [OPENCODE, "run", "--server", opencode_server(work, model), "--agent", "webagent-bridge",
+    server = opencode_server(work, model)
+    # A session the store no longer has (cleaned up, or a store moved by the sandbox) would resume as
+    # an empty session of that id: start fresh with the whole conversation instead.
+    if not fresh and not opencode_session_exists(server, work, state["opencode_session"]):
+        fresh = True
+    prompt = prompt_for(call, delta, fresh, listed=False)
+    run = [OPENCODE, "run", "--server", server, "--agent", "webagent-bridge",
            "-m", model, "--format", "json"]
     command = run + ([] if fresh else ["-s", state["opencode_session"]])
     plan = checkpoint_plan(state, "opencode_checkpoint", delta, body) \
@@ -1375,7 +1604,7 @@ def answer_opencode(call, folder, state, delta):
     keep = {session, (state.get("opencode_checkpoint") or {}).get("session")}
     if replaced and replaced not in keep:
         delete_opencode_session(replaced, work, run[run.index("--server") + 1])
-    print(f"{call['id']}: answered chat {call.get('session')} with {body.get('model')} "
+    print(f"{call['id']}: answered chat {tag(call.get('session'))} with {body.get('model')} "
           f"({'fresh' if fresh else 'resumed'} session {session}, {len(calls)} tool call(s))")
 
 
@@ -1413,7 +1642,7 @@ def fork_opencode(call):
     calls = opencode_calls(stub)
     message = parse_reply(json.dumps({"content": text, "tool_calls": calls}), body)
     post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": opencode_usage(usage)})
-    print(f"{call['id']}: answered a fork of chat {call.get('session')} (session {session} -> {forked})")
+    print(f"{call['id']}: answered a fork of chat {tag(call.get('session'))} (session {session} -> {forked})")
     # WebAgent accepted the summary; the fork is spent.
     if forked and forked != session:
         delete_opencode_session(forked, work, server)
@@ -1453,7 +1682,12 @@ def answer(call):
         harness = HARNESSES.get(call.get("provider"))
         if not harness:
             raise RuntimeError(f"no harness for {call.get('provider')} on this client")
-        folder, state, delta = remember(call)
+        # Someone else's chat is answered only inside the sandbox (WebAgent never sends one otherwise;
+        # this is the client's own check of the same rule).
+        if not may_answer(call):
+            raise RuntimeError(f"refused: this client runs {call.get('provider')} outside the bridge sandbox, "
+                               "so it answers only the link owner's own chats")
+        folder, state, delta = remember(call, keep_copy=call.get("provider") == "muse_bridge")
         busy(call.get("session"), 1)
         try:
             harness(call, folder, state, delta)
@@ -1463,7 +1697,9 @@ def answer(call):
         print(f"{call['id']}: stopped; no reply sent", file=sys.stderr)
     except (Exception, SystemExit) as error:
         detail = str(error)[:300] or type(error).__name__
-        print(f"{call['id']}: {detail}", file=sys.stderr)
+        # The journal gets the kind of failure only; its text (which may quote a chat) goes to WebAgent.
+        print(f"{call['id']}: failed ({type(error).__name__}, {len(detail)} characters reported to WebAgent)",
+              file=sys.stderr)
         source = {"source": error.source, "category": error.category, "retry_after": error.retry_after} \
             if isinstance(error, HarnessFailure) else {"source": "harness"}
         if call["id"] in GONE:
@@ -1628,7 +1864,7 @@ def answer_claude(call, folder, state, delta):
     state["claude_session"] = output.get("session_id") or session
     save_state(folder, state)
     prune_claude_sessions(folder, state)
-    print(f"{call['id']}: answered chat {call.get('session')} ({'fresh' if fresh else 'resumed'} session {state['claude_session']})")
+    print(f"{call['id']}: answered chat {tag(call.get('session'))} ({'fresh' if fresh else 'resumed'} session {state['claude_session']})")
 
 
 # The CLI keeps every session it writes, so each fork and checkpoint leaves one behind.
@@ -1643,7 +1879,7 @@ def delete_opencode_session(session, work, server=None):
     command = [OPENCODE, "session", "delete", session] + (["--server", server] if server else ["--standalone"])
     try:
         done = subprocess.run(command, cwd=work if Path(work).is_dir() else None, capture_output=True, text=True,
-                              timeout=60, env={**os.environ, "OPENCODE_SERVER_PASSWORD": server_password()})
+                              timeout=60, env={**os.environ, "OPENCODE_SERVER_PASSWORD": password_for(work)})
     except (OSError, subprocess.TimeoutExpired):
         return False
     if done.returncode:
@@ -1699,7 +1935,7 @@ def fork_claude(call):
         shutil.rmtree(stub, ignore_errors=True)
     message = parse_reply(json.dumps({"content": output.get("result") or "", "tool_calls": calls}), body)
     post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": claude_usage(output, folder)})
-    print(f"{call['id']}: answered a fork of chat {call.get('session')} (session {session} -> {output.get('session_id')})")
+    print(f"{call['id']}: answered a fork of chat {tag(call.get('session'))} (session {session} -> {output.get('session_id')})")
     # WebAgent accepted the summary; the fork is spent.
     forked = output.get("session_id")
     if forked and forked != session:
@@ -1761,7 +1997,7 @@ def answer_muse(call, folder, state, delta):
     record(call, state, delta, started, ended)
     state["muse_session"] = state.get("muse_session") or f"muse-{call.get('session') or 'unknown'}"
     save_state(folder, state)
-    print(f"{call['id']}: answered chat {call.get('session')} with {body.get('model')} "
+    print(f"{call['id']}: answered chat {tag(call.get('session'))} with {body.get('model')} "
           f"({'fresh' if fresh else 'resumed'} session {state['muse_session']})")
 
 # ChatGPT Codex Bridge (prototype). `codex exec` answers each call headlessly, resumed per chat with
@@ -1781,11 +2017,32 @@ def toml_value(value):
     return json.dumps(value)
 
 
+# Codex's own tools switched off by its feature switches (hard settings, not the prompt): the shell
+# first, then the other tool families. Only names this codex lists are passed (check_sandbox).
+CODEX_OFF = ["shell_tool", "apps", "plugins", "browser_use", "browser_use_external", "computer_use",
+             "image_generation", "multi_agent", "goals", "skill_search", "tool_suggest", "hooks", "sleep_tool",
+             "in_app_browser", "shell_snapshot"]
+CODEX_FEATURES = None
+
+
+def codex_off():
+    """`--disable` flags and settings turning Codex's own tools off; none in personal-use mode."""
+    if "codex_bridge" not in confined():
+        return []
+    names = [f for f in CODEX_OFF if CODEX_FEATURES is None or f in CODEX_FEATURES]
+    return [flag for name in names for flag in ("--disable", name)] + \
+        ["-c", "web_search=" + toml_value("disabled"), "-c", "tools.view_image=false"]
+
+
+def codex_home():
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
 def codex_command(body, stub, then):
     """`codex exec` options for one call, then `then` (["-"], ["resume", T, "-"] or ["fork", T, "-"]);
     the prompt comes on stdin."""
     command = [CODEX, "exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
-               "-s", "read-only", "-m", body.get("model", ""),
+               *codex_off(), "-s", "read-only", "-m", body.get("model", ""),
                "-c", "developer_instructions=" + toml_value(CODEX_PROMPT),
                "-c", "mcp_servers.webagent.command=" + toml_value(sys.executable),
                "-c", "mcp_servers.webagent.args=" + toml_value(["-B", str(Path(__file__).resolve()), "mcp", str(stub)]),
@@ -1802,7 +2059,7 @@ def run_codex(command, prompt, folder):
     thread.started, item.completed (agent_message), turn.completed (usage), turn.failed and error."""
     # Images go in as attachments (as --image=PATH: the bare flag takes several values and would eat the next).
     command = command[:2] + [f"--image={image}" for image in re.findall(r"\[image: (/[^\]]+)\]", prompt)] + command[2:]
-    process = start_harness(command, cwd=folder)
+    process = start_harness(sandboxed(command, "codex_bridge", [folder, codex_home()], cwd=folder), cwd=folder)
     try:
         stdout, stderr = process.communicate(prompt, timeout=HARNESS_SECS)
     except subprocess.TimeoutExpired:
@@ -1850,7 +2107,7 @@ def answer_codex(call, folder, state, delta):
     record(call, state, delta, started, ended)
     state["codex_session"] = thread or state.get("codex_session")
     save_state(folder, state)
-    print(f"{call['id']}: answered chat {call.get('session')} ({'fresh' if fresh else 'resumed'} thread {state['codex_session']})")
+    print(f"{call['id']}: answered chat {tag(call.get('session'))} ({'fresh' if fresh else 'resumed'} thread {state['codex_session']})")
 
 
 def fork_codex(call):
@@ -1870,7 +2127,7 @@ def fork_codex(call):
         shutil.rmtree(stub, ignore_errors=True)
     message = parse_reply(json.dumps({"content": text, "tool_calls": calls}), body)
     post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage})
-    print(f"{call['id']}: answered a fork of chat {call.get('session')} (thread {session} -> {forked})")
+    print(f"{call['id']}: answered a fork of chat {tag(call.get('session'))} (thread {session} -> {forked})")
     if forked and forked != session:
         subprocess.run([CODEX, "delete", forked], capture_output=True, timeout=60)
 
@@ -1890,7 +2147,8 @@ ANTIGRAVITY_SETTINGS = {"toolPermission": "request-review", "permissions": {"all
 def run_antigravity(command, prompt, folder):
     """Run one `agy --print`; the prompt goes on stdin as one stream-json user message. Returns
     (conversation id, final text, usage) from the closing result event."""
-    process = start_harness(command, cwd=folder)
+    store = Path.home() / ".gemini" / "antigravity-cli"
+    process = start_harness(sandboxed(command, "antigravity_bridge", [folder, store], cwd=folder), cwd=folder)
     message = json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
     try:
         stdout, stderr = process.communicate(message, timeout=HARNESS_SECS)
@@ -1945,7 +2203,7 @@ def answer_antigravity(call, folder, state, delta):
     record(call, state, delta, started, ended)
     state["antigravity_session"] = conversation or state.get("antigravity_session")
     save_state(folder, state)
-    print(f"{call['id']}: answered chat {call.get('session')} ({'fresh' if fresh else 'resumed'} conversation {state['antigravity_session']})")
+    print(f"{call['id']}: answered chat {tag(call.get('session'))} ({'fresh' if fresh else 'resumed'} conversation {state['antigravity_session']})")
 
 
 # Gemini Bridge (prototype). `gemini -p` answers each call headlessly: a fresh chat starts a session
@@ -2019,7 +2277,7 @@ def answer_gemini(call, folder, state, delta):
     record(call, state, delta, started, ended)
     state["gemini_session"] = session
     save_state(folder, state)
-    print(f"{call['id']}: answered chat {call.get('session')} ({'fresh' if fresh else 'resumed'} session {session})")
+    print(f"{call['id']}: answered chat {tag(call.get('session'))} ({'fresh' if fresh else 'resumed'} session {session})")
 
 
 # Bridge provider -> harness that answers its calls. Each takes (call, folder, state, delta).
@@ -2030,6 +2288,10 @@ FORKERS = {"claude_bridge": fork_claude, "opencode_bridge": fork_opencode, "code
 
 
 def cmd_auto(session):
+    os.umask(0o077)
+    no_core_dumps()
+    ensure_runtime()
+    check_sandbox()
     reattach_servers()
     threading.Thread(target=reap_servers, daemon=True).start()
     threading.Thread(target=cleanup_scheduler, daemon=True).start()
@@ -2230,7 +2492,8 @@ def selftest():
     global post
     posted, real_post = [], post
     post = lambda path, payload, timeout=60, url=None: posted.append((path, payload))
-    muse_call = {"id": "m", "session": "s", "provider": "muse_bridge", "body": body, "fetched_at": time.time()}
+    muse_call = {"id": "m", "session": "s", "provider": "muse_bridge", "body": body, "fetched_at": time.time(),
+                 "owner_chat": True}
     reply = folder / "s" / "muse-inbox" / "m.reply.json"
 
     def agent():
@@ -2248,6 +2511,8 @@ def selftest():
         global FORK_SUPPORT
         FORK_SUPPORT = []
         answer({"id": "y", "session": "s", "provider": "claude_bridge", "fork": True, "body": body})
+        # Someone else's chat on an unsandboxed harness is refused before anything runs.
+        answer({"id": "z", "session": "s2", "provider": "muse_bridge", "owner_chat": False, "body": body})
     finally:
         post = real_post
     # Each call heartbeats as it starts; the replies follow.
@@ -2257,8 +2522,65 @@ def selftest():
     assert posted[0][1]["message"]["tool_calls"][0]["function"]["name"] == "file_list"
     assert posted[1][1] == {"id": "x", "error": "no harness for unknown_bridge on this client", "source": "harness"}
     assert posted[2][1] == {"id": "y", "error": "no session fork for claude_bridge on this client", "source": "harness"}
+    assert posted[3][1]["id"] == "z" and posted[3][1]["error"].startswith("refused: this client runs muse_bridge")
+    assert not (folder / "s2").exists()
     apply_settings({"heartbeat_seconds": 7, "stall_seconds": "x", "probe_seconds": 0})
     assert (HEARTBEAT_SECS, STALL_SECS, PROBE_SECS) == (7, 120, 30)
+    # Bridge sandbox (bridge hardening): the arguments hide /home and /var, bind only the folders
+    # given (read-only ones last), scrub the session bus, and keep the network.
+    global SANDBOX, PERSONAL, CODEX_FEATURES
+    inside, readonly = folder / "chat", folder / "stub.py"
+    readonly.write_text("")
+    args = sandbox_args([inside], [readonly], home=Path("/home/someone"), cwd=inside, bwrap="bwrap")
+    pairs = list(zip(args, args[1:]))
+    assert args[0] == "bwrap" and args[-1] == "--" and "--unshare-all" in args and "--share-net" in args
+    assert "--new-session" in args and "--die-with-parent" in args
+    assert ("--tmpfs", "/home") in pairs and ("--tmpfs", "/tmp") in pairs and ("--unsetenv", "DBUS_SESSION_BUS_ADDRESS") in pairs
+    assert args.index(str(readonly)) > args.index(str(inside)) > args.index("/home")
+    assert not any(a in args for a in ("/var/lib", "/run/user", "/run/docker.sock", "/root"))
+    assert ("--chdir", str(inside)) in pairs and ("--setenv", "HOME") in pairs
+    # Without a proven sandbox nothing is reported sandboxed, so only owner chats are answered.
+    saved = SANDBOX, PERSONAL, CODEX_FEATURES
+    SANDBOX, PERSONAL = None, False
+    assert confined() == [] and sandboxed(["x"], "codex_bridge") == ["x"]
+    assert may_answer({"provider": "codex_bridge", "owner_chat": True})
+    assert not may_answer({"provider": "codex_bridge", "owner_chat": False}) and not may_answer({"provider": "codex_bridge"})
+    SANDBOX = "bwrap"
+    assert may_answer({"provider": "codex_bridge"}) and not may_answer({"provider": "muse_bridge"})
+    assert not may_answer({"provider": "claude_bridge"})
+    # Codex's own tools are off by its switches when sandboxed, as before in personal-use mode.
+    CODEX_FEATURES = ["shell_tool", "apps", "web_search_request"]
+    command = codex_command({"model": "m"}, folder, ["-"])
+    assert ("--disable", "shell_tool") in list(zip(command, command[1:])) and "web_search=\"disabled\"" in command
+    PERSONAL = True
+    assert confined() == [] and "--disable" not in codex_command({"model": "m"}, folder, ["-"])
+    # Missing bubblewrap refuses to start, naming it; personal-use mode starts without it.
+    real_which, shutil.which = shutil.which, lambda name: None if name == "bwrap" else real_which(name)
+    try:
+        PERSONAL = False
+        try:
+            check_sandbox()
+            raise AssertionError("started without bubblewrap")
+        except SystemExit as stop:
+            assert "bubblewrap" in str(stop)
+        PERSONAL = True
+        check_sandbox()
+    finally:
+        shutil.which = real_which
+        SANDBOX, PERSONAL, CODEX_FEATURES = saved
+    # Where bubblewrap exists, the real probe must see none of the account.
+    if shutil.which("bwrap"):
+        probe = Path(tempfile.mkdtemp(prefix="probe-", dir=folder))
+        done = subprocess.run(sandbox_args([probe], home=REAL_HOME, bwrap=shutil.which("bwrap"))
+                              + [sys.executable, "-I", "-c", SANDBOX_PROBE, str(REAL_HOME), str(ROOT), str(probe)],
+                              capture_output=True, text=True, timeout=30)
+        assert done.stdout.strip() == "ok", done.stdout + done.stderr
+    # Chat ids never reach logs or timing records in the clear.
+    assert tag("chat-1") != "chat-1" and len(tag("chat-1")) == 10 and tag(None) == "-"
+    # Each chat's OpenCode server has its own password (a fixed master here: no file is written).
+    global SERVER_PASSWORD
+    SERVER_PASSWORD = SERVER_PASSWORD or "selftest-master"
+    assert password_for("/a") != password_for("/b") and password_for("/a") == password_for("/a")
     print("selftest ok")
 
 
@@ -2268,8 +2590,8 @@ def selftest():
 # Active chats keep only their newest request copies (a debugging record).
 CLEANUP_FILE = ROOT / "cleanup.json"
 CLEANUP_LOG = ROOT / "cleanup.jsonl"
-CLEANUP_DEFAULTS = {"enabled": True, "max_idle_hours": 24, "keep_requests_per_chat": 2,
-                    "schedule": ["daily 03:00"]}
+CLEANUP_DEFAULTS = {"enabled": True, "max_idle_hours": 2, "keep_requests_per_chat": 1,
+                    "schedule": ["every 1h"]}
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
@@ -2327,6 +2649,13 @@ def cleanup(dry_run=False):
                 continue
             for session in filter(None, ids):
                 sessions += delete_opencode_session(session, OPENCODE_HOME / chat.name)
+            # Codex keeps every thread in its own store; a removed chat's thread goes with it.
+            if state.get("codex_session") and (Path(CODEX).exists() or shutil.which("codex")):
+                try:
+                    sessions += not subprocess.run([CODEX, "delete", state["codex_session"]],
+                                                   capture_output=True, timeout=60).returncode
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
             project = claude_project(chat)
             if project.is_dir():
                 sessions += len(list(project.glob("*.jsonl")))
@@ -2447,7 +2776,8 @@ if __name__ == "__main__":
         cmd_next(session)
     elif args[:1] == ["reply"] and len(args) == 3:
         cmd_reply(args[1], args[2])
-    elif args[:1] == ["auto"]:
+    elif args[:1] == ["auto"] and args[1:] in ([], ["--personal-own-tools"]):
+        PERSONAL = args[1:] == ["--personal-own-tools"]
         cmd_auto(session)
     elif args[:1] == ["mcp"] and len(args) == 2:
         mcp_stub(args[1])

@@ -559,9 +559,27 @@ async fn an_agents_bridge_model_answers_everyone_the_agent_admits() {
                 .map(|c| c.unwrap().connection_id)
         }
     };
+    // Bridge hardening (2026-11-24): only the link owner's own chats count as the owner's, so
+    // only they may reach a client running outside the sandbox.
+    let owner_chat = |user: String| {
+        let app = app.clone();
+        let run = run(&user);
+        async move {
+            app.run_candidate(&run)
+                .await
+                .unwrap()
+                .unwrap()
+                .owner_chat(&user)
+        }
+    };
     for user in ["admin".to_owned(), member.clone(), guest.clone()] {
         assert_eq!(answering(user.clone()).await.unwrap(), "one", "{user}");
     }
+    let link_owner = catalog.connections["one"].owner_id.clone();
+    for user in ["admin".to_owned(), member.clone(), guest.clone()] {
+        assert_eq!(owner_chat(user.clone()).await, user == link_owner, "{user}");
+    }
+    assert!(!owner_chat(guest.clone()).await);
     assert!(answering(outsider.clone()).await.is_err());
     // The member's own link for the same model on this agent answers the member only.
     let mut own = catalog.clone();
@@ -588,6 +606,9 @@ async fn an_agents_bridge_model_answers_everyone_the_agent_admits() {
         .await
         .unwrap();
     assert_eq!(answering(member.clone()).await.unwrap(), "mine");
+    // On their own link the member is the owner; the visitor still is not.
+    assert!(owner_chat(member.clone()).await);
+    assert!(!owner_chat(guest.clone()).await);
     assert_eq!(answering(guest.clone()).await.unwrap(), "one");
     assert_eq!(answering("admin".into()).await.unwrap(), "one");
     // A revoked agent link is refused for everyone, as for any model.

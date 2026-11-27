@@ -132,6 +132,13 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
                     tokens["bridge_clients"] = serde_json::json!(clients);
                 }
             }
+            // Only the link owner's own chats may reach an unsandboxed (personal-use) client;
+            // a run without a recorded requester is not the owner's (fail closed).
+            if selection.provider.is_bridge() {
+                let requester = run["requester_user_id"].as_str().unwrap_or("");
+                tokens["bridge_owner_chat"] =
+                    serde_json::json!(candidate.as_ref().is_some_and(|c| c.owner_chat(requester)));
+            }
             Ok(tokens)
         }
     }
@@ -185,13 +192,15 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         {
             return Err(anyhow!("Candidate grant revoked"));
         }
-        let candidate = plan
+        let mut candidate = plan
             .authorize_candidate(
                 state.candidate_index,
                 &catalog.entries,
                 &catalog.connections,
             )?
             .clone();
+        // The live owner, not the one recorded when the plan was made (`Candidate::owner_chat`).
+        candidate.connection_owner_id = model_owner.to_owned();
         // A bridge model on the agent answers every caller the agent admits, like any other
         // model (owner decision 2026-11-23; the Model page warns that it runs on one person's
         // account). A caller with their own link for the same model on this agent uses theirs,

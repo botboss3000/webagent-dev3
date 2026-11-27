@@ -101,6 +101,38 @@ computer, the agent Model page shows a standing warning under any bridge model h
 ("recommended for personal use only"), stronger when the agent is open to others or has the website
 widget on. Bridge links are still not offered to other owners' agents or published in the app catalog.
 
+**Sandboxed clients for other people's chats** (bridge hardening, 2026-11-24). A run marks its
+bridge call as the link owner's own chat only when its requester owns the link (a run without a
+requester is not). Each client reports with every poll which providers it runs inside its sandbox
+(`harness-bridge.py`: OpenCode, Codex and Antigravity under bubblewrap, own tools off; it refuses
+to start without a working sandbox unless started with `--personal-own-tools`). Someone else's chat
+is offered only to a client that reported the sandbox for that provider within
+`client_online_seconds`; with none online it fails at once as "model unavailable" (so it moves to
+the backup model). The link owner's own chats go to any client. Claude, Gemini and Muse clients
+never report a sandbox, so they answer only their owner's chats.
+
+What the sandbox does not cover (residual risks):
+- It shares the computer's network: services listening on localhost, the local network and the
+  tailnet are reachable from inside (reaching them needs a command-running tool, which is off or
+  refused for every sandboxed harness).
+- It binds `/etc` read-only as a whole, so a harness can read the computer's world-readable
+  configuration files (for example service settings and host names; no password hashes or other
+  root-only files).
+- The server takes the computer's own report that it runs sandboxed. The link owner controls that
+  computer, so this protects the owner's visitors from accidents and from a harness, not from the
+  owner.
+- One harness store per bridge: the chats of everyone who uses one link share that harness's own
+  store on the computer (OpenCode's database, Codex's thread files, Antigravity's conversations),
+  holding each chat's harness-side conversation. A separate store per chat would also need a sign-in
+  per chat (OpenCode keeps its sign-in in the same database). Only the harness program reads it: its
+  own tools are off or refused and the sandbox shows nothing else. Idle chats' sessions are deleted
+  with the chat (OpenCode, Claude, Codex; not Antigravity, which has no delete command).
+
+**Parallel calls per link.** A link runs at most `max_parallel_calls_per_link` = 4 calls at once
+(offered within their lease or claimed with a live heartbeat; 0 = no limit). A further call waits
+in the queue for a place up to `busy_wait_seconds` = 600, then fails as temporary ("Bridge link
+busy") and follows the usual retry and backup steps.
+
 **Online and offline.** The script keeps a request open to WebAgent at all times (each held up to
 `poll_hold_seconds` = 10). A bridge with no request seen for `client_online_seconds` = 120 shows as
 offline on the Models page.
@@ -111,7 +143,7 @@ offline on the Models page.
 | Call not picked up | `unclaimed_call_seconds` = 15 | If any script checked in since the call was queued: temporary failure, retried. Otherwise: bridge offline, switch at once |
 | Call fetched but never confirmed | `offer_lease_seconds` = 15 (plus the 15 above) | Same rule as above |
 | Script stopped sending progress signals | `heartbeat_timeout_seconds` = 15 (script sends one every `client.heartbeat_seconds` = 5) | Same rule: no check-in since the last signal means the script is gone, so switch at once |
-| Script running but no reply at all | `answer_seconds` = 1800 | Temporary failure "Bridge reply timed out" |
+| Script running but no reply at all, heartbeats or not | `answer_seconds` = 1800 after the call was taken | Temporary failure "Bridge reply timed out" (the server's clean-up keeps the call `unclaimed_call_seconds` longer, so this is the verdict, not "offline") |
 
 All bridge timers are in `config/models/models-runtime.json` (`harness_bridge`, live). The script
 receives the `client` values with every request, so changing them needs no reinstall.

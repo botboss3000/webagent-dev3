@@ -43,7 +43,21 @@ pub struct Bridge {
     pub store_poll_ms: u64,
     /// A heartbeating client that goes quiet this long has stopped responding.
     pub heartbeat_timeout_seconds: u64,
+    /// Calls one link (one person's bridge account) runs at once; further calls wait. 0 = no limit.
+    #[serde(default = "default_max_parallel_calls_per_link")]
+    pub max_parallel_calls_per_link: u64,
+    /// How long a call waits for a free place on a link at its limit before it fails as busy.
+    #[serde(default = "default_busy_wait_seconds")]
+    pub busy_wait_seconds: u64,
     pub client: BridgeClient,
+}
+
+fn default_max_parallel_calls_per_link() -> u64 {
+    4
+}
+
+fn default_busy_wait_seconds() -> u64 {
+    600
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -75,6 +89,8 @@ impl Default for Settings {
                 pairing_code_seconds: 600,
                 store_poll_ms: 100,
                 heartbeat_timeout_seconds: 15,
+                max_parallel_calls_per_link: default_max_parallel_calls_per_link(),
+                busy_wait_seconds: default_busy_wait_seconds(),
                 client: BridgeClient {
                     heartbeat_seconds: 5,
                     stall_seconds: 120,
@@ -147,6 +163,14 @@ impl Settings {
                 "harness_bridge.heartbeat_timeout_seconds must be at most 1800",
             ),
             (
+                b.max_parallel_calls_per_link <= 64,
+                "harness_bridge.max_parallel_calls_per_link must be 0-64 (0 = no limit)",
+            ),
+            (
+                b.busy_wait_seconds >= b.unclaimed_call_seconds && b.busy_wait_seconds < b.answer_seconds,
+                "harness_bridge.busy_wait_seconds must be at least unclaimed_call_seconds and below answer_seconds",
+            ),
+            (
                 (10..=3600).contains(&c.stall_seconds),
                 "harness_bridge.client.stall_seconds must be 10-3600",
             ),
@@ -192,5 +216,25 @@ mod tests {
         let mut settings = Settings::default();
         settings.harness_bridge.client.harness_seconds = 1800;
         assert!(settings.validate().is_err());
+        let mut settings = Settings::default();
+        settings.harness_bridge.max_parallel_calls_per_link = 65;
+        assert!(settings.validate().is_err());
+        let mut settings = Settings::default();
+        settings.harness_bridge.busy_wait_seconds = 1800;
+        assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn a_file_without_the_link_limit_gets_its_defaults() {
+        let mut value: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../../../../config/models/models-runtime.json"
+        ))
+        .unwrap();
+        let bridge = value["harness_bridge"].as_object_mut().unwrap();
+        bridge.remove("max_parallel_calls_per_link");
+        bridge.remove("busy_wait_seconds");
+        let parsed = Settings::parse(&serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!(parsed.harness_bridge.max_parallel_calls_per_link, 4);
+        assert_eq!(parsed.harness_bridge.busy_wait_seconds, 600);
     }
 }

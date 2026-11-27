@@ -58,6 +58,44 @@ fn forks_recently(seen: &Value, provider: &str, at: u64, b: &Bridge) -> bool {
     recently_seen(seen["fork"][provider].as_u64(), at, b)
 }
 
+/// Whether a process polling this link recently reported running `provider`'s harness inside
+/// the bridge sandbox (`confined` in the link's seen record, like `fork`). A client in
+/// personal-use mode, an older client and Muse never report it.
+fn confined_recently(seen: &Value, provider: &str, at: u64, b: &Bridge) -> bool {
+    recently_seen(seen["confined"][provider].as_u64(), at, b)
+}
+
+/// Bridge hardening (2026-11-24): someone else's chat (a member's, a website visitor's) goes only
+/// to a process that runs the call's harness in the sandbox; only the link owner's own chats may
+/// reach an unsandboxed one. A call without the mark is not the owner's (fail closed).
+fn may_take(call: &Value, confined: &[String]) -> bool {
+    call["owner_chat"] == true
+        || confined
+            .iter()
+            .any(|p| call["provider"].as_str() == Some(p.as_str()))
+}
+
+/// A call a client is working on or about to: claimed with a live heartbeat (or none yet within
+/// the answer window), or offered within its lease. Counted against the link's parallel limit.
+fn running(call: &Value, at: u64, b: &Bridge) -> bool {
+    let since = |field: &str| call[field].as_u64().unwrap_or(0);
+    match call["state"].as_str() {
+        Some("offered") => at <= since("offered") + b.offer_lease_seconds,
+        Some("claimed") => match call["progress"].as_u64() {
+            Some(beat) => at <= beat + b.heartbeat_timeout_seconds,
+            None => at <= since("claimed") + b.answer_seconds,
+        },
+        _ => false,
+    }
+}
+
+/// Whether the link already runs `max_parallel_calls_per_link` calls (0 = no limit).
+fn at_limit(calls: &[Value], at: u64, b: &Bridge) -> bool {
+    b.max_parallel_calls_per_link > 0
+        && calls.iter().filter(|call| running(call, at, b)).count() as u64
+            >= b.max_parallel_calls_per_link
+}
+
 /// Whether `client` may take the call: a call naming clients goes only to those.
 fn offered_to(call: &Value, client: &str) -> bool {
     call["clients"]
@@ -95,7 +133,9 @@ fn stale(call: &Value, at: u64, b: &Bridge) -> bool {
     match call["state"].as_str() {
         Some("pending") => at > since("created") + b.unclaimed_call_seconds,
         Some("offered") => at > since("offered") + b.offer_lease_seconds + b.unclaimed_call_seconds,
-        Some("claimed") => at > since("claimed") + b.answer_seconds,
+        // Past the exchange's own deadline, so the waiting run reports "reply timed out", not
+        // "offline" after this sweep removed the call under it.
+        Some("claimed") => at > since("claimed") + b.answer_seconds + b.unclaimed_call_seconds,
         Some("cancelled") => at > since("cancelled") + b.unclaimed_call_seconds,
         _ => at > since("created") + 2 * b.answer_seconds,
     }
@@ -153,12 +193,24 @@ impl BridgeQueue for Queue {
                     "No bridge client for this model can fork a session",
                 ));
             }
+            // Someone else's chat needs a sandboxed client; without one it moves to the backup
+            // model at once instead of waiting for a client that will never take it.
+            if !call.owner_chat
+                && !confined_recently(&seen, provider.as_str().unwrap_or(""), now(), &bridge())
+            {
+                return Err(typed_failure(
+                    FailureKind::ModelUnavailable,
+                    false,
+                    "No sandboxed bridge client is running for this model; a client in \
+                     personal-use mode answers only its owner's chats",
+                ));
+            }
             let id = Uuid::new_v4().to_string();
             let key = format!("{CALLS}{link}:{id}");
             self.0
                 .put(&body_key(&key), &json!({"body":call.body}))
                 .await?;
-            self.0.put(&key, &json!({"id":id,"session":call.session,"provider":call.provider,"fork":call.fork,"clients":call.clients,"state":"pending","created":now()})).await?;
+            self.0.put(&key, &json!({"id":id,"session":call.session,"provider":call.provider,"fork":call.fork,"owner_chat":call.owner_chat,"clients":call.clients,"state":"pending","created":now()})).await?;
             // Stop usually drops this future rather than firing `call.cancel`; the guard settles
             // the call either way.
             let mut guard = Abandoned {
@@ -182,9 +234,21 @@ impl BridgeQueue for Queue {
                     let Some(doc) = self.0.get(&key).await? else { return Err(offline()) };
                     // A timed-out step: when it began, and the retryable failure if clients still poll.
                     let since = |field: &str| doc[field].as_u64().unwrap_or(0);
+                    // Not picked up because the link is at its parallel limit: wait for a place,
+                    // up to busy_wait_seconds, instead of failing as not picked up.
+                    let busy = doc["state"] == "pending"
+                        && now() > since("created") + b.unclaimed_call_seconds
+                        && at_limit(&self.0.list(&format!("{CALLS}{link}:")).await?, now(), &b);
+                    if busy && now() <= since("created") + b.busy_wait_seconds {
+                        continue;
+                    }
                     let lapse = match doc["state"].as_str() {
                         Some("replied") => return Ok(doc["reply"].clone()),
                         Some("failed") => return Err(failure_of(&doc)),
+                        Some("pending") if busy =>
+                            (since("created"), format!(
+                                "Bridge link busy: {} calls already running (max_parallel_calls_per_link)",
+                                b.max_parallel_calls_per_link)),
                         Some("pending") if now() > since("created") + b.unclaimed_call_seconds =>
                             (since("created"), "Bridge call not picked up; a client polled since, retrying".to_owned()),
                         Some("offered") if stale(&doc, now(), &b) =>
@@ -194,7 +258,9 @@ impl BridgeQueue for Queue {
                         Some("claimed") if doc["progress"].as_u64().is_some_and(|beat| now() > beat + b.heartbeat_timeout_seconds) =>
                             (since("progress"), format!(
                                 "Bridge client stopped responding (no heartbeat for {} s)", b.heartbeat_timeout_seconds)),
-                        Some("claimed") if doc["progress"].is_null() && now() > since("claimed") + b.answer_seconds =>
+                        // The whole answer window caps a claimed call, heartbeats or not: a client
+                        // that beats forever without answering (a stuck harness) cannot hold the run.
+                        Some("claimed") if now() > since("claimed") + b.answer_seconds =>
                             return Err(typed_failure(FailureKind::Transient, false, "Bridge reply timed out")),
                         _ => continue,
                     };
@@ -305,6 +371,8 @@ struct Caller {
     instance: String,
     /// Bridge providers whose sessions this process reports it can fork.
     fork: Vec<String>,
+    /// Bridge providers whose harness this process reports running inside the bridge sandbox.
+    confined: Vec<String>,
 }
 
 /// Admit only a paired client's secret; the body names the calling process.
@@ -332,11 +400,30 @@ async fn admit(store: &Store, headers: &HeaderMap, input: &Value) -> Result<Call
         .filter(|name| matches!(*name, "claude_bridge" | "opencode_bridge" | "codex_bridge"))
         .map(str::to_owned)
         .collect();
+    // Muse answers through a live agent outside any sandbox, so it is never confined.
+    let confined = input["confined"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| {
+            matches!(
+                *name,
+                "claude_bridge"
+                    | "opencode_bridge"
+                    | "codex_bridge"
+                    | "antigravity_bridge"
+                    | "gemini_bridge"
+            )
+        })
+        .map(str::to_owned)
+        .collect();
     Ok(Caller {
         link: admission["link"].as_str().unwrap_or("").to_owned(),
         client: admission["client"].as_str().unwrap_or("").to_owned(),
         instance: instance.to_owned(),
         fork,
+        confined,
     })
 }
 
@@ -357,8 +444,15 @@ async fn mark_seen(app: &App, caller: &Caller) -> Result<(), ApiError> {
     for provider in &caller.fork {
         fork.insert(provider.clone(), json!(at));
     }
+    let mut confined = previous["confined"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    for provider in &caller.confined {
+        confined.insert(provider.clone(), json!(at));
+    }
     app.store
-        .put(&seen_key, &json!({"at":at,"fork":fork}))
+        .put(&seen_key, &json!({"at":at,"fork":fork,"confined":confined}))
         .await?;
     let key = format!("{CLIENTS}{}:{}", caller.link, caller.client);
     if let Some(mut client) = app.store.get(&key).await? {
@@ -405,7 +499,10 @@ pub async fn next(
         if actionable {
             let _guard = app.gate.lock().await;
             let mut cancelled = Vec::new();
-            for mut call in app.store.list(&format!("{CALLS}{}:", caller.link)).await? {
+            let calls = app.store.list(&format!("{CALLS}{}:", caller.link)).await?;
+            // At the link's parallel limit no new call is offered; waiting calls stay queued.
+            let full = at_limit(&calls, now(), &b);
+            for mut call in calls {
                 let key = format!(
                     "{CALLS}{}:{}",
                     caller.link,
@@ -420,8 +517,10 @@ pub async fn next(
                     cancelled.push(call["id"].clone());
                     continue;
                 }
-                if !open(&call, now(), &b)
+                if full
+                    || !open(&call, now(), &b)
                     || !offered_to(&call, &caller.client)
+                    || !may_take(&call, &caller.confined)
                     || session.is_some_and(|s| call["session"] != s)
                 {
                     continue;
@@ -448,7 +547,7 @@ pub async fn next(
                 call["instance"] = json!(caller.instance);
                 app.store.put(&key, &call).await?;
                 return Ok(Json(
-                    json!({"call":{"id":call["id"],"session":call["session"],"provider":call["provider"],"body":body,"fork":call["fork"] == true},"cancelled":cancelled,"settings":settings}),
+                    json!({"call":{"id":call["id"],"session":call["session"],"provider":call["provider"],"body":body,"fork":call["fork"] == true,"owner_chat":call["owner_chat"] == true},"cancelled":cancelled,"settings":settings}),
                 ));
             }
             if !cancelled.is_empty() {
@@ -763,6 +862,7 @@ mod body_tests {
                         provider: ProviderId::MuseBridge,
                         body: json!({"messages":[{"role":"user","content":"large request"}]}),
                         fork: false,
+                        owner_chat: true,
                         cancel: tokio_util::sync::CancellationToken::new(),
                     })
                     .await
@@ -928,6 +1028,82 @@ mod tests {
         assert!(kind(json!({"error":"crash"}))
             .2
             .starts_with("Bridge client failed"));
+    }
+
+    /// Bridge hardening: another person's chat goes only to a process that reported the sandbox
+    /// for the call's provider; the owner's own chat may go to any process of the link.
+    #[test]
+    fn only_owner_chats_reach_an_unsandboxed_client() {
+        let sandboxed = vec!["codex_bridge".to_owned()];
+        let visitor = json!({"provider":"codex_bridge","owner_chat":false});
+        let unmarked = json!({"provider":"codex_bridge"});
+        let owner = json!({"provider":"codex_bridge","owner_chat":true});
+        assert!(super::may_take(&visitor, &sandboxed));
+        assert!(!super::may_take(&visitor, &[]));
+        assert!(!super::may_take(&unmarked, &[]));
+        assert!(super::may_take(&owner, &[]));
+        // Sandboxed for another provider only: still refused.
+        assert!(!super::may_take(&visitor, &["opencode_bridge".to_owned()]));
+        let b = webagent_models::settings::Settings::default().harness_bridge;
+        let seen = json!({"at":1000,"confined":{"codex_bridge":1000}});
+        assert!(super::confined_recently(&seen, "codex_bridge", 1000, &b));
+        assert!(!super::confined_recently(
+            &seen,
+            "antigravity_bridge",
+            1000,
+            &b
+        ));
+        assert!(!super::confined_recently(
+            &seen,
+            "codex_bridge",
+            1001 + b.client_online_seconds,
+            &b
+        ));
+        assert!(!super::confined_recently(
+            &json!({"at":1000}),
+            "codex_bridge",
+            1000,
+            &b
+        ));
+    }
+
+    /// The parallel limit counts offered calls within their lease and claimed calls with a live
+    /// heartbeat; 0 means no limit.
+    #[test]
+    fn the_parallel_limit_counts_only_live_calls() {
+        let mut b = webagent_models::settings::Settings::default().harness_bridge;
+        b.max_parallel_calls_per_link = 2;
+        let at = 10_000;
+        let live = json!({"state":"claimed","claimed":at - 50,"progress":at - 1});
+        let silent = json!({"state":"claimed","claimed":at - 50,"progress":at - 1 - b.heartbeat_timeout_seconds});
+        let offered = json!({"state":"offered","offered":at});
+        let pending = json!({"state":"pending","created":at});
+        assert!(!super::at_limit(
+            &[live.clone(), silent.clone(), pending.clone()],
+            at,
+            &b
+        ));
+        assert!(super::at_limit(
+            &[live.clone(), offered.clone(), pending],
+            at,
+            &b
+        ));
+        b.max_parallel_calls_per_link = 0;
+        assert!(!super::at_limit(&[live, offered], at, &b));
+    }
+
+    /// The sweep leaves a claimed call until after the exchange's own answer deadline, so the run
+    /// reports "reply timed out" rather than "offline".
+    #[test]
+    fn claimed_calls_outlive_the_answer_deadline() {
+        let b = webagent_models::settings::Settings::default().harness_bridge;
+        let claimed = json!({"state":"claimed","claimed":1000,"progress":1000 + b.answer_seconds});
+        assert!(!super::stale(&claimed, 1001 + b.answer_seconds, &b));
+        assert!(super::stale(
+            &claimed,
+            1001 + b.answer_seconds + b.unclaimed_call_seconds,
+            &b
+        ));
     }
 
     #[test]

@@ -39,6 +39,7 @@ try{
   await mount('b',false);
   assert.equal(await standing().count(),1,'a bridge model in a role shows the warning');
   assert.match(await standing().textContent(),/In use: Fixture bridge\. Bridge models are recommended for personal use only/);
+  assert.match(await standing().textContent(),/A computer started in personal-use mode .* answers only your own chats/);
   assert.equal(await standing().evaluate(el=>el.classList.contains('is-shared')),false);
   await mount('d',false);
   assert.equal(await standing().count(),0,'no warning while only a non-bridge model holds a role');

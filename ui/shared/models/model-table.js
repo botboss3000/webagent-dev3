@@ -76,14 +76,20 @@ function esc(s) {
   ));
 }
 const OPENCODE_BRIDGE_NOTE = "Free models (opencode/…) answer only while OpenCode's own tools stay switched on, "
-  + 'so the bridge client keeps them on but rejects every tool use. OpenCode limits free use and may end it at any time. '
+  + 'so the bridge client keeps them on but rejects every tool use, inside a sandbox that sees only the chat\'s own folder. '
+  + 'OpenCode limits free use and may end it at any time. '
   + "OpenCode Go models (opencode-go/…) count against your Go plan's usage limits.";
 // BRIDGE-SHARING: a bridge model answers everyone its agent admits, on one person's own
 // account and harness, so it carries a standing warning wherever it can be chosen. The test
 // model (`loadtest`) runs on the server and is not a bridge for this purpose.
 const BRIDGE_SHARING_WARNING = 'Bridge models are recommended for personal use only. This model runs through '
   + "one person's own account and tool. On an agent that other people or website visitors use, their "
-  + 'conversations go through that account, and data could leak between users.';
+  + 'conversations go through that account, and data could leak between users. Other people\'s chats are '
+  + 'answered only by a paired computer that runs the bridge in its sandbox, with the program\'s own tools off. '
+  + 'A computer started in personal-use mode (--personal-own-tools: the program\'s own tools on, no sandbox) '
+  + 'answers only your own chats; other people\'s then move to the backup model. The sandbox still shares that '
+  + 'computer\'s network, everyone\'s chats on one link share the program\'s own session store there, and '
+  + 'WebAgent relies on that computer\'s own report that it is sandboxed.';
 const BRIDGE_SHARED_AGENT = 'This agent is open to other people or website visitors. ';
 const isBridgeRow = p => String(p?.provider || '').endsWith('_bridge');
 function bridgeSharingWarning(shared, lead = '') {

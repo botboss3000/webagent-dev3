@@ -193,6 +193,50 @@
       "notes": "At least twice client.heartbeat_seconds."
     },
     {
+      "id": "models.bridge.max_parallel_calls_per_link",
+      "description": "How many calls one bridge link (one person's bridge account and computer) answers at once; further calls wait for a free place.",
+      "type": "integer",
+      "pointer": "/harness_bridge/max_parallel_calls_per_link",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let a bridge answer 8 calls at once",
+        "no limit on parallel bridge calls"
+      ],
+      "areas": [
+        "models",
+        "bridge",
+        "capacity"
+      ],
+      "min": 0,
+      "max": 64,
+      "bounds": "validator",
+      "notes": "0 = no limit. Protects the owner's harness quota and computer from one busy agent."
+    },
+    {
+      "id": "models.bridge.busy_wait_seconds",
+      "description": "How long a bridge call waits for a free place on a link at its parallel-call limit before it fails as busy (then retried or moved to the backup model).",
+      "type": "integer",
+      "pointer": "/harness_bridge/busy_wait_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "fail busy bridge calls over to the backup model after 2 minutes"
+      ],
+      "areas": [
+        "models",
+        "bridge",
+        "capacity"
+      ],
+      "unit": "seconds",
+      "min": 15,
+      "max": 7199,
+      "bounds": "validator",
+      "notes": "At least unclaimed_call_seconds, below answer_seconds."
+    },
+    {
       "id": "models.bridge.client.heartbeat_seconds",
       "description": "How often a bridge client reports that a call is still running.",
       "type": "integer",

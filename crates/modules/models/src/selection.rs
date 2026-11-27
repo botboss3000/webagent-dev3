@@ -694,6 +694,14 @@ pub struct Candidate {
 }
 
 impl Candidate {
+    /// Whether a call for `requester` on this candidate is the link owner's own chat. Only such
+    /// calls may reach a bridge client running outside its sandbox (personal-use mode, the
+    /// harness's own tools on). `connection_owner_id` must come from the live catalog
+    /// (`run_candidate` sets it); an empty requester or owner is never the owner.
+    pub fn owner_chat(&self, requester: &str) -> bool {
+        !requester.is_empty() && requester == self.connection_owner_id
+    }
+
     /// For a bridge candidate on someone else's link: the same model on `requester`'s own link
     /// in this agent's roster, usable for `role`, so their chats run on their own account.
     /// `None` when the candidate is not a bridge, is already theirs, or they have no such link;

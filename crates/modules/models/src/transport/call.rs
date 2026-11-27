@@ -82,6 +82,7 @@ enum ReadyTransport<'a> {
         fork: bool,
         link: &'a str,
         clients: Vec<String>,
+        owner_chat: bool,
     },
 }
 
@@ -426,6 +427,8 @@ impl<'a> ValidatedCall<'a> {
                     .flatten()
                     .filter_map(|id| id.as_str().map(str::to_owned))
                     .collect(),
+                // Set by `tokens_for` only when the requester owns the link; fails closed.
+                owner_chat: tokens["bridge_owner_chat"] == true,
             },
         };
         Ok(ReadyCall {
@@ -467,6 +470,7 @@ impl Provider {
                 fork,
                 link,
                 clients,
+                owner_chat,
             } => {
                 if provider == ProviderId::Loadtest {
                     let (message, wait) = super::loadtest::reply(&body);
@@ -497,6 +501,7 @@ impl Provider {
                         provider,
                         body,
                         fork,
+                        owner_chat,
                         cancel,
                     })
                     .await?;
@@ -685,14 +690,15 @@ mod tests {
     /// A bridge call reaches the host queue as a compatible body and its reply is validated like a stream.
     #[tokio::test]
     async fn bridge_calls_round_trip_through_the_host_queue() {
-        struct Fake(std::sync::Mutex<Option<(String, String, Value)>>);
+        struct Fake(std::sync::Mutex<Option<(String, String, Value, bool)>>);
         impl super::super::BridgeQueue for Fake {
             fn exchange(
                 &self,
                 call: super::super::BridgeCall,
             ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value>> + Send + '_>>
             {
-                *self.0.lock().unwrap() = Some((call.link, call.session, call.body));
+                *self.0.lock().unwrap() =
+                    Some((call.link, call.session, call.body, call.owner_chat));
                 Box::pin(async {
                     Ok(json!({"message":{"role":"assistant","content":"",
                     "tool_calls":[{"id":"call_1","type":"function","function":{"name":"read","arguments":"{}"}}]}}))
@@ -731,11 +737,32 @@ mod tests {
             .unwrap();
         assert_eq!(result["output"][0]["type"], "function_call");
         assert_eq!(result["output"][0]["name"], "read");
-        let (link, session, body) = fake.0.lock().unwrap().take().unwrap();
+        let (link, session, body, owner_chat) = fake.0.lock().unwrap().take().unwrap();
         assert_eq!((link.as_str(), session.as_str()), ("link", "chat"));
+        // No owner mark in the credential: not the owner's chat (sandboxed clients only).
+        assert!(!owner_chat);
         assert_eq!(body["model"], "claude-opus-5-5");
         assert_eq!(body.get("reasoning_effort").and_then(Value::as_str), effort);
         assert_eq!(body["tools"][0]["function"]["name"], "read");
+        // The owner mark set by `tokens_for` reaches the queue.
+        let owner_tokens = json!({"api_key":"link","bridge_owner_chat":true});
+        let ready = CallDraft::new(
+            &selection,
+            vec![json!({"role":"user","content":"hi"})],
+            vec![],
+            "chat",
+            "guide",
+        )
+        .validate()
+        .unwrap()
+        .bind_credentials(&owner_tokens, &CancellationToken::new())
+        .unwrap();
+        let (sender, _receiver) = mpsc::channel(1);
+        provider
+            .dispatch(ready, sender, CancellationToken::new())
+            .await
+            .unwrap();
+        assert!(fake.0.lock().unwrap().take().unwrap().3);
         // Without a host queue the call fails as unavailable rather than reaching the network.
         let ready = CallDraft::new(
             &selection,

@@ -248,6 +248,10 @@ pub struct BridgeCall {
     /// Answer from a fork of the chat's harness session, leaving the session itself unchanged;
     /// only a client reporting fork support takes it.
     pub fork: bool,
+    /// The run's requester owns the link. Only these calls may go to a client that runs its
+    /// harness outside the bridge sandbox (personal-use mode); every other call is offered only
+    /// to clients reporting the sandbox for the call's provider. Unknown means false.
+    pub owner_chat: bool,
     pub cancel: CancellationToken,
 }
 /// Storage identity of a bridge connection's link secret, which never leaves the server.
