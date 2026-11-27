@@ -1,16 +1,17 @@
 {
-  "_instructions": "Bubble settings for the web chat transcript, per side (user, agent) under common, desktop or mobile. surface paints a bubble with the shared resolver: fill names a palette tone. Agent bubbles use \"tint\" (the composer's step off the page background) and user bubbles the stronger \"tint_strong\", so the two sides read apart in both themes. padding_top_px and padding_bottom_px add room above the first message and below the last, inside the scroll (0 when absent).",
+  "_instructions": "Bubble settings for the web chat transcript, per side (user, agent) under common, desktop or mobile. surface paints a bubble with the shared resolver: fill names a palette tone. AI-app style: user messages are \"tint_strong\" bubbles capped at max_width_pct of the column; agent replies have no fill (fill null), so they read as plain text on the page, full width, and stay distinct from the \"tint\" composer. padding_top_px and padding_bottom_px add room above the first message and below the last, inside the scroll (0 when absent).",
   "common": {
     "padding_top_px": 0,
     "padding_bottom_px": 0,
     "user": {
+      "max_width_pct": 80,
       "surface": {
         "fill": "tint_strong"
       }
     },
     "agent": {
       "surface": {
-        "fill": "tint"
+        "fill": null
       }
     }
   },

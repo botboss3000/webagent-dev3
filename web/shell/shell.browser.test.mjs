@@ -89,8 +89,8 @@ function startServer(admin, missing = []) {
         common: {
           padding_top_px: 24,
           padding_bottom_px: 80,
-          user: { surface: { fill: 'tint_strong' } },
-          agent: { surface: { fill: 'tint' } },
+          user: { max_width_pct: 80, surface: { fill: 'tint_strong' } },
+          agent: { surface: { fill: null } },
         },
         desktop: {},
         mobile: {},
@@ -809,13 +809,19 @@ test('chat text stays readable in both themes and across a theme switch', async 
       const rows = await surfaceContrast(page);
       assert.ok(rows.length >= 5, `bubbles, composer and its buttons are painted (${theme})`);
       for (const row of rows) assert.ok(row.ratio >= 4.5, `${row.name} reads at ${row.ratio.toFixed(1)}:1 in ${theme}`);
-      // chat-messages.json tints both sides differently, each a step off the page.
+      // AI-app style: user messages are tinted bubbles, agent replies plain text on the page.
       const fills = await page.evaluate(() => {
         const of = (selector) => getComputedStyle(document.querySelector(selector)).backgroundColor;
-        return { user: of('.bubble-user'), agent: of('.bubble-agent'), page: getComputedStyle(document.body).backgroundColor };
+        return {
+          user: of('.bubble-user'),
+          agent: of('.bubble-agent'),
+          composer: of('#chat-panel .composer-surface'),
+          page: getComputedStyle(document.body).backgroundColor,
+        };
       });
-      assert.notEqual(fills.user, fills.agent, `user and agent bubbles differ in ${theme} ${JSON.stringify(fills)}`);
-      assert.notEqual(fills.agent, fills.page, `agent bubbles stand off the page in ${theme} ${JSON.stringify(fills)}`);
+      assert.equal(fills.agent, 'rgba(0, 0, 0, 0)', `agent replies have no bubble in ${theme} ${JSON.stringify(fills)}`);
+      assert.notEqual(fills.user, fills.page, `user bubbles stand off the page in ${theme} ${JSON.stringify(fills)}`);
+      assert.notEqual(fills.user, fills.composer, `user bubbles differ from the composer in ${theme} ${JSON.stringify(fills)}`);
       // padding_top_px / padding_bottom_px space the transcript inside its scroll.
       const pads = await page.$eval('#chat-panel .chat-messages-inner', (node) => [getComputedStyle(node).paddingTop, getComputedStyle(node).paddingBottom]);
       assert.deepEqual(pads, ['24px', '80px'], `transcript padding comes from config in ${theme}`);
