@@ -22,3 +22,12 @@ pub(crate) fn guidance() -> Option<String> {
     None
 }
 pub(crate) async fn init(_root: &Path, _role: &str) {}
+pub(crate) fn installed() -> bool {
+    false
+}
+pub(crate) fn installed_generation() -> Option<String> {
+    None
+}
+pub(crate) fn installed_guidance() -> Option<String> {
+    None
+}

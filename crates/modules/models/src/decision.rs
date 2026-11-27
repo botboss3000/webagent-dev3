@@ -207,13 +207,24 @@ fn relay_socket() -> PathBuf {
     webagent_configuration::paths::runtime().join("local-models/relay.sock")
 }
 
+/// The relay is a Unix socket; where there are none (Windows) it is never reachable.
+#[cfg(unix)]
+async fn connect_relay(socket: &Path) -> std::io::Result<tokio::net::UnixStream> {
+    tokio::net::UnixStream::connect(socket).await
+}
+#[cfg(not(unix))]
+async fn connect_relay(_socket: &Path) -> std::io::Result<tokio::io::DuplexStream> {
+    // Fail closed: the relay reports unavailable, as when its socket is missing.
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 /// One request to the relay at `socket` and its reply, within `limit`. The relay answers one
 /// JSON line per request; a reply larger than an answer plus its envelope is refused.
 async fn relay_at(socket: &Path, request: &Value, limit: Duration) -> Result<Value> {
     let unavailable =
         |detail: &str| typed_failure(FailureKind::Transient, false, detail.to_owned());
     let exchange = async {
-        let mut stream = tokio::net::UnixStream::connect(socket)
+        let mut stream = connect_relay(socket)
             .await
             .map_err(|_| unavailable("Local models relay unavailable"))?;
         let mut line = serde_json::to_vec(request)?;

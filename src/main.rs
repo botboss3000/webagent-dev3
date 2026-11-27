@@ -233,6 +233,13 @@ fn local_worker_mode(mode: Option<&str>) -> Option<i32> {
 /// reducers through it so it never forks its own large process for them.
 const SANDBOX_EXEC: &str = "--sandbox-exec";
 
+/// Fail closed: without Unix there is no sandbox to apply, so PROGRAM is never run unconfined.
+#[cfg(not(unix))]
+fn sandbox_exec() -> i32 {
+    2
+}
+
+#[cfg(unix)]
 fn sandbox_exec() -> i32 {
     use std::os::unix::process::CommandExt;
     let mut arguments = std::env::args_os().skip(2);
