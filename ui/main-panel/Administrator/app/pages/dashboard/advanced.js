@@ -19,7 +19,7 @@ async function readRevisionShadow(signal){
   return value&&value.kinds&&typeof value.kinds==='object'?value:null;
  }catch(error){if(error.name==='AbortError')throw error;return null;}
 }
-const shadowKinds=[['fence','Model dispatch fence'],['tool_check','Tool execution check']];
+const shadowKinds=[['fence','Model dispatch fence'],['tool_check','Tool execution check'],['tool_decision','Tool decision'],['approved_dispatch','Approved tool dispatch'],['model_return','Model grant after the call']];
 /** Rows for the shadow tile: checks, disagreements and the newest disagreement's ids. */
 function revisionShadowRows(shadow){
  const rows=[];
