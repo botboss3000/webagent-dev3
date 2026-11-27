@@ -87,6 +87,13 @@
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 
+  /* Page spacing: the main content's inset from its edges, and the sidebar's inset with the
+     inner padding of its rows. The chat panel takes its own spacing from its config instead. */
+  --page-pad-x: 24px;
+  --page-pad-y: 20px;
+  --sidebar-pad: 12px;
+  --nav-pad-x: 10px;
+
   /* Shell geometry */
   --sidebar-width: 244px;
   --sidebar-rail: 68px;
@@ -233,6 +240,14 @@ button {
 @media (pointer: coarse) {
   :root {
     --control-size: 44px;
+  }
+}
+
+/* A phone-width page keeps a 16px gutter, the common mobile inset. */
+@media (max-width: 700px) {
+  :root {
+    --page-pad-x: 16px;
+    --page-pad-y: 16px;
   }
 }
 

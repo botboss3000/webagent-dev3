@@ -569,3 +569,45 @@ body.chat-route .content-head {
     width: min(300px, 84vw);
   }
 }
+
+/* ── Page spacing ────────────────────────────────────────────
+   The main content and the sidebar sit in from their edges (tokens in tokens.css). The chat
+   column is untouched, and the chat page keeps its edge-to-edge body: the chat brings its own
+   spacing from config/web/chat/. */
+.content-head {
+  padding-inline: var(--page-pad-x);
+}
+
+.content-body {
+  padding: var(--space-2) var(--page-pad-x) var(--page-pad-y);
+}
+
+body.chat-route .content-body {
+  padding: 0;
+}
+
+.sidebar-top {
+  padding-inline: var(--sidebar-pad);
+}
+
+.sidebar-scroll {
+  padding: var(--space-1) var(--sidebar-pad) var(--sidebar-pad);
+}
+
+.sidebar-foot {
+  padding: var(--space-2) var(--sidebar-pad);
+}
+
+.nav-group + .nav-group {
+  margin-top: var(--space-2);
+  padding-top: var(--space-1);
+}
+
+.nav-group-title {
+  padding: var(--space-3) var(--nav-pad-x) var(--space-1);
+}
+
+.nav-item,
+.account-button {
+  padding-inline: var(--nav-pad-x);
+}

@@ -538,6 +538,16 @@ for (const viewport of VIEWPORTS) {
             () => document.querySelectorAll('.chat-panel-head .sidebar-button').length,
           );
           assert.equal(headControls, 0, 'the desktop chat header carries no sidebar control');
+
+          // The main content and sidebar sit in from their edges; the chat column does not move.
+          const spacing = await page.evaluate(() => ({
+            body: getComputedStyle(document.querySelector('.content-body')).paddingLeft,
+            head: getComputedStyle(document.querySelector('.content-head')).paddingLeft,
+            sidebar: getComputedStyle(document.querySelector('.sidebar-scroll')).paddingLeft,
+            row: getComputedStyle(document.querySelector('.nav-item')).paddingLeft,
+            chat: getComputedStyle(document.getElementById('chat-panel')).paddingLeft,
+          }));
+          assert.deepEqual(spacing, { body: '24px', head: '24px', sidebar: '12px', row: '10px', chat: '0px' }, 'page and sidebar spacing');
         } else {
           // Phone: the sidebar is a drawer over the stage.
           assert.equal(await page.locator('#sidebar-button').isVisible(), true, 'sidebar button shows at phone width');
