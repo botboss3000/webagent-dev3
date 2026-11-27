@@ -1,10 +1,10 @@
 {
-  "_instructions": "Shared surface recipes for web/. A component's surface block names one with \"style\" and its own keys win over the recipe's. Keys: fill (palette tone, colour or {light, dark}), fill_alpha (0-1; below 1 lets a backdrop blur show through), elevation (0-4 shadow depth), highlight (\"top\" line or \"inner\" edge of light), border (line, hairline, strong) with border_tone, backdrop {blur_px, saturate} (frosts what is behind; needs fill_alpha below 1), radius_px, ink. Recipes leave fill to the component unless they define a look of their own.",
+  "_instructions": "Shared surface recipes for web/. A component's surface block names one with \"style\" and its own keys win over the recipe's. Keys: fill (palette tone, colour or {light, dark}), fill_alpha (0-1; below 1 lets a backdrop blur show through), elevation (0-4 shadow depth), highlight (\"top\" line or \"inner\" edge of light), bevel_px (a chamfer: a lit band down from the top edge and a shaded band up from the bottom, this many px wide, so a pill reads as 3D), border (line, hairline, strong) with border_tone, backdrop {blur_px, saturate} (frosts what is behind; needs fill_alpha below 1), radius_px, ink. Recipes leave fill to the component unless they define a look of their own.",
   "styles": {
     "flat": { "elevation": 0 },
     "raised": { "fill": "elev", "elevation": 2, "highlight": "top" },
     "floating": { "fill": "elev", "elevation": 3, "border": "hairline", "highlight": "top" },
-    "glass": { "fill_alpha": 0.5, "backdrop": { "blur_px": 8, "saturate": 1.4 }, "elevation": 2, "highlight": "inner" },
-    "glass_strong": { "fill_alpha": 0.75, "backdrop": { "blur_px": 16, "saturate": 1.2 }, "elevation": 2, "highlight": "inner" }
+    "glass": { "fill_alpha": 0.5, "backdrop": { "blur_px": 8, "saturate": 1.4 }, "elevation": 2, "bevel_px": 4 },
+    "glass_strong": { "fill_alpha": 0.75, "backdrop": { "blur_px": 16, "saturate": 1.2 }, "elevation": 2, "bevel_px": 4 }
   }
 }

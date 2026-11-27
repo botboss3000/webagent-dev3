@@ -87,7 +87,8 @@ function startServer(admin, missing = []) {
     if (url.pathname === '/config/web/styles.json') {
       return send(200, JSON.stringify({
         styles: {
-          glass: { fill_alpha: 0.5, backdrop: { blur_px: 8, saturate: 1.4 }, elevation: 2, highlight: 'inner' },
+          glass: { fill_alpha: 0.5, backdrop: { blur_px: 8, saturate: 1.4 }, elevation: 2, bevel_px: 4 },
+          raised: { fill: 'elev', elevation: 2, highlight: 'top' },
         },
       }));
     }
@@ -99,7 +100,7 @@ function startServer(admin, missing = []) {
           padding_bottom_px: 80,
           fade_top_px: 20,
           fade_bottom_px: 60,
-          user: { max_width_pct: 80, surface: { fill: 'tint_strong' } },
+          user: { max_width_pct: 80, surface: { style: 'raised', fill: 'tint_strong' } },
           agent: { surface: { fill: null } },
         },
         desktop: {},
@@ -516,11 +517,11 @@ for (const viewport of VIEWPORTS) {
             await page.evaluate(() => getComputedStyle(document.body).backgroundColor),
             `the tinted bar stands apart from the page background ${JSON.stringify(bar)}`,
           );
-          // The glass recipe: a half see-through tint, frosted backdrop and an inner highlight edge.
+          // The glass recipe: a half see-through tint, frosted backdrop and a chamfered edge.
           assert.equal(bar.surfaceName, 'glass', `the bar names the glass recipe ${JSON.stringify(bar)}`);
           assert.match(bar.background, /\/ 0\.5\)$/, `the glass fill is half see-through ${JSON.stringify(bar)}`);
           assert.equal(bar.backdrop, 'blur(8px) saturate(1.4)', `the glass frosts what is behind ${JSON.stringify(bar)}`);
-          assert.match(bar.shadow, /inset/, `the glass carries a highlight edge ${JSON.stringify(bar)}`);
+          assert.equal((bar.shadow.match(/inset/g) || []).length, 4, `the glass carries a chamfer: lit and shaded bands with edge lines ${JSON.stringify(bar)}`);
           assert.equal(bar.border, '0px', 'the glass edge is a highlight, not a border that changes the size');
           // controls.default: 34px circles with 4px of bar colour around each, so neighbours sit
           // 8px apart, a row is 42px tall, and the 44px hit_px reaches past the 42px box.
@@ -836,6 +837,8 @@ test('chat text stays readable in both themes and across a theme switch', async 
           page: getComputedStyle(document.body).backgroundColor,
         };
       });
+      const userShadow = await page.$eval('.bubble-user', (node) => getComputedStyle(node).boxShadow);
+      assert.match(userShadow, /inset/, `user bubbles are raised: shadow and top highlight in ${theme}`);
       assert.equal(fills.agent, 'rgba(0, 0, 0, 0)', `agent replies have no bubble in ${theme} ${JSON.stringify(fills)}`);
       assert.notEqual(fills.user, fills.page, `user bubbles stand off the page in ${theme} ${JSON.stringify(fills)}`);
       assert.notEqual(fills.user, fills.composer, `user bubbles differ from the composer in ${theme} ${JSON.stringify(fills)}`);

@@ -90,6 +90,17 @@ function shadowValue(spec) {
     parts.push(`var(--elevation-${level}-ambient), var(--elevation-${level}-drop), var(--elevation-${level}-contact)`);
   }
   if (HIGHLIGHTS[spec.highlight]) parts.push(HIGHLIGHTS[spec.highlight]);
+  // A chamfer: a lit band down from the top edge and a shaded band up from the bottom, each
+  // with a crisp 1px line on the edge, so a pill reads as a rounded 3D slab. bevel_px is the band.
+  if (typeof spec.bevel_px === 'number' && spec.bevel_px > 0) {
+    const band = spec.bevel_px;
+    parts.push(
+      'inset 0 1px 0 0 var(--bevel-light)',
+      'inset 0 -1px 0 0 var(--bevel-shade)',
+      `inset 0 ${band}px ${band}px -${Math.ceil(band / 2)}px var(--bevel-light)`,
+      `inset 0 -${band}px ${band}px -${Math.ceil(band / 2)}px var(--bevel-shade)`,
+    );
+  }
   if (parts.length) return parts.join(', ');
   return level === 0 ? 'none' : null;
 }
