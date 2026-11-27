@@ -231,6 +231,51 @@ class SchedulerBrokerTests(unittest.TestCase):
         with patch.object(fixtures.host.os,"fsync",side_effect=sync), patch.object(self.broker,"_save_work",side_effect=save):
             self.begin("durable-baseline")
 
+    def test_task_key_is_accepted_by_status_recover_takeover_preview_and_abandon(self):
+        """The 64-hex id status and takeover_preview show selects the same task everywhere."""
+        item=self.begin("key-identity-fixture");self.write(item,"README.md","key identity\n")
+        key=item["key"]
+        job_id=str(uuid.uuid4())
+        # The durable shape a conflict admission leaves: closed task, failed job, no effects.
+        self.broker.jobs[job_id]={"job_id":job_id,"status":"failed","phase":"admission_failed","operation":"build_deploy",
+            "isolated":True,"created_at":time.time(),"task_id":item["task_id"],"user_id":"codex-local",
+            "workspace":self.workspace,"effects_started":None,"ownership_id":key,"reason":"source conflict: README.md"}
+        item.update(status="closed",job_id=job_id,synchronization={"status":"synchronized","digest":"d"*64})
+        self.broker._save_work()
+        row=self.call("build_work",{"action":"status","task_id":key})["own"][0]
+        self.assertEqual(key,row["id"])
+        self.assertFalse(row["promoted"])
+        # A failed release that promoted nothing is never reported as synchronized.
+        self.assertEqual("unpromoted",row["synchronization"]["status"])
+        self.assertTrue(row["claims"])
+        self.assertTrue(all(claim["releasable"] for claim in row["claims"]))
+        self.assertEqual(row["revision"],self.broker.scheduler.store.get(key)["revision"])
+        # recover accepts the key and renews this task only.
+        value=self.broker.scheduler.store.get(key)
+        recovered=self.call("build_work",{"action":"recover","task_id":key,"request_id":"recover-key-fixture",
+            "expected_revision":value["revision"],"expected_epoch":value["epoch"]})
+        self.assertEqual(key,recovered["id"])
+        # takeover_preview accepts the key for an administrator and shows what takeover consumes.
+        preview=self.call("build_work",{"action":"takeover_preview","task_id":key})
+        self.assertEqual(key,preview["task"]["id"])
+        self.assertIsInstance(preview["task"]["epoch"],int)
+        self.assertIsInstance(preview["task"]["revision"],int)
+        # The same key is still refused outside its caller/workspace namespace.
+        other=str(uuid.uuid4())
+        with self.assertRaises(PermissionError):
+            self.broker.handle({"name":"build_work","arguments":{"action":"recover","task_id":key,
+                "request_id":"recover-other-fixture","expected_revision":value["revision"],
+                "expected_epoch":value["epoch"]},"trusted":{**self.trusted,"user_id":"somebody-else","session_id":other},
+                "workspace":other})
+        # One call frees every claim the failed task still holds.
+        held=len(self.broker.scheduler.store.get(key)["scopes"])
+        abandoned=self.call("build_work",{"action":"abandon","task_id":key})
+        self.assertEqual("abandoned",abandoned["status"])
+        self.assertEqual(held,abandoned["released_scopes"])
+        self.assertEqual([],self.broker.scheduler.store.get(key)["scopes"])
+        after=self.call("build_work",{"action":"status","task_id":key})["own"][0]
+        self.assertFalse(after["promoted"]);self.assertEqual([],after["claims"])
+
     def test_old_retention_clearance_cannot_release_source_ownership(self):
         """A finished image and legacy cleanup receipt cannot delete an agent's retained correction source."""
         item=self.begin("retention-owner");self.write(item,"README.md","retained correction\n")

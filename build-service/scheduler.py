@@ -400,7 +400,7 @@ class Scheduler:
         for r in rows:
             if r["state"]in {"complete","abandoned"}:continue
             result.append({k:r[k]for k in ["id","label","state","revision","epoch","generation","heartbeat","created","scopes","requested"]}|{"session":self.session(r["id"]),"origin":self.origin(r["id"]),"owned_by_caller":r["owner"]==self.owner(trusted,workspace)})
-        if task_id is not None:result=[r for r in result if r["label"]==task_id]
+        if task_id is not None:result=[r for r in result if r["label"]==task_id or r["id"]==task_id]
         legacy=[{"task_id":i["task_id"],"state":"legacy_review_required"}for i in self.broker.work.values()if i.get("mode")=="isolated"and i.get("status")!="abandoned"and not any(r["id"]==i["key"]for r in rows)]
         total=len(result);paged=result[offset:offset+limit]
         for r in paged:
@@ -416,9 +416,21 @@ class Scheduler:
         if administrator:
             task_key=args.get("task_key")
             if task_key is not None and(not isinstance(task_key,str)or not re.fullmatch(r"[a-f0-9]{64}",task_key)):raise ValueError("Exact takeover task key required")
+            if re.fullmatch(r"[a-f0-9]{64}",label):
+                # The 64-hex key is an exact identity too, as takeover_preview shows it.
+                found=[i for i in self.broker.work.values()if i["key"]==label]
+                if not found:raise ValueError("Takeover task identity is missing or ambiguous")
+                return found[0]
             found=[i for i in self.broker.work.values()if i["task_id"]==label and(task_key is None or i["key"]==task_key)]
             if len(found)!=1:raise ValueError("Takeover task identity is missing or ambiguous")
             return found[0]
+        # The exact 64-hex key that status and takeover_preview show names one registered
+        # task; the caller/workspace namespace is still enforced below.
+        if re.fullmatch(r"[a-f0-9]{64}",label)and label in self.broker.work:
+            item=self.broker.work[label]
+            if item.get("user_id")!=trusted["user_id"]or item.get("workspace")!=workspace:raise PermissionError("Task key is outside this caller namespace")
+            if args.get("task_key")is not None and args["task_key"]!=label:raise PermissionError("Task key is outside this caller namespace")
+            return item
         key=hashlib.sha256(ownership.canonical([trusted["user_id"],workspace,label]).encode()).hexdigest()
         if key not in self.broker.work:raise ValueError("Owned source task required")
         if args.get("task_key")is not None and args["task_key"]!=key:raise PermissionError("Task key is outside this caller namespace")

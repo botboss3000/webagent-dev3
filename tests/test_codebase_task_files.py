@@ -98,6 +98,24 @@ class TaskFileTests(unittest.TestCase):
         self.assertIn("+changed",review["diff"])
         self.assertEqual(review["workspace_inputs_sha256"],self.read("search-task-01")["workspace_inputs_sha256"])
 
+    def test_search_reads_mjs_and_refuses_an_unsupported_file_type(self):
+        self.runner.blob = context(extra={
+            "v3/web/shell/shell.browser.test.mjs": "runShell('bubbles');\nrunShell('toolbar');\n",
+            "v3/web/shell/misc/notes.bin": "\0bubbles"})
+        result = self.call("file_search", {"task_id": "search-mjs-01", "query": "runShell"})
+        self.assertEqual({"web/shell/shell.browser.test.mjs"}, {m["path"] for m in result["matches"]})
+        self.assertEqual([1, 2], [m["line"] for m in result["matches"]])
+        scoped = self.call("file_search", {"task_id": "search-mjs-01", "query": "bubbles",
+                                           "path": "web/shell/shell.browser.test.mjs"})
+        self.assertEqual([1], [m["line"] for m in scoped["matches"]])
+        # A skipped file type must say so; an empty match list would read as "not found".
+        with self.assertRaisesRegex(ValueError, "unsupported task search file type: .bin"):
+            self.call("file_search", {"task_id": "search-mjs-01", "query": "bubbles",
+                                      "path": "web/shell/misc/notes.bin"})
+        with self.assertRaisesRegex(ValueError, "no searchable source file"):
+            self.call("file_search", {"task_id": "search-mjs-01", "query": "bubbles",
+                                      "path": "web/shell/misc"})
+
     def test_sessions_do_not_share_tasks(self):
         import uuid
         self.read()

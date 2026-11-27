@@ -443,6 +443,11 @@ _release_spec = importlib.util.spec_from_file_location(
 release = importlib.util.module_from_spec(_release_spec)
 _release_spec.loader.exec_module(release)
 TASK_CONTEXT = CONTEXT + release.INSPECTION_CONTEXT
+# Source file types the task draft `file_search` reads. A file outside this set must be
+# read with file_read: silently returning no matches for it would read as "not found".
+TASK_SEARCH_SUFFIXES = frozenset({
+    ".rs", ".py", ".json", ".md", ".html", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx",
+    ".css", ".scss", ".toml", ".sh", ".yml", ".yaml", ".sql"})
 
 _performance_file = (_module_root / "performance.py"
                      if str(__file__).startswith("/proc/self/fd/") else Path(__file__).with_name("performance.py"))
@@ -4552,6 +4557,76 @@ class Broker:
         return release.checkout_drift(live, self.runner.snapshot(), candidate,
                                       changed, context_digest, offset, base)
 
+    def _task_lookup(self, task_id, trusted, workspace):
+        """Resolve a task label or the 64-hex id that status/takeover_preview return.
+
+        A key is accepted only when it names a registered work item; a label keeps the
+        caller/workspace namespace, so one caller cannot select another's task by label.
+        """
+        if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
+            raise ValueError("bounded task_id required")
+        if re.fullmatch(r"[a-f0-9]{64}", task_id) and task_id in self.work:
+            return task_id, self.work[task_id]
+        key = hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest()
+        return key, self.work.get(key)
+
+    @staticmethod
+    def _job_promoted(job):
+        """A release is promoted only when it completed its publication, not a check or conflict."""
+        return bool(job and job.get("status") == "completed"
+                    and job.get("operation") not in {"check", "deploy"}
+                    and job.get("checkout_promotion") != "conflicted"
+                    and not job.get("operator_not_installed_at"))
+
+    def _release_attempts(self, item, limit=10):
+        """The task's own release attempts, bounded and content-free, newest last."""
+        jobs = [job for job in self.jobs.values()
+                if job.get("task_id") == item.get("task_id")
+                and job.get("user_id") == item.get("user_id")
+                and job.get("workspace") == item.get("workspace")]
+        jobs.sort(key=lambda job: job.get("created_at") or 0)
+        rows = []
+        for job in jobs[-limit:]:
+            row = {"job_id": job.get("job_id"), "status": job.get("status"), "phase": job.get("phase"),
+                   "terminal": job.get("status") in {"completed", "failed", "cancelled", "stale",
+                                                     "uncertain", "interrupted", "needs_decision"},
+                   "effects_started": bool(job.get("effects_started")),
+                   "promoted": self._job_promoted(job)}
+            if job.get("reason"):
+                row["reason"] = str(job["reason"])[:300]
+            if isinstance(job.get("promotion_conflict"), dict):
+                row["conflicts"] = job["promotion_conflict"].get("conflicts", [])[:5]
+            rows.append(row)
+        return rows
+
+    def _task_conflict_report(self, live, base, task, conflicts, changed):
+        """A synchronization report that is truthful and actionable while a merge conflicts.
+
+        It always carries a digest (so a stale decision is detectable) and names the
+        actions that unblock the task instead of returning a bare path string."""
+        try:
+            report = dict(release.checkout_drift(live, self.runner.snapshot(), task,
+                                                 changed, context_digest, 0, base))
+        except Exception:
+            report = {"total": 0, "affected": 0, "files": [], "offset": 0, "next_offset": None}
+        report["status"] = "conflict"
+        report["promoted"] = False
+        report["promotion_conflicts"] = len(conflicts)
+        report["conflicts"] = conflicts[:40]
+        report["choices"] = []
+        # A two-sided conflict cannot be merged or acknowledged away: the draft must be
+        # re-applied onto current source, or dropped. Both actions exist and are named.
+        report["can"] = {"synchronize": False, "proceed": False, "cancel": False,
+                         "reopen": True, "abandon": True}
+        report["unblock"] = "reopen"
+        report["guidance"] = ("The live source changed the same paths this task changes, so the task cannot be "
+                              "merged without overwriting one side. Reopen the task and re-apply its edits onto "
+                              "current source (fixing the listed conflicts), or abandon it to free its claims "
+                              "in one call.")
+        if not report.get("digest"):
+            report["digest"] = hashlib.sha256(canonical([report.get("files", []), report["conflicts"]])).hexdigest()
+        return report
+
     def _with_checkout_live(self, files):
         """Give a task tree the checkout's live-file bytes; released copies are stale by design."""
         patterns = release.live_patterns(files)
@@ -4615,6 +4690,7 @@ class Broker:
             job.update(status="failed", phase="admission_failed",
                        reason=scrub(str(error), self.runner.secrets),
                        finished_at=time.time(), **failure_fields(error))
+            self._record_admission_conflict(job, error)
             self._save(job)
 
     def _maybe_start_parallel_ui(self):
@@ -4817,7 +4893,36 @@ class Broker:
                 job.update(status="failed", phase="admission_failed",
                            reason=scrub(str(error), self.runner.secrets),
                            finished_at=time.time(), **failure_fields(error))
+                self._record_admission_conflict(job, error)
                 self._save(job)
+
+    def _record_admission_conflict(self, job, error):
+        """Store a structured, truthful conflict report instead of a stale 'synchronized' one."""
+        if isinstance(error, release.SourceConflict):
+            try:
+                folder = self.state / job["job_id"]
+                base = (folder / "base.tar").read_bytes()
+                task = (folder / "task.tar").read_bytes()
+                _, changed = release.candidate(base, task, base, context_digest, allow_empty=True)
+                report = self._task_conflict_report(self._current_release_blob(), base, task,
+                                                    error.conflicts, changed)
+            except Exception:
+                report = {"status": "conflict", "digest": None, "promoted": False,
+                          "conflicts": error.conflicts,
+                          "can": {"synchronize": False, "proceed": False, "cancel": False,
+                                  "reopen": True, "abandon": True},
+                          "unblock": "reopen",
+                          "guidance": "The live source changed the same paths; reopen and re-apply, or abandon to free the claims."}
+            job["promotion_conflict"] = report
+            job["synchronization"] = report
+            return
+        sync = job.get("synchronization")
+        if isinstance(sync, dict) and not job.get("effects_started"):
+            sync["promoted"] = False
+            if sync.get("status") == "synchronized":
+                sync["status"] = "unpromoted"
+                sync["guidance"] = ("This attempt failed before any deployment effect and promoted nothing; "
+                                    "reopen or abandon the task before another release.")
 
     def _accept_ui_failure(self, args, trusted, workspace):
         """Operator judgement passes only the exact twice-failed UI fixtures of one paused pre-effect build_deploy."""
@@ -7078,7 +7183,7 @@ class Broker:
                 root = self.work_dir / "trees" / key
                 source = root / "v3"
                 matches = []
-                scanned = 0
+                scanned = skipped = 0
                 # A path narrows the walk to one file or folder; otherwise every source folder.
                 folders = (scope,) if scope else ("src", "crates", "abilities", "plugins", "tests", "ui", "web", "docs", "config", "build-service")
                 for folder in folders:
@@ -7087,8 +7192,16 @@ class Broker:
                         top = top / part
                         if top.is_symlink(): raise ValueError("task search path contains symlink")
                     for path in ([top] if top.is_file() else sorted(top.rglob("*"))):
-                        if path.is_symlink() or not path.is_file() or path.suffix not in {
-                                ".rs", ".py", ".json", ".md", ".html", ".js", ".css", ".toml", ".sh"}:
+                        if path.is_symlink() or not path.is_file():
+                            continue
+                        if path.suffix.lower() not in TASK_SEARCH_SUFFIXES:
+                            # A silently empty result for a file type the scan skips reads as
+                            # "no matches"; say the type is unsupported instead.
+                            if top.is_file():
+                                raise ValueError("unsupported task search file type: "
+                                                 + (path.suffix or "no extension")
+                                                 + "; use file_read, or search a supported source file")
+                            skipped += 1
                             continue
                         scanned += 1
                         if scanned > 3000:
@@ -7102,6 +7215,9 @@ class Broker:
                                                 "line": line_no, "text": line[:200]})
                                 if len(matches) >= limit:
                                     return {"task_id": task_id, "matches": matches, "truncated": True}
+                if not scanned and skipped:
+                    raise ValueError("unsupported task search path: no searchable source file under "
+                                     + (scope or ".") + "; use file_read for other file types")
                 return {"task_id": task_id, "matches": matches, "truncated": False}
             if name == "v3_source_list":
                 if set(args) - {"task_id", "path", "offset", "limit"} or "task_id" not in args:
@@ -7380,27 +7496,70 @@ class Broker:
                     if set(args) not in ({"action"}, {"action", "task_id"}):
                         raise ValueError("status accepts only an optional task_id")
                     selected = args.get("task_id")
-                    if selected is not None and (not isinstance(selected, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", selected)):
-                        raise ValueError("bounded task_id required")
-                    rows = [i for i in self.work.values() if self._owned(i, trusted, workspace)
-                            and (selected is None or i["task_id"] == selected)]
+                    if selected is not None:
+                        _, chosen = self._task_lookup(selected, trusted, workspace)
+                        rows = [chosen] if chosen is not None and self._owned(chosen, trusted, workspace) else []
+                    else:
+                        rows = [i for i in self.work.values() if self._owned(i, trusted, workspace)]
+                    def status_row(i):
+                        """One task's truth: ownership state, claims, attempts and whether it promoted."""
+                        try:
+                            ownership = self.scheduler.store.get(i["key"])
+                        except ValueError:
+                            ownership = {}
+                        latest = self.jobs.get(i.get("job_id")) if i.get("job_id") else None
+                        promoted = self._job_promoted(latest)
+                        sync = i.get("synchronization")
+                        if isinstance(sync, dict):
+                            sync = dict(sync)
+                            if (not promoted and latest is not None
+                                    and latest.get("status") in {"failed", "cancelled", "stale"}
+                                    and not latest.get("effects_started")):
+                                # A conflict report keeps its own status; anything else that
+                                # promoted nothing is never shown as synchronized.
+                                if sync.get("status") != "conflict":
+                                    sync.update(status="unpromoted",
+                                                guidance="This attempt did not promote; reopen or abandon the task before another release.")
+                                sync.update(promoted=False, job_id=latest["job_id"], job_status=latest.get("status"))
+                            else:
+                                sync.setdefault("promoted", promoted)
+                        value = dict(id=i["key"], task_id=i["task_id"], status=i["status"], state=ownership.get("state"),
+                                     summary=i["summary"], inputs_sha256=i.get("inputs_sha256"),
+                                     job_id=i.get("job_id"), last_check_job_id=i.get("last_check_job_id"),
+                                     mode=i.get("mode", "shared"), workspace_path=i.get("workspace_path"),
+                                     promoted=promoted, release_attempts=self._release_attempts(i),
+                                     synchronization=sync,
+                                     workspace_inputs_sha256=(self._tree_inputs_digest(self.work_dir / "trees" / i["key"])
+                                         if i.get("mode") == "isolated" and i["status"] == "open" else None))
+                        if selected is not None:
+                            releasable = bool((i["status"] == "open" or self.scheduler.failed_release(i))
+                                              and self.scheduler.settled(i))
+                            value.update(revision=ownership.get("revision"), epoch=ownership.get("epoch"),
+                                         scopes=ownership.get("scopes", []),
+                                         claims=[{"scope": scope, "releasable": releasable}
+                                                 for scope in ownership.get("scopes", [])])
+                        return value
                     # Digest only the rows returned; a tree digest walks the whole task tree.
-                    own = [dict(task_id=i["task_id"], status=i["status"], summary=i["summary"],
-                                inputs_sha256=i.get("inputs_sha256"), job_id=i.get("job_id"), last_check_job_id=i.get("last_check_job_id"),
-                                mode=i.get("mode", "shared"), workspace_path=i.get("workspace_path"),
-                                synchronization=i.get("synchronization"),
-                                workspace_inputs_sha256=(self._tree_inputs_digest(self.work_dir / "trees" / i["key"])
-                                    if i.get("mode") == "isolated" and i["status"] == "open" else None))
-                           for i in (rows if selected else rows[-20:])]
+                    own = [status_row(i) for i in (rows if selected else rows[-20:])]
                     return {"open_count": len(self._open_work()), "own": own,
                             "busy": self.active is not None or self.active_ui is not None}
-                if action not in ("begin", "finish", "abandon", "suspend", "preflight", "decide"):
+                if action not in ("begin", "finish", "abandon", "suspend", "preflight", "decide", "release_claims"):
                     raise ValueError("unsupported work action")
+                if action == "release_claims":
+                    return self.unified_build(request, args)
                 task_id = args.get("task_id")
                 if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
                     raise ValueError("bounded stable task_id required")
-                key = hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest()
-                item = self.work.get(key)
+                if action == "begin":
+                    key = hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest()
+                    item = self.work.get(key)
+                else:
+                    key, item = self._task_lookup(task_id, trusted, workspace)
+                    if item is not None:
+                        if not self._owned(item, trusted, workspace) and not (
+                                action in ("abandon", "suspend") and self.administrator(trusted)):
+                            raise PermissionError("task is outside this caller namespace")
+                        task_id = item["task_id"]
                 if action in ("preflight", "decide"):
                     allowed = {"action", "task_id", "offset"} if action == "preflight" else {"action", "task_id", "sync_decision", "expected_sync_digest"}
                     unsupported = sorted(set(args) - allowed)
@@ -7427,7 +7586,14 @@ class Broker:
                         base = (self.state / job["job_id"] / "admitted_base.tar").read_bytes()
                         task = (self.state / job["job_id"] / "candidate.tar").read_bytes()
                     live = self._current_release_blob()
-                    candidate, changed = release.candidate(base, task, live, context_digest, allow_empty=True)
+                    try:
+                        candidate, changed = release.candidate(base, task, live, context_digest, allow_empty=True)
+                    except release.SourceConflict as conflict:
+                        # A two-sided conflict cannot be merged, so report it as the decision
+                        # object with the actions that unblock the task; create nothing.
+                        report = self._task_conflict_report(live, base, task, conflict.conflicts, changed)
+                        return {"task_id": task_id, "status": "conflict", "synchronization": report,
+                                "release_plan": None, "release_attempts": self._release_attempts(item)}
                     offset = args.get("offset", 0)
                     if type(offset) is not int or offset < 0:
                         raise ValueError("Nonnegative offset required")
@@ -7466,6 +7632,9 @@ class Broker:
                         return {"task_id": task_id, "status": "needs_decision", "reason": "Synchronization decision is stale", "synchronization": report}
                     decision = args.get("sync_decision")
                     if decision == "synchronize":
+                        # The drift is committed source that should ship: it is not this
+                        # task's candidate, so resolving the checkout comes first. Say so
+                        # instead of sealing a release that could never be accepted.
                         return {"task_id": task_id, "status": "needs_synchronization", "synchronization": report}
                     if decision == "cancel":
                         job.update(status="cancelled", phase="finished", reason="Cancelled before deployment", finished_at=time.time())
@@ -7616,7 +7785,11 @@ class Broker:
                         raise ValueError("closed task digest cannot change")
                     job_id = (item.get("job_id") if item.get("mode") == "isolated"
                               else self._auto_schedule(item, trusted, workspace))
+                    # Repeat finish is idempotent, but it must not read as a success when the
+                    # latest release failed or is still running: report the job's own truth.
+                    job = self.jobs.get(job_id, {})
                     return {"task_id": task_id, "status": "closed", "job_id": job_id,
+                            "job_status": job.get("status"), "promoted": self._job_promoted(job),
                             "open_count": len(self._open_work())}
                 if item.get("mode") == "isolated":
                     folder = self.work_dir / "trees" / key
@@ -7629,6 +7802,14 @@ class Broker:
                     # Refuse a mismatched or uninstalled-broker plan before any reservation or job exists.
                     live = self._current_release_blob()
                     try:early, early_changed = release.candidate(base_blob, task_blob, live, context_digest, allow_empty=True)
+                    except release.SourceConflict as conflict:
+                        # Do not seal a job that can only fail: report the conflict, keep the
+                        # task open with its claims and draft, and name the unblocking actions.
+                        report = self._task_conflict_report(live, base_blob, task_blob, conflict.conflicts, changed)
+                        item["synchronization"] = report
+                        self._save_work()
+                        return {"task_id": task_id, "status": "conflict", "promoted": False,
+                                "synchronization": report, "release_attempts": self._release_attempts(item)}
                     except ValueError:
                         early = release.archive({name: value for name, value in release.entries(task_blob, context_digest).items()
                                                  if not release.inspection_path(name)}, context_digest)
@@ -7638,8 +7819,15 @@ class Broker:
                     live = self._current_release_blob()
                     try:
                         candidate, current_changed = release.candidate(base_blob, task_blob, live, context_digest, allow_empty=True)
+                    except release.SourceConflict as conflict:
+                        # Live source moved after the early check: report the conflict object
+                        # and keep the task open rather than sealing a job that must fail.
+                        report = self._task_conflict_report(live, base_blob, task_blob, conflict.conflicts, changed)
+                        item["synchronization"] = report
+                        self._save_work()
+                        return {"task_id": task_id, "status": "conflict", "promoted": False,
+                                "synchronization": report, "release_attempts": self._release_attempts(item)}
                     except ValueError:
-                        # Existing stale-task admission remains a durable failed job.
                         candidate = release.archive({name: value for name, value in release.entries(task_blob, context_digest).items()
                                                      if not release.inspection_path(name)}, context_digest)
                         current_changed = changed
@@ -7656,8 +7844,10 @@ class Broker:
                             item.update(status="abandoned", finished_at=time.time())
                             self._save_work()
                             return {"task_id": task_id, "status": "abandoned", "synchronization": report}
-                        if decision != "proceed":
-                            return {"task_id": task_id, "status": "needs_synchronization" if decision == "synchronize" else "needs_decision", "synchronization": report}
+                        if decision is None:
+                            return {"task_id": task_id, "status": "needs_decision", "synchronization": report}
+                        if decision == "synchronize":
+                            return {"task_id": task_id, "status": "needs_synchronization", "synchronization": report}
                     package_cap=executor_module.package_cap(args.get("package_memory_cap"))
                     if package_cap is not None and (trusted.get("local_caller")is not True or not self.resources.enabled):raise PermissionError("Enforced package cap requires local operator")
                     cap=executor_module.compiler_cap(args.get("compiler_memory_cap"),CONFIG.get("scheduler",{}))

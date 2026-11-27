@@ -853,7 +853,7 @@ class BuildTests(unittest.TestCase):
             host.source_git(source, ["apply", "--unidiff-zero", "--whitespace=error", "-"], asset.encode())
             self.assertEqual(data, (source / "ui/og-card.png").read_bytes())
             for name in ("src/og-card.png", "ui/og-card.bin"):
-                with self.assertRaisesRegex(ValueError, "limited to ui/ image and font assets"):
+                with self.assertRaisesRegex(ValueError, "limited to ui/ and web/ image and font assets"):
                     host.inspect_source_patch(source, binary_patch(name))
             # Deleting a binary file adds no bytes, so it is allowed outside ui/.
             (source / "src").mkdir()
@@ -1719,7 +1719,28 @@ class BuildTests(unittest.TestCase):
         self.assertIn("v3/src/second.rs", released)
         self.assertIn("v3/src/third.rs", released)
 
-    def test_isolated_conflict_fails_without_second_deployment(self):
+    def test_admission_conflict_is_recorded_truthfully(self):
+        job = self.queue_fixture({"v3/README.md": "task"})
+        job["lease_until"] = time.time() + 3600
+        self.runner.blob = context(extra={"v3/README.md": "live-other"})
+        self.broker._start_next()
+        job = self.broker.jobs[job["job_id"]]
+        self.assertEqual("failed", job["status"])
+        self.assertEqual("admission_failed", job["phase"])
+        # No stale "synchronized" report survives a merge that never happened.
+        report = job["promotion_conflict"]
+        self.assertEqual(report, job["synchronization"])
+        self.assertEqual("conflict", report["status"])
+        self.assertFalse(report["promoted"])
+        self.assertEqual(["README.md"], [row["path"] for row in report["conflicts"]])
+        self.assertEqual({"path", "kind", "base_sha256", "task_sha256", "live_sha256"},
+                         set(report["conflicts"][0]))
+        self.assertEqual("reopen", report["unblock"])
+        self.assertTrue(report["can"]["reopen"] and report["can"]["abandon"])
+        self.assertTrue(report["digest"])
+        self.assertFalse(any(call[0] in ("build", "stop") for call in self.runner.calls))
+
+    def test_isolated_conflict_is_reported_and_claims_free_in_one_call(self):
         first = self.call("v3_build_work", {"action": "begin", "task_id": "conflict-one",
             "summary": "First", "mode": "isolated"})
         second = self.call("v3_build_work", {"action": "begin", "task_id": "conflict-two",
@@ -1731,12 +1752,33 @@ class BuildTests(unittest.TestCase):
         one = self.call("v3_build_work", {"action": "finish", "task_id": "conflict-one",
             "expected_inputs_sha256": digests["conflict-one"]})
         self.assertEqual("completed", self.wait(one)["status"])
+        builds = len([call for call in self.runner.calls if call[0] == "build"])
         two = self.call("v3_build_work", {"action": "finish", "task_id": "conflict-two",
             "expected_inputs_sha256": digests["conflict-two"]})
-        result = self.wait(two)
-        self.assertEqual("failed", result["status"])
-        self.assertIn("source conflict", result["reason"])
-        self.assertEqual(2, len([call for call in self.runner.calls if call[0] == "build"]))
+        # A doomed release is not sealed: the conflict is the decision object, and the
+        # task stays open with its draft and claims for a reopen or a one-call abandon.
+        self.assertEqual("conflict", two["status"])
+        self.assertFalse(two["promoted"])
+        self.assertNotIn("job_id", two)
+        report = two["synchronization"]
+        self.assertEqual("conflict", report["status"])
+        self.assertEqual(["Cargo.toml"], [row["path"] for row in report["conflicts"]])
+        self.assertEqual("modified", report["conflicts"][0]["kind"])
+        self.assertRegex(report["conflicts"][0]["live_sha256"], "^[0-9a-f]{64}$")
+        self.assertTrue(report["digest"])
+        self.assertEqual("reopen", report["unblock"])
+        self.assertTrue(report["can"]["reopen"] and report["can"]["abandon"])
+        self.assertFalse(report["can"]["synchronize"] or report["can"]["proceed"])
+        self.assertEqual({"path", "kind", "base_sha256", "task_sha256", "live_sha256"},
+                         set(report["conflicts"][0]))
+        self.assertEqual(builds, len([call for call in self.runner.calls if call[0] == "build"]))
+        status = self.call("v3_build_work", {"action": "status", "task_id": "conflict-two"})["own"][0]
+        self.assertEqual("open", status["status"])
+        self.assertFalse(status["promoted"])
+        self.assertEqual("conflict", status["synchronization"]["status"])
+        abandoned = self.call("v3_build_work", {"action": "abandon", "task_id": "conflict-two"})
+        self.assertEqual("abandoned", abandoned["status"])
+        self.assertEqual(0, self.call("v3_build_work", {"action": "status"})["open_count"])
 
     def test_coordinated_work_batches_one_build_and_deployment(self):
         first = self.call("v3_build_work", {"action": "begin", "task_id": "first-task", "summary": "First change"})

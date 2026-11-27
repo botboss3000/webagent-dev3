@@ -1027,6 +1027,28 @@ verified compiler artifacts. When the window ends without a reopen, or the
 heartbeat lapses and the task orphans, housekeeping drops every claim and queued
 request (the task returns to `waiting`; a later reopen reacquires on apply).
 
+A same-path source conflict (live source changed a path this task changes, so
+neither side can be merged without overwriting the other) is reported as a
+decision object, not a bare error and not a doomed release. `finish` and
+`preflight` answer `status: "conflict"`, `promoted: false`, and a
+`synchronization` report whose `conflicts` rows carry `path`, `kind`,
+`base_sha256`, `task_sha256` and `live_sha256` (never source bytes), plus
+`unblock: "reopen"` and `can: {reopen: true, abandon: true}`. The task stays
+open with its draft and claims: `reopen` and re-apply the edits onto current
+source (or use `apply --wait` to rebase), or `abandon` to free every claim and
+queued request in one call. An admission-time conflict is recorded the same way
+in `promotion_conflict` and `synchronization`; a failed release that promoted
+nothing is shown by `status` as `promoted: false` and `unpromoted`, never
+`"synchronized"`.
+
+`status` accepts the task label or the 64-hex `id` it returns, and that same
+`id` (also shown by `takeover_preview` and `reservations`) is accepted as
+`task_id` by `takeover_preview`, `takeover`, `recover`, `reservations` and the
+work actions, always within the caller/workspace namespace. A `conflict` report
+is not a synchronization choice: `synchronize` still means "resolve the checkout
+first", and `proceed` is only for drift that neither the build nor a promotion
+conflict covers.
+
 Any other orphaned task, including an open one or a claim row with no work
 record, keeps its claims for `scheduler.orphan_release_seconds` (default 7200,
 range 1800–86400) after its last heartbeat; then housekeeping drops them so one

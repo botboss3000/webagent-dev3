@@ -509,6 +509,33 @@ def _parsed_once(blob, validate):
     return found
 
 
+class SourceConflict(ValueError):
+    """A checked merge refused because live source changed the same path as the task.
+
+    The structured rows carry only paths, kinds and content hashes; source bytes never
+    enter a receipt, log or reply."""
+
+    def __init__(self, conflicts):
+        self.conflicts = conflicts
+        names = ", ".join(row["path"] for row in conflicts[:5])
+        super().__init__("source conflict: " + names)
+
+
+def conflict_row(name, base, task, live):
+    """Describe one same-file conflict without exposing content."""
+    def digest(value):
+        return None if value is None else hashlib.sha256(value[1]).hexdigest()
+    if base is None and task is not None:
+        kind = "added"
+    elif task is None:
+        kind = "deleted"
+    else:
+        kind = "modified"
+    return {"path": name.removeprefix("v3/"), "kind": kind,
+            "base_sha256": digest(base), "task_sha256": digest(task),
+            "live_sha256": digest(live)}
+
+
 def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, skip_live=False):
     (base,base_inspection),(task,task_inspection),(live,_) = (_parsed_once(value,validate)for value in (base_blob,task_blob,live_blob))
     # Same attested identity without holding private inspection bodies in memory.
@@ -527,13 +554,18 @@ def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, s
     if skip_live:
         changed = [name for name in changed if name not in held]
     merged = {name: value for name, value in live.items() if not retired(name)}
+    conflicts = []
     for name in changed:
         if name not in held and live.get(name) not in (base.get(name), task.get(name)):
-            raise ValueError("source conflict: " + name)
+            # Report every conflict in one reply so one decision can name the whole set.
+            conflicts.append(conflict_row(name, base.get(name), task.get(name), live.get(name)))
+            continue
         if name in task:
             merged[name] = task[name]
         else:
             merged.pop(name, None)
+    if conflicts:
+        raise SourceConflict(conflicts)
     return archive(merged, validate), changed
 
 
