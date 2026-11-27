@@ -31,7 +31,7 @@ JOB=re.compile(r"[a-f0-9-]{36}");IMAGE=re.compile(r"sha256:[a-f0-9]{64}");KEY=re
 PHASES={"compile_test","test","installers"}
 DEFAULTS={"uid":1000,"gid":1000,"cargo_build_jobs":12,"memory_bytes":13*1024**3,"min_free_bytes":15*1024**3,
     "target_max_bytes":100*1024**3,"cargo_keep":3,"stale_lock_seconds":7200,"binaries_max_bytes":20*1024**3,
-    "installer_cache_max_bytes":60*1024**3,"production_build_jobs":0,"production_memory_bytes":0}
+    "installer_cache_max_bytes":60*1024**3,"production_build_jobs":0,"production_memory_bytes":0,"pids_limit":1024}
 RUSTFLAGS="-C debuginfo=0 -C link-arg=-fuse-ld=mold"
 
 
@@ -39,6 +39,14 @@ def settings():
     try:value=json.loads(SETTINGS.read_text())
     except (OSError,ValueError):value={}
     return {**DEFAULTS,**{k:v for k,v in value.items()if k in DEFAULTS}}
+
+
+def pids_limit(cfg):
+    """Task (process and thread) cap of the compile and test containers. 256 failed the suite at 8 test threads
+    with os error 11 on the server (2026-11-27); 1024 matches the server's phase_pids_limit default. An
+    /etc/broker-sidekick.json value outside 256-16384 falls back to the default."""
+    value=cfg.get("pids_limit")
+    return value if type(value)is int and 256<=value<=16384 else DEFAULTS["pids_limit"]
 
 
 def write_json(path,value):
@@ -253,7 +261,7 @@ def cmd_run(args):
     status(state="running",job_id=job,stage=phase.replace("_"," "),started_at=json.loads(LOCK.read_text())["at"])
     (folder/"target").mkdir(parents=True,exist_ok=True)
     create=["docker","create","--name",name,"--label",LABEL+"="+job,"--cap-drop","ALL","--security-opt","no-new-privileges",
-        "--pids-limit","256","--user","%d:%d"%(cfg["uid"],cfg["gid"]),"--network","none","--memory",str(cfg["memory_bytes"]),"--memory-swap",str(cfg["memory_bytes"]),
+        "--pids-limit",str(pids_limit(cfg)),"--user","%d:%d"%(cfg["uid"],cfg["gid"]),"--network","none","--memory",str(cfg["memory_bytes"]),"--memory-swap",str(cfg["memory_bytes"]),
         "--mount","type=bind,src=%s,dst=/build%s"%(SOURCE/"v3",""if phase=="test"else",readonly"),
         "--mount","type=bind,src=%s,dst=/output"%folder,*(["--mount","type=bind,src=%s,dst=/output/cargo"%(CARGO/key)]if key else[]),"-w","/build",
         "-e","CARGO_HOME=/output/cargo","-e","CARGO_TARGET_DIR=/output/target","-e","CARGO_BUILD_JOBS=%d"%cfg["cargo_build_jobs"],

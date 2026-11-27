@@ -920,7 +920,8 @@ The sidekick keeps the last three programs. Kept by hand, rarely changed:
 command: `restrict,from="<server>",command="/usr/bin/python3 -I
 /usr/local/lib/broker-sidekick/sidekick_bootstrap.py serve"`), `/etc/broker-sidekick.json`
 (`uid`, `gid`, `cargo_build_jobs`, `memory_bytes`, `min_free_bytes`, `target_max_bytes`,
-`cargo_keep`), the `broker-sidekick-prune` timer (`sidekick_bootstrap.py prune`: compile
+`cargo_keep`, `pids_limit`: the compile and test containers' task cap, default 1024 like the server's
+`phase_pids_limit`, 256-16384), the `broker-sidekick-prune` timer (`sidekick_bootstrap.py prune`: compile
 cache cap, old crate stores and images), and the NUC's console dashboard.
 
 ## Production releases

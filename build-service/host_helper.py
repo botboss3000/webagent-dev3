@@ -443,6 +443,7 @@ class Helper:
     def install_broker(self, args, request_id, run):
         """Drain only once approved, so the broker keeps building while the request waits for a decision."""
         self.maintenance("drain", args["task_id"])
+        failure = None
         try:
             deadline = self.clock() + self.profile["drain_seconds"]
             while True:
@@ -454,9 +455,32 @@ class Helper:
                         raise
                     time.sleep(5)
             return self.install_drained(args, request_id, run)
+        except BaseException as error:
+            failure = error
+            raise
         finally:
             # The installed (or restored) broker reads the same maintenance file; resume it either way.
-            self.maintenance("resume", args["task_id"])
+            try:
+                self.resume_when_answering(args["task_id"])
+            except Exception as error:
+                if failure is None:
+                    raise
+                # Never hide the install's own error behind the resume's (2026-11-27: a refused install
+                # was reported as "maintenance resume failed: Connection refused").
+                raise RuntimeError(str(failure)[-600:] + "; then the resume failed too, so the broker may still be drained"
+                                   " (buildctl maintenance resume --task-id " + args["task_id"] + "): " + str(error)[-200:]) from failure
+
+    def resume_when_answering(self, task_id):
+        """A broker that was just (re)started refuses its socket for a few seconds; retry the resume until it
+        answers, for up to health_seconds."""
+        deadline = self.clock() + self.profile["health_seconds"]
+        while True:
+            try:
+                return self.maintenance("resume", task_id)
+            except RuntimeError:
+                if self.clock() >= deadline:
+                    raise
+                time.sleep(2)
 
     def install_drained(self, args, request_id, run):
         config_path, unit_name = Path(self.profile["build_config"]), self.broker_unit()

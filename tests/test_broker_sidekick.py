@@ -168,6 +168,12 @@ class InstallerPhaseTests(unittest.TestCase):
         result=helper.sync_source(tar({"Cargo.toml":b"[package]"}),helper.INSTALLER_SOURCE)
         self.assertTrue((helper.INSTALLER_SOURCE/"Cargo.toml").is_file());self.assertTrue((helper.SOURCE/"v3/keep.rs").is_file())
         self.assertIn("sync-installer-source",helper.VERBS);self.assertIn("installers",helper.PHASES);self.assertEqual(result["changed"],1)
+    def test_compile_and_test_containers_get_the_task_cap(self):
+        self.assertEqual(helper.pids_limit(helper.DEFAULTS),1024)
+        self.assertEqual(helper.pids_limit({**helper.DEFAULTS,"pids_limit":2048}),2048)
+        for bad in (255,16385,"2048",True,None):self.assertEqual(helper.pids_limit({**helper.DEFAULTS,"pids_limit":bad}),1024)
+        source=(SERVICE/"sidekick.py").read_text()
+        self.assertIn('"--pids-limit",str(pids_limit(cfg)),"--user"',source);self.assertNotIn('"--pids-limit","256"',source)
     def test_installers_phase_has_network_and_its_own_mounts(self):
         helper.INSTALLER_SOURCE.mkdir(parents=True);calls=[]
         def run(argv,timeout=60,**kwargs):

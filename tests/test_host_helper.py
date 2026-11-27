@@ -472,6 +472,48 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual("resume", self.commands[-1][self.commands[-1].index("maintenance") + 1])
         self.assertFalse(any("install" in c for c in self.commands))
 
+    def test_resume_retries_until_the_restarted_broker_answers(self):
+        refusals = [2]
+        real = self.fake
+        def fake(command, **kw):
+            if "maintenance" in command and command[command.index("maintenance") + 1] == "resume" and refusals[0]:
+                refusals[0] -= 1
+                real(command)
+                return type("R", (), {"returncode": 1, "stdout": "", "stderr": "[Errno 111] Connection refused"})()
+            return real(command, **kw)
+        self.helper.runner = fake
+        ticks = iter(range(1000, 10**6, 5))
+        self.helper.clock = lambda: next(ticks)
+        request, install = self.install()
+        with mock.patch.object(helper_module.time, "sleep", lambda _: None):
+            result = install()
+        self.assertEqual("new", result["installed_release"])
+        maintenance = [c[c.index("maintenance") + 1] for c in self.commands if "maintenance" in c]
+        self.assertEqual(["drain", "resume", "resume", "resume"], maintenance)
+
+    def test_a_failing_resume_never_hides_the_install_error(self):
+        def fake(command, **kw):
+            if "maintenance" in command and command[command.index("maintenance") + 1] == "resume":
+                self.commands.append(command)
+                return type("R", (), {"returncode": 1, "stdout": "", "stderr": "[Errno 111] Connection refused"})()
+            if "install" in command:
+                self.commands.append(command)
+                raise RuntimeError("Tree would revert the installed broker release")
+            return self.fake(command, **kw)
+        self.helper.runner = fake
+        self.helper.profile["health_seconds"] = 0
+        request = self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
+                                           "args": {"task_id": "t-1", "tree_hash": self.TREE}})
+        run = lambda command, timeout=30: fake(command).stdout
+        with mock.patch.object(helper_module.time, "sleep", lambda _: None):
+            with self.assertRaisesRegex(RuntimeError, "^Tree would revert.*resume failed too.*still be drained.*Connection refused"):
+                self.helper.install_broker(request["args"], request["id"], run)
+        # A resume failure after a successful install is still reported.
+        self.helper.runner = lambda command, **kw: (type("R", (), {"returncode": 1, "stdout": "", "stderr": "refused"})()
+                                                    if "maintenance" in command and "resume" in command else self.fake(command, **kw))
+        with self.assertRaisesRegex(RuntimeError, "maintenance resume failed: refused"):
+            self.helper.resume_when_answering("t-1")
+
     def test_install_waits_for_a_running_job_to_end(self):
         import json
         job = self.state_root / "job2.json"
