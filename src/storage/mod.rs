@@ -1550,28 +1550,23 @@ impl Store {
                 tracing::warn!(%error, "Loop member storage values not recorded");
             }
         }
-        // SLOT-COUNTERS: a serving member records its slot counters at most every
-        // `COUNTERS_EVERY` seconds (one small write; the heartbeat itself runs every 2 s).
-        const COUNTERS_EVERY: u64 = 10;
-        static LAST_COUNTERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let now = crate::now();
-        let last = LAST_COUNTERS.load(std::sync::atomic::Ordering::Relaxed);
-        if joined
-            && state == webagent_engine::partition::MemberState::Serving
-            && now.saturating_sub(last) >= COUNTERS_EVERY
-        {
-            LAST_COUNTERS.store(now, std::sync::atomic::Ordering::Relaxed);
-            let written = sqlx::query("UPDATE loop_members SET counters=? WHERE idx=? AND owner=?")
-                .bind(webagent_storage::pool::counters().to_string())
-                .bind(member.index)
-                .bind(owner)
-                .execute(&self.app_pool)
-                .await;
-            if let Err(error) = written {
-                tracing::warn!(%error, "Loop member slot counters not recorded");
-            }
-        }
         Ok(joined)
+    }
+    /// SLOT-COUNTERS: record this loop process's slot counters in its member row (the loop's
+    /// serving heartbeat runs in the engine and does not pass through this Store, so
+    /// `serve_loop` calls this on its own timer). Writes only its own row (index and owner).
+    pub async fn record_loop_counters(
+        &self,
+        member: webagent_engine::partition::Member,
+        owner: &str,
+    ) -> Result<()> {
+        sqlx::query("UPDATE loop_members SET counters=? WHERE idx=? AND owner=?")
+            .bind(webagent_storage::pool::counters().to_string())
+            .bind(member.index)
+            .bind(owner)
+            .execute(&self.app_pool)
+            .await?;
+        Ok(())
     }
     /// The loop count when every loop of it is live (readiness), else `None`.
     pub async fn loops_ready(&self) -> Result<Option<u32>> {

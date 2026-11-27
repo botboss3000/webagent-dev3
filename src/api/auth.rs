@@ -224,19 +224,7 @@ pub(crate) async fn auth(State(app): State<App>, mut request: Request, next: Nex
     // This request read the account row (or its epoch) just now, so it still exists.
     caller.store = match app.store.for_identity(&identity).await {
         Ok(store) => store,
-        // API-SLOT-WAIT: the sign-in is valid; no account-database slot came free in time.
-        // Answer the retryable 503, not "Sign in required", so a client under load keeps its
-        // sign-in and retries. Every other failure still refuses with 401.
-        Err(error)
-            if error
-                .downcast_ref::<webagent_storage::pool::Busy>()
-                .is_some() =>
-        {
-            return ApiError::from(error).into_response()
-        }
-        Err(_) => {
-            return ApiError(StatusCode::UNAUTHORIZED, "Sign in required".into()).into_response()
-        }
+        Err(error) => return account_open_refusal(error),
     };
     caller.identity = Some(identity.clone());
     if let Some(refused) = crate::request_limits::signed_in(&app, &user_id, &method, &path).await {
@@ -257,6 +245,20 @@ pub(crate) async fn auth(State(app): State<App>, mut request: Request, next: Nex
 }
 /// Whether a test-persona sign-in's creating run is still going: one indexed status read in
 /// the creator's store, no decryption. Fails closed (missing creator, run or status = ended).
+/// The refusal for a valid sign-in whose account database could not be opened; the request
+/// stops here either way. A temporary capacity failure
+/// (`webagent_host_core::retryable_capacity`: no account-database slot in time
+/// (`webagent_storage::pool::Busy`), a connection pool that timed out (`sqlx PoolTimedOut`), a
+/// thread that could not start (os error 11)) answers the retryable 503 with `Retry-After`, so a
+/// client under load keeps its sign-in and retries (API-SLOT-WAIT). Every other failure refuses
+/// with 401 "Sign in required", as before.
+fn account_open_refusal(error: anyhow::Error) -> Response {
+    if webagent_host_core::retryable_capacity(&error) {
+        return ApiError::from(error).into_response();
+    }
+    ApiError(StatusCode::UNAUTHORIZED, "Sign in required".into()).into_response()
+}
+
 pub(crate) async fn test_persona_live(app: &App, record: &Value) -> bool {
     let (Some(creator), Some(run)) = (
         record["creator_user_id"].as_str(),
@@ -443,6 +445,73 @@ pub(crate) async fn ui_config_value(app: &App) -> std::result::Result<Value, Api
         }
         webagent_webapp::configuration::Error::Settings(error) => error.into(),
     })
+}
+
+#[cfg(test)]
+mod account_open_tests {
+    use super::*;
+
+    #[test]
+    fn capacity_failures_refuse_503_and_others_401() {
+        let eagain = || std::io::Error::from_raw_os_error(11);
+        for capacity in [
+            anyhow::Error::new(webagent_storage::pool::Busy),
+            anyhow::Error::new(sqlx::Error::PoolTimedOut),
+            anyhow::Error::new(sqlx::Error::Io(eagain())),
+            anyhow::Error::new(eagain()).context("opening the account database"),
+        ] {
+            let refused = account_open_refusal(capacity);
+            assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert!(refused.headers().contains_key("retry-after"));
+        }
+        for other in [
+            anyhow::anyhow!("Account not found"),
+            anyhow::Error::new(sqlx::Error::PoolClosed),
+            anyhow::Error::new(std::io::Error::from_raw_os_error(2)),
+        ] {
+            assert_eq!(
+                account_open_refusal(other).status(),
+                StatusCode::UNAUTHORIZED
+            );
+        }
+    }
+
+    /// A missing or unknown sign-in is refused 401 by the middleware and the handler never
+    /// runs.
+    #[tokio::test]
+    async fn a_missing_or_bad_sign_in_never_reaches_the_handler() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let reached = Arc::new(AtomicBool::new(false));
+        let flag = reached.clone();
+        let router = axum::Router::new()
+            .route(
+                "/probe",
+                axum::routing::get(move || {
+                    let flag = flag.clone();
+                    async move {
+                        flag.store(true, Ordering::SeqCst);
+                        "reached"
+                    }
+                }),
+            )
+            .route_layer(axum::middleware::from_fn_with_state(app.clone(), auth))
+            .with_state(app);
+        for cookie in [None, Some("v3_session=unknown-sign-in")] {
+            let mut request = axum::http::Request::builder().uri("/probe");
+            if let Some(cookie) = cookie {
+                request = request.header("cookie", cookie);
+            }
+            let response = tower::ServiceExt::oneshot(
+                router.clone(),
+                request.body(axum::body::Body::empty()).unwrap(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{cookie:?}");
+        }
+        assert!(!reached.load(Ordering::SeqCst));
+    }
 }
 
 #[cfg(test)]

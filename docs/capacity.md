@@ -142,7 +142,7 @@ weight to the shares that produce it. Check the result in
 | Administrator reserve | `config/access/policy.json`, `run_limits.reserved_admin_runs` | 1 | Run slots ordinary accounts cannot take, so an administrator can always start a run. | Read live. |
 | Per-agent cap | same file, `run_limits.max_active_runs_per_agent` | `null` = half the run ceiling, at least 2 | Active runs one agent may have at once for non-administrators. | Read live. |
 | Command budgets | same file, `run_limits.concurrent_commands_per_run` (2), `concurrent_commands_per_user` (4), `command_cpu_seconds_per_run` (3600), `command_cpu_seconds_per_user_day` (14400) | as shown | How many shell commands run at once and how much processor time they may use. | Read live. |
-| Open account databases | `config/storage/storage-settings.json`, `user_database_pools.max_connected` | 256 | Per-account databases holding open connections at once in each process (each connection is a thread). It is a hard bound: a request that finds every slot in use runs one eviction pass (an idle database chosen at random gives way: least-recently-used made 300 users on 256 slots evict exactly the account needed next), then waits first-come; another pass runs only when an account's last open handle closes. A database with an open handle (for example a chat's live view) keeps its slot. At least 8. | Read at process start: the next release. |
+| Open account databases | `config/storage/storage-settings.json`, `user_database_pools.max_connected` | 384 | Per-account databases holding open connections at once in each process (each connection is a thread). It is a hard bound: a request that finds every slot in use runs one eviction pass (an idle database chosen at random gives way: least-recently-used made 300 users on 256 slots evict exactly the account needed next), then waits first-come; another pass runs only when an account's last open handle closes. A database with an open handle (for example a chat's live view) keeps its slot. At least 8. | Read at process start: the next release. |
 | Connections per account | same file, `user_database_pools.max_connections` | 4 | Connections one per-account database may hold. Account threads ≈ `max_connected` × this. 1–8; use at least 2 (with 1 a request needing a second connection on its own account stalls). Measured 2026-11-27: 4 gave about 70 % more runs a minute than 2 at 200 users. The administrator's and the agent databases keep a fixed 4. | Process start. |
 | Idle account lifetime | same file, `user_database_pools.idle_seconds` | 5 | Seconds before an idle per-account connection closes (the administrator's and agent databases: a fixed 5). 1–60. | Process start. |
 | Connect wait | same file, `user_database_pools.connect_wait_ms` | 5000 | How long a request waits for a free account-database slot before it is refused with a retryable 503 (`Retry-After: 2`). Only refusals that wrote nothing (no free slot, a pool timeout, no thread) are 503; a database that stays locked in the middle of a request stays a 500. 0–10000. | Process start. |
@@ -176,10 +176,17 @@ states its range.
    about a quarter (each Chromium needs a few hundred MB), and the API 1–2 GB.
 6. **Tasks:** the broker raises the loop's limit to 512 per loop process. Budget the API's threads
    and set its limit from that budget: account databases take at most `max_connected` ×
-   `max_connections` (256 × 4 = 1,024 in the shipped file), plus the application pool (8), the
+   `max_connections` (384 × 4 = 1,536 in the shipped file), plus the application pool (8), the
    administrator's and each agent database's (4 each), the runtime's workers (C) and its blocking
-   pool (`process.max_blocking_threads`, 256): about 1,330 at most on a 6-core server, so the API
-   needs a task limit of 2,048 (`container_capacity.api.pids_limit` in the broker's host config).
+   pool (`process.max_blocking_threads`, 256): 1,536 + 256 + 12 + 92 (20 agents) ≈ 1,900 at most
+   on a 12-thread server, so the API needs a task limit of 2,048
+   (`container_capacity.api.pids_limit` in the broker's host config).
+   Why 384 (measured on the tester, 2026-11-27, 4 loops, 300 active users, 10 s model): 256 × 4
+   gave 54.0 and 57.2 runs a minute with random eviction (9.6-22.4 and 503 refusals with the
+   earlier least-recently-used eviction); 512 × 4 gave 84.8 with no refusal (the bound not
+   reached, 887 API tasks); 384 × 4 was not measured here. Anyone raising `max_connected`
+   further recomputes this worst case first and raises the API limit and the loop limit (rule
+   below) to cover it: at 512 × 4 the API needs about 2,600 and two loops about 5,300.
    Measured on the tester, 2026-11-27, 4 × 4096 (no effective bound): 200 active users kept about
    200 account databases open and about 590 API tasks, 400 users 401 databases and 1,245 tasks. A
    server that must keep 1,024 sets `max_connected` to 160 (160 × 4 = 640 account threads). Measured on the sidekick tester, 2026-11-24, four loops,
@@ -190,13 +197,16 @@ states its range.
    same per-process worst case as the API: `max_connected` × `max_connections` + the blocking
    pool + C workers + the fixed pools (application 8, administrator 4, 4 per open agent
    database). With the shipped values on a 12-thread server and 20 agents that is
-   1,024 + 256 + 12 + 92 ≈ 1,390 tasks per loop process. Rule: **loop container limit ≥ loops ×
+   1,536 + 256 + 12 + 92 ≈ 1,900 tasks per loop process. Rule: **loop container limit ≥ loops ×
    per-loop worst case + headroom** (about 10 %, for reducers and tool helpers), so 2 loops need
-   about 3,100 and the development server sets 4,096 (`container_capacity.loop.pids_limit` in the
+   about 3,800 at the worst case (4,180 with the headroom); the development server's 4,096 covers
+   the worst case itself with about 300 to spare, not the full 10 %: raise it to about 4,300 before
+   `max_connected` or `scheduler.loops` grows (`container_capacity.loop.pids_limit` in the
    broker's host config, applied at broker start). Check it again before raising
    `scheduler.loops`: the broker's own floor of 512 per loop process does not cover this worst
    case. Reaching it needs each loop to hold `max_connected` account databases at once (more than
-   loops × 256 accounts active together); idle blocking threads exit after 10 s.
+   loops × `max_connected` accounts active together, 768 with two loops at 384); idle blocking
+   threads exit after 10 s.
 7. **Builds:** if the server builds, keep `cargo_build_jobs` at most C − 2 and `test_threads` at
    most C − 4 (broker README, "Tuning settings"); the low build weight keeps the app responsive
    even then.

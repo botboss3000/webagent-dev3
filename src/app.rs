@@ -1177,6 +1177,20 @@ async fn serve_loop(app: App, lock: Option<std::fs::File>, stop: CancellationTok
         }
     }
     webagent_engine::partition::set_member_owner(&owner);
+    // SLOT-COUNTERS: this loop's slot counters reach the Capacity answer every 10 s.
+    let counters = (app.store.clone(), owner.clone(), stop.clone());
+    tokio::spawn(async move {
+        let (store, owner, stop) = counters;
+        loop {
+            if let Err(error) = store.record_loop_counters(member, &owner).await {
+                tracing::warn!(%error, "Loop slot counters not recorded");
+            }
+            tokio::select! {
+                _ = stop.cancelled() => break,
+                _ = tokio::time::sleep(Duration::from_secs(10)) => {}
+            }
+        }
+    });
     // This loop's earlier process is gone: the run places it held go back (start-up recovery
     // queues its runs again).
     app.store.release_places_of_loop(member.index).await?;
