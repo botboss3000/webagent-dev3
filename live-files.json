@@ -46,6 +46,8 @@
     "config/notifications/*.settings.json",
     "config/notifications/admin-alerts.json",
     "config/storage/storage-settings.json",
+    "config/system/*.settings.json",
+    "config/system/capacity.json",
     "config/ui/*.json",
     "config/ui/chat/chat.json",
     "config/ui/chat/controls/session-dropdown/*.json",

@@ -1,0 +1,6 @@
+{
+  "_instructions": "Administrator Capacity page (App → Capacity), read live by the API on each fill of GET /api/v3/admin/system/capacity. watch_percent: a number shows Watch from this percent of its own limit and Problem at the limit (1-99). stale_after_seconds: the page says its numbers are stale once they are older than this (5-600). An unreadable or invalid file makes the page use 70 and 15 and say so.",
+  "schema_version": 1,
+  "watch_percent": 70,
+  "stale_after_seconds": 15
+}

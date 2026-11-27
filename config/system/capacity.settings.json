@@ -1,0 +1,55 @@
+{
+  "_instructions": "Setting descriptors for the configuration composer (see config/configuration/settings-catalog.json). Current values are always read live; descriptors hold no defaults.",
+  "settings": [
+    {
+      "id": "system.capacity.watch_percent",
+      "description": "Percent of its own limit at which a number on the administrator Capacity page turns from Normal to Watch; it shows Problem at the limit.",
+      "type": "integer",
+      "pointer": "/watch_percent",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "warn on the Capacity page at 80 percent",
+        "show capacity warnings earlier",
+        "make the capacity page less jumpy"
+      ],
+      "areas": [
+        "capacity",
+        "monitoring",
+        "limits"
+      ],
+      "unit": "%",
+      "min": 1,
+      "max": 99,
+      "bounds": "validator",
+      "notes": "The page uses 70 when the file is unreadable or the value is outside 1-99."
+    },
+    {
+      "id": "system.capacity.stale_after_seconds",
+      "description": "Age in seconds after which the administrator Capacity page says its numbers are stale.",
+      "type": "integer",
+      "pointer": "/stale_after_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "call capacity numbers stale after 30 seconds",
+        "warn sooner when the capacity page stops updating",
+        "capacity page staleness"
+      ],
+      "areas": [
+        "capacity",
+        "monitoring"
+      ],
+      "unit": "seconds",
+      "min": 5,
+      "max": 600,
+      "bounds": "validator",
+      "notes": "The page uses 15 when the file is unreadable or the value is outside 5-600."
+    }
+  ],
+  "excluded": {
+    "/schema_version": "File format version."
+  }
+}

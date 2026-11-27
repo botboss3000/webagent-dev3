@@ -2,6 +2,8 @@
 // and the Builds page: how many loops run and, for each, its state, heartbeat age, runs in
 // progress and accounts assigned. Read-only; a failed read is "unavailable", never "0 loops".
 const STATES=new Set(['serving','starting','stale','missing']);
+/** The App → Capacity page: run places, databases and container limits beside the loops. */
+export const CAPACITY_PAGE='/app?tab=app&appView=capacity';
 const count=value=>Number.isInteger(value)&&value>=0;
 
 /** Read and check the view; failures come back as {read_error}. */
@@ -38,6 +40,7 @@ export function paintLoops(view,{tile,badge,body,needs},node){
  tile.dataset.state=model.state;badge.textContent=model.badge;
  body.replaceChildren();
  for(const [label,value] of model.rows){const row=node('div',undefined,'dashboard-field');row.append(node('span',String(label)),node('span',String(value)));body.append(row);}
+ const link=node('a','Open the Capacity page');link.href=CAPACITY_PAGE;body.append(link);
  needs.textContent=model.note;
 }
 

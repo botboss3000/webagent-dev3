@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readLoops, loopsModel } from './loops.js';
+import { readLoops, loopsModel, paintLoops, CAPACITY_PAGE } from './loops.js';
 
 const member=(index,state='serving',age=1,runs=0,accounts=3)=>({index,state,heartbeat_age_seconds:age,started_at:1,runs_in_progress:runs,accounts});
 const view=(members)=>({schema_version:1,loops:members.length,accounts_total:6,runs_in_progress:members.reduce((a,m)=>a+m.runs_in_progress,0),members});
@@ -32,4 +32,16 @@ test('no loops, refused or invalid responses never read as healthy', async () =>
     assert.equal((await readLoops()).loops,1);
   }finally{globalThis.fetch=original;}
   assert.equal(loopsModel({read_error:'x'}).state,'unavailable');
+});
+
+test('the loops tile links to the Capacity page', () => {
+  const made=[];
+  const node=(tag,text,className)=>{const el={tag,textContent:text,className,children:[],append(...c){this.children.push(...c);}};made.push(el);return el;};
+  const body={children:[],replaceChildren(){this.children=[];},append(...c){this.children.push(...c);}};
+  const parts={tile:{dataset:{}},badge:{},body,needs:{}};
+  paintLoops(view([member(0)]),parts,node);
+  const link=body.children.at(-1);
+  assert.equal(link.tag,'a');
+  assert.equal(link.href,CAPACITY_PAGE);
+  assert.equal(CAPACITY_PAGE,'/app?tab=app&appView=capacity');
 });

@@ -4,6 +4,8 @@ use axum::extract::Query;
 use serde::Deserialize;
 use webagent_system_host::{DashboardHost, Pending};
 
+mod capacity;
+
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Window {
@@ -115,7 +117,9 @@ fn loop_view(rows: &[LoopRow], running: &[(i64, i64)], accounts: &[String], now:
     let count = u32::try_from(loops).unwrap_or(0);
     let mut assigned = vec![0u64; count as usize];
     for account in accounts {
-        if let Some(slot) = assigned.get_mut(webagent_engine::partition::loop_for(account, count) as usize) {
+        if let Some(slot) =
+            assigned.get_mut(webagent_engine::partition::loop_for(account, count) as usize)
+        {
             *slot += 1;
         }
     }
@@ -125,7 +129,11 @@ fn loop_view(rows: &[LoopRow], running: &[(i64, i64)], accounts: &[String], now:
             let age = row.map(|row| (now - row.3).max(0));
             let state = match (row, age) {
                 (Some(row), Some(age)) if age <= LOOP_FRESH_SECONDS => {
-                    if row.4 { "serving" } else { "starting" }
+                    if row.4 {
+                        "serving"
+                    } else {
+                        "starting"
+                    }
                 }
                 (Some(_), _) => "stale",
                 _ => "missing",
@@ -152,12 +160,11 @@ fn loop_view(rows: &[LoopRow], running: &[(i64, i64)], accounts: &[String], now:
 
 /// Agent loops and each loop's state (administrator only; read-only; no run or account ids).
 async fn loops(State(app): State<App>) -> Api {
-    let rows: Vec<LoopRow> = sqlx::query_as(
-        "SELECT idx,n,started_at,updated_at,serving FROM loop_members ORDER BY idx",
-    )
-    .fetch_all(&app.store.app_pool)
-    .await
-    .map_err(anyhow::Error::from)?;
+    let rows: Vec<LoopRow> =
+        sqlx::query_as("SELECT idx,n,started_at,updated_at,serving FROM loop_members ORDER BY idx")
+            .fetch_all(&app.store.app_pool)
+            .await
+            .map_err(anyhow::Error::from)?;
     let running: Vec<(i64, i64)> =
         sqlx::query_as("SELECT idx,count(*) FROM running_runs GROUP BY idx")
             .fetch_all(&app.store.app_pool)
@@ -174,6 +181,7 @@ async fn loops(State(app): State<App>) -> Api {
 pub(crate) fn router() -> Router<App> {
     Router::new()
         .route("/loops", get(loops))
+        .route("/capacity", get(capacity::capacity))
         .route("/summary", get(summary))
         .route("/revision-shadow", get(revision_shadow))
         .route("/dashboard", get(dashboard))
@@ -192,7 +200,9 @@ mod tests {
 
     #[test]
     fn loop_view_reports_each_loop_with_its_accounts_and_runs() {
-        let accounts: Vec<String> = ["admin", "a", "b", "c", "d", "e"].map(String::from).to_vec();
+        let accounts: Vec<String> = ["admin", "a", "b", "c", "d", "e"]
+            .map(String::from)
+            .to_vec();
         // Loop 0 beat 1 s ago and is serving; loop 1 beat 30 s ago.
         let rows = [(0, 2, 100, 999, true), (1, 2, 100, 970, true)];
         let view = loop_view(&rows, &[(0, 3), (1, 1)], &accounts, 1000);
@@ -204,7 +214,10 @@ mod tests {
         assert_eq!(members[0]["heartbeat_age_seconds"], 1);
         assert_eq!(members[0]["runs_in_progress"], 3);
         assert_eq!(members[1]["state"], "stale");
-        let total: u64 = members.iter().map(|m| m["accounts"].as_u64().unwrap()).sum();
+        let total: u64 = members
+            .iter()
+            .map(|m| m["accounts"].as_u64().unwrap())
+            .sum();
         assert_eq!(total, 6);
         // The administrator is always loop 0.
         assert!(members[0]["accounts"].as_u64().unwrap() >= 1);
@@ -272,6 +285,7 @@ mod tests {
             }
         }
         for name in [
+            "capacity",
             "dashboard",
             "dashboard/history",
             "dashboard/database",
@@ -345,8 +359,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(denied.status(), StatusCode::FORBIDDEN);
-        let denied = crate::router(app)
+        let denied = crate::router(app.clone())
             .oneshot(request("dashboard", Some(&token), "GET"))
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        let denied = crate::router(app)
+            .oneshot(request("capacity", Some(&token), "GET"))
             .await
             .unwrap();
         assert_eq!(denied.status(), StatusCode::FORBIDDEN);

@@ -99,6 +99,15 @@
       "type": "app_configuration"
     },
     {
+      "id": "capacity",
+      "title": "Capacity",
+      "description": "Can the server take more load, and is anything refusing people? Live numbers against their limits.",
+      "panelId": "app-capacity-page",
+      "admin": true,
+      "order": 4,
+      "type": "app_configuration"
+    },
+    {
       "id": "actions",
       "title": "Actions",
       "description": "Recorded actions that must not happen twice; settle uncertain ones.",

@@ -203,6 +203,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/publication/status"),
     none("/api/v3/admin/services/boot_orphan_resume"),
     none("/api/v3/admin/supply-chain"),
+    none("/api/v3/admin/system/capacity"),
     none("/api/v3/admin/system/dashboard"),
     none("/api/v3/admin/system/loops"),
     none("/api/v3/admin/system/dashboard/{section}"),

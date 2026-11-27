@@ -50,6 +50,10 @@
       "descriptors": "config/accounts/user-profile.settings.json"
     },
     {
+      "config": "config/system/capacity.json",
+      "descriptors": "config/system/capacity.settings.json"
+    },
+    {
       "config": "config/browser/browser-limits.json",
       "descriptors": "config/browser/browser-limits.settings.json"
     },
@@ -93,6 +97,7 @@
     "config/accounts/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
     "config/agents/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
     "config/browser/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
+    "config/system/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
     "config/chat/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
     "config/media/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
     "config/models/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",

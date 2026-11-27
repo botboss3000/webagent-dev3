@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readCapacity, capacityModel, bytes } from './capacity.js';
+
+const later=release=>({measured:false,arrives_in:release});
+const gauge=(now,max,level='normal')=>({now,max,level});
+const member=(index,state='serving')=>({index,state,heartbeat_age_seconds:1,started_at:1,runs_in_progress:0,accounts:3});
+const view=(over={})=>({schema_version:1,sampled_at:1000,age_seconds:0,
+  verdict:{state:'normal',reasons:[]},thresholds:{watch_percent:70,stale_after_seconds:15,source:'live'},
+  limits:{loops:2,max_active_runs:10,reserved_admin_runs:1,ordinary_limit:9,agent_cap:5,db_bound:192},
+  loops:{available:true,count:2,serving:2,accounts_total:6,members:[member(0),member(1)],pass_time:later('R2'),lock_wait:later('R2')},
+  runs:{available:true,holding_places:gauge(1,10),ordinary_limit:9,reserved_admin_runs:1,held_slots:4,busiest_agent:gauge(1,5),waiting_for_place:later('R2'),start_wait:later('R2'),claim_refusals:later('R2')},
+  databases:{available:true,open:gauge(14,192),waiting:0,refused:later('R2'),loops:later('R2')},
+  api:{available:true,tasks:gauge(123,1024),memory_bytes:gauge(536870912,2147483648),cpu_throttled:0,threads:40,open_descriptors:60,load_average:'0.5 0.4 0.3',lock_wait:later('R2')},
+  refusals:later('R2'),worker:later('R3'),
+  access_checks:{available:true,mode:'shadow',disagreements:0,kinds:{fence:{checks:9,changed:1,disagreements:0}}},...over});
+const answer=(body,status=200)=>async()=>({ok:status===200,status,json:async()=>body});
+const tile=(model,key)=>model.tiles.find(t=>t.key===key);
+const field=(model,section,label)=>model.sections.find(s=>s.id===section).fields.find(f=>f.label===label);
+
+test('a quiet server reads Normal with each number against its limit', () => {
+  const model=capacityModel(view(),{nowMs:0,fetchedAtMs:0});
+  assert.equal(model.verdict.state,'normal');
+  assert.match(model.verdict.text,/^Normal/);
+  assert.equal(model.verdict.detail,'updated 0 s ago · 2 loops');
+  assert.equal(tile(model,'places').value,'1 of 10');
+  assert.equal(tile(model,'loops').value,'2 of 2 serving');
+  assert.equal(tile(model,'databases').value,'14 of 192');
+  assert.equal(tile(model,'tasks').value,'123 of 1024');
+  assert.equal(model.tiles.length,6);
+  assert.equal(field(model,'api','Container memory').value,'512 MiB of 2.0 GiB');
+  assert.equal(field(model,'runs','Runs holding a place (server ceiling)').bar,0.1);
+});
+
+test('later numbers say not measured yet, never zero', () => {
+  const model=capacityModel(view(),{nowMs:0});
+  assert.equal(tile(model,'starts').level,'unmeasured');
+  assert.equal(tile(model,'refused').value,'Not measured yet');
+  assert.match(field(model,'runs','Start wait').value,/Not measured yet \(release R2\)/);
+  assert.match(model.sections.find(s=>s.id==='worker').fields[0].value,/release R3/);
+});
+
+test('the server verdict and its reasons lead; a stale answer turns Watch', () => {
+  const watch=capacityModel(view({verdict:{state:'watch',reasons:['run places 8 of 10','x']}}),{nowMs:0});
+  assert.equal(watch.verdict.state,'watch');
+  assert.equal(watch.verdict.text,'Watch — run places 8 of 10 (+1 more)');
+  assert.equal(watch.sections[0].title,'Needs attention (2)');
+  const stale=capacityModel(view(),{nowMs:20000,fetchedAtMs:0});
+  assert.equal(stale.verdict.state,'watch');
+  assert.match(stale.verdict.text,/numbers are 20 s old/);
+});
+
+test('an unavailable section is shown as Unavailable', () => {
+  const model=capacityModel(view({runs:{available:false,reason:'not_readable'},verdict:{state:'problem',reasons:['runs unavailable']}}),{nowMs:0});
+  assert.equal(model.verdict.state,'problem');
+  assert.equal(tile(model,'places').level,'unavailable');
+  assert.equal(model.sections.find(s=>s.id==='runs').fields[0].value,'Unavailable');
+  const stale=capacityModel(view({loops:{...view().loops,serving:1,members:[member(0),member(1,'stale')]}}),{nowMs:0});
+  assert.equal(tile(stale,'loops').level,'problem');
+});
+
+test('refused, failed or malformed reads never look healthy', async () => {
+  const original=globalThis.fetch;
+  try{
+    globalThis.fetch=answer({},403);
+    assert.equal((await readCapacity()).read_error,'Administrator access required');
+    globalThis.fetch=answer({...view(),verdict:{state:'fine',reasons:[]}});
+    assert.equal((await readCapacity()).read_error,'Invalid capacity response');
+    globalThis.fetch=answer({...view(),worker:null});
+    assert.ok((await readCapacity()).read_error);
+    globalThis.fetch=answer(view());
+    assert.equal((await readCapacity()).schema_version,1);
+  }finally{globalThis.fetch=original;}
+  const model=capacityModel({read_error:'Capacity unavailable (500)'});
+  assert.equal(model.verdict.state,'unavailable');
+  assert.equal(model.tiles.length,0);
+  assert.equal(bytes(undefined),'—');
+});
