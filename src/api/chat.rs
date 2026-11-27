@@ -738,6 +738,16 @@ pub(crate) async fn command(
             "stopped"
         });
     }
+    // Admission-lock R6, reserve before reopen: a run going again (resumed, retried or its
+    // outcome accepted) takes its slot back in `app.db` before it is saved as going, so every
+    // admission that counts after this sees it; without the limits' check, so a resume is
+    // never refused (the run waits its turn at claim). If this fails nothing is written: the
+    // run stays as it was and the same action can be sent again.
+    if matches!(action.as_str(), "resume" | "recovery")
+        && matches!(status(&run), "queued" | "waiting_external")
+    {
+        app.store.retake_requester_slot(&run).await?;
+    }
     let result = public_run(&run);
     let resolved = action == "recovery" && status(&run) != "recovery";
     let documents = vec![
@@ -779,14 +789,6 @@ pub(crate) async fn command(
         }
         return Err(error.into());
     }
-    if action == "resume" {
-        // A failed run gave its slot back: mark it set aside, so the next reservation's check
-        // counts the resumed run before a new one (admission-lock R5). Best effort: the next
-        // full recount takes it back too.
-        if let Err(error) = app.store.set_aside_given_back_slot(&id).await {
-            tracing::warn!(run = %id, %error, "Resumed run's slot not marked set aside");
-        }
-    }
     if resolved {
         // The reviewer's decision resolves the uncertain write that held the queue.
         if let Some(sid) = result["session_id"].as_str() {
@@ -802,6 +804,61 @@ pub(crate) async fn command(
 #[cfg(test)]
 mod shared_command_projection_tests {
     use super::*;
+    /// Admission-lock R6 at the resume route: the slot is taken back before the run is saved
+    /// as going; if that fails nothing is written (the run stays paused) and the same action
+    /// succeeds when sent again; after it returns the run's slot is held, so an admission for
+    /// the same requester counts it.
+    #[tokio::test]
+    async fn a_resume_takes_the_slot_back_first_and_a_failed_retake_writes_nothing() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        let rid = crate::runtime_tests::queued(&app, &sid).await;
+        let mut run = app.run(&rid).await.unwrap();
+        run["status"] = json!("paused");
+        app.store.put(&key("run", &rid), &run).await.unwrap();
+        app.store.reconcile_requester_slots().await.unwrap();
+        let released = || {
+            let (rid, app) = (&rid, &app);
+            async move {
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT released FROM requester_run_slots WHERE run_id=?",
+                )
+                .bind(&rid)
+                .fetch_one(&app.store.app_pool)
+                .await
+                .unwrap()
+            }
+        };
+        assert_eq!(released().await, 2, "set aside while paused");
+        crate::store::FAIL_RETAKE
+            .lock()
+            .unwrap()
+            .insert(rid.clone());
+        let error = command(
+            State(app.clone()),
+            Path((rid.clone(), "resume".into())),
+            Json(json!({"client_request_id":"resume-1"})),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.0, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(app.run(&rid).await.unwrap()["status"], "paused");
+        assert_eq!(released().await, 2);
+        crate::store::FAIL_RETAKE.lock().unwrap().remove(&rid);
+        command(
+            State(app.clone()),
+            Path((rid.clone(), "resume".into())),
+            Json(json!({"client_request_id":"resume-2"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(app.run(&rid).await.unwrap()["status"], "queued");
+        assert_eq!(
+            released().await,
+            0,
+            "held again: counted by the next admission"
+        );
+    }
     #[tokio::test]
     async fn another_participant_can_stop_but_cannot_resume_or_read_owner_approval() {
         let (_root, app) = crate::runtime_tests::fixture().await;

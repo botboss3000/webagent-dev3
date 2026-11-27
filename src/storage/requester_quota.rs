@@ -15,7 +15,22 @@
 //! `activate_message` then `admit_shared_message`'s commit), so it needs a lost or restored
 //! `app.db`, a process stalled for [`LEFT_BEHIND_SECONDS`] between those two commits (the
 //! left-behind sweep then frees the slot first), or a run from before slots existed.
+//!
+//! Reserve before reopen (R6): every path that makes a stopped, paused, parked, failed or
+//! in-recovery run go again first takes its slot back with [`Store::retake_requester_slot`] and
+//! only then saves the run as going: the resume route and recovery decisions
+//! (`src/api/chat.rs`), a restored engine component, start-up recovery and a parked call
+//! cancelled or expired (the engine, through `AdmissionEffects`). That write takes the `app.db`
+//! writer lock, as every count does, so a count after it sees the run; this holds for
+//! admissions in any process (the API's, and module automations admitted in a loop process),
+//! because the lock is the database's, not a process's. A count before it is the designed case of a resumed run
+//! taking its slot back without the limits' check (it waits its turn at claim).
 use super::*;
+/// Test-only fault: taking back the slot of a run named here fails (as `app.db` busy past its
+/// timeout would).
+#[cfg(test)]
+pub(crate) static FAIL_RETAKE: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
 /// How long a held slot whose run is not (or no longer) in its account's run index keeps its
 /// place: admission takes the slot before the run's own commit, so a younger one may be an
 /// admission still in flight. Older ones were left behind (the chat was deleted, or that
@@ -520,15 +535,47 @@ impl Store {
         tx.commit().await?;
         Self::mark_seen("requester_slots", changed)
     }
-    /// A finished run resumed (admission-lock R5): its given-back slot becomes set aside, so
-    /// the next reservation's check takes it back before counting.
-    pub(crate) async fn set_aside_given_back_slot(&self, run: &str) -> Result<()> {
+    /// Reserve before reopen (R6): take back `run`'s slot (set aside or given back) before the
+    /// run is saved as going again, without the limits' check: a resume is never refused. A
+    /// run without any slot row gets one, as a full pass's Hold would. The account is
+    /// re-checked by this process's next full pass even if nothing else in it changes, so a
+    /// run that is then not saved as going (a crash, a failed save) has its slot set aside or
+    /// given back again there.
+    pub(crate) async fn retake_requester_slot(&self, run: &Value) -> Result<()> {
+        let rid = run["id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Run id missing"))?;
+        #[cfg(test)]
+        if FAIL_RETAKE.lock().unwrap().contains(rid) {
+            return Err(anyhow!("Injected slot retake failure"));
+        }
+        let sid = run["session_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Run session missing"))?;
+        let owner = self.current_user_id();
+        let actor = run["requester_user_id"].as_str().unwrap_or(owner);
+        let agent = run["agent_id"].as_str();
+        let now = crate::now() as i64;
         self.requester_slots_schema().await?;
-        sqlx::query("UPDATE requester_run_slots SET released=2 WHERE run_id=? AND released=1")
-            .bind(run)
-            .execute(&self.app_pool)
+        let mut tx = self.app_pool.begin().await?;
+        // The writer lock first (as every count takes it), then the slot.
+        sqlx::query("UPDATE requester_run_slots SET released=0,sequence=(SELECT COALESCE(MAX(sequence),0)+1 FROM requester_run_slots),reserved_at=? WHERE run_id=? AND owner_id=? AND released IN (1,2)")
+            .bind(now)
+            .bind(rid)
+            .bind(owner)
+            .execute(&mut *tx)
             .await?;
-        Ok(())
+        sqlx::query("INSERT OR IGNORE INTO requester_run_slots(run_id,requester_id,owner_id,session_id,sequence,agent_id,reserved_at) VALUES(?,?,?,?,(SELECT COALESCE(MAX(sequence),0)+1 FROM requester_run_slots),?,?)")
+            .bind(rid)
+            .bind(actor)
+            .bind(owner)
+            .bind(sid)
+            .bind(agent)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Self::forget_seen("requester_slots", owner)
     }
     pub(crate) async fn reserve_requester_run(&self, run: &Value) -> Result<()> {
         self.reserve_requester_slot(run).await.map(|_| ())
@@ -2634,9 +2681,9 @@ mod tests {
         fail().await;
         one.reconcile_requester_slots().await.unwrap();
         assert_eq!(released(&one, "first").await, Some(0));
-        // With the route's mark it is counted before a new one at the limit.
+        // With the resume route's retake (R6) it is counted before a new one at the limit.
         fail().await;
-        one.set_aside_given_back_slot("first").await.unwrap();
+        one.retake_requester_slot(&resumed).await.unwrap();
         let refused = one
             .reserve_requester_run(&run("second", &actor))
             .await
@@ -2697,5 +2744,66 @@ mod tests {
             found, reviewed,
             "check each new caller reserves before it writes the run"
         );
+    }
+
+    // Admission-lock R6: reserve before reopen.
+    /// A retake never refuses, also at the limit: the resumed run holds its slot again beside
+    /// the one admitted while it was paused (the designed case), and a reservation after the
+    /// retake counts it.
+    #[tokio::test]
+    async fn a_retake_is_never_refused_and_is_counted_by_the_next_reservation() {
+        let (_root, one, _two, actor) = setup().await;
+        let first = run("first", &actor);
+        one.reserve_requester_run(&first).await.unwrap();
+        one.put("run:first", &with_status(&first, "paused"))
+            .await
+            .unwrap();
+        one.reconcile_requester_slots().await.unwrap();
+        // Admitted while the first is paused (its slot set aside).
+        one.reserve_requester_run(&run("second", &actor))
+            .await
+            .unwrap();
+        // The first resumes at the limit: not refused.
+        let resumed = with_status(&first, "queued");
+        one.retake_requester_slot(&resumed).await.unwrap();
+        assert_eq!(released(&one, "first").await, Some(0));
+        one.put("run:first", &resumed).await.unwrap();
+        // A reservation after the retake counts it (no pass needed to see it).
+        let refused = one
+            .reserve_requester_run(&run("third", &actor))
+            .await
+            .unwrap_err();
+        assert!(limit_refusal(&refused), "{refused}");
+    }
+
+    /// A retake whose run is then not saved as going (a crash or a failed save between the two)
+    /// is undone by the next full pass: the slot is set aside again (paused) or given back
+    /// again (failed), even though nothing else in the account changed.
+    #[tokio::test]
+    async fn a_retake_whose_run_is_not_saved_as_going_is_undone_by_the_next_pass() {
+        let (_root, one, _two, actor) = setup().await;
+        let first = run("first", &actor);
+        one.reserve_requester_run(&first).await.unwrap();
+        one.put("run:first", &with_status(&first, "paused"))
+            .await
+            .unwrap();
+        one.reconcile_requester_slots().await.unwrap();
+        assert_eq!(released(&one, "first").await, Some(2));
+        one.retake_requester_slot(&with_status(&first, "queued"))
+            .await
+            .unwrap();
+        assert_eq!(released(&one, "first").await, Some(0));
+        one.reconcile_requester_slots().await.unwrap();
+        assert_eq!(released(&one, "first").await, Some(2), "set aside again");
+        one.put("run:first", &with_status(&first, "failed"))
+            .await
+            .unwrap();
+        one.reconcile_requester_slots().await.unwrap();
+        assert_eq!(released(&one, "first").await, Some(1));
+        one.retake_requester_slot(&with_status(&first, "queued"))
+            .await
+            .unwrap();
+        one.reconcile_requester_slots().await.unwrap();
+        assert_eq!(released(&one, "first").await, Some(1), "given back again");
     }
 }

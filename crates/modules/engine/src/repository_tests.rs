@@ -353,6 +353,9 @@ impl AdmissionEffects for Fixture {
     async fn reserve_requester_run<'a>(&'a self, _: &'a Value) -> Result<()> {
         Ok(())
     }
+    async fn retake_requester_slot<'a>(&'a self, _: &'a Value) -> Result<()> {
+        Ok(())
+    }
 }
 impl NotificationEffects for Fixture {
     async fn stage_run_notification<'a, 'c>(

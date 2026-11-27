@@ -193,6 +193,12 @@ pub trait AdmissionEffects: Sync {
         &'a self,
         run: &'a Value,
     ) -> impl Future<Output = Result<()>> + Send + 'a;
+    /// Admission-lock R6, reserve before reopen: take back `run`'s slot before the run is
+    /// saved as going again, without the limits' check (a resumed run is never refused).
+    fn retake_requester_slot<'a>(
+        &'a self,
+        run: &'a Value,
+    ) -> impl Future<Output = Result<()>> + Send + 'a;
 }
 pub trait NotificationEffects: Sync {
     fn stage_run_notification<'a, 'c>(

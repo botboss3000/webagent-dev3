@@ -131,6 +131,13 @@ impl<
             run["status"] = json!("queued");
             run["component_pause"] = Value::Null;
             run["error"] = Value::Null;
+            // Admission-lock R6: the slot first, then the run as going. A failure leaves the
+            // run paused; the next restoration pass tries again.
+            crate::send_future(crate::ports::AdmissionEffects::retake_requester_slot(
+                app.store.records(),
+                &run,
+            ))
+            .await?;
         }
         app.save(&mut run).await?;
         crate::wake::notify_account(

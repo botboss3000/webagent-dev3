@@ -964,6 +964,14 @@ impl<
                         }
                         run["status"] = json!("queued");
                         run["error"] = json!("Recovered after interruption");
+                        // Admission-lock R6: the slot first, then the run as going. A failure
+                        // fails this start-up recovery, so the loop process starts again and
+                        // tries again; the run stays paused meanwhile.
+                        crate::send_future(crate::ports::AdmissionEffects::retake_requester_slot(
+                            user_app.store.records(),
+                            &run,
+                        ))
+                        .await?;
                         user_app.save_override(&mut run).await?;
                         continue;
                     }

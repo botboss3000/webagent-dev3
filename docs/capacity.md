@@ -350,6 +350,13 @@ limit does not walk the accounts: it waits only for the start-up recount and, in
 transaction before counting, takes back the set-aside slot of every run resumed since (paused,
 stopped, parked or in recovery, now going again).
 
+- **Resumed runs (R6, reserve before reopen):** every path that makes a stopped, paused, parked,
+  failed or in-recovery run go again (resume, recovery decisions, a restored engine component,
+  start-up recovery, a parked approval ended) first takes its slot back in `app.db`, without the
+  limit check, and only then saves the run as going. The database's write lock orders that with
+  every count in any process, so an admission after it counts the run. If the slot write fails the
+  run is not reopened and that path's own retry applies; if the run is then not saved, the next
+  recount sets the slot aside again.
 - **Freed slots** (finished runs) can stay counted until the next recount: stricter only, and a
   refusal recounts first, so no request is refused because of it.
 - **What can still be under-counted:** an open run with no slot row at all is counted at the latest

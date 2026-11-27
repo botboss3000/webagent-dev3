@@ -258,6 +258,12 @@ impl AdmissionEffects for Store {
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
         Store::reserve_requester_run(self, run)
     }
+    fn retake_requester_slot<'a>(
+        &'a self,
+        run: &'a Value,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
+        Store::retake_requester_slot(self, run)
+    }
 }
 impl NotificationEffects for Store {
     fn stage_run_notification<'a, 'c>(

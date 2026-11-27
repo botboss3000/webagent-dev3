@@ -77,6 +77,13 @@ impl<
         if run["parked"] == true && app.parked_call_cancelled(&run).await? {
             run["pending"]["decision"] = json!("deny");
             run["status"] = json!("queued");
+            // Admission-lock R6: the slot first (a parked run's was set aside), then the run as
+            // going. A failure leaves it parked; the account's next visit tries again.
+            crate::send_future(crate::ports::AdmissionEffects::retake_requester_slot(
+                app.store.records(),
+                &run,
+            ))
+            .await?;
             return app.save(&mut run).await;
         }
         // An approval left undecided past the configured expiry counts as declined; the
@@ -90,6 +97,12 @@ impl<
             run["pending"]["decision"] = json!("deny");
             run["pending"]["expired"] = json!(true);
             run["status"] = json!("queued");
+            // Admission-lock R6: as above (a no-op when the run still holds its slot).
+            crate::send_future(crate::ports::AdmissionEffects::retake_requester_slot(
+                app.store.records(),
+                &run,
+            ))
+            .await?;
             let public = app.store.records().present_run(&run);
             return app
                 .store

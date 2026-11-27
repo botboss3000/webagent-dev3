@@ -200,6 +200,43 @@ async fn startup_requeues_restart_cancelled_context_pause_only() {
     }
 }
 
+/// Admission-lock R6 at start-up recovery: a paused run requeued at start-up takes its slot
+/// back first. If that fails the recovery fails (the loop process starts again and retries) and
+/// the run stays paused; the next recovery requeues it with its slot held.
+#[tokio::test]
+async fn startup_recovery_takes_the_slot_back_before_requeueing() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let id = queued(&app, &sid).await;
+    let mut run = app.run(&id).await.unwrap();
+    run["status"] = json!("paused");
+    run["error"] = json!("Context preparation failed at provider_profile: Engine call cancelled");
+    app.save(&mut run).await.unwrap();
+    app.store.reconcile_requester_slots().await.unwrap();
+    let released = || {
+        let (id, app) = (&id, &app);
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT released FROM requester_run_slots WHERE run_id=?")
+                .bind(&id)
+                .fetch_one(&app.store.app_pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(released().await, 2, "set aside while paused");
+    crate::store::FAIL_RETAKE.lock().unwrap().insert(id.clone());
+    assert!(recover(&app, true).await.is_err());
+    assert_eq!(app.run(&id).await.unwrap()["status"], "paused");
+    crate::store::FAIL_RETAKE.lock().unwrap().remove(&id);
+    recover(&app, true).await.unwrap();
+    assert_eq!(app.run(&id).await.unwrap()["status"], "queued");
+    assert_eq!(
+        released().await,
+        0,
+        "held again: counted by the next admission"
+    );
+}
+
 #[tokio::test]
 async fn build_waiting_run_survives_restart_while_its_model_is_unauthorized() {
     // A deploy restarts the loop under a run that is only following its build job;

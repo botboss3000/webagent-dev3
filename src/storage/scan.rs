@@ -569,6 +569,14 @@ impl Store {
     }
 
     /// Record that `scan` applied these accounts' contents as of the given log marks.
+    /// Forget that `scan` applied `user`'s contents, so its next pass looks at the account
+    /// again although its log did not move (a change made elsewhere must be re-checked there).
+    pub(crate) fn forget_seen(scan: &'static str, user: &str) -> Result<()> {
+        SEEN.lock()
+            .map_err(registry_error)?
+            .remove(&(scan, user.to_owned()));
+        Ok(())
+    }
     pub(crate) fn mark_seen(scan: &'static str, applied: Vec<(String, WalMark)>) -> Result<()> {
         let mut seen = SEEN.lock().map_err(registry_error)?;
         for (user, since) in applied {
