@@ -173,9 +173,24 @@ instead of waiting in silence:
 reservations/reserve before editing; continue reopens corrections after a
 failed release; handoff transfers to an empty followup; orphaned claims need
 recover, and the broker drops them after 2 hours without a heartbeat. A completed release commits exactly the released paths and releases
-the claims itself: no acceptance, complete or release call follows. A closed,
-frozen or abandoned task is never reopened; use a new one. When a task of your
+the claims itself: no acceptance, complete or release call follows.
+`reopen` (with `expected_revision`, `expected_epoch` and a `request_id`, all from
+`status`) reopens the same task when its release failed or was cancelled before
+any deployment effect; it keeps the draft, baseline and held claims, moves the
+failed job to `failed_jobs`, and the next edit, apply or finish acquires what it
+needs again. A task closed by a completed release, a frozen proposal, or an
+abandoned task is never reopened; use a new one. When a task of your
 own is superseded, confirm its unique edits are preserved, then abandon it.
+
+`status` tells you what to do when a release did not promote. A same-path source
+conflict (live source changed a path you change) is a report with
+`status: "conflict"`, `promoted: false`, `conflicts` rows (`path`, `kind`,
+`base_sha256`, `task_sha256`, `live_sha256`; never file bodies), `unblock:
+"reopen"` and `can: {reopen: true, abandon: true}`. Reopen, re-apply the edits
+onto current source (fix the named paths), then finish; or abandon to free every
+claim and queued request in one call. Any other failed release that promoted
+nothing shows `promoted: false` and `synchronization.status: "unpromoted"`, never
+`"synchronized"`.
 Never abandon another writer's task unless the user asks you to clear it: then,
 as administrator, call `takeover_preview` with its `task_id`, check its jobs show
 no live or effect-started release, and call `abandon` with `task_id`, `task_key`

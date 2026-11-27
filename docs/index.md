@@ -47,4 +47,4 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/main-chat-main-notes.md](main-chat-main-notes.md) | Main chat / main notes settings | spec | 2026-11-20 |
 | [docs/removable-modules.md](removable-modules.md) | Removable module lifecycle | product | 2026-10-18 |
 | [docs/code-tour.md](code-tour.md) | Plain-language architecture tour | living | 2026-11-13 |
-| [build-service/README.md](../build-service/README.md) | Broker operator guide (begin…close, lanes, exits) | living (release authority) | 2026-11-24 |
+| [build-service/README.md](../build-service/README.md) | Broker operator guide (begin…close, lanes, exits) | living (release authority) | 2026-11-26 |
