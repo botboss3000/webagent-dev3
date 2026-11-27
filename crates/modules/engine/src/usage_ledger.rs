@@ -12,7 +12,8 @@
 //! Dashboard page reads them). A run flushes during a model call at most once a minute (inside
 //! that call's ledger transaction) and once when it finishes, stops, pauses or parks; nothing
 //! else is written per model or tool call. `usage_marks` holds what each run has flushed, so a repeated or
-//! recovered flush adds only the difference.
+//! recovered flush adds only the difference. In a loop process both writes are queued for its
+//! shared-database writer ([`crate::usage_writer`]) instead of being made inside the run step.
 use anyhow::Result;
 use serde_json::Value;
 use sqlx::{Sqlite, SqlitePool, Transaction};
@@ -145,6 +146,23 @@ async fn record_with(
     flush: Option<(&str, &RunParty, RunTotals)>,
 ) -> Result<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    turn_in(&mut tx, requester, agent, day, turn).await?;
+    if let Some((run, party, totals)) = flush {
+        flush_in(&mut tx, run, Some(party), totals, now()).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// One model call's daily counts inside `tx` (the ledger write of [`record_with`] and of the
+/// loop's shared-database writer, [`crate::usage_writer`]).
+pub(crate) async fn turn_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    requester: &str,
+    agent: Option<&str>,
+    day: i64,
+    turn: Turn,
+) -> Result<()> {
     for (scope, id) in [(REQUESTER, Some(requester)), (AGENT, agent)] {
         let Some(id) = id else { continue };
         sqlx::query("INSERT INTO usage_daily(scope,id,day,turns,input_tokens,output_tokens,cost_micros) VALUES(?,?,?,1,?,?,?) ON CONFLICT(scope,id,day) DO UPDATE SET turns=turns+1,input_tokens=input_tokens+excluded.input_tokens,output_tokens=output_tokens+excluded.output_tokens,cost_micros=cost_micros+excluded.cost_micros")
@@ -154,19 +172,15 @@ async fn record_with(
             .bind(i64::try_from(turn.input_tokens).unwrap_or(i64::MAX))
             .bind(i64::try_from(turn.output_tokens).unwrap_or(i64::MAX))
             .bind(i64::try_from(turn.cost_micros).unwrap_or(i64::MAX))
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
     }
     if PRUNED.swap(day, Ordering::Relaxed) != day {
         sqlx::query("DELETE FROM usage_daily WHERE day<?")
             .bind(day - RETENTION_DAYS + 1)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
     }
-    if let Some((run, party, totals)) = flush {
-        flush_in(&mut tx, run, Some(party), totals, now()).await?;
-    }
-    tx.commit().await?;
     Ok(())
 }
 
@@ -180,16 +194,35 @@ pub fn charges_agent(principal: &webagent_access::Principal) -> bool {
 
 /// Add one model call made for `access` (its requester and agent) today; `run` is the run
 /// record holding that call, whose usage feed is flushed with it when a minute has passed
-/// since its last flush (or at its first call).
+/// since its last flush (or at its first call). In a loop process the write is queued for the
+/// shared-database writer ([`crate::usage_writer`]), which the daily-limit check counts while
+/// it is queued; elsewhere (or while that writer stops) it is written here.
 pub async fn record(pool: &SqlitePool, access: &LiveAccess, turn: Turn, run: &Value) -> Result<()> {
     let agent = charges_agent(&access.principal).then_some(access.agent_id.as_str());
     let now = now();
     let due = run["id"].as_str().filter(|id| flush_due(id, now));
-    let party = due.map(|_| RunParty::of(access, run));
-    let flush = due
-        .zip(party.as_ref())
-        .map(|(id, party)| (id, party, RunTotals::of(run)));
-    record_with(pool, &access.principal.user_id, agent, today(), turn, flush).await?;
+    let record = crate::usage_writer::Record::Turn {
+        requester: access.principal.user_id.clone(),
+        agent: agent.map(str::to_owned),
+        day: today(),
+        turn,
+        flush: due.map(|id| (id.to_owned(), RunParty::of(access, run), RunTotals::of(run))),
+        at: now,
+    };
+    if let Err(crate::usage_writer::Record::Turn {
+        requester,
+        agent,
+        day,
+        turn,
+        flush,
+        ..
+    }) = crate::usage_writer::submit(pool, record).await
+    {
+        let flush = flush
+            .as_ref()
+            .map(|(id, party, totals)| (id.as_str(), party, *totals));
+        record_with(pool, &requester, agent.as_deref(), day, turn, flush).await?;
+    }
     if let Some(id) = due {
         flushed(id, now, false);
     }
@@ -208,6 +241,13 @@ pub async fn used(pool: &SqlitePool, scope: &str, id: &str, day: i64) -> Result<
     Ok(turns.map_or(0, |turns| u64::try_from(turns).unwrap_or(0)))
 }
 
+/// One scope's model turns on `day` as the daily limits count them: the stored ones plus this
+/// process's queued, not yet written ones (LOOP-WRITER), so a queue never lets a run pass its
+/// limit.
+pub async fn counted(pool: &SqlitePool, scope: &str, id: &str, day: i64) -> Result<u64> {
+    Ok(used(pool, scope, id, day).await? + crate::usage_writer::pending(pool, scope, id, day))
+}
+
 /// Why `access`'s requester may not use another model turn on its agent on `day`, or `None`.
 /// Administrators are never limited. Reads only the ledger rows a limit applies to.
 pub async fn refusal_on(
@@ -219,13 +259,13 @@ pub async fn refusal_on(
         return Ok(None);
     }
     if let Some(limit) = access.tier.daily_turns {
-        let mine = used(pool, REQUESTER, &access.principal.user_id, day).await?;
+        let mine = counted(pool, REQUESTER, &access.principal.user_id, day).await?;
         if let Some(refusal) = daily_refusal(mine, Some(limit), "your account level") {
             return Ok(Some(refusal));
         }
     }
     if let Some(limit) = access.run_limits.agent_daily_turns {
-        let agent = used(pool, AGENT, &access.agent_id, day).await?;
+        let agent = counted(pool, AGENT, &access.agent_id, day).await?;
         return Ok(daily_refusal(agent, Some(limit), "this agent"));
     }
     Ok(None)
@@ -794,14 +834,24 @@ pub fn flushes_when_saved(run: &Value) -> bool {
 }
 
 /// Flush `run`'s usage feed after its record was saved in a finished, stopped, paused or
-/// parked state. A run with no model call flushed yet has nothing to add.
+/// parked state. A run with no model call flushed yet has nothing to add. In a loop process
+/// the flush is queued behind the run's turns ([`crate::usage_writer`]).
 pub async fn flush_saved(pool: &SqlitePool, run: &Value) -> Result<()> {
     let Some(id) = run["id"].as_str() else {
         return Ok(());
     };
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    flush_in(&mut tx, id, None, RunTotals::of(run), now()).await?;
-    tx.commit().await?;
+    let record = crate::usage_writer::Record::Flush {
+        run: id.to_owned(),
+        totals: RunTotals::of(run),
+        at: now(),
+    };
+    if let Err(crate::usage_writer::Record::Flush { run, totals, at }) =
+        crate::usage_writer::submit(pool, record).await
+    {
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        flush_in(&mut tx, &run, None, totals, at).await?;
+        tx.commit().await?;
+    }
     flushed(id, 0, true);
     Ok(())
 }
@@ -882,7 +932,7 @@ fn signed(value: u64) -> i64 {
 /// Add what `run` used since its last flush to the feed and its owner's day and month totals,
 /// inside `tx`. `party` names whose usage it is (from the current call); without it the
 /// party of the run's last flush is used, and a run never flushed adds nothing.
-async fn flush_in(
+pub(crate) async fn flush_in(
     tx: &mut Transaction<'_, Sqlite>,
     run: &str,
     party: Option<&RunParty>,

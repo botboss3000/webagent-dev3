@@ -85,6 +85,65 @@
       "bounds": "validator"
     },
     {
+      "id": "loop.scheduler.writer_queue",
+      "description": "How many usage records each agent-loop process holds for its shared-database writer before a run step waits for room. Records are never dropped.",
+      "type": "integer",
+      "pointer": "/scheduler/writer_queue",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let the loop queue more usage writes",
+        "shrink the loop's write queue"
+      ],
+      "areas": [
+        "server",
+        "performance"
+      ],
+      "min": 16,
+      "max": 65536,
+      "bounds": "validator"
+    },
+    {
+      "id": "loop.scheduler.writer_interval_ms",
+      "description": "The shortest time, in milliseconds, between two writes of each agent-loop process's queued usage records to the shared database.",
+      "type": "integer",
+      "pointer": "/scheduler/writer_interval_ms",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "write queued usage every 20 ms",
+        "batch shared-database writes less often"
+      ],
+      "areas": [
+        "server",
+        "performance"
+      ],
+      "min": 1,
+      "max": 1000,
+      "bounds": "validator"
+    },
+    {
+      "id": "loop.scheduler.writer_batch",
+      "description": "The most queued usage records each agent-loop process writes to the shared database in one transaction.",
+      "type": "integer",
+      "pointer": "/scheduler/writer_batch",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "write at most 200 usage records at a time"
+      ],
+      "areas": [
+        "server",
+        "performance"
+      ],
+      "min": 1,
+      "max": 5000,
+      "bounds": "validator"
+    },
+    {
       "id": "loop.tools.max_parallel_calls",
       "description": "How many read-only tool calls one run may execute in parallel.",
       "type": "integer",

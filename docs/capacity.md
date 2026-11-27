@@ -296,6 +296,25 @@ repository yet; until it is, any script that uses the app API as above works.
 | Development, 12 threads, 31 GB | — | — | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured |
 | Small cloud, 2 threads, 4 GB | — | — | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured |
 
+## 4a. The loop's shared-database writer: what a crash can lose
+
+Each agent-loop process queues its usage-ledger writes (one per model call, plus each run's usage
+flush) for one writer task on its own connection to `app.db`, instead of writing them inside the
+loop's process-wide lock. The writer commits what is queued in one transaction at most every
+`scheduler.writer_interval_ms` (default 50 ms, at most `writer_batch` records), and a stopping loop
+drains it for up to 5 s. Settings: `scheduler.writer_queue`, `writer_interval_ms` and `writer_batch`
+in `config/engine/loop-runtime.json`. A full queue makes the run step wait; nothing is dropped.
+
+- **Lost in a crash:** only the records still queued, about one interval of work. Their model
+  turns are missing from the daily counts (`usage_daily`), so usage is under-counted by that much.
+- **What repairs it:** the usage feed (`usage_turns`, owner and agent totals) is repaired at the
+  run's next flush, which adds the difference from the run record's own totals in the account
+  database (the durable source). The daily turn counts are not repaired. Before the Plus tier bills
+  from `usage_daily`, add a reconcile from the run records' totals.
+- **Limits stay safe:** the daily-limit check adds the process's queued turns. Another loop
+  process's turns are seen after its next drain, so a requester on several loops can pass a daily
+  limit by at most one model call per loop, as calls already in flight could before.
+
 ## 5. More than one machine
 
 Worker machines (a second machine taking browser work, commands, voice or local models, and

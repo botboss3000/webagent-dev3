@@ -17,7 +17,10 @@
     "max_unresolved_runs": 200,
     "message_detach_grace_ms": 0,
     "poll_interval_ms": 300,
-    "recovery_interval_ms": 10000
+    "recovery_interval_ms": 10000,
+    "writer_batch": 500,
+    "writer_interval_ms": 50,
+    "writer_queue": 4096
   },
   "schema_version": 2,
   "tools": {

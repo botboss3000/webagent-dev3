@@ -323,6 +323,21 @@ impl<
             // The loop process's owner id, admitted by the member fence at start (a fresh one
             // when the scheduler runs without it, as in tests).
             let owner = crate::partition::member_owner().unwrap_or_else(uuid);
+            // LOOP-WRITER: a loop process (admitted by the member fence) hands its usage-ledger
+            // writes to one shared-database writer on its own connection instead of making
+            // them inside the dispatch gate; without the fence (tests) they stay direct.
+            let writer = if crate::partition::member_owner().is_some() {
+                let settings = crate::send_future(app.runtime.read())
+                    .await
+                    .scheduler
+                    .writer();
+                crate::usage_writer::start(
+                    ScopedStorage::application_pool(app.store.records()),
+                    settings,
+                )
+            } else {
+                None
+            };
             let heartbeat_app = app.clone();
             let heartbeat_owner = owner.clone();
             let member = crate::partition::own().unwrap_or_default();
@@ -392,6 +407,9 @@ impl<
                         let background_changed = previous.scheduler.background_rescan_interval_ms
                             != config.scheduler.background_rescan_interval_ms;
                         *previous = config;
+                        if let Some(writer) = &writer {
+                            writer.writer().configure(previous.scheduler.writer());
+                        }
                         drop(previous);
                         if background_changed {
                             crate::send_future(crate::wake::notify(&app.control_dir)).await;
@@ -878,6 +896,20 @@ impl<
             keep_alive.abort();
             modules.abort();
             heartbeat.abort();
+            // Drain the writer before the process exits; runs still finishing afterwards
+            // write directly.
+            if let Some(writer) = writer {
+                let stats =
+                    crate::send_future(writer.stop(crate::usage_writer::STOP_DEADLINE)).await;
+                tracing::info!(
+                    written = stats.written,
+                    commits = stats.commits,
+                    full_waits = stats.full_waits,
+                    failed_attempts = stats.failed_attempts,
+                    left = stats.depth,
+                    "Shared-database writer stopped"
+                );
+            }
         }
     }
 }

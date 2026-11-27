@@ -55,6 +55,36 @@ pub struct Scheduler {
     /// Left out of the file at 1, so a release without this setting can still read it.
     #[serde(default = "default_loops", skip_serializing_if = "is_one_loop")]
     pub loops: u32,
+    /// LOOP-WRITER: records the loop's shared-database writer queues before a run step waits
+    /// for room (16 to 65,536).
+    #[serde(default = "default_writer_queue")]
+    pub writer_queue: usize,
+    /// Shortest time between two of the writer's transactions, in milliseconds (1 to 1,000).
+    #[serde(default = "default_writer_interval_ms")]
+    pub writer_interval_ms: u64,
+    /// Most records in one of the writer's transactions (1 to 5,000).
+    #[serde(default = "default_writer_batch")]
+    pub writer_batch: usize,
+}
+fn default_writer_queue() -> usize {
+    crate::usage_writer::DEFAULT_QUEUE
+}
+fn default_writer_interval_ms() -> u64 {
+    crate::usage_writer::DEFAULT_INTERVAL_MS
+}
+fn default_writer_batch() -> usize {
+    crate::usage_writer::DEFAULT_BATCH
+}
+impl Scheduler {
+    /// The shared-database writer's settings.
+    #[must_use]
+    pub fn writer(&self) -> crate::usage_writer::Settings {
+        crate::usage_writer::Settings {
+            queue: self.writer_queue,
+            interval_ms: self.writer_interval_ms,
+            batch: self.writer_batch,
+        }
+    }
 }
 fn default_loops() -> u32 {
     1
@@ -243,6 +273,9 @@ impl<C: SchemaCatalog> Default for Config<C> {
                 max_media_requests: default_max_media_requests(),
                 max_attachment_reads: default_max_attachment_reads(),
                 loops: default_loops(),
+                writer_queue: default_writer_queue(),
+                writer_interval_ms: default_writer_interval_ms(),
+                writer_batch: default_writer_batch(),
             },
             context: Context {
                 max_context_bytes: 262144,
@@ -326,6 +359,9 @@ impl<C: SchemaCatalog> Config<C> {
             || !(1000..=3600000).contains(&self.scheduler.recovery_interval_ms)
             || self.scheduler.drain_timeout_seconds > 1800
             || !(1..=crate::partition::MAX_LOOPS).contains(&self.scheduler.loops)
+            || !(16..=65_536).contains(&self.scheduler.writer_queue)
+            || !(1..=1_000).contains(&self.scheduler.writer_interval_ms)
+            || !(1..=5_000).contains(&self.scheduler.writer_batch)
             || self.cache.document_budget_bytes > 268435456
             || self.cache.context_budget_bytes > 67108864
         {
