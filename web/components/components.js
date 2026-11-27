@@ -12,6 +12,13 @@ export const components = [
     js: 'appearance/appearance.js',
   },
   {
+    id: 'control-box',
+    title: 'Control box',
+    summary: 'Size, surrounding space and touch target shared by every chat control (size_px, space_px, hit_px).',
+    css: 'control-box/control-box.css',
+    js: 'control-box/control-box.js',
+  },
+  {
     id: 'badge',
     title: 'Badge and avatar',
     summary: 'Small status pill and the identity circle it sits beside.',

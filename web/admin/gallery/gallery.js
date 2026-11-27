@@ -57,6 +57,12 @@ const SPECIMENS = {
       <div class="card">First block</div>
       <div class="card">Second block</div>
     </div>`,
+  'control-box': `
+    <div class="g-row" style="background: var(--bg-tint); border-radius: var(--r-pill); --control-space: 4px; gap: 0; width: max-content">
+      ${['plus', 'sidebar', 'message']
+        .map((name) => `<button type="button" class="sidebar-button" data-control-box aria-label="${name}" style="background: var(--bg-0)">${icon(name, 18)}</button>`)
+        .join('')}
+    </div>`,
   'sidebar-button': `
     <button type="button" class="sidebar-button" aria-label="Menu" title="Menu">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3.5"/><path d="M9.5 3v18"/></svg>

@@ -17,10 +17,16 @@
   min-width: 0;
 }
 
+/* A row painted through its surface block is a pill: ends follow the row height. */
+.chat-head-row[data-surface] {
+  border-radius: var(--r-pill);
+}
+
 .chat-head-cell {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  /* Controls space themselves: each box's space_px, so neighbours sit two spaces apart. */
+  gap: 0;
   min-width: 0;
 }
 

@@ -73,8 +73,9 @@ function startServer(admin, missing = []) {
         },
         desktop: {},
         mobile: {
+          controls: { default: { size_px_coarse: 40, space_px: 4, hit_px: 44 } },
           rows: [
-            { left: ['sidebar'], center: [], right: [] },
+            { left: ['sidebar'], center: [], right: [], surface: { fill: 'tint' } },
             { left: [], center: [], right: [] },
             { left: [], center: [], right: [] },
           ],
@@ -97,8 +98,11 @@ function startServer(admin, missing = []) {
         JSON.stringify({
           version: 2,
           common: {
-            surface: { fill: 'tint' },
-            controls: { input: { label: 'Message', placeholder: null, rows: 1 } },
+            surface: { fill: 'tint', margin_px: [0, 12, 12, 12] },
+            controls: {
+              default: { size_px: 34, size_px_coarse: 40, space_px: 4, hit_px: 44 },
+              input: { label: 'Message', placeholder: null, rows: 1 },
+            },
             commands: { fallback: 'message', entries: {} },
             active: {
               rows: {
@@ -448,9 +452,14 @@ for (const viewport of VIEWPORTS) {
             const el = document.querySelector('#composer .composer-surface');
             if (!el) return null;
             const styles = getComputedStyle(el);
-            const heights = [...el.querySelectorAll('.composer-btn')].map(
-              (b) => b.getBoundingClientRect().height,
-            );
+            // A control's height counts the space around it (control-box.css).
+            const heights = [...el.querySelectorAll('.composer-btn')].map((b) => {
+              const style = getComputedStyle(b);
+              return b.getBoundingClientRect().height + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
+            });
+            const right = [...el.querySelectorAll('.composer-cell-right .composer-btn')].map((b) => b.getBoundingClientRect());
+            const host = el.parentElement.getBoundingClientRect();
+            const box = el.getBoundingClientRect();
             return {
               height: el.getBoundingClientRect().height,
               tallest: Math.max(...heights, 0),
@@ -463,6 +472,11 @@ for (const viewport of VIEWPORTS) {
               border: styles.borderTopWidth,
               padding: styles.paddingTop,
               grid: el.querySelector('.composer-grid')?.getBoundingClientRect().height ?? 0,
+              size: right[0]?.width ?? 0,
+              space: getComputedStyle(el.querySelector('.composer-btn')).marginTop,
+              gaps: right.slice(1).map((r, i) => r.left - right[i].right),
+              hit: parseFloat(getComputedStyle(el.querySelector('.composer-btn'), '::after').width),
+              edges: [box.left - host.left, host.right - box.right, host.bottom - box.bottom],
             };
           });
           assert.ok(bar, 'the composer bar is mounted');
@@ -486,6 +500,14 @@ for (const viewport of VIEWPORTS) {
             `the tinted bar stands apart from the page background ${JSON.stringify(bar)}`,
           );
           assert.equal(bar.border, '0px', 'the bar has no border');
+          // controls.default: 34px circles with 4px of bar colour around each, so neighbours sit
+          // 8px apart, a row is 42px tall, and the 44px hit_px reaches past the 42px box.
+          assert.equal(bar.size, 34, `buttons take size_px ${JSON.stringify(bar)}`);
+          assert.equal(bar.space, '4px', `buttons take space_px ${JSON.stringify(bar)}`);
+          for (const gap of bar.gaps) assert.ok(Math.abs(gap - 8) <= 0.5, `neighbours sit two spaces apart ${JSON.stringify(bar)}`);
+          assert.ok(Math.abs(bar.tallest - 42) <= 0.5, `a row is a control plus its space ${JSON.stringify(bar)}`);
+          assert.equal(bar.hit, 44, `the touch target reaches hit_px ${JSON.stringify(bar)}`);
+          assert.deepEqual(bar.edges.map(Math.round), [12, 12, 12], `margin_px keeps the bar off the panel edges ${JSON.stringify(bar)}`);
           assert.equal(bar.padding, '0px', 'the bar takes no padding unless the config sets it');
 
           // The chat header is its own region; desktop gets no mobile-only controls.
@@ -551,6 +573,24 @@ for (const viewport of VIEWPORTS) {
           });
           assert.equal(headButton.fill, headButton.page, `header control is page-filled ${JSON.stringify(headButton)}`);
           assert.ok(Math.abs(headButton.radius - headButton.half) <= 0.5, `header control is a circle ${JSON.stringify(headButton)}`);
+          // The header shares the control box, and its row surface paints a tinted pill behind it.
+          const headRow = await page.$eval('#page-body .chat-head-row', (row) => {
+            const style = getComputedStyle(row);
+            const button = row.querySelector('[data-chat-control]');
+            return {
+              painted: row.style.getPropertyValue('--surface-fill'),
+              radius: parseFloat(style.borderTopLeftRadius),
+              height: row.getBoundingClientRect().height,
+              size: button.getBoundingClientRect().width,
+              space: getComputedStyle(button).marginTop,
+              hit: parseFloat(getComputedStyle(button, '::after').width),
+            };
+          });
+          assert.equal(headRow.painted, 'var(--bg-tint)', `the row surface paints the row ${JSON.stringify(headRow)}`);
+          assert.ok(headRow.radius >= headRow.height / 2, `the painted row is a pill ${JSON.stringify(headRow)}`);
+          assert.equal(headRow.size, 40, `header controls take size_px_coarse ${JSON.stringify(headRow)}`);
+          assert.equal(headRow.space, '4px', `header controls take space_px ${JSON.stringify(headRow)}`);
+          assert.ok(headRow.hit >= 44, `header touch target reaches hit_px ${JSON.stringify(headRow)}`);
 
           // The content header is hidden on the chat route, so the way back is the
           // sidebar: open it from the chat header and pick the sessions entry.

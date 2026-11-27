@@ -1,0 +1,21 @@
+/* The box every chat control sits in (see control-box.js for the config keys). --control-space
+   is real room around the control, so the bar or row colour shows around it and neighbours sit
+   two spaces apart. The invisible ::after target covers the whole box and grows to
+   --hit-target-min when the box is smaller, so a tap lands without widening the row. */
+
+[data-control-box] {
+  position: relative;
+  margin: var(--control-space);
+}
+
+[data-control-box]::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  width: calc(100% + 2 * var(--control-space));
+  height: calc(100% + 2 * var(--control-space));
+  min-width: var(--hit-target-min);
+  min-height: var(--hit-target-min);
+}

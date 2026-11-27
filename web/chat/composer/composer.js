@@ -3,6 +3,7 @@
 // is not rendered, and a row with no controls takes no space.
 
 import { paintSurface } from '../../components/appearance/appearance.js';
+import { applyControlBoxes, boxHeight } from '../../components/control-box/control-box.js';
 
 const CONFIG = '/config/web/chat/chat-footer.json';
 
@@ -96,21 +97,24 @@ function pointerValue(settings, key) {
   return typeof value === 'number' && value > 0 ? value : null;
 }
 
-/* Applies the configured control size: the surface scale first, then a control's own size and
-   hit target for that button only. Custom properties inherit, so an override is one line. */
+/* Applies the configured control boxes (size, space, touch target; see control-box.js): the
+   surface scale first, then controls.default for the whole bar, then each control's own. */
 function applyControlSizes(surface, profile) {
   const controls = profile?.controls || {};
-  const shared = pointerValue(profile?.scale, 'control_px') ?? pointerValue(controls.default, 'size_px');
-  if (shared) surface.style.setProperty('--control-size', `${shared}px`);
-  for (const [id, settings] of Object.entries(controls)) {
-    if (id === 'default') continue;
-    const element = surface.querySelector(`.composer-btn-${id}`);
-    if (!element) continue;
-    const size = pointerValue(settings, 'size_px');
-    if (size) element.style.setProperty('--control-size', `${size}px`);
-    const hit = pointerValue(settings, 'hit_px');
-    if (hit) element.style.setProperty('--hit-target-min', `${hit}px`);
-  }
+  const scale = pointerValue(profile?.scale, 'control_px');
+  if (scale) surface.style.setProperty('--control-size', `${scale}px`);
+  applyControlBoxes(
+    surface,
+    controls,
+    [...surface.querySelectorAll('.composer-btn, .composer-input')],
+    (id) => surface.querySelector(id === 'input' ? '.composer-input' : `.composer-btn-${id}`),
+  );
+}
+
+/* A number is every side; an array is CSS order (top, right, bottom, left). */
+function pxBox(value) {
+  if (Array.isArray(value)) return value.map((side) => `${side}px`).join(' ');
+  return typeof value === 'number' ? `${value}px` : '';
 }
 
 /* Sizes the bar from its own controls and applies the surface settings the config names.
@@ -120,7 +124,8 @@ async function applySurface(surface, profile) {
   // A config that names no surface gets the coded default: transparent, theme text colour.
   const spec = { ...BAR_DEFAULT, ...(profile?.surface || {}) };
   const controls = [...surface.querySelectorAll('.composer-btn, .composer-input')];
-  const tallest = controls.reduce((max, el) => Math.max(max, el.getBoundingClientRect().height), 0);
+  // A control's height counts the space around it, so the bar colour shows around each one.
+  const tallest = controls.reduce((max, el) => Math.max(max, boxHeight(el)), 0);
   // Rows stack, so the bar must also cover the grid it holds: the tallest single control
   // is only the floor for a one-row bar, not for a bar with a field above its buttons.
   const grid = surface.querySelector('.composer-grid');
@@ -130,12 +135,9 @@ async function applySurface(surface, profile) {
   // The radius follows one row of controls, not the stacked height: a two-row composer keeps
   // the same pill ends as a one-row one, so the shape does not change between idle and active.
   surface.style.setProperty('--composer-radius', `${spec.radius_px ?? tallest / 2}px`);
-  const pad = spec.padding_px;
-  surface.style.padding = Array.isArray(pad)
-    ? pad.map((value) => `${value}px`).join(' ')
-    : pad == null
-      ? ''
-      : `${pad}px`;
+  surface.style.padding = pxBox(spec.padding_px);
+  // The gap between the bar and the panel's edges.
+  surface.style.margin = pxBox(spec.margin_px);
   // Paint and ink come from the shared resolver: the colour lands synchronously, then the recipe.
   void paintSurface(surface, spec);
   // Every rendered control is painted: its own surface block, else the transparent default.

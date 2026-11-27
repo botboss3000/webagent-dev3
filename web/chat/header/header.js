@@ -4,6 +4,7 @@
 // composer, so a control can appear in one view and not in another.
 
 import { paintSurface } from '../../components/appearance/appearance.js';
+import { applyControlBoxes } from '../../components/control-box/control-box.js';
 
 const CONFIG = '/config/web/chat/chat-header.json';
 
@@ -57,22 +58,8 @@ async function control(id) {
   }
 }
 
-/* Applies the configured control size: one value for the header, and a control's own value
-   for that button only. Custom properties inherit, so an override needs one line, no rule. */
-function applyControlSizes(grid, profile) {
-  const controls = profile?.controls || {};
-  const shared = controls.default?.size_px;
-  if (typeof shared === 'number' && shared > 0) {
-    grid.style.setProperty('--control-size', `${shared}px`);
-  }
-  for (const [id, settings] of Object.entries(controls)) {
-    if (id === 'default') continue;
-    const size = settings?.size_px;
-    if (typeof size !== 'number' || size <= 0) continue;
-    const element = grid.querySelector(`[data-chat-control="${id}"]`);
-    if (element) element.style.setProperty('--control-size', `${size}px`);
-  }
-}
+// A row with a surface block but no fill or radius of its own: transparent, pill ends (CSS).
+const ROW_DEFAULT = { style: 'plain', fill: null, ink: 'inherit' };
 
 /* Mounts the header into the region the chat partial provides (.chat-panel-head). */
 export async function mountChatHeader(host) {
@@ -102,10 +89,19 @@ export async function mountChatHeader(host) {
       }
       row.append(cell);
     }
-    if (row.querySelector('button')) grid.append(row);
+    if (!row.querySelector('button')) continue;
+    grid.append(row);
+    // An optional row surface paints the row as a pill behind its controls; none is transparent.
+    if (spec.surface) void paintSurface(row, { ...ROW_DEFAULT, ...spec.surface });
   }
 
-  applyControlSizes(grid, profile);
+  // Size, space and touch target for every control (see control-box.js).
+  applyControlBoxes(
+    grid,
+    profile?.controls || {},
+    [...grid.querySelectorAll('[data-chat-control]')],
+    (id) => grid.querySelector(`[data-chat-control="${id}"]`),
+  );
   host.replaceChildren(grid);
   // Every placed control is painted: its own surface block, else the solid default.
   for (const element of grid.querySelectorAll('[data-chat-control]')) {

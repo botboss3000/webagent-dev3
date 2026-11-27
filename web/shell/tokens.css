@@ -220,6 +220,8 @@ button {
    bigger target. Config may override it per surface and per control; this is the fallback. */
 :root {
   --control-size: 34px;
+  /* Room around each control (control-box.css); neighbours sit two of these apart. */
+  --control-space: 2px;
 }
 
 @media (pointer: coarse) {
