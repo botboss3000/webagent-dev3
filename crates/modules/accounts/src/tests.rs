@@ -2269,3 +2269,37 @@ async fn a_widget_trial_starts_once_and_never_again() {
     f.save(&owner, &record).await;
     assert_eq!(r.widget_trial_started(&owner).await.unwrap(), Some(1_000));
 }
+
+#[tokio::test]
+async fn address_lookup_is_keyed_stable_and_ignores_case() {
+    let f = Fixture::new().await;
+    let one = f.repo().address_lookup("Owner@Example.com").await.unwrap();
+    assert_eq!(one.len(), 32);
+    assert_eq!(
+        one,
+        f.repo().address_lookup("owner@example.com").await.unwrap()
+    );
+    assert_ne!(
+        one,
+        f.repo().address_lookup("other@example.com").await.unwrap()
+    );
+    // The key is stored once (sealed, not the plain value) and reused.
+    let stored: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT value FROM docs WHERE key='address_lookup_key'")
+            .fetch_all(&f.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored.len(), 1);
+    assert!(
+        f.codec.unseal(&stored[0]).unwrap()["key"]
+            .as_str()
+            .unwrap()
+            .len()
+            == 64
+    );
+    // The mail outbox is created beside the account tables.
+    sqlx::query("SELECT COUNT(*) FROM mail_outbox")
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+}

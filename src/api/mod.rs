@@ -85,6 +85,8 @@ pub(crate) mod inference;
 #[path = "../../crates/modules/configuration/host/api.rs"]
 pub(crate) mod live_configuration;
 mod loop_settings;
+#[path = "../../crates/modules/notifications/host/mail.rs"]
+pub(crate) mod mail;
 pub(crate) mod media_lane;
 #[path = "../../crates/modules/chat/host/api/message_admission.rs"]
 pub(crate) mod message_admission;
@@ -218,6 +220,8 @@ pub(super) fn router(app: App) -> Router {
         .route("/admin/events/stream", get(notifications::stream))
         .route("/admin/alerts", get(notifications::alerts))
         .route("/admin/alerts/read", post(notifications::read_alerts))
+        .route("/admin/mail", get(mail::status))
+        .route("/admin/mail/test", post(mail::send_test))
         .route("/admin/modules", get(crate::modules::admin_list))
         .route("/admin/modules/{id}", post(crate::modules::lifecycle))
         .route("/status", get(overview))

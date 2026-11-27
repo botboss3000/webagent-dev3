@@ -14,6 +14,9 @@ uuid = { version = "1", features = ["v4"] }
 argon2 = "0.5"
 rand = "0.8"
 sha2 = "0.10"
+# HMAC for address lookup values; already locked through rustls.
+ring = "0.17"
+webagent-notifications = { path = "../notifications" }
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 
 [dev-dependencies]

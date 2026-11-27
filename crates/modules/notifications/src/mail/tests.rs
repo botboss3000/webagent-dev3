@@ -1,0 +1,467 @@
+// The workspace has no clippy.toml with `allow-unwrap-in-tests` yet.
+#![allow(clippy::unwrap_used)]
+
+use super::outbox::{self, NewMail, Outcome, Queued};
+use super::smtp::{self, Wire};
+use super::*;
+use sqlx::{Row, SqlitePool};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+const SHIPPED: &[u8] = include_bytes!("../../../../../config/notifications/mail.json");
+
+fn configured() -> Settings {
+    let mut value: serde_json::Value = serde_json::from_slice(SHIPPED).unwrap();
+    value["smtp"]["host"] = "smtp.example.com".into();
+    value["smtp"]["username"] = "sender".into();
+    value["smtp"]["from_address"] = "noreply@example.com".into();
+    value["app_url"] = "https://app.example.com".into();
+    Settings::parse(&serde_json::to_vec(&value).unwrap()).unwrap()
+}
+
+async fn pool() -> (tempfile::TempDir, SqlitePool) {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = webagent_storage::pool::open_pool(&dir.path().join("app.db"), true, false)
+        .await
+        .unwrap();
+    outbox::schema(&pool).await.unwrap();
+    (dir, pool)
+}
+
+fn mail<'a>(lookup: &'a [u8], expires_at: i64) -> NewMail<'a> {
+    NewMail {
+        user_id: "admin",
+        kind: "test",
+        to_lookup: lookup,
+        expires_at,
+        content: serde_json::to_vec(&test_message("owner@example.com").to_value()).unwrap(),
+    }
+}
+
+async fn queue(pool: &SqlitePool, limits: &Limits, lookup: &[u8], now: i64) -> Queued {
+    let mut tx = pool.begin().await.unwrap();
+    let queued = outbox::queue(&mut tx, limits, mail(lookup, now + 3_600), now)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    queued
+}
+
+async fn row(pool: &SqlitePool, id: i64) -> (String, Option<Vec<u8>>, i64, Option<String>) {
+    let row =
+        sqlx::query("SELECT status,content,next_try_at,last_error FROM mail_outbox WHERE id=?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    (
+        row.get("status"),
+        row.get("content"),
+        row.get("next_try_at"),
+        row.get("last_error"),
+    )
+}
+
+#[test]
+fn shipped_settings_parse_and_are_not_set_up() {
+    let shipped = Settings::parse(SHIPPED).unwrap();
+    assert!(!shipped.configured());
+    assert_eq!(shipped.limits.per_minute, 30);
+    assert_eq!(shipped.limits.per_day, 500);
+    assert!(configured().configured());
+    assert_eq!(configured().view()["configured"], true);
+}
+
+#[test]
+fn settings_refuse_unknown_keys_header_text_and_bad_values() {
+    let base: serde_json::Value = serde_json::from_slice(SHIPPED).unwrap();
+    let refused = |change: &dyn Fn(&mut serde_json::Value)| {
+        let mut value = base.clone();
+        change(&mut value);
+        Settings::parse(&serde_json::to_vec(&value).unwrap()).is_err()
+    };
+    assert!(refused(&|v| v["smtp"]["extra"] = 1.into()));
+    assert!(refused(&|v| v["smtp"]["tls"] = "none".into()));
+    assert!(refused(&|v| v["smtp"]["from_name"] = "Web\"Agent".into()));
+    assert!(refused(&|v| v["smtp"]["from_name"] = "Web\r\nBcc: x".into()));
+    assert!(refused(
+        &|v| v["smtp"]["host"] = "smtp.example.com:25".into()
+    ));
+    assert!(refused(
+        &|v| v["smtp"]["from_address"] = "not an address".into()
+    ));
+    assert!(refused(&|v| v["app_url"] = "http://app.example.com".into()));
+    assert!(refused(
+        &|v| v["app_url"] = "https://app.example.com/path".into()
+    ));
+    assert!(refused(&|v| v["limits"]["per_minute"] = 0.into()));
+    assert!(refused(
+        &|v| v["retry_minutes"] = serde_json::json!([1, 2, 3, 4, 5, 6])
+    ));
+    assert!(!refused(
+        &|v| v["app_url"] = "https://app.example.com:8443".into()
+    ));
+}
+
+#[test]
+fn addresses_are_plain_and_cannot_extend_a_header() {
+    for good in ["a@b.co", "first.last+tag@mail.example.org"] {
+        assert!(valid_address(good), "{good}");
+    }
+    let long = format!("{}@example.com", "a".repeat(250));
+    for bad in [
+        "a b@c.de",
+        "a@b",
+        "a@@b.co",
+        "a@b.co\r\nBcc: x@y.z",
+        "<a@b.co>",
+        "a@b..co",
+        ".a@b.co",
+        "a@-b.co",
+        "ä@b.co",
+        long.as_str(),
+    ] {
+        assert!(!valid_address(bad), "{bad}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn password_file_readable_by_others_is_refused_and_0640_accepted() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("line");
+    let line = concat!("fixture", "-line");
+    std::fs::write(&path, format!("{line}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(smtp::read_password(&path).is_err());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    assert_eq!(smtp::read_password(&path).unwrap(), line);
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    assert!(smtp::read_password(&link).is_err());
+    assert!(smtp::read_password(&dir.path().join("missing")).is_err());
+    std::fs::write(&path, "\n").unwrap();
+    assert!(smtp::read_password(&path).is_err());
+}
+
+#[test]
+fn dates_are_rfc_5322() {
+    assert_eq!(smtp::date(0), "Thu, 01 Jan 1970 00:00:00 +0000");
+    assert_eq!(smtp::date(951_782_400), "Tue, 29 Feb 2000 00:00:00 +0000");
+    assert_eq!(smtp::date(1_795_609_759), "Wed, 25 Nov 2026 12:29:19 +0000");
+}
+
+#[test]
+fn only_public_addresses_are_dialled() {
+    for private in [
+        "127.0.0.1",
+        "10.1.2.3",
+        "172.17.0.1",
+        "192.168.1.1",
+        "169.254.169.254",
+        "100.87.9.65",
+        "0.0.0.0",
+        "::1",
+        "fd00::1",
+        "fe80::1",
+        "::ffff:10.0.0.1",
+    ] {
+        assert!(!smtp::is_public(private.parse().unwrap()), "{private}");
+    }
+    for public in ["93.184.216.34", "2606:2800:220:1::1"] {
+        assert!(smtp::is_public(public.parse().unwrap()), "{public}");
+    }
+}
+
+#[test]
+fn message_has_fixed_headers_and_doubled_leading_dots() {
+    let mut message = test_message("owner@example.com");
+    message.body = "line one\n.hidden\nend".into();
+    let text = smtp::format(&configured(), &message, 0);
+    assert!(
+        text.starts_with("From: \"WebAgent\" <noreply@example.com>\r\nTo: <owner@example.com>\r\n")
+    );
+    assert!(text.contains("Subject: WebAgent test mail\r\n"));
+    assert!(text.contains("Date: Thu, 01 Jan 1970 00:00:00 +0000\r\n"));
+    assert!(text.contains("\r\n\r\nline one\r\n..hidden\r\nend\r\n.\r\n"));
+    assert!(!text.contains("\n\n"));
+}
+
+#[tokio::test]
+async fn caps_hold_the_mail_over_the_limit_and_count_it() {
+    let (_dir, pool) = pool().await;
+    let limits = Limits {
+        per_minute: 2,
+        per_day: 10,
+        per_address_per_hour: 3,
+        per_address_per_day: 6,
+    };
+    let now = 1_000_000;
+    assert_eq!(queue(&pool, &limits, b"one", now).await, Queued::Queued);
+    assert_eq!(queue(&pool, &limits, b"two", now).await, Queued::Queued);
+    // The third in the same minute is held back, with no content kept.
+    assert_eq!(queue(&pool, &limits, b"three", now).await, Queued::Held);
+    let held = row(&pool, 3).await;
+    assert_eq!(held.0, "held");
+    assert!(held.1.is_none());
+    // One address: the fourth in an hour is held, the third was queued.
+    let later = now + 120;
+    for minute in 0..3 {
+        assert_eq!(
+            queue(&pool, &limits, b"same", later + minute * 61).await,
+            Queued::Queued
+        );
+    }
+    assert_eq!(
+        queue(&pool, &limits, b"same", later + 200).await,
+        Queued::Held
+    );
+    let counts = outbox::counts(&pool, later + 200).await.unwrap();
+    assert_eq!(counts["waiting"], 5);
+    assert_eq!(counts["last_day"]["held"], 2);
+    // An unknown kind is refused outright.
+    let mut tx = pool.begin().await.unwrap();
+    let mut other = mail(b"x", now);
+    other.kind = "newsletter";
+    assert!(outbox::queue(&mut tx, &limits, other, now).await.is_err());
+}
+
+#[tokio::test]
+async fn temporary_failures_retry_then_give_up_and_permanent_ones_stop() {
+    let (_dir, pool) = pool().await;
+    let limits = configured().limits;
+    let retry = [1, 5, 15];
+    let now = 2_000_000;
+    queue(&pool, &limits, b"a", now).await;
+    let mut at = now;
+    for (attempt, wait) in retry.iter().enumerate() {
+        let claimed = outbox::claim(&pool, at).await.unwrap().unwrap();
+        assert_eq!(claimed.attempts, i64::try_from(attempt).unwrap() + 1);
+        outbox::finish(
+            &pool,
+            &claimed,
+            &Outcome::Temporary("smtp 451".into()),
+            &retry,
+            at,
+        )
+        .await
+        .unwrap();
+        let (status, content, next, error) = row(&pool, claimed.id).await;
+        assert_eq!(
+            (status.as_str(), error.as_deref()),
+            ("queued", Some("smtp 451"))
+        );
+        assert!(content.is_some());
+        assert_eq!(next, at + wait * 60);
+        // Not due before its wait.
+        assert!(outbox::claim(&pool, next - 1).await.unwrap().is_none());
+        at = next;
+    }
+    let claimed = outbox::claim(&pool, at).await.unwrap().unwrap();
+    outbox::finish(
+        &pool,
+        &claimed,
+        &Outcome::Temporary("connect".into()),
+        &retry,
+        at,
+    )
+    .await
+    .unwrap();
+    let (status, content, _, _) = row(&pool, claimed.id).await;
+    assert_eq!(status, "failed");
+    assert!(content.is_none(), "a given-up mail keeps no content");
+
+    queue(&pool, &limits, b"b", at).await;
+    let claimed = outbox::claim(&pool, at).await.unwrap().unwrap();
+    outbox::finish(
+        &pool,
+        &claimed,
+        &Outcome::Permanent("smtp 550".into()),
+        &retry,
+        at,
+    )
+    .await
+    .unwrap();
+    let (status, content, _, error) = row(&pool, claimed.id).await;
+    assert_eq!(
+        (status.as_str(), error.as_deref()),
+        ("failed", Some("smtp 550"))
+    );
+    assert!(content.is_none());
+    let counts = outbox::counts(&pool, at).await.unwrap();
+    assert_eq!(counts["last_day"]["failed"], 2);
+    assert_eq!(counts["last_error"], "smtp 550");
+    assert_eq!(counts["waiting"], 0);
+}
+
+#[tokio::test]
+async fn expired_mail_is_dropped_not_sent_and_old_rows_are_deleted() {
+    let (_dir, pool) = pool().await;
+    let limits = configured().limits;
+    let now = 3_000_000;
+    let mut tx = pool.begin().await.unwrap();
+    outbox::queue(&mut tx, &limits, mail(b"a", now + 10), now)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    // Due, but past its expiry when the sender looks: retention drops it, nothing is claimed.
+    let mut conn = pool.acquire().await.unwrap();
+    outbox::prune(&mut conn, now + 10).await.unwrap();
+    drop(conn);
+    assert!(outbox::claim(&pool, now + 10).await.unwrap().is_none());
+    let (status, content, _, _) = row(&pool, 1).await;
+    assert_eq!(status, "dropped");
+    assert!(content.is_none());
+    // Seven days after it finished the row (counts only) is deleted.
+    let mut conn = pool.acquire().await.unwrap();
+    outbox::prune(&mut conn, now + 10 + outbox::RETENTION_SECONDS - 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query("SELECT 1 FROM mail_outbox")
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    outbox::prune(&mut conn, now + 11 + outbox::RETENTION_SECONDS)
+        .await
+        .unwrap();
+    assert!(sqlx::query("SELECT 1 FROM mail_outbox")
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn a_restart_requeues_mail_that_was_being_sent() {
+    let (_dir, pool) = pool().await;
+    queue(&pool, &configured().limits, b"a", 10).await;
+    let claimed = outbox::claim(&pool, 10).await.unwrap().unwrap();
+    assert_eq!(row(&pool, claimed.id).await.0, "sending");
+    assert_eq!(outbox::recover(&pool).await.unwrap(), 1);
+    assert_eq!(row(&pool, claimed.id).await.0, "queued");
+    assert_eq!(outbox::next_due(&pool).await.unwrap(), Some(10));
+}
+
+/// A scripted submission server on loopback: answers each command, records what it got.
+/// `rcpt` is its reply to `RCPT TO`.
+async fn fake_server(rcpt: &'static str) -> (u16, tokio::task::JoinHandle<Vec<String>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let task = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (read, mut write) = stream.into_split();
+        let mut lines = BufReader::new(read).lines();
+        let mut seen = Vec::new();
+        write.write_all(b"220 fake ready\r\n").await.unwrap();
+        let mut data = false;
+        while let Some(line) = lines.next_line().await.unwrap() {
+            seen.push(line.clone());
+            let answer = if data {
+                if line != "." {
+                    continue;
+                }
+                data = false;
+                "250 queued\r\n"
+            } else if line.starts_with("EHLO") {
+                "250-fake\r\n250-SIZE 1000000\r\n250 AUTH LOGIN PLAIN\r\n"
+            } else if line.starts_with("AUTH PLAIN") {
+                "235 ok\r\n"
+            } else if line.starts_with("MAIL FROM") {
+                "250 ok\r\n"
+            } else if line.starts_with("RCPT TO") {
+                rcpt
+            } else if line == "DATA" {
+                data = true;
+                "354 go on\r\n"
+            } else if line == "QUIT" {
+                write.write_all(b"221 bye\r\n").await.unwrap();
+                break;
+            } else {
+                "500 what\r\n"
+            };
+            write.write_all(answer.as_bytes()).await.unwrap();
+        }
+        seen
+    });
+    (port, task)
+}
+
+async fn deliver_to(port: u16, settings: &Settings, message: &Message) -> Outcome {
+    let stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let mut wire = Wire::new(stream);
+    if let Err(outcome) = wire.greeting().await {
+        return outcome;
+    }
+    let line = concat!("fixture", "-line");
+    wire.deliver(
+        "app.example.com",
+        &settings.username,
+        line,
+        &settings.from_address,
+        &message.to,
+        &smtp::format(settings, message, 0),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn queued_mail_is_delivered_and_its_content_deleted_but_the_row_kept() {
+    let (_dir, pool) = pool().await;
+    let settings = configured();
+    queue(&pool, &settings.limits, b"a", 100).await;
+    let claimed = outbox::claim(&pool, 100).await.unwrap().unwrap();
+    let message = Message::from_value(&serde_json::from_slice(&claimed.content).unwrap()).unwrap();
+    let (port, server) = fake_server("250 ok\r\n").await;
+    let outcome = deliver_to(port, &settings, &message).await;
+    assert_eq!(outcome, Outcome::Sent);
+    outbox::finish(&pool, &claimed, &outcome, &settings.retry_minutes, 101)
+        .await
+        .unwrap();
+    let seen = server.await.unwrap();
+    let auth = seen
+        .iter()
+        .find(|line| line.starts_with("AUTH PLAIN "))
+        .unwrap();
+    let decoded = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        auth.trim_start_matches("AUTH PLAIN "),
+    )
+    .unwrap();
+    assert_eq!(
+        decoded,
+        format!("\0sender\0{}", concat!("fixture", "-line")).into_bytes()
+    );
+    assert!(seen.contains(&"MAIL FROM:<noreply@example.com>".to_owned()));
+    assert!(seen.contains(&"RCPT TO:<owner@example.com>".to_owned()));
+    assert!(seen.contains(&"Subject: WebAgent test mail".to_owned()));
+    let (status, content, _, _) = row(&pool, claimed.id).await;
+    assert_eq!(status, "sent");
+    assert!(content.is_none(), "the body is deleted once sent");
+    let counts = outbox::counts(&pool, 101).await.unwrap();
+    assert_eq!(counts["last_day"]["sent"], 1);
+    assert_eq!(counts["last_sent_at"], 101);
+}
+
+#[tokio::test]
+async fn smtp_4xx_is_temporary_and_5xx_permanent() {
+    let settings = configured();
+    let message = test_message("owner@example.com");
+    let (port, server) = fake_server("451 try later\r\n").await;
+    assert_eq!(
+        deliver_to(port, &settings, &message).await,
+        Outcome::Temporary("smtp 451".into())
+    );
+    drop(server);
+    let (port, server) = fake_server("550 no such user\r\n").await;
+    assert_eq!(
+        deliver_to(port, &settings, &message).await,
+        Outcome::Permanent("smtp 550".into())
+    );
+    drop(server);
+}

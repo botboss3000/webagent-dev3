@@ -70,6 +70,10 @@
       "descriptors": "config/notifications/admin-alerts.settings.json"
     },
     {
+      "config": "config/notifications/mail.json",
+      "descriptors": "config/notifications/mail.settings.json"
+    },
+    {
       "config": "abilities/Administrator/codebase_admin/tools/file_search/find-ranking.json",
       "descriptors": "config/configuration/settings/find-ranking.settings.json"
     }

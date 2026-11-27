@@ -1,0 +1,106 @@
+//! Account mail: the durable outbox ([`outbox`]), its live settings ([`settings`]) and the
+//! SMTP submission client that delivers it ([`smtp`]).
+//!
+//! Mail is queued inside the request's own write transaction and sent later by one sender
+//! task in the API process, so an answer never waits on (or reveals) a send. The sender reads
+//! the SMTP password from [`PASSWORD_FILE`], a file the user creates and mounts into the API
+//! container only; without it mail stays queued and the rest of the app works as before.
+pub mod outbox;
+pub mod settings;
+pub mod smtp;
+#[cfg(test)]
+mod tests;
+
+pub use settings::{Limits, Settings, Tls};
+
+use std::time::Duration;
+use tokio::sync::Notify;
+
+/// The SMTP password inside the API container (mounted read-only from
+/// `/etc/webagent/<instance>/mail/`). Fixed here, never a setting, so no configuration value
+/// can point the sender at another secret.
+pub const PASSWORD_FILE: &str = "/run/webagent/mail/smtp-password";
+
+/// The one answer of every mail feature on a server without mail settings.
+pub const NOT_SET_UP: &str = "Mail is not set up on this server";
+
+static WAKE: Notify = Notify::const_new();
+
+/// Hint that a mail was queued: the sender looks at the outbox now instead of at its next
+/// planned time. The outbox rows stay the authority; a lost hint only delays a send.
+pub fn wake() {
+    WAKE.notify_one();
+}
+
+/// Wait for a [`wake`] hint or `timeout`, whichever comes first.
+pub async fn wait(timeout: Duration) {
+    let _ = tokio::time::timeout(timeout, WAKE.notified()).await;
+}
+
+/// Whether `address` is one plain email address: at most 254 bytes of printable ASCII,
+/// exactly one `@`, a dotted domain, and nothing that could end or extend a mail header.
+#[must_use]
+pub fn valid_address(address: &str) -> bool {
+    let Some((local, domain)) = address.split_once('@') else {
+        return false;
+    };
+    let local_ok = !local.is_empty()
+        && local.len() <= 64
+        && !local.starts_with('.')
+        && !local.ends_with('.')
+        && !local.contains("..")
+        && local
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_`{|}~.".contains(&byte));
+    let domain_ok = domain.contains('.')
+        && domain.len() <= 253
+        && domain.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        });
+    address.len() <= 254 && local_ok && domain_ok
+}
+
+/// One account mail as the sender delivers it; only fixed template text and the link.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    pub to: String,
+    pub subject: String,
+    pub body: String,
+}
+
+impl Message {
+    /// The sealed part of an outbox row.
+    #[must_use]
+    pub fn to_value(&self) -> serde_json::Value {
+        serde_json::json!({"to": self.to, "subject": self.subject, "body": self.body})
+    }
+
+    /// The message from an unsealed outbox row; `None` for a malformed one.
+    #[must_use]
+    pub fn from_value(value: &serde_json::Value) -> Option<Self> {
+        let text = |key: &str| value[key].as_str().map(str::to_owned);
+        Some(Self {
+            to: text("to").filter(|to| valid_address(to))?,
+            subject: text("subject")?,
+            body: text("body")?,
+        })
+    }
+}
+
+/// The administrator's test mail: fixed text, nothing from any account.
+#[must_use]
+pub fn test_message(to: &str) -> Message {
+    Message {
+        to: to.to_owned(),
+        subject: "WebAgent test mail".into(),
+        body: "This is a test mail from WebAgent. Mail sending works on this server.\n\n\
+               If you did not ask for it, you can ignore this mail.\n"
+            .into(),
+    }
+}

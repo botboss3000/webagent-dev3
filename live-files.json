@@ -45,6 +45,7 @@
     "config/models/providers/*.json",
     "config/notifications/*.settings.json",
     "config/notifications/admin-alerts.json",
+    "config/notifications/mail.json",
     "config/storage/storage-settings.json",
     "config/system/*.settings.json",
     "config/system/capacity.json",

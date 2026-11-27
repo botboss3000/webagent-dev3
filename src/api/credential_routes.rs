@@ -184,6 +184,9 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/host/requests"),
     none("/api/v3/admin/host/requests/{id}/decision"),
     none("/api/v3/admin/loop-runtime"),
+    // Mail section: settings view and counts, and the test mail (administrators only).
+    none("/api/v3/admin/mail"),
+    none("/api/v3/admin/mail/test"),
     public("/api/v3/admin/messaging/sessions/{id}"),
     public("/api/v3/admin/messaging/sessions/{id}/messages"),
     public("/api/v3/admin/messaging/sessions"),

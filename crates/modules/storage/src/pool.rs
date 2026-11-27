@@ -778,6 +778,11 @@ mod registry_tests {
     async fn connected_accounts_stay_under_the_bound_oldest_idle_first() {
         let root = tempfile::tempdir().unwrap();
         let mut states = HashMap::new();
+        // One acquired connection per pool, held for the whole test: an idle connection closes
+        // after a few seconds, and on a loaded test machine that made the count below depend on
+        // timing. Holding one keeps every pool connected; whether a plane counts as idle for
+        // eviction is decided by its context gate, not by these connections.
+        let mut held = Vec::new();
         for i in 0..12 {
             let pool = open_pool(
                 &root.path().join(format!("user_data/u{i}/u{i}.db")),
@@ -786,11 +791,13 @@ mod registry_tests {
             )
             .await
             .unwrap();
+            held.push(pool.acquire().await.unwrap());
             states.insert(format!("u{i}"), UserPlane::new(pool));
         }
         let admin = open_pool(&root.path().join("user_data/admin/admin.db"), true, true)
             .await
             .unwrap();
+        held.push(admin.acquire().await.unwrap());
         states.insert("admin".to_owned(), UserPlane::new(admin));
         // u0 is in use by a Store clone; u1 was selected most recently.
         let in_use = states["u0"].clone();
@@ -811,6 +818,7 @@ mod registry_tests {
         }
         drop(in_use);
         drop(removed);
+        drop(held);
     }
 
     #[tokio::test]

@@ -5,7 +5,7 @@ use super::{
 };
 use anyhow::Context;
 use webagent_configuration::{digest, read};
-const IDS: [&str; 18] = [
+const IDS: [&str; 19] = [
     "app_settings",
     "app_ui",
     "chat",
@@ -24,6 +24,7 @@ const IDS: [&str; 18] = [
     "model_backup",
     "command_limits",
     "billing",
+    "mail",
 ];
 /// Live files (checkout-relative, listed in `live-files.json`) for configuration edited in place.
 pub(crate) fn live(id: &str) -> Option<&'static str> {
@@ -40,6 +41,7 @@ pub(crate) fn live(id: &str) -> Option<&'static str> {
         "models_runtime" => webagent_models::settings::LIVE,
         "model_backup" => webagent_models::backup_policy::LIVE,
         "billing" => crate::access::billing::LIVE,
+        "mail" => webagent_notifications::mail::settings::LIVE,
         #[cfg(feature = "local-worker")]
         "command_limits" => webagent_worker::limits::LIVE_LIMITS,
         #[cfg(feature = "administrator")]
@@ -143,6 +145,9 @@ pub(crate) fn validate(id: &str, value: &Value) -> Result<()> {
         }
         "billing" => {
             crate::access::billing::Config::parse(&serde_json::to_vec(value)?)?;
+        }
+        "mail" => {
+            webagent_notifications::mail::Settings::parse(&serde_json::to_vec(value)?)?;
         }
         #[cfg(feature = "local-worker")]
         "command_limits" => {

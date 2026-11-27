@@ -1296,6 +1296,7 @@ async fn serve_api(app: App, close_pools: bool, stop: CancellationToken) -> Resu
     ));
     tokio::spawn(crate::phase3_api::sweep_browser_folders(app.clone()));
     tokio::spawn(api::storage_cleanup::service(app.clone()));
+    tokio::spawn(api::mail::service(app.clone()));
     tokio::spawn(crate::phase3_api::tier_end_service(app.clone()));
     tokio::spawn(api::embed::widget_trial_service(app.clone()));
     #[cfg(all(unix, feature = "server-bins"))]

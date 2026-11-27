@@ -1,7 +1,10 @@
 'use strict';
 
+import { mountMail } from './mail.js';
+
 export function mountAppSettings(host) {
-  host.innerHTML = '<h2>App Settings</h2><section class="members-policy"><h3 class="members-policy-title">Troubleshooting</h3><div class="ac-list"><div class="ac-ability-row"><span class="ac-ability-label"><span class="ac-ability-name">Encrypt admin account records</span><span class="ac-ability-desc">Turn off to save new or rewritten records for the fixed admin account as readable, authenticated JSON for troubleshooting. Existing records are not converted. Other accounts, app and agent data, and credentials remain encrypted.</span></span><button class="conn-toggle-wrap ac-ability-toggle-wrap app-settings-switch" type="button" role="switch" aria-checked="false" aria-label="Encrypt admin account records"><span class="conn-toggle-track" aria-hidden="true"></span></button></div></div><p class="app-settings-note" role="status"></p></section>';
+  host.innerHTML = '<h2>App Settings</h2><section class="members-policy"><h3 class="members-policy-title">Troubleshooting</h3><div class="ac-list"><div class="ac-ability-row"><span class="ac-ability-label"><span class="ac-ability-name">Encrypt admin account records</span><span class="ac-ability-desc">Turn off to save new or rewritten records for the fixed admin account as readable, authenticated JSON for troubleshooting. Existing records are not converted. Other accounts, app and agent data, and credentials remain encrypted.</span></span><button class="conn-toggle-wrap ac-ability-toggle-wrap app-settings-switch" type="button" role="switch" aria-checked="false" aria-label="Encrypt admin account records"><span class="conn-toggle-track" aria-hidden="true"></span></button></div></div><p class="app-settings-note" role="status"></p></section><section class="members-policy app-mail"></section>';
+  mountMail(host.querySelector('.app-mail'));
   const toggle = host.querySelector('[role=switch]');
   const note = host.querySelector('[role=status]');
   let digest = '';

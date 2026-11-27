@@ -1,6 +1,7 @@
 //! Account identity, encrypted persistence and authentication lifecycle.
 //! The host supplies its existing application pool and Storage codec.
 mod account_rows;
+mod address_lookup;
 mod authentication;
 mod repository;
 mod sessions;
@@ -63,11 +64,14 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
             .map(|v| identity(&v))
             .transpose()
     }
-    /// Only Accounts tables; Access and Storage retain their own schema initialization.
+    /// Only Accounts tables, plus the account mail outbox that lives beside them (mail is
+    /// queued in the same transaction as the account change it belongs to); Access and
+    /// Storage retain their own schema initialization.
     pub async fn initialize(&self) -> Result<()> {
         sqlx::raw_sql("CREATE TABLE IF NOT EXISTS user_accounts(user_id TEXT PRIMARY KEY,username TEXT NOT NULL UNIQUE,value BLOB NOT NULL);
    CREATE TABLE IF NOT EXISTS user_profiles(user_id TEXT PRIMARY KEY REFERENCES user_accounts(user_id),value BLOB NOT NULL);")
    .execute(self.app_pool).await?;
+        webagent_notifications::mail::outbox::schema(self.app_pool).await?;
         account_rows::ensure_auth_epoch_column(self.app_pool).await
     }
     /// The account's plain `auth_epoch`, raised by every change to its row. `None` (no row, or

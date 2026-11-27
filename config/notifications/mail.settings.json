@@ -1,0 +1,265 @@
+{
+  "_instructions": "Setting descriptors for the configuration composer (see config/configuration/settings-catalog.json). Current values are always read live; descriptors hold no defaults.",
+  "settings": [
+    {
+      "id": "notifications.mail.host",
+      "description": "Host name of the mail service's SMTP submission server the app sends account mail through.",
+      "type": "string",
+      "pointer": "/smtp/host",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "send mail through smtp.example.com",
+        "set the mail server",
+        "which server sends our emails"
+      ],
+      "areas": [
+        "mail",
+        "email",
+        "notifications"
+      ],
+      "max_length": 253,
+      "bounds": "validator"
+    },
+    {
+      "id": "notifications.mail.port",
+      "description": "Port of the SMTP submission server: 465 for TLS from the start, 587 for STARTTLS.",
+      "type": "integer",
+      "pointer": "/smtp/port",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "use port 587 for mail",
+        "mail server port",
+        "smtp port 465"
+      ],
+      "areas": [
+        "mail",
+        "email"
+      ],
+      "min": 1,
+      "max": 65535,
+      "bounds": "validator"
+    },
+    {
+      "id": "notifications.mail.tls",
+      "description": "How the mail connection is encrypted: implicit (TLS from the first byte, port 465) or starttls (port 587).",
+      "type": "enum",
+      "pointer": "/smtp/tls",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "use starttls for mail",
+        "implicit tls for smtp",
+        "mail encryption mode"
+      ],
+      "areas": [
+        "mail",
+        "email",
+        "security"
+      ],
+      "enum": [
+        "implicit",
+        "starttls"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "notifications.mail.username",
+      "description": "User name the app signs in to the SMTP server with (the password is kept in a server file, not here).",
+      "type": "string",
+      "pointer": "/smtp/username",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "mail login name",
+        "smtp user is apikey",
+        "set the smtp username"
+      ],
+      "areas": [
+        "mail",
+        "email"
+      ],
+      "max_length": 256,
+      "bounds": "validator"
+    },
+    {
+      "id": "notifications.mail.from_address",
+      "description": "Email address account mail is sent from.",
+      "type": "string",
+      "pointer": "/smtp/from_address",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "send mail from noreply@example.com",
+        "sender address for emails",
+        "from address"
+      ],
+      "areas": [
+        "mail",
+        "email"
+      ],
+      "max_length": 254,
+      "bounds": "validator"
+    },
+    {
+      "id": "notifications.mail.from_name",
+      "description": "Name shown as the sender of account mail.",
+      "type": "string",
+      "pointer": "/smtp/from_name",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "mail sender name",
+        "emails come from WebAgent",
+        "change the from name"
+      ],
+      "areas": [
+        "mail",
+        "email"
+      ],
+      "max_length": 64,
+      "bounds": "validator"
+    },
+    {
+      "id": "notifications.mail.reply_to",
+      "description": "Optional address replies to account mail go to; empty for none.",
+      "type": "string",
+      "pointer": "/smtp/reply_to",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "replies go to support@example.com",
+        "set a reply-to address",
+        "where answers to our mails go"
+      ],
+      "areas": [
+        "mail",
+        "email"
+      ],
+      "max_length": 254,
+      "bounds": "validator"
+    },
+    {
+      "id": "notifications.mail.app_url",
+      "description": "The https:// address of this app that links in account mail open, for example https://app.example.com.",
+      "type": "string",
+      "pointer": "/app_url",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "links in mails point to https://app.example.com",
+        "app address for email links",
+        "public address of the app"
+      ],
+      "areas": [
+        "mail",
+        "email",
+        "links"
+      ],
+      "max_length": 300,
+      "bounds": "validator"
+    },
+    {
+      "id": "notifications.mail.limits.per_minute",
+      "description": "Most account mails the whole app queues in any one minute; more are held back.",
+      "type": "integer",
+      "pointer": "/limits/per_minute",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "at most 30 mails a minute",
+        "limit email sending rate",
+        "mail per minute cap"
+      ],
+      "areas": [
+        "mail",
+        "limits"
+      ],
+      "unit": "mails",
+      "min": 1,
+      "max": 1000,
+      "bounds": "validator"
+    },
+    {
+      "id": "notifications.mail.limits.per_day",
+      "description": "Most account mails the whole app queues in any 24 hours; more are held back.",
+      "type": "integer",
+      "pointer": "/limits/per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "at most 500 mails a day",
+        "daily email limit",
+        "how many mails per day"
+      ],
+      "areas": [
+        "mail",
+        "limits"
+      ],
+      "unit": "mails",
+      "min": 1,
+      "max": 100000,
+      "bounds": "validator"
+    },
+    {
+      "id": "notifications.mail.limits.per_address_per_hour",
+      "description": "Most mails sent to one email address in any hour, across all accounts.",
+      "type": "integer",
+      "pointer": "/limits/per_address_per_hour",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "3 mails per address an hour",
+        "stop mail flooding one inbox",
+        "hourly per-address mail limit"
+      ],
+      "areas": [
+        "mail",
+        "limits",
+        "abuse"
+      ],
+      "unit": "mails",
+      "min": 1,
+      "max": 100,
+      "bounds": "validator"
+    },
+    {
+      "id": "notifications.mail.limits.per_address_per_day",
+      "description": "Most mails sent to one email address in any 24 hours, across all accounts.",
+      "type": "integer",
+      "pointer": "/limits/per_address_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "6 mails per address a day",
+        "daily limit for one inbox",
+        "per-address mail cap per day"
+      ],
+      "areas": [
+        "mail",
+        "limits",
+        "abuse"
+      ],
+      "unit": "mails",
+      "min": 1,
+      "max": 1000,
+      "bounds": "validator"
+    }
+  ],
+  "excluded": {
+    "/retry_minutes": "A list of retry waits in minutes (each 1 to 1440, at most 5); the composer sets single values, so change it in the Advanced section's mail.json."
+  }
+}

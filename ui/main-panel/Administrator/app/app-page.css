@@ -66,3 +66,12 @@
 #tab-app .agent-card-tabs-chev,
 #tab-app .agent-card-tabs button,
 #tab-app .agent-config-star {-webkit-tap-highlight-color:transparent}
+
+/* App Settings, Mail section: notes and the test-mail form stacked under the heading. */
+#tab-app .app-mail .mail-note{margin:6px 0;color:var(--fg-2);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+#tab-app .app-mail .mail-test{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:10px}
+#tab-app .app-mail .mail-test input{width:100%;max-width:420px;box-sizing:border-box;padding:8px;background:var(--bg-1);color:var(--fg-1);border:1px solid var(--border);border-radius:4px;font:inherit}
+#tab-app .app-mail .mail-btn{min-height:44px;padding:8px 14px;border:1px solid var(--border-strong,var(--border));border-radius:6px;background:var(--bg-1);color:var(--fg-1);font:inherit;font-weight:600;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-app .app-mail .mail-btn:hover{background:var(--bg-elev)}
+#tab-app .app-mail .mail-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#tab-app .app-mail .mail-btn:disabled{opacity:.55;cursor:wait}

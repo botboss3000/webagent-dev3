@@ -10,6 +10,12 @@ serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
 uuid = { version = "1", features = ["v4"] }
 webagent-configuration = { path = "../configuration" }
+# Account mail (src/mail): AUTH PLAIN, the SMTP connection and its TLS. All already locked
+# through reqwest's rustls-tls; reqwest offers no raw TLS stream for SMTP.
+base64 = "=0.22.1"
+tokio = { version = "1", features = ["io-util", "net", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
 
 [dev-dependencies]
 tempfile = "3"
