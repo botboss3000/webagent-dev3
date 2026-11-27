@@ -13,7 +13,7 @@ struct App {
     /// The caller of the request this handle serves, set by the authentication middleware.
     identity: Option<Arc<access::identity::Identity>>,
     abilities: Arc<abilities::Catalog>,
-    gate: Arc<Mutex<()>>,
+    gate: Arc<webagent_gate::Gate>,
     provider: provider::Provider,
     refresh: Arc<Mutex<()>>,
     login: Arc<RwLock<Option<Value>>>,
@@ -1094,7 +1094,7 @@ pub(crate) async fn run_process() -> Result<()> {
         chat_access: None,
         identity: None,
         abilities: Arc::new(catalog),
-        gate: Arc::new(Mutex::new(())),
+        gate: Arc::new(webagent_gate::Gate::new()),
         provider: provider::Provider::new().with_bridge(bridge),
         refresh: Arc::new(Mutex::new(())),
         login: Arc::new(RwLock::new(None)),

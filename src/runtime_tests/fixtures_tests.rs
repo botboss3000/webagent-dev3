@@ -162,7 +162,7 @@ pub(crate) async fn fixture_uninitialized() -> (TempDir, App) {
         chat_access: None,
         identity: None,
         abilities: Arc::new(native_catalog()),
-        gate: Arc::new(Mutex::new(())),
+        gate: Arc::new(webagent_gate::Gate::new()),
         provider: provider::Provider::new(),
         refresh: Arc::new(Mutex::new(())),
         login: Arc::new(RwLock::new(None)),

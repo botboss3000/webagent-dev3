@@ -508,7 +508,7 @@ async fn principal_projection_never_exposes_passwords_and_keeps_version() {
 
 struct ApiHost {
     admin: std::sync::atomic::AtomicBool,
-    gate: tokio::sync::Mutex<()>,
+    gate: webagent_gate::Gate,
 }
 impl crate::api::Host for ApiHost {
     fn initial_guest_access(&self) -> InitialAccess<'_> {
@@ -564,7 +564,7 @@ impl crate::api::Host for ApiHost {
     async fn user_counts<'a>(&'a self, _user: &'a str) -> crate::api::Result<(i64, i64)> {
         Ok((0, 0))
     }
-    fn gate(&self) -> &tokio::sync::Mutex<()> {
+    fn gate(&self) -> &webagent_gate::Gate {
         &self.gate
     }
 }
@@ -574,7 +574,7 @@ async fn native_account_controller_rechecks_host_authority_and_redacts_credentia
     let r = f.repo();
     let host = ApiHost {
         admin: std::sync::atomic::AtomicBool::new(false),
-        gate: tokio::sync::Mutex::new(()),
+        gate: webagent_gate::Gate::new(),
     };
     let identity = json!({"_user_id":"admin"});
     let result = crate::api::create_account(
@@ -833,7 +833,7 @@ async fn administrative_session_controller_redacts_and_revokes_only_the_target_a
         .unwrap();
     let host = ApiHost {
         admin: std::sync::atomic::AtomicBool::new(true),
-        gate: tokio::sync::Mutex::new(()),
+        gate: webagent_gate::Gate::new(),
     };
     let identity = json!({"_user_id":"admin"});
     let listing = crate::api::account_sessions(&repo, &host, &identity, &first, 100)
@@ -894,7 +894,7 @@ async fn administrative_session_controller_redacts_and_revokes_only_the_target_a
 struct AuthHost<'a> {
     fixture: &'a Fixture,
     policy: std::sync::Mutex<Value>,
-    gate: tokio::sync::Mutex<()>,
+    gate: webagent_gate::Gate,
     administrator_allowed: std::sync::atomic::AtomicBool,
 }
 impl<'a> AuthHost<'a> {
@@ -904,7 +904,7 @@ impl<'a> AuthHost<'a> {
             policy: std::sync::Mutex::new(
                 json!({"registration":"restricted","revision":1,"extension":{"preserve":true}}),
             ),
-            gate: tokio::sync::Mutex::new(()),
+            gate: webagent_gate::Gate::new(),
             administrator_allowed: std::sync::atomic::AtomicBool::new(true),
         }
     }
@@ -934,7 +934,7 @@ impl crate::api::Host for AuthHost<'_> {
     async fn user_counts<'a>(&'a self, _user: &'a str) -> crate::api::Result<(i64, i64)> {
         Ok((0, 0))
     }
-    fn gate(&self) -> &tokio::sync::Mutex<()> {
+    fn gate(&self) -> &webagent_gate::Gate {
         &self.gate
     }
     fn registration_policy(&self) -> crate::api::Result<Value> {
@@ -2371,7 +2371,7 @@ mod email_verification {
     fn host() -> ApiHost {
         ApiHost {
             admin: std::sync::atomic::AtomicBool::new(false),
-            gate: tokio::sync::Mutex::new(()),
+            gate: webagent_gate::Gate::new(),
         }
     }
     fn at(now: u64) -> crate::AdmissionContext {

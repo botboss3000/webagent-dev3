@@ -85,7 +85,7 @@ pub struct Runtime<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: 
     pub authority: A,
     pub engine: P,
     pub provider: Provider,
-    pub gate: Arc<Mutex<()>>,
+    pub gate: Arc<webagent_gate::Gate>,
     pub refresh: Arc<Mutex<()>>,
     pub login: Arc<RwLock<Option<Value>>>,
     pub stop: CancellationToken,

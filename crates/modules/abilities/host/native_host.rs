@@ -26,7 +26,7 @@ impl NativeHost for Host<'_> {
     fn user_store<'a>(&'a self, user: &'a str) -> Pending<'a, Result<StoreCore>> {
         Box::pin(async move { Ok((*self.0.store.for_user(user).await?).clone()) })
     }
-    fn gate(&self) -> &tokio::sync::Mutex<()> {
+    fn gate(&self) -> &webagent_gate::Gate {
         &self.0.gate
     }
     fn actor(&self) -> &str {

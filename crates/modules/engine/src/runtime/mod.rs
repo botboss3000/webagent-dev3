@@ -48,7 +48,7 @@ pub struct Handles<C: config::SchemaCatalog> {
     pub runtime: Arc<RwLock<config::Config<C>>>,
     pub runtime_path: PathBuf,
     pub compaction_config_path: PathBuf,
-    pub gate: Arc<Mutex<()>>,
+    pub gate: Arc<webagent_gate::Gate>,
     pub active: Arc<Mutex<HashMap<String, CancellationToken>>>,
     pub slots: Arc<Semaphore>,
     pub ready: Arc<AtomicBool>,

@@ -1395,7 +1395,7 @@ impl<
     async fn execute_tool_step(
         app: &Self,
         mut run: Value,
-        _guard: tokio::sync::MutexGuard<'_, ()>,
+        _guard: webagent_gate::Exclusive<'_>,
         workflow_policy: &workflow::Policy,
         access: &access::authority::LiveAccess,
         sid: &String,

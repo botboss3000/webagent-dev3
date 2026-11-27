@@ -8,6 +8,7 @@ edition = "2021"
 # the abilities' tool folders. Run authority, sessions, uploads and model lanes belong to
 # other modules and come through `NativeHost`, which the root implements.
 [dependencies]
+webagent-gate = { path = "../../../gate" }
 anyhow = "1"
 base64 = "=0.22.1"
 hex = "0.4"

@@ -1219,7 +1219,7 @@ pub(crate) fn recovery_needed(
 /// run `work` (the account's recovery, made entirely under the lock) and let the lock go before
 /// the next account; without, leave the lock alone. Either way tell the watchdog the pass moved.
 pub(crate) async fn account_turn(
-    gate: &tokio::sync::Mutex<()>,
+    gate: &webagent_gate::Gate,
     progress: Option<&super::watchdog::Progress>,
     needed: bool,
     work: impl std::future::Future<Output = Result<()>>,
@@ -1240,8 +1240,8 @@ pub(crate) async fn account_turn(
 /// protocol C4). The caller keeps the guard for that account's work.
 pub(crate) async fn open_then_lock<'g, V>(
     open: impl std::future::Future<Output = V>,
-    gate: &'g tokio::sync::Mutex<()>,
-) -> (V, tokio::sync::MutexGuard<'g, ()>) {
+    gate: &'g webagent_gate::Gate,
+) -> (V, webagent_gate::Exclusive<'g>) {
     let opened = open.await;
     (opened, gate.lock().await)
 }
@@ -1865,7 +1865,7 @@ mod tests {
     /// the result: the slot is handed over explicitly and the lock is probed with `try_lock`.
     #[tokio::test]
     async fn a_full_account_pool_does_not_hold_the_loop_lock() {
-        let gate = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+        let gate = std::sync::Arc::new(webagent_gate::Gate::new());
         let slots = webagent_storage::pool::SlotQueue::new(1);
         let held = slots.try_take().expect("the only slot");
         let (started, opening) = tokio::sync::oneshot::channel();
@@ -1965,7 +1965,7 @@ mod tests {
     /// order log instead of timing.
     #[tokio::test]
     async fn a_recovery_pass_yields_the_lock_between_accounts() {
-        let gate = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+        let gate = std::sync::Arc::new(webagent_gate::Gate::new());
         let order = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let progress = super::super::watchdog::Progress::new();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

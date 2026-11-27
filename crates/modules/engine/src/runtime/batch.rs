@@ -308,7 +308,7 @@ impl<
         workflow_policy: &workflow::Policy,
         access: &access::authority::LiveAccess,
         mut run: Value,
-        guard: tokio::sync::MutexGuard<'_, ()>,
+        guard: webagent_gate::Exclusive<'_>,
     ) -> Result<()> {
         let calls = run["calls"]
             .as_array()

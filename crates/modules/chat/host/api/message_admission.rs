@@ -128,10 +128,22 @@ pub(crate) async fn send_message(
             return Ok((StatusCode::ACCEPTED, Json(stopped)));
         }
     }
+    // Shared mode: admissions run alongside each other, never alongside an exclusive holder of
+    // the gate (chat deletion, run commands, settings and access writers keep exclusive mode).
+    // The stripes of the chat's account and the sender's account then keep the checks that
+    // count before they write (run queue, one answer per panel, notes once, member turn
+    // limits, recorded below before the stripes are released) one admission at a time per
+    // account, in arrival order, as the exclusive gate did (admission-lock design G1-G3).
     let waiting = webagent_chat::admission_metrics::GATE_WAIT.start();
-    let _guard = app.gate.lock().await;
+    let _guard = app.gate.shared().await;
     drop(waiting);
-    // Declared after the guard, so it is dropped (and records) just before the gate is released.
+    let waiting = webagent_chat::admission_metrics::STRIPE_WAIT.start();
+    let _accounts = app
+        .gate
+        .accounts(app.store.current_user_id(), crate::shared_chat::actor(&app))
+        .await;
+    drop(waiting);
+    // Declared after the holds, so it is dropped (and records) just before they are released.
     let _held = webagent_chat::admission_metrics::GATE_HOLD.start();
     let agent_id = session_agent_id(&app, &id).await?;
     let receipt_key = format!(

@@ -102,9 +102,22 @@ async fn revision_shadow(State(app): State<App>) -> Api {
 }
 
 /// Admission timing counters of this API process (admission-lock design G6): gate wait and
-/// hold, slot reconcile passes and accounts walked, slot transaction. Counts and times only.
+/// hold, slot reconcile passes and accounts walked, slot transaction, and the exclusive gate
+/// holds by source line (the 40 longest held in total). Counts and times only.
 async fn admission() -> Api {
-    Ok(Json(webagent_chat::admission_metrics::report()))
+    let mut report = webagent_chat::admission_metrics::report();
+    let mut sites = webagent_gate::sites();
+    sites.sort_by(|a, b| b.2.hold_us.cmp(&a.2.hold_us));
+    report["exclusive_sites"] = sites
+        .into_iter()
+        .take(40)
+        .map(|(file, line, counts)| {
+            json!({"site": format!("{file}:{line}"), "count": counts.count,
+                "wait_us": counts.wait_us, "hold_us": counts.hold_us,
+                "max_hold_us": counts.max_hold_us})
+        })
+        .collect();
+    Ok(Json(report))
 }
 
 /// A loop row not renewed within this many seconds is stale (the loop renews every 2 s;

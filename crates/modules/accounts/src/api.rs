@@ -4,7 +4,6 @@ use axum::{http::StatusCode, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::future::Future;
-use tokio::sync::Mutex;
 #[derive(Debug)]
 pub enum Error {
     Public(StatusCode, String),
@@ -50,7 +49,7 @@ pub trait Host: Sync {
         &'a self,
         id: &'a str,
     ) -> impl Future<Output = Result<()>> + Send + 'a;
-    fn gate(&self) -> &Mutex<()>;
+    fn gate(&self) -> &webagent_gate::Gate;
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

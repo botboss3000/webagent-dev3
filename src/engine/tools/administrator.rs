@@ -244,7 +244,7 @@ impl AdministrationHost for Host<'_> {
     fn actor(&self) -> &str {
         crate::shared_chat::actor(self.0)
     }
-    fn gate(&self) -> &tokio::sync::Mutex<()> {
+    fn gate(&self) -> &webagent_gate::Gate {
         &self.0.gate
     }
     fn session_agent<'a>(&'a self, sid: &'a str) -> Pending<'a, Result<String>> {

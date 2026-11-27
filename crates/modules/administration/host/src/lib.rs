@@ -55,7 +55,7 @@ pub trait AdministrationHost: Sync {
     /// The user a session acts for: the caller, or a shared chat's owner.
     fn actor(&self) -> &str;
     /// The application's write gate; receipts are claimed under it.
-    fn gate(&self) -> &tokio::sync::Mutex<()>;
+    fn gate(&self) -> &webagent_gate::Gate;
     /// The agent a session belongs to.
     fn session_agent<'a>(&'a self, sid: &'a str) -> Pending<'a, Result<String>>;
     /// One run record.

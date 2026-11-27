@@ -859,7 +859,7 @@ mod independent_runtime_io {
                 authority,
                 engine: ProjectionOwner,
                 provider: Provider::for_test(endpoint),
-                gate: Arc::new(Mutex::new(())),
+                gate: Arc::new(webagent_gate::Gate::new()),
                 refresh: Arc::new(Mutex::new(())),
                 login: Arc::new(RwLock::new(None)),
                 stop: CancellationToken::new(),

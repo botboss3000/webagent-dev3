@@ -3,6 +3,12 @@ use super::*;
 #[cfg(test)]
 use crate::State;
 use webagent_chat::shared::participation_state as state;
+/// Test-only fault: an admission to a chat named here fails right after its slot is
+/// reserved, as a crash between the two databases would (admission-lock design W2). Each name
+/// fails once.
+#[cfg(test)]
+pub(crate) static FAIL_AFTER_RESERVE: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
 impl Store {
     pub(crate) async fn shared_model_context(&self, sid: &str) -> Result<Vec<Value>> {
         let rows =
@@ -462,6 +468,10 @@ impl Store {
             .find(|(key, _)| key.starts_with("manager_review:"))
         {
             self.reserve_requester_run(&review["run"]).await?;
+        }
+        #[cfg(test)]
+        if FAIL_AFTER_RESERVE.lock().unwrap().remove(sid) {
+            return Err(anyhow!("Injected failure after the slot reserve"));
         }
         let rid = message["run_id"]
             .as_str()

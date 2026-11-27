@@ -62,9 +62,11 @@ impl Drop for Running {
     }
 }
 
-/// Waiting for the API gate before an admission (`send_message`).
+/// Waiting for the API gate (shared mode) before an admission (`send_message`).
 pub static GATE_WAIT: Timer = Timer::new();
-/// Holding the API gate during an admission, until `send_message` returns.
+/// Waiting for the admission's account stripes, after the gate.
+pub static STRIPE_WAIT: Timer = Timer::new();
+/// Holding the API gate and stripes during an admission, until `send_message` returns.
 pub static GATE_HOLD: Timer = Timer::new();
 /// Waiting for the process-wide slot reconcile lock.
 pub static RECONCILE_WAIT: Timer = Timer::new();
@@ -84,6 +86,7 @@ pub fn report() -> Value {
         "schema_version": 1,
         "scope": "this process since it started",
         "gate_wait": GATE_WAIT.report(),
+        "stripe_wait": STRIPE_WAIT.report(),
         "gate_hold": GATE_HOLD.report(),
         "reconcile_wait": RECONCILE_WAIT.report(),
         "reconcile_pass": RECONCILE_PASS.report(),
@@ -115,6 +118,7 @@ mod tests {
         assert_eq!(report["schema_version"], 1);
         for name in [
             "gate_wait",
+            "stripe_wait",
             "gate_hold",
             "reconcile_wait",
             "reconcile_pass",

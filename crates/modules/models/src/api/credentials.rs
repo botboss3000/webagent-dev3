@@ -220,7 +220,7 @@ mod tests {
         let f = Fixture::new().await;
         let provider = Provider::new();
         let (gate, refresh, login, stop) = (
-            Arc::new(Mutex::new(())),
+            Arc::new(webagent_gate::Gate::new()),
             Arc::new(Mutex::new(())),
             Arc::new(RwLock::new(None)),
             CancellationToken::new(),

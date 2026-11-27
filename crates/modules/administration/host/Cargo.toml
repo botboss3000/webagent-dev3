@@ -9,6 +9,7 @@ edition = "2021"
 # decisions, sessions and the worker/broker sockets belong to other modules and come
 # through `AdministrationHost`, which the root implements. Routes stay in the root.
 [dependencies]
+webagent-gate = { path = "../../../gate" }
 anyhow = "1"
 axum = "0.8"
 base64 = "=0.22.1"

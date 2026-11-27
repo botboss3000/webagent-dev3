@@ -29,7 +29,7 @@ struct Fixture {
     pool_reads: AtomicUsize,
     stopped_runs: AtomicUsize,
     events: Mutex<Vec<Value>>,
-    gate: tokio::sync::Mutex<()>,
+    gate: webagent_gate::Gate,
 }
 impl RecordCodec for Fixture {
     // Fixture encoding distinguishes tenant scope; production uses the existing Storage codec.
@@ -208,7 +208,7 @@ impl Fixture {
             pool_reads: AtomicUsize::new(0),
             stopped_runs: AtomicUsize::new(0),
             events: Mutex::new(Vec::new()),
-            gate: tokio::sync::Mutex::new(()),
+            gate: webagent_gate::Gate::new(),
         };
         for id in ["shared_default", "foreign"] {
             let metadata = json!({"owner_id":if id=="foreign"{"other"}else{"owner"},"ability_revision":8,"member_access":{"visitor_access":false},"tool_output_policy":{"keep":"neighbor"}});

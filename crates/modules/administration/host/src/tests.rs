@@ -27,7 +27,7 @@ struct Sent {
 
 struct Fake {
     store: StoreCore,
-    gate: tokio::sync::Mutex<()>,
+    gate: webagent_gate::Gate,
     sent: Mutex<Vec<Sent>>,
     permission: Permission,
     administrator: bool,
@@ -47,7 +47,7 @@ impl Fake {
     async fn new(root: &Path) -> Self {
         Self {
             store: store_core(root, "admin").await,
-            gate: tokio::sync::Mutex::new(()),
+            gate: webagent_gate::Gate::new(),
             sent: Mutex::new(Vec::new()),
             permission: Permission::Auto,
             administrator: true,
@@ -81,7 +81,7 @@ impl AdministrationHost for Fake {
     fn actor(&self) -> &str {
         "admin"
     }
-    fn gate(&self) -> &tokio::sync::Mutex<()> {
+    fn gate(&self) -> &webagent_gate::Gate {
         &self.gate
     }
     fn session_agent<'a>(&'a self, _sid: &'a str) -> Pending<'a, Result<String>> {

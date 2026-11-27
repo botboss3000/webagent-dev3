@@ -18,7 +18,7 @@ pub(crate) async fn execute_parallel_batch(
     workflow_policy: &workflow::Policy,
     access: &access::authority::LiveAccess,
     run: Value,
-    guard: tokio::sync::MutexGuard<'_, ()>,
+    guard: webagent_gate::Exclusive<'_>,
 ) -> Result<()> {
     crate::engine_runtime::Engine::execute_parallel_batch(
         &app.engine(),

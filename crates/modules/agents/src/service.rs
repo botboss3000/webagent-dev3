@@ -7,7 +7,6 @@ use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::future::Future;
-use tokio::sync::Mutex;
 use webagent_access::{Principal, Relationship, Role};
 
 /// Account reload, authorization and membership remain Access-owned operations.
@@ -79,7 +78,7 @@ pub struct Service<'a, S: Storage, A: Access, E: Effects> {
     pub access: &'a A,
     pub effects: &'a E,
     /// The existing application mutation gate, shared with all other metadata writers.
-    pub gate: &'a Mutex<()>,
+    pub gate: &'a webagent_gate::Gate,
 }
 impl<S: Storage, A: Access, E: Effects> Service<'_, S, A, E> {
     async fn principal(&self) -> Result<Principal> {

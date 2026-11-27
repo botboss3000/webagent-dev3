@@ -83,7 +83,7 @@ impl webagent_accounts::api::Host for App {
             Ok((sessions, messages))
         }
     }
-    fn gate(&self) -> &tokio::sync::Mutex<()> {
+    fn gate(&self) -> &webagent_gate::Gate {
         &self.gate
     }
 }

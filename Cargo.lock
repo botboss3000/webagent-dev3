@@ -2306,6 +2306,7 @@ dependencies = [
  "tokio",
  "uuid",
  "webagent-configuration",
+ "webagent-gate",
  "webagent-notifications",
 ]
 
@@ -2372,6 +2373,7 @@ dependencies = [
  "webagent-access",
  "webagent-accounts-host",
  "webagent-administration",
+ "webagent-gate",
  "webagent-host-core",
 ]
 
@@ -2396,6 +2398,7 @@ dependencies = [
  "tokio",
  "webagent-access",
  "webagent-configuration",
+ "webagent-gate",
 ]
 
 [[package]]
@@ -2668,6 +2671,7 @@ dependencies = [
  "webagent-context-assembly",
  "webagent-context-assets",
  "webagent-context-contracts",
+ "webagent-gate",
  "webagent-models",
  "webagent-platform",
  "webagent-provider-contracts",
@@ -2715,6 +2719,13 @@ dependencies = [
  "uuid",
  "webagent-chat",
  "webagent-configuration",
+]
+
+[[package]]
+name = "webagent-gate"
+version = "0.1.0"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]
@@ -2766,6 +2777,7 @@ dependencies = [
  "tracing",
  "uuid",
  "webagent-access",
+ "webagent-gate",
  "webagent-models",
  "webagent-provider-contracts",
  "webagent-provider-projection",
@@ -2817,6 +2829,7 @@ dependencies = [
  "webagent-access",
  "webagent-configuration",
  "webagent-context-contracts",
+ "webagent-gate",
  "webagent-module-service",
  "webagent-provider-contracts",
  "webagent-provider-projection",
@@ -2878,6 +2891,7 @@ dependencies = [
  "webagent-context",
  "webagent-context-contracts",
  "webagent-files",
+ "webagent-gate",
  "webagent-host-core",
  "webagent-models",
 ]
@@ -3072,6 +3086,7 @@ dependencies = [
  "webagent-engine",
  "webagent-extensions",
  "webagent-files",
+ "webagent-gate",
  "webagent-host-core",
  "webagent-inference",
  "webagent-manager",

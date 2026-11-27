@@ -25,7 +25,7 @@ pub trait SessionAuthority: Sync {
 pub struct Runtime<'a, C: RuntimeStorage> {
     pub(crate) store: Repository<'a, C>,
     pub(crate) provider: &'a provider::Provider,
-    pub(crate) gate: &'a Arc<Mutex<()>>,
+    pub(crate) gate: &'a Arc<webagent_gate::Gate>,
     pub(crate) refresh: &'a Arc<Mutex<()>>,
     pub(crate) login: &'a Arc<RwLock<Option<Value>>>,
     pub(crate) stop: &'a CancellationToken,
@@ -40,7 +40,7 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
     pub fn new(
         store: Repository<'a, C>,
         provider: &'a provider::Provider,
-        gate: &'a Arc<Mutex<()>>,
+        gate: &'a Arc<webagent_gate::Gate>,
         refresh: &'a Arc<Mutex<()>>,
         login: &'a Arc<RwLock<Option<Value>>>,
         stop: &'a CancellationToken,
@@ -366,7 +366,7 @@ struct OwnedDeviceFlow<C: RuntimeStorage> {
     actor: String,
     storage: C,
     provider: provider::Provider,
-    gate: Arc<Mutex<()>>,
+    gate: Arc<webagent_gate::Gate>,
     refresh: Arc<Mutex<()>>,
     login: Arc<RwLock<Option<Value>>>,
     stop: CancellationToken,
@@ -459,7 +459,7 @@ mod ownership_tests {
             .credential_ref = "provider_credential:old".into();
         repo.save_model_catalog(&catalog, 0).await.unwrap();
         let provider = provider::Provider::new();
-        let gate = Arc::new(Mutex::new(()));
+        let gate = Arc::new(webagent_gate::Gate::new());
         let refresh = Arc::new(Mutex::new(()));
         let login = Arc::new(RwLock::new(Some(
             json!({"device_auth_id":"device-a","status":"pending","connection_id":"connection"}),
@@ -541,7 +541,7 @@ mod ownership_tests {
     async fn token_read_waits_for_the_same_refresh_mutex_before_storage_access() {
         let f = Fixture::new().await;
         let provider = provider::Provider::new();
-        let gate = Arc::new(Mutex::new(()));
+        let gate = Arc::new(webagent_gate::Gate::new());
         let refresh = Arc::new(Mutex::new(()));
         let login = Arc::new(RwLock::new(None));
         let stop = CancellationToken::new();

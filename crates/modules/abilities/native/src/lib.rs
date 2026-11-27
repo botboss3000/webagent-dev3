@@ -96,7 +96,7 @@ pub trait NativeHost: Sync {
     fn user_store<'a>(&'a self, user: &'a str) -> Pending<'a, Result<StoreCore>>;
     /// The application's write gate; state changes that must not interleave with a run's
     /// dispatch are made under it.
-    fn gate(&self) -> &tokio::sync::Mutex<()>;
+    fn gate(&self) -> &webagent_gate::Gate;
     /// The user a session acts for: the caller, or a shared chat's owner.
     fn actor(&self) -> &str;
     /// Fresh run authority for tool `name` with `args` at `call`'s position: the current

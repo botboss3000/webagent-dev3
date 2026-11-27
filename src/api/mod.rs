@@ -58,6 +58,8 @@ mod build_dashboard {
         ))
     }
 }
+#[cfg(test)]
+mod admission_tests;
 pub(crate) mod build_tasks;
 pub(crate) mod chat;
 #[path = "../../crates/modules/chat/host/api/chat_controls.rs"]

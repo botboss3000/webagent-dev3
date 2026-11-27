@@ -18,7 +18,7 @@ pub trait ModuleAuthority:Sync {
 pub struct ModelServices<'a,S:ModelRecords,M,Q> {
  store:&'a S,
  provider:&'a Provider,
- gate:&'a Arc<Mutex<()>>,
+ gate:&'a Arc<webagent_gate::Gate>,
  refresh:&'a Arc<Mutex<()>>,
  login:&'a Arc<RwLock<Option<Value>>>,
  stop:&'a CancellationToken,
@@ -26,7 +26,7 @@ pub struct ModelServices<'a,S:ModelRecords,M,Q> {
  authority:Q,
 }
 impl<'a,S:ModelRecords,M:ModuleAuthority,Q:SessionAuthority> ModelServices<'a,S,M,Q> {
- pub fn new(store:&'a S,provider:&'a Provider,gate:&'a Arc<Mutex<()>>,refresh:&'a Arc<Mutex<()>>,login:&'a Arc<RwLock<Option<Value>>>,stop:&'a CancellationToken,modules:M,authority:Q)->Self {
+ pub fn new(store:&'a S,provider:&'a Provider,gate:&'a Arc<webagent_gate::Gate>,refresh:&'a Arc<Mutex<()>>,login:&'a Arc<RwLock<Option<Value>>>,stop:&'a CancellationToken,modules:M,authority:Q)->Self {
   Self{store,provider,gate,refresh,login,stop,modules,authority}
  }
  fn repository(&self)->Repository<'_,S> {
