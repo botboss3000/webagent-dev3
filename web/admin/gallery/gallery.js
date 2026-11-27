@@ -59,7 +59,7 @@ const SPECIMENS = {
     </div>`,
   'sidebar-button': `
     <button type="button" class="sidebar-button" aria-label="Menu" title="Menu">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3.5"/><path d="M9.5 3v18"/></svg>
     </button>`,
   list: `
     <div class="list">
@@ -83,7 +83,7 @@ const SPECIMENS = {
       <button type="button" class="tile"><span class="tile-head"><span class="tile-title">Models</span></span><span class="tile-hint">Assignments and connections</span></button>
     </div>`,
   icon: `
-    <div class="g-row g-icons">${['grid', 'users', 'cpu', 'settings', 'hammer', 'layers', 'message', 'bot', 'plus', 'book', 'menu', 'sun', 'moon']
+    <div class="g-row g-icons">${['grid', 'users', 'cpu', 'settings', 'hammer', 'layers', 'message', 'bot', 'plus', 'book', 'menu', 'sidebar', 'sun', 'moon']
       .map((name) => icon(name, 20))
       .join('')}</div>`,
   refresh: `

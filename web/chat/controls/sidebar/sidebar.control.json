@@ -1,6 +1,6 @@
 {
   "id": "sidebar",
   "display_name": "Menu",
-  "icon": "menu",
+  "icon": "sidebar",
   "variant": "sidebar"
 }

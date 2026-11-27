@@ -4,7 +4,7 @@
 
 import { icon } from '../icon/icon.js';
 
-export function createSidebarButton({ label = 'Menu', iconName = 'menu', size = 18 } = {}) {
+export function createSidebarButton({ label = 'Menu', iconName = 'sidebar', size = 18 } = {}) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'sidebar-button';
