@@ -358,11 +358,13 @@ async function renderRoute() {
   try {
     const page = await resolvePage(state.route);
     const meta = page.meta || {};
+    document.body.classList.toggle('page-full-bleed', meta.fullBleed === true);
     if (titleHost) titleHost.textContent = meta.title || 'Page';
     if (noteHost) noteHost.textContent = meta.note || '';
     if (typeof page.start === 'function') await showMounted(body, page);
     else page.render(body, { route: state.route, me: state.me, agents: state.agents });
   } catch (error) {
+    document.body.classList.remove('page-full-bleed');
     if (titleHost) titleHost.textContent = 'Page';
     if (noteHost) noteHost.textContent = '';
     body.append(noteLine('This page could not be loaded.'));

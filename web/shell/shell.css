@@ -113,7 +113,6 @@ body.sidebar-collapsed #sidebar {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 .nav-group + .nav-group {
@@ -583,6 +582,12 @@ body.chat-route .content-head {
 }
 
 body.chat-route .content-body {
+  padding: 0;
+}
+
+/* A page whose meta sets fullBleed (sessions, file manager) runs edge to edge: the shell
+   keeps its padding for every other page. */
+body.page-full-bleed .content-body {
   padding: 0;
 }
 

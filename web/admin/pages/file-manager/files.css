@@ -125,6 +125,20 @@ body {
   font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
 }
 
+/* ── Height chain ─────────────────────────────────────────── */
+/* The shell's page mount (#tab-app) has the page's height but is a plain block, so the page
+   takes that height itself and every flex level below may shrink: the tree and the editor
+   then scroll inside the page instead of growing it. */
+#tab-app > #app-files-page {
+  height: 100%;
+  min-height: 0;
+}
+.files-sidebar,
+.files-sidebar-panel,
+.files-tree {
+  min-height: 0;
+}
+
 /* ── Sidebar ─────────────────────────────────────────────── */
 
 .files-sidebar {

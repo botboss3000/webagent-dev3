@@ -4,7 +4,7 @@
 import { api } from '../../shell/api.js';
 import { mountPageAssets } from '../../shell/page-assets.js';
 
-export const meta = { title: 'All sessions', legacyIds: ['tab-agents'] };
+export const meta = { title: 'All sessions', legacyIds: ['tab-agents'], fullBleed: true };
 
 const SHARED = '../../ui-components/shared/';
 const DROPDOWN = '../../../ui/chat/controls/session-dropdown/';

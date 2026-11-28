@@ -61,6 +61,13 @@ export const components = [
     css: 'list/list.css',
   },
   {
+    id: 'scrollbars',
+    title: 'Scrollbars',
+    summary: 'The thin shared scrollbar on every scroller, no arrows, transparent track; each scroller keeps the bar\'s room before it needs the bar.',
+    css: 'scrollbars/scrollbars.css',
+    js: 'scrollbars/scrollbars.js',
+  },
+  {
     id: 'press',
     title: 'Press',
     summary: 'Android-style press: shrink and a fading tint on down, spring back and fade out on release, vibration on touch, cancel on drag-off.',

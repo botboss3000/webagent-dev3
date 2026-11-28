@@ -98,6 +98,13 @@ const SPECIMENS = {
     <div class="g-row g-icons">${['grid', 'users', 'cpu', 'settings', 'hammer', 'layers', 'message', 'bot', 'plus', 'book', 'bell', 'chart', 'server', 'folder', 'shield', 'lock', 'box', 'zap', 'gauge', 'list', 'search', 'menu', 'sidebar', 'sun', 'moon']
       .map((name) => icon(name, 20))
       .join('')}</div>`,
+  scrollbars: `
+    <div class="g-row">
+      <div class="card" style="height: 96px; width: 160px; overflow-y: auto">
+        ${Array.from({ length: 8 }, (_, i) => `<div>Row ${i + 1}</div>`).join('')}
+      </div>
+      <div class="card" style="height: 96px; width: 160px; overflow-y: auto">Fits: the gutter is kept.</div>
+    </div>`,
   refresh: `
     <div class="g-row">
       <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">

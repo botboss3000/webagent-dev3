@@ -64,6 +64,9 @@
   left: 0;
   right: 0;
   bottom: 0;
+  /* Centred under the transcript, capped like the old chat pill (chat-shell.json widths). */
+  max-width: var(--chat-footer-max-width, 500px);
+  margin-inline: auto;
   z-index: var(--z-chat-composer);
   display: flex;
   flex-direction: column;

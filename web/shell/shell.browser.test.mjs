@@ -552,8 +552,17 @@ for (const viewport of VIEWPORTS) {
           assert.equal(headControls, 0, 'the desktop chat header carries no sidebar control');
 
           // The main content and sidebar sit in from their edges; the chat column does not move.
+          // All sessions is a full-bleed page (meta.fullBleed), so the shell's body padding is
+          // read with that page setting lifted, then put back.
+          assert.equal(await page.evaluate(() => document.body.classList.contains('page-full-bleed')), true, 'All sessions runs edge to edge');
+          assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.content-body')).paddingLeft), '0px', 'a full-bleed page drops the body padding');
           const spacing = await page.evaluate(() => ({
-            body: getComputedStyle(document.querySelector('.content-body')).paddingLeft,
+            body: (() => {
+              document.body.classList.remove('page-full-bleed');
+              const value = getComputedStyle(document.querySelector('.content-body')).paddingLeft;
+              document.body.classList.add('page-full-bleed');
+              return value;
+            })(),
             head: getComputedStyle(document.querySelector('.content-head')).paddingLeft,
             sidebar: getComputedStyle(document.querySelector('.sidebar-scroll')).paddingLeft,
             row: getComputedStyle(document.querySelector('.nav-item')).paddingLeft,

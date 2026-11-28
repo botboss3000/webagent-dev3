@@ -76,6 +76,14 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   host.dataset.profile = profile;
   host.dataset.chatMount = identity;
   host.dataset.chatAgent = agent;
+  // Width caps per profile (chat-shell.json widths): transcript column, header and composer.
+  const config = await loadShellConfig();
+  const widths = { ...config?.common?.widths, ...config?.[profile]?.widths };
+  for (const [key, name] of [['content_max_width', '--chat-content-max-width'],
+    ['header_max_width', '--chat-header-max-width'], ['footer_max_width', '--chat-footer-max-width']]) {
+    if (typeof widths[key] === 'string' && CSS.supports('max-width', widths[key])) host.style.setProperty(name, widths[key]);
+    else host.style.removeProperty(name);
+  }
   await mountChatHeader(host.querySelector('.chat-panel-head'));
   await mountMessages(host.querySelector('#chat-messages'), host.dataset.profile);
   await mountComposer(host.querySelector('#composer'));
