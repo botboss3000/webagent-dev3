@@ -258,6 +258,17 @@ function wireComposerState(host) {
   host.addEventListener('focusin', sync);
   host.addEventListener('focusout', () => setTimeout(sync, 0));
   host.addEventListener('input', sync);
+  // Touching anything in the bar but the field keeps the field focused, so the composer stays
+  // active and the phone's keyboard stays up. A press on a button still clicks; only the focus
+  // change is cancelled. A tap on the bar itself (no control) focuses the field.
+  host.addEventListener('mousedown', (event) => {
+    const field = host.querySelector('.composer-input');
+    if (field && event.target !== field && document.activeElement === field) event.preventDefault();
+  });
+  host.addEventListener('click', (event) => {
+    if (event.target.closest('button, a, input, textarea, select')) return;
+    host.querySelector('.composer-input')?.focus({ preventScroll: true });
+  });
   // The mode panel (controls/mode) holds the composer open and tells it when it lets go.
   new MutationObserver(sync).observe(host, { attributes: true, attributeFilter: ['data-hold-active'] });
 }

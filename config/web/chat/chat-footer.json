@@ -10,8 +10,8 @@
     "active": {
       "rows": {
         "1": { "left": [], "center": ["input"], "right": [] },
-        "2": { "left": [], "center": [], "right": [] },
-        "3": { "left": ["attach", "mode"], "center": [], "right": ["stop", "mic", "send"] }
+        "2": { "left": ["attach", "mode"], "center": [], "right": ["stop", "mic", "send"] },
+        "3": { "left": [], "center": [], "right": [] }
       }
     },
     "idle": {

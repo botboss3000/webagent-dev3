@@ -20,6 +20,8 @@ export function openPopover({ anchor, content, label = '', role = 'dialog', plac
   if (label) element.setAttribute('aria-label', label);
   element.style.width = `min(${width}px, calc(100vw - 24px))`;
   element.append(content);
+  // Pressing inside the panel must not pull focus from the field it was opened beside (a phone's keyboard stays up).
+  element.addEventListener('mousedown', (event) => event.preventDefault());
   document.body.append(element);
 
   const rect = anchor.getBoundingClientRect();
