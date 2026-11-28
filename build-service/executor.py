@@ -477,6 +477,11 @@ class Executor:
         state["partial"]=state.get("partial","")+logs
         return True
     @staticmethod
+    def suite_test_failure(error):
+        """A suite that ran and reported failing tests, as opposed to a timeout, disconnect, compile or setup error."""
+        if isinstance(error,TimeoutError)or Executor.sidekick_infrastructure(error):return False
+        return "test result: FAILED"in(getattr(error,"log",None)or str(error))
+    @staticmethod
     def sidekick_infrastructure(error):
         """A connection, timeout, transfer or capacity problem, as opposed to a compile or test result or a decline."""
         if isinstance(error,SidekickDeclined):return False
@@ -2278,7 +2283,7 @@ class Executor:
             finally:
                 shutil.rmtree(linked_source,ignore_errors=True)
                 shutil.rmtree(release_cargo,ignore_errors=True)
-        state={}
+        state={};test_failure=None
         def note_fallback(error):
             step="claim"if not state.get("held")else"suite"if state.get("selection")else"compile"
             return self.sidekick_note(job,sidekick,error,state,step,failed_step=step)
@@ -2326,8 +2331,11 @@ class Executor:
             try:suite_output=half.result()
             except PermissionError:
                 self.sidekick_release(sidekick,job,"cancelled");raise
+            except Exception as error:
+                if not Executor.suite_test_failure(error):raise
+                test_failure=error;suite_output=""
             logs+=state.pop("logs","")
-            selection=state["selection"]
+            selection=state.get("selection")
         else:
             local_test_half();logs+=state.pop("logs","")
             logs+=self.linked_reference(job,application,output,state)
@@ -2336,57 +2344,79 @@ class Executor:
             selection=self.test_selection(job,blob,application,output,state["manifest"])
             suite=self.concurrent_phase(job,"test","test",application,output,selection["argv"],"engine:rust1.90:test")
             try:live_log=release(release_cargo)
-            finally:suite_output=suite.result()
+            finally:
+                try:suite_output=suite.result()
+                except Exception as error:
+                    if not Executor.suite_test_failure(error):raise
+                    test_failure=error;suite_output=""
+        if test_failure is not None and any(state.get(key)is None for key in ("manifest","linked","proof")):raise test_failure
         manifest,linked,proof=state["manifest"],state["linked"],state["proof"]
         stable=output/"stable"
         logs+=suite_output
-        counts=Executor.suite_totals(suite_output)
-        if not any(counts)and not selection["skipped"]:raise ValueError("Suite executed no tests")
-        job["suite_counts"]={"passed":counts[0],"failed":counts[1],"ignored":counts[2]}
-        self.record_test_passes(job,selection)
-        if self.runner.execution_source_digest(source)!=before:raise ValueError("Tests left changed application inputs")
-        logs+=live_log
-        logs+=self.phase(job,"live_smoke","test",application,output,self.smoke_recipe("live",profile=live_profile(stable_release)),"engine:rust1.90:live-smoke",90)
-        live_proof=self.live_smoke(self.smoke_artifact(stable/"live-smoke-result.json"),proof)
-        job["optimized_mode_equivalence"]={"status":"passed","linked":proof,"live":live_proof,"linked_profile":"debug"}
-        (stable/"mode-equivalence.json").write_text(json.dumps(job["optimized_mode_equivalence"],sort_keys=True)+"\n")
-        getattr(self.runner,"resource_progress",lambda _:None)(job)
-        if self.runner.execution_source_digest(source)!=before:raise ValueError("Compilation changed application inputs")
-        artifacts=output/"artifacts";artifacts.mkdir(exist_ok=True)
-        self.collect_runtime_artifacts(application,output,artifacts,legacy_automation,self.context_component_recipe(blob),live_profile(stable_release))
-        shutil.copytree(stable,artifacts/"stable")
-        # Preserve the offline optimization registry independently of optional abilities.
-        registry=artifacts/"optimization-cargo/registry";registry.parent.mkdir()
-        shutil.copytree(cargo/"registry",registry)
-        dependencies=self.compiler_dependencies(output/"target")
-        self.phase(job,"engine_metadata","dependency",application,output,["sh","-c","cargo metadata --locked --offline --format-version 1 --no-default-features --features webagent-v3/live-context > /output/core-metadata.json"],"engine:rust1.90:metadata")
-        metadata=self.metadata_receipt(output/"core-metadata.json")
-        core=self.core_dependencies(metadata,output/"target",live_profile(stable_release))
-        (artifacts/"core-inputs.txt").write_text("\n".join(sorted(core))+"\n")
-        files=self.runner.execution_entries(blob);compiled_inputs={}
-        for name in core:
-            relative=self.local_dependency(name)
-            if relative is None:continue
-            if relative not in files:raise ValueError("Compiled input absent from captured source")
-            compiled_inputs[relative]=hashlib.sha256(files[relative][1]).hexdigest()
-        if "v3/src/main.rs"not in compiled_inputs:raise ValueError("Live root dependency attestation missing")
-        # Built-input attestation for UI rebases now names the deployed (live) closure.
-        job["linked_stable"]={"mode":"linked","profile":"debug","compiled_inputs":compiled_inputs,"smoke":proof,"deployed":False}
-        (artifacts/"stable/smoke.json").write_text(json.dumps(job["linked_stable"],sort_keys=True)+"\n")
-        if "v3/src/main.rs"not in {self.local_dependency(name)for name in dependencies}:raise ValueError("Compiler dependency attestation missing")
-        logs+=self.phase(job,"engine_metadata","dependency",application,output,
-            ["sh","-c","set -e\nreadelf -p .comment "+linked+" > /output/linked-comment.txt\nreadelf -p .comment /output/target/"+live_profile(stable_release)+"/webagent-v3 > /output/live-comment.txt\nmkdir -p /output/compiler\ninstall -m755 /usr/bin/mold /output/compiler/mold\ninstall -m644 /usr/share/doc/mold/copyright /usr/share/doc/mold/LICENSE.gz /output/compiler/"],"engine:rust1.90:mold-proof",60)
-        comments={}
-        for mode in ("linked","live"):
-            body=(output/(mode+"-comment.txt")).read_bytes()
-            if len(body)>32768 or not re.search(rb"\bmold 1\.10\.1\b",body):raise ValueError("Optimized "+mode+" root ELF lacks required Mold linker comment")
-            comments[mode]=body.decode("utf-8","strict")
-        if hashlib.sha256((output/"compiler/mold").read_bytes()).hexdigest()!=MOLD_SHA256:raise ValueError("Packaged Mold executable differs from compiler")
-        shutil.copytree(output/"compiler",artifacts/"compiler")
-        job["linker_proof"]={"compiler_recipe":self.compiler_recipe(),"comments":comments,
-            "linked_sha256":hashlib.sha256((output/linked.removeprefix("/output/")).read_bytes()).hexdigest(),"linked_profile":"debug","linked_binary":linked,
-            "live_sha256":hashlib.sha256((artifacts/"webagent-v3").read_bytes()).hexdigest(),"mold_sha256":MOLD_SHA256}
-        (artifacts/"stable/linker-proof.json").write_text(json.dumps(job["linker_proof"],sort_keys=True)+"\n")
+        if test_failure is None:
+            counts=Executor.suite_totals(suite_output)
+            if not any(counts)and not selection["skipped"]:raise ValueError("Suite executed no tests")
+            job["suite_counts"]={"passed":counts[0],"failed":counts[1],"ignored":counts[2]}
+            self.record_test_passes(job,selection)
+        def finish_compile():
+            """The steps after the suite that complete and attest the compiled artifacts; returns (artifacts, dependencies)."""
+            nonlocal logs
+            if self.runner.execution_source_digest(source)!=before:raise ValueError("Tests left changed application inputs")
+            logs+=live_log
+            logs+=self.phase(job,"live_smoke","test",application,output,self.smoke_recipe("live",profile=live_profile(stable_release)),"engine:rust1.90:live-smoke",90)
+            live_proof=self.live_smoke(self.smoke_artifact(stable/"live-smoke-result.json"),proof)
+            job["optimized_mode_equivalence"]={"status":"passed","linked":proof,"live":live_proof,"linked_profile":"debug"}
+            (stable/"mode-equivalence.json").write_text(json.dumps(job["optimized_mode_equivalence"],sort_keys=True)+"\n")
+            getattr(self.runner,"resource_progress",lambda _:None)(job)
+            if self.runner.execution_source_digest(source)!=before:raise ValueError("Compilation changed application inputs")
+            artifacts=output/"artifacts";artifacts.mkdir(exist_ok=True)
+            self.collect_runtime_artifacts(application,output,artifacts,legacy_automation,self.context_component_recipe(blob),live_profile(stable_release))
+            shutil.copytree(stable,artifacts/"stable")
+            # Preserve the offline optimization registry independently of optional abilities.
+            registry=artifacts/"optimization-cargo/registry";registry.parent.mkdir()
+            shutil.copytree(cargo/"registry",registry)
+            dependencies=self.compiler_dependencies(output/"target")
+            self.phase(job,"engine_metadata","dependency",application,output,["sh","-c","cargo metadata --locked --offline --format-version 1 --no-default-features --features webagent-v3/live-context > /output/core-metadata.json"],"engine:rust1.90:metadata")
+            metadata=self.metadata_receipt(output/"core-metadata.json")
+            core=self.core_dependencies(metadata,output/"target",live_profile(stable_release))
+            (artifacts/"core-inputs.txt").write_text("\n".join(sorted(core))+"\n")
+            files=self.runner.execution_entries(blob);compiled_inputs={}
+            for name in core:
+                relative=self.local_dependency(name)
+                if relative is None:continue
+                if relative not in files:raise ValueError("Compiled input absent from captured source")
+                compiled_inputs[relative]=hashlib.sha256(files[relative][1]).hexdigest()
+            if "v3/src/main.rs"not in compiled_inputs:raise ValueError("Live root dependency attestation missing")
+            # Built-input attestation for UI rebases now names the deployed (live) closure.
+            job["linked_stable"]={"mode":"linked","profile":"debug","compiled_inputs":compiled_inputs,"smoke":proof,"deployed":False}
+            (artifacts/"stable/smoke.json").write_text(json.dumps(job["linked_stable"],sort_keys=True)+"\n")
+            if "v3/src/main.rs"not in {self.local_dependency(name)for name in dependencies}:raise ValueError("Compiler dependency attestation missing")
+            logs+=self.phase(job,"engine_metadata","dependency",application,output,
+                ["sh","-c","set -e\nreadelf -p .comment "+linked+" > /output/linked-comment.txt\nreadelf -p .comment /output/target/"+live_profile(stable_release)+"/webagent-v3 > /output/live-comment.txt\nmkdir -p /output/compiler\ninstall -m755 /usr/bin/mold /output/compiler/mold\ninstall -m644 /usr/share/doc/mold/copyright /usr/share/doc/mold/LICENSE.gz /output/compiler/"],"engine:rust1.90:mold-proof",60)
+            comments={}
+            for mode in ("linked","live"):
+                body=(output/(mode+"-comment.txt")).read_bytes()
+                if len(body)>32768 or not re.search(rb"\bmold 1\.10\.1\b",body):raise ValueError("Optimized "+mode+" root ELF lacks required Mold linker comment")
+                comments[mode]=body.decode("utf-8","strict")
+            if hashlib.sha256((output/"compiler/mold").read_bytes()).hexdigest()!=MOLD_SHA256:raise ValueError("Packaged Mold executable differs from compiler")
+            shutil.copytree(output/"compiler",artifacts/"compiler")
+            job["linker_proof"]={"compiler_recipe":self.compiler_recipe(),"comments":comments,
+                "linked_sha256":hashlib.sha256((output/linked.removeprefix("/output/")).read_bytes()).hexdigest(),"linked_profile":"debug","linked_binary":linked,
+                "live_sha256":hashlib.sha256((artifacts/"webagent-v3").read_bytes()).hexdigest(),"mold_sha256":MOLD_SHA256}
+            (artifacts/"stable/linker-proof.json").write_text(json.dumps(job["linker_proof"],sort_keys=True)+"\n")
+            return artifacts,dependencies
+        if test_failure is not None:
+            # Tests ran and failed: keep the compile for reuse, with no test proof, so a retry or the next
+            # job with the same inputs skips compiling but still runs every test (cached_engine replays them).
+            # Anything going wrong here still reports the test failure itself.
+            try:
+                artifacts,dependencies=finish_compile()
+                self.retain_engine(job,blob,dependencies,self.artifact_hashes(artifacts),None)
+                job["compile_kept"]={"decision":"kept_without_test_proof"}
+            except Exception as error:
+                job["compile_kept"]={"decision":"not_kept","reason":str(error)[:200]}
+            raise test_failure
+        artifacts,dependencies=finish_compile()
         hashes=self.artifact_hashes(artifacts);self.retain_engine(job,blob,dependencies,hashes,logs)
         # This build passed; older targets that can no longer seed a build are dead weight (4+ GB each).
         self.prune_execution_targets(job)

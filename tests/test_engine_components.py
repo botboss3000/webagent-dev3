@@ -482,7 +482,7 @@ class ActivePhaseTests(unittest.TestCase):
 
 class EngineSuiteOverlapTests(unittest.TestCase):
     """The full suite runs beside the linked compile, which reads a private verified source copy."""
-    def run_engine(self,suite_error=None,linked_error=None):
+    def run_engine(self,suite_error=None,linked_error=None,finish=False):
         import test_admin_build as fixtures
         import threading,uuid
         from unittest.mock import Mock,patch
@@ -502,7 +502,10 @@ class EngineSuiteOverlapTests(unittest.TestCase):
                 if name=="compile_release":
                     seen["linked_source"]=source;seen["copy_present"]=source.parent.is_dir();linked_started.set()
                     if linked_error:raise RuntimeError(linked_error)
-                if name=="live_smoke":raise RuntimeError("stop after overlap")
+                if name=="live_smoke"and not finish:raise RuntimeError("stop after overlap")
+                if name=="engine_metadata"and finish:
+                    (output/"linked-comment.txt").write_text("mold 1.10.1");(output/"live-comment.txt").write_text("mold 1.10.1")
+                    (output/"compiler").mkdir(exist_ok=True);(output/"compiler/mold").write_bytes(b"mold")
                 return "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured\n"
             worker.phase=phase
             worker.validate_compiler_recipe=Mock(return_value=False);worker.cached_engine=Mock(return_value=None)
@@ -511,10 +514,20 @@ class EngineSuiteOverlapTests(unittest.TestCase):
             worker.linked_dependencies=Mock(return_value={});worker.linked_smoke=Mock(return_value={"mode":"linked"})
             worker.smoke_artifact=Mock(return_value={});worker.metadata_receipt=Mock(return_value={"packages":[],"resolve":{"nodes":[]}})
             blob=fixtures.context(extra={"v3/src/main.rs":"fn main(){}"})
-            seen["phases"]=[]
+            seen["phases"]=[];kept=[]
+            if finish:
+                import hashlib
+                def collect(application,output,artifacts,*args,**kwargs):(artifacts/"webagent-v3").write_bytes(b"live")
+                worker.collect_runtime_artifacts=collect;worker.live_smoke=Mock(return_value={"mode":"live"});worker.context_component_recipe=Mock(return_value=False)
+                worker.compiler_dependencies=Mock(return_value=["/build/src/main.rs"]);worker.core_dependencies=Mock(return_value=["/build/src/main.rs"])
+                linked=root/"output"/worker.linked_test_binary(ROOT_MANIFEST).removeprefix("/output/");linked.parent.mkdir(parents=True,exist_ok=True);linked.write_bytes(b"linked")
+                (root/"output/target/debug").mkdir(parents=True,exist_ok=True);(root/"output/target/debug/webagent-v3").write_bytes(b"linked")
+                worker.retain_engine=lambda job,blob,dependencies,hashes,log:kept.append(log)
+                finish_patch=patch.object(executor,"MOLD_SHA256",hashlib.sha256(b"mold").hexdigest());finish_patch.start();self.addCleanup(finish_patch.stop)
             with self.assertRaises(RuntimeError)as raised:
                 worker.engine(job,blob,lambda root,data:(root/"v3").mkdir(parents=True,exist_ok=True),lambda data:"d"*64)
             seen["error"]=str(raised.exception);seen["copy_removed"]=not (root/"linked-source").exists();seen["root"]=root
+            seen["kept"]=kept;seen["compile_kept"]=job.get("compile_kept");seen["verified"]=(root/"verified.json").exists()
         return seen
     def test_suite_overlaps_live_compile_from_private_copy(self):
         seen=self.run_engine()
@@ -525,4 +538,18 @@ class EngineSuiteOverlapTests(unittest.TestCase):
         self.assertEqual(self.run_engine(suite_error="suite failed",linked_error="link failed")["error"],"suite failed")
         seen=self.run_engine(linked_error="link failed")
         self.assertEqual(seen["error"],"link failed");self.assertTrue(seen["copy_removed"])
+    def test_a_compile_whose_tests_failed_is_kept_without_a_test_proof(self):
+        failed="test runtime_tests::b ... FAILED\ntest result: FAILED. 1 passed; 1 failed; 0 ignored"
+        # The finishing steps fail: the test failure is still what the job reports, and nothing is kept.
+        seen=self.run_engine(suite_error=failed)
+        self.assertEqual(seen["error"],failed);self.assertEqual(seen["kept"],[])
+        self.assertEqual(seen["compile_kept"],{"decision":"not_kept","reason":"stop after overlap"})
+        # They succeed: the compile is retained with no test log or proof (a later job replays every test), no
+        # verified.json is written, and the job still fails with the test failure.
+        seen=self.run_engine(suite_error=failed,finish=True)
+        self.assertEqual(seen["error"],failed);self.assertEqual(seen["kept"],[None]);self.assertFalse(seen["verified"])
+        self.assertEqual(seen["compile_kept"],{"decision":"kept_without_test_proof"})
+        # Not a test result (setup error, timeout, disconnect): fails as before, nothing kept.
+        seen=self.run_engine(suite_error="fixed command failed: no space left on device",finish=True)
+        self.assertEqual(seen["kept"],[]);self.assertIsNone(seen["compile_kept"])
 if __name__=='__main__':unittest.main()
