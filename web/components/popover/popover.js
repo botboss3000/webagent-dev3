@@ -1,6 +1,6 @@
 // Popover: a floating panel anchored to a trigger, the pattern Radix, MUI and Headless UI all
 // call a Popover. It owns what every anchored panel needs: placement kept inside the viewport,
-// light dismiss (an outside press, Escape or a resize), the trigger's aria-expanded, and a
+// light dismiss (an outside press, which only closes it; Escape or a resize), the trigger's aria-expanded, and a
 // blur-and-rise enter/exit. Content is whatever the caller supplies.
 //
 //   openPopover({ anchor, content, label, role, placement, width, onClose })
@@ -47,7 +47,19 @@ export function openPopover({ anchor = null, point = null, content, label = '', 
     anchor.setAttribute('aria-expanded', 'true');
   }
 
-  const outside = (event) => { if (!element.contains(event.target) && !anchor?.contains(event.target)) popover.close(); };
+  // An outside press only closes the panel: it does not also focus, press or click what is under
+  // it. Cancelling the press stops a mouse's focus and buttons; the click a touch still ends in is
+  // swallowed when it comes (a drag or scroll ends in none, so the guard lapses).
+  const swallow = (event) => { event.preventDefault(); event.stopPropagation(); };
+  const outside = (event) => {
+    if (element.contains(event.target) || anchor?.contains(event.target)) return;
+    if (event.button === 0) {
+      event.preventDefault();
+      document.addEventListener('click', swallow, { capture: true, once: true });
+      setTimeout(() => document.removeEventListener('click', swallow, true), 800);
+    }
+    popover.close();
+  };
   const keys = (event) => { if (event.key === 'Escape') { event.stopPropagation(); popover.close(); } };
   const resize = () => popover.close();
   document.addEventListener('pointerdown', outside, true);

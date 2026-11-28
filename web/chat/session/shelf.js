@@ -4,7 +4,7 @@
 // session to `select` and closes the shelf.
 
 import { api } from '../../shell/api.js';
-import { bindSessionMenu } from '../../components/session-menu/session-menu.js';
+import { bindSessionMenu, mutateSession, renameInline } from '../../components/session-menu/session-menu.js';
 import { icon } from '../../components/icon/icon.js';
 import { createBlock, fillBlock, isLive, setFlagCatalog, tickTimes } from '../../../ui/chat/controls/session-dropdown/row.js';
 
@@ -131,35 +131,12 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   let sessions = [];
   // Right-click or long-press on a row: the session options, in a popover.
   const mutate = async (item, action, fields = {}) => {
-    const lifecycle = action === 'archive' || action === 'unarchive';
-    await request(`/sessions/${encodeURIComponent(item.id)}${lifecycle ? '/' + action : ''}`, lifecycle ? 'POST' : action === 'delete' ? 'DELETE' : 'PATCH',
-      { client_request_id: crypto.randomUUID(), expected_revision: item.metadata_revision, ...fields });
+    await mutateSession(request, item, action, fields);
     await load();
   };
   const rename = (item, row) => {
     const label = row.querySelector('.session-row-title-label');
-    if (!label) return;
-    const input = Object.assign(document.createElement('input'), { className: 'session-row-title-input', value: item.title || '' });
-    input.setAttribute('aria-label', 'Rename session');
-    const original = [...label.childNodes];
-    label.replaceChildren(input);
-    input.focus();
-    input.select();
-    let finished = false;
-    const finish = (commit) => {
-      if (finished) return;
-      finished = true;
-      label.replaceChildren(...original);
-      const title = input.value.trim();
-      if (commit && title && title !== item.title) void mutate(item, 'patch', { title }).catch((error) => { status.textContent = error.message; list.prepend(status); });
-    };
-    input.addEventListener('click', (event) => event.stopPropagation());
-    input.addEventListener('keydown', (event) => {
-      event.stopPropagation();
-      if (event.key === 'Enter') { event.preventDefault(); finish(true); }
-      if (event.key === 'Escape') { event.preventDefault(); finish(false); }
-    });
-    input.addEventListener('blur', () => finish(true));
+    if (label) renameInline(label, item, (title) => void mutate(item, 'patch', { title }).catch((error) => { status.textContent = error.message; list.prepend(status); }));
   };
   bindSessionMenu(list, {
     rowSelector: '.chat-shelf-row',

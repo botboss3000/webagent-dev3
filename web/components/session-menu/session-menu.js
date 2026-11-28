@@ -39,6 +39,38 @@ function entries(item, actions) {
   ];
 }
 
+/** Applies one menu action to a session through `request`: patch fields, archive, unarchive or delete. */
+export function mutateSession(request, item, action, fields = {}) {
+  const lifecycle = action === 'archive' || action === 'unarchive';
+  return request(`/sessions/${encodeURIComponent(item.id)}${lifecycle ? '/' + action : ''}`, lifecycle ? 'POST' : action === 'delete' ? 'DELETE' : 'PATCH',
+    { client_request_id: crypto.randomUUID(), expected_revision: item.metadata_revision, ...fields });
+}
+
+/** Swaps `label` for a title field; Enter or leaving it saves a changed title through `save`, Escape cancels. */
+export function renameInline(label, item, save) {
+  const input = Object.assign(document.createElement('input'), { className: 'session-row-title-input', value: item.title || '' });
+  input.setAttribute('aria-label', 'Rename session');
+  const original = [...label.childNodes];
+  label.replaceChildren(input);
+  input.focus();
+  input.select();
+  let finished = false;
+  const finish = (commit) => {
+    if (finished) return;
+    finished = true;
+    label.replaceChildren(...original);
+    const title = input.value.trim();
+    if (commit && title && title !== item.title) save(title);
+  };
+  input.addEventListener('click', (event) => event.stopPropagation());
+  input.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+    if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+    if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
+}
+
 /** Opens the menu for `item` at `point` (a pointer position) or under `anchor`. */
 export function openSessionMenu({ item, anchor = null, point = null, actions, onError = () => {} }) {
   if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: CSS }));

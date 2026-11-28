@@ -8,6 +8,7 @@ import { mountMessages } from './messages/messages.js';
 import { connectSession } from './session/session.js';
 import { api } from '../shell/api.js';
 import { isLive, setFlagCatalog } from '../../ui/chat/controls/session-dropdown/row.js';
+import { bindSessionMenu, mutateSession, renameInline } from '../components/session-menu/session-menu.js';
 
 const PARTIAL = new URL(`./chat.html?v=${WEB_ASSET_VERSION}`, import.meta.url);
 const SHELL_CONFIG = '/config/web/chat/chat-shell.json';
@@ -124,6 +125,29 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     showRow();
     void fetchRow(session.id);
   }, { signal });
+  // Right-click or long-press on the title: the session list's options for the open session.
+  const request = transport?.request || api;
+  const mutate = async (item, action, fields = {}) => {
+    await mutateSession(request, item, action, fields);
+    await fetchRow(item.id);
+  };
+  const failed = (error) => host.querySelector('#chat-messages')?.dispatchEvent(new CustomEvent('chat:note', { bubbles: true, detail: { message: error.message } }));
+  bindSessionMenu(host.querySelector('.chat-panel-head'), {
+    rowSelector: '.chat-session-title',
+    itemFor: () => row?.id && row,
+    actionsFor: (item, title) => ({
+      pin: () => mutate(item, 'patch', { pinned: !item.pinned }),
+      rename: () => {
+        const label = title.querySelector('.session-row-title-label');
+        if (label) renameInline(label, item, (text) => void mutate(item, 'patch', { title: text }).catch(failed));
+      },
+      refresh: () => fetchRow(item.id),
+      flag: (changes) => mutate(item, 'patch', changes),
+      archive: () => mutate(item, 'archive'),
+    }),
+    onError: failed,
+    signal,
+  });
   host.addEventListener('chat:runs', ({ detail }) => {
     if (!row) return;
     const active = detail.runs.find((run) => isLive({ run_status: run.status }));
