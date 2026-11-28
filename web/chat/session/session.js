@@ -102,6 +102,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // host's credential when it has no cookie).
   surface.dataset.session = session.id;
   surface.resolveAsset = transport.resolveAsset || null;
+  // The composer's mode control reads and writes the session's controls through it.
+  surface.chatClient = client;
+  surface.addEventListener('chat:note', (event) => progress.note(event.detail?.message || ''));
   await client.open(
     session.id,
     (data) => {

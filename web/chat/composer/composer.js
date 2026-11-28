@@ -10,6 +10,7 @@ const CONFIG = '/config/web/chat/chat-footer.json';
 const CONTROLS = {
   input: () => import('../controls/input/input.js'),
   attach: () => import('../controls/attach/attach.js'),
+  mode: () => import('../controls/mode/mode.js'),
   stop: () => import('../controls/stop/stop.js'),
   mic: () => import('../controls/mic/mic.js'),
   send: () => import('../controls/send/send.js'),
@@ -239,12 +240,14 @@ function wireComposerState(host) {
   const sync = () => {
     const field = host.querySelector('.composer-input');
     if (!field) return;
-    const engaged = document.activeElement === field || field.value.trim() !== '';
+    const engaged = host.matches(':focus-within') || host.hasAttribute('data-hold-active') || field.value.trim() !== '';
     void applyComposerState(host, engaged ? 'active' : 'idle');
   };
   host.addEventListener('focusin', sync);
   host.addEventListener('focusout', () => setTimeout(sync, 0));
   host.addEventListener('input', sync);
+  // The mode panel (controls/mode) holds the composer open and tells it when it lets go.
+  new MutationObserver(sync).observe(host, { attributes: true, attributeFilter: ['data-hold-active'] });
 }
 
 /* Mounts the composer into the region the chat partial provides (#composer). */
@@ -269,13 +272,58 @@ export async function mountComposer(host) {
   return { ...mounted, profile };
 }
 
+/* Where the bar and each control sit, relative to the bar's own top left, so a state change can
+   slide every control from its old place to its new one. */
+function measure(host) {
+  const surface = host.querySelector('.composer-surface');
+  if (!surface) return null;
+  const box = surface.getBoundingClientRect();
+  const parts = new Map();
+  for (const element of surface.querySelectorAll('.composer-btn, .composer-input')) {
+    const rect = element.getBoundingClientRect();
+    parts.set(element.classList.contains('composer-input') ? 'input' : [...element.classList].find((name) => name.startsWith('composer-btn-')), { x: rect.left - box.left, y: rect.top - box.top, w: rect.width });
+  }
+  return { height: box.height, parts };
+}
+
+/* Glides the new layout in from the old one with the Web Animations API: the bar's height
+   grows or shrinks, controls that existed before slide to their new cells, and new ones fade
+   in out of a blur. Timing comes from the motion block of chat-footer.json (duration_ms 0
+   switches it off); the page's reduced-motion setting always does. */
+function glide(host, before, motion) {
+  const duration = typeof motion?.duration_ms === 'number' ? motion.duration_ms : 0;
+  const surface = host.querySelector('.composer-surface');
+  if (!before || !surface || duration <= 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const easing = motion.easing || 'cubic-bezier(0.22, 1, 0.36, 1)';
+  const box = surface.getBoundingClientRect();
+  const options = { duration, easing, fill: 'backwards' };
+  if (Math.abs(before.height - box.height) > 1) {
+    surface.animate([{ height: `${before.height}px`, overflow: 'hidden' }, { height: `${box.height}px`, overflow: 'hidden' }], options);
+  }
+  const blur = typeof motion.reveal_blur_px === 'number' ? motion.reveal_blur_px : 0;
+  for (const element of surface.querySelectorAll('.composer-btn, .composer-input')) {
+    const key = element.classList.contains('composer-input') ? 'input' : [...element.classList].find((name) => name.startsWith('composer-btn-'));
+    const was = before.parts.get(key);
+    const rect = element.getBoundingClientRect();
+    if (was) {
+      const dx = was.x - (rect.left - box.left);
+      const dy = was.y - (rect.top - box.top);
+      if (dx || dy) element.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], options);
+    } else {
+      element.animate([{ opacity: 0, filter: `blur(${blur}px)` }, { opacity: 1, filter: 'blur(0px)' }], { ...options, delay: duration * 0.25 });
+    }
+  }
+}
+
 /* Switches between the active and idle geometry from the same config. The mount's profile is
    reused so the change lands on the next frame instead of after a config round trip. */
 export async function setComposerState(host, state) {
   if (!host) return null;
   const profile = mountedProfile || composerProfile(await loadConfig());
   const next = state === 'idle' ? 'idle' : 'active';
+  const before = measure(host);
   const mounted = await renderComposer(host, profile, next);
+  glide(host, before, profile?.motion);
   // Written after the grid exists, so the dataset never claims a state the DOM has not reached.
   host.dataset.composerState = next;
   return mounted;

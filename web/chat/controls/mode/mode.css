@@ -1,0 +1,18 @@
+/* Mode: a text pill (the current execution mode and a chevron) that opens a pop-out panel above it. */
+.composer-btn-mode { width: auto; padding-inline: 12px; gap: 6px; font-size: var(--font-body); font-weight: 500; white-space: nowrap; }
+.composer-btn-mode .mode-chevron { display: grid; transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
+.composer-btn-mode[aria-expanded="true"] .mode-chevron { transform: rotate(180deg); }
+
+.mode-panel { position: fixed; z-index: 10060; box-sizing: border-box; width: min(272px, calc(100vw - 24px)); padding: 6px; margin: 0; list-style: none;
+  border-radius: 20px; background: var(--bg-elev, var(--bg-0)); color: var(--fg-1);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--fg-1) 8%, transparent), 0 24px 48px -16px color-mix(in oklab, #000 35%, transparent);
+  transform-origin: bottom left; opacity: 0; transform: translateY(8px) scale(0.96); filter: blur(6px); pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease; }
+.mode-panel.is-open { opacity: 1; transform: none; filter: none; pointer-events: auto; }
+.mode-panel button { appearance: none; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 10px 12px; border: 0; border-radius: 14px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.mode-panel button:hover, .mode-panel button:focus-visible { background: var(--bg-tint); outline: none; }
+.mode-panel .mode-name { display: flex; align-items: center; justify-content: space-between; width: 100%; font-size: var(--font-body); font-weight: 600; }
+.mode-panel .mode-note { font-size: 12px; line-height: 1.3; color: var(--fg-2); }
+.mode-panel [aria-selected="true"] .mode-name::after { content: '✓'; color: var(--accent); }
+.mode-panel .is-confirm { background: color-mix(in oklab, var(--danger) 14%, transparent); }
+@media (prefers-reduced-motion: reduce) { .mode-panel, .composer-btn-mode .mode-chevron { transition: none; } }
