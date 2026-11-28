@@ -3,6 +3,8 @@ import { kindOf } from './row-kinds.js';
 import { fillBubble } from './text.js';
 import { appendAttachments } from './attachments-row.js';
 import { updateAdmission } from './admission-status.js';
+import { applyUserClamp } from './user-clamp.js';
+import { createGutter } from '../gutter/gutter.js';
 
 // The bubbles when chat-messages.json is absent or names no surface: no fill, no border, and
 // the theme's text colour (black in light, white in dark).
@@ -43,5 +45,18 @@ export function createBubbleRow(message, { spec, how, paintSurface, host }) {
   }
   updateAdmission(bubble, message.admission);
   row.append(bubble);
+  // The gutter and its actions come from the session this transcript belongs to.
+  const gutter = createGutter({
+    message, role, bubble, config: spec.gutters || {},
+    ctx: {
+      getText: () => (typeof text === 'string' ? text : JSON.stringify(text)),
+      history: surface?.chatHistory || null,
+      canWrite: () => surface?.chatAccess?.can_send !== false,
+      getRun: (id) => surface?.chatRuns?.get(id) || null,
+      refresh: (item) => surface.chatRefreshMessage(item),
+    },
+  });
+  if (gutter) row.append(gutter);
+  if (role === 'user') applyUserClamp(row, bubble, spec.user_clamp);
   return row;
 }

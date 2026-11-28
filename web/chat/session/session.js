@@ -19,6 +19,8 @@ import { mountFollowups } from './followups.js';
 import { mountServerNotices } from './server-notices.js';
 import { createAppView } from './app-view.js';
 import { armNewSession } from './new-session.js';
+import { createHistoryActions } from './history-actions.js';
+import { createRunCache } from '../gutter/run-cache.js';
 import { mountSharedChat } from '../sharing/sharing.js';
 import { mountScreenAwake } from '../../../ui/chat/screen-awake/screen-awake.js';
 
@@ -127,7 +129,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   };
   void notices.refresh();
   const attachments = mountAttachments({ surface, band: progress.band, sessionId: session.id, client, note: (message) => progress.note(message) });
+  const runCache = createRunCache();
   const seen = (data) => {
+    runCache.remember(data.runs);
     runs = new Map((data.runs || []).map((run) => [run.id, run.status]));
     transport.onRuns?.(data.runs || []);
     progress.runs(data.runs || []);
@@ -163,6 +167,20 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     onSnapshot,
   );
   history = createHistorySync({ reopen: openClient });
+  // What the gutter under each message needs from this session (gutter/gutter.js).
+  surface.chatRuns = runCache;
+  surface.chatRefreshMessage = async (item) => {
+    const snapshot = await client.snapshot(session.id);
+    const fresh = (snapshot.messages || []).find((row) => row.id === item.id);
+    if (!fresh) throw new Error('Message unavailable');
+    transcript.addMessage(fresh);
+  };
+  const lastSeq = () => Math.max(0, ...[...transcript.querySelectorAll('#chat-messages-inner > [data-seq]')].map((row) => Number(row.dataset.seq) || 0));
+  surface.chatHistory = createHistoryActions({
+    client, keys, composer, getSession: () => session.id, getLastSeq: lastSeq, note,
+    reopen: openClient,
+    openSession: async (id) => { const data = await request(`/sessions/${encodeURIComponent(id)}`); await surface.attachChat({ ...(data.session || {}), id }); },
+  });
   await openClient();
   surface.dataset.session = session.id;
   surface.dispatchEvent(new CustomEvent('chat:session', { detail: { session } }));
@@ -248,6 +266,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       draftField().value = '';
       draftField().dispatchEvent(new Event('input', { bubbles: true }));
     }
+    surface.chatHistory = surface.chatRuns = surface.chatRefreshMessage = null;
     history.destroy();
     followups.destroy();
     notices.destroy();

@@ -1,5 +1,5 @@
 {
-  "_instructions": "Bubble settings for the web chat transcript, per side (user, agent) under common, desktop or mobile. surface paints a bubble with the shared resolver: fill names a palette tone. AI-app style: user messages are \"tint_strong\" bubbles on the \"raised\" recipe (shadow and top highlight, config/web/styles.json) capped at max_width_pct of the column; agent replies have no fill (fill null), so they read as plain text on the page, full width, and stay distinct from the \"tint\" composer. padding_top_px and padding_bottom_px add room above the first message and below the last, inside the scroll, so they clear the header and composer; fade_top_px and fade_bottom_px fade messages out over that many pixels at the top and bottom edges (0 or absent: no padding, no fade). Keep each padding at least its fade so the first and last messages are fully visible at either end. edge_px per side (user, agent) is the space between that side and its panel edge; unset, user bubbles sit the bubble padding in from the right (8px, 10px on touch), matching how far an agent reply's text sits from the left, and agent replies sit at the edge. kinds is the spec for how each kind of stored message is drawn (the legacy chat drew them the same way): background_update (an agent_message carrying platform_notice.notices: sub-agents, broker builds, background tool calls), run_notice (role notice: a run stopped, failed or paused), system (role system), agent_message (another agent's message), operator, user and assistant. render is bubble (a conversation bubble), activity (one compact expandable row per notice), card (a small status card), line (one muted line) or hidden (not shown at all). max_rows caps the notices drawn from one background update; label false drops the sender name above an agent or operator bubble.",
+  "_instructions": "Bubble settings for the web chat transcript, per side (user, agent) under common, desktop or mobile. surface paints a bubble with the shared resolver: fill names a palette tone. AI-app style: user messages are \"tint_strong\" bubbles on the \"raised\" recipe (shadow and top highlight, config/web/styles.json) capped at max_width_pct of the column; agent replies have no fill (fill null), so they read as plain text on the page, full width, and stay distinct from the \"tint\" composer. padding_top_px and padding_bottom_px add room above the first message and below the last, inside the scroll, so they clear the header and composer; fade_top_px and fade_bottom_px fade messages out over that many pixels at the top and bottom edges (0 or absent: no padding, no fade). Keep each padding at least its fade so the first and last messages are fully visible at either end. edge_px per side (user, agent) is the space between that side and its panel edge; unset, user bubbles sit the bubble padding in from the right (8px, 10px on touch), matching how far an agent reply's text sits from the left, and agent replies sit at the edge. kinds is the spec for how each kind of stored message is drawn (the legacy chat drew them the same way): background_update (an agent_message carrying platform_notice.notices: sub-agents, broker builds, background tool calls), run_notice (role notice: a run stopped, failed or paused), system (role system), agent_message (another agent's message), operator, user and assistant. render is bubble (a conversation bubble), activity (one compact expandable row per notice), card (a small status card), line (one muted line) or hidden (not shown at all). max_rows caps the notices drawn from one background update; label false drops the sender name above an agent or operator bubble. gutters is the row of actions under each message, shown by pressing the bubble (hideable true; false keeps it always visible, enabled false removes it): per side (user, agent) an order of time, full_view, copy, collapse, undo (user only), fork (agent only) and more, each with an optional controls.<name> {enabled, locked, locked_message}; more_menu.order lists context, cost, model, message_id and refresh (agent only). user_clamp folds a long user message to max_lines lines with expand_label and collapse_label (enabled false shows it whole).",
   "common": {
     "padding_top_px": 24,
     "padding_bottom_px": 72,
@@ -36,6 +36,44 @@
         "render": "bubble",
         "label": true
       }
+    },
+    "gutters": {
+      "enabled": true,
+      "hideable": true,
+      "user": {
+        "order": [
+          "time",
+          "full_view",
+          "copy",
+          "undo",
+          "more"
+        ]
+      },
+      "agent": {
+        "order": [
+          "time",
+          "full_view",
+          "collapse",
+          "copy",
+          "fork",
+          "more"
+        ]
+      },
+      "more_menu": {
+        "order": [
+          "context",
+          "cost",
+          "model",
+          "message_id",
+          "refresh"
+        ]
+      }
+    },
+    "user_clamp": {
+      "enabled": true,
+      "max_lines": 3,
+      "expand_label": "See more",
+      "collapse_label": "Show less"
     }
   },
   "desktop": {},

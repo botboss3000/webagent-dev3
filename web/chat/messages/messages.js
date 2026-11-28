@@ -11,9 +11,10 @@ import { insertRow, rowFor } from '../transcript/ordering.js';
 import { dropReplacedLive } from '../transcript/live-slot.js';
 import { placeCards } from '../transcript/placement.js';
 import { createAnswerFilter } from '../transcript/answers.js';
+import { startGutterClock } from '../gutter/actions/time.js';
 
 const CONFIG = '/config/web/chat/chat-messages.json';
-const STYLES = new URL('./messages.css', import.meta.url).href;
+const STYLES = [new URL('./messages.css', import.meta.url).href, new URL('../gutter/gutter.css', import.meta.url).href];
 const BUILT_IN = { common: { user: {}, agent: {} } };
 
 function merge(base, override) {
@@ -31,8 +32,10 @@ function messageProfile(config, profile) {
 
 /* Every size in messages.css is a token, so a coarse pointer widens the bubbles without a second sheet. */
 function loadStyles() {
-  if (document.querySelector(`link[href="${STYLES}"]`)) return;
-  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: STYLES }));
+  for (const href of STYLES) {
+    if (document.querySelector(`link[href="${href}"]`)) continue;
+    document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
+  }
 }
 
 /* Mounts the rows into the transcript container the chat partial provides. */
@@ -124,5 +127,7 @@ export async function mountMessages(host, profile = 'desktop') {
   list.replaceChildren(...SAMPLES.map(createRow));
   host.dataset.transcript = 'samples';
   host.dataset.mounted = 'yes';
+  // Message ages tick once a second while the page is visible.
+  host.stopGutterClock = startGutterClock(host);
   return host;
 }

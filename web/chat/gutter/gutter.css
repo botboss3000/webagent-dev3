@@ -1,0 +1,35 @@
+/* The gutter under a message (shown by pressing the bubble) and its More menu. */
+.bubble-row:has(> .turn-gutter) { flex-wrap: wrap; }
+.bubble-row > .turn-gutter { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding-block: 2px 0; }
+.bubble-row-user > .turn-gutter { justify-content: flex-end; padding-inline-end: var(--bubble-edge-user, var(--bubble-pad)); }
+.bubble-row-agent > .turn-gutter { justify-content: flex-start; padding-inline-start: var(--bubble-edge-agent, 0px); }
+.turn-gutter[hidden] { display: none !important; }
+.turn-gutter-btn { display: inline-grid; place-items: center; min-width: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--fg-2); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.turn-gutter-btn:hover, .turn-gutter-btn[aria-expanded='true'] { background: var(--bg-tint); color: var(--fg-1); }
+.turn-gutter-btn:disabled { opacity: .4; cursor: not-allowed; }
+.turn-gutter-btn:focus-visible { outline: 2px solid var(--fg-1); outline-offset: 1px; }
+.turn-gutter-time { padding-inline: 6px; color: var(--fg-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.bubble[aria-controls]:focus-visible { outline: 2px solid color-mix(in oklab, var(--fg-1) 40%, transparent); outline-offset: 2px; }
+.bubble.is-collapsed { max-height: calc(2lh + 2 * var(--bubble-pad)); overflow: hidden; }
+.bubble.is-collapsed .chat-attachments { display: none; }
+
+.bubble-more-popover .bubble-more { display: flex; flex-direction: column; padding: 4px; }
+.bubble-more-title { padding: 6px 10px 4px; font-size: 12px; font-weight: 600; color: var(--fg-3); }
+.bubble-more-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--fg-1); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.bubble-more-row:hover:not(:disabled) { background: var(--bg-tint); }
+.bubble-more-row:disabled { cursor: default; opacity: 1; }
+.bubble-more-label { display: inline-flex; align-items: center; gap: 6px; }
+.bubble-more-value { font-size: 11px; color: var(--fg-3); }
+
+/* Full view and the undo confirmation. */
+.message-full-view, .message-confirm { max-width: min(640px, calc(100vw - 24px)); max-height: 80vh; padding: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--bg-elev); color: var(--fg-1); }
+.message-full-view::backdrop, .message-confirm::backdrop { background: rgb(0 0 0 / .45); }
+.message-full-view header { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--border); }
+.message-full-view h2 { margin: 0; font-size: 14px; }
+.message-full-view-close { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 999px; background: transparent; color: var(--fg-2); cursor: pointer; }
+.message-full-view-body { padding: 12px 16px 16px; overflow: auto; max-height: calc(80vh - 56px); }
+.message-full-view-body .bubble { max-width: 100%; }
+.message-confirm { padding: 16px; }
+.message-confirm p { margin: 0 0 8px; font-size: 13px; line-height: 1.5; }
+.message-confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.message-confirm-actions button { min-height: 32px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--fg-1); font: inherit; font-size: 13px; cursor: pointer; }
