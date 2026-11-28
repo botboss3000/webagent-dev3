@@ -14,6 +14,7 @@ import { renderAbilities } from './abilities/page.js';
 import { renderMembers } from './members/page.js';
 import { renderArtifacts } from './artifacts/page.js';
 import { renderPermissionsActions } from './permissions-actions/page.js';
+import { renderAgentDirectory } from './config/page.js';
 
 export const meta = { title: 'Agent' };
 
@@ -38,6 +39,25 @@ const VIEWS = {
 
 // The table the Models page mounts keeps listeners; it is destroyed when another page opens.
 let mounted = null;
+
+// Starred pages, as in the old Agents tab: the viewer's saved order (/user/agent-page-favorites)
+// decides which pages are tabs; Config is always one, last unless placed. Loaded once per visit.
+let favorites = null;
+
+async function loadFavorites() {
+  favorites ??= api('/user/agent-page-favorites')
+    .then((snapshot) => ({ ids: [...new Set(snapshot.page_ids || [])], revision: snapshot.revision, ready: true }))
+    .catch(() => ({ ids: [], revision: 0, ready: false }));
+  return favorites;
+}
+
+async function toggleFavorite(id) {
+  const saved = await loadFavorites();
+  if (!saved.ready) throw Error('Agent page preferences are unavailable. Reload to retry.');
+  const ids = saved.ids.includes(id) ? saved.ids.filter((item) => item !== id) : [id, ...saved.ids];
+  const result = await api('/user/agent-page-favorites', 'PUT', { page_ids: ids, expected_revision: saved.revision });
+  favorites = Promise.resolve({ ids, revision: result.revision, ready: true });
+}
 
 export function render(host, ctx) {
   void show(host, ctx).catch((error) => {
@@ -64,14 +84,24 @@ async function show(host, ctx) {
   detail.id = 'agents-detail-panel';
   host.append(frame);
   await mountPageAssets(frame, import.meta.url, { css: CSS });
-  const pages = (await loadAgentPages()).filter(allowed);
+  const catalog = await loadAgentPages();
+  const pages = catalog.filter(allowed);
+  const directory = catalog.find((page) => page.type === 'directory');
   if (!pages.length) throw Error('no pages are available for this agent');
-  const selected = pages.find((page) => page.id === requested) || pages[0];
+  const starred = (await loadFavorites()).ids;
+  // The directory opens by default, as the old Agents tab did; any page can still be opened by
+  // its route, and shows as a tab while it is open.
+  const selected = pages.find((page) => page.id === requested) || directory;
+  const tabbed = [
+    ...starred.map((id) => pages.find((page) => page.id === id)).filter(Boolean),
+    ...(starred.includes(directory.id) ? [] : [directory]),
+  ];
+  if (!tabbed.includes(selected)) tabbed.push(selected);
 
   const tabs = document.createElement('nav');
   tabs.className = 'agent-page-tabs';
   tabs.setAttribute('aria-label', (agent?.name || agentId) + ' pages');
-  for (const page of pages) {
+  for (const page of tabbed) {
     const link = document.createElement('a');
     link.className = 'agent-page-tab';
     link.href = `#/agents/${encodeURIComponent(agentId)}/${page.id}`;
@@ -84,6 +114,18 @@ async function show(host, ctx) {
   body.id = selected.panelId;
   detail.append(body);
   frame.append(tabs, detail);
+  if (selected === directory) {
+    renderAgentDirectory(body, pages,
+      (id) => { window.location.hash = `#/agents/${encodeURIComponent(agentId)}/${id}`; },
+      starred,
+      (id) => toggleFavorite(id).then(() => { host.replaceChildren(); render(host, ctx); }).catch((error) => {
+        const note = document.createElement('p');
+        note.className = 'card-note';
+        note.textContent = error.message;
+        body.append(note);
+      }));
+    return;
+  }
   const result = await VIEWS[selected.id](body, agentId);
   if (typeof result?.destroy === 'function') mounted = result;
 }
