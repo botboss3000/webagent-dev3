@@ -1473,3 +1473,39 @@ async fn provider_recovery_retries_stream_failure_and_publishes_one_final_reply(
     );
     server.abort();
 }
+
+/// LOOP-CPU step counters at their sites: a one-call run moves the step-preparation and the
+/// dispatch counters. Process-wide counters, so other tests running at the same time may move
+/// them too: this checks "moved", the counters' own unit test checks "exactly once".
+#[tokio::test]
+async fn a_one_call_run_counts_its_preparation_and_its_dispatch() {
+    use axum::{routing::post, Router};
+    use webagent_engine::runtime::step_counters::{count, Event};
+    let (_root, mut app) = fixture().await;
+    let mock = Router::new().route("/responses", post(|| async {
+        let event = json!({"type":"response.completed","response":{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Counted reply"}]}]}});
+        ([("content-type","text/event-stream")], format!("data: {event}\n\n"))
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, mock).await.unwrap();
+    });
+    app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
+    let sid = conversation(&app).await;
+    let id = queued(&app, &sid).await;
+    running(&app, &id, "counted").await;
+    let (prepared, dispatched) = (count(Event::Preparation), count(Event::Dispatch));
+    execute_run(
+        app.clone(),
+        id.clone(),
+        "counted".into(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(app.run(&id).await.unwrap()["status"], "completed");
+    assert!(count(Event::Preparation) > prepared);
+    assert!(count(Event::Dispatch) > dispatched);
+    server.abort();
+}

@@ -1206,6 +1206,7 @@ impl<
         stage: &'static str,
         error: &anyhow::Error,
     ) -> Result<()> {
+        super::step_counters::note(super::step_counters::Event::PreparationPaused);
         if let Some(object) = run.as_object_mut() {
             object.remove("_context_assets_write");
             object.remove("_context_assets_operation");
@@ -1291,6 +1292,7 @@ impl<
     }
     /// Bound freshness reconstruction independently of normal model/tool turn limits.
     async fn rebuild_context(app: &Self, run: &mut Value) -> Result<bool> {
+        super::step_counters::note(super::step_counters::Event::FenceRebuild);
         let count = run["context_rebuilds"].as_u64().unwrap_or(0) + 1;
         run["context_rebuilds"] = json!(count);
         if count >= 3 {
@@ -2522,6 +2524,8 @@ impl<
                 .as_str()
                 .expect("a run has a session id")
                 .to_owned();
+            // LOOP-CPU step counters: one more step preparation (counters only).
+            super::step_counters::note(super::step_counters::Event::Preparation);
             // This step's access inputs, read once for context preparation (stream B4).
             let call_context = app
                 .call_context(
@@ -3917,6 +3921,7 @@ impl<
                         }
                         return Ok(());
                     }
+                    super::step_counters::note(super::step_counters::Event::Dispatch);
                     let mut completion = Box::pin(async {
                         let tokens = &tokens;
                         let cancel = cancel.clone();
@@ -4632,6 +4637,7 @@ impl<
                 }
                 app.run_candidate(&current).await?;
                 if app.current_workflow_policy().await?.revision()? != workflow_policy.revision()? {
+                    super::step_counters::note(super::step_counters::Event::PolicyRestart);
                     drop(sender);
                     drop(dispatch_guard);
                     let _ = collector.await;
@@ -4648,6 +4654,7 @@ impl<
                         app.abilities.source_root(),
                     )? != retention_prompts
                 {
+                    super::step_counters::note(super::step_counters::Event::ConfigRestart);
                     drop(sender);
                     drop(dispatch_guard);
                     let _ = collector.await;
@@ -4679,6 +4686,7 @@ impl<
                     }
                     return Ok(());
                 }
+                super::step_counters::note(super::step_counters::Event::Dispatch);
                 // DISPATCH-RELEASE-SNAPSHOTS: fencing is committed; do not retain its
                 // reconstructed history or consumed local metadata during network waits.
                 // Response handling below reloads authoritative state under the gate.

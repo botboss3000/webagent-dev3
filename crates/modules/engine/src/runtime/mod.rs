@@ -39,6 +39,7 @@ pub mod revision_shadow;
 pub mod run;
 pub mod scheduler;
 pub mod scope;
+pub mod step_counters;
 pub mod watchdog;
 pub use scope::Scope;
 /// These are the existing shared identities, created once by root composition.

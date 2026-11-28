@@ -827,6 +827,7 @@ impl<
                             Ok(true)
                         ) {
                             crate::send_future(app.active.lock()).await.remove(&id);
+                            super::step_counters::note(super::step_counters::Event::ClaimRefused);
                             // The requester's later runs wait behind this one (their places in
                             // line are later), so they are not tried again in this pass.
                             waiting.insert(requester_key);

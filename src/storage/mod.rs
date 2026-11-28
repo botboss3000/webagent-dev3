@@ -1560,8 +1560,11 @@ impl Store {
         member: webagent_engine::partition::Member,
         owner: &str,
     ) -> Result<()> {
+        // LOOP-CPU step counters ride in the same row, as `steps` (no extra statement).
+        let mut counters = webagent_storage::pool::counters();
+        counters["steps"] = webagent_engine::runtime::step_counters::snapshot();
         sqlx::query("UPDATE loop_members SET counters=? WHERE idx=? AND owner=?")
-            .bind(webagent_storage::pool::counters().to_string())
+            .bind(counters.to_string())
             .bind(member.index)
             .bind(owner)
             .execute(&self.app_pool)
