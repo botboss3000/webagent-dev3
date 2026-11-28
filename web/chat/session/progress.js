@@ -5,6 +5,7 @@
 
 import { mountComposerProgress } from '../../../ui/chat/core/composer-progress.js';
 import { createChatElements } from '../../../ui/chat/elements/index.js';
+import { idlePaused } from '../../../ui/chat/core/idle-pause.js';
 
 // Run states as the activity view names them (the old panel's paintActivity mapping).
 const STATE = { completed: 'completed', failed: 'failed', stopped: 'cancelled', waiting_approval: 'running', waiting_gate: 'finalizing' };
@@ -56,6 +57,8 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
     if (!stopped) timer = setTimeout(poll, busy() ? 3000 : 15000);
   };
   async function poll() {
+    // An unused tab asks the server for nothing; it polls again after the next input.
+    if (idlePaused()) { schedule(); return; }
     try {
       const data = await client.snapshot(sessionId);
       runs(data.runs || []);
@@ -74,6 +77,10 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
     paint,
     poll,
     band: root.querySelector('#chat-above-pill'),
+    /** Stops the activity view's own refreshing while the tab is unused. */
+    pause() { elements.disconnect(); },
+    /** Polls again at once after the tab wakes. */
+    resume() { void poll(); },
     note: (text) => { progress.note(text); if (text) { clearTimeout(timer); timer = setTimeout(poll, 1000); } },
     destroy() {
       stopped = true;

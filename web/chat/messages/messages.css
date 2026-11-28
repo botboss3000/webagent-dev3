@@ -40,3 +40,5 @@
 .user-clamp-toggle:hover, .user-clamp-toggle:focus-visible { text-decoration: underline; outline: none; }
 /* Room the anchor adds under the last message so a sent message can land near the top. */
 .chat-messages-inner::after { content: ''; flex: none; height: var(--v3-anchor-extra, 0px); }
+/* Zoom scales each row of the transcript (transcript/zoom.js). */
+.chat-messages-inner > * { zoom: var(--v3-chat-zoom, 1); }

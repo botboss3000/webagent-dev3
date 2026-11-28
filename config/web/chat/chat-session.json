@@ -1,0 +1,23 @@
+{
+  "_instructions": "Background behaviour of the web chat session. idle_pause: a chat tab that is hidden for hidden_ms (30000 to 3600000), or visible with no input for idle_ms (60000 to 14400000), stops polling and closes its live connection; the next input or showing the tab resumes it. enabled false or 0 for a rule turns it off. zoom: pinching with two fingers, or Ctrl+wheel, over the transcript scales only the message text between min and max (1 is 100%); step is what the chip's plus and minus change; chip_hide_ms is how long the level chip stays after a change. enabled false turns zoom off. browser_link: silently links the WebAgent browser extension to the signed-in account.",
+  "version": 1,
+  "common": {
+    "idle_pause": {
+      "enabled": true,
+      "hidden_ms": 120000,
+      "idle_ms": 900000
+    },
+    "zoom": {
+      "enabled": true,
+      "min": 0.7,
+      "max": 2.5,
+      "step": 0.1,
+      "chip_hide_ms": 2000
+    },
+    "browser_link": {
+      "enabled": true
+    }
+  },
+  "desktop": {},
+  "mobile": {}
+}

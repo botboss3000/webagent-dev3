@@ -13,9 +13,11 @@ import { placeCards } from '../transcript/placement.js';
 import { createAnswerFilter } from '../transcript/answers.js';
 import { startGutterClock } from '../gutter/actions/time.js';
 import { loadScrollConfig, mountTranscriptScroll } from '../transcript/scroll.js';
+import { mountZoom } from '../transcript/zoom.js';
+import { loadSessionConfig } from '../session/session-config.js';
 
 const CONFIG = '/config/web/chat/chat-messages.json';
-const STYLES = [new URL('./messages.css', import.meta.url).href, new URL('../gutter/gutter.css', import.meta.url).href];
+const STYLES = [new URL('./messages.css', import.meta.url).href, new URL('../gutter/gutter.css', import.meta.url).href, new URL('../transcript/zoom.css', import.meta.url).href];
 const BUILT_IN = { common: { user: {}, agent: {} } };
 
 function merge(base, override) {
@@ -112,7 +114,11 @@ export async function mountMessages(host, profile = 'desktop') {
     composer: surface?.querySelector('#composer') || host, config: await loadScrollConfig(profile),
     render: draw, paint: () => { place(); host.onBatch?.(); },
   });
-  host.disposeScroll = () => { scroll.destroy(); host.stopGutterClock?.(); };
+  const stopZoom = mountZoom({
+    root: surface || host, scroller: host, inner: list, header: surface?.querySelector('.chat-panel-head') || host,
+    config: (await loadSessionConfig(profile)).zoom,
+  });
+  host.disposeScroll = () => { scroll.destroy(); stopZoom(); host.stopGutterClock?.(); };
   host.showTranscript = (messages) => {
     scroll.anchor.reset();
     list.replaceChildren();

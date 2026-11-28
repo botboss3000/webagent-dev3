@@ -21,6 +21,9 @@ import { createAppView } from './app-view.js';
 import { armNewSession } from './new-session.js';
 import { createHistoryActions } from './history-actions.js';
 import { createRunCache } from '../gutter/run-cache.js';
+import { mountIdlePause } from './idle.js';
+import { linkBrowserExtension } from './browser-link.js';
+import { loadSessionConfig } from './session-config.js';
 import { mountSharedChat } from '../sharing/sharing.js';
 import { mountScreenAwake } from '../../../ui/chat/screen-awake/screen-awake.js';
 
@@ -185,6 +188,10 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     openSession: async (id) => { const data = await request(`/sessions/${encodeURIComponent(id)}`); await surface.attachChat({ ...(data.session || {}), id }); },
   });
   await openClient();
+  // An unused tab pauses its server traffic; the extension link is silent and once per page.
+  const sessionConfig = await loadSessionConfig(surface.dataset.profile || 'desktop');
+  const idle = mountIdlePause({ config: sessionConfig, client, progress, reopen: openClient, note });
+  if (!transport.request && sessionConfig.browser_link?.enabled !== false) linkBrowserExtension(request);
   surface.dataset.session = session.id;
   surface.dispatchEvent(new CustomEvent('chat:session', { detail: { session } }));
 
@@ -270,6 +277,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       draftField().dispatchEvent(new Event('input', { bubbles: true }));
     }
     surface.chatHistory = surface.chatRuns = surface.chatRefreshMessage = null;
+    idle.destroy();
     history.destroy();
     followups.destroy();
     notices.destroy();

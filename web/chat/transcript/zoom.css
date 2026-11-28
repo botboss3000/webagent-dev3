@@ -1,0 +1,7 @@
+/* The level chip shown while the transcript is zoomed (transcript/zoom.js). */
+.chat-zoom-chip { position: absolute; left: 50%; top: 56px; transform: translateX(-50%); z-index: var(--z-chat-composer); display: flex; align-items: center; gap: 2px; padding: 4px 6px; background: var(--bg-elev); border: var(--border-width) solid var(--border); border-radius: var(--r-md, 12px); box-shadow: 0 6px 20px color-mix(in oklab, black 28%, transparent); transition: opacity .25s ease, transform .25s ease; }
+.chat-zoom-chip[hidden] { display: none; }
+.chat-zoom-chip.is-fading { opacity: 0; pointer-events: none; transform: translateX(-50%) translateY(4px); }
+.chat-zoom-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--r-sm, 8px); background: transparent; color: var(--fg-2); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.chat-zoom-btn:hover { background: var(--bg-tint); color: var(--fg-1); }
+.chat-zoom-level { min-width: 46px; text-align: center; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--fg-1); user-select: none; }
