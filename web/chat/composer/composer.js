@@ -235,6 +235,9 @@ async function renderComposer(host, profile, state) {
   applyControlSizes(surface, profile);
   host.replaceChildren(surface);
   await applySurface(surface, profile);
+  mountedProfile = profile;
+  host.dataset.composerState = state;
+  fitField(host);
   return { surface, grid };
 }
 
@@ -258,6 +261,7 @@ function wireComposerState(host) {
   host.addEventListener('focusin', sync);
   host.addEventListener('focusout', () => setTimeout(sync, 0));
   host.addEventListener('input', sync);
+  host.addEventListener('input', () => fitField(host, true));
   // Touching anything in the bar but the field keeps the field focused, so the composer stays
   // active and the phone's keyboard stays up. A press on a button still clicks; only the focus
   // change is cancelled. A tap on the bar itself (no control) focuses the field.
@@ -296,6 +300,32 @@ export async function mountComposer(host) {
   host.dataset.mounted = 'yes';
   wireComposerState(host);
   return { ...mounted, profile };
+}
+
+/* Sizes the field the way the old composer did, from controls.input in chat-footer.json:
+   line_height_px, and per state (idle / active) min_height_px and max_height_px. It grows with
+   its text between the two, then scrolls. `animate` eases typing growth; a state change sets
+   the height at once so the glide measures the final layout. */
+function fitField(host, animate = false) {
+  const field = host.querySelector('.composer-input');
+  const settings = mountedProfile?.controls?.input;
+  if (!field || !settings) return;
+  const limits = settings[host.dataset.composerState] || {};
+  const px = (value) => (typeof value === 'number' && value >= 0 ? value : null);
+  const [min, max] = [px(limits.min_height_px), px(limits.max_height_px)];
+  if (px(settings.line_height_px)) field.style.lineHeight = `${settings.line_height_px}px`;
+  field.style.minHeight = min === null ? '' : `${min}px`;
+  field.style.maxHeight = max === null ? '' : `${max}px`;
+  const previous = field.offsetHeight;
+  field.style.transition = 'none';
+  field.style.height = 'auto';
+  const wanted = Math.min(max ?? Infinity, Math.max(min ?? 0, field.scrollHeight));
+  if (animate && previous) {
+    field.style.height = `${previous}px`;
+    void field.offsetHeight;
+  }
+  field.style.transition = animate ? '' : 'none';
+  field.style.height = `${wanted}px`;
 }
 
 /* Where the bar and each shown control sit, relative to the bar's own top left, so a state
@@ -356,6 +386,7 @@ export async function setComposerState(host, state) {
   placeControls(grid, profile, next, mountedControls);
   // Written with the layout, so the dataset never claims a state the DOM has not reached.
   host.dataset.composerState = next;
+  fitField(host);
   await applySurface(surface, profile);
   glide(host, before, profile?.motion);
   return { surface, grid };

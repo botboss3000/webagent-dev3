@@ -1,11 +1,19 @@
 {
-  "_instructions": "common.motion sets how the bar glides between idle and active: duration_ms (0 turns it off), easing (a CSS timing function) and reveal_blur_px (the blur a control fades in from). The mode control opens a pop-out panel of the session's execution modes and appears only in the active shape. Composer placement and control settings. Three rows of three cells; a cell lists control ids from web/chat/controls/<id>/ and a control the config does not name is not rendered. common.surface paints the bar: style \"glass\" (a recipe in config/web/styles.json) makes the \"tint\" fill 50% see-through and frosts the messages behind it, margin_px is the gap to the panel edges (a number, or [top, right, bottom, left]). controls.default (or a named control) sets size_px / size_px_coarse (the circle), space_px (room around it, where the bar colour shows; neighbours sit two spaces apart) and hit_px (smallest touch target; the whole box already counts). Controls with no surface block are solid page-background circles with the theme's text colour.",
+  "_instructions": "controls.input sets the field as the old chat.json did: placeholder; enter_behavior (newline, send, or auto = Enter sends except on a touch screen; Shift+Enter is always a new line and Ctrl/Cmd+Enter always sends); line_height_px; and per state min_height_px / max_height_px (the field grows with its text between them, then scrolls). common.motion sets how the bar glides between idle and active: duration_ms (0 turns it off), easing (a CSS timing function) and reveal_blur_px (the blur a control fades in from). The mode control opens a pop-out panel of the session's execution modes and appears only in the active shape. Composer placement and control settings. Three rows of three cells; a cell lists control ids from web/chat/controls/<id>/ and a control the config does not name is not rendered. common.surface paints the bar: style \"glass\" (a recipe in config/web/styles.json) makes the \"tint\" fill 50% see-through and frosts the messages behind it, margin_px is the gap to the panel edges (a number, or [top, right, bottom, left]). controls.default (or a named control) sets size_px / size_px_coarse (the circle), space_px (room around it, where the bar colour shows; neighbours sit two spaces apart) and hit_px (smallest touch target; the whole box already counts). Controls with no surface block are solid page-background circles with the theme's text colour.",
   "common": {
     "surface": { "style": "glass", "fill": "tint", "margin_px": [0, 12, 12, 12] },
     "motion": { "duration_ms": 360, "easing": "cubic-bezier(0.22, 1, 0.36, 1)", "reveal_blur_px": 4 },
     "controls": {
       "default": { "size_px": 34, "size_px_coarse": 40, "space_px": 4, "hit_px": 44 },
-      "input": { "label": "Message", "rows": 1 }
+      "input": {
+        "label": "Message",
+        "rows": 1,
+        "placeholder": "Send a message",
+        "enter_behavior": "auto",
+        "line_height_px": 22,
+        "idle": { "min_height_px": 22, "max_height_px": 22 },
+        "active": { "min_height_px": 88, "max_height_px": 180 }
+      }
     },
     "active": {
       "rows": {

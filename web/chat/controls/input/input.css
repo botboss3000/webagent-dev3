@@ -12,6 +12,8 @@
   font: inherit;
   line-height: 1.35;
   resize: none;
+  /* Height is set by composer.js (fitField) from chat-footer.json; this eases typing growth. */
+  transition: height 0.15s ease;
   overflow-x: hidden;
   overflow-y: auto;
   white-space: pre-wrap;

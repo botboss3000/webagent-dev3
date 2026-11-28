@@ -8,6 +8,8 @@ import { createChatClient } from '../../../ui/chat/core/client.js';
 import { mountProgress } from './progress.js';
 import { mountPanels } from '../panels/panels.js';
 import { mountAttachments } from './attachments.js';
+import { enterSubmits } from '../../../ui/chat/core/composer-enter.js';
+import { readDraft, saveDraft } from '../../../ui/chat/core/composer-draft.js';
 import { mountDictation } from './dictation.js';
 import { mountSharedChat } from '../sharing/sharing.js';
 import { mountScreenAwake } from '../../../ui/chat/screen-awake/screen-awake.js';
@@ -164,13 +166,22 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     else if (event.target.closest('.composer-btn-stop')) void stop();
   };
   const onKey = (event) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
-    if (!event.target.closest?.('.composer-input')) return;
-    // Phones keep Enter as a new line; the send button sends there.
-    if (window.matchMedia('(pointer: coarse)').matches) return;
+    const field = event.target.closest?.('.composer-input');
+    // The policy is the input control's enter_behavior in chat-footer.json (newline, send or auto,
+    // where auto sends on Enter except on a touch screen); Shift+Enter is always a new line.
+    if (!field || !enterSubmits(event, field.dataset.enter || 'newline', window.matchMedia('(pointer: coarse)').matches)) return;
     event.preventDefault();
     void send();
   };
+  // Drafts are browser-local, one per session: restored on attach, saved on every edit.
+  const draftField = () => composer.querySelector('.composer-input');
+  const onDraft = (event) => { if (event.target.closest?.('.composer-input')) saveDraft(session.id, event.target.value); };
+  const draft = readDraft(session.id);
+  if (draft && draftField()) {
+    draftField().value = draft;
+    draftField().dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  composer.addEventListener('input', onDraft);
   composer.addEventListener('click', onClick);
   composer.addEventListener('keydown', onKey);
   // What a host drives directly (the embed widget's parent commands).
@@ -179,6 +190,12 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     surface.chatControl = null;
     composer.removeEventListener('click', onClick);
     composer.removeEventListener('keydown', onKey);
+    composer.removeEventListener('input', onDraft);
+    // The next session starts from its own draft, not this one's text.
+    if (draftField()?.value) {
+      draftField().value = '';
+      draftField().dispatchEvent(new Event('input', { bubbles: true }));
+    }
     dictation.destroy();
     attachments.destroy();
     sharing.destroy();

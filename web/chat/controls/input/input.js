@@ -11,6 +11,10 @@ export function create(settings = {}) {
   if (typeof settings.placeholder === 'string' && settings.placeholder) {
     field.placeholder = settings.placeholder;
   }
+  // The Enter policy (newline | send | auto) is read by the session; the phone's action key follows it.
+  const enter = ['newline', 'send', 'auto'].includes(settings.enter_behavior) ? settings.enter_behavior : 'newline';
+  field.dataset.enter = enter;
+  field.setAttribute('enterkeyhint', enter === 'send' ? 'send' : 'enter');
   field.autocomplete = 'off';
   field.autocapitalize = 'off';
   field.spellcheck = true;
