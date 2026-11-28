@@ -22,12 +22,16 @@ export function createBubbleRow(message, { spec, how, paintSurface, host }) {
   if (message.id) row.dataset.messageId = row.dataset.publicId = message.id;
   // Presented panels (chat/panels) follow the last row of the run that made them.
   if (message.run_id || message.turn_id) row.dataset.runId = message.run_id || message.turn_id;
+  if (message.seq) row.dataset.seq = String(message.seq);
+  const text = message.content ?? message.text ?? '';
+  // A kept closing message: the final reply may repeat it (transcript/live-slot.js).
+  if (typeof message.id === 'string' && message.id.includes(':kept:')) row.dataset.keptText = String(text);
   const bubble = document.createElement('div');
   bubble.className = `bubble bubble-${role}`;
   if (typeof side.max_width_pct === 'number') bubble.style.maxWidth = `${side.max_width_pct}%`;
   if (typeof side.radius_px === 'number') bubble.style.setProperty('--bubble-radius', `${side.radius_px}px`);
   if (paintSurface) paintSurface(bubble, side.surface || BUBBLE_DEFAULT);
-  fillBubble(bubble, role, message.content ?? message.text ?? '');
+  fillBubble(bubble, role, text);
   const surface = host.closest('[data-session]');
   appendAttachments(bubble, message.attachments, surface?.dataset.session, surface?.resolveAsset);
   if (how.label !== false && (kind === 'agent_message' || kind === 'operator')) {

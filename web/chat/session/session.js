@@ -11,6 +11,7 @@ import { mountAttachments } from './attachments.js';
 import { enterSubmits } from '../../../ui/chat/core/composer-enter.js';
 import { readDraft, saveDraft } from '../../../ui/chat/core/composer-draft.js';
 import { mountDictation } from './dictation.js';
+import { createHistorySync } from '../transcript/history-sync.js';
 import { mountSharedChat } from '../sharing/sharing.js';
 import { mountScreenAwake } from '../../../ui/chat/screen-awake/screen-awake.js';
 
@@ -64,7 +65,10 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const awake = mountScreenAwake(surface);
   awake.select(session.id);
   let panels = null;
+  let history = null;
   const progress = mountProgress(surface, session.id, me, client, (data) => {
+    // A snapshot of another history is not drawn: the session is reopened instead.
+    if (history && !history.matches(data)) { history.changed(data.session); return; }
     transport.onRuns?.(data.runs || []);
     awake.runs(data.runs || []);
     panels?.runs(data.runs || []);
@@ -72,7 +76,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   });
   panels = mountPanels({
     surface, band: progress.band, list: transcript.querySelector('#chat-messages-inner') || transcript,
-    sessionId: session.id, client, request, refresh: () => progress.poll(),
+    sessionId: session.id, client, request, refresh: () => progress.poll(), transcript,
   });
   // Share, Request help and Agent active for the open session; their status line and invitation
   // dialog use the band and the surface.
@@ -107,16 +111,26 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // The composer's mode control reads and writes the session's controls through it.
   surface.chatClient = client;
   surface.addEventListener('chat:note', (event) => progress.note(event.detail?.message || ''));
-  await client.open(
+  // A snapshot of another history than the one drawn means undo or fork rewrote it: reopen.
+  const onSnapshot = (data) => {
+    if (!history.matches(data)) { history.changed(data.session); return; }
+    if (typeof data.repeat_similarity === 'number') transcript.setRepeatSimilarity(data.repeat_similarity);
+    seen(data);
+  };
+  const openClient = () => client.open(
     session.id,
     (data) => {
+      history.adopt(data);
+      transcript.setRepeatSimilarity(data.repeat_similarity);
       transcript.showTranscript(data.messages || []);
       seen(data);
     },
     (item) => { transcript.addMessage(item); progress.paint(); return true; },
-    () => {},
-    seen,
+    (summary) => history.changed(summary),
+    onSnapshot,
   );
+  history = createHistorySync({ reopen: openClient });
+  await openClient();
   surface.dataset.session = session.id;
   surface.dispatchEvent(new CustomEvent('chat:session', { detail: { session } }));
 
@@ -196,6 +210,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       draftField().value = '';
       draftField().dispatchEvent(new Event('input', { bubbles: true }));
     }
+    history.destroy();
     dictation.destroy();
     attachments.destroy();
     sharing.destroy();

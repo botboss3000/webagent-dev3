@@ -7,6 +7,7 @@
 import { mountChatActionPanel, createChatAction } from '../../../ui/chat/core/chat-action-panel.js';
 import { api } from '../../shell/api.js';
 import { buildReplyForm } from '../../../ui/chat/core/reply-panel.js';
+import { answeredRuns } from '../transcript/answers.js';
 import { createRecoveryDetails } from '../../../ui/chat/core/recovery-details.js';
 
 const CSS = new URL('./panels.css', import.meta.url).href;
@@ -25,7 +26,7 @@ function ensureStyles() {
  * transcript's inner list. `runs(items)` draws approval and recovery cards, `components(items)`
  * the presented panels; `refresh()` asks the session for a fresh snapshot after a decision.
  */
-export function mountPanels({ surface, band, list, sessionId, client, refresh, request = api }) {
+export function mountPanels({ surface, band, list, sessionId, client, refresh, transcript, request = api }) {
   ensureStyles();
   const host = document.createElement('div');
   host.id = 'chat-action-panel';
@@ -64,15 +65,6 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, r
       });
     }
     actions.endRuns();
-  }
-
-  // Presented panels follow the run's last drawn row, as the old placeCards() did.
-  function place(card) {
-    const run = card.dataset.componentRun;
-    const rows = [...list.children].filter((node) => (node.dataset.runId === run || node.dataset.turnId === run) && !node.dataset.componentId);
-    const after = rows.at(-1);
-    if (after) after.after(card);
-    else list.append(card);
   }
 
   function render(row) {
@@ -143,15 +135,21 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, r
     if (reply || replyForm) panel.classList.add('v3-reply-panel');
     if (spec.lifecycle?.user_state) panel.classList.add('is-' + spec.lifecycle.user_state);
     card.append(panel);
+    // Where the card sits among the run's rows is transcript/placement.js's decision.
+    if (typeof row.created_at === 'number') card.dataset.componentCreated = String(row.created_at);
+    if (Number.isFinite(row.after_seq)) card.dataset.componentAfter = String(row.after_seq);
     if (existing?.isConnected) existing.replaceWith(card);
-    else place(card);
+    else list.append(card);
+    transcript.placeCards();
   }
 
   function components(items) {
     if (!Array.isArray(items)) return;
     const current = new Set(items.map((row) => row?.component?.id));
     for (const node of [...list.children]) if (node.dataset.componentId && !current.has(node.dataset.componentId)) node.remove();
+    transcript.setPanelAnswers(answeredRuns(items));
     for (const row of items.slice(0, 64)) render(row);
+    transcript.placeCards();
   }
 
   return { runs, components, destroy() { actions.destroy(); host.remove(); } };

@@ -7,6 +7,10 @@ import { KINDS, kindOf, shown } from './row-kinds.js';
 import { createBubbleRow } from './bubble.js';
 import { noticeRow } from './notice-rows.js';
 import { SAMPLES } from './samples.js';
+import { insertRow, rowFor } from '../transcript/ordering.js';
+import { dropReplacedLive } from '../transcript/live-slot.js';
+import { placeCards } from '../transcript/placement.js';
+import { createAnswerFilter } from '../transcript/answers.js';
 
 const CONFIG = '/config/web/chat/chat-messages.json';
 const STYLES = new URL('./messages.css', import.meta.url).href;
@@ -88,21 +92,35 @@ export async function mountMessages(host, profile = 'desktop') {
   const atBottom = () => host.scrollHeight - host.scrollTop - host.clientHeight < 48;
   const toBottom = () => { host.scrollTop = host.scrollHeight; };
 
+  const answers = createAnswerFilter();
+  let similarity = 0;
+  const place = () => placeCards(list, () => host.hasEarlier?.() === true);
   host.showTranscript = (messages) => {
-    list.replaceChildren(...messages.filter(shown).map(createRow).filter(Boolean));
+    list.replaceChildren(...messages.filter((message) => shown(message) && !answers.hides(message)).map(createRow).filter(Boolean));
     host.dataset.transcript = 'session';
+    place();
     toBottom();
   };
   host.addMessage = (message) => {
-    if (!shown(message)) return;
+    if (!shown(message) || answers.hides(message)) return;
     const follow = atBottom();
-    const existing = message.id && list.querySelector(`[data-message-id="${CSS.escape(message.id)}"]`);
+    const existing = rowFor(list, message.id);
+    if (!existing) dropReplacedLive(list, message, similarity);
     const row = createRow(message);
     if (!row) { existing?.remove(); return; }
     if (existing) existing.replaceWith(row);
-    else list.append(row);
+    else insertRow(list, row);
+    place();
     if (follow) toBottom();
   };
+  /* The server's repeat_similarity: how alike a kept closing message and the final reply may be before one is dropped. */
+  host.setRepeatSimilarity = (value) => { similarity = typeof value === 'number' ? value : 0; };
+  /* Runs whose user message is a panel's answer: those rows are removed and later ones skipped. */
+  host.setPanelAnswers = (runs) => {
+    if (!answers.set(runs)) return;
+    for (const node of [...list.children]) if (node.classList.contains('bubble-row-user') && answers.has(node.dataset.runId)) node.remove();
+  };
+  host.placeCards = place;
   list.replaceChildren(...SAMPLES.map(createRow));
   host.dataset.transcript = 'samples';
   host.dataset.mounted = 'yes';

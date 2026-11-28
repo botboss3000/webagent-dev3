@@ -12,6 +12,7 @@ export function noticeRow(message, how) {
   row.className = 'bubble-row notice-row';
   if (message.id) row.dataset.messageId = row.dataset.publicId = message.id;
   if (message.run_id || message.turn_id) row.dataset.runId = message.run_id || message.turn_id;
+  if (message.seq) row.dataset.seq = String(message.seq);
   const kind = kindOf(message);
   if (kind === 'background_update') {
     // The same row the legacy chat built: data-subagent-notices and data-notice-kinds are what
@@ -70,6 +71,8 @@ export function noticeRow(message, how) {
       typeof notice.guidance === 'string' && notice.guidance ? notice.guidance : 'To continue, write a new message in the chat.');
     // The server sends the full cause only to agent operators and installation administrators.
     if (typeof notice.detail === 'string' && notice.detail) card.append(Object.assign(document.createElement('p'), { textContent: `Administrator detail: ${notice.detail}` }));
+    // Marks the row as a run notice so a run's live row is never mistaken for it (transcript/live-slot.js).
+    if (message.run_id) row.dataset.noticeRunId = message.run_id;
     row.append(card);
     return row;
   }
