@@ -2,7 +2,7 @@
 // V2 chat-ui/session-load landing: live rects, exact tail shortfall, local settle.
 // Keeps new user turns visible while respecting reader scroll intent Config: config/ui/chat/chat.json -> chat_common.user_turn_anchor.
 /** Coordinates user-turn landing, tail following, and directional settle snaps for a transcript. Call destroy when its panel is unmounted. */
-export function mountTranscriptAnchor({scroller,inner,header,getProfile}) {
+export function mountTranscriptAnchor({scroller,inner,header,getProfile,userSelector='.chat-bubble.user[data-public-id]'}) {
   const abort=new AbortController();
   let focusedId=null,deadline=0,active=false,following=true,intentUntil=0,snapTimer=0,snapFallback=0,snapping=false,frame=0;
   /** Accepts only finite nonnegative pixel values, otherwise using the configured fallback. */
@@ -21,7 +21,7 @@ export function mountTranscriptAnchor({scroller,inner,header,getProfile}) {
   /** Resolves a directional override, falling back to the shared setting. */
   const directionSetting=(direction,name,fallback)=>px(config()[direction]?.[name],setting(name,fallback));
   /** Returns transcript rows that are eligible for user-turn anchoring. */
-  const users=()=>Array.from(inner.querySelectorAll('.chat-bubble.user[data-public-id]'));
+  const users=()=>Array.from(inner.querySelectorAll(userSelector));
   /** Computes the larger of configured landing gap and measured header clearance. */
   const pad=()=>Math.max(px(config().landing_gap_px,62),header.getBoundingClientRect().bottom-scroller.getBoundingClientRect().top+setting('header_clearance_px',8));
   /** Converts a row's live rectangle to the scroll position that clears the header. */

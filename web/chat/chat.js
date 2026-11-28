@@ -70,6 +70,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   const response = await fetch(PARTIAL, { headers: { accept: 'text/html' } });
   if (!response.ok) throw new Error(`chat shell ${response.status}`);
   host.disconnectChat?.();
+  host.querySelector('#chat-messages')?.disposeScroll?.();
   host.replaceChildren();
   host.innerHTML = await response.text();
   host.dataset.mounted = 'yes';

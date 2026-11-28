@@ -12,6 +12,7 @@ import { dropReplacedLive } from '../transcript/live-slot.js';
 import { placeCards } from '../transcript/placement.js';
 import { createAnswerFilter } from '../transcript/answers.js';
 import { startGutterClock } from '../gutter/actions/time.js';
+import { loadScrollConfig, mountTranscriptScroll } from '../transcript/scroll.js';
 
 const CONFIG = '/config/web/chat/chat-messages.json';
 const STYLES = [new URL('./messages.css', import.meta.url).href, new URL('../gutter/gutter.css', import.meta.url).href];
@@ -91,22 +92,40 @@ export async function mountMessages(host, profile = 'desktop') {
     }
     return createBubbleRow(message, { spec, how, paintSurface, host });
   };
-  // Follows new messages only while the reader is at the bottom already.
-  const atBottom = () => host.scrollHeight - host.scrollTop - host.clientHeight < 48;
-  const toBottom = () => { host.scrollTop = host.scrollHeight; };
-
   const answers = createAnswerFilter();
   let similarity = 0;
-  const place = () => placeCards(list, () => host.hasEarlier?.() === true);
+  const place = () => placeCards(list, () => scroll.windowing.hasEarlier());
+  // Draws one message into its place; used by the window for each row it brings in.
+  const draw = (message) => {
+    if (!shown(message) || answers.hides(message)) return;
+    const row = createRow(message);
+    if (!row) return;
+    const existing = rowFor(list, message.id);
+    if (existing) existing.replaceWith(row);
+    else insertRow(list, row);
+  };
+  // The anchor lands a sent message and follows the newest text; the window bounds a long
+  // conversation; both are tuned by chat-scroll.json (transcript/scroll.js).
+  const surface = host.closest('.chat-surface');
+  const scroll = mountTranscriptScroll({
+    scroller: host, inner: list, header: surface?.querySelector('.chat-panel-head') || host,
+    composer: surface?.querySelector('#composer') || host, config: await loadScrollConfig(profile),
+    render: draw, paint: () => { place(); host.onBatch?.(); },
+  });
+  host.disposeScroll = () => { scroll.destroy(); host.stopGutterClock?.(); };
   host.showTranscript = (messages) => {
-    list.replaceChildren(...messages.filter((message) => shown(message) && !answers.hides(message)).map(createRow).filter(Boolean));
+    scroll.anchor.reset();
+    list.replaceChildren();
+    const landing = scroll.windowing.open(host.closest('[data-session]')?.dataset.session || null, messages.filter(shown));
     host.dataset.transcript = 'session';
     place();
-    toBottom();
+    if (landing) scroll.windowing.land(landing);
+    else scroll.anchor.changed();
   };
   host.addMessage = (message) => {
     if (!shown(message) || answers.hides(message)) return;
-    const follow = atBottom();
+    // Rows outside the drawn window wait; they are drawn when the reader scrolls to them.
+    if (!scroll.windowing.accept(message)) return;
     const existing = rowFor(list, message.id);
     if (!existing) dropReplacedLive(list, message, similarity);
     const row = createRow(message);
@@ -114,8 +133,12 @@ export async function mountMessages(host, profile = 'desktop') {
     if (existing) existing.replaceWith(row);
     else insertRow(list, row);
     place();
-    if (follow) toBottom();
+    // A new message of the user's lands near the top; anything else follows the end while the reader is there.
+    if (!existing) scroll.anchor.published(message);
+    else scroll.anchor.changed();
   };
+  host.updateRuns = (runs) => scroll.anchor.updateRuns(runs);
+  host.hasEarlier = () => scroll.windowing.hasEarlier();
   /* The server's repeat_similarity: how alike a kept closing message and the final reply may be before one is dropped. */
   host.setRepeatSimilarity = (value) => { similarity = typeof value === 'number' ? value : 0; };
   /* Runs whose user message is a panel's answer: those rows are removed and later ones skipped. */

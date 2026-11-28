@@ -132,6 +132,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const runCache = createRunCache();
   const seen = (data) => {
     runCache.remember(data.runs);
+    transcript.updateRuns?.(data.runs || []);
     runs = new Map((data.runs || []).map((run) => [run.id, run.status]));
     transport.onRuns?.(data.runs || []);
     progress.runs(data.runs || []);
@@ -169,6 +170,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   history = createHistorySync({ reopen: openClient });
   // What the gutter under each message needs from this session (gutter/gutter.js).
   surface.chatRuns = runCache;
+  // Rows the window brings in repaint the activity groups once.
+  transcript.onBatch = () => progress.paint();
   surface.chatRefreshMessage = async (item) => {
     const snapshot = await client.snapshot(session.id);
     const fresh = (snapshot.messages || []).find((row) => row.id === item.id);

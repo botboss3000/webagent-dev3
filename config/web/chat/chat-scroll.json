@@ -1,0 +1,43 @@
+{
+  "_instructions": "How the web chat transcript scrolls. user_turn_anchor lands a message you just sent near the top and keeps following the newest text until you scroll yourself: landing_gap_px is the space above the landed message, header_clearance_px the room kept under the header, focus_hold_ms how long a landing holds, scroll_intent_ms how long your own scrolling blocks a re-landing, tail_follow_distance_px how close to the end counts as following; snap_* settings pull the view onto a message when you stop scrolling within snap_distance_px of it (up and down tune each direction, snap_rearm_distance_px is how far you must move away before it can snap again). enabled false turns the landing off. transcript_window draws only part of a long conversation: messages_above and messages_below around the newest message or your saved place, load_more_step messages added when you scroll within load_threshold_px of an edge, remember_position keeps your place per session in this browser; enabled false draws every message. gesture_forward lets a wheel or touch drag that starts over the header or composer scroll the transcript. Each mount (common, desktop, mobile) can override any block.",
+  "version": 1,
+  "common": {
+    "user_turn_anchor": {
+      "down": {
+        "snap_distance_px": 100,
+        "snap_enabled": true,
+        "snap_rearm_distance_px": 500
+      },
+      "enabled": true,
+      "focus_hold_ms": 6000,
+      "header_clearance_px": 8,
+      "landing_gap_px": 62,
+      "scroll_intent_ms": 2000,
+      "snap_complete_fallback_ms": 1000,
+      "snap_distance_px": 100,
+      "snap_enabled": true,
+      "snap_rearm_distance_px": 500,
+      "snap_settle_ms": 120,
+      "snap_tolerance_px": 2,
+      "tail_follow_distance_px": 12,
+      "up": {
+        "snap_distance_px": 100,
+        "snap_enabled": true,
+        "snap_rearm_distance_px": 500
+      }
+    },
+    "transcript_window": {
+      "enabled": true,
+      "load_more_step": 20,
+      "load_threshold_px": 600,
+      "messages_above": 30,
+      "messages_below": 20,
+      "remember_position": true
+    },
+    "gesture_forward": {
+      "enabled": true
+    }
+  },
+  "desktop": {},
+  "mobile": {}
+}

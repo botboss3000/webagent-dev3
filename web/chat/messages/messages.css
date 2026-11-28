@@ -38,3 +38,5 @@
 .bubble-row:has(> .user-clamp-toggle) { flex-wrap: wrap; }
 .user-clamp-toggle { flex: 0 0 100%; padding: 2px var(--bubble-edge-user, var(--bubble-pad)) 0; border: 0; background: transparent; color: var(--fg-2); font: inherit; font-size: 12px; text-align: end; cursor: pointer; }
 .user-clamp-toggle:hover, .user-clamp-toggle:focus-visible { text-decoration: underline; outline: none; }
+/* Room the anchor adds under the last message so a sent message can land near the top. */
+.chat-messages-inner::after { content: ''; flex: none; height: var(--v3-anchor-extra, 0px); }
