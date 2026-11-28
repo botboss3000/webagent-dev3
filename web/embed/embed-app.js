@@ -101,12 +101,14 @@ const transport = {
   get me() { return identity; },
 };
 await mountChat(root, 'desktop', agentId, transport);
+// The chat's sample messages are for the app's preview; the widget starts empty.
+root.querySelector('#chat-messages')?.showTranscript?.([]);
 document.title = descriptor.agent.name || 'WebAgent';
 const label = root.querySelector('.chat-session-title-label');
 if (label) label.textContent = descriptor.agent.name || 'WebAgent';
 
-// The widget's own window buttons, at the right of the chat header.
-const head = root.querySelector('.chat-panel-head');
+// The widget's own window buttons, after the title in the header's right cell.
+const head = root.querySelector('[data-chat-head-cell="right"]') || root.querySelector('.chat-panel-head');
 const windowButtons = document.createElement('span');
 windowButtons.className = 'wa-embed-window';
 for (const [name, text, iconName] of [['minimize', 'Minimize chat', 'minus'], ['close', 'Close chat', 'x']]) {
@@ -128,7 +130,9 @@ async function connected(value) {
   const listing = await request('/sessions?status=active');
   const items = (Array.isArray(listing) ? listing : listing.sessions || []).filter((item) => item.agent_id === agentId);
   const wanted = params.get('session_id');
-  const chosen = items.find((item) => item.id === wanted) || items.find((item) => item.main_chat) || items[0] || null;
+  // A new guest has no session yet; connecting follows engagement, so one is started for them.
+  const chosen = items.find((item) => item.id === wanted) || items.find((item) => item.main_chat) || items[0]
+    || await request('/sessions', 'POST', { agent_id: agentId, client_request_id: crypto.randomUUID(), reuse_draft: true });
   await root.attachChat(chosen);
   note('');
   emit('authentication', { connected: true, is_guest: !!identity.is_guest });
@@ -193,6 +197,27 @@ function login() {
     guest: !live && access.guest_access && descriptor.config?.guest_access ? guard(guest) : null,
   });
 }
+
+// Before a credential there is no session, so the chat has not wired Send yet: the first send
+// (button or Enter) connects a guest when allowed, then sends the draft; /login opens sign-in.
+const firstSend = guard(async () => {
+  const draft = root.querySelector('.composer-input')?.value.trim() || '';
+  if (draft.toLowerCase() === '/login') { setDraft(''); login(); return; }
+  if (!draft) return;
+  await ensureAuthenticated();
+  await control().send();
+});
+root.addEventListener('click', (event) => {
+  if (root.chatControl || !event.target.closest('.composer-btn-send')) return;
+  event.stopPropagation();
+  void firstSend();
+}, true);
+root.addEventListener('keydown', (event) => {
+  if (root.chatControl || event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+  if (!event.target.closest?.('.composer-input') || window.matchMedia('(pointer: coarse)').matches) return;
+  event.preventDefault();
+  void firstSend();
+}, true);
 
 // Wiki links in replies open in the reader with the visitor's own access; the host widens the
 // window while it is open.

@@ -4,7 +4,7 @@ body { background: var(--bg-0); color: var(--fg-1); font-family: var(--font-sans
 .wa-embed-root #chat-panel { display: flex; flex-direction: column; }
 .wa-embed-root #chat-panel > .chat-surface { flex: 1; min-height: 0; }
 .wa-embed-root .chat-panel-head .sidebar-button { display: none; }
-.wa-embed-window { display: inline-flex; gap: 4px; margin-left: auto; align-items: center; padding-right: 8px; }
+.wa-embed-window { display: inline-flex; gap: 4px; align-items: center; }
 .wa-embed-window-btn {
   display: inline-flex; align-items: center; justify-content: center;
   width: 36px; height: 36px; padding: 0; border: 1px solid transparent; border-radius: 999px;
