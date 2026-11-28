@@ -44,7 +44,7 @@ export function closeShelf() {
  * Opens the shelf for `agentId`, marking `current`. `select(item)` receives the chosen session
  * row; `trigger` is the header control, which gets focus back on close.
  */
-export function openShelf({ agentId, current, select, trigger, actions }) {
+export function openShelf({ agentId, current, select, trigger, actions, request = api }) {
   if (open) return;
   for (const href of STYLES) {
     if (!document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
@@ -119,7 +119,7 @@ export function openShelf({ agentId, current, select, trigger, actions }) {
   fresh.addEventListener('click', async () => {
     fresh.disabled = true;
     try {
-      choose(await api('/sessions', 'POST', { agent_id: agentId, client_request_id: crypto.randomUUID(), reuse_draft: true }));
+      choose(await request('/sessions', 'POST', { agent_id: agentId, client_request_id: crypto.randomUUID(), reuse_draft: true }));
     } catch (error) {
       fresh.disabled = false;
       status.textContent = 'Could not start a session: ' + error.message;
@@ -128,7 +128,7 @@ export function openShelf({ agentId, current, select, trigger, actions }) {
   });
 
   let sessions = [];
-  api('/sessions?status=active').then((listing) => {
+  request('/sessions?status=active').then((listing) => {
     setFlagCatalog(listing.flags);
     sessions = (Array.isArray(listing) ? listing : listing.sessions || [])
       .filter((item) => item.agent_id === agentId).sort(order);

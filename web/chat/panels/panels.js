@@ -25,14 +25,14 @@ function ensureStyles() {
  * transcript's inner list. `runs(items)` draws approval and recovery cards, `components(items)`
  * the presented panels; `refresh()` asks the session for a fresh snapshot after a decision.
  */
-export function mountPanels({ surface, band, list, sessionId, client, refresh }) {
+export function mountPanels({ surface, band, list, sessionId, client, refresh, request = api }) {
   ensureStyles();
   const host = document.createElement('div');
   host.id = 'chat-action-panel';
   band.append(host);
   const note = (message) => console.warn('chat:', message);
   const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (error) { note(error.message); } };
-  const actions = mountChatActionPanel({ root: surface, guard, request: api, note });
+  const actions = mountChatActionPanel({ root: surface, guard, request, note });
   const expandedApprovals = new Set();
   const expandedRecovery = new Set();
   const key = (text) => text + ':' + crypto.randomUUID();

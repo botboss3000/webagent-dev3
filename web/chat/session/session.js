@@ -28,8 +28,8 @@ function loadScript(src) {
 }
 
 /** Finds the agent's Main Chat among the caller's active sessions. */
-async function findMainChat(agentId) {
-  const listing = await api('/sessions?status=active');
+async function findMainChat(request, agentId) {
+  const listing = await request('/sessions?status=active');
   const sessions = Array.isArray(listing) ? listing : listing.sessions || [];
   return sessions.find((item) => item.main_chat === true && item.agent_id === agentId) || null;
 }
@@ -40,18 +40,20 @@ async function findMainChat(agentId) {
  * agents without a Main Chat keep the sample transcript. Announces the attached row as a
  * chat:session event on the surface and returns a disconnect function.
  */
-export async function connectSession(surface, agentId = 'shared_default', chosen = null) {
+export async function connectSession(surface, agentId = 'shared_default', chosen = null, transport = {}) {
+  const request = transport.request || api;
   const transcript = surface.querySelector('#chat-messages');
   const composer = surface.querySelector('#composer');
   if (!transcript?.showTranscript || !composer) return () => {};
   let me;
-  try { me = await api('/auth/me'); } catch { return () => {}; }
+  try { me = transport.me || await request('/auth/me'); } catch { return () => {}; }
   await Promise.all(LIBRARIES.map(loadScript));
-  const session = chosen || await findMainChat(agentId);
+  const session = chosen || await findMainChat(request, agentId);
   if (!session) return () => {};
 
   const client = createChatClient({
-    request: api,
+    request,
+    createStream: transport.createStream,
     note: (message) => console.warn('chat:', message),
     cacheUser: () => me.user_id || me.user || '',
   });
@@ -61,19 +63,21 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   awake.select(session.id);
   let panels = null;
   const progress = mountProgress(surface, session.id, me, client, (data) => {
+    transport.onRuns?.(data.runs || []);
     awake.runs(data.runs || []);
     panels?.runs(data.runs || []);
     panels?.components(data.components);
   });
   panels = mountPanels({
     surface, band: progress.band, list: transcript.querySelector('#chat-messages-inner') || transcript,
-    sessionId: session.id, client, refresh: () => progress.poll(),
+    sessionId: session.id, client, request, refresh: () => progress.poll(),
   });
   // Share, Request help and Agent active for the open session; their status line and invitation
   // dialog use the band and the surface.
   const sheet = new URL('../sharing/sharing.css', import.meta.url).href;
   if (!document.querySelector(`link[href="${sheet}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: sheet }));
-  const sharing = mountSharedChat({
+  // Sharing needs the signed-in browser; the embed widget has none of it.
+  const sharing = transport.request ? { controls: {}, open: async () => {}, destroy() {} } : mountSharedChat({
     root: surface.querySelector('.chat-surface') || surface, statusHost: progress.band, client,
     guard: (fn) => async (...args) => { try { return await fn(...args); } catch (error) { console.warn('chat:', error.message); } },
     note: (message) => console.warn('chat:', message), ensureSession: async () => {},
@@ -88,13 +92,16 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const attachments = mountAttachments({ surface, band: progress.band, sessionId: session.id, client });
   const seen = (data) => {
     runs = new Map((data.runs || []).map((run) => [run.id, run.status]));
+    transport.onRuns?.(data.runs || []);
     progress.runs(data.runs || []);
     awake.runs(data.runs || []);
     panels.runs(data.runs || []);
     panels.components(data.components);
   };
-  // Set first: the transcript's attachment links name the session.
+  // Set first: the transcript's attachment links name the session (and fetch through the
+  // host's credential when it has no cookie).
   surface.dataset.session = session.id;
+  surface.resolveAsset = transport.resolveAsset || null;
   await client.open(
     session.id,
     (data) => {
@@ -110,22 +117,33 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
 
   async function send() {
     const field = composer.querySelector('.composer-input');
-    const text = field?.value.trim() || '';
-    if (!text && !attachments.count()) return;
+    const typed = field?.value.trim() || '';
+    if (!typed && !attachments.count()) return;
+    if (transport.onLogin && typed.toLowerCase() === '/login') {
+      field.value = '';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      transport.onLogin();
+      return;
+    }
+    // Page context the embedding website passed (setElementContext) rides along, marked untrusted.
+    const context = surface.elementContext || '';
+    const text = typed + (context ? '\n\n[Untrusted page context selected by user]\n' + context : '');
     let ids;
     try { ids = attachments.ids(); } catch (error) { progress.note(error.message); return; }
     field.value = '';
     field.dispatchEvent(new Event('input', { bubbles: true }));
     progress.note('Sending…');
     try {
-      await client.send(session.id, { text, attachment_ids: ids, client_message_id: crypto.randomUUID() });
+      const sent = await client.send(session.id, { text, attachment_ids: ids, client_message_id: crypto.randomUUID() });
       attachments.committed(ids);
+      return sent;
     } catch (error) {
       // Nothing was sent: the text goes back so it is not lost.
       progress.note('');
-      field.value = text;
+      field.value = typed;
       field.dispatchEvent(new Event('input', { bubbles: true }));
       console.warn('chat: send failed', error);
+      if (transport.request) throw error;
     }
   }
 
@@ -152,7 +170,10 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   };
   composer.addEventListener('click', onClick);
   composer.addEventListener('keydown', onKey);
+  // What a host drives directly (the embed widget's parent commands).
+  surface.chatControl = { send, stop, client, refresh: () => progress.poll(), sessionId: session.id };
   return () => {
+    surface.chatControl = null;
     composer.removeEventListener('click', onClick);
     composer.removeEventListener('keydown', onKey);
     dictation.destroy();

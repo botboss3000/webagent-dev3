@@ -1,0 +1,321 @@
+// The embeddable widget on the new chat, moved from ui/embed/embed-app.js. The page is
+// ui/embed/embed.html, served by /embed/{agent} inside a website's iframe. No cookie reaches
+// it: requests carry a short-lived bearer credential (a guest's, or one a sign-in popup
+// granted), and the parent website drives the chat through versioned postMessage commands.
+
+import { mountChat } from '../chat/chat.js';
+import { watchAuthorization } from '../../ui/embed/auth-handoff.js';
+import { openSignInPanel } from '../../ui/chat/core/sign-in-panel.js';
+import { createFetchStream } from '../../ui/chat/core/fetch-stream.js';
+import { createWikiReader } from '../../ui/embed/wiki-reader.js';
+import { vibrationConfigReady, getVibrationConfig } from '../ui-components/shared/vibrate/vibrate.js';
+
+const params = new URL(location.href).searchParams;
+const hostOrigin = params.get('origin');
+const agentId = decodeURIComponent(location.pathname.split('/').pop());
+const root = document.getElementById('chat-panel');
+root.dataset.embedVisible = 'false';
+const namespace = 'webagent.widget', version = 1, channel = crypto.randomUUID();
+const ACTIVE = ['queued', 'running', 'waiting_approval', 'waiting_gate', 'waiting_external'];
+
+// Versioned events go only to the origin the embed URL names.
+const emit = (event, data = {}) => parent.postMessage({ namespace, version, type: 'event', channel, event, data }, hostOrigin);
+const note = (text) => { document.getElementById('notice').textContent = text || ''; };
+const guard = (fn) => async (event) => { event?.preventDefault?.(); try { await fn(event); } catch (error) { note(error.message); } };
+
+let credential = null, identity = {}, expires = 0, authBusy = false, popup = null, authWatch = null;
+let runs = [];
+const assetUrls = new Map();
+
+// Attachments need the bearer too: each is fetched once and shown from an object URL.
+async function resolveAsset(url) {
+  if (assetUrls.has(url)) return assetUrls.get(url);
+  if (!credential) throw Error('Reconnect to view attachments');
+  const response = await fetch(url, { credentials: 'omit', headers: { Authorization: 'Bearer ' + credential } });
+  if (!response.ok) throw Error('Attachment access denied');
+  const objectUrl = URL.createObjectURL(await response.blob());
+  assetUrls.set(url, objectUrl);
+  return objectUrl;
+}
+function clearAssets() { for (const url of assetUrls.values()) URL.revokeObjectURL(url); assetUrls.clear(); }
+
+// The public embed endpoints: no cookie, no credential.
+async function publicRequest(path, body) {
+  const response = await fetch('/api/v3' + path, {
+    method: body === undefined ? 'GET' : 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const value = await response.json().catch(() => ({}));
+  if (!response.ok) throw Error(value.error || value.message || 'Embedded chat unavailable');
+  return value;
+}
+
+// Once the visitor types or submits, any request admits a guest when allowed; page views alone
+// never create guest accounts.
+let engaged = false;
+for (const type of ['input', 'submit']) document.addEventListener(type, () => { engaged = true; }, { capture: true, once: true });
+
+/** Bearer requests in the shape the chat client expects; a 401 drops the credential. */
+async function request(path, method = 'GET', body) {
+  if ((engaged || method !== 'GET') && !authBusy) await ensureAuthenticated();
+  if (!credential || Date.now() / 1000 >= expires) throw Error('Type /login to sign in, or send a message to chat as a guest');
+  const response = await fetch('/api/v3' + path, {
+    method, credentials: 'omit', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + credential },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const value = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 401) {
+      credential = null;
+      clearAssets();
+      root.disconnectChat?.();
+      emit('authentication', { connected: false });
+    }
+    const error = Error(value.error || value.message || `Request failed (${response.status})`);
+    error.status = response.status;
+    throw error;
+  }
+  return value;
+}
+
+const descriptor = await publicRequest('/embed/' + encodeURIComponent(agentId) + '/descriptor?origin=' + encodeURIComponent(hostOrigin));
+const access = await publicRequest('/auth/access-mode').catch(() => ({ guest_access: false }));
+
+// chat_widget.window.theme (light/dark) overrides the visitor's stored theme; window.background
+// recolours the panel from its base token.
+const windowStyle = { ...descriptor.chat_ui?.chat_common?.window, ...descriptor.chat_ui?.chat_widget?.window };
+let theme = ['light', 'dark'].includes(windowStyle.theme) ? windowStyle.theme : null;
+if (!theme) try { theme = localStorage.getItem('v3-theme'); } catch { /* storage blocked */ }
+document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+document.body.classList.toggle('light-mode', theme === 'light');
+const background = typeof windowStyle.background === 'string' ? windowStyle.background.trim() : '';
+if (background && CSS.supports('color', background)) document.body.style.setProperty('--bg-0', background);
+
+const transport = {
+  connect: false,
+  request,
+  createStream: (url) => createFetchStream(url, { headers: () => ({ Authorization: 'Bearer ' + credential }) }),
+  resolveAsset,
+  onLogin: () => login(),
+  onRuns: (items) => { runs = items; },
+  get me() { return identity; },
+};
+await mountChat(root, 'desktop', agentId, transport);
+document.title = descriptor.agent.name || 'WebAgent';
+const label = root.querySelector('.chat-session-title-label');
+if (label) label.textContent = descriptor.agent.name || 'WebAgent';
+
+// The widget's own window buttons, at the right of the chat header.
+const head = root.querySelector('.chat-panel-head');
+const windowButtons = document.createElement('span');
+windowButtons.className = 'wa-embed-window';
+for (const [name, text, iconName] of [['minimize', 'Minimize chat', 'minus'], ['close', 'Close chat', 'x']]) {
+  const button = Object.assign(document.createElement('button'), { type: 'button', className: 'wa-embed-window-btn' });
+  button.setAttribute('aria-label', text);
+  button.innerHTML = `<i data-lucide="${iconName}" aria-hidden="true"></i>`;
+  button.onclick = () => emit(name);
+  windowButtons.append(button);
+}
+head?.append(windowButtons);
+window.lucide?.createIcons();
+
+/** Switches the chat to a credential: the requested or first session, or the agent's Main Chat. */
+async function connected(value) {
+  clearAssets();
+  credential = value.token;
+  expires = value.expires_at;
+  identity = { ...value.user, is_admin: false };
+  const listing = await request('/sessions?status=active');
+  const items = (Array.isArray(listing) ? listing : listing.sessions || []).filter((item) => item.agent_id === agentId);
+  const wanted = params.get('session_id');
+  const chosen = items.find((item) => item.id === wanted) || items.find((item) => item.main_chat) || items[0] || null;
+  await root.attachChat(chosen);
+  note('');
+  emit('authentication', { connected: true, is_guest: !!identity.is_guest });
+}
+
+async function guest() {
+  if (authBusy) throw Error('Connection is pending');
+  authBusy = true;
+  try { await connected(await publicRequest('/embed/' + encodeURIComponent(agentId) + '/guest', { origin: hostOrigin })); }
+  finally { authBusy = false; }
+}
+
+async function ensureAuthenticated() {
+  if (credential && Date.now() / 1000 < expires) return;
+  if (!(access.guest_access && descriptor.config?.guest_access)) throw Error('Sign in to send your message');
+  await guest();
+}
+
+// Sign-in runs in a first-party popup: a PKCE challenge, consent at /app?embed_auth=, then a
+// one-use redemption. Only the same-origin signal from the expected popup counts.
+const signIn = guard(async () => {
+  if (authBusy) throw Error('Connection is pending');
+  popup = window.open('about:blank', 'webagent-widget-signin', 'popup,width=580,height=720');
+  if (!popup) throw Error('Allow the sign-in popup to connect');
+  authBusy = true;
+  try {
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const verifier = [...bytes].map((x) => x.toString(16).padStart(2, '0')).join('');
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+    const proof = btoa(String.fromCharCode(...new Uint8Array(hash))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+    const challenge = await publicRequest('/embed/' + encodeURIComponent(agentId) + '/challenge', { origin: hostOrigin, code_challenge: proof });
+    popup.location = '/app?embed_auth=' + encodeURIComponent(challenge.challenge_id);
+    note('Complete sign-in in the popup.');
+    const abort = new AbortController();
+    const finish = () => { abort.abort(); authBusy = false; };
+    authWatch = watchAuthorization({
+      redeem: () => publicRequest('/embed/redeem', { challenge_id: challenge.challenge_id, code_verifier: verifier }),
+      connected: async (value) => { finish(); await connected(value); },
+      ended: (error) => { finish(); note('Sign-in ended. Type /login to try again. ' + (error.message || '')); },
+      isClosed: () => popup.closed,
+      isExpired: () => Date.now() / 1000 >= challenge.expires_at,
+    });
+    window.addEventListener('message', (event) => {
+      if (event.origin !== location.origin || event.source !== popup || event.data?.namespace !== 'webagent.widget.auth'
+        || event.data.challenge_id !== challenge.challenge_id || event.data.authorized !== true) return;
+      void authWatch.complete();
+    }, { signal: abort.signal });
+  } catch (error) {
+    authBusy = false;
+    popup.close();
+    throw error;
+  }
+});
+
+function login() {
+  const live = credential && Date.now() / 1000 < expires;
+  openSignInPanel({
+    agent: descriptor.agent.name || 'WebAgent',
+    message: `Sign in on ${location.host} in a secure popup to use your account access on ${hostOrigin}. Your password is never entered on this website.`,
+    identity: live ? (identity.is_guest ? 'Guest' : identity.user) : '',
+    signIn,
+    guest: !live && access.guest_access && descriptor.config?.guest_access ? guard(guest) : null,
+  });
+}
+
+// Wiki links in replies open in the reader with the visitor's own access; the host widens the
+// window while it is open.
+const wikiReader = createWikiReader({ request: (path) => request(path), onToggle: (open) => emit('reader', { open }) });
+document.addEventListener('webagent:wiki-open', (event) => { event.preventDefault(); wikiReader.open(event.detail.slug); });
+
+const control = () => {
+  if (!root.chatControl) throw Error('Type /login to sign in, or send a message to chat as a guest');
+  return root.chatControl;
+};
+const runFor = (id) => runs.find((run) => run.id === id);
+
+// The exact supported parent command set; session actions need a current credential.
+async function action(command, args) {
+  if (command === 'visibility') {
+    if (typeof args.visible !== 'boolean') throw Error('Visibility must be boolean');
+    root.dataset.embedVisible = String(args.visible);
+    document.dispatchEvent(new Event('v3:chat-visibility'));
+    return { visible: args.visible };
+  }
+  if (command === 'setDraft') { setDraft(args.text); return { updated: true }; }
+  if (command === 'send' && typeof args.text === 'string' && args.text.trim().toLowerCase() === '/login') { login(); return { login: true }; }
+  if (command === 'setElementContext') {
+    if (typeof args.text !== 'string' || args.text.length > 2000) throw Error('Invalid page context');
+    root.elementContext = args.text;
+    return { updated: true };
+  }
+  if (command === 'send') {
+    if (typeof args.text !== 'string') throw Error('Message must be text');
+    setDraft(args.text);
+    try { await ensureAuthenticated(); return await control().send(); }
+    catch (error) { note(error.message); throw error; }
+  }
+  await ensureAuthenticated();
+  if (command === 'selectSession') {
+    if (typeof args.sessionId !== 'string') throw Error('Session ID required');
+    const data = await request('/sessions/' + encodeURIComponent(args.sessionId));
+    await root.attachChat({ ...(data.session || {}), id: args.sessionId });
+    return { session_id: root.dataset.session };
+  }
+  if (command === 'showSessions') {
+    root.querySelector('.chat-session-title')?.click();
+    return { shown: true };
+  }
+  if (command === 'newSession') {
+    const created = await request('/sessions', 'POST', { agent_id: agentId, client_request_id: crypto.randomUUID(), reuse_draft: true });
+    await root.attachChat(created);
+    return { session_id: created.id };
+  }
+  if (command === 'stop') {
+    const run = args.runId ? runFor(args.runId) : runs.find((item) => ACTIVE.includes(item.status));
+    if (!run) throw Error('No active run');
+    await control().client.cancel(run.id, { client_request_id: crypto.randomUUID() });
+    return { stopped: true };
+  }
+  if (command === 'continue') { setDraft('Continue'); return control().send(); }
+  if (command === 'approve') {
+    if (!['approve', 'deny'].includes(args.decision)) throw Error('Approval decision required');
+    const run = runs.find((item) => item.pending?.id === args.approvalId && item.status === 'waiting_approval');
+    if (!run || run.pending.can_decide === false) throw Error('Approval is not available to this user');
+    await control().client.decide(args.approvalId, { decision: args.decision, client_request_id: crypto.randomUUID() });
+    await control().refresh();
+    return { decided: true };
+  }
+  if (command === 'recover') {
+    if (typeof args.runId !== 'string' || typeof args.decision !== 'string') throw Error('Recovery decision required');
+    const run = runFor(args.runId);
+    if (!run || (!run.uncertain && run.status !== 'recovery')) throw Error('Run is not waiting for recovery');
+    await control().client.recover(args.runId, { decision: args.decision, output: args.output, client_request_id: crypto.randomUUID() });
+    await control().refresh();
+    return { decided: true };
+  }
+  throw Error('Unknown widget command');
+}
+
+function setDraft(text) {
+  if (typeof text !== 'string') throw Error('Draft must be text');
+  const field = root.querySelector('.composer-input');
+  if (!field) return;
+  field.value = text;
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+// Parent commands run one at a time; a bounded receipt journal replays identical IDs and
+// rejects a reused ID with changed input.
+const receipts = new Map();
+let queue = Promise.resolve();
+window.addEventListener('message', (event) => {
+  const m = event.data;
+  if (event.source !== parent || event.origin !== hostOrigin || m?.namespace !== namespace || m.version !== version
+    || m.type !== 'command' || m.channel !== channel) return;
+  if (typeof m.id !== 'string' || m.id.length > 128 || typeof m.command !== 'string' || !m.args || typeof m.args !== 'object') return;
+  let input;
+  try { input = JSON.stringify([m.command, m.args]); if (input.length > 2 * 1024 * 1024) return; } catch { return; }
+  const reply = (result) => parent.postMessage({ namespace, version, type: 'result', channel, id: m.id, ...result }, hostOrigin);
+  if (receipts.has(m.id)) {
+    const previous = receipts.get(m.id);
+    if (previous.input !== input) { reply({ ok: false, error: 'Request ID reused with different input' }); return; }
+    previous.promise.then(reply);
+    return;
+  }
+  if (receipts.size >= 128) {
+    for (const [id, receipt] of receipts) if (receipt.done) { receipts.delete(id); break; }
+    if (receipts.size >= 128) { reply({ ok: false, error: 'Too many pending commands' }); return; }
+  }
+  const entry = { input, done: false };
+  entry.promise = queue.then(() => action(m.command, m.args))
+    .then((result) => ({ ok: true, result }), (error) => ({ ok: false, error: error.message }))
+    .then((value) => { entry.done = true; return value; });
+  receipts.set(m.id, entry);
+  queue = entry.promise.then(() => {});
+  entry.promise.then(reply);
+});
+
+window.addEventListener('pagehide', () => {
+  wikiReader.destroy();
+  authWatch?.cancel();
+  root.disconnectChat?.();
+  clearAssets();
+  credential = null;
+  popup?.close();
+});
+parent.postMessage({ namespace, version, type: 'ready', channel }, hostOrigin);
+// Only sanitized UI configuration crosses the bridge; each host tap requests its own local pulse.
+void vibrationConfigReady.then(() => emit('vibration-config', { config: getVibrationConfig() }));
+emit('theme', { theme: theme === 'light' ? 'light' : 'dark' });

@@ -55,7 +55,13 @@ async function requestedSession() {
   return null;
 }
 
-export async function mountChat(host, mount = 'desktop', agent = '') {
+/**
+ * `transport` is for a host without the browser's sign-in cookie (the embed widget): its
+ * `request`, `createStream`, `me` and `resolveAsset` replace the cookie ones, `onLogin` answers
+ * a typed /login, and `connect: false` waits for host.attachChat(row) instead of opening the
+ * Main Chat at once.
+ */
+export async function mountChat(host, mount = 'desktop', agent = '', transport = null) {
   if (!host) return host;
   const profile = await resolveProfile(mount);
   // A host keeps the identity it was filled for, so a different agent or profile replaces it.
@@ -79,10 +85,11 @@ export async function mountChat(host, mount = 'desktop', agent = '') {
   const attach = (chosen) => {
     host.disconnectChat?.();
     host.disconnectChat = null;
-    void connectSession(host, agentId, chosen)
+    return connectSession(host, agentId, chosen, transport || {})
       .then((disconnect) => { host.disconnectChat = disconnect; })
       .catch((error) => console.warn('chat: session unavailable', error));
   };
+  host.attachChat = attach;
   // A remount for another agent replaces the previous mount's listeners.
   host.chatEvents?.abort();
   host.chatEvents = new AbortController();
@@ -98,9 +105,10 @@ export async function mountChat(host, mount = 'desktop', agent = '') {
       current: host.dataset.session,
       trigger: event.target,
       actions: host.shareControls,
+      request: transport?.request,
       select: (item) => { if (item.id !== host.dataset.session) attach(item); },
     }));
   }, { signal });
-  void requestedSession().then(attach);
+  if (transport?.connect !== false) void requestedSession().then(attach);
   return host;
 }

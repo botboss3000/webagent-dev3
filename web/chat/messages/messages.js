@@ -149,7 +149,8 @@ export async function mountMessages(host, profile = 'desktop') {
     if (typeof side.radius_px === 'number') bubble.style.setProperty('--bubble-radius', `${side.radius_px}px`);
     if (paintSurface) paintSurface(bubble, side.surface || BUBBLE_DEFAULT);
     fillBubble(bubble, role, message.content ?? message.text ?? '');
-    appendAttachments(bubble, message.attachments, host.closest('[data-session]')?.dataset.session);
+    const surface = host.closest('[data-session]');
+    appendAttachments(bubble, message.attachments, surface?.dataset.session, surface?.resolveAsset);
     row.append(bubble);
     return row;
   };
@@ -180,7 +181,8 @@ export async function mountMessages(host, profile = 'desktop') {
 /* Public user and agent messages are shown; other roles wait for their own components. */
 /* A message's files, as the old message view drew them: images as tiles that open full size,
    other files as named download links. Content is read with the session cookie. */
-function appendAttachments(bubble, files, sessionId) {
+/* `resolveAsset` (a host without the cookie) turns a file's URL into one this page may show. */
+function appendAttachments(bubble, files, sessionId, resolveAsset = null) {
   if (!Array.isArray(files) || !files.length || !sessionId) return;
   const row = document.createElement('div');
   row.className = 'chat-attachments';
@@ -195,12 +197,22 @@ function appendAttachments(bubble, files, sessionId) {
     if (image) {
       link.className = 'chat-attachment-image';
       link.title = name;
-      const img = Object.assign(document.createElement('img'), { alt: name, loading: 'lazy', decoding: 'async', src: link.href });
+      const img = Object.assign(document.createElement('img'), { alt: name, loading: 'lazy', decoding: 'async' });
+      if (!resolveAsset) img.src = link.href;
       link.append(img);
     } else {
       link.className = 'chat-attachment-file';
       link.textContent = name;
       link.download = name;
+    }
+    if (resolveAsset) {
+      const url = link.href;
+      link.removeAttribute('href');
+      void resolveAsset(url).then((local) => {
+        link.href = local;
+        const img = link.querySelector('img');
+        if (img) img.src = local;
+      }).catch(() => { link.title = 'Reconnect to view this file'; });
     }
     row.append(link);
   }
