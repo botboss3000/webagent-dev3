@@ -89,6 +89,14 @@ async function open(button) {
   panel = { close: () => popover.close(), element: list, confirming: '' };
 }
 
+// A newly attached session (chat:session from chat/session/session.js) reloads every mode label;
+// a button made before any session was attached otherwise keeps the placeholder.
+document.addEventListener('chat:session', (event) => {
+  for (const live of event.target.querySelectorAll?.('.composer-btn-mode') || []) {
+    void load(live).then(() => paint(live)).catch(() => {});
+  }
+});
+
 export function create() {
   if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: CSS }));
   const button = document.createElement('button');

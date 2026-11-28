@@ -9,17 +9,20 @@
 // activity rows. Without IndexedDB every call is a no-op.
 const DB = 'webagent-chat-cache', VERSION = 2, SESSIONS = 'sessions', CHAT = 'chat', ACTIVITY = 'activity_summaries';
 const STORES = [SESSIONS, CHAT, ACTIVITY], MAX_ENTRIES = 30, MAX_AGE_MS = 7 * 86400000, MAX_REQUESTED = 5000;
-let opening = null;
-// Opening the database can stall with no event at all (seen in some browsers); past this the
-// chat goes on without the cache and the next call tries again.
+let opening = null, waiting = false;
+// Opening the database can stall with no event at all, for example queued behind another tab's
+// blocked upgrade. Past OPEN_WAIT_MS (or once blocked) the chat goes on without the cache; the
+// request stays queued (waiting) and, if it ever opens, becomes the cache instead of a second
+// connection. Calls made while it waits skip the cache at once.
 const OPEN_WAIT_MS = 3000;
 
 function database() {
-  if (!globalThis.indexedDB) return Promise.resolve(null);
+  if (!globalThis.indexedDB || waiting) return Promise.resolve(null);
   return opening ||= new Promise(resolve => {
     let request;
     try { request = indexedDB.open(DB, VERSION); } catch { resolve(null); return; }
-    const stalled = setTimeout(() => { opening = null; resolve(null); }, OPEN_WAIT_MS);
+    const giveUp = () => { clearTimeout(stalled); waiting = true; opening = null; resolve(null); };
+    const stalled = setTimeout(giveUp, OPEN_WAIT_MS);
     // Version 1 kept one blob per conversation; it is dropped once and refills on the next open.
     request.onupgradeneeded = () => {
       const db = request.result;
@@ -33,9 +36,11 @@ function database() {
       const db = request.result;
       // Another tab upgrading the cache closes this connection; the next call reopens it.
       db.onversionchange = () => { db.close(); opening = null; };
+      if (waiting) { waiting = false; opening = Promise.resolve(db); }
       resolve(db);
     };
-    request.onerror = request.onblocked = () => { clearTimeout(stalled); opening = null; resolve(null); };
+    request.onerror = () => { clearTimeout(stalled); waiting = false; opening = null; resolve(null); };
+    request.onblocked = giveUp;
   });
 }
 

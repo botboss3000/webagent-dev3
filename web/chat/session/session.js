@@ -205,7 +205,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const sessionConfig = await loadSessionConfig(surface.dataset.profile || 'desktop');
   const idle = mountIdlePause({ config: sessionConfig, client, progress, reopen: openClient, note });
   if (!transport.request && sessionConfig.browser_link?.enabled !== false) linkBrowserExtension(request);
-  surface.dispatchEvent(new CustomEvent('chat:session', { detail: { session } }));
+  surface.dispatchEvent(new CustomEvent('chat:session', { bubbles: true, detail: { session } }));
 
   async function send() {
     const field = composer.querySelector('.composer-input');

@@ -399,7 +399,12 @@ function drawLucideIcons() {
 async function boot() {
   // Signed out, a mailed link or the widget's sign-in popup: that screen instead of the shell.
   const { gate } = await import('./sign-in/sign-in.js');
-  if (await gate()) { window.__boot?.reveal(); return; }
+  if (await gate()) {
+    // Signed out: this browser's saved conversations go, as the old shell's sign-out did.
+    void import('../../ui/chat/core/conversation-cache.js').then((cache) => cache.clearConversations());
+    window.__boot?.reveal();
+    return;
+  }
   // An old /app link becomes this shell's route; its session or invitation waits for the chat.
   const legacy = legacyRoute(window.location.href);
   if (legacy) {
@@ -478,7 +483,11 @@ async function boot() {
 
   // The Manage account page reports a sign-out (password change, own sign-in revoked);
   // reloading drops every mounted page and shows the signed-out shell.
-  window.addEventListener('v3-account-signed-out', () => window.location.reload());
+  window.addEventListener('v3-account-signed-out', async () => {
+    const cache = await import('../../ui/chat/core/conversation-cache.js');
+    await cache.clearConversations().catch(() => {});
+    window.location.reload();
+  });
 
   // The content header's chat button asks to show the chat; the host routes it.
   document.addEventListener('shell:chat', () => {
