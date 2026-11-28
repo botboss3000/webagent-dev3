@@ -4,7 +4,38 @@
 
 import { openChatImagePreview } from '../../../ui/chat/core/image-preview.js';
 
+import { icon } from '../../components/icon/icon.js';
+
 const CONFIG = '/config/web/chat/chat-messages.json';
+
+// How each kind of stored message is drawn, as the legacy chat drew them (ui/chat/core/message-view.js).
+// chat-messages.json "kinds" overrides each `render`: bubble | activity | card | line | hidden.
+//   background_update  an agent_message carrying platform_notice.notices (sub-agents, broker builds,
+//                      background tool calls): one compact expandable row per notice
+//   run_notice         role "notice": a run stopped, failed or paused, as a small card
+//   system             role "system": a one-line status
+//   agent_message      another agent's message: a bubble labelled with its sender
+//   operator           an agent operator's message: a bubble labelled "(Agent Operator)"
+//   user / assistant   ordinary bubbles
+const KINDS = {
+  background_update: { render: 'activity', max_rows: 20 },
+  run_notice: { render: 'card' },
+  system: { render: 'line' },
+  agent_message: { render: 'bubble', label: true },
+  operator: { render: 'bubble', label: true },
+  user: { render: 'bubble' },
+  assistant: { render: 'bubble' },
+};
+
+/* The kind key a stored message belongs to. */
+function kindOf(message) {
+  if (message.role === 'notice') return 'run_notice';
+  if (message.role === 'system') return 'system';
+  if (message.message_kind === 'agent_message' && Array.isArray(message.platform_notice?.notices) && message.platform_notice.notices.length) return 'background_update';
+  if (message.message_kind === 'agent_message') return 'agent_message';
+  if (message.message_kind === 'operator') return 'operator';
+  return message.role === 'user' ? 'user' : 'assistant';
+}
 
 const SAMPLES = [
   { role: 'user', text: 'Can you summarise what we changed in the composer today?' },
@@ -76,7 +107,23 @@ const STYLES = `
 .bubble-md pre code { background: none; padding: 0; }
 .bubble-md a { color: var(--accent, var(--brand)); }
 .bubble-md table { border-collapse: collapse; display: block; overflow-x: auto; }
+
 .bubble-md th, .bubble-md td { border: 1px solid var(--border); padding: 4px 8px; }
+/* Background updates, run notices and system lines: quiet rows, not bubbles. */
+.notice-row { display: flex; flex-direction: column; gap: 2px; padding-inline: var(--bubble-pad); color: var(--fg-2); font-size: 13px; }
+.notice-row details { border-radius: 10px; }
+.notice-row summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; min-height: 28px; }
+.notice-row summary::-webkit-details-marker { display: none; }
+.notice-row summary::after { content: '›'; margin-inline-start: auto; transition: transform 0.15s ease; }
+.notice-row details[open] > summary::after { transform: rotate(90deg); }
+.notice-row .notice-body { padding: 4px 0 8px 22px; overflow-wrap: anywhere; }
+.notice-row .notice-reason { margin: 0 0 4px; }
+.notice-row .notice-link { color: var(--accent, var(--brand)); }
+.notice-row .notice-files { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.notice-row .notice-files img { max-width: 120px; max-height: 120px; border-radius: 8px; }
+.notice-card { margin: 0 var(--bubble-pad); padding: 10px 12px; border-radius: 14px; background: var(--bg-tint); color: var(--fg-1); font-size: 13px; }
+.notice-card strong { display: block; margin-bottom: 2px; }
+.notice-label { display: block; margin: 0 var(--bubble-pad) 2px; color: var(--fg-2); font-size: 12px; }
 `;
 
 function injectStyles() {
@@ -137,6 +184,13 @@ export async function mountMessages(host, profile = 'desktop') {
   host.style.webkitMaskImage = mask;
   // One bubble per message; the API's assistant role is the agent side.
   const createRow = (message) => {
+    const kind = kindOf(message);
+    const how = { ...KINDS[kind], ...(spec.kinds?.[kind] || {}) };
+    if (how.render === 'hidden') return null;
+    if (how.render !== 'bubble') {
+      const row = noticeRow(message, how);
+      if (row) return row;
+    }
     const role = message.role === 'user' ? 'user' : 'agent';
     const side = (role === 'user' ? spec.user : spec.agent) || {};
     const row = document.createElement('div');
@@ -153,6 +207,12 @@ export async function mountMessages(host, profile = 'desktop') {
     fillBubble(bubble, role, message.content ?? message.text ?? '');
     const surface = host.closest('[data-session]');
     appendAttachments(bubble, message.attachments, surface?.dataset.session, surface?.resolveAsset);
+    if (how.label !== false && (kind === 'agent_message' || kind === 'operator')) {
+      const name = kind === 'operator'
+        ? `${message.author?.display_name || message.author?.user_id || message.author_id || 'Human'} (Agent Operator)`
+        : message.author_name || 'Message from another agent';
+      bubble.prepend(Object.assign(document.createElement('span'), { className: 'notice-label', textContent: name }));
+    }
     row.append(bubble);
     return row;
   };
@@ -161,7 +221,7 @@ export async function mountMessages(host, profile = 'desktop') {
   const toBottom = () => { host.scrollTop = host.scrollHeight; };
 
   host.showTranscript = (messages) => {
-    list.replaceChildren(...messages.filter(shown).map(createRow));
+    list.replaceChildren(...messages.filter(shown).map(createRow).filter(Boolean));
     host.dataset.transcript = 'session';
     toBottom();
   };
@@ -170,6 +230,7 @@ export async function mountMessages(host, profile = 'desktop') {
     const follow = atBottom();
     const existing = message.id && list.querySelector(`[data-message-id="${CSS.escape(message.id)}"]`);
     const row = createRow(message);
+    if (!row) { existing?.remove(); return; }
     if (existing) existing.replaceWith(row);
     else list.append(row);
     if (follow) toBottom();
@@ -230,7 +291,78 @@ function appendAttachments(bubble, files, sessionId, resolveAsset = null) {
 }
 
 function shown(message) {
-  return message && (message.role === 'user' || message.role === 'assistant' || message.role === 'agent');
+  return message && ['user', 'assistant', 'agent', 'notice', 'system'].includes(message.role);
+}
+
+/* Fills `target` with Markdown when the page has marked and DOMPurify, else plain text. */
+function fillText(target, text) {
+  if (window.marked?.parse && window.DOMPurify?.sanitize) {
+    target.innerHTML = window.DOMPurify.sanitize(window.marked.parse(String(text), { gfm: true, breaks: true }));
+    for (const link of target.querySelectorAll('a[href]')) { link.target = '_blank'; link.rel = 'noopener noreferrer'; }
+  } else target.textContent = String(text);
+}
+
+const NOTICE_STATE = { completed: 'finished', waiting_approval: 'waiting for approval', slow: 'running slow', stalled: 'stalled', failed: 'failed', cancelled: 'failed' };
+const SAFE_ID = /^[-A-Za-z0-9_]{1,128}$/;
+
+/* A quiet row for a message that is not a conversation turn: a background update (one expandable
+   line per sub-agent, build or background call), a run notice card, or a system line. */
+function noticeRow(message, how) {
+  const row = document.createElement('div');
+  row.className = 'bubble-row notice-row';
+  if (message.id) row.dataset.messageId = row.dataset.publicId = message.id;
+  if (message.run_id || message.turn_id) row.dataset.runId = message.run_id || message.turn_id;
+  const kind = kindOf(message);
+  if (kind === 'background_update') {
+    row.dataset.noticeKinds = 'background';
+    for (const notice of message.platform_notice.notices.slice(0, how.max_rows || 20)) {
+      const source = notice.source || (notice.spawn ? 'sub_agent' : 'session');
+      const entry = document.createElement('details');
+      const summary = document.createElement('summary');
+      const glyph = document.createElement('span');
+      glyph.innerHTML = icon(source === 'build' ? 'hammer' : source === 'tool' ? 'zap' : 'bot', 14);
+      const fallback = source === 'build' ? 'Build' : source === 'tool' ? 'Background call' : 'Sub-agent';
+      const state = NOTICE_STATE[notice.status] || String(notice.status || 'ended');
+      summary.append(glyph, `${notice.title || fallback} · ${state}`);
+      const body = document.createElement('div');
+      body.className = 'notice-body';
+      if (typeof notice.reason === 'string' && notice.reason) body.append(Object.assign(document.createElement('p'), { className: 'notice-reason', textContent: `Reason: ${notice.reason}` }));
+      const report = document.createElement('div');
+      fillText(report, typeof notice.reply === 'string' && notice.reply ? notice.reply : '(no reply text)');
+      body.append(report);
+      if (typeof notice.session_id === 'string' && SAFE_ID.test(notice.session_id)) {
+        if (Array.isArray(notice.attachments)) {
+          const files = document.createElement('div');
+          files.className = 'notice-files';
+          for (const file of notice.attachments.slice(0, 4)) {
+            if (typeof file?.id !== 'string' || !SAFE_ID.test(file.id)) continue;
+            files.append(Object.assign(document.createElement('img'), { loading: 'lazy', decoding: 'async', alt: file.name || 'capture',
+              src: `/api/v3/sessions/${encodeURIComponent(notice.session_id)}/attachments/${encodeURIComponent(file.id)}/content` }));
+          }
+          if (files.childElementCount) body.append(files);
+        }
+        body.append(Object.assign(document.createElement('a'), { className: 'notice-link', href: `/app?session_id=${encodeURIComponent(notice.session_id)}`,
+          textContent: source === 'session' ? 'Open session' : 'Open sub-agent session' }));
+      }
+      entry.append(summary, body);
+      row.append(entry);
+    }
+    return row.childElementCount ? row : null;
+  }
+  if (kind === 'run_notice') {
+    const notice = message.content && typeof message.content === 'object' ? message.content : {};
+    const card = document.createElement('div');
+    card.className = 'notice-card';
+    const title = ({ failed: 'Run failed', paused: 'Paused' }[notice.status] || 'Stopped') + (notice.error ? ` — ${notice.error}` : '');
+    card.append(Object.assign(document.createElement('strong'), { textContent: title }),
+      typeof notice.guidance === 'string' && notice.guidance ? notice.guidance : 'To continue, write a new message in the chat.');
+    // The server sends the full cause only to agent operators and installation administrators.
+    if (typeof notice.detail === 'string' && notice.detail) card.append(Object.assign(document.createElement('p'), { textContent: `Administrator detail: ${notice.detail}` }));
+    row.append(card);
+    return row;
+  }
+  row.append(Object.assign(document.createElement('span'), { textContent: typeof message.content === 'string' ? message.content : JSON.stringify(message.content) }));
+  return row;
 }
 
 /* Agent text is Markdown when the page has marked and DOMPurify (chat/session/session.js loads
