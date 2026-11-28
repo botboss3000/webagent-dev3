@@ -160,6 +160,19 @@ impl Store {
         sqlx::query("CREATE INDEX IF NOT EXISTS requester_run_slots_owner ON requester_run_slots(agent_owner,released,admin)")
             .execute(&self.app_pool)
             .await?;
+        // SLOT-INDEXES (11-28): released slot rows are kept (no retention rule yet), so the run
+        // path must not scan the table. An account's held or set-aside slots (the reconcile
+        // pass, per changed account), a run's place in line (each claim) and the next sequence
+        // number (each admission) each read one index range instead of every row. `released`
+        // leads so the per-session release keeps its session index. Idempotent; building all
+        // three on 86,843 rows took 131 ms (tester, 11-28), once per process and state root.
+        for statement in [
+            "CREATE INDEX IF NOT EXISTS requester_run_slots_released_owner ON requester_run_slots(released,owner_id)",
+            "CREATE INDEX IF NOT EXISTS requester_run_slots_queue ON requester_run_slots(released,admin,paid,sequence)",
+            "CREATE INDEX IF NOT EXISTS requester_run_slots_sequence ON requester_run_slots(sequence)",
+        ] {
+            sqlx::query(statement).execute(&self.app_pool).await?;
+        }
         // An agent's users of the last 30 days (plain ids, a time and the level they last used),
         // written by the admission that counts them; rows past the window are deleted there,
         // per agent. The owner's Dashboard counts people per level from `level_id`.
@@ -1233,6 +1246,55 @@ impl Slot {
         } else {
             Self::Hold
         }
+    }
+}
+
+#[cfg(test)]
+mod slot_index_tests {
+    use super::*;
+
+    /// SLOT-INDEXES: the run path's statements on `requester_run_slots` read an index, never
+    /// the whole table: the reconcile pass (held and set-aside slots of one account), the
+    /// claim's place in line, the set-aside list and each admission's next sequence number.
+    /// The per-session release keeps its session index.
+    #[tokio::test]
+    async fn run_path_slot_statements_use_an_index() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        store.requester_slots_schema().await.unwrap();
+        let plan = |sql: &'static str| {
+            let pool = store.app_pool.clone();
+            async move {
+                let rows: Vec<(i64, i64, i64, String)> =
+                    sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+                        .fetch_all(&pool)
+                        .await
+                        .unwrap();
+                rows.into_iter()
+                    .map(|row| row.3)
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            }
+        };
+        for sql in [
+            "SELECT run_id FROM requester_run_slots WHERE owner_id=? AND released=0",
+            "SELECT run_id FROM requester_run_slots WHERE owner_id=? AND released=2",
+            "SELECT COUNT(*) FROM requester_run_slots WHERE released=0 AND admin=0 AND paid=0 AND sequence <= (SELECT sequence FROM requester_run_slots WHERE run_id=?)",
+            "SELECT run_id,owner_id FROM requester_run_slots WHERE released=2",
+            "SELECT COALESCE(MAX(sequence),0)+1 FROM requester_run_slots",
+        ] {
+            let found = plan(sql).await;
+            assert!(found.contains("INDEX"), "{sql}: {found}");
+            assert!(
+                !found.contains("SCAN requester_run_slots"),
+                "{sql}: {found}"
+            );
+        }
+        let session = plan(
+            "UPDATE requester_run_slots SET released=1 WHERE session_id=? AND owner_id=? AND released<>1",
+        )
+        .await;
+        assert!(session.contains("requester_run_slots_session"), "{session}");
     }
 }
 
