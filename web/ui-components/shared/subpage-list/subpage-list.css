@@ -110,6 +110,26 @@
   text-transform: uppercase;
   color: var(--fg-3);
 }
+/* A caller's figure at the row's right edge, before its control: a token amount. */
+.spl-figure {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+  white-space: nowrap;
+}
+.spl-figure b {
+  font-weight: 600;
+}
+/* A figure for something that is not in the prompt now reads quieter. */
+.spl-figure .is-off {
+  color: var(--fg-4);
+  font-weight: 500;
+}
+.spl-figure .tok-sep {
+  color: var(--fg-4);
+}
 
 /* ---- one category ---- */
 .spl-detail {

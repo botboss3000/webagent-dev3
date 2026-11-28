@@ -8,7 +8,7 @@ const _PROMPT_ICON_MAP = {
   misc: 'file-text', automation: 'clock', bootstrap_tools: 'wrench',
 };
 
-export async function buildPromptsGroup(request, agentId) {
+export async function buildPromptsGroup(request, agentId, { figureFor } = {}) {
   const groupEl = document.createElement('div');
   groupEl.className = 'ac-row ac-group ac-group-prompts';
   groupEl.id = 'ac-group-prompts';
@@ -60,7 +60,7 @@ export async function buildPromptsGroup(request, agentId) {
         empty.textContent = 'No prompts configured for this agent.';
         bodyEl.appendChild(empty);
       } else {
-        slots.forEach(slot => bodyEl.appendChild(_buildPromptItem(slot, overrides)));
+        slots.forEach(slot => bodyEl.appendChild(_buildPromptItem(slot, overrides, figureFor)));
         countEl.textContent = `${slots.length} prompt${slots.length === 1 ? '' : 's'}`;
         window.lucide?.createIcons({ nodes: [...bodyEl.querySelectorAll('[data-lucide]:not(.lucide)')] });
       }
@@ -85,7 +85,7 @@ export async function buildPromptsGroup(request, agentId) {
   return groupEl;
 }
 
-function _buildPromptItem(slot, overrides) {
+function _buildPromptItem(slot, overrides, figureFor) {
   const slotId = slot.slot_name || slot.id || 'prompt';
   const isOverridden = overrides && slotId in overrides;
   const content = slot.override_content != null ? slot.override_content : (slot.content || '');
@@ -123,6 +123,9 @@ function _buildPromptItem(slot, overrides) {
   preview.textContent = (content || '').trim().replace(/\s+/g, ' ').slice(0, 160) || '—';
   label.appendChild(preview);
   head.appendChild(label);
+  // The slot's share of the prompt, at the row's right edge before its badges.
+  const figure = figureFor ? figureFor(slotId) : null;
+  if (figure) head.appendChild(figure);
 
   const badges = document.createElement('div');
   badges.style.cssText = 'display:flex;gap:6px;align-items:center;';

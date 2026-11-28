@@ -103,6 +103,9 @@ export function createSubpageLinks(host, {label = 'Settings', items = []} = {}) 
     hint.textContent = item.hint || '';
     text.append(title, hint);
     button.append(tile, text);
+    // A caller's figure (the ability token amount) sits at the row's right edge,
+    // just before the control in the row's trailing slot.
+    if (item.figure) button.append(item.figure);
     button.addEventListener('click', event => {
       requestTouchVibration(event);
       item.onSelect?.(item.id);
@@ -235,7 +238,8 @@ export function createSubpageList(host, {label = 'Settings', categories = []}) {
       return [{id, section, body, toggleWrap, toggle,
         title: category.title || section.dataset.registerTitle || 'Settings',
         hint: category.hint || '', icon: category.icon || '',
-        lucide: category.lucide || '', color: category.color || '', svg: category.svg || ''}];
+        lucide: category.lucide || '', color: category.color || '', svg: category.svg || '',
+        figure: category.figure || null}];
     });
     entries.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
     stage.remove();
@@ -265,6 +269,8 @@ export function createSubpageList(host, {label = 'Settings', categories = []}) {
       hintEl.textContent = entry.hint;
       if (!entry.hint) hintEl.remove();
       entry.state = row.querySelector('.spl-state');
+      // The caller's figure sits at the right edge, before the row's own state text.
+      if (entry.figure) row.insertBefore(entry.figure, entry.state);
       if (entry.toggle) {
         entry.state.textContent = entry.toggle.checked ? 'On' : 'Off';
         entry.toggle.addEventListener('change', () => {

@@ -39,15 +39,30 @@ const data = () => ({
   capability_levels:{revision:1,order:['operator'],levels:{operator:{name:'Operator'}}},
   abilities:abilityRows(),
 });
-const composition = tokens => ({
-  tokens, estimated:true, revision:'stamp-' + revision,
-  breakdown:{system_prompt:{tokens:400},skills:{tokens:300},tools:{tokens:tokens-700}},
-  sources:{
-    system_prompt:[{label:'Base instructions',tokens:400}],
-    skills:[{label:'Visible ability guidance',tokens:300}],
-    tools:[{label:'shell',tokens:tokens-700}],
-  },
-});
+const composition = tokens => {
+  // Each group's now figure follows the chart total, so the two always add up.
+  const web = tokens - 1000;
+  return {
+    tokens, estimated:true, revision:'stamp-' + revision,
+    breakdown:{system_prompt:{tokens:400},skills:{tokens:300},tools:{tokens:tokens-700}},
+    prompt:{base:120,now:400,slots:[{name:'system',tokens:280}]},
+    groups:[
+      {id:'core',name:'Core',now:600,potential:900,abilities:[
+        {id:'base',name:'Base',now:600,potential:900,guidance:{now:100,potential:200},skills:[],
+         tools:[{name:'shell',supported:true,schema_now:500,schema_potential:500,
+           skill_now:0,skill_potential:200}]}]},
+      {id:'web',name:'Web',now:web,potential:700,abilities:[
+        {id:'web_access',name:'Web Access',now:web,potential:700,guidance:{now:0,potential:150},skills:[],
+         tools:[{name:'get_weather',supported:true,schema_now:web,schema_potential:300,
+           skill_now:0,skill_potential:250}]}]},
+    ],
+    sources:{
+      system_prompt:[{label:'Base instructions',tokens:400}],
+      skills:[{label:'Visible ability guidance',tokens:300}],
+      tools:[{label:'shell',tokens:tokens-700}],
+    },
+  };
+};
 const request = async (url, method = 'GET', body) => {
   requests.push({url, method});
   // The effective read carries level_id as a query string.
@@ -239,6 +254,63 @@ test('a revision poll re-reads the estimate only when the stamp moves', async ()
     await waitForChart(page, '1,400 tokens');
     await page.waitForTimeout(2200);
     assert.equal(await page.evaluate(() => window.fixture.reads()), 2);
+  } finally {
+    await browser?.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+// Every level of the page carries its share of the configured total: the group and
+// ability rows show now / potential, a skill its own cost, a tool schema / skill.
+test('each row carries its token share and the groups add up to the chart', async () => {
+  const server = await serve();
+  let browser;
+  try {
+    const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+    browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || '/snap/bin/chromium', headless: true, args: ['--no-sandbox']});
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8000);
+    await page.goto('http://127.0.0.1:' + server.address().port + '/');
+    await waitForChart(page, '1,000 tokens');
+    const figures = await page.evaluate(() => {
+      const text = key => (document.querySelector('[data-token-for="' + key + '"]')?.textContent || '')
+        .replace(/\s+/g, ' ').trim();
+      const dimmed = key => document.querySelectorAll('[data-token-for="' + key + '"] .is-off').length;
+      return {
+        core: text('group:core'), web: text('group:web'),
+        base: text('ability:base'), webAccess: text('ability:web_access'),
+        prompts: text('prompts'), dimmedWebAbility: dimmed('ability:web_access'),
+        groupNow: [...document.querySelectorAll('[data-token-for^="group:"]')].map(node =>
+          Number((node.textContent || '0').split('/')[0].replace(/[^0-9]/g, ''))),
+        promptNow: Number(text('prompts').replace(/[^0-9]/g, '') || 0),
+      };
+    });
+    assert.equal(figures.core, '600 / 900');
+    assert.equal(figures.web, '0 / 700');
+    assert.equal(figures.base, '600 / 900');
+    assert.equal(figures.webAccess, '0 / 700');
+    assert.equal(figures.prompts, '400');
+    assert.ok(figures.dimmedWebAbility > 0, 'an ability that is out of the prompt reads dimmer');
+    assert.equal(
+      figures.groupNow.reduce((sum, value) => sum + value, 0) + figures.promptNow,
+      1000,
+      'the group figures and the prompt share make the chart total: ' + JSON.stringify(figures),
+    );
+    // A tool splits into the schema it sends and the skill text beside it; a skill
+    // shows the cost it adds, quieter while it is out of the prompt.
+    const rows = await page.evaluate(async () => {
+      const link = document.querySelector('.spl-row[data-register-link="web_access"]');
+      const group = link.closest('[data-register-section]').dataset.registerSection;
+      document.querySelector('.spl-row[data-register-for="' + group + '"]').click();
+      await new Promise(resolve => setTimeout(resolve, 300));
+      link.click();
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const text = key => (document.querySelector('[data-token-for="' + key + '"]')?.textContent || '')
+        .replace(/\s+/g, ' ').trim();
+      return {tool: text('tool:web_access:get_weather'), skill: text('skill:web_access:core')};
+    });
+    assert.equal(rows.tool, '0 / 0', 'the tool sends nothing while it is off');
+    assert.equal(rows.skill, '150', 'the skill keeps the cost it would add once visible');
   } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));

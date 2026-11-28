@@ -31,6 +31,30 @@ const groupHint = group => {
 };
 let searchText = '';
 let expandedAbility = null;
+// The context token figures: what each group, ability, skill and tool adds to the
+// prompt now, and what it would add if everything under it were visible.
+const tokenNumber = value => Number(value || 0).toLocaleString();
+const tokenFigure = key => {
+  const figure = document.createElement('span');
+  figure.className = 'spl-figure';
+  figure.dataset.tokenFor = key;
+  return figure;
+};
+const paintTokenFigure = (figure, parts) => {
+  figure.replaceChildren();
+  parts.forEach((part, index) => {
+    if (index) {
+      const separator = document.createElement('i');
+      separator.className = 'tok-sep';
+      separator.textContent = ' / ';
+      figure.append(separator);
+    }
+    const value = document.createElement('b');
+    if (part.off) value.className = 'is-off';
+    value.textContent = tokenNumber(part.value);
+    figure.append(value);
+  });
+};
 
 // The selected tenant and server authority govern every read and save on this page.
 export async function renderAbilities(host, request, options) {
@@ -91,6 +115,54 @@ export async function renderAbilities(host, request, options) {
   const page = node('div', 'conn-tab-content v3-abilities-page');
   const overview = buildAbilitiesOverview();
   overview.update(compositionResult, abilities, slots);
+  // The composition carries one entry per ability and every figure reads it, so a
+  // repaint after a save or a poll never rebuilds a row.
+  let compositionData = compositionResult;
+  const compositionAbility = id => {
+    for (const group of compositionData?.groups || []) {
+      const ability = (group.abilities || []).find(item => item.id === id);
+      if (ability) return ability;
+    }
+    return null;
+  };
+  // Now and potential for a container, its own cost for a skill, schema and skill for a tool.
+  const tokenParts = key => {
+    const [kind, abilityId, name] = key.split(':');
+    if (kind === 'prompts') return [{ value: compositionData?.prompt?.now }];
+    if (kind === 'base') return [{ value: compositionData?.prompt?.base }];
+    if (kind === 'slot') {
+      const slot = (compositionData?.prompt?.slots || []).find(item => item.name === abilityId);
+      return [{ value: slot?.tokens }];
+    }
+    if (kind === 'group') {
+      const group = (compositionData?.groups || []).find(item => item.id === abilityId);
+      return [{ value: group?.now, off: !group?.now }, { value: group?.potential }];
+    }
+    const ability = compositionAbility(abilityId);
+    if (kind === 'ability') {
+      return [{ value: ability?.now, off: !ability?.now }, { value: ability?.potential }];
+    }
+    if (kind === 'tool') {
+      const tool = (ability?.tools || []).find(item => item.name === name);
+      return [{ value: tool?.schema_now, off: !tool?.schema_now },
+        { value: tool?.skill_now, off: !tool?.skill_now }];
+    }
+    // A skill shows the cost it adds when visible, quieter while it is not in the prompt.
+    const skill = name === 'core' ? ability?.guidance
+      : (ability?.skills || []).find(item => item.name === name);
+    return [{ value: skill?.potential, off: !skill?.now }];
+  };
+  const paintTokenFigures = root => {
+    for (const figure of (root || page).querySelectorAll('[data-token-for]')) {
+      paintTokenFigure(figure, tokenParts(figure.dataset.tokenFor));
+    }
+  };
+  // A figure sits at the row's right edge, just before its control.
+  const attachTokenFigure = (row, key) => {
+    const figure = tokenFigure(key);
+    const control = row.querySelector('.ac-config-control');
+    if (control) row.insertBefore(figure, control); else row.append(figure);
+  };
   // LIVE-CONTEXT-CHART: the composition read is a server-side estimate over the
   // persisted configuration, so a toggle changes it without changing this page's
   // rows. Re-read only that estimate and repaint only the chart — never re-render
@@ -106,8 +178,10 @@ export async function renderAbilities(host, request, options) {
     request(scope + '/context-composition').then(composition => {
       if (serial !== compositionRequest || host._abilityGeneration !== generation || !overview.isConnected) return;
       compositionStamp = composition?.revision ?? null;
+      compositionData = composition;
       // 'busy' means the pointer or keyboard is inspecting the chart; retry a
-      // couple of times, then leave it to the poll.
+      // couple of times, then leave it to the poll. The figures repaint either way.
+      paintTokenFigures(page);
       if (overview.update(composition, abilities, slots, { live: true }) === 'busy' && attempt < 2) {
         clearTimeout(compositionRetry);
         compositionRetry = setTimeout(() => refreshComposition(attempt + 1), 900);
@@ -152,7 +226,8 @@ export async function renderAbilities(host, request, options) {
   search.placeholder = 'Search abilities, skills, tools and prompts';
   search.setAttribute('aria-label', 'Search abilities');
   search.value = searchText;
-  const prompts = canManage ? await buildPromptsGroup(request, agentId) : null;
+  const prompts = canManage ? await buildPromptsGroup(request, agentId,
+    { figureFor: name => tokenFigure('slot:' + name) }) : null;
   const levelSelector = buildPolicyControls({ data, levelId, rerender, status, appDefaults: !!appDefaultsDrafts });
   if (host._abilityGeneration !== generation) return;
   // Reload sits with the level selector so it is reachable without scrolling the whole list.
@@ -299,6 +374,7 @@ export async function renderAbilities(host, request, options) {
       });
       // A core skill's mode is fixed, so it shows no default.
       if (entry.mode !== 'core') markDefault(skill.row, entry.default_mode);
+      attachTokenFigure(skill.row, 'skill:' + ability.id + ':' + (entry.skill_id || 'core'));
       tools.append(skill.row, skill.body);
     }
     if (ability.id === "git_control" && canManage) tools.append(buildSourceControlControls({ data: sourceSites, request, scope, enabled: levelId === "operator", status, rerender }));
@@ -394,6 +470,7 @@ export async function renderAbilities(host, request, options) {
       if (tool.supported === false) toolRow.querySelector('.ac-tool-name').style.color = 'var(--danger)';
       if (tool.locked !== true && tool.mode !== 'core') markDefault(toolRow, effectiveTool.default);
       toolRow.title = [tool.supported ? '' : 'Unavailable in v3', effectiveLabel(effectiveTool)].filter(Boolean).join(' · ');
+      attachTokenFigure(toolRow, 'tool:' + ability.id + ':' + tool.name);
       tools.append(toolRow);
     }
     config.body.append(tools);
@@ -406,11 +483,13 @@ export async function renderAbilities(host, request, options) {
   const categories = [...groups].map(([groupId, group]) => ({
     id: 'g-' + groupId, title: group.name, hint: groupHint(group),
     lucide: group.icon || 'shield', color: group.color || '', svg: group.svg || '',
+    figure: tokenFigure('group:' + groupId),
   }));
   if (prompts) categories.push({
     id: 'prompts', title: 'Prompts',
     hint: slots.length + (slots.length === 1 ? ' prompt slot' : ' prompt slots') + ' configured for this agent',
     lucide: 'file-text',
+    figure: tokenFigure('prompts'),
   });
   page.append(overview, search);
   // Saved settings that name a renamed or removed tool, ability or skill no longer apply.
@@ -432,6 +511,7 @@ export async function renderAbilities(host, request, options) {
       const pageHost = node('div', 'ab-page');
       pageHost.dataset.abilityId = ability.id;
       buildAbilityBody(pageHost, ability);
+      paintTokenFigures(pageHost);
       const entry = {element: pageHost};
       // A restored page claims nothing, so a reload never adds a history entry.
       const pushed = register.push({title: ability.name, body: pageHost, claim, anyWidth: true, onPop: () => {
@@ -472,7 +552,8 @@ export async function renderAbilities(host, request, options) {
       });
       toggleWrap.append(toggle, node('span', 'conn-toggle-track'));
       items.push({id: ability.id, title: ability.name, hint, icon: ability.icon || 'box', svg: ability.icon_svg || '',
-        trailing: toggleWrap, onSelect: () => openAbility(ability)});
+        trailing: toggleWrap, figure: tokenFigure('ability:' + ability.id),
+        onSelect: () => openAbility(ability)});
       rowInfo.set(ability.id, {name: ability.name, incomplete, status});
       abilityPages.set(ability.id, {groupId, open: claim => openAbility(ability, claim)});
     }
@@ -541,8 +622,17 @@ export async function renderAbilities(host, request, options) {
   host.replaceChildren(page);
   window.lucide?.createIcons({ nodes: [...page.querySelectorAll('[data-lucide]:not(.lucide)')] });
   register.present();
-  if (promptsSection) promptsSection.body.append(prompts);
+  if (promptsSection) {
+    // Base instructions lead the prompt page: the app-wide text every request starts with.
+    const base = node('div', 'ac-ability-row ac-config-row');
+    const baseLabel = node('span', 'ac-ability-label');
+    baseLabel.append(node('span', 'ac-ability-name', 'Base instructions'),
+      node('span', 'ac-ability-desc', 'The instructions every request starts with'));
+    base.append(baseLabel, tokenFigure('base'));
+    promptsSection.body.append(base, prompts);
+  }
   filter();
+  paintTokenFigures(page);
   const restored = abilityPages.get(expandedAbility);
   // Reopening after a rerender is not a user action, so it adds no back press.
   if (restored) { register.open('g-' + restored.groupId); restored.open(false); }

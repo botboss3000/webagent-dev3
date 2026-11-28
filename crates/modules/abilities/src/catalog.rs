@@ -188,6 +188,22 @@ pub struct ToolGate {
     pub abilities: Vec<String>,
 }
 
+/// One guidance line the prompt can carry, with its text now and when visible.
+/// The `now` texts concatenate to the ability guidance the model receives.
+pub struct GuidanceLine {
+    /// The ability the guidance belongs to.
+    pub ability: String,
+    /// `ability`, `tool` or `selectable`.
+    pub kind: &'static str,
+    /// The ability id for an ability line, else the tool or skill name.
+    pub name: String,
+    /// The text this line puts in the prompt now; empty when it is left out.
+    pub now: String,
+    /// The text this line puts in the prompt once it is visible. Empty when the
+    /// caller asked only for the current text, which reads no extra files.
+    pub potential: String,
+}
+
 impl ToolGate {
     /// The `schemas` (from `Catalog::all_schemas`) that `gates` leaves available and visible.
     pub fn offered(schemas: Vec<Value>, gates: &BTreeMap<String, ToolGate>) -> Vec<Value> {
@@ -2061,21 +2077,35 @@ impl<H: Host> Catalog<H> {
         self.visible_guidance_authorized(visibility, state, allow_ability, &allow_tool, &allow_tool)
     }
 
-    /// Retain compatibility guidance using authorized eligibility and supplied schemas.
-    pub fn visible_guidance_authorized(
+    /// Every guidance line this prompt can carry, with the text it adds once visible.
+    /// This reads each ability's whole guidance, so only the configuration estimate
+    /// asks for it; the per-call path uses the current text alone.
+    pub fn guidance_lines(&self, visibility: &Value, state: &Value) -> Vec<GuidanceLine> {
+        self.guidance_lines_with(visibility, state, |_| true, |_| true, |_| true, true)
+    }
+
+    /// Guidance split into the lines that carry it. `potential` reads every line's text;
+    /// without it, a line the prompt leaves out keeps empty text and reads no file.
+    fn guidance_lines_with(
         &self,
         visibility: &Value,
         state: &Value,
         allow_ability: impl Fn(&str) -> bool,
         eligible_tool: impl Fn(&str) -> bool,
         supplied_tool: impl Fn(&str) -> bool,
-    ) -> String {
-        let mut text = String::new();
+        potential: bool,
+    ) -> Vec<GuidanceLine> {
+        let mut lines = Vec::new();
         let presence = Self::presence();
         for ability in self.abilities.iter() {
+            // An ability that is off still carries the text it would add once visible;
+            // only its current share is dropped, and the per-call path skips it whole.
+            let ability_on = !Self::is_off(visibility, &ability.id);
+            if !ability_on && !potential {
+                continue;
+            }
             if !Self::executable(ability)
                 || !allow_ability(&ability.id)
-                || Self::is_off(visibility, &ability.id)
                 || !ability
                     .tools
                     .iter()
@@ -2087,50 +2117,104 @@ impl<H: Host> Catalog<H> {
             // Group guidance arrives with the group's first supplied tool; Visible
             // selectable skills are always on.
             let has_tool = ability.tools.iter().any(|tool| supplied_tool(tool));
+            let core_now = ability_on && has_tool && in_prompt(Self::skill_mode(visibility, ability));
+            let core = if core_now || potential {
+                Self::core_skill(ability)
+            } else {
+                None
+            };
             let header = format!("\n\nVisible ability {} ({}):", ability.id, ability.name);
-            let mut part = header.clone();
-
-            // Visible core guidance is mandatory. Discoverable skill loads rebuild
-            // their own context layer, independently of ability activation.
-            if has_tool && in_prompt(Self::skill_mode(visibility, ability)) {
-                if let Some(skill) = Self::core_skill(ability) {
-                    part.push_str("\n");
-                    part.push_str(&skill);
-                }
-            }
+            // One line per contribution, in the order the prompt receives them.
+            let mut body: Vec<GuidanceLine> = Vec::new();
             for (tool, cached) in &ability.tool_skills {
+                let now = ability_on && supplied_tool(tool) && Self::tool_mode(visibility, tool) != "off";
+                if !now && !potential {
+                    continue;
+                }
                 let Some(skill) = Self::asset_text(ability, "tool", tool, cached) else {
                     continue;
                 };
-                if self.installed_with(tool, &presence)
-                    && supplied_tool(tool)
-                    && Self::skill_live(ability, "tool", tool, &skill)
-                    && Self::tool_mode(visibility, tool) != "off"
+                if !self.installed_with(tool, &presence)
+                    || !Self::skill_live(ability, "tool", tool, &skill)
                 {
-                    part.push_str("\n\nTool ");
-                    part.push_str(tool);
-                    part.push_str(":\n");
-                    part.push_str(&skill);
+                    continue;
                 }
+                let text = format!("\n\nTool {tool}:\n{skill}");
+                body.push(GuidanceLine {
+                    ability: ability.id.clone(),
+                    kind: "tool",
+                    name: tool.clone(),
+                    now: if now { text.clone() } else { String::new() },
+                    potential: text,
+                });
             }
             for (name, cached) in &ability.selectable_skills {
                 let Some(skill) = Self::asset_text(ability, "selectable", name, cached) else {
                     continue;
                 };
-                if Self::selectable_metadata(name, &skill).is_some()
+                let now = ability_on
+                    && Self::selectable_metadata(name, &skill).is_some()
                     && in_prompt(Self::selectable_mode(visibility, &ability.id, name, &skill))
-                    && Self::skill_live(ability, "selectable", name, &skill)
-                {
-                    part.push_str("\n\nSkill ");
-                    part.push_str(name);
-                    part.push_str(":\n");
-                    part.push_str(&skill);
+                    && Self::skill_live(ability, "selectable", name, &skill);
+                if !now && !potential {
+                    continue;
+                }
+                let text = format!("\n\nSkill {name}:\n{skill}");
+                body.push(GuidanceLine {
+                    ability: ability.id.clone(),
+                    kind: "selectable",
+                    name: name.clone(),
+                    now: if now { text.clone() } else { String::new() },
+                    potential: text,
+                });
+            }
+            // The ability's own line is its header and core skill, and it only enters
+            // the prompt when something follows the header.
+            let mut own = header.clone();
+            if core_now {
+                if let Some(skill) = &core {
+                    own.push_str("\n");
+                    own.push_str(skill);
                 }
             }
-            // Administrator-selected guidance is mandatory; assembly budgets the complete request.
-            if part != header {
-                text.push_str(&part);
+            let mut visible = header;
+            if let Some(skill) = &core {
+                visible.push_str("\n");
+                visible.push_str(skill);
             }
+            let included = core_now || body.iter().any(|line| !line.now.is_empty());
+            let has_guidance = core.is_some() || !body.is_empty();
+            lines.push(GuidanceLine {
+                ability: ability.id.clone(),
+                kind: "ability",
+                name: ability.id.clone(),
+                now: if included { own } else { String::new() },
+                potential: if has_guidance { visible } else { String::new() },
+            });
+            lines.extend(body);
+        }
+        lines
+    }
+
+    /// Retain compatibility guidance using authorized eligibility and supplied schemas.
+    pub fn visible_guidance_authorized(
+        &self,
+        visibility: &Value,
+        state: &Value,
+        allow_ability: impl Fn(&str) -> bool,
+        eligible_tool: impl Fn(&str) -> bool,
+        supplied_tool: impl Fn(&str) -> bool,
+    ) -> String {
+        let mut text = String::new();
+        for line in self.guidance_lines_with(
+            visibility,
+            state,
+            allow_ability,
+            eligible_tool,
+            supplied_tool,
+            false,
+        ) {
+            text.push_str(&line.now);
         }
         text
     }
