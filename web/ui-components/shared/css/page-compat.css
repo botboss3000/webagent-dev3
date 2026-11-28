@@ -203,37 +203,6 @@ code, pre, .mono, .t-mono {
   color: var(--fg-1);
   padding: 5px 10px;
 }
-*::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
-*::-webkit-scrollbar-thumb {
-  background: linear-gradient(180deg,
-    rgba(var(--brand-rgb),0.38),
-    rgba(var(--brand-rgb),0.18));
-  border-radius: 999px;
-  border: 2px solid transparent;
-  background-clip: padding-box;
-  transition: background 0.2s;
-}
-*::-webkit-scrollbar-thumb:hover {
-  background: linear-gradient(180deg,
-    rgba(var(--brand-rgb),0.62),
-    rgba(var(--brand-rgb),0.38));
-  background-clip: padding-box;
-}
-*::-webkit-scrollbar-thumb:active {
-  background: linear-gradient(180deg,
-    rgba(var(--brand-rgb),0.82),
-    rgba(var(--brand-rgb),0.52));
-  background-clip: padding-box;
-}
-*::-webkit-scrollbar-corner {
-  background: transparent;
-}
 .lucide-icon svg, [data-lucide] svg {
   display: inline-block;
   vertical-align: middle;
@@ -412,7 +381,6 @@ code, pre, .mono, .t-mono {
 #agents-list-panel { border-right-color: var(--border); }
 #agents-list-header { border-bottom-color: var(--border); }
 #agents-detail-panel { background: transparent; }
-::-webkit-scrollbar-button { display: none; }
 * { margin: 0; padding: 0; box-sizing: border-box; }
 .tab-content { display: none; flex: 1; min-height: 0; }
 .tab-content.active { display: flex; flex-direction: column; }
@@ -569,19 +537,10 @@ button, input, select, textarea {font:inherit}
   padding: var(--app-safe-top) var(--app-safe-right) var(--app-safe-bottom) var(--app-safe-left);
 }
 #notice { top: calc(12px + var(--app-safe-top)); max-width: calc(90vw - var(--app-safe-left) - var(--app-safe-right)); }
-.wa-scrollbar {
-  position: absolute !important; top: 0 !important; left: 0 !important; z-index: 5; margin: 0 !important; padding: 0 !important;
-  box-sizing: border-box; width: var(--wa-scrollbar-size); height: var(--wa-scrollbar-size);
-  border-radius: calc(var(--wa-scrollbar-size) / 2); background: var(--wa-scrollbar-thumb);
-  pointer-events: auto; touch-action: none; will-change: transform;
-}
-.wa-scrollbar:hover, .wa-scrollbar.dragging { background: var(--wa-scrollbar-thumb-hover); }
-.wa-scrollbar[hidden] { display: none !important; }
 .wa-scroll-gutter.wa-scroll-gutter { padding-right: var(--wa-scroll-pad, 12px); }
 @supports selector(::-webkit-scrollbar) {@media (hover: hover) and (pointer: fine) {
     .wa-scroll-gutter.wa-scroll-gutter { scrollbar-gutter: stable; padding-right: max(0px, calc(var(--wa-scroll-pad, 12px) - var(--wa-scrollbar-size))); }
   }}
-@supports not selector(::-webkit-scrollbar) {* { scrollbar-width: auto; scrollbar-color: rgba(var(--brand-rgb), 0.38) transparent; }}
 #ability-drift {position:fixed;top:12px;left:12px;z-index:9999;width:min(420px,calc(100vw - 24px));max-height:70vh;overflow:auto;background:var(--bg-elev);border:var(--border-width) solid var(--warning);border-radius:var(--r-md);padding:12px 14px;box-shadow:0 8px 24px rgba(var(--shadow-rgb),.25)}
 #ability-drift h2 {margin:0 0 4px;font-size:1rem;color:var(--warning)}
 #ability-drift p {margin:0 0 8px}
@@ -677,18 +636,6 @@ button, input, select, textarea {font:inherit}
   border-color: var(--border);
   color: var(--fg-1);
 }
-*::-webkit-scrollbar-thumb {
-  background: linear-gradient(180deg,
-    rgba(var(--brand-rgb),0.45),
-    rgba(var(--brand-rgb),0.22));
-  background-clip: padding-box;
-}
-*::-webkit-scrollbar-thumb:hover {
-  background: linear-gradient(180deg,
-    rgba(var(--brand-rgb),0.70),
-    rgba(var(--brand-rgb),0.42));
-  background-clip: padding-box;
-}
 .config-btn-pill {
   color: var(--fg-2);
   border-color: var(--border);
@@ -711,7 +658,6 @@ button, input, select, textarea {font:inherit}
 .main-tabs-chev:hover { color: var(--accent); }
 #agents-list-panel { border-right-color:  var(--border); }
 #agents-list-header { border-bottom-color: var(--border); }
-@supports not selector(::-webkit-scrollbar) {* { scrollbar-color: rgba(var(--brand-rgb), 0.45) transparent; }}
 }
 
 /* Unstyled page controls (buttons, inputs, selects, switches) draw in the theme's own colours:

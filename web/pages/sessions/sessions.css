@@ -261,9 +261,6 @@ body.light-mode .sessions-tb-btn { color: var(--fg-2); border-color: rgba(var(--
   padding: 0 var(--sessions-content-inset) 16px 0;
   touch-action: pan-x pinch-zoom;
 }
-#sessions-table-wrap::-webkit-scrollbar { width: 5px; height: 5px; }
-#sessions-table-wrap::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb, var(--bg-tint)); border-radius: 3px; }
-#sessions-table-wrap::-webkit-scrollbar-track { background: transparent; }
 
 /* The footer reuses the chat session dropdown's .session-manage-row chrome.
    Only its flex role is local to the Sessions page shell. */
@@ -1669,6 +1666,14 @@ body.light-mode .sess-agent-badge {
 #sessions-header-actions { display:flex; gap:8px; align-items:center; }
 #sessions-search-panel { position:static; box-shadow:none; }
 #sessions-table-wrap { min-height:0; overflow:auto; touch-action:auto; }
+/* The page fills the panel instead of growing it: the toolbar, chart and footer stay put and
+   only the table area scrolls, both ways, with its sideways bar at the panel's bottom edge
+   rather than below the last row. The mount is a plain block from the shell, so it takes the
+   panel's height itself; [hidden] has to beat its display. */
+#tab-agents.page-mount { display:flex; flex-direction:column; height:100%; min-height:0; }
+#tab-agents.page-mount[hidden] { display:none; }
+#tab-agents.page-mount > * { flex-shrink:0; }
+#tab-agents.page-mount > #sessions-table-wrap { flex:1 1 0; }
 #sessions-footer, #sessions-footer-dock { background:var(--bg-1); }
 #sessions-section .v3-pending { color:var(--fg-3); font-size:11px; }
 #sessions-section button:disabled, .session-row-actions button:disabled { opacity:.5; cursor:not-allowed; }

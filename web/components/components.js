@@ -63,7 +63,7 @@ export const components = [
   {
     id: 'scrollbars',
     title: 'Scrollbars',
-    summary: 'The thin shared scrollbar on every scroller, no arrows, transparent track; each scroller keeps the bar\'s room before it needs the bar.',
+    summary: 'The shared rounded accent scrollbar on every scroller and device, no arrows, transparent track; it shows while its scroller moves or the pointer nears its edge, and each scroller keeps the bar\'s room before it needs the bar.',
     css: 'scrollbars/scrollbars.css',
     js: 'scrollbars/scrollbars.js',
   },

@@ -27,6 +27,8 @@ const state = {
   me: null,
   agents: [],
   route: '',
+  // Counts navigations: a page that finishes loading after a newer one began stays hidden.
+  turn: 0,
   pages: new Map(),
   // Moved pages start once and stay mounted (their timers and listeners survive navigation):
   // the key each module was loaded under, and the mount it started in.
@@ -279,7 +281,7 @@ async function loadPage(specifier, key) {
 }
 
 /* A page moved from ui/ starts once in its own mount, which is shown again on later visits. */
-async function showMounted(body, page) {
+async function showMounted(body, page, current) {
   const key = state.keys.get(page);
   let mount = state.mounts.get(key);
   if (!mount) {
@@ -305,7 +307,8 @@ async function showMounted(body, page) {
       console.error(error);
     }
   }
-  mount.hidden = false;
+  // A click made while this page was still starting has moved on; leave the mount hidden.
+  if (current()) mount.hidden = false;
 }
 
 function missingPage(title) {
@@ -341,6 +344,8 @@ function closeChatPage() {
 }
 
 async function renderRoute() {
+  const turn = ++state.turn;
+  const current = () => turn === state.turn;
   state.route = currentRoute();
   markActive();
   syncChatSwitch();
@@ -357,13 +362,15 @@ async function renderRoute() {
   }
   try {
     const page = await resolvePage(state.route);
+    if (!current()) return;
     const meta = page.meta || {};
     document.body.classList.toggle('page-full-bleed', meta.fullBleed === true);
     if (titleHost) titleHost.textContent = meta.title || 'Page';
     if (noteHost) noteHost.textContent = meta.note || '';
-    if (typeof page.start === 'function') await showMounted(body, page);
+    if (typeof page.start === 'function') await showMounted(body, page, current);
     else page.render(body, { route: state.route, me: state.me, agents: state.agents });
   } catch (error) {
+    if (!current()) return;
     document.body.classList.remove('page-full-bleed');
     if (titleHost) titleHost.textContent = 'Page';
     if (noteHost) noteHost.textContent = '';

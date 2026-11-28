@@ -29,3 +29,11 @@ test('vertical scrollers reserve a side gutter, sideways-only ones a bottom gutt
   assert.equal(context.gutterClass('hidden', 'hidden'), '', 'clipping boxes reserve nothing');
   assert.equal(context.gutterClass('visible', 'visible'), '');
 });
+test('the bar shows only while the pointer rests near the edge it runs along', () => {
+  const rect = {left: 0, top: 0, right: 200, bottom: 100};
+  assert.equal(context.nearBarEdge(rect, 190, 50, 'y'), true);
+  assert.equal(context.nearBarEdge(rect, 100, 50, 'y'), false, 'middle of the content');
+  assert.equal(context.nearBarEdge(rect, 100, 95, 'x'), true);
+  assert.equal(context.nearBarEdge(rect, 100, 95, 'y'), false, 'bottom edge of a vertical scroller');
+  assert.equal(context.nearBarEdge(rect, 205, 50, 'y'), false, 'outside the scroller');
+});

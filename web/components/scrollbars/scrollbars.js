@@ -1,12 +1,14 @@
 /* Shared scrollbar behaviour, moved from ui/shared/scrollbars/scrollbars.js (styles in
-   scrollbars.css). A classic script, loaded once by the page, that does two jobs:
+   scrollbars.css). A classic script, loaded once by the page, that does three jobs:
 
-   - Gutters (Chromium and Safari, fine pointer): marks every element that scrolls with
-     .wa-scroll-y (vertical, reserves the bar's width) or .wa-scroll-x (sideways only,
-     reserves its height), so a scroller keeps its bar's room before its content needs the
-     bar. A thin or coloured native bar (scrollbar-width/scrollbar-color) would switch the
-     shared thumb off in Chromium, so those are reset to the shared one; scrollbar-width:none
-     stays hidden.
+   - Hideaway (every device): a scroller carries data-wa-scrolling while it scrolls and for a
+     moment after, and (mouse) while the pointer rests near the edge its bar runs along; the
+     thumb is drawn only then.
+   - Marks (Chromium and Safari, every device): marks every element that scrolls with
+     .wa-scroll-y (vertical) or .wa-scroll-x (sideways only); on a mouse device the marked
+     ones reserve the bar's room before their content needs it. A thin or coloured native bar
+     (scrollbar-width/scrollbar-color) would switch the shared thumb off in Chromium, so those
+     are reset to the shared one; scrollbar-width:none stays hidden.
    - Firefox (fine pointer): Firefox offers only auto/thin widths and its overlay bars fade
      when idle, so each scroller's native bar is hidden and the same persistent thumb is
      drawn as a positioned child, keeping the scroller's own clipping and stacking. */
@@ -27,12 +29,48 @@ function gutterClass(overflowX, overflowY) {
   return '';
 }
 
+/** Whether a pointer at (x, y) rests within `zone` px of the edge `rect`'s bar runs along. */
+function nearBarEdge(rect, x, y, axis, zone = 16) {
+  if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return false;
+  return axis === 'y' ? x >= rect.right - zone : y >= rect.bottom - zone;
+}
+
 (() => {
-  if (typeof document === 'undefined' || !matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  if (typeof document === 'undefined') return;
+  const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
+  // The scroller's own bar axis, or '' when it is not one this component styles.
+  let barAxis = () => '';
+
+  // Hideaway. The attribute is outside both observers' interest, so showing a bar never
+  // re-measures anything.
+  const timers = new Map();
+  function show(el, ms) {
+    if (!el.hasAttribute('data-wa-scrolling')) el.setAttribute('data-wa-scrolling', '');
+    clearTimeout(timers.get(el));
+    timers.set(el, setTimeout(() => { timers.delete(el); el.removeAttribute('data-wa-scrolling'); }, ms));
+  }
+  document.addEventListener('scroll', (e) => {
+    show(e.target === document ? document.documentElement : e.target, 900);
+  }, {capture: true, passive: true});
+  if (fine) {
+    let frame = 0, last = null;
+    document.addEventListener('pointermove', (e) => {
+      last = e;
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        for (let el = last.target instanceof Element ? last.target : null; el; el = el.parentElement) {
+          const axis = barAxis(el);
+          if (axis && nearBarEdge(el.getBoundingClientRect(), last.clientX, last.clientY, axis)) { show(el, 600); return; }
+        }
+      });
+    }, {passive: true});
+  }
+
   const skipped = el => el.classList.contains('wa-scrollbar') || el.isContentEditable
     || /^(TEXTAREA|INPUT|SELECT|IFRAME|svg|path)$/.test(el.tagName);
 
   if (CSS.supports('selector(::-webkit-scrollbar)')) {
+    barAxis = (el) => el.classList.contains('wa-scroll-y') ? 'y' : el.classList.contains('wa-scroll-x') ? 'x' : '';
     // Only elements that were added or changed are measured again. A marked sideways
     // scroller reads overflow-x: scroll, which keeps it marked; the marks and resets below
     // change nothing on a second pass, so their own mutation records settle at once.
@@ -71,10 +109,14 @@ function gutterClass(overflowX, overflowY) {
     return;
   }
 
+  // Firefox on a touch device keeps its native overlay bars.
+  if (!fine) return;
+
   // Firefox: the drawn thumb.
-  const SIZE = 6; // --wa-scrollbar-size in scrollbars.css
+  const SIZE = 8; // --wa-scrollbar-size in scrollbars.css
   const bars = new Map(); // scroller -> {y, x} thumbs
   const scrolls = v => v === 'auto' || v === 'scroll';
+  barAxis = (el) => { const bar = bars.get(el); return !bar ? '' : bar.cy ? 'y' : bar.cx ? 'x' : ''; };
 
   function thumb(el, axis) {
     const t = document.createElement('div');
@@ -164,7 +206,7 @@ function gutterClass(overflowX, overflowY) {
   addEventListener('resize', queueScan);
   new MutationObserver(records => {
     // Thumb moves and insertions are this component's own writes.
-    if (records.some(r => !(r.target.classList?.contains('wa-scrollbar')
+    if (records.some(r => r.attributeName !== 'data-wa-scrolling' && !(r.target.classList?.contains('wa-scrollbar')
       || [...r.addedNodes, ...r.removedNodes].every(n => n.classList?.contains('wa-scrollbar'))
         && r.addedNodes.length + r.removedNodes.length > 0))) queueScan();
   }).observe(document.documentElement, {subtree: true, childList: true, attributes: true, characterData: true});

@@ -2009,8 +2009,6 @@ body.admin-restricted #main-panel { display: flex !important; }
   height: 100%;
 }
 .files-terminal-host .xterm { height: 100%; padding: 4px; }
-.files-terminal-host .xterm-viewport::-webkit-scrollbar { width: 6px; }
-.files-terminal-host .xterm-viewport::-webkit-scrollbar-thumb { background: var(--bg-tint); border-radius: 3px; }
 
 /* Wrapper that owns the horizontal scrollbar in no-wrap mode. The host
    element sits inside this and is sized wider than the wrapper when no-wrap
@@ -2031,10 +2029,6 @@ body.admin-restricted #main-panel { display: flex !important; }
   overflow-x: auto;
   overflow-y: hidden;
 }
-.files-terminal-scroll.files-terminal-scroll-nowrap::-webkit-scrollbar { height: 14px; }
-.files-terminal-scroll.files-terminal-scroll-nowrap::-webkit-scrollbar-thumb { background: var(--fg-3); border-radius: 4px; min-width: 40px; }
-.files-terminal-scroll.files-terminal-scroll-nowrap::-webkit-scrollbar-thumb:hover { background: var(--brand); }
-.files-terminal-scroll.files-terminal-scroll-nowrap::-webkit-scrollbar-track { background: var(--bg-elev); }
 
 /* No-wrap mode: force the host to be wider than its scroll wrapper. The
    fitAddon measures the host (not the wrapper) so xterm gets enough cols

@@ -1,28 +1,42 @@
-/* Shared scrollbar, moved from ui/shell/app.css: a thin rounded thumb on a transparent track,
-   no arrow buttons, on every scroller of the app (pages, sidebar, chat). Chromium and Safari
-   draw it from the layer below; desktop Firefox draws the same thumb (.wa-scrollbar) from
-   scrollbars.js. Layered !important outranks every unlayered !important, so a page's own
-   widths and colours yield. Bars hidden with scrollbar-width:none stay hidden, and touch
-   devices keep their native overlay bars.
+/* Shared scrollbar, moved from ui/shell/app.css and ui-components/shared/css/page-compat.css: a
+   rounded accent thumb with a soft gradient on a transparent track, no arrow buttons, on every
+   scroller of the app (pages, sidebar, chat, file manager) and on every device. Chromium and
+   Safari draw it from the layer below; desktop Firefox draws the same thumb (.wa-scrollbar)
+   from scrollbars.js. Layered !important outranks every unlayered !important, so a page's own
+   widths and colours yield. Bars hidden with scrollbar-width:none stay hidden.
 
-   Gutters: scrollbars.js marks each scroller, and the marked ones keep the bar's room even
-   while their content still fits, so nothing shifts sideways (or up) when the bar appears.
-   A vertical scroller reserves the bar's width at its side; a scroller that only moves
-   sideways reserves the bar's height at its bottom. */
+   Hideaway: the thumb is invisible until its scroller moves. scrollbars.js sets
+   data-wa-scrolling on a scroller while it scrolls (and for a moment after), and while the
+   pointer rests near its edge; hovering the thumb itself also shows it.
+
+   Gutters (mouse devices): scrollbars.js marks each scroller, and the marked ones keep the
+   bar's room even while their content still fits, so nothing shifts sideways (or up) when the
+   bar appears. A vertical scroller reserves the bar's width at its side; a scroller that only
+   moves sideways reserves the bar's height at its bottom. */
 :root {
-  --wa-scrollbar-size: 6px;
-  --wa-scrollbar-thumb: color-mix(in srgb, var(--accent) 35%, transparent);
-  --wa-scrollbar-thumb-hover: color-mix(in srgb, var(--accent) 55%, transparent);
+  --wa-scrollbar-size: 8px;
+  /* The thumb sits inside a transparent border of this width, so its ends are round. */
+  --wa-scrollbar-inset: 2px;
+  --wa-scrollbar-thumb: linear-gradient(180deg, rgba(var(--brand-rgb), 0.38), rgba(var(--brand-rgb), 0.18));
+  --wa-scrollbar-thumb-hover: linear-gradient(180deg, rgba(var(--brand-rgb), 0.62), rgba(var(--brand-rgb), 0.38));
+  --wa-scrollbar-thumb-active: linear-gradient(180deg, rgba(var(--brand-rgb), 0.82), rgba(var(--brand-rgb), 0.52));
+}
+body.light-mode {
+  --wa-scrollbar-thumb: linear-gradient(180deg, rgba(var(--brand-rgb), 0.45), rgba(var(--brand-rgb), 0.22));
+  --wa-scrollbar-thumb-hover: linear-gradient(180deg, rgba(var(--brand-rgb), 0.70), rgba(var(--brand-rgb), 0.42));
 }
 
 @layer wa-scrollbar {
-  @media (hover: hover) and (pointer: fine) {
-    *::-webkit-scrollbar { width: var(--wa-scrollbar-size) !important; height: var(--wa-scrollbar-size) !important; background: transparent !important; }
-    *::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent !important; border: 0 !important; box-shadow: none !important; }
-    *::-webkit-scrollbar-button { display: none !important; width: 0 !important; height: 0 !important; }
-    *::-webkit-scrollbar-thumb { background: var(--wa-scrollbar-thumb) !important; border: 0 !important; border-radius: calc(var(--wa-scrollbar-size) / 2) !important; }
-    *::-webkit-scrollbar-thumb:hover, *::-webkit-scrollbar-thumb:active { background: var(--wa-scrollbar-thumb-hover) !important; }
+  *::-webkit-scrollbar { width: var(--wa-scrollbar-size) !important; height: var(--wa-scrollbar-size) !important; background: transparent !important; }
+  *::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent !important; border: 0 !important; box-shadow: none !important; }
+  *::-webkit-scrollbar-button { display: none !important; width: 0 !important; height: 0 !important; }
+  *::-webkit-scrollbar-thumb {
+    background: transparent !important; background-clip: padding-box !important;
+    border: var(--wa-scrollbar-inset) solid transparent !important; border-radius: 999px !important;
   }
+  [data-wa-scrolling]::-webkit-scrollbar-thumb { background: var(--wa-scrollbar-thumb) !important; background-clip: padding-box !important; }
+  *::-webkit-scrollbar-thumb:hover { background: var(--wa-scrollbar-thumb-hover) !important; background-clip: padding-box !important; }
+  *::-webkit-scrollbar-thumb:active { background: var(--wa-scrollbar-thumb-active) !important; background-clip: padding-box !important; }
 }
 
 @supports selector(::-webkit-scrollbar) {
@@ -32,12 +46,15 @@
   }
 }
 
-/* Firefox's drawn thumb, positioned inside its scroller. */
+/* Firefox's drawn thumb, positioned inside its scroller; it fades like the native one. */
 .wa-scrollbar {
   position: absolute !important; top: 0 !important; left: 0 !important; z-index: 5; margin: 0 !important; padding: 0 !important;
   box-sizing: border-box; width: var(--wa-scrollbar-size); height: var(--wa-scrollbar-size);
-  border-radius: calc(var(--wa-scrollbar-size) / 2); background: var(--wa-scrollbar-thumb);
+  border: var(--wa-scrollbar-inset) solid transparent; border-radius: 999px;
+  background: var(--wa-scrollbar-thumb); background-clip: padding-box;
   pointer-events: auto; touch-action: none; will-change: transform;
+  opacity: 0; transition: opacity 0.2s;
 }
-.wa-scrollbar:hover, .wa-scrollbar.dragging { background: var(--wa-scrollbar-thumb-hover); }
+[data-wa-scrolling] > .wa-scrollbar, .wa-scrollbar:hover, .wa-scrollbar.dragging { opacity: 1; }
+.wa-scrollbar:hover, .wa-scrollbar.dragging { background: var(--wa-scrollbar-thumb-hover); background-clip: padding-box; }
 .wa-scrollbar[hidden] { display: none !important; }
