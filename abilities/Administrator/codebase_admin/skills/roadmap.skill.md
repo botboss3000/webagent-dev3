@@ -92,8 +92,16 @@ refused at execution while the live-edit check rejects that edit.
   count or the release path changes. With the watch off, read as today. Never
   cache schemas or permission decisions. Permissions, settings, agent
   assignments and module and MCP tools stay checked on every step.
+  - Benefit: up to the estimated 10-13 % of loop processor time per run above.
+  - Risk that stopped it: a missed change would run a step on stale guidance,
+    such as old permission or approval wording, a withdrawn skill still shown or
+    a new tool's skill missing. With the watch off, or after a same-size rewrite
+    that keeps the modification time, nothing would notice.
 - Alternative: pick up ability edits only at a release or plugin_deploy. It is
   simpler, but App Default profile saves would then need a publish to apply.
+  - Benefit: the same saving, with no change detection to get wrong.
+  - Risk that stopped it: edits saved in the app (App Default profile) would not
+    apply until a publish, which changes what owners see after saving.
 - Before building, add tests showing each of these is seen on the next step: an
   edit, a delete, a rename-over, a watcher failure or overflow, and a release
   switch.
@@ -120,17 +128,26 @@ and parked as small. Shares are of one loop's processor samples unless stated.
     - no ordinary route depends on the 10 s sweep, since the pass rule is start p90 under 5 s.
   - Invariants: claims, fences and fair order unchanged. A missed hint is a late start, never a
     lost or duplicated run.
+  - Benefit: the estimate above (4-7 %, at most 8.6-10.9 %).
+  - Risk that stopped it: a run in an account no hint names would wait for the 10 s sweep (a
+    late start), and a dead loop's run would be taken over only by that sweep.
 - **Tool steps run the shared step top.** About 2 % of a run (estimate), about 1 % of it thrown
   away: a tool step reads the model call's access context and probably repeats the model grant
   check and catalog reload, but only uses the access and workflow policy.
   - Invariants: every model dispatch still validates tool availability and assembles its
     schemas in that step; the per-tool decision at execution stays fresh; dispatch fences
     unchanged; nothing kept across steps.
+  - Benefit: about 1 % of a run (estimate).
+  - Risk that stopped it: a tool step that skips a read it still needs would act on an older
+    access answer; each skipped read must be shown to be unused by that step.
 - **Reusing ability text or source digests across steps** (the original fixes 3 and 4): not
   built. Whole-digest reuse could let a changed source dispatch without a pause.
   - Only reuse within one call was built: one live-version computation per source check.
   - The fail-closed conditions for anything more are in "Cheaper pickup of live ability file
     edits (2026-11-27)" above; that entry is the place to decide it.
+  - Benefit: part of that entry's estimated 10-13 %.
+  - Risk that stopped it: a changed source could be dispatched without the pause that a
+    rejected or changed source must cause.
 - **Smaller copies and hashes, each under about 5 % at 200-400 users (measured shares):**
   - scheduler queue copies: about 4-5 % of samples, including the run-queue map drain;
   - kept-run copies (return the kept run shared instead of copied, weigh it by its stored byte
@@ -138,10 +155,17 @@ and parked as small. Shares are of one loop's processor samples unless stated.
   - save hashing of input items: 0.2-0.6 %;
   - the planned statement reductions (main-chat reads once per step, step values for
     non-decisions, steering without the write lock): under 0.5 % (estimate), because statements
-    and decrypts are not where the processor time goes.
+    and decrypts are not where the processor time goes. Several statement reductions were
+    built on 11-28; see "Database statements per model call" below.
+  - Benefit: each under about 5 % (the measured shares above).
+  - Risk that stopped it: sharing a kept run instead of copying it lets any caller that changes
+    the run in place change the kept copy too, so every caller would need checking; the rest
+    were too small to be worth a release each.
 - **Count kept-copy hits and misses per key family** in the counted document cache. Plain reads
   grew from 0.011 to 0.038 processor-seconds per run between 200 and 400 users (measured); the
   cause is not known.
+  - Benefit: it would show whether that growth is worth a change. No saving by itself.
+  - Risk that stopped it: none to the app (counters only); it was not the next question.
 - **Open, not yet a gain: each step costs more at high load.** At 4 loops a run costs about 1.46x
   more processor time at 400 users than at 200 (measured).
   - Model calls per run, step preparations per run, refused claims, restarts and database
@@ -150,8 +174,82 @@ and parked as small. Shares are of one loop's processor samples unless stated.
   - The rest is about 1.3x more instructions per run, in user and kernel code alike: kernel
     share about 24 % at both levels, so it is not file access.
   - Next: count per-step walks over process-wide state, or profile a build with frame pointers.
+  - Benefit: unknown until the cause is found.
+  - Risk that stopped it: no cause is known; a change without one would be a guess.
 - **Measurement improvements:**
   - run the load generator on a separate machine (at 6 loops the 12-thread test machine itself
     was the limit);
   - keep per-run records (step and save events) before the generator deletes its test chats;
   - save the loop logs before a restore recreates the loop container.
+  - Benefit: valid figures at loads the 12-thread test machine cannot reach today.
+  - Risk that stopped it: none to the app; each needs test-machine time or a second machine.
+
+## Database statements per model call: reductions not pursued (2026-11-28)
+
+Measured on the test machine, one user, a statement trace of the loop process. One span is one
+model call with its tool step.
+
+Built on 11-28. A span went from 554 account-database, 234 agent-database and 124 `app.db`
+statements and 199 decryptions to about 459, 139, 65 and 171. What was built:
+
+- the shadow revision reads in fewer statements;
+- one statement per counted-document miss;
+- the run's tail delete only when needed;
+- the mode revision without the agent's modes and Main Chat;
+- deduplication settings without the mode;
+- Main Chat state in one statement;
+- `live_access` in one statement per database;
+- one access read per check;
+- no re-read of a run's stored input rows when its counter proves them;
+- the notice delete only when a notice can exist.
+
+The items below were weighed and not built. Savings are per span.
+
+- **Merging the model step's back-to-back saves** (dispatch fields, workflow record and the
+  pre-dispatch save).
+  - Benefit: about -44 account statements (estimate from the measured save shape), about 1-2 % of
+    loop processor time (estimate).
+  - Risk that stopped it: a stopped, paused or rebuilt run must keep exactly what it records today
+    (`dispatch_mode`, `context_controls`, `attempt`). That needs extra saves on four fence exits.
+    Two differences cannot be removed:
+    - when the run moved or was shut off at the fence, the dispatch fields would not be stored;
+    - the run's revision counter and update time would differ, because there are fewer saves.
+  - What would have to be true: fault-injection points inside the dispatch fence, so that
+    crash-point tests can prove the state before and after the merged save. None exist today.
+- **The dispatch fence's own repeated access reads** (the model grant, the candidate and the
+  deduplication fingerprint each read the caller's access again).
+  - Benefit: about -12 statements and -9 decryptions (estimate: three access reads), plus one model
+    grant read (-2 and -2).
+  - Risk that stopped it: one read at the last position would reorder the fence's decisions (stop
+    before restart and so on), and the dispatch fences must stay unchanged.
+- **Keeping an absent ability state** (and other absent counted documents) against its counter.
+  - Benefit: -11 account statements (estimate; the absent ability state is read 11 times per span,
+    measured).
+  - Risk that stopped it: the ability state decides tool availability. Keeping even a
+    counter-checked absence reuses an access input across steps. The step rules allow only
+    unused results, or reads in the same snapshot. Decided "not now".
+  - What would have to be true: an explicit rule allowing counter-checked reuse of availability
+    inputs, as is already done for present documents.
+- **Sampling or stopping the access-check shadow** (the revision vector read at every check).
+  - Benefit: about -37 statements after the 11-28 merge (about -100 before it; measured groups).
+  - Risk that stopped it: the shadow is the evidence for switching access checks to "decide once
+    per step". With fewer samples, a writer that changes an access record without moving its
+    revision could go unseen. Decided "no".
+- **A shutoff counter** (read the `control` record only when a new trigger counter moved).
+  - Benefit: -7 `app.db` statements and -7 decryptions (measured reads).
+  - Risk that stopped it: the shutoff stops all work. Reusing it against a counter adds a revision
+    write path, and a missed trigger would let work continue after a shutoff. Decided "no".
+- **Previous usage from the run instead of `run_view`** (design T8).
+  - Benefit: -9 account statements and -9 decryptions (measured reads).
+  - Risk that stopped it: some runs have no `run_view` (legacy-migrated runs, possibly older ones),
+    and a `run_view` holds the usage view of the release that wrote it. Reading the run instead
+    would count those runs' usage differently. Giving exactly today's answer needs the very read
+    it saves.
+- **Operator rules the built items rely on:**
+  - Restart the app after any database restore or manual SQLite edit. A save trusts a run's
+    stored rows when its counter equals a copy the running process kept, so a file replaced
+    under a running process is not noticed until a restart.
+  - Detection of row damage is delayed. Damage to stored rows that does not move the counter
+    (file damage, or a write with the counter trigger missing) is no longer refused at the next
+    save of the running process. It is refused at the next read by a fresh process, which
+    checks every row against the manifest.
