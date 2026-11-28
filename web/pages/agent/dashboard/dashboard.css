@@ -6,6 +6,8 @@
 .dash-status:empty { display: none; }
 .dash-heading { font-size: 14px; font-weight: 600; color: var(--fg-1); margin: 20px 0 8px; max-width: 750px; }
 .dash-list { max-width: 750px; }
+/* Each section is a borderless raised surface, like the shared card and the admin Dashboard tiles. */
+.ac-list.dash-list { border: none; border-radius: var(--r-lg); background: var(--bg-elev); box-shadow: var(--elevation-1-ambient), var(--elevation-1-drop), var(--elevation-1-contact); }
 .dash-row { flex-wrap: wrap; row-gap: 6px; }
 /* Read-only rows never expand: no chevron slot, so titles line up with their hints. */
 .ac-list .ac-ability-row.dash-row:not(.ac-saved-row)::before { display: none; }

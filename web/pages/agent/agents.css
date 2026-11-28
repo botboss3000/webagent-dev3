@@ -2343,7 +2343,6 @@ body.light-mode .agents-test-loop .lv-node.lv-error  { border-color: #cc4455 !im
 /* ── Create modal (removed — replaced by mock card) ── */
 
 /* ── Light mode ── */
-body.light-mode #tab-agents           { background: var(--bg-0); }
 
 body.light-mode .agent-card           { background: var(--bg-1); border-color: var(--border); }
 body.light-mode .agent-card:hover     { background: var(--bg-elev); border-color: var(--brand); }

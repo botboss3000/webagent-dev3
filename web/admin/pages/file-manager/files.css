@@ -92,9 +92,11 @@ body {
    the "Admin Tools stuck dark in light mode" bug.) The file-type icon palette
    (--files-icon-folder/-file) is theme-fixed on purpose. */
 
+/* The page itself is transparent so the shell's gradient shows through; the explorer,
+   tabs and editor keep their own surfaces. */
 #tab-admin-tools,
 #tab-explorer {
-  background: var(--files-bg);
+  background: transparent;
   color: var(--files-text);
   overflow: hidden;
 }
@@ -120,7 +122,7 @@ body {
   height: 100%;
   min-height: 0;
   position: relative;
-  background: var(--files-bg);
+  background: transparent;
   color: var(--files-text);
   font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
 }
@@ -656,7 +658,7 @@ body {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--files-bg);
+  background: transparent;
 }
 
 /* ── Tab bar (carousel with edge chevrons, no scrollbar) ──── */
