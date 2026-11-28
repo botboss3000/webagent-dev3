@@ -342,7 +342,7 @@ LOOP_DRAIN_STOP_SECONDS = 240
 RESTART_CAUSE = Path(CONFIG["runtime_root"]).parent / "control" / "restart-cause.json"
 # Replacement phases before any new consumer has passed its health check.
 ADOPTABLE_PHASES = ("promoting_checkout", "checking_api", "checking_loop")
-AUTO_RESTORE_PHASES = {"stopping_loop", "stopping_api", "switching_ui", "renaming_api", "activating_api", "starting_api",
+AUTO_RESTORE_PHASES = {"stopping_loop", "stopping_api", "switching_ui", "promoting_settings", "renaming_api", "activating_api", "starting_api",
                        "renaming_loop", "activating_loop", "starting_loop", "checking_api"}
 LOCAL_WORKSPACE = "71440aad-a6ba-4ba8-adc8-1fcf66250be6"
 WORKER_CONTROL = Path(CONFIG["worker_control"])
@@ -1527,6 +1527,22 @@ def pinned_directory(parent,name,owner=None):
         if fd is not None:os.close(fd)
         os.close(parent_fd)
 
+def replace_bytes(path, body, mode, owner=None):
+    """Write body to path through a same-folder temporary file and an atomic rename, with mode and, where this
+    account may set it, owner and group (uid, gid)."""
+    path = Path(path)
+    temporary = path.with_name(path.name + ".new-" + uuid.uuid4().hex)
+    try:
+        temporary.write_bytes(body)
+        os.chmod(temporary, mode)
+        if owner is not None:
+            with contextlib.suppress(PermissionError):
+                os.chown(temporary, *owner)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 class Runner:
     """Own fixed host recipes, confined snapshots, measured execution and verified publication effects."""
     def __init__(self, source=SOURCE, snapshot_helper=None, snapshot_socket=None):
@@ -1980,6 +1996,63 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         except (OSError, ValueError):
             pass
         return count
+
+    def promote_settings(self, before, after, settings, base, job_id):
+        """Write a release's changed live settings files (config/<module>/*.json) into the checkout while the
+        old containers are stopped and before the new ones start: the app reads the checkout copy first, so
+        promoting them after the start left a changed value unused until the next release (max_connected
+        384, 11-27). The bytes they replace are saved first so a rollback can put them back. Same checks as
+        the final promotion (an edit since the task began stops it); that promotion then finds them done."""
+        folder = Path(CONFIG["state_root"]) / "execution" / job_id
+        folder.mkdir(parents=True, exist_ok=True)
+        saved = {}
+        for name in settings:
+            path = self.source / name.removeprefix("v3/")
+            if path.is_file() and not path.is_symlink():
+                info = path.stat()
+                saved[name] = {"body": base64.b64encode(path.read_bytes()).decode(), "mode": info.st_mode & 0o777,
+                               "uid": info.st_uid, "gid": info.st_gid}
+            else:
+                saved[name] = None
+        promoted = {name: base64.b64encode(body).decode() for name, (_mode, body) in release.entries(after, context_digest).items() if name in settings}
+        replace_bytes(folder / "settings-before.json", json.dumps({"before": saved, "promoted": promoted}, sort_keys=True).encode(), 0o600)
+        count = release.promote_checkout(self.source, before, after, settings, context_digest, standalone=True, base_blob=base)
+        with contextlib.suppress(OSError, ValueError):
+            release.expose_live(self.source, release.live_patterns(release.entries(after, context_digest)))
+        return count
+
+    def restore_settings(self, job_id):
+        """Put back the settings files promote_settings replaced, but only where the checkout still holds the
+        promoted bytes (a later edit is never overwritten). Returns the restored names."""
+        record = self._settings_record(job_id)
+        restored = []
+        for name in self.promoted_settings_left(job_id):
+            before = record["before"][name]
+            target = self.source / name.removeprefix("v3/")
+            if before is None:
+                target.unlink(missing_ok=True)
+            else:
+                # Same mode, and owner and group where this account may set them (the app writes these files too).
+                replace_bytes(target, base64.b64decode(before["body"]), before["mode"], (before["uid"], before["gid"]))
+            restored.append(name)
+        if restored:
+            with contextlib.suppress(OSError, ValueError):
+                release.expose_live(self.source, release.live_patterns({release.LIVE_MANIFEST: (0o644, (self.source / "live-files.json").read_bytes())}))
+        return restored
+
+    def _settings_record(self, job_id):
+        path = Path(CONFIG["state_root"]) / "execution" / job_id / "settings-before.json"
+        return json.loads(path.read_text()) if path.is_file() else {"before": {}, "promoted": {}}
+
+    def promoted_settings_left(self, job_id):
+        """Settings files that still hold exactly the bytes promote_settings wrote for this job."""
+        record, left = self._settings_record(job_id), []
+        for name, promoted in record["promoted"].items():
+            target = self.source / name.removeprefix("v3/")
+            current = target.read_bytes() if target.is_file() and not target.is_symlink() else None
+            if current == base64.b64decode(promoted):
+                left.append(name)
+        return left
 
     def promote_live_ui(self, before, after, changed, base=None):
         # The app deliberately serves the checkout in live-editing mode.
@@ -4654,6 +4727,13 @@ class Broker:
             checkout = release.entries(self.runner.snapshot(), context_digest)
             files.update({name: value for name, value in checkout.items() if release.is_live(name, patterns)})
         return files
+
+    def _changed_settings(self, job, blob):
+        """The release's changed live settings files (live files under config/) of an isolated release."""
+        if not job.get("isolated"):
+            return []
+        patterns = release.live_patterns(release.entries(blob, context_digest))
+        return [name for name in job.get("changed_paths", ()) if name.startswith("v3/config/") and release.is_live(name, patterns)]
 
     def _task_base(self, job):
         """The task's base snapshot for a job, which live-file checks compare the checkout with."""
@@ -8523,6 +8603,12 @@ class Broker:
                 self._phase(job, "switching_ui")
                 with host_phase(job,"switching_ui"):
                     self.runner.activate_assets(job["job_id"])
+                settings = self._changed_settings(job, blob)
+                if settings:
+                    # Before the new containers start, so they read the released values (see promote_settings).
+                    self._phase(job, "promoting_settings")
+                    with host_phase(job, "promoting_settings"):
+                        self.runner.promote_settings(self._current_release_blob(), blob, settings, self._task_base(job), job["job_id"])
                 for role, name in zip(("api", "loop"), TARGETS):
                     self._phase(job, "renaming_" + role)
                     self.runner.rename(name, job["rollback"][role])
@@ -8762,6 +8848,7 @@ class Broker:
         # Held throughout, as operator recovery does, so readers see the outcome with its record.
         with self.lock:
             try:
+                # auto_restore_backend puts promoted settings back first (ui_publication._reconcile).
                 result = self.ui_publication.auto_restore_backend(job)
                 outcome = {"status": "restored", "restored_release_id": result.get("restored_release_id")}
                 self._sync_browser(job)

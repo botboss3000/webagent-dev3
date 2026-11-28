@@ -495,7 +495,7 @@ class CapturedBackendRestorationTests(ConcurrentUIEntryTests):
             if len(names)!=1:raise ValueError("Fixture identity unavailable")
             return names[0]
         stop,start,rename,create=self.runner.stop,self.runner.start,self.runner.rename,self.runner.create
-        self.runner.stop=lambda identity:stop(resolve(identity))
+        self.runner.stop=lambda identity,*timeout:stop(resolve(identity))  # the release passes a drain timeout too
         self.runner.start=lambda identity:start(resolve(identity))
         def move(identity,target):
             rename(resolve(identity),target);self.runner.containers[target]["Name"]="/"+target

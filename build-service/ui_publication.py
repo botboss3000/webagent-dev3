@@ -680,7 +680,18 @@ class UIPublication:
         discard=args["action"]=="discard_prepared_release"
         if backend:
             if active not in {job["job_id"],predecessor}:raise ValueError("Active pointer advanced; use a compensating release")
-            if not self.broker.runner.checkout_matches(before,job.get("changed_paths",())):raise ValueError("Checkout effects need reconciliation")
+            changed=list(job.get("changed_paths",()))
+            if restore and hasattr(self.broker.runner,"restore_settings"):
+                # Settings promoted before the start go back first, for the automatic and the operator restore
+                # alike. A failure is recorded and never blocks the container restore: only files that still hold
+                # exactly this job's recorded promoted bytes are left out of the checkout check below.
+                try:job["settings_restored"]=self.broker.runner.restore_settings(job["job_id"])
+                except Exception as error:job["settings_restore_error"]=str(error)[:300]
+                try:left=set(self.broker.runner.promoted_settings_left(job["job_id"]))
+                except Exception:left=set()  # unknown: the checkout check below decides, as before
+                changed=[path for path in changed if path not in left]
+                if left:job["settings_left_promoted"]=sorted(left)
+            if not self.broker.runner.checkout_matches(before,changed):raise ValueError("Checkout effects need reconciliation")
             self.release.verify_publication(self.assets/"releases"/job["job_id"],job["job_id"],job["inputs_sha256"])
             if restore:
                 bound=self.restore_captured_backend(job,folder,bound,digest,args["request_id"])
