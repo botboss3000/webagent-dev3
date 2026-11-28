@@ -40,9 +40,15 @@ impl<
     pub fn source_fence(&self) -> Result<String> {
         let app = self;
         let fresh = app.asset_catalog()?;
-        if fresh.version() != app.abilities.version()
-            || fresh.live_version() != app.abilities.live_version()
-        {
+        // LOOP-CPU fix 4 (i): each live version is computed once in this call (it was four times)
+        // and used only here; nothing is kept for the next call. Everything else stays fresh.
+        let (held_live, fresh_live) = (app.abilities.live_version(), fresh.live_version());
+        if source_changed(
+            app.abilities.version(),
+            fresh.version(),
+            &held_live,
+            &fresh_live,
+        ) {
             bail!("Context assets source changed");
         }
         let base = provider::Provider::instructions_for_snapshot(
@@ -53,15 +59,15 @@ impl<
         let engines = crate::components::catalog()?;
         let controls =
             crate::components::controls(crate::ports::AgentMetadata::root(app.store.records()))?;
-        Ok(crate::digest(&json!([
+        Ok(fence_digest(
             app.abilities.version(),
-            app.abilities.live_version(),
+            &held_live,
             fresh.version(),
-            fresh.live_version(),
-            base,
-            engines.revision,
-            controls
-        ])))
+            &fresh_live,
+            &base,
+            &engines.revision,
+            &controls,
+        ))
     }
     fn asset_identity(&self, run: &Value) -> Result<(String, String, String)> {
         webagent_context::assets::identity(run, self.store.current_user_id())
@@ -408,4 +414,138 @@ fn latest_mode_revision(history: &[Value]) -> Option<u64> {
             .as_u64()
             .or_else(|| output["output"]["revision"].as_u64())
     })
+}
+
+/// Whether the step's catalog (held) and the current one (fresh) differ: another release, or a
+/// changed live skill or tool body.
+fn source_changed(
+    held_version: &str,
+    fresh_version: &str,
+    held_live: &str,
+    fresh_live: &str,
+) -> bool {
+    fresh_version != held_version || fresh_live != held_live
+}
+
+/// The source fence key, in the order and shape it has always had.
+fn fence_digest(
+    held_version: &str,
+    held_live: &str,
+    fresh_version: &str,
+    fresh_live: &str,
+    base: &impl serde::Serialize,
+    engines_revision: &str,
+    controls: &impl serde::Serialize,
+) -> String {
+    crate::digest(&json!([
+        held_version,
+        held_live,
+        fresh_version,
+        fresh_live,
+        base,
+        engines_revision,
+        controls
+    ]))
+}
+
+#[cfg(test)]
+mod fence_tests {
+    use super::*;
+
+    /// The fence before fix 4 (i): the reference.
+    fn old_fence(
+        held: (&str, &dyn Fn() -> String),
+        fresh: (&str, &dyn Fn() -> String),
+        base: &Value,
+        engines_revision: &str,
+        controls: &Value,
+    ) -> Option<String> {
+        if fresh.0 != held.0 || fresh.1() != held.1() {
+            return None;
+        }
+        Some(crate::digest(&json!([
+            held.0,
+            held.1(),
+            fresh.0,
+            fresh.1(),
+            base.clone(),
+            engines_revision,
+            controls.clone()
+        ])))
+    }
+
+    fn new_fence(
+        held: (&str, &dyn Fn() -> String),
+        fresh: (&str, &dyn Fn() -> String),
+        base: &Value,
+        engines_revision: &str,
+        controls: &Value,
+    ) -> Option<String> {
+        let (held_live, fresh_live) = (held.1(), fresh.1());
+        if source_changed(held.0, fresh.0, &held_live, &fresh_live) {
+            return None;
+        }
+        Some(fence_digest(
+            held.0,
+            &held_live,
+            fresh.0,
+            &fresh_live,
+            base,
+            engines_revision,
+            controls,
+        ))
+    }
+
+    /// LOOP-CPU fix 4 (i): the fence answers exactly as before for an unchanged source, a skill
+    /// changed between step top and dispatch, and a release switch; each live version is
+    /// computed once per call instead of up to twice per side.
+    #[test]
+    fn the_fence_is_unchanged_with_each_live_version_computed_once() {
+        let base = json!("base instructions");
+        let controls = json!({"revision": 3});
+        fn counting<'a>(
+            calls: &'a std::cell::Cell<u32>,
+            text: &'static str,
+        ) -> impl Fn() -> String + 'a {
+            move || {
+                calls.set(calls.get() + 1);
+                text.to_owned()
+            }
+        }
+        let calls = std::cell::Cell::new(0);
+        let (same_a, same_b) = (counting(&calls, "skills-1"), counting(&calls, "skills-1"));
+        let (old_a, old_b) = (counting(&calls, "skills-1"), counting(&calls, "skills-1"));
+        // Unchanged source: the same key as before.
+        let new_key = new_fence(("r1", &same_a), ("r1", &same_b), &base, "e1", &controls);
+        let new_calls = calls.replace(0);
+        let old_key = old_fence(("r1", &old_a), ("r1", &old_b), &base, "e1", &controls);
+        let old_calls = calls.replace(0);
+        assert!(new_key.is_some());
+        assert_eq!(new_key, old_key);
+        assert_eq!((new_calls, old_calls), (2, 4));
+        // A different engine revision or controls still changes the key.
+        assert_ne!(
+            new_fence(("r1", &same_a), ("r1", &same_b), &base, "e2", &controls),
+            old_key
+        );
+        // A skill changed between step top and dispatch: refused, as before.
+        let changed = counting(&calls, "skills-2");
+        assert_eq!(
+            new_fence(("r1", &same_a), ("r1", &changed), &base, "e1", &controls),
+            None
+        );
+        assert_eq!(
+            old_fence(("r1", &same_a), ("r1", &changed), &base, "e1", &controls),
+            None
+        );
+        // A release switch: refused, as before.
+        assert_eq!(
+            new_fence(("r1", &same_a), ("r2", &same_b), &base, "e1", &controls),
+            None
+        );
+        assert_eq!(
+            old_fence(("r1", &same_a), ("r2", &same_b), &base, "e1", &controls),
+            None
+        );
+    }
 }

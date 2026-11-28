@@ -2738,10 +2738,15 @@ impl<
                 // lacks is switched off here.
                 app.hide_without_model_role(&agent_id, &mut visibility, &ability_state)
                     .await?;
-                let ability_state = app.abilities.selected_state(
+                // LOOP-CPU fix 2: one read of what decides "installed" (drift, live module and
+                // MCP names) for this step's selection, gates, description and guidance, so they
+                // agree; the next step reads it again. Execution-time tool decisions read their own.
+                let presence = app.abilities.step_presence();
+                let ability_state = app.abilities.selected_state_in(
                     &visibility,
                     &ability_state,
                     &run["loaded_abilities"],
+                    &presence,
                 );
                 let mode = app.session_mode_in(&sid, call_context.as_ref()).await?;
                 // CONTEXT-ASSET-KEY: include full freshly resolved access (including
@@ -2777,9 +2782,12 @@ impl<
                 }
                 let assembled_asset_key = prepared_asset_key;
                 // Every enabled tool is decided below; gate them all in one pass.
-                let gates =
-                    app.abilities
-                        .tool_gates(&visibility, &ability_state, &run["loaded_abilities"]);
+                let gates = app.abilities.tool_gates_in(
+                    &visibility,
+                    &ability_state,
+                    &run["loaded_abilities"],
+                    &presence,
+                );
                 let mut schemas =
                     webagent_abilities::ToolGate::offered(all_schemas.clone(), &gates);
                 // Core tools are offered without loading their ability.
@@ -2839,15 +2847,18 @@ impl<
                         }
                     })
                     .collect::<Vec<_>>();
-                let mut entries = app.abilities.catalog_with(&visibility, &ability_state);
+                let mut entries =
+                    app.abilities
+                        .catalog_with_in(&visibility, &ability_state, &presence);
                 entries.retain_mut(|entry| app.filter_ability_entry_gated(&access, entry, &gates));
-                let mut guidance_blocks = app.abilities.capability_guidance(
+                let mut guidance_blocks = app.abilities.capability_guidance_in(
                     &entries,
                     &schemas,
                     &visibility,
                     &ability_state,
                     &run["loaded_abilities"],
                     &run["loaded_skills"],
+                    &presence,
                 );
                 // A release elsewhere can change skills mid-read; retry before pausing the run.
                 let mut guidance_read = Err(anyhow::anyhow!("Skill guidance unavailable"));

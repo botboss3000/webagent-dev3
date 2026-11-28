@@ -18,7 +18,7 @@ pub mod tool_retention;
 pub mod user_files;
 pub use cache::CatalogCache;
 pub use catalog::{
-    near_word, public_context, search_words, AbilityContext, AbilityInclusion, Catalog,
+    near_word, public_context, search_words, AbilityContext, AbilityInclusion, Catalog, Presence,
     SkillInclusion, ToolGate,
 };
 pub use ports::Host;

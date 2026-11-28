@@ -152,6 +152,86 @@ impl webagent_abilities::Host for NativeHost {
 
 #[cfg(test)]
 mod tests {
+    /// LOOP-CPU fix 2 (1): for the shipped catalog, the step's shared read gives exactly what the
+    /// separate computations give: selection, gates (every ability tool plus module, MCP and
+    /// unknown names), description and guidance, for several visibilities and loaded states.
+    #[test]
+    fn one_step_presence_equals_the_separate_reads_on_the_shipped_catalog() {
+        use serde_json::{json, Value};
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/abilities"));
+        let catalog = crate::abilities::Catalog::load(root)
+            .or_else(|_| crate::abilities::Catalog::load_current(root))
+            .expect("shipped catalog loads");
+        let ids: Vec<Value> = catalog
+            .catalog_with(&json!({}), &json!({}))
+            .iter()
+            .map(|entry| entry["id"].clone())
+            .collect();
+        let on_request: serde_json::Map<String, Value> = ids
+            .iter()
+            .filter_map(|id| id.as_str().map(|id| (id.to_owned(), json!("on_request"))))
+            .collect();
+        let mut names: Vec<String> = crate::tools::native_schemas()
+            .iter()
+            .chain(crate::mcp::all_schemas().iter())
+            .chain(crate::modules::schemas().iter())
+            .filter_map(|schema| schema["name"].as_str().map(str::to_owned))
+            .collect();
+        names.extend(["", "unknown_tool", "file_rea"].map(str::to_owned));
+        for (visibility, state, loaded) in [
+            (json!({}), json!({}), json!([])),
+            (Value::Null, Value::Null, Value::Null),
+            (
+                json!({"visibility": on_request}),
+                json!({"active": []}),
+                json!(ids),
+            ),
+        ] {
+            let step = crate::abilities::Catalog::step_presence();
+            let selected = catalog.selected_state_in(&visibility, &state, &loaded, &step);
+            assert_eq!(
+                selected,
+                catalog.selected_state(&visibility, &state, &loaded)
+            );
+            let gates = catalog.tool_gates_in(&visibility, &selected, &loaded, &step);
+            let separate = catalog.tool_gates(&visibility, &selected, &loaded);
+            for name in &names {
+                assert_eq!(
+                    gates
+                        .get(name)
+                        .map(|gate| (gate.installed, gate.available, gate.visible)),
+                    separate
+                        .get(name)
+                        .map(|gate| (gate.installed, gate.available, gate.visible)),
+                    "{name:?}"
+                );
+            }
+            assert_eq!(gates.len(), separate.len());
+            let entries = catalog.catalog_with_in(&visibility, &selected, &step);
+            assert_eq!(entries, catalog.catalog_with(&visibility, &selected));
+            let schemas = catalog.all_schemas();
+            let skills = json!([]);
+            assert_eq!(
+                catalog.capability_guidance_in(
+                    &entries,
+                    &schemas,
+                    &visibility,
+                    &selected,
+                    &loaded,
+                    &skills,
+                    &step
+                ),
+                catalog.capability_guidance(
+                    &entries,
+                    &schemas,
+                    &visibility,
+                    &selected,
+                    &loaded,
+                    &skills
+                )
+            );
+        }
+    }
     /// LOOP-CPU fix 1, the gate: the catalog's tool-name lookup (core name set + live module and
     /// MCP names) answers exactly as the old scan of the whole native schema list did, for every
     /// core, administrator, module and MCP tool name and for unknown and near-miss names.

@@ -18,6 +18,40 @@ pub trait Catalog: Clone + Send + Sync + 'static {
         loaded_skills: &Value,
     ) -> Vec<webagent_capability_contracts::Guidance>;
     fn catalog_with(&self, visibility: &Value, state: &Value) -> Vec<Value>;
+    /// LOOP-CPU fix 2: what decides "installed" (drift, live module and MCP names), read once at
+    /// the run step's top for that step's selection, gates, description and guidance below.
+    fn step_presence(&self) -> webagent_abilities::Presence;
+    fn selected_state_in(
+        &self,
+        visibility: &Value,
+        state: &Value,
+        loaded: &Value,
+        presence: &webagent_abilities::Presence,
+    ) -> Value;
+    fn tool_gates_in(
+        &self,
+        visibility: &Value,
+        state: &Value,
+        loaded: &Value,
+        presence: &webagent_abilities::Presence,
+    ) -> std::collections::BTreeMap<String, webagent_abilities::ToolGate>;
+    fn catalog_with_in(
+        &self,
+        visibility: &Value,
+        state: &Value,
+        presence: &webagent_abilities::Presence,
+    ) -> Vec<Value>;
+    #[allow(clippy::too_many_arguments)]
+    fn capability_guidance_in(
+        &self,
+        entries: &[Value],
+        schemas: &[Value],
+        visibility: &Value,
+        state: &Value,
+        loaded: &Value,
+        loaded_skills: &Value,
+        presence: &webagent_abilities::Presence,
+    ) -> Vec<webagent_capability_contracts::Guidance>;
     fn context_inclusion(
         &self,
         entries: &[Value],
@@ -92,6 +126,58 @@ impl<H: webagent_abilities::Host> Catalog for webagent_abilities::Catalog<H> {
     }
     fn catalog_with(&self, visibility: &Value, state: &Value) -> Vec<Value> {
         webagent_abilities::Catalog::<H>::catalog_with(self, visibility, state)
+    }
+    fn step_presence(&self) -> webagent_abilities::Presence {
+        webagent_abilities::Catalog::<H>::step_presence()
+    }
+    fn selected_state_in(
+        &self,
+        visibility: &Value,
+        state: &Value,
+        loaded: &Value,
+        presence: &webagent_abilities::Presence,
+    ) -> Value {
+        webagent_abilities::Catalog::<H>::selected_state_in(
+            self, visibility, state, loaded, presence,
+        )
+    }
+    fn tool_gates_in(
+        &self,
+        visibility: &Value,
+        state: &Value,
+        loaded: &Value,
+        presence: &webagent_abilities::Presence,
+    ) -> std::collections::BTreeMap<String, webagent_abilities::ToolGate> {
+        webagent_abilities::Catalog::<H>::tool_gates_in(self, visibility, state, loaded, presence)
+    }
+    fn catalog_with_in(
+        &self,
+        visibility: &Value,
+        state: &Value,
+        presence: &webagent_abilities::Presence,
+    ) -> Vec<Value> {
+        webagent_abilities::Catalog::<H>::catalog_with_in(self, visibility, state, presence)
+    }
+    fn capability_guidance_in(
+        &self,
+        entries: &[Value],
+        schemas: &[Value],
+        visibility: &Value,
+        state: &Value,
+        loaded: &Value,
+        loaded_skills: &Value,
+        presence: &webagent_abilities::Presence,
+    ) -> Vec<webagent_capability_contracts::Guidance> {
+        webagent_abilities::Catalog::<H>::capability_guidance_in(
+            self,
+            entries,
+            schemas,
+            visibility,
+            state,
+            loaded,
+            loaded_skills,
+            presence,
+        )
     }
     fn context_inclusion(
         &self,

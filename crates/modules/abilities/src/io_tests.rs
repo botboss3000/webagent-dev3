@@ -129,6 +129,51 @@ fn a_build_without_the_administrator_tier_skips_its_group() {
     TIER.with(|tier| tier.set(true));
     assert!(!catalog.unwrap().known("build_tools"));
 }
+/// LOOP-CPU fix 2: the run step reads what decides "installed" once (`step_presence`) and
+/// passes it to its selection, gates, description and guidance. (2) A module removed or an MCP
+/// server gone between two steps is absent in the second step: nothing is kept across steps.
+/// (3) Within one step the description and the gates come from the same set, even when the live
+/// tools change halfway through that step.
+#[test]
+fn one_step_reads_presence_once_and_the_next_step_reads_it_again() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("Custom/live_fixture");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("live_fixture.json"),
+        json!({"display_name":"Live fixture","kind":"ability","description":"Live tool fixture",
+            "readiness":"ready","tools":["live_tool"]})
+        .to_string(),
+    )
+    .unwrap();
+    LIVE.with(|live| *live.borrow_mut() = ["live_tool".to_owned()].into());
+    let catalog = Catalog::<Fixture>::load(root.path()).unwrap();
+    let (none, loaded) = (json!({}), json!([]));
+    let listed = |entries: &[Value]| entries.iter().any(|entry| entry["id"] == "live_fixture");
+    // Step 1: the module (or MCP server) offers the tool.
+    let step = Catalog::<Fixture>::step_presence();
+    let state = catalog.selected_state_in(&none, &none, &loaded, &step);
+    // (3) The tool goes away halfway through step 1: the step's description and gates still
+    // agree with each other (both from the step's one read)...
+    LIVE.with(|live| live.borrow_mut().clear());
+    let gates = catalog.tool_gates_in(&none, &state, &loaded, &step);
+    let entries = catalog.catalog_with_in(&none, &state, &step);
+    assert!(gates["live_tool"].installed);
+    assert!(listed(&entries));
+    // ...while a separate fresh read in the middle of the step would already disagree.
+    assert!(!catalog.tool_gates(&none, &state, &loaded)["live_tool"].installed);
+    // (2) Step 2 reads again: the removed tool is absent from gates and description.
+    let next = Catalog::<Fixture>::step_presence();
+    let state = catalog.selected_state_in(&none, &none, &loaded, &next);
+    assert!(!catalog.tool_gates_in(&none, &state, &loaded, &next)["live_tool"].installed);
+    assert!(!listed(&catalog.catalog_with_in(&none, &state, &next)));
+    // Back again in step 3: present again; nothing was kept from step 2 either.
+    LIVE.with(|live| *live.borrow_mut() = ["live_tool".to_owned()].into());
+    let third = Catalog::<Fixture>::step_presence();
+    assert!(catalog.tool_gates_in(&none, &state, &loaded, &third)["live_tool"].installed);
+    assert!(listed(&catalog.catalog_with_in(&none, &state, &third)));
+    LIVE.with(|live| live.borrow_mut().clear());
+}
 fn package(root: &Path) -> PathBuf {
     let path = root.join("Custom/fixture_echo");
     std::fs::create_dir_all(path.join("skills")).unwrap();

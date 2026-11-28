@@ -168,9 +168,11 @@ fn valid_hex_color(color: &str) -> bool {
     })
 }
 
-/// What `Catalog::installed` reads besides the catalog itself, read once per view (LOOP-CPU
-/// fix 1): the checkout's drift and the live optional tool names (modules, MCP).
-pub(crate) struct Presence {
+/// What `Catalog::installed` reads besides the catalog itself (LOOP-CPU fix 1): the checkout's
+/// drift and the live optional tool names (modules, MCP). Read once per view, or once per run
+/// step for the step's description and gates (fix 2, `Catalog::step_presence`); never kept
+/// from one step to the next.
+pub struct Presence {
     drift: std::sync::Arc<crate::drift::Drift>,
     live: std::collections::HashSet<String>,
 }
@@ -1497,6 +1499,13 @@ impl<H: Host> Catalog<H> {
             live: H::live_tool_names(),
         }
     }
+    /// LOOP-CPU fix 2: the step's one read of what decides "installed" (drift, live module and
+    /// MCP names). The run step takes it at its top and passes it to `selected_state_in`,
+    /// `tool_gates_in`, `catalog_with_in` and `capability_guidance_in`, so the step's description
+    /// and gates come from the same set. The per-tool decision at execution time does not use it.
+    pub fn step_presence() -> Presence {
+        Self::presence()
+    }
     /// Whether `name` can run; a tool the checkout turned off cannot.
     fn installed(&self, name: &str) -> bool {
         self.installed_with(name, &Self::presence())
@@ -1750,7 +1759,16 @@ impl<H: Host> Catalog<H> {
     }
 
     pub fn catalog_with(&self, visibility: &Value, state: &Value) -> Vec<Value> {
-        let presence = Self::presence();
+        self.catalog_with_in(visibility, state, &Self::presence())
+    }
+
+    /// [`Self::catalog_with`] for the step's one `Presence` (fix 2).
+    pub fn catalog_with_in(
+        &self,
+        visibility: &Value,
+        state: &Value,
+        presence: &Presence,
+    ) -> Vec<Value> {
         self.abilities
             .iter()
             .filter(|ability| {
@@ -1758,11 +1776,11 @@ impl<H: Host> Catalog<H> {
                     && !Self::is_off(visibility, &ability.id)
                     && !Self::suppressed(state, &ability.id)
                     && ability.tools.iter().any(|name| {
-                        self.installed_with(name, &presence)
+                        self.installed_with(name, presence)
                             && Self::tool_mode(visibility, name) != "off"
                     })
             })
-            .map(|ability| self.describe(ability, visibility, state, &presence))
+            .map(|ability| self.describe(ability, visibility, state, presence))
             .collect()
     }
 
@@ -1958,8 +1976,18 @@ impl<H: Host> Catalog<H> {
         state: &Value,
         loaded: &Value,
     ) -> BTreeMap<String, ToolGate> {
-        let state = self.selected_state(visibility, state, loaded);
-        let presence = Self::presence();
+        self.tool_gates_in(visibility, state, loaded, &Self::presence())
+    }
+
+    /// [`Self::tool_gates`] for the step's one `Presence` (fix 2).
+    pub fn tool_gates_in(
+        &self,
+        visibility: &Value,
+        state: &Value,
+        loaded: &Value,
+        presence: &Presence,
+    ) -> BTreeMap<String, ToolGate> {
+        let state = self.selected_state_in(visibility, state, loaded, presence);
         let mut gates: BTreeMap<String, ToolGate> = BTreeMap::new();
         for ability in self
             .abilities
@@ -1969,7 +1997,7 @@ impl<H: Host> Catalog<H> {
             let open = Self::available(ability, visibility, &state);
             for name in &ability.tools {
                 let gate = gates.entry(name.clone()).or_insert_with(|| ToolGate {
-                    installed: self.installed_with(name, &presence),
+                    installed: self.installed_with(name, presence),
                     ..ToolGate::default()
                 });
                 if gate.installed {
@@ -2112,7 +2140,17 @@ impl<H: Host> Catalog<H> {
     /// This never changes saved session state or overrides Off, suppression,
     /// executable presence, tool modes, policy, or caller permission checks.
     pub fn selected_state(&self, visibility: &Value, state: &Value, loaded: &Value) -> Value {
-        let presence = Self::presence();
+        self.selected_state_in(visibility, state, loaded, &Self::presence())
+    }
+
+    /// [`Self::selected_state`] for the step's one `Presence` (fix 2).
+    pub fn selected_state_in(
+        &self,
+        visibility: &Value,
+        state: &Value,
+        loaded: &Value,
+        presence: &Presence,
+    ) -> Value {
         let mut selected = state.clone();
         if !selected.is_object() {
             selected = json!({});
@@ -2124,7 +2162,7 @@ impl<H: Host> Catalog<H> {
                 || Self::is_off(visibility, &ability.id)
                 || Self::suppressed(state, &ability.id)
                 || !ability.tools.iter().any(|tool| {
-                    self.installed_with(tool, &presence)
+                    self.installed_with(tool, presence)
                         && Self::tool_mode(visibility, tool) != "off"
                 })
             {
@@ -2153,8 +2191,30 @@ impl<H: Host> Catalog<H> {
         _loaded: &Value,
         loaded_skills: &Value,
     ) -> Vec<webagent_capability_contracts::Guidance> {
+        self.capability_guidance_in(
+            entries,
+            schemas,
+            visibility,
+            state,
+            _loaded,
+            loaded_skills,
+            &Self::presence(),
+        )
+    }
+
+    /// [`Self::capability_guidance`] for the step's one `Presence` (fix 2).
+    #[allow(clippy::too_many_arguments)]
+    pub fn capability_guidance_in(
+        &self,
+        entries: &[Value],
+        schemas: &[Value],
+        visibility: &Value,
+        state: &Value,
+        _loaded: &Value,
+        loaded_skills: &Value,
+        presence: &Presence,
+    ) -> Vec<webagent_capability_contracts::Guidance> {
         use webagent_capability_contracts::{Guidance, GuidanceKind};
-        let presence = Self::presence();
         let sent = schemas
             .iter()
             .filter_map(|schema| schema["name"].as_str())
@@ -2180,7 +2240,7 @@ impl<H: Host> Catalog<H> {
                 .filter_map(|tool| tool["name"].as_str())
                 .filter(|name| {
                     ability.tools.iter().any(|tool| tool.as_str() == *name)
-                        && self.installed_with(name, &presence)
+                        && self.installed_with(name, presence)
                         && Self::tool_mode(visibility, name) != "off"
                 })
                 .collect::<HashSet<_>>();
@@ -3425,7 +3485,10 @@ pub mod registered_tests {
                 assert!(!Catalog::<H>::tool_supported_now(tool));
             }
             for name in &base.tools {
-                assert!(Catalog::<H>::tool_supported_now(name), "Unwired Base tool: {name}");
+                assert!(
+                    Catalog::<H>::tool_supported_now(name),
+                    "Unwired Base tool: {name}"
+                );
             }
             assert!(!catalog
                 .abilities
