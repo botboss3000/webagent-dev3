@@ -1,6 +1,8 @@
 // Presented panels (choice, form, status, to-do cards) belong to the run that made them: each sits
-// after the run's row at or before its stored position (`after_seq`), else the run's last row. A
-// panel whose run is not drawn yet waits hidden while older rows are still undrawn.
+// after the run's row at or before its stored position (`after_seq`), else the run's last row.
+// A run with no drawn row (its user message was itself a panel's answer and it wrote no reply)
+// places the panel after the last row of any run at or before `after_seq`. A panel with no place
+// yet waits hidden while older rows are still undrawn.
 
 /** Moves every panel card in `list` to its place. `hasEarlier()` tells whether older rows are undrawn. */
 export function placeCards(list, hasEarlier = () => false) {
@@ -14,6 +16,9 @@ export function placeCards(list, hasEarlier = () => false) {
     let after;
     if (afterSeq > 0) for (const row of rows) if (Number(row.dataset.seq) <= afterSeq) after = row;
     after ||= rows.at(-1);
+    if (!after && afterSeq > 0) {
+      for (const node of list.children) if (!node.dataset.componentId && Number(node.dataset.seq) <= afterSeq) after = node;
+    }
     if (!after) { card.hidden = hasEarlier(); continue; }
     card.hidden = false;
     const anchor = chained.get(after) || after;

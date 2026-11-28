@@ -121,6 +121,8 @@ body:has(.v3-reply-panel :is(input:not([type=radio],[type=checkbox],[type=file])
 .v3-reply-prompt{margin:4px 0 0}
 /* In the transcript a presented panel sits in the agent column at the card width. */
 .chat-panel-card { display: flex; justify-content: flex-start; }
+/* A panel waiting for older rows to be drawn keeps its place hidden; display above would show it. */
+.chat-panel-card[hidden] { display: none; }
 .chat-panel-card > .chat-action { margin: 6px 0; }
 .chat-progress-root #chat-action-panel { width: 100%; pointer-events: auto; }
 

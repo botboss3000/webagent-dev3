@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { nearDuplicate } from './live-slot.js';
 import { answeredRuns, createAnswerFilter } from './answers.js';
 import { createHistorySync } from './history-sync.js';
+import { placeCards } from './placement.js';
 
 test('near duplicates need the configured share of distinct words, and 0 turns the check off', () => {
   assert.equal(nearDuplicate('the build passed today', 'The build passed today!', 0.9), true);
@@ -38,4 +39,32 @@ test('a higher history revision reopens the session once, and a snapshot of anot
   sync.destroy();
   sync.changed({ history_revision: 9 });
   assert.equal(reopened, 1);
+});
+
+// A minimal list of rows: enough of the DOM for placeCards (children, dataset, after, nextElementSibling).
+function fakeList(specs) {
+  const list = { children: [] };
+  const make = (dataset) => {
+    const node = { dataset, hidden: false };
+    Object.defineProperty(node, 'nextElementSibling', { get: () => list.children[list.children.indexOf(node) + 1] || null });
+    node.after = (other) => {
+      list.children.splice(list.children.indexOf(other), 1);
+      list.children.splice(list.children.indexOf(node) + 1, 0, other);
+    };
+    return node;
+  };
+  list.children.push(...specs.map(make));
+  return list;
+}
+
+test('a panel whose run drew no row sits by its stored position, not at the end', () => {
+  const list = fakeList([
+    { runId: 'a', seq: '1' }, { runId: 'a', seq: '2' },
+    { runId: 'c', seq: '9' },
+    // Run b's user message was a panel answer (left out) and it wrote no reply.
+    { componentId: 'p', componentRun: 'b', componentAfter: '4', componentCreated: '1' },
+  ]);
+  placeCards(list);
+  assert.deepEqual(list.children.map((node) => node.dataset.componentId || node.dataset.seq), ['1', '2', 'p', '9']);
+  assert.equal(list.children[2].hidden, false);
 });
