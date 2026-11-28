@@ -122,3 +122,6 @@ body:has(.v3-reply-panel :is(input:not([type=radio],[type=checkbox],[type=file])
 .chat-panel-card { display: flex; justify-content: flex-start; }
 .chat-panel-card > .chat-action { margin: 6px 0; }
 .chat-progress-root #chat-action-panel { width: 100%; pointer-events: auto; }
+
+/* The cards hide themselves with [hidden]; the chat surface has no global [hidden] rule. */
+#chat-action-panel [hidden] { display: none !important; }

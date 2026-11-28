@@ -5,6 +5,7 @@
 // .chat-action card, so every panel shares one look.
 
 import { mountChatActionPanel, createChatAction } from '../../../ui/chat/core/chat-action-panel.js';
+import { api } from '../../shell/api.js';
 import { buildReplyForm } from '../../../ui/chat/core/reply-panel.js';
 import { createRecoveryDetails } from '../../../ui/chat/core/recovery-details.js';
 
@@ -31,7 +32,7 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh })
   band.append(host);
   const note = (message) => console.warn('chat:', message);
   const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (error) { note(error.message); } };
-  const actions = mountChatActionPanel({ root: surface, guard, request: null, note });
+  const actions = mountChatActionPanel({ root: surface, guard, request: api, note });
   const expandedApprovals = new Set();
   const expandedRecovery = new Set();
   const key = (text) => text + ':' + crypto.randomUUID();
