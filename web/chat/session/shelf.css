@@ -107,3 +107,11 @@
   margin: var(--space-3);
   color: var(--fg-3);
 }
+
+.chat-shelf-actions {
+  padding: 0 var(--space-4) var(--space-2);
+}
+
+.chat-shelf-actions .chat-share-controls {
+  flex-wrap: wrap;
+}

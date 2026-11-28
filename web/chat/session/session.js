@@ -67,8 +67,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     surface, band: progress.band, list: transcript.querySelector('#chat-messages-inner') || transcript,
     sessionId: session.id, client, refresh: () => progress.poll(),
   });
-  // Share, Request help and Agent active sit beside the session title; their status line and
-  // invitation dialog use the band and the surface.
+  // Share, Request help and Agent active for the open session; their status line and invitation
+  // dialog use the band and the surface.
   const sheet = new URL('../sharing/sharing.css', import.meta.url).href;
   if (!document.querySelector(`link[href="${sheet}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: sheet }));
   const sharing = mountSharedChat({
@@ -79,7 +79,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const shareSlot = document.createElement('span');
   shareSlot.className = 'chat-share-controls';
   shareSlot.append(...Object.values(sharing.controls));
-  surface.querySelector('[data-chat-control="session-title"]')?.before(shareSlot);
+  // The shelf shows them for the open session (a phone header has no room beside the title).
+  surface.shareControls = shareSlot;
   void sharing.open(session.id).catch(() => {});
   const seen = (data) => {
     runs = new Map((data.runs || []).map((run) => [run.id, run.status]));
@@ -147,6 +148,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     composer.removeEventListener('keydown', onKey);
     sharing.destroy();
     shareSlot.remove();
+    if (surface.shareControls === shareSlot) surface.shareControls = null;
     awake.destroy();
     panels.destroy();
     progress.destroy();

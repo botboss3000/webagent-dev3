@@ -75,6 +75,7 @@ export async function mountChat(host, mount = 'desktop', agent = '') {
       agentId,
       current: host.dataset.session,
       trigger: event.target,
+      actions: host.shareControls,
       select: (item) => { if (item.id !== host.dataset.session) attach(item); },
     }));
   }, { signal });

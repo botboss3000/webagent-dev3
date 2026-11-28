@@ -44,7 +44,7 @@ export function closeShelf() {
  * Opens the shelf for `agentId`, marking `current`. `select(item)` receives the chosen session
  * row; `trigger` is the header control, which gets focus back on close.
  */
-export function openShelf({ agentId, current, select, trigger }) {
+export function openShelf({ agentId, current, select, trigger, actions }) {
   if (open) return;
   for (const href of STYLES) {
     if (!document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
@@ -80,7 +80,12 @@ export function openShelf({ agentId, current, select, trigger }) {
   status.className = 'chat-shelf-status';
   status.textContent = 'Loading sessions…';
   list.append(status);
-  shelf.append(head, list);
+  shelf.append(head);
+  // The open session's own actions (Share, Request help, Agent active) sit under the heading.
+  const actionRow = document.createElement('div');
+  actionRow.className = 'chat-shelf-actions';
+  if (actions) { actionRow.append(actions); shelf.append(actionRow); }
+  shelf.append(list);
   document.body.append(backdrop, shelf);
   // A forced layout gives the closed position a frame to slide from; requestAnimationFrame
   // is not used because a hidden tab never runs it.
@@ -95,6 +100,7 @@ export function openShelf({ agentId, current, select, trigger }) {
     clearInterval(timer);
     document.removeEventListener('keydown', onKey);
     trigger?.setAttribute('aria-expanded', 'false');
+    actions?.remove();
     backdrop.remove();
     shelf.remove();
     trigger?.focus();
