@@ -74,6 +74,8 @@
 
 .chat-shelf-row {
   display: flex;
+  align-items: center;
+  gap: var(--space-3);
   width: 100%;
   min-height: 52px;
   padding: var(--space-2) var(--space-3);

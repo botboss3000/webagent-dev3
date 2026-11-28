@@ -7,6 +7,7 @@ import { api } from '../../shell/api.js';
 import { createChatClient } from '../../../ui/chat/core/client.js';
 import { mountProgress } from './progress.js';
 import { mountPanels } from '../panels/panels.js';
+import { mountScreenAwake } from '../../../ui/chat/screen-awake/screen-awake.js';
 
 // Markdown for agent replies; the libraries stay in ui/vendor/ until ui/ is retired.
 const LIBRARIES = ['/ui/vendor/marked.min.js', '/ui/vendor/purify.min.js'];
@@ -52,8 +53,12 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     cacheUser: () => me.user_id || me.user || '',
   });
   let runs = new Map();
+  // Keeps a phone's screen on (dimmed) while a run works, as the old chat did; default policy.
+  const awake = mountScreenAwake(surface);
+  awake.select(session.id);
   let panels = null;
   const progress = mountProgress(surface, session.id, me, client, (data) => {
+    awake.runs(data.runs || []);
     panels?.runs(data.runs || []);
     panels?.components(data.components);
   });
@@ -64,6 +69,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const seen = (data) => {
     runs = new Map((data.runs || []).map((run) => [run.id, run.status]));
     progress.runs(data.runs || []);
+    awake.runs(data.runs || []);
     panels.runs(data.runs || []);
     panels.components(data.components);
   };
@@ -124,6 +130,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   return () => {
     composer.removeEventListener('click', onClick);
     composer.removeEventListener('keydown', onKey);
+    awake.destroy();
     panels.destroy();
     progress.destroy();
     client.disconnect();

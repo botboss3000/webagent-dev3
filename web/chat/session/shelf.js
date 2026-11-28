@@ -5,7 +5,11 @@
 
 import { api } from '../../shell/api.js';
 import { icon } from '../../components/icon/icon.js';
-import { createBlock, fillBlock, setFlagCatalog, tickTimes } from '../../../ui/chat/controls/session-dropdown/row.js';
+import { createBlock, fillBlock, isLive, setFlagCatalog, tickTimes } from '../../../ui/chat/controls/session-dropdown/row.js';
+
+// The agent avatar and its Main Chat and live-run treatments come from the session list styles.
+const STYLES = ['session-list.css', 'menu.css'].map((name) => `/ui/chat/controls/session-dropdown/${name}`)
+  .concat('/ui/chat/main-chat-avatar/main-chat-avatar.css');
 
 let open = null;
 
@@ -22,7 +26,12 @@ function rowFor(item, current) {
   row.className = 'chat-shelf-row';
   row.dataset.id = item.id;
   if (item.id === current) row.setAttribute('aria-current', 'true');
-  row.append(fillBlock(createBlock(), item, item.main_chat ? 'Main Chat' : item.title || 'New Session'));
+  // The agent avatar at the left, as the session dropdown and the Sessions page draw it.
+  const avatar = document.createElement('span');
+  avatar.className = 'session-row-agent-icon' + (item.main_chat === true ? ' session-row-agent-main' : item.pinned ? ' sess-title-agent-warning' : '') + (isLive(item) ? ' session-row-agent-running' : '');
+  avatar.setAttribute('aria-hidden', 'true');
+  avatar.innerHTML = '<i data-lucide="bot" style="width:18px;height:18px"></i>';
+  row.append(avatar, fillBlock(createBlock(), item, item.main_chat ? 'Main Chat' : item.title || 'New Session'));
   return row;
 }
 
@@ -37,6 +46,9 @@ export function closeShelf() {
  */
 export function openShelf({ agentId, current, select, trigger }) {
   if (open) return;
+  for (const href of STYLES) {
+    if (!document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
+  }
   const backdrop = document.createElement('div');
   backdrop.className = 'chat-shelf-backdrop';
   const shelf = document.createElement('aside');
