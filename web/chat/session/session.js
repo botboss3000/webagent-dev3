@@ -7,6 +7,7 @@ import { api } from '../../shell/api.js';
 import { createChatClient } from '../../../ui/chat/core/client.js';
 import { mountProgress } from './progress.js';
 import { mountPanels } from '../panels/panels.js';
+import { mountSharedChat } from '../sharing/sharing.js';
 import { mountScreenAwake } from '../../../ui/chat/screen-awake/screen-awake.js';
 
 // Markdown for agent replies; the libraries stay in ui/vendor/ until ui/ is retired.
@@ -66,6 +67,20 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     surface, band: progress.band, list: transcript.querySelector('#chat-messages-inner') || transcript,
     sessionId: session.id, client, refresh: () => progress.poll(),
   });
+  // Share, Request help and Agent active sit beside the session title; their status line and
+  // invitation dialog use the band and the surface.
+  const sheet = new URL('../sharing/sharing.css', import.meta.url).href;
+  if (!document.querySelector(`link[href="${sheet}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: sheet }));
+  const sharing = mountSharedChat({
+    root: surface.querySelector('.chat-surface') || surface, statusHost: progress.band, client,
+    guard: (fn) => async (...args) => { try { return await fn(...args); } catch (error) { console.warn('chat:', error.message); } },
+    note: (message) => console.warn('chat:', message), ensureSession: async () => {},
+  });
+  const shareSlot = document.createElement('span');
+  shareSlot.className = 'chat-share-controls';
+  shareSlot.append(...Object.values(sharing.controls));
+  surface.querySelector('[data-chat-control="session-title"]')?.before(shareSlot);
+  void sharing.open(session.id).catch(() => {});
   const seen = (data) => {
     runs = new Map((data.runs || []).map((run) => [run.id, run.status]));
     progress.runs(data.runs || []);
@@ -130,6 +145,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   return () => {
     composer.removeEventListener('click', onClick);
     composer.removeEventListener('keydown', onKey);
+    sharing.destroy();
+    shareSlot.remove();
     awake.destroy();
     panels.destroy();
     progress.destroy();
