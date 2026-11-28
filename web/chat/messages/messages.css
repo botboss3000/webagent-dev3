@@ -25,6 +25,7 @@
 
 .bubble-md th, .bubble-md td { border: 1px solid var(--border); padding: 4px 8px; }
 /* Background updates, run notices and system lines: quiet rows, not bubbles. */
+.chat-transcript-status { margin: 24px var(--bubble-pad); color: var(--fg-2); font-size: 13px; text-align: center; }
 .notice-row { display: flex; flex-direction: column; gap: 2px; padding-inline: var(--bubble-pad); color: var(--fg-2); font-size: 13px; }
 .notice-card { margin: 0 var(--bubble-pad); padding: 10px 12px; border-radius: 14px; background: var(--bg-tint); color: var(--fg-1); font-size: 13px; }
 .notice-card strong { display: block; margin-bottom: 2px; }

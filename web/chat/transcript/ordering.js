@@ -8,7 +8,7 @@ export function rowFor(list, id) {
   return list.querySelector(`[data-message-id="${key}"], [data-public-id="${key}"]`);
 }
 
-/** Inserts `row` before the first row with a higher seq; rows without a seq (cards, samples) never count. */
+/** Inserts `row` before the first row with a higher seq; rows without a seq (cards, status lines) never count. */
 export function insertRow(list, row) {
   const seq = Number(row.dataset.seq);
   if (!Number.isFinite(seq) || seq <= 0) { list.append(row); return; }

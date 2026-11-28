@@ -96,7 +96,10 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     host.disconnectChat = null;
     return connectSession(host, agentId, chosen, transport || {})
       .then((disconnect) => { host.disconnectChat = disconnect; })
-      .catch((error) => console.warn('chat: session unavailable', error));
+      .catch((error) => {
+        console.warn('chat: session unavailable', error);
+        host.querySelector('#chat-messages')?.showStatus?.(`This session could not open: ${error?.message || error}`);
+      });
   };
   host.attachChat = attach;
   // A remount for another agent replaces the previous mount's listeners.

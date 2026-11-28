@@ -52,7 +52,7 @@ async function findMainChat(request, agentId) {
 /**
  * Attaches `surface` (a mounted chat: .chat-messages with showTranscript/addMessage, and
  * #composer) to `chosen`, a session row, or else the agent's Main Chat. Signed-out visitors and
- * agents without a Main Chat keep the sample transcript. Announces the attached row as a
+ * agents without a Main Chat get an empty transcript or a line saying why. Announces the attached row as a
  * chat:session event on the surface and returns a disconnect function.
  */
 export async function connectSession(surface, agentId = 'shared_default', chosen = null, transport = {}) {
@@ -61,15 +61,18 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const composer = surface.querySelector('#composer');
   if (!transcript?.showTranscript || !composer) return () => {};
   let me;
-  try { me = transport.me || await request('/auth/me'); } catch { return () => {}; }
+  try { me = transport.me || await request('/auth/me'); } catch { transcript.showStatus('Sign in to open this chat.'); return () => {}; }
   await Promise.all(LIBRARIES.map(loadScript));
   const session = chosen || await findMainChat(request, agentId);
   if (!session) {
     // Nothing to attach to yet: the first send creates a session and attaches to it.
     if (transport.request || !surface.attachChat) return () => {};
+    delete surface.dataset.session;
+    transcript.showTranscript([]);
     return armNewSession({ surface, composer, agentId, request, attach: (item) => surface.attachChat(item), note: (message) => console.warn('chat:', message) });
   }
 
+  transcript.showStatus('Opening…');
   const client = createChatClient({
     request,
     createStream: transport.createStream,
@@ -194,7 +197,6 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const sessionConfig = await loadSessionConfig(surface.dataset.profile || 'desktop');
   const idle = mountIdlePause({ config: sessionConfig, client, progress, reopen: openClient, note });
   if (!transport.request && sessionConfig.browser_link?.enabled !== false) linkBrowserExtension(request);
-  surface.dataset.session = session.id;
   surface.dispatchEvent(new CustomEvent('chat:session', { detail: { session } }));
 
   async function send() {

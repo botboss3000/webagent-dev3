@@ -1,12 +1,11 @@
-// Renders the transcript's rows from config/web/chat/chat-messages.json. Sample messages fill
-// it until a session is attached (chat/session/session.js), which then calls the host's
-// showTranscript(messages) and addMessage(message) with messages from the API.
+// Renders the transcript's rows from config/web/chat/chat-messages.json. It starts empty; an
+// attached session (chat/session/session.js) calls the host's showTranscript(messages) and
+// addMessage(message) with messages from the API, and showStatus(text) while it opens or fails.
 // Each kind of row has its own module: bubble.js, notice-rows.js (with attachments-row.js and
 // text.js under them); row-kinds.js decides which a message is.
 import { KINDS, kindOf, shown } from './row-kinds.js';
 import { createBubbleRow } from './bubble.js';
 import { noticeRow } from './notice-rows.js';
-import { SAMPLES } from './samples.js';
 import { insertRow, rowFor } from '../transcript/ordering.js';
 import { dropReplacedLive } from '../transcript/live-slot.js';
 import { placeCards } from '../transcript/placement.js';
@@ -153,8 +152,16 @@ export async function mountMessages(host, profile = 'desktop') {
     for (const node of [...list.children]) if (node.classList.contains('bubble-row-user') && answers.has(node.dataset.runId)) node.remove();
   };
   host.placeCards = place;
-  list.replaceChildren(...SAMPLES.map(createRow));
-  host.dataset.transcript = 'samples';
+  /* One quiet line in place of the rows: the session opening, or why it could not. */
+  host.showStatus = (text) => {
+    const line = document.createElement('p');
+    line.className = 'chat-transcript-status';
+    line.setAttribute('role', 'status');
+    line.textContent = text;
+    list.replaceChildren(line);
+    host.dataset.transcript = 'status';
+  };
+  host.dataset.transcript = 'empty';
   host.dataset.mounted = 'yes';
   // Message ages tick once a second while the page is visible.
   host.stopGutterClock = startGutterClock(host);

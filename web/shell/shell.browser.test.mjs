@@ -378,7 +378,7 @@ for (const viewport of VIEWPORTS) {
           assert.ok(mountId.startsWith('desktop|'), `the panel records its mount identity (${mountId})`);
           assert.ok(shell.headerChildren >= 1, 'the chat header grid is mounted');
           assert.ok(shell.footerChildren >= 1, 'the composer grid fills the footer region');
-          assert.ok(shell.innerChildren >= 1, 'the placeholder bubbles fill the transcript region');
+          assert.ok(shell.innerChildren >= 1, 'the transcript shows a status line until a session opens');
           assert.ok(shell.height > 300, `chat panel fills the height (${shell.height}px)`);
 
           // Dragging the divider left widens the column and clamps at the config floor.
@@ -606,7 +606,7 @@ for (const viewport of VIEWPORTS) {
           const pageBubbles = await page.evaluate(
             () => document.querySelectorAll('#page-body .chat-surface #chat-messages-inner > *').length,
           );
-          assert.ok(pageBubbles >= 1, `the placeholder bubbles fill the phone transcript (${pageBubbles})`);
+          assert.ok(pageBubbles >= 1, `the phone transcript shows a status line until a session opens (${pageBubbles})`);
           assert.ok(phoneShell.height > 300, `chat panel fills the height (${phoneShell.height}px)`);
 
           // The mobile chat header carries the sidebar control from chat-header.json.
@@ -856,6 +856,15 @@ async function surfaceContrast(page) {
   });
 }
 
+// The fixture serves no sessions, so the chat shows a status line; this draws a user and an agent message.
+async function drawFixtureMessages(page) {
+  await page.waitForSelector('#chat-panel #chat-messages[data-transcript="status"]');
+  await page.evaluate(() => document.querySelector('#chat-panel #chat-messages').showTranscript([
+    { id: 'fixture-1', seq: 1, role: 'user', text: 'How does a long message wrap?' },
+    { id: 'fixture-2', seq: 2, role: 'assistant', text: 'A long reply wraps inside the column and never pushes the composer down.' },
+  ]));
+}
+
 test('chat text stays readable in both themes and across a theme switch', async () => {
   await withPage(true, async ({ browser, origin }) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -865,6 +874,7 @@ test('chat text stays readable in both themes and across a theme switch', async 
     await page.goto(`${origin}/web/index.html`, { waitUntil: 'load' });
     // The boot curtain hides the shell until its first page has drawn.
     await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
+    await drawFixtureMessages(page);
     await page.waitForSelector('.bubble[data-surface]');
     await page.waitForSelector('.composer-surface[data-surface]');
     for (const theme of ['light', 'dark after switching', 'light after switching back']) {
@@ -922,6 +932,7 @@ test('with no chat config the composer and bubbles use the coded defaults', asyn
     // The boot curtain hides the shell until its first page has drawn.
     await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
     await page.waitForSelector('.composer-surface .composer-input');
+    await drawFixtureMessages(page);
     const buttons = await page.$$eval('.composer-surface .composer-btn', (nodes) => nodes.length);
     assert.ok(buttons >= 2, `the built-in composer layout has its buttons (${buttons})`);
     // With no config the bubbles are transparent and the buttons are solid circles in the page
@@ -950,7 +961,7 @@ test('with no chat config the composer and bubbles use the coded defaults', asyn
         };
       });
     });
-    assert.ok(looks.length > 0, 'bubbles and buttons are rendered');
+    assert.ok(looks.length > 2, 'bubbles and buttons are rendered');
     // A surface with no fill of its own paints nothing, even inside a filled one.
     // With no config the transcript has no top or bottom padding.
     const pads = await page.$eval('.chat-messages-inner', (node) => [getComputedStyle(node).paddingTop, getComputedStyle(node).paddingBottom]);
