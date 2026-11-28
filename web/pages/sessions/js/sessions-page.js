@@ -19,6 +19,7 @@ import { blockHTML,bindNotes,flagToggle,isLive,rowFlag,setFlagCatalog,tickTimes 
 import { _esc,_escAttr,_fmtTime,_formatRelativeTime,positionKebabPopup,icon,claudeMark,codexMark,ICON_PICKER_ICONS,compareSessionsByPinnedOrder,createSessionAdapter } from './adapter.js';
 import { advanceDeleteBtn,resetDeleteBtn } from './delete-control.js';
 import { openStoragePanel,usedPercent } from './storage-panel.js';
+import { bindSessionMenu,openSessionMenu } from '../../../components/session-menu/session-menu.js';
 import { loadViewerConfig,getColumns,getGutterConfig,getDataSources,getBreakpointRules,getHiddenColumns,getStickyTotalWidth,respHideClass } from './column-config.js';
 
 export function mountSessions(host, options) {
@@ -1757,22 +1758,8 @@ function _toast(msg) {
 let _sessionRowActionsEl = null;
 
 function _closeSessionRowActions() {
-  if (_sessionRowActionsEl) {
-    _sessionRowActionsEl.remove();
-    _sessionRowActionsEl = null;
-  }
-  document.removeEventListener('pointerdown', _onSessionRowActionsOutside, true);
-  document.removeEventListener('keydown', _onSessionRowActionsEsc, true);
-  window.removeEventListener('resize', _closeSessionRowActions);
-}
-
-function _onSessionRowActionsOutside(e) {
-  if (_sessionRowActionsEl && !_sessionRowActionsEl.contains(e.target)
-      && !e.target.closest('[data-session-row-more]')) _closeSessionRowActions();
-}
-
-function _onSessionRowActionsEsc(e) {
-  if (e.key === 'Escape') _closeSessionRowActions();
+  _sessionRowActionsEl?.close();
+  _sessionRowActionsEl = null;
 }
 
 function _sessionRowById(sid) {
@@ -1780,124 +1767,41 @@ function _sessionRowById(sid) {
 }
 
 
-function _copySessionRowId(value, label, row) {
-  if (!value || !navigator.clipboard?.writeText) return;
-  navigator.clipboard.writeText(value).then(() => {
-    row.classList.add('copied');
-    const val = row.querySelector('.session-row-id-val');
-    const original = val?.textContent || '';
-    if (val) val.textContent = `${label} ID copied ✓`;
-    setTimeout(() => {
-      row.classList.remove('copied');
-      if (val) val.textContent = original;
-    }, 1200);
-  }).catch(() => {});
+/* The session options as a popover (components/session-menu): at the pointer for a right-click or
+   long press, under the kebab otherwise. The list is the old dropdown's. */
+function _sessionMenuActions(sess, tableRow) {
+  const sid = sess.session_id;
+  const reload = () => _loadAndRender('mutation');
+  const lifecycle = (action, message) => async () => {
+    await adapter.mutate(sid, action);
+    _toast(message);
+    await reload();
+  };
+  return {
+    pin: async () => { await togglePin(sid); await reload(); },
+    rename: async () => { if (tableRow) startRename(sid, tableRow); },
+    refresh: async () => { await reload(); try { populateSessionSelect(app.currentUserId); } catch (_) {} },
+    flag: async (changes) => { await adapter.mutate(sid, 'patch', changes); await reload(); },
+    archive: lifecycle('archive', 'Session archived'),
+    unarchive: lifecycle('unarchive', 'Session unarchived'),
+    delete: lifecycle('delete', 'Session deleted'),
+  };
 }
 
 function _openSessionRowActions(sid, anchor, point) {
   const sess = _sessionRowById(sid);
   if (!sess || !anchor) return;
   _closeSessionRowActions();
-  const toggle = flagToggle(sess);
-  const lastSeen = '';
-  const tableRow = anchor.closest('tr');
-  const popup = document.createElement('div');
-  popup.className = 'session-row-actions';
-  popup.dataset.id = sid;
-  popup.dataset.source = 'sessions-page';
-  popup.innerHTML =
-    `<button type="button" class="session-row-action" data-action="pin">${icon(sess.pinned ? 'pin-off' : 'pin', { size: '14px' })} ${sess.pinned ? 'Unpin session' : 'Pin session'}</button>` +
-    `<button type="button" class="session-row-action" data-action="auto-rename">${icon('wand-2', { size: '14px' })} Auto rename</button>` +
-    `<button type="button" class="session-row-action" data-action="rename">${icon('pencil', { size: '14px' })} Rename session</button>` +
-    `<button type="button" class="session-row-action" data-action="refresh">${icon('refresh-cw', { size: '14px' })} Refresh session</button>` +
-    (toggle ? `<button type="button" class="session-row-action" data-action="flag">${icon(toggle.glyph, { size: '14px' })} ${toggle.title}</button>` : '') +
-    (sess._origin === 'archived'
-      ? `<button type="button" class="session-row-action danger" data-action="delete">${icon('trash-2', { size: '14px' })} Delete session</button>`
-      : `<button type="button" class="session-row-action danger" data-action="archive">${icon('archive', { size: '14px' })} Archive session</button>`);
-
-  if(sess.main_chat===true||sess.can_delete===false)popup.querySelector('[data-action="archive"],[data-action="delete"]')?.remove();
-  for(const [action,reason] of [['auto-rename','On-demand auto rename · Pending V3']]){const button=popup.querySelector(`[data-action="${action}"]`);if(button){button.disabled=true;button.title=reason;button.textContent=reason;}}
-  if(sess._origin==='archived'){for(const action of ['pin','rename','flag']){const button=popup.querySelector(`[data-action="${action}"]`);if(button){button.disabled=true;button.title='Unarchive this session first';}}const unarchive=document.createElement('button');unarchive.className='session-row-action';unarchive.textContent='Unarchive session';unarchive.onclick=async()=>{if(await _unarchiveOne(sid)){_closeSessionRowActions();await _loadAndRender('mutation');}};popup.prepend(unarchive);}
-  const info = document.createElement('div');
-  info.className = 'session-row-actions-info';
-  const addIdRow = (key, label, value) => {
-    const item = document.createElement('div');
-    item.className = 'session-row-action session-row-id';
-    item.title = `Copy ${label} id`;
-    item.tabIndex = 0;
-    item.innerHTML = `<span class="session-row-id-key">${key}</span><span class="session-row-id-val">${value ? _esc(value.slice(0, 8)) : '—'}</span>`;
-    _listen(item,'click', (e) => { e.stopPropagation(); _copySessionRowId(value, label, item); });
-    _listen(item,'keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); _copySessionRowId(value, label, item); } });
-    info.appendChild(item);
-  };
-  addIdRow('A:', 'Agent', sess.agent_id || '');
-  addIdRow('S:', 'Session', sid);
-  if (sess.engine_thread_id) addIdRow(sess.agent_engine === 'codex' ? 'Codex:' : 'Claude:', sess.agent_engine === 'codex' ? 'Codex' : 'Claude', sess.engine_thread_id);
-  popup.appendChild(info);
-
-  document.body.appendChild(popup);
-  // Position at the pointer, or under the kebab, clamped to the visual viewport.
-  // Shared helper keeps this DESIGN SYNC CONTRACT copy identical to the chat
-  // session dropdown's row-actions panel (controller.js).
-  positionKebabPopup(popup, anchor, point);
-  _listen(popup,'click', async (e) => {
-    e.stopPropagation();
-    const action = e.target.closest('.session-row-action[data-action]');
-    if (!action||action.disabled) return;
-    try {
-      switch (action.dataset.action) {
-        case 'pin':
-          await togglePin(sid);
-          _closeSessionRowActions();
-          await _loadAndRender('mutation');
-          break;
-        case 'auto-rename':
-          _closeSessionRowActions();
-          await autoRenameSession(sid);
-          await _loadAndRender('mutation');
-          break;
-        case 'rename':
-          _closeSessionRowActions();
-          if (tableRow) startRename(sid, tableRow);
-          break;
-        case 'refresh':
-          _closeSessionRowActions();
-          await _loadAndRender('mutation');
-          try { populateSessionSelect(app.currentUserId); } catch (_) {}
-          break;
-        case 'flag':
-          await adapter.mutate(sid, 'patch', flagToggle(sess).changes);
-          _closeSessionRowActions();
-          await _loadAndRender('mutation');
-          break;
-        case 'archive':
-        case 'delete':
-          // Retain the page's established two-click safety confirmation.
-          _archiveOrDeleteOneSession(action, sid, tableRow?.dataset.origin || 'active');
-          break;
-      }
-    } catch (error) {
-      console.warn('[Sessions] Row action failed', error);
-      _toast(error.message||'Session action failed');
-    }
+  _sessionRowActionsEl = openSessionMenu({
+    item: sess,
+    anchor: point ? null : anchor,
+    point,
+    actions: _sessionMenuActions(sess, anchor.closest('tr')),
+    onError: (error) => { console.warn('[Sessions] Row action failed', error); _toast(error.message || 'Session action failed'); },
   });
-  _sessionRowActionsEl = popup;
-  setTimeout(() => {
-    _listen(document,'pointerdown', _onSessionRowActionsOutside, true);
-    _listen(document,'keydown', _onSessionRowActionsEsc, true);
-    _listen(window,'resize', _closeSessionRowActions);
-  }, 0);
+  _sessionRowActionsEl.sid = sid;
 }
 
-// One row: active-origin rows archive; archived-origin rows delete permanently.
-async function _archiveOrDeleteOneSession(btn,sid,origin) {
-  if(disposed||adapter.rows.get(sid)?.main_chat===true||adapter.rows.get(sid)?.can_delete===false)return;
-  const remove=origin==='archived';
-  advanceDeleteBtn(btn,{size:'14px',iconName:remove?'trash-2':'archive',armTitle:remove?'Click again to permanently delete':'Click again to archive',busyTitle:remove?'Deleting\u2026':'Archiving\u2026',onConfirm:async()=>{
-    try{await adapter.mutate(sid,remove?'delete':'archive');_closeSessionRowActions();_toast(remove?'Session deleted':'Session archived');await _loadAndRender('mutation');}
-    catch(error){_toast(error.message);throw error;}
-  }});
-}
 async function runBatch(ids,action){
   if(batchBusy||disposed)return;batchBusy=true;++loadGeneration;
   const failed=[],success=[],errors=[];
@@ -2243,7 +2147,7 @@ function _wireDom() {
       if (rowMore) {
         e.stopPropagation();
         const sid = rowMore.dataset.sessionRowMore;
-        if (_sessionRowActionsEl?.dataset.id === sid) _closeSessionRowActions();
+        if (_sessionRowActionsEl?.sid === sid) _closeSessionRowActions();
         else _openSessionRowActions(sid, rowMore);
         return;
       }
@@ -2275,12 +2179,13 @@ function _wireDom() {
       }
       _onRowClick(e);
     });
-    // Right-clicking a session row opens its action panel at the pointer.
-    _listen(tbody,'contextmenu', (e) => {
-      const row = e.target.closest('tr[data-session-id]');
-      if (!row || !_sessionRowById(row.dataset.sessionId)) return;
-      e.preventDefault(); e.stopPropagation();
-      _openSessionRowActions(row.dataset.sessionId, row, {x:e.clientX,y:e.clientY});
+    // Right-click or long-press on a session row opens its options at the pointer.
+    bindSessionMenu(tbody, {
+      rowSelector: 'tr[data-session-id]',
+      itemFor: (row) => _sessionRowById(row.dataset.sessionId),
+      actionsFor: (item, row) => _sessionMenuActions(item, row),
+      onError: (error) => { console.warn('[Sessions] Row action failed', error); _toast(error.message || 'Session action failed'); },
+      signal: abort.signal,
     });
   }
 

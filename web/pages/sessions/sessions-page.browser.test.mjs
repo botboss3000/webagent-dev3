@@ -45,17 +45,17 @@ let browser;try{
  await page.locator('[data-sessions-footer-view="archived"]').click();await page.waitForTimeout(300);
  const archivedRow=page.locator('tr[data-session-id="c"]'),archivedBox=await archivedRow.boundingBox(),opensBefore=await page.evaluate(()=>fixture.opens.length);
  await archivedRow.click({button:'right',position:{x:90,y:12}});
- const rightMenu=page.locator('.session-row-actions');await rightMenu.waitFor();await page.waitForTimeout(60);
+ const rightMenu=page.locator('.popover');await rightMenu.waitFor();await page.waitForTimeout(450);
  const rightBox=await rightMenu.boundingBox(),rightPoint={x:archivedBox.x+90,y:archivedBox.y+12};
  assert.ok(Math.abs(rightBox.x-rightPoint.x)<=2&&Math.abs(rightBox.y-rightPoint.y)<=2,JSON.stringify({rightBox,rightPoint}));
  assert.equal(await page.evaluate(()=>fixture.opens.length),opensBefore,'a right-click must not open the session');
- await page.keyboard.press('Escape');assert.equal(await page.locator('.session-row-actions').count(),0);
- await page.locator('tr[data-session-id="c"] [data-session-row-more]').click();const remove=page.locator('.session-row-actions [data-action="delete"]');assert.equal(await remove.isDisabled(),false);
+ await page.keyboard.press('Escape');await page.waitForTimeout(450);assert.equal(await page.locator('.popover').count(),0);
+ await page.locator('tr[data-session-id="c"] [data-session-row-more]').click();const remove=page.locator('.popover [data-action="delete"]');assert.equal(await remove.isDisabled(),false);
  await remove.click();await page.waitForTimeout(500);assert.equal(await page.evaluate(()=>fixture.writes.some(w=>w.method==='DELETE')),false,'the first press only arms the permanent delete');
  await remove.click();await page.waitForTimeout(300);
  assert.deepEqual(await page.evaluate(()=>fixture.writes.filter(w=>w.method==='DELETE').map(w=>[w.path,w.body.expected_revision])),[['/sessions/c',0]]);
- await page.locator('#sessions-heading').click();
- assert.equal(await page.locator('.session-row-actions').count(),0);
+ await page.locator('#sessions-heading').click();await page.waitForTimeout(450);
+ assert.equal(await page.locator('.popover').count(),0);
  await page.locator('[data-sessions-footer-view="both"]').click();await page.waitForTimeout(300);
  await page.locator('#sessions-search-input').fill('needle');await page.waitForTimeout(500);
  assert.equal(await page.locator('.session-row-title-label').first().innerText(),'Beta');
@@ -83,7 +83,7 @@ let browser;try{
  assert.equal(await page.locator('tr[data-session-id="pin"] .sess-title-agent-warning').count(),1);
  const mask=await page.locator('tr[data-session-id="main-protected"] .session-row-agent-main').evaluate(n=>getComputedStyle(n,'::after').maskImage);assert.match(mask,/data:image\/svg\+xml/);
 assert.equal(await page.locator('tr[data-session-id="main-protected"] .sessions-check-cell').count(),0);
- await page.locator('tr[data-session-id="main-protected"] [data-session-row-more]').click();assert.equal(await page.locator('.session-row-actions :is([data-action="archive"],[data-action="delete"])').count(),0);assert.equal(await page.locator('.session-row-actions [data-action="rename"]').count(),1);assert.deepEqual(await page.evaluate(()=>protectedResult),{blocked:true,writes:0});await page.evaluate(()=>protectedPage.destroy());
+ await page.locator('tr[data-session-id="main-protected"] [data-session-row-more]').click();assert.equal(await page.locator('.popover :is([data-action="archive"],[data-action="delete"])').count(),0);assert.equal(await page.locator('.popover [data-action="rename"]').count(),1);assert.deepEqual(await page.evaluate(()=>protectedResult),{blocked:true,writes:0});await page.evaluate(()=>protectedPage.destroy());
  assert.deepEqual(errors,[]);
  // Exercise the public page mount with a long catalog and its docked footer.
  await page.evaluate(async()=>{

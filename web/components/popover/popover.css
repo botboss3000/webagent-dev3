@@ -5,6 +5,6 @@
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--fg-1) 8%, transparent), 0 24px 48px -16px color-mix(in oklab, #000 35%, transparent);
   opacity: 0; transform: translateY(8px) scale(0.96); filter: blur(6px); pointer-events: none;
   transition: opacity 0.2s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease; }
-.popover[data-placement="below"] { transform: translateY(-8px) scale(0.96); }
+.popover[data-placement="below"], .popover[data-placement="point"] { transform: translateY(-8px) scale(0.96); }
 .popover.is-open { opacity: 1; transform: none; filter: none; pointer-events: auto; }
 @media (prefers-reduced-motion: reduce) { .popover { transition: none; } }

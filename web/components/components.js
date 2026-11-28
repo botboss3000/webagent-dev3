@@ -26,6 +26,13 @@ export const components = [
     js: 'popover/popover.js',
   },
   {
+    id: 'session-menu',
+    title: 'Session menu',
+    summary: 'The session options (pin, rename, flag, archive, ids) in a popover, opened by right-click or long-press on a row.',
+    css: 'session-menu/session-menu.css',
+    js: 'session-menu/session-menu.js',
+  },
+  {
     id: 'badge',
     title: 'Badge and avatar',
     summary: 'Small status pill and the identity circle it sits beside.',

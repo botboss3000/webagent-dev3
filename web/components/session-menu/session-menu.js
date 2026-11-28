@@ -1,0 +1,142 @@
+// Session menu: the options a session row offers, in a Popover (components/popover). The same
+// list as the old session dropdown's row actions: pin, auto rename, rename, open in widget,
+// refresh, scratchpad, flag toggle and archive for a live session; unarchive and delete for an
+// archived one; then copy-the-ids rows. Options that v3 does not provide yet are listed but
+// disabled, as before. Archive, unarchive and delete need a second press.
+//
+//   bindSessionMenu(container, { rowSelector, itemFor, actionsFor, onError })
+//
+// opens it on right-click, or a long press (touch and pen), on any row under `container`.
+
+import { openPopover } from '../popover/popover.js';
+import { flagToggle } from '../../../ui/chat/controls/session-dropdown/row.js';
+
+const CSS = new URL('./session-menu.css', import.meta.url).href;
+const HOLD_MS = 500;
+const SLOP_PX = 8;
+
+const glyph = (name) => `<i data-lucide="${name}" style="width:16px;height:16px" aria-hidden="true"></i>`;
+
+function entries(item, actions) {
+  const archived = item.status === 'archived' || item._origin === 'archived';
+  const protectedSession = item.main_chat === true || item.can_delete === false;
+  if (archived) {
+    return [
+      ['unarchive', 'Unarchive session', 'archive-restore', actions.unarchive, 'Unarchive?'],
+      ...(protectedSession ? [] : [['delete', 'Delete session', 'trash-2', actions.delete, 'Delete permanently?']]),
+    ];
+  }
+  const flag = flagToggle(item);
+  return [
+    ['pin', item.pinned ? 'Unpin session' : 'Pin session', item.pinned ? 'pin-off' : 'pin', actions.pin],
+    ['auto-rename', 'Auto rename', 'wand-2', null],
+    ['rename', 'Rename session', 'pencil', actions.rename],
+    ['widget', 'Open in widget', 'messages-square', null],
+    ['refresh', 'Refresh session', 'refresh-cw', actions.refresh],
+    ['scratchpad', 'Start a scratchpad', 'notepad-text', null],
+    ...(flag ? [['flag', flag.title, flag.glyph, () => actions.flag(flag.changes)]] : []),
+    ...(protectedSession ? [] : [['archive', 'Archive session', 'archive', actions.archive, 'Archive?']]),
+  ];
+}
+
+/** Opens the menu for `item` at `point` (a pointer position) or under `anchor`. */
+export function openSessionMenu({ item, anchor = null, point = null, actions, onError = () => {} }) {
+  if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: CSS }));
+  const list = document.createElement('div');
+  list.className = 'session-menu';
+  list.setAttribute('role', 'menu');
+  let popover = null;
+  const run = async (fn) => {
+    popover?.close();
+    try { await fn(); } catch (error) { onError(error); }
+  };
+  const add = (key, title, icon, fn, confirm = '') => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'session-menu-item' + (confirm && key !== 'unarchive' ? ' is-danger' : '');
+    button.setAttribute('role', 'menuitem');
+    button.dataset.action = key;
+    button.innerHTML = `${glyph(icon)}<span>${title}</span>`;
+    if (!fn) {
+      button.disabled = true;
+      button.title = `${title} — unavailable in v3`;
+    } else if (confirm) {
+      let timer = 0;
+      button.addEventListener('click', () => {
+        if (!button.classList.contains('is-armed')) {
+          button.classList.add('is-armed');
+          button.querySelector('span').textContent = confirm;
+          timer = setTimeout(() => { button.classList.remove('is-armed'); button.querySelector('span').textContent = title; }, 3000);
+          return;
+        }
+        clearTimeout(timer);
+        void run(fn);
+      });
+    } else {
+      button.addEventListener('click', () => void run(fn));
+    }
+    list.append(button);
+  };
+  for (const [key, title, icon, fn, confirm] of entries(item, actions)) add(key, title, icon, fn, confirm);
+  const sep = document.createElement('div');
+  sep.className = 'session-menu-sep';
+  list.append(sep);
+  for (const [title, value] of [['Agent', item.agent_id], ['Session', item.id]]) {
+    if (!value) continue;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'session-menu-item session-menu-id';
+    button.setAttribute('role', 'menuitem');
+    button.innerHTML = `${glyph('copy')}<span></span>`;
+    button.querySelector('span').textContent = `${title}: ${value}`;
+    button.addEventListener('click', () => {
+      void navigator.clipboard?.writeText(value);
+      button.querySelector('span').textContent = `${title} ID copied ✓`;
+      setTimeout(() => popover?.close(), 600);
+    });
+    list.append(button);
+  }
+  popover = openPopover({ anchor, point, content: list, label: 'Session actions', role: 'menu', placement: 'below', align: 'end', width: null, data: { source: 'session-menu' } });
+  window.lucide?.createIcons?.();
+  list.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+  return popover;
+}
+
+/** Right-click or long-press on a row opens its menu; the press that opened it does not also click the row. */
+export function bindSessionMenu(container, { rowSelector, itemFor, actionsFor, onError, signal }) {
+  let timer = 0;
+  let start = null;
+  let opened = 0;
+  const open = (row, point) => {
+    const item = itemFor(row);
+    if (!item) return false;
+    opened = Date.now();
+    openSessionMenu({ item, point, actions: actionsFor(item, row), onError });
+    return true;
+  };
+  const cancel = () => { clearTimeout(timer); timer = 0; start = null; };
+  container.addEventListener('contextmenu', (event) => {
+    const row = event.target.closest(rowSelector);
+    if (!row || !itemFor(row)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // A touch long press already opened it; the system's own contextmenu follows it.
+    if (Date.now() - opened > 700) open(row, { x: event.clientX, y: event.clientY });
+  }, { signal });
+  container.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' || event.button > 0) return;
+    const row = event.target.closest(rowSelector);
+    if (!row) return;
+    start = { x: event.clientX, y: event.clientY };
+    timer = setTimeout(() => { timer = 0; open(row, start); }, HOLD_MS);
+  }, { signal, passive: true });
+  container.addEventListener('pointermove', (event) => {
+    if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > SLOP_PX) cancel();
+  }, { signal, passive: true });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) container.addEventListener(type, cancel, { signal, passive: true });
+  // The release after a long press must not open the session under the finger.
+  container.addEventListener('click', (event) => {
+    if (Date.now() - opened < 700 && event.target.closest(rowSelector)) { event.preventDefault(); event.stopPropagation(); }
+  }, { signal, capture: true });
+  container.classList.add('session-menu-host');
+}

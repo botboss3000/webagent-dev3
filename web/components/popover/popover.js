@@ -1,40 +1,58 @@
 // Popover: a floating panel anchored to a trigger, the pattern Radix, MUI and Headless UI all
-// call a Popover. It owns what every anchored panel needs: placement above or below the anchor
-// kept inside the viewport, light dismiss (an outside press or Escape), the trigger's
-// aria-expanded, and a blur-and-rise enter/exit. Content is whatever the caller supplies.
+// call a Popover. It owns what every anchored panel needs: placement kept inside the viewport,
+// light dismiss (an outside press, Escape or a resize), the trigger's aria-expanded, and a
+// blur-and-rise enter/exit. Content is whatever the caller supplies.
 //
-//   const popover = openPopover({ anchor, content, label: 'Mode', role: 'listbox', onClose });
-//   popover.close();
+//   openPopover({ anchor, content, label, role, placement, width, onClose })
+//   openPopover({ point: { x, y }, content })      // a context menu at the pointer
+//
+// placement: 'above' (default) or 'below' the anchor; with a point it opens at the pointer.
+// width: px cap, or null to size to the content. Returns { element, close }.
 
 import './popover-style.js';
 
 let current = null;
 
-/** Opens a popover on `anchor` (a button). Any popover already open closes first. */
-export function openPopover({ anchor, content, label = '', role = 'dialog', placement = 'above', width = 272, onClose = () => {} }) {
+export function openPopover({ anchor = null, point = null, content, label = '', role = 'dialog', placement = 'above', width = 272, align = 'start', className = '', data = {}, onClose = () => {} }) {
   current?.close();
   const element = document.createElement('div');
-  element.className = 'popover';
-  element.dataset.placement = placement;
+  element.className = `popover ${className}`.trim();
+  const mode = point ? 'point' : placement;
+  element.dataset.placement = mode;
+  Object.assign(element.dataset, data);
   element.setAttribute('role', role);
   if (label) element.setAttribute('aria-label', label);
-  element.style.width = `min(${width}px, calc(100vw - 24px))`;
+  element.style.width = width ? `min(${width}px, calc(100vw - 24px))` : 'max-content';
+  element.style.maxWidth = 'calc(100vw - 24px)';
+  element.style.maxHeight = 'min(80vh, 640px)';
+  element.style.overflowY = 'auto';
   element.append(content);
   // Pressing inside the panel must not pull focus from the field it was opened beside (a phone's keyboard stays up).
   element.addEventListener('mousedown', (event) => event.preventDefault());
   document.body.append(element);
 
-  const rect = anchor.getBoundingClientRect();
-  element.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - element.offsetWidth - 12))}px`;
-  if (placement === 'below') element.style.top = `${rect.bottom + 12}px`;
-  else element.style.bottom = `${window.innerHeight - rect.top + 12}px`;
-  element.style.transformOrigin = `${placement === 'below' ? 'top' : 'bottom'} left`;
-  anchor.setAttribute('aria-expanded', 'true');
+  const box = element.getBoundingClientRect();
+  const clamp = (value, size, limit) => Math.max(12, Math.min(value, limit - size - 12));
+  if (mode === 'point') {
+    element.style.left = `${clamp(point.x, box.width, window.innerWidth)}px`;
+    element.style.top = `${clamp(point.y, box.height, window.innerHeight)}px`;
+    element.style.transformOrigin = 'top left';
+  } else {
+    const rect = anchor.getBoundingClientRect();
+    const left = align === 'end' ? rect.right - box.width : rect.left;
+    element.style.left = `${clamp(left, box.width, window.innerWidth)}px`;
+    if (mode === 'below') element.style.top = `${rect.bottom + 12}px`;
+    else element.style.bottom = `${window.innerHeight - rect.top + 12}px`;
+    element.style.transformOrigin = `${mode === 'below' ? 'top' : 'bottom'} ${align === 'end' ? 'right' : 'left'}`;
+    anchor.setAttribute('aria-expanded', 'true');
+  }
 
-  const outside = (event) => { if (!element.contains(event.target) && !anchor.contains(event.target)) popover.close(); };
+  const outside = (event) => { if (!element.contains(event.target) && !anchor?.contains(event.target)) popover.close(); };
   const keys = (event) => { if (event.key === 'Escape') { event.stopPropagation(); popover.close(); } };
+  const resize = () => popover.close();
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('keydown', keys, true);
+  window.addEventListener('resize', resize);
   requestAnimationFrame(() => element.classList.add('is-open'));
 
   const popover = {
@@ -43,9 +61,10 @@ export function openPopover({ anchor, content, label = '', role = 'dialog', plac
       if (current !== popover) return;
       current = null;
       element.classList.remove('is-open');
-      anchor.setAttribute('aria-expanded', 'false');
+      anchor?.setAttribute('aria-expanded', 'false');
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('keydown', keys, true);
+      window.removeEventListener('resize', resize);
       setTimeout(() => element.remove(), 300);
       onClose();
     },

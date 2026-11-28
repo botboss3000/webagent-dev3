@@ -1,0 +1,14 @@
+/* Session menu: the session options list inside a popover. */
+.session-menu { display: flex; flex-direction: column; gap: 2px; min-width: 200px; }
+.session-menu-item { appearance: none; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 8px 12px; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; font-size: var(--font-body); text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.session-menu-item:hover:not(:disabled), .session-menu-item:focus-visible { background: var(--bg-tint); outline: none; }
+.session-menu-item:disabled { opacity: 0.5; cursor: not-allowed; }
+.session-menu-item.is-danger { color: var(--danger); }
+.session-menu-item.is-armed { background: color-mix(in oklab, var(--danger) 14%, transparent); font-weight: 600; }
+.session-menu-item i, .session-menu-item svg { flex: none; }
+.session-menu-id { color: var(--fg-2); font-size: 12px; }
+.session-menu-sep { height: 1px; margin: 4px 8px; background: var(--border-soft, var(--border)); }
+/* A container whose rows open the menu: no system callout when a row is held, and on a touch
+   screen no text selection either. */
+.session-menu-host { -webkit-touch-callout: none; }
+@media (pointer: coarse) { .session-menu-host { -webkit-user-select: none; user-select: none; } }

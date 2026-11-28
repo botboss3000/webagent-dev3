@@ -23,6 +23,14 @@ const SPECIMENS = {
       <div style="padding: 10px 12px;"><b>Ask</b><br><small>Investigate and recommend.</small></div>
       <div style="padding: 10px 12px;"><b>Plan</b><br><small>Agree the plan first.</small></div>
     </div>`,
+  'session-menu': `
+    <div class="popover is-open" style="position: static; width: max-content;" role="menu" aria-label="Specimen">
+      <div class="session-menu">
+        <button type="button" class="session-menu-item"><span>Pin session</span></button>
+        <button type="button" class="session-menu-item"><span>Rename session</span></button>
+        <button type="button" class="session-menu-item is-danger"><span>Archive session</span></button>
+      </div>
+    </div>`,
   badge: `
     <div class="g-row">
       <span class="badge">Default</span>
