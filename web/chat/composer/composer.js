@@ -252,7 +252,7 @@ function wireComposerState(host) {
   const sync = () => {
     const field = host.querySelector('.composer-input');
     if (!field) return;
-    const engaged = host.matches(':focus-within') || host.hasAttribute('data-hold-active') || field.value.trim() !== '';
+    const engaged = host.matches(':focus-within') || host.hasAttribute('data-hold-active') || document.body.classList.contains('kb-open') || field.value.trim() !== '';
     void applyComposerState(host, engaged ? 'active' : 'idle');
   };
   host.addEventListener('focusin', sync);
@@ -271,6 +271,9 @@ function wireComposerState(host) {
   });
   // The mode panel (controls/mode) holds the composer open and tells it when it lets go.
   new MutationObserver(sync).observe(host, { attributes: true, attributeFilter: ['data-hold-active'] });
+  // An open phone keyboard (body.kb-open, set by shell/viewport.js) means the field is being used,
+  // whatever focus does during its animation, so the composer stays in its active shape.
+  new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }
 
 /* Mounts the composer into the region the chat partial provides (#composer). */
