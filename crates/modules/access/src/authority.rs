@@ -492,9 +492,21 @@ impl<C: RecordCodec> Repository<'_, C> {
     pub async fn live_access(&self, user_id: &str, agent_id: &str) -> Result<LiveAccess> {
         validate_live_access(user_id, agent_id)?;
         let agent_view = self.for_agent(agent_id).await?;
-        let account = self
-            .account_by_id(user_id)
-            .await?
+        // Statement reduction S2 item 2: one statement per database (one committed snapshot
+        // each) instead of two. Both are primary-key lookups in scalar subqueries, so a missing
+        // row is NULL, never a different row, and each is checked exactly where its separate
+        // read was: the account first, the owner, agent row and membership below.
+        let (account, owner): (Option<Vec<u8>>, Option<String>) = sqlx::query_as(
+            "SELECT (SELECT value FROM user_accounts WHERE user_id=?1),
+                (SELECT owner_id FROM agent_directory WHERE id=?2)",
+        )
+        .bind(user_id)
+        .bind(agent_id)
+        .fetch_one(self.app_pool)
+        .await?;
+        let account = account
+            .map(|blob| self.account_state_of(&blob))
+            .transpose()?
             .ok_or_else(|| anyhow!("Account not found"))?;
         let principal = Principal::from_account(&account)?;
         if principal.user_id != user_id {
@@ -517,14 +529,19 @@ impl<C: RecordCodec> Repository<'_, C> {
         // Each record is read once here (the owner, the agent record, the membership and
         // the account); the checks are those of `resolved_membership`, `agent_owner`,
         // `agent_authority` and `capability_levels`, which used to read them again.
-        let owner: String = sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
-            .bind(agent_id)
-            .fetch_one(self.app_pool)
-            .await?;
-        let agent = sqlx::query("SELECT status,metadata,revision FROM agents WHERE id=?")
-            .bind(agent_id)
-            .fetch_one(agent_view.agent_pool)
-            .await?;
+        // A missing directory row fails as its own `fetch_one` did.
+        let owner: String = owner.ok_or(sqlx::Error::RowNotFound)?;
+        // The agent row and the caller's membership (decrypted only where it was read before).
+        let agent = sqlx::query(
+            "SELECT status,metadata,revision,
+                (SELECT value FROM agent_memberships WHERE user_id=?1 AND agent_id=?2)
+                    AS membership
+            FROM agents WHERE id=?2",
+        )
+        .bind(user_id)
+        .bind(agent_id)
+        .fetch_one(agent_view.agent_pool)
+        .await?;
         let metadata = self.unseal_agent(&agent.get::<Vec<u8>, _>("metadata"))?;
         if metadata["owner_id"].as_str() != Some(owner.as_str())
             && !(agent_id == "shared_default" && owner == "admin" && metadata["owner_id"].is_null())
@@ -569,7 +586,12 @@ impl<C: RecordCodec> Repository<'_, C> {
                     .is_some_and(|tier| tier.owner_limits.catalog_models != Some(false))
             });
         let member_access = crate::membership::MemberAccess::from_metadata(&metadata)?;
-        let raw = self.agent_membership(user_id, agent_id).await?;
+        // `agent_membership`'s checks: the identity (valid at the top) and the agent scope
+        // (`agent_view`); the record is decrypted with the agent key as it was.
+        let raw = agent
+            .get::<Option<Vec<u8>>, _>("membership")
+            .map(|blob| self.unseal_agent(&blob))
+            .transpose()?;
         let membership =
             crate::membership::membership_from(user_id, agent_id, &owner, raw.clone(), || {
                 // Signed-out visitors without a widget only where the owner's tier allows.

@@ -100,6 +100,10 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
     pub(crate) fn accounts(&self) -> webagent_accounts::Repository<'_, &AccountsCodec<'a, C>> {
         webagent_accounts::Repository::new(self.app_pool, &self.accounts_codec)
     }
+    /// [`Self::account_by_id`] of a record read by the caller (see `live_access`).
+    pub(crate) fn account_state_of(&self, blob: &[u8]) -> Result<Value> {
+        self.accounts().account_state_of(blob)
+    }
     pub async fn account_by_id(&self, id: &str) -> Result<Option<Value>> {
         self.accounts().account_state(id).await
     }
@@ -321,6 +325,170 @@ mod integration_tests {
         std::fs::write(&path, br#"{"registration":"invalid"}"#).unwrap();
         assert!(f.repo().read_access_policy().is_err());
         assert!(f.repo().init_access_policy(None).is_err());
+    }
+
+    /// Statement reduction S2 item 2: the account and owner, then the agent row and the
+    /// membership, are each read in one statement; every answer and refusal stays as it was.
+    #[tokio::test]
+    async fn live_access_keeps_every_answer_and_refusal_with_one_statement_per_database() {
+        let f = Fixture::new().await;
+        let repo = f.repo();
+        assert!(repo
+            .live_access("alice", "shared_default")
+            .await
+            .unwrap()
+            .admitted());
+        assert!(repo
+            .live_access("admin", "shared_default")
+            .await
+            .unwrap()
+            .admitted());
+        // No account: refused first, as before.
+        assert_eq!(
+            repo.live_access("nobody", "shared_default")
+                .await
+                .unwrap_err()
+                .to_string(),
+            "Account not found"
+        );
+        // An account without a membership is not admitted; neither a membership for another
+        // agent nor another user's membership is taken for it.
+        let bob = json!({"user_id":"bob","username":"bob","status":"active","role":"user","tier_id":"free","access_revision":1,"generation":"initial","is_approved":true});
+        sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('bob','bob',?)")
+            .bind(f.codec.seal(&bob).unwrap())
+            .execute(&f.app)
+            .await
+            .unwrap();
+        let other =
+            json!({"user_id":"bob","agent_id":"other","relationship":"member","revision":1});
+        sqlx::query("INSERT INTO agent_memberships VALUES('bob','other',?)")
+            .bind(f.codec.seal(&other).unwrap())
+            .execute(&f.agent)
+            .await
+            .unwrap();
+        let bob_access = repo.live_access("bob", "shared_default").await.unwrap();
+        assert!(!bob_access.admitted());
+        assert_eq!(bob_access.relationship, Relationship::Revoked);
+        // An undecodable membership refuses.
+        sqlx::query("INSERT INTO agent_memberships VALUES('bob','shared_default',x'00')")
+            .execute(&f.agent)
+            .await
+            .unwrap();
+        assert!(repo.live_access("bob", "shared_default").await.is_err());
+        // A membership row naming someone else is a conflict, not an admission.
+        let alice_row = json!({"user_id":"alice","agent_id":"shared_default","relationship":"member","revision":1});
+        sqlx::query("UPDATE agent_memberships SET value=? WHERE user_id='bob' AND agent_id='shared_default'")
+            .bind(f.codec.seal(&alice_row).unwrap())
+            .execute(&f.agent)
+            .await
+            .unwrap();
+        assert!(repo.live_access("bob", "shared_default").await.is_err());
+        // The directory owner disagreeing with the agent record refuses.
+        sqlx::query("UPDATE agent_directory SET owner_id='alice'")
+            .execute(&f.app)
+            .await
+            .unwrap();
+        assert!(repo.live_access("alice", "shared_default").await.is_err());
+        // A missing directory row or agent row refuses.
+        sqlx::query("DELETE FROM agent_directory")
+            .execute(&f.app)
+            .await
+            .unwrap();
+        assert!(repo.live_access("admin", "shared_default").await.is_err());
+        sqlx::query("INSERT INTO agent_directory VALUES('shared_default','admin')")
+            .execute(&f.app)
+            .await
+            .unwrap();
+        assert!(repo
+            .live_access("admin", "shared_default")
+            .await
+            .unwrap()
+            .admitted());
+        sqlx::query("DELETE FROM agents")
+            .execute(&f.agent)
+            .await
+            .unwrap();
+        assert!(repo.live_access("admin", "shared_default").await.is_err());
+    }
+
+    /// Statement reduction S2 item 2: a Repository answers only for its own agent and reads the
+    /// membership from that agent's database. A member of one agent is not admitted by another.
+    #[tokio::test]
+    async fn live_access_reads_the_membership_of_its_own_agent_only() {
+        let f = Fixture::new().await;
+        let agent_b = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(f.root.path().join("agent_b.db"))
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER);
+            CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
+            CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);").execute(&agent_b).await.unwrap();
+        sqlx::query("INSERT INTO agent_directory VALUES('agent_b','admin')")
+            .execute(&f.app)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO agents VALUES('agent_b','active',?,1,0)")
+            .bind(f.codec.seal(&json!({"owner_id":"admin"})).unwrap())
+            .execute(&agent_b)
+            .await
+            .unwrap();
+        let bob = json!({"user_id":"bob","username":"bob","status":"active","role":"user","tier_id":"free","access_revision":1,"generation":"initial","is_approved":true});
+        sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('bob','bob',?)")
+            .bind(f.codec.seal(&bob).unwrap())
+            .execute(&f.app)
+            .await
+            .unwrap();
+        // bob is a member of agent_b only; alice of shared_default only (fixture).
+        let member =
+            json!({"user_id":"bob","agent_id":"agent_b","relationship":"member","revision":1});
+        sqlx::query("INSERT INTO agent_memberships VALUES('bob','agent_b',?)")
+            .bind(f.codec.seal(&member).unwrap())
+            .execute(&agent_b)
+            .await
+            .unwrap();
+        let a = f.repo();
+        let b = Repository::new(
+            f.root.path(),
+            &f.app,
+            &agent_b,
+            "agent_b",
+            "admin",
+            &f.codec,
+        );
+        assert!(a
+            .live_access("alice", "shared_default")
+            .await
+            .unwrap()
+            .admitted());
+        assert!(!a
+            .live_access("bob", "shared_default")
+            .await
+            .unwrap()
+            .admitted());
+        assert!(b.live_access("bob", "agent_b").await.unwrap().admitted());
+        assert!(!b.live_access("alice", "agent_b").await.unwrap().admitted());
+        // A Repository never answers for another agent's database.
+        for (repo, agent) in [(&a, "agent_b"), (&b, "shared_default")] {
+            assert_eq!(
+                repo.live_access("bob", agent)
+                    .await
+                    .unwrap_err()
+                    .to_string(),
+                "Agent storage scope mismatch"
+            );
+        }
+        // An invalid user or agent identity is refused before any read.
+        for (user, agent) in [("Bob", "agent_b"), ("", "agent_b"), ("bob", "Agent B")] {
+            assert_eq!(
+                b.live_access(user, agent).await.unwrap_err().to_string(),
+                "Invalid access identity"
+            );
+        }
     }
 
     #[tokio::test]

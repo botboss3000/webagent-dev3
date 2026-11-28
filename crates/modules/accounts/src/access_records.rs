@@ -60,6 +60,11 @@ pub(crate) fn state(value: &Value) -> Value {
     Value::Object(result)
 }
 impl<C: RecordCodec> Repository<'_, C> {
+    /// [`Self::account_state`] of a record the caller read itself (the `value` column of
+    /// `user_accounts`), so that read can share one statement with other reads.
+    pub fn account_state_of(&self, blob: &[u8]) -> Result<Value> {
+        Ok(state(&self.unseal(blob)?))
+    }
     pub async fn account_state(&self, id: &str) -> Result<Option<Value>> {
         Ok(self.account_by_id(id).await?.as_ref().map(state))
     }
