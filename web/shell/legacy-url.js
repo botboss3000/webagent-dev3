@@ -1,0 +1,45 @@
+// Old /app links in the new shell: the old app routed with query parameters (?tab=builds,
+// ?tab=app&appView=models, ?tab=agents&agent=X&agentView=abilities, ?session_id=…,
+// ?chat_invite=…). legacyRoute() turns them into this shell's hash route and the session to open,
+// so bookmarks, notifications and invitation links keep working once /app serves this shell.
+
+const TABS = {
+  builds: '/admin/builds',
+  'host-admin': '/admin/host-admin',
+  account: '/account',
+  notifications: '/notifications',
+  'session-metrics': '/session-metrics',
+  wiki: '/wiki',
+};
+// App sub-pages whose new route differs from their old id; the rest keep their id.
+const APP_VIEWS = { files: 'file-manager', config: 'dashboard' };
+// Agent pages whose new id differs from the old agentView value.
+const AGENT_VIEWS = { model: 'agent-models' };
+
+/**
+ * The new route for `url`'s old query, or null when it carries none: `{hash, sessionId, invite}`.
+ * Only known values map; anything else falls back to the shell's default page.
+ */
+export function legacyRoute(url) {
+  const params = new URL(url).searchParams;
+  const tab = params.get('tab');
+  const sessionId = params.get('session_id') || '';
+  const invite = params.get('chat_invite') || '';
+  if (!tab && !sessionId && !invite) return null;
+  let route = '';
+  if (tab === 'app') {
+    const view = params.get('appView') || 'dashboard';
+    route = '/admin/' + (APP_VIEWS[view] || view);
+  } else if (tab === 'agents') {
+    const scope = params.get('agentScope');
+    const view = params.get('agentView') || 'config';
+    const agent = params.get('agent') || '';
+    if (scope === 'sessions' || scope === 'all' || view === 'sessions') route = '/sessions';
+    else if (scope === 'create' || view === 'create') route = '/agents/new';
+    else if (agent) route = `/agents/${encodeURIComponent(agent)}/${AGENT_VIEWS[view] || view}`;
+    else route = '/sessions';
+  } else if (TABS[tab]) {
+    route = TABS[tab];
+  }
+  return { hash: route ? '#' + route : '', sessionId: /^[A-Za-z0-9-]{1,64}$/.test(sessionId) ? sessionId : '', invite };
+}

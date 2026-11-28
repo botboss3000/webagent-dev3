@@ -6,6 +6,7 @@ import { mountChatHeader } from './header/header.js';
 import { mountComposer } from './composer/composer.js';
 import { mountMessages } from './messages/messages.js';
 import { connectSession } from './session/session.js';
+import { api } from '../shell/api.js';
 
 const PARTIAL = new URL(`./chat.html?v=${WEB_ASSET_VERSION}`, import.meta.url);
 const SHELL_CONFIG = '/config/web/chat/chat-shell.json';
@@ -31,6 +32,27 @@ async function resolveProfile(mount) {
   if (!narrow) return mount;
   const config = await loadShellConfig();
   return config?.[mount]?.narrow_follows_mobile === true ? 'mobile' : mount;
+}
+
+/* The session an old /app link asked for (shell/legacy-url.js), taken once by the first chat:
+   an invitation is redeemed into its session, a session id is opened. Null keeps Main Chat. */
+async function requestedSession() {
+  const invite = window.__webagentInvite;
+  const id = window.__webagentOpenSession;
+  window.__webagentInvite = window.__webagentOpenSession = null;
+  try {
+    if (invite) {
+      const redeemed = await api('/chat-invitations/redeem', 'POST', { token: invite, client_request_id: crypto.randomUUID() });
+      return { id: redeemed.session_id };
+    }
+    if (id) {
+      const data = await api('/sessions/' + encodeURIComponent(id));
+      return { ...(data.session || {}), id };
+    }
+  } catch (error) {
+    console.warn('chat: the linked session could not open', error);
+  }
+  return null;
 }
 
 export async function mountChat(host, mount = 'desktop', agent = '') {
@@ -79,6 +101,6 @@ export async function mountChat(host, mount = 'desktop', agent = '') {
       select: (item) => { if (item.id !== host.dataset.session) attach(item); },
     }));
   }, { signal });
-  attach(null);
+  void requestedSession().then(attach);
   return host;
 }

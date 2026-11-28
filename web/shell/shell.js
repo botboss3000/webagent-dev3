@@ -8,6 +8,7 @@
 import { icon } from '../components/icon/icon.js';
 import { installPullToRefresh, wireRefreshButton } from '../components/refresh/refresh.js';
 import { consumeBack } from './history-back.js';
+import { legacyRoute } from './legacy-url.js';
 import { installEnvironment } from './environment.js';
 import { installViewport } from './viewport.js';
 import { installPress } from '../components/press/press.js';
@@ -387,6 +388,13 @@ function drawLucideIcons() {
 }
 
 async function boot() {
+  // An old /app link becomes this shell's route; its session or invitation waits for the chat.
+  const legacy = legacyRoute(window.location.href);
+  if (legacy) {
+    if (legacy.sessionId) window.__webagentOpenSession = legacy.sessionId;
+    if (legacy.invite) window.__webagentInvite = legacy.invite;
+    history.replaceState(history.state, '', window.location.pathname + (legacy.hash || window.location.hash));
+  }
   drawLucideIcons();
   void installPress();
   // Fetch the style recipes before any surface mounts, so a recipe never lands a frame late.
