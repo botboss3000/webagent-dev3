@@ -44,8 +44,8 @@ const PATHS = {
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
   // Composer actions: a filled red square for stop, a filled right triangle for send,
   // and the lucide microphone.
-  square: '<rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" stroke="none"/>',
-  send: '<path d="M6 4l13 8-13 8z" fill="currentColor" stroke="none"/>',
+  square: '<rect x="5" y="5" width="14" height="14" rx="3"/>',
+  send: '<path d="M7 5.7v12.6a1.2 1.2 0 0 0 1.8 1l10.3-6.3a1.2 1.2 0 0 0 0-2L8.8 4.7A1.2 1.2 0 0 0 7 5.7z"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>',
 };
 

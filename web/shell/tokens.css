@@ -234,7 +234,7 @@ button {
 :root {
   --control-size: 34px;
   /* Room around each control (control-box.css); neighbours sit two of these apart. */
-  --control-space: 2px;
+  --control-space: 4px;
 }
 
 @media (pointer: coarse) {
@@ -272,5 +272,6 @@ button {
   --chip-pad-x: 12px;
   --chip-pad-y: 6px;
   --bubble-pad: 10px;
-  --hit-target-min: 44px;
+  /* A 44px control and its 4px space each side: the whole box is the touch target. */
+  --hit-target-min: 52px;
 }

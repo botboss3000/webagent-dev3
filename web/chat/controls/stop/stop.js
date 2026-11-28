@@ -8,6 +8,6 @@ export function create() {
   button.className = 'composer-btn composer-btn-stop';
   button.setAttribute('aria-label', 'Stop');
   button.title = 'Stop';
-  button.innerHTML = icon('square', 16);
+  button.innerHTML = icon('square', 18);
   return button;
 }

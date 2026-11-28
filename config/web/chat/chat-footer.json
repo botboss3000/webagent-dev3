@@ -4,7 +4,7 @@
     "surface": { "style": "raised", "fill": "tint", "margin_px": [0, 12, 12, 12] },
     "motion": { "duration_ms": 360, "easing": "cubic-bezier(0.22, 1, 0.36, 1)", "reveal_blur_px": 4 },
     "controls": {
-      "default": { "size_px": 34, "size_px_coarse": 40, "space_px": 4, "hit_px": 44 },
+      "default": { "size_px": 34, "size_px_coarse": 40 },
       "input": {
         "label": "Message",
         "rows": 1,

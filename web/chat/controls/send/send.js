@@ -9,6 +9,6 @@ export function create() {
   button.className = 'composer-btn composer-btn-send';
   button.setAttribute('aria-label', 'Send');
   button.title = 'Send';
-  button.innerHTML = icon('send', 16);
+  button.innerHTML = icon('send', 18);
   return button;
 }
