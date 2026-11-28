@@ -2790,10 +2790,11 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
     def verify_ui(self, changed=()):
         # Static routes are public and must serve the exact selected bytes (administrator
         # pages excepted, below); the app shell may carry one bounded server-rendered SEO head block.
-        paths = [("v3/ui/index.html", "/app")]
+        # `/app` is the new shell, web/index.html; the old app stays a static file at /ui/index.html.
+        paths = [("v3/web/index.html", "/app")]
         paths.extend((name, "/" + name[len("v3/"):])
                      for name in changed if name.startswith(UI_SOURCE_PREFIXES) and
-                     name != "v3/ui/index.html")
+                     name != "v3/web/index.html")
         for name, route in paths:
             expected_path = ASSET_ROOT / "current" / name
             expected = expected_path.read_bytes() if expected_path.is_file() else None

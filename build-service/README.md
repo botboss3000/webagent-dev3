@@ -708,7 +708,7 @@ claims with that commit through the normal verification; the outcome is
 
 After a UI switch the broker requests `/app` and each changed `/ui/` asset and
 compares them with the frozen asset release. Assets must match byte for byte. The
-`/app` shell must equal the frozen `index.html`, except that one server-rendered
+`/app` shell must equal the frozen `web/index.html`, except that one server-rendered
 SEO block may follow the first `</title>` as `</title>\n` + block: at most 16 KiB,
 starting with `<meta name="description"`, holding only `<meta>`/`<link>` tags and
 ending with one `<script type="application/ld+json">` whose content has no `<`.

@@ -378,7 +378,7 @@ class OriginConfigurationTests(unittest.TestCase):
  def test_ui_verification_uses_configured_instance_origin(self):
   from unittest.mock import Mock
   with tempfile.TemporaryDirectory() as temporary:
-   root=Path(temporary);entry=root/"current/v3/ui/index.html";entry.parent.mkdir(parents=True);entry.write_bytes(b"app")
+   root=Path(temporary);entry=root/"current/v3/web/index.html";entry.parent.mkdir(parents=True);entry.write_bytes(b"app")
    connection=Mock();response=connection.getresponse.return_value;response.status=200;response.read.return_value=b"app"
    with patch.object(fixtures.host,"ASSET_ROOT",root),patch.object(fixtures.host,"CONFIG",{**fixtures.host.CONFIG,"bind_address":"127.0.0.1","port":18081}),patch.object(fixtures.host.http.client,"HTTPConnection",return_value=connection) as factory:
     fixtures.host.Runner().verify_ui()
