@@ -77,3 +77,23 @@ Claude Bridge, Muse Bridge, OpenCode Bridge and GPT-6 Sol. Compaction treats
 this as the hard limit. Validate each value against the provider's real limit
 (bridge harnesses may differ from the API) and correct the file; until then do
 not raise compaction triggers or ceilings above it.
+
+## Cheaper pickup of live ability file edits (2026-11-27)
+
+Not built and not decided. Picking up checkout edits to ability JSON and Markdown
+without a release costs an estimated 10-13 % of the agent loop's processor time
+per run (11-27 profile): repeated skill-body hashing (`live_version`) and file
+`stat`s on every step. It still lags: drift is rechecked every 5 s, and presence
+takes about 3 s. A same-size rewrite that keeps the modification time is never
+seen. A `core: true` tool skips the ability gate, so its checkout removal is not
+refused at execution while the live-edit check rejects that edit.
+
+- Preferred: redo the file work only when the abilities folder watcher's change
+  count or the release path changes. With the watch off, read as today. Never
+  cache schemas or permission decisions. Permissions, settings, agent
+  assignments and module and MCP tools stay checked on every step.
+- Alternative: pick up ability edits only at a release or plugin_deploy. It is
+  simpler, but App Default profile saves would then need a publish to apply.
+- Before building, add tests showing each of these is seen on the next step: an
+  edit, a delete, a rename-over, a watcher failure or overflow, and a release
+  switch.
