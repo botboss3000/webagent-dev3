@@ -59,6 +59,25 @@ function applyKeyboard() {
 function applyAll() {
   applyHeight();
   applyKeyboard();
+  // The app already shrinks to the visible height, so any pan the browser adds on top lifts the
+  // composer twice as far as the keyboard needs. While the keyboard is up the page stays at 0.
+  if (document.body.classList.contains('kb-open') && (window.scrollY > 0 || (window.visualViewport?.offsetTop || 0) > 1)) {
+    window.scrollTo(0, 0);
+  }
+}
+
+/* Browsers scroll a focused field into view while the keyboard animates in. For that animation
+   (400 ms) the page is pinned to the top every frame, so the browser cannot overshoot; ported
+   from ui/boot/viewport.js. Phone widths and editable fields only. */
+let lockFrame = 0;
+function lockScroll() {
+  const start = performance.now();
+  cancelAnimationFrame(lockFrame);
+  const step = () => {
+    window.scrollTo(0, 0);
+    if (performance.now() - start < 400) lockFrame = requestAnimationFrame(step);
+  };
+  step();
 }
 
 /* Installs the trackers once per page load. */
@@ -70,7 +89,10 @@ export function installViewport() {
   }
   window.addEventListener('resize', applyAll);
   window.addEventListener('orientationchange', () => setTimeout(applyAll, 120));
-  document.addEventListener('focusin', applyAll);
+  document.addEventListener('focusin', (event) => {
+    applyAll();
+    if (window.innerWidth <= MOBILE_MAX && isEditable(event.target)) lockScroll();
+  });
   document.addEventListener('focusout', () => setTimeout(applyKeyboard, 0));
 
   // Only deliberate editor engagement clears the dismissal; programmatic focus must not.
