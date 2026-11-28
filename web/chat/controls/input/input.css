@@ -1,11 +1,12 @@
 /* The composer's text field: no box of its own, so the bar behind it stays the only
-   surface. Nothing here is padding — a configured surface supplies its own. */
+   surface. Its only padding is 4px each side, between its text and the controls beside it. */
 .composer-input {
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
   min-height: 1lh;
   margin: 0;
+  padding: 0 4px;
   border: none;
   background: none;
   color: inherit;
