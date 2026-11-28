@@ -14,3 +14,5 @@
 .chat-staged-files .chat-preview-remove:hover,.chat-staged-files .chat-preview-remove:focus-visible {background:var(--danger);}
 .chat-staged-files button {border:0;background:transparent;color:inherit;cursor:pointer;}
 .chat-staged-files .chat-preview-item:focus-within {outline:2px solid var(--brand);outline-offset:1px;}
+/* A file dragged over the chat: the old composer's dragover cue. */
+[data-session].is-dragover {outline:2px dashed var(--brand);outline-offset:-4px;}

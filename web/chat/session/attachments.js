@@ -3,12 +3,13 @@
 // the composer, with the old preview-bar look; Send carries their ids and retires them.
 
 import { encodeBytes } from '../../../ui/chat/controls/audio-capture.js';
-import { inferMedia } from '../../../ui/chat/controls/composer-media.js';
+import { allowedFile, inferMedia } from '../../../ui/chat/controls/composer-media.js';
+import { openChatImageGallery } from '../../../ui/chat/core/image-preview.js';
 
 const CSS = new URL('./attachments.css', import.meta.url).href;
 
 /** Mounts staging for `sessionId` in `band` (the strip above the composer). */
-export function mountAttachments({ surface, band, sessionId, client }) {
+export function mountAttachments({ surface, band, sessionId, client, note = () => {} }) {
   if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: CSS }));
   const bar = document.createElement('div');
   bar.className = 'chat-staged-files';
@@ -23,15 +24,21 @@ export function mountAttachments({ surface, band, sessionId, client }) {
       card.className = 'chat-preview-item';
       card.title = item.error ? `${item.file.name}: ${item.error}` : item.file.name;
       if (item.url) {
-        const img = document.createElement('img');
-        img.src = item.url;
-        img.alt = item.file.name;
-        card.append(img);
+        // The tile opens the full-size viewer, paged across the staged images.
+        const open = Object.assign(document.createElement('button'), { type: 'button', className: 'chat-preview-open', title: item.file.name });
+        open.setAttribute('aria-label', 'Preview ' + item.file.name);
+        open.append(Object.assign(document.createElement('img'), { src: item.url, alt: '', decoding: 'async' }));
+        open.onclick = () => {
+          const shown = items.filter((entry) => entry.url);
+          openChatImageGallery(shown.map((entry) => ({ src: entry.url, label: entry.file.name })), shown.indexOf(item), open);
+        };
+        card.append(open);
       } else {
         const ext = (item.file.name.split('.').pop() || 'file').slice(0, 4);
         card.append(Object.assign(document.createElement('span'), { className: 'chat-preview-ext', textContent: ext.toUpperCase() }));
       }
       if (item.pending) card.classList.add('is-pending');
+      if (item.error) card.classList.add('is-error');
       if (item.error) {
         const retry = Object.assign(document.createElement('button'), { type: 'button', className: 'chat-preview-retry', textContent: 'Retry' });
         retry.onclick = () => void upload(item);
@@ -61,19 +68,23 @@ export function mountAttachments({ surface, band, sessionId, client }) {
     paint();
     try {
       const data = encodeBytes(new Uint8Array(await item.file.arrayBuffer()));
-      await client.upload(sessionId, { client_upload_id: item.id, name: item.file.name, media_type: inferMedia(item.file), data });
+      const info = await client.upload(sessionId, { client_upload_id: item.id, name: item.file.name, media_type: inferMedia(item.file), data });
       item.uploaded = true;
-      if (item.removed) await client.removeUpload(sessionId, item.id);
+      if (item.removed) { await client.removeUpload(sessionId, item.id); return; }
+      // As in the old composer, an image gets its text description so a model without vision can read it.
+      if (info?.preview && client.describeUpload) await client.describeUpload(sessionId, item.id).catch((error) => note(item.file.name + ': ' + error.message));
     } catch (error) {
       item.error = error.message;
+      note(item.file.name + ': ' + error.message);
     } finally {
       item.pending = false;
       paint();
     }
   }
 
-  const onFiles = (event) => {
-    for (const file of event.detail?.files || []) {
+  function add(files) {
+    for (const file of files) {
+      if (!allowedFile(file) || !file.size) { note(file.name + ': unsupported type or empty file.'); continue; }
       const media = inferMedia(file);
       const item = { id: crypto.randomUUID(), file, pending: false, uploaded: false, removed: false, error: '',
         url: media.startsWith('image/') && media !== 'image/svg+xml' ? URL.createObjectURL(file) : '' };
@@ -81,8 +92,25 @@ export function mountAttachments({ surface, band, sessionId, client }) {
       void upload(item);
     }
     paint();
+  }
+  const onFiles = (event) => add(event.detail?.files || []);
+  // Paste and drop stage files like the old composer; text paste and plain drags are left alone.
+  const onPaste = (event) => {
+    const files = [...(event.clipboardData?.files || [])];
+    if (files.length) { event.preventDefault(); add(files); }
+  };
+  const hasFiles = (event) => event.dataTransfer?.types?.includes('Files');
+  const onDragOver = (event) => { if (hasFiles(event)) { event.preventDefault(); surface.classList.add('is-dragover'); } };
+  const onDragLeave = (event) => { if (!surface.contains(event.relatedTarget)) surface.classList.remove('is-dragover'); };
+  const onDrop = (event) => {
+    surface.classList.remove('is-dragover');
+    if (event.dataTransfer?.files?.length) { event.preventDefault(); add([...event.dataTransfer.files]); }
   };
   surface.addEventListener('chat:attach-files', onFiles);
+  surface.addEventListener('paste', onPaste);
+  surface.addEventListener('dragover', onDragOver);
+  surface.addEventListener('dragleave', onDragLeave);
+  surface.addEventListener('drop', onDrop);
 
   return {
     count: () => items.length,
@@ -99,6 +127,10 @@ export function mountAttachments({ surface, band, sessionId, client }) {
     },
     destroy() {
       surface.removeEventListener('chat:attach-files', onFiles);
+      surface.removeEventListener('paste', onPaste);
+      surface.removeEventListener('dragover', onDragOver);
+      surface.removeEventListener('dragleave', onDragLeave);
+      surface.removeEventListener('drop', onDrop);
       for (const item of items) if (item.url) URL.revokeObjectURL(item.url);
       bar.remove();
     },

@@ -89,7 +89,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   surface.shareControls = shareSlot;
   void sharing.open(session.id).catch(() => {});
   const dictation = mountDictation({ composer, sessionId: session.id, client, note: (message) => progress.note(message) });
-  const attachments = mountAttachments({ surface, band: progress.band, sessionId: session.id, client });
+  const attachments = mountAttachments({ surface, band: progress.band, sessionId: session.id, client, note: (message) => progress.note(message) });
   const seen = (data) => {
     runs = new Map((data.runs || []).map((run) => [run.id, run.status]));
     transport.onRuns?.(data.runs || []);

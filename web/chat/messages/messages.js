@@ -2,6 +2,8 @@
 // it until a session is attached (chat/session/session.js), which then calls the host's
 // showTranscript(messages) and addMessage(message) with messages from the API.
 
+import { openChatImagePreview } from '../../../ui/chat/core/image-preview.js';
+
 const CONFIG = '/config/web/chat/chat-messages.json';
 
 const SAMPLES = [
@@ -205,6 +207,14 @@ function appendAttachments(bubble, files, sessionId, resolveAsset = null) {
       link.textContent = name;
       link.download = name;
     }
+    // An image tile opens the viewer, paged across this message's images; modified clicks keep the browser's behaviour.
+    if (image) link.addEventListener('click', (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      const img = link.querySelector('img');
+      const src = img?.currentSrc || img?.getAttribute('src') || link.getAttribute('href');
+      if (src) openChatImagePreview(src, name, link);
+    });
     if (resolveAsset) {
       const url = link.href;
       link.removeAttribute('href');
