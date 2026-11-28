@@ -102,3 +102,53 @@ fn storage_causes_are_logged_without_other_error_text() {
         "not a database or I/O error"
     );
 }
+
+/// Statement reduction S2 item 5: a counted document that is not kept is read with its counter
+/// in one statement (no BEGIN/COMMIT), present or absent, and kept from that snapshot.
+#[tokio::test]
+async fn a_counted_miss_reads_counter_and_document_in_one_statement() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let mut store = core(root.path(), "user-1").await;
+    let counter = webagent_storage::statement_trace::counter();
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(root.path().join("user.db"))
+        .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+        .busy_timeout(std::time::Duration::from_secs(5));
+    store.pool = webagent_storage::statement_trace::counted_pool(options, counter)
+        .await
+        .unwrap();
+    let taken = || counter.swap(0, std::sync::atomic::Ordering::Relaxed);
+    let key = "session_ability_state:s1";
+    // Absent: the counter check, then counter and document together.
+    sqlx::query("INSERT INTO docs VALUES('session:s1',?)")
+        .bind(store.seal(&json!({"status":"active"})).unwrap())
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    taken();
+    assert_eq!(store.get(key).await.unwrap(), None);
+    assert_eq!(taken(), 2);
+    // Present: the same two statements, then the kept copy answers with one.
+    let state = json!({"revision": 1, "active": [], "suppressed": []});
+    sqlx::query("INSERT INTO docs VALUES(?,?)")
+        .bind(key)
+        .bind(store.seal(&state).unwrap())
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    taken();
+    assert_eq!(store.get(key).await.unwrap(), Some(state.clone()));
+    assert_eq!(taken(), 2);
+    assert_eq!(store.get(key).await.unwrap(), Some(state));
+    assert_eq!(taken(), 1);
+    // Another process's write moves the counter: the next read sees it.
+    let other = core(root.path(), "user-1").await;
+    let changed = json!({"revision": 2, "active": ["x"], "suppressed": []});
+    sqlx::query("UPDATE docs SET value=? WHERE key=?")
+        .bind(other.seal(&changed).unwrap())
+        .bind(key)
+        .execute(&other.pool)
+        .await
+        .unwrap();
+    assert_eq!(store.get(key).await.unwrap(), Some(changed));
+}

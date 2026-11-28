@@ -801,3 +801,170 @@ async fn account_instance_never_repeats_for_a_re_created_account() {
     .await;
     assert!(caller_principals(&app).await.owner_instance > now.owner_instance);
 }
+
+/// A one-connection pool on `root/name` whose statements are counted (statement reduction S2).
+async fn counted_pool(
+    root: &Path,
+    name: &str,
+) -> (SqlitePool, &'static std::sync::atomic::AtomicU64) {
+    let counter = crate::statement_trace::counter();
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(root.join(name))
+        .create_if_missing(true)
+        .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+        .busy_timeout(std::time::Duration::from_secs(5));
+    let pool = crate::statement_trace::counted_pool(options, counter)
+        .await
+        .unwrap();
+    (pool, counter)
+}
+
+fn taken(counter: &std::sync::atomic::AtomicU64) -> u64 {
+    counter.swap(0, std::sync::atomic::Ordering::Relaxed)
+}
+
+async fn separate_application_parts(
+    app: &SqlitePool,
+    caller: &str,
+    agent: &str,
+    sid: &str,
+) -> ApplicationParts {
+    ApplicationParts {
+        principals: principals(app, caller, agent).await,
+        participant: shared_participant(app, sid, caller).await,
+        model_catalog: model_catalog(app).await,
+        platform: platform_catalog(app).await,
+    }
+}
+
+#[tokio::test]
+async fn the_application_parts_equal_the_separate_reads_in_one_statement() {
+    let root = tempfile::tempdir().unwrap();
+    let app = pool(root.path(), "app.db").await;
+    let cases = [
+        ("caller", "a", "s"),
+        ("caller", "a", "other"),
+        ("nobody", "a", "s"),
+        ("caller", "missing", "s"),
+        ("owner", "a", "s"),
+    ];
+    // No tables yet: the one statement fails and every part is read on its own, as before.
+    for (caller, agent, sid) in cases {
+        assert_eq!(
+            application_parts(&app, caller, agent, sid).await,
+            separate_application_parts(&app, caller, agent, sid).await
+        );
+    }
+    run(&app, "CREATE TABLE agent_directory(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL);
+        CREATE TABLE user_accounts(user_id TEXT PRIMARY KEY, auth_epoch INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE shared_participants(session_id TEXT, user_id TEXT);
+        INSERT INTO agent_directory VALUES('a','owner'); INSERT INTO user_accounts VALUES('caller',3);
+        INSERT INTO shared_participants VALUES('s','caller');").await;
+    install_app(&app).await.unwrap();
+    // Owner account missing, then instances installed, then complete.
+    for (caller, agent, sid) in cases {
+        assert_eq!(
+            application_parts(&app, caller, agent, sid).await,
+            separate_application_parts(&app, caller, agent, sid).await
+        );
+    }
+    install_accounts(&app).await.unwrap();
+    run(&app, "INSERT INTO user_accounts VALUES('owner',7)").await;
+    for (caller, agent, sid) in cases {
+        assert_eq!(
+            application_parts(&app, caller, agent, sid).await,
+            separate_application_parts(&app, caller, agent, sid).await
+        );
+    }
+    let complete = application_parts(&app, "caller", "a", "s").await;
+    assert!(complete.principals.is_some());
+    assert_eq!(complete.participant, Some(true));
+    assert!(complete.model_catalog.is_some() && complete.platform.is_some());
+    // One statement where the separate reads take four.
+    let (counted, counter) = counted_pool(root.path(), "app.db").await;
+    taken(counter);
+    assert_eq!(
+        application_parts(&counted, "caller", "a", "s").await,
+        complete
+    );
+    assert_eq!(taken(counter), 1);
+    separate_application_parts(&counted, "caller", "a", "s").await;
+    assert_eq!(taken(counter), 4);
+}
+
+#[tokio::test]
+async fn the_session_parts_equal_the_separate_reads_and_a_checked_header_costs_one_statement() {
+    let root = tempfile::tempdir().unwrap();
+    let user = pool(root.path(), "user.db").await;
+    install_user(&user).await.unwrap();
+    let unseal = |raw: &[u8]| Ok(serde_json::from_slice::<serde_json::Value>(raw)?);
+    let write = |value: &str| {
+        format!("INSERT INTO docs VALUES('session:s1',CAST('{value}' AS BLOB)) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    };
+    let (counted, counter) = counted_pool(root.path(), "user.db").await;
+    let check = |pool: SqlitePool| async move {
+        let together = session_parts(&pool, "s1", unseal).await;
+        let separate = (
+            session(&pool, "s1").await,
+            session_header(&pool, "s1", unseal).await,
+        );
+        assert_eq!(together, separate);
+        together
+    };
+    assert_eq!(check(counted.clone()).await, (None, None));
+    run(&user, &write(r#"{"status":"active","agent_id":"a"}"#)).await;
+    // Not yet checked at this counter: read and stored as `session_header` does.
+    let first = check(counted.clone()).await;
+    assert_eq!(first.1.as_ref().unwrap().status.as_deref(), Some("active"));
+    // Checked at the current counter: one statement where the separate reads take five.
+    taken(counter);
+    assert_eq!(session_parts(&counted, "s1", unseal).await, first);
+    assert_eq!(taken(counter), 1);
+    session(&counted, "s1").await;
+    session_header(&counted, "s1", unseal).await;
+    assert_eq!(taken(counter), 5);
+    // An activity write moves the counter, not the header; status and participation do.
+    run(
+        &user,
+        &write(r#"{"status":"active","agent_id":"a","last_active_at":5}"#),
+    )
+    .await;
+    assert_eq!(check(counted.clone()).await.1, first.1);
+    run(&user, &write(r#"{"status":"archived","agent_id":"a","participation":{"active":true,"revision":1,"generation":1}}"#)).await;
+    let changed = check(counted.clone()).await;
+    assert_eq!(
+        changed.1.as_ref().unwrap().status.as_deref(),
+        Some("archived")
+    );
+    assert_ne!(changed.1, first.1);
+    // An undecodable record reads as unknown either way.
+    run(&user, "UPDATE docs SET value=x'00' WHERE key='session:s1'").await;
+    assert_eq!(check(counted.clone()).await.1, None);
+}
+
+#[tokio::test]
+async fn a_counted_document_and_its_counter_come_from_one_statement() {
+    let root = tempfile::tempdir().unwrap();
+    let user = pool(root.path(), "user.db").await;
+    install_user(&user).await.unwrap();
+    assert!(document_with_counter(&user, "other:s1").await.is_err());
+    assert_eq!(
+        document_with_counter(&user, "session_ability_state:s1")
+            .await
+            .unwrap(),
+        (None, None)
+    );
+    run(
+        &user,
+        "INSERT INTO docs VALUES('session_ability_state:s1',x'01')",
+    )
+    .await;
+    let counter = document_counter(&user, "session_ability_state:s1").await;
+    assert!(counter.is_some());
+    assert_eq!(
+        document_with_counter(&user, "session_ability_state:s1")
+            .await
+            .unwrap(),
+        (counter, Some(vec![1]))
+    );
+}

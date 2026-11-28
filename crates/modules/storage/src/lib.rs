@@ -19,6 +19,7 @@ pub mod recovery;
 pub mod revisions;
 pub mod routing;
 pub mod settings;
+pub mod statement_trace;
 #[cfg(test)]
 mod tests;
 

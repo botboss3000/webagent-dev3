@@ -869,6 +869,148 @@ pub async fn principals(app: &SqlitePool, caller: &str, agent: &str) -> Option<P
     })
 }
 
+/// The application-database parts of the revision vector.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApplicationParts {
+    pub principals: Option<Principals>,
+    pub participant: Option<bool>,
+    pub model_catalog: Option<i64>,
+    pub platform: Option<i64>,
+}
+
+/// [`principals`], [`shared_participant`], [`model_catalog`] and [`platform_catalog`] in one
+/// statement (one committed snapshot) instead of four. Each part keeps its own answer: a
+/// missing directory row, account, epoch or instance leaves `principals` `None`, a missing
+/// catalog row leaves that revision `None`. When the statement itself fails (for example no
+/// `shared_participants` table yet) every part is read on its own as before, with its own
+/// handling.
+pub async fn application_parts(
+    app: &SqlitePool,
+    caller: &str,
+    agent: &str,
+    sid: &str,
+) -> ApplicationParts {
+    let read = sqlx::query(
+        "SELECT d.owner_id AS owner_id,
+            (SELECT auth_epoch FROM user_accounts WHERE user_id=?1) AS caller_epoch,
+            (SELECT auth_epoch FROM user_accounts WHERE user_id=d.owner_id) AS owner_epoch,
+            (SELECT instance FROM account_instance WHERE user_id=?1) AS caller_instance,
+            (SELECT instance FROM account_instance WHERE user_id=d.owner_id) AS owner_instance,
+            EXISTS(SELECT 1 FROM shared_participants WHERE session_id=?3 AND user_id=?1)
+                AS participant,
+            (SELECT revision FROM plain_revisions WHERE name='model_catalog') AS model_catalog,
+            (SELECT revision FROM plain_revisions WHERE name='platform_catalog') AS platform
+        FROM (SELECT 1) LEFT JOIN agent_directory d ON d.id=?2",
+    )
+    .bind(caller)
+    .bind(agent)
+    .bind(sid)
+    .fetch_one(app)
+    .await;
+    let Ok(row) = read else {
+        return ApplicationParts {
+            principals: principals(app, caller, agent).await,
+            participant: shared_participant(app, sid, caller).await,
+            model_catalog: model_catalog(app).await,
+            platform: platform_catalog(app).await,
+        };
+    };
+    let principals = (|| {
+        Some(Principals {
+            owner_id: row.try_get::<Option<String>, _>("owner_id").ok()??,
+            caller_epoch: row.try_get::<Option<i64>, _>("caller_epoch").ok()??,
+            owner_epoch: row.try_get::<Option<i64>, _>("owner_epoch").ok()??,
+            caller_instance: row.try_get::<Option<i64>, _>("caller_instance").ok()??,
+            owner_instance: row.try_get::<Option<i64>, _>("owner_instance").ok()??,
+        })
+    })();
+    ApplicationParts {
+        principals,
+        participant: row
+            .try_get::<i64, _>("participant")
+            .ok()
+            .map(|found| found != 0),
+        model_catalog: row
+            .try_get::<Option<i64>, _>("model_catalog")
+            .ok()
+            .flatten(),
+        platform: row.try_get::<Option<i64>, _>("platform").ok().flatten(),
+    }
+}
+
+/// [`session`] and [`session_header`] together. While the stored header was checked at the
+/// current `record` counter both come from one statement (one committed snapshot) instead of
+/// five; otherwise the header is read exactly as [`session_header`] reads it (its own read
+/// transaction, decryption and refresh). A failed statement reads both on their own as before.
+pub async fn session_parts(
+    pool: &SqlitePool,
+    sid: &str,
+    unseal: impl Fn(&[u8]) -> anyhow::Result<serde_json::Value>,
+) -> (Option<SessionRevisions>, Option<SessionHeader>) {
+    let read = sqlx::query(
+        "SELECT r.record AS record, r.mode AS mode, r.abilities AS abilities,
+            h.checked AS checked, h.status AS status, h.agent_id AS agent_id,
+            h.participation AS participation
+        FROM session_revisions r LEFT JOIN session_header h ON h.session_id=r.session_id
+        WHERE r.session_id=?",
+    )
+    .bind(sid)
+    .fetch_optional(pool)
+    .await;
+    let row = match read {
+        // No counters: `session` and `session_header` both answer `None`.
+        Ok(None) => return (None, None),
+        Ok(Some(row)) => row,
+        Err(_) => {
+            return (
+                session(pool, sid).await,
+                session_header(pool, sid, unseal).await,
+            )
+        }
+    };
+    let revisions = (|| {
+        Some(SessionRevisions {
+            record: row.try_get("record").ok()?,
+            mode: row.try_get("mode").ok()?,
+            abilities: row.try_get("abilities").ok()?,
+        })
+    })();
+    let checked = (|| {
+        let record = revisions?.record;
+        if row.try_get::<Option<i64>, _>("checked").ok()?? != record {
+            return None;
+        }
+        Some(SessionHeader {
+            status: row.try_get("status").ok()?,
+            agent_id: row.try_get("agent_id").ok()?,
+            participation: row.try_get("participation").ok()?,
+        })
+    })();
+    match checked {
+        Some(header) => (revisions, Some(header)),
+        None => (revisions, session_header(pool, sid, unseal).await),
+    }
+}
+
+/// The counter of counted document `key` (see [`document_counter`]) and its stored bytes, in
+/// one statement (one committed snapshot). `Err` when the statement fails; the counter is
+/// `None` when it is missing, the bytes `None` when the document is absent.
+pub async fn document_with_counter<'c, E: sqlx::SqliteExecutor<'c>>(
+    executor: E,
+    key: &str,
+) -> anyhow::Result<(Option<i64>, Option<Vec<u8>>)> {
+    let (counter, id) =
+        counted(key).ok_or_else(|| anyhow::anyhow!("Not a counted document: {key}"))?;
+    let row = sqlx::query(&format!(
+        "SELECT ({counter}) AS counter, (SELECT value FROM docs WHERE key=?) AS value"
+    ))
+    .bind(id)
+    .bind(key)
+    .fetch_one(executor)
+    .await?;
+    Ok((row.try_get("counter")?, row.try_get("value")?))
+}
+
 #[cfg(test)]
 #[path = "revisions_tests.rs"]
 mod tests;

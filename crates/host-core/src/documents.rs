@@ -247,6 +247,29 @@ impl StoreCore {
                 return Ok(Some((*value).clone()));
             }
         }
+        // Statement reduction S2 item 5: a document that is never split into input rows (every
+        // counted family but `run:`) is read with its counter in one statement, which is one
+        // committed snapshot, instead of BEGIN, counter, SELECT, COMMIT. A run, or a failed
+        // statement, takes the read transaction below as before.
+        if !key.starts_with("run:") {
+            if let Ok((counter, raw)) =
+                revisions::document_with_counter(&mut *pool.acquire().await?, key).await
+            {
+                let result = match raw {
+                    Some(raw) => Some(self.unseal(&raw)?),
+                    None => None,
+                };
+                if result
+                    .as_ref()
+                    .is_none_or(|value| value.get("_recovery_input").is_none())
+                {
+                    if let (Some(counter), Some(value)) = (counter, &result) {
+                        self.keep_document(key, counter, value.clone());
+                    }
+                    return Ok(result);
+                }
+            }
+        }
         let mut tx = pool.begin().await?;
         let counter = revisions::document_counter(&mut *tx, key).await;
         let result = match docs::read(&mut tx, key).await? {

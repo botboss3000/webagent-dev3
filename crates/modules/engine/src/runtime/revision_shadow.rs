@@ -87,14 +87,18 @@ impl RevisionVector {
         sid: &str,
         unseal: impl Fn(&[u8]) -> anyhow::Result<Value>,
     ) -> Self {
+        // One statement per database where the parts share one (statement reduction S2 item
+        // 1): the same parts, each still `None` when unreadable.
+        let application = revisions::application_parts(app, requester, agent_id, sid).await;
+        let (session, header) = revisions::session_parts(user, sid, unseal).await;
         Self {
-            principals: revisions::principals(app, requester, agent_id).await,
+            principals: application.principals,
             agent: revisions::agent_revision(agent).await,
-            session: revisions::session(user, sid).await,
-            header: revisions::session_header(user, sid, unseal).await,
-            participant: revisions::shared_participant(app, sid, requester).await,
-            model_catalog: revisions::model_catalog(app).await,
-            platform: revisions::platform_catalog(app).await,
+            session,
+            header,
+            participant: application.participant,
+            model_catalog: application.model_catalog,
+            platform: application.platform,
             policy: webagent_access::policy_file::policy_digest(root).ok(),
         }
     }

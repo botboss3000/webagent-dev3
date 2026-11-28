@@ -220,11 +220,16 @@ pub async fn save_run_input_after<C: ScopedCodec>(
                 .bind(rid).bind(ordinal as i64).bind(sealed).execute(&mut *tx).await?;
         }
     }
-    sqlx::query("DELETE FROM recovery_input WHERE run_id=? AND ordinal>=?")
-        .bind(rid)
-        .bind(input.len() as i64)
-        .execute(&mut *tx)
-        .await?;
+    // Every stored row was read above in this transaction with ordinals 0..rows.len() and no
+    // gap, and only ordinals below input.len() were written since, so rows past the new input
+    // exist only when the input got shorter.
+    if rows.len() > input.len() {
+        sqlx::query("DELETE FROM recovery_input WHERE run_id=? AND ordinal>=?")
+            .bind(rid)
+            .bind(input.len() as i64)
+            .execute(&mut *tx)
+            .await?;
+    }
     let mut metadata = Value::Object(
         value
             .as_object()

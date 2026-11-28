@@ -871,3 +871,52 @@ async fn an_idle_plane_gives_its_connected_slot_back() {
     assert!(states.contains_key("second"));
     drop(held);
 }
+
+/// Statement reduction S2 item 8: the tail DELETE runs only when the input got shorter.
+#[tokio::test]
+async fn a_save_runs_the_tail_delete_only_when_the_input_got_shorter() {
+    let root = tempfile::tempdir().unwrap();
+    let handle = handle(root.path(), "admin");
+    let pool = pool::open_pool(&root.path().join("user_data/admin/admin.db"), true, true)
+        .await
+        .unwrap();
+    let items = |n: usize| {
+        (0..n)
+            .map(|i| json!({"role":"user","content":format!("item {i}")}))
+            .collect::<Vec<_>>()
+    };
+    // Statements one save of `n` items issues, and the rows stored after it.
+    let save = |n: usize| {
+        let pool = pool.clone();
+        let handle = &handle;
+        let run = json!({"id":"r1","status":"running","input":items(n)});
+        async move {
+            let mut tx = pool.begin().await.unwrap();
+            let counter = crate::statement_trace::counter();
+            crate::statement_trace::attach(&mut tx, counter)
+                .await
+                .unwrap();
+            let metadata = recovery::save_run_input(&mut tx, handle, "run:r1", &run)
+                .await
+                .unwrap();
+            let statements = counter.load(std::sync::atomic::Ordering::Relaxed);
+            docs::upsert(&mut tx, "run:r1", &handle.seal(&metadata).unwrap())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM recovery_input")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            (statements, rows)
+        }
+    };
+    // First save: metadata read, row read, 3 inserts, no delete.
+    assert_eq!(save(3).await, (5, 3));
+    // Unchanged: metadata read and row read only.
+    assert_eq!(save(3).await, (2, 3));
+    // Appended: one insert, still no delete.
+    assert_eq!(save(4).await, (3, 4));
+    // Shorter: the delete runs and removes the tail.
+    assert_eq!(save(1).await, (3, 1));
+}
