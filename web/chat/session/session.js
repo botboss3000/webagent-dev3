@@ -8,6 +8,7 @@ import { createChatClient } from '../../../ui/chat/core/client.js';
 import { mountProgress } from './progress.js';
 import { mountPanels } from '../panels/panels.js';
 import { mountAttachments } from './attachments.js';
+import { mountDictation } from './dictation.js';
 import { mountSharedChat } from '../sharing/sharing.js';
 import { mountScreenAwake } from '../../../ui/chat/screen-awake/screen-awake.js';
 
@@ -83,6 +84,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // The shelf shows them for the open session (a phone header has no room beside the title).
   surface.shareControls = shareSlot;
   void sharing.open(session.id).catch(() => {});
+  const dictation = mountDictation({ composer, sessionId: session.id, client, note: (message) => progress.note(message) });
   const attachments = mountAttachments({ surface, band: progress.band, sessionId: session.id, client });
   const seen = (data) => {
     runs = new Map((data.runs || []).map((run) => [run.id, run.status]));
@@ -151,6 +153,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   return () => {
     composer.removeEventListener('click', onClick);
     composer.removeEventListener('keydown', onKey);
+    dictation.destroy();
     attachments.destroy();
     sharing.destroy();
     shareSlot.remove();

@@ -96,3 +96,21 @@
   gap: 0;
   max-width: none;
 }
+
+/* Dictation states (chat/session/dictation.js): red while listening, a soft pulse while the
+   microphone opens or the transcript finishes. */
+.composer-btn-mic.recording {
+  color: var(--danger);
+}
+
+.composer-btn-mic.transcribing {
+  animation: composer-mic-busy 1.2s ease-in-out infinite;
+}
+
+@keyframes composer-mic-busy {
+  50% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-btn-mic.transcribing { animation: none; }
+}
