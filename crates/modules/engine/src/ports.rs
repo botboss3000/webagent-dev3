@@ -36,6 +36,7 @@ pub trait Records: webagent_access::storage::RecordCodec + Sync {
         key: &'a str,
         value: &'a Value,
         _prior_input: Option<&'a Value>,
+        _prior_counter: Option<i64>,
     ) -> impl Future<Output = Result<Option<(i64, Value)>>> + Send + 'a
     where
         'c: 'a,

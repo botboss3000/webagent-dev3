@@ -51,6 +51,10 @@ impl Fixture {
    CREATE TABLE notifications(event_key TEXT PRIMARY KEY,payload BLOB);
    CREATE TABLE fixture_effects(key TEXT PRIMARY KEY,value BLOB);
    CREATE TABLE chat(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,session_id TEXT NOT NULL,run_id TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('user','assistant','notice')),content BLOB NOT NULL,created_at INTEGER NOT NULL,terminal_run_id TEXT UNIQUE);").execute(&pool).await.unwrap();
+        // The revision tables and triggers every account database gets when its pool opens.
+        webagent_storage::revisions::install_user(&pool)
+            .await
+            .unwrap();
         Self {
             root,
             pool,

@@ -64,11 +64,12 @@ impl Records for Store {
         key: &'a str,
         value: &'a Value,
         prior_input: Option<&'a Value>,
+        prior_counter: Option<i64>,
     ) -> impl std::future::Future<Output = Result<Option<(i64, Value)>>> + Send + 'a
     where
         'c: 'a,
     {
-        StoreCore::write_run_document(self, tx, key, value, prior_input)
+        StoreCore::write_run_document(self, tx, key, value, prior_input, prior_counter)
     }
     fn keep_saved_document(&self, key: &str, counter: i64, value: Value) {
         StoreCore::keep_saved_document(self, key, counter, value)

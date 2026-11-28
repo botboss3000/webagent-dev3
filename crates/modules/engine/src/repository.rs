@@ -192,11 +192,28 @@ impl<
     where
         'tx: 's,
     {
+        self.index_run_after(tx, run, true)
+    }
+    /// [`Self::index_run`] for a writer that read the stored run before writing it in this
+    /// transaction: `notice_possible` is false only when that stored run could not carry a
+    /// failure notice ([`notice_shown`] false), so a notice row cannot exist and the DELETE
+    /// of one is skipped (statement reduction S2, T7). Every writer that changes a run's
+    /// status, error or `uncertain` also syncs its notice here, so the stored run's state
+    /// tells whether a notice row exists; writers without that read pass `true`.
+    pub fn index_run_after<'s, 'tx>(
+        &'s self,
+        tx: &'s mut sqlx::Transaction<'tx, sqlx::Sqlite>,
+        run: &'s Value,
+        notice_possible: bool,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 's + use<'s, 'tx, R, H, Q, N, U>
+    where
+        'tx: 's,
+    {
         async move {
             crate::send_future(sqlx::query("INSERT INTO run_index(id,session_id,status,updated_at,enqueue_seq) VALUES(?,?,?,?,(SELECT COALESCE(MAX(enqueue_seq),0)+1 FROM run_index)) ON CONFLICT(id) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at,enqueue_seq=COALESCE(run_index.enqueue_seq,excluded.enqueue_seq)")
             .bind(run["id"].as_str().ok_or_else(||anyhow!("Invalid run"))?).bind(run["session_id"].as_str().unwrap_or(""))
             .bind(index_status(run)).bind(run["updated_at"].as_i64().unwrap_or(0)).execute(&mut **tx)).await?;
-            crate::send_future(self.sync_run_notice(tx, run)).await?;
+            crate::send_future(self.sync_run_notice(tx, run, notice_possible)).await?;
             crate::send_future(self.sync_session_flag(tx, run)).await?;
             // Session totals advance in the same transaction as the run. Re-saving
             // a run contributes only its delta, so retries and recovery cannot double-count.
@@ -218,6 +235,7 @@ impl<
         &'s self,
         tx: &'s mut sqlx::Transaction<'tx, sqlx::Sqlite>,
         run: &'s Value,
+        notice_possible: bool,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 's + use<'s, 'tx, R, H, Q, N, U>
     where
         'tx: 's,
@@ -227,10 +245,7 @@ impl<
             let status = run["status"].as_str().unwrap_or("");
             let error = run["error"].as_str().filter(|error| !error.is_empty());
             let id = format!("notice:{rid}");
-            let shown = run["uncertain"] != true
-                && (status == "failed"
-                    || (matches!(status, "paused" | "stopped") && error.is_some()));
-            if shown {
+            if notice_shown(run) {
                 // An operator-approvable fix travels with the notice so a reload shows it.
                 use crate::runtime::failure;
                 // Everyone reads `error`; `detail` (the full cause) is sent only to agent
@@ -265,7 +280,7 @@ impl<
                 crate::send_future(sqlx::query("INSERT INTO chat(id,session_id,run_id,role,content,created_at) VALUES(?,?,?,'notice',?,strftime('%s','now')) ON CONFLICT(id) DO UPDATE SET content=excluded.content")
                     .bind(id.clone()).bind(run["session_id"].as_str().unwrap_or("").to_owned()).bind(rid.to_owned())
                     .bind(self.records.encode_user_record(&content)?).execute(&mut **tx)).await?;
-            } else {
+            } else if notice_possible {
                 crate::send_future(
                     sqlx::query("DELETE FROM chat WHERE id=? AND role='notice'")
                         .bind(id)
@@ -549,12 +564,20 @@ impl<
             // RUN-STEP-RECORDS T6: the stored metadata's split-input reference, read here under
             // the run's writer lock, is handed to the write below instead of read again.
             let mut prior_input = None;
-            if let Some(raw) =
-                sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-                    .bind(format!("run:{rid}"))
-                    .fetch_optional(&mut *tx)
-                    .await?
-            {
+            // Statement reduction S2: the run's write counter comes with the metadata, in the
+            // same statement under the writer lock (N2 uses it to skip re-reading the rows), and
+            // whether the stored run can carry a failure notice (T7 skips a needless DELETE).
+            let mut prior_counter = None;
+            let mut notice_possible = true;
+            let stored = sqlx::query_as::<_, (Vec<u8>, Option<i64>)>(
+                "SELECT value,(SELECT record FROM run_revisions WHERE run_id=?) FROM docs WHERE key=?",
+            )
+            .bind(&rid)
+            .bind(format!("run:{rid}"))
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some((raw, counter)) = stored {
+                prior_counter = counter;
                 // RECOVERY-FENCE-METADATA: active transitions compare only durable
                 // metadata. Do not hydrate history merely to validate ownership.
                 // Terminal idempotency compares the whole document, so retain the
@@ -562,6 +585,7 @@ impl<
                 // still verifies retained items before committing any input delta.
                 let metadata = self.records.unseal(&raw)?;
                 prior_input = metadata.get("_recovery_input").cloned();
+                notice_possible = notice_shown(&metadata);
                 if metadata["history_removed"] == true {
                     return Err(anyhow!("Run removed by Undo"));
                 }
@@ -686,6 +710,7 @@ impl<
                 &run_key,
                 &persisted,
                 prior_input.as_ref(),
+                prior_counter,
             ))
             .await?;
             // Large model and tool outputs live in interactions and the run checkpoint.
@@ -1079,7 +1104,7 @@ impl<
                     .stage_run_notification(&mut tx, &persisted),
             )
             .await?;
-            crate::send_future(self.index_run(&mut tx, &persisted)).await?;
+            crate::send_future(self.index_run_after(&mut tx, &persisted, notice_possible)).await?;
             sqlx::query("INSERT INTO loop_events(run_id,schema_version,kind,payload,created_at) VALUES(?,1,?,?,strftime('%s','now'))")
             .bind(rid).bind(kind).bind(self.records.encode_user_record(&json!({"schema_version":1,"run_id":rid,
                 "generation":run["generation"],"lease_epoch":run["lease_epoch"],
@@ -1648,6 +1673,15 @@ fn count_model_calls(run: &mut Value, payload: &Value) {
     for name in names {
         crate::runtime::policy::count_tool_use(run, &name, "calls");
     }
+}
+
+/// Whether `run` shows a failure notice in its chat: not uncertain, and failed, or paused or
+/// stopped with a non-empty error. `sync_run_notice` writes the notice exactly then.
+pub fn notice_shown(run: &Value) -> bool {
+    let status = run["status"].as_str().unwrap_or("");
+    let error = run["error"].as_str().is_some_and(|error| !error.is_empty());
+    run["uncertain"] != true
+        && (status == "failed" || (matches!(status, "paused" | "stopped") && error))
 }
 
 pub fn finished_record(run: &Value) -> Value {

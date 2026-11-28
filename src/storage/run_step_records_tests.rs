@@ -358,3 +358,203 @@ async fn a_whole_document_reads_alone_and_a_split_one_with_its_rows() {
     assert_eq!(copy["input"], run["input"]);
     assert!(copy.get("_recovery_input").is_none());
 }
+
+/// Counts the statements on `store`'s account database whose text contains `needle`.
+async fn counting(store: &Store, needle: &'static str) -> &'static std::sync::atomic::AtomicU64 {
+    let counter = webagent_storage::statement_trace::counter();
+    webagent_storage::statement_trace::attach_pool_matching(&store.pool, counter, needle)
+        .await
+        .unwrap();
+    counter
+}
+
+fn taken(counter: &std::sync::atomic::AtomicU64) -> u64 {
+    counter.swap(0, std::sync::atomic::Ordering::Relaxed)
+}
+
+fn grow(run: &mut Value, text: &str) {
+    run["input"].as_array_mut().unwrap().push(
+        json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}),
+    );
+}
+
+/// Statement reduction S2, N2: a save right after this process's own save (the run counter
+/// unchanged) does not read the stored rows again, and stores exactly what a full save stores.
+/// Another process's write, a process start or rows changed underneath take the full read,
+/// and the manifest check still refuses rows that no longer match.
+#[tokio::test]
+async fn a_save_reads_the_rows_again_only_when_the_counter_moved() {
+    let (root, store, api) = fixture().await;
+    let mut run = queued_run("r");
+    store
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    let rows = counting(&store, "FROM recovery_input").await;
+    taken(rows);
+    run["status"] = json!("running");
+    grow(&mut run, "one");
+    store
+        .save_run(&mut run, "model_output", &json!({"output":[]}))
+        .await
+        .unwrap();
+    assert_eq!(taken(rows), 0, "own save kept: rows not read again");
+    assert_eq!(
+        kept(&store, "run:r").await.unwrap(),
+        fresh(&root, "run:r").await
+    );
+    // Another process saves the run: the counter moved, the next save reads the rows.
+    let mut theirs = api.get("run:r").await.unwrap().unwrap();
+    grow(&mut theirs, "two");
+    api.save_run(&mut theirs, "model_output", &json!({"output":[]}))
+        .await
+        .unwrap();
+    let mut run = store.get("run:r").await.unwrap().unwrap();
+    taken(rows);
+    grow(&mut run, "three");
+    store
+        .save_run(&mut run, "model_output", &json!({"output":[]}))
+        .await
+        .unwrap();
+    assert_eq!(
+        fresh(&root, "run:r").await["input"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    // A process start keeps nothing: its first save of a run it has not read reads the rows.
+    // (A read of its own keeps the run it checked against the manifest, which proves the rows
+    // the same way.)
+    let restarted = Store::open(root.path()).await.unwrap();
+    let restarted_rows = counting(&restarted, "SELECT ordinal,item FROM recovery_input").await;
+    let mut run = store.get("run:r").await.unwrap().unwrap();
+    taken(restarted_rows);
+    grow(&mut run, "four");
+    restarted
+        .save_run(&mut run, "model_output", &json!({"output":[]}))
+        .await
+        .unwrap();
+    assert_eq!(
+        taken(restarted_rows),
+        1,
+        "no kept copy after a start: full read"
+    );
+    // Rows changed underneath move the counter: the full read runs and the manifest refuses.
+    sqlx::query("UPDATE recovery_input SET item=? WHERE run_id='r' AND ordinal=0")
+        .bind(
+            restarted
+                .seal(&json!({"type":"message","role":"user","content":"swapped"}))
+                .unwrap(),
+        )
+        .execute(&restarted.pool)
+        .await
+        .unwrap();
+    grow(&mut run, "five");
+    assert!(restarted
+        .save_run(&mut run, "model_output", &json!({"output":[]}))
+        .await
+        .is_err());
+}
+
+/// The chat notice rows of run `r`.
+async fn notices(store: &Store) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM chat WHERE id='notice:r' AND role='notice'")
+        .fetch_one(&store.pool)
+        .await
+        .unwrap()
+}
+
+/// Statement reduction S2, T7: after every save the notice exists exactly when the run shows
+/// one (`notice_shown`), and the DELETE of a notice runs only when the stored run could have
+/// carried one. A writer without that stored read (`Store::put`) still deletes.
+#[tokio::test]
+async fn the_notice_follows_the_run_and_is_deleted_only_when_one_can_exist() {
+    let (_root, store, _) = fixture().await;
+    let deletes = counting(&store, "DELETE FROM chat WHERE id=? AND role='notice'").await;
+    let mut run = queued_run("r");
+    // (status, error, uncertain, stored run could have had a notice before this save)
+    let steps: [(&str, Value, bool, bool); 8] = [
+        ("queued", Value::Null, false, true), // no stored run yet: the DELETE runs
+        ("running", Value::Null, false, false),
+        ("running", Value::Null, false, false),
+        ("paused", json!("fixture stop"), false, false),
+        ("running", Value::Null, false, true),
+        ("stopped", json!(""), false, false),
+        ("paused", json!("again"), true, false),
+        ("failed", json!("fixture failure"), false, false),
+    ];
+    for (status, error, uncertain, could) in steps {
+        run["status"] = json!(status);
+        run["error"] = error;
+        run["uncertain"] = json!(uncertain);
+        taken(deletes);
+        store
+            .save_run(&mut run, "run_status", &json!({}))
+            .await
+            .unwrap();
+        let shown = webagent_engine::repository::notice_shown(&run);
+        assert_eq!(notices(&store).await, i64::from(shown), "{status} notice");
+        assert_eq!(
+            taken(deletes),
+            u64::from(!shown && could),
+            "{status} delete"
+        );
+    }
+    // A writer without a stored read keeps the DELETE.
+    let mut other = queued_run("o");
+    other["status"] = json!("running");
+    store.put("run:o", &other).await.unwrap();
+    assert_eq!(taken(deletes), 1);
+}
+
+/// Statement reduction S2, N2: a proven save no longer compares every stored row with the
+/// manifest, so damage that does not move the counter (file damage, a write with the counter
+/// trigger absent) is not refused at the next save of this process. A read in a fresh process
+/// still refuses it: the authoritative read checks every row against the manifest, and a
+/// started process has no kept copy to serve instead.
+#[tokio::test]
+async fn row_damage_that_keeps_the_counter_is_refused_at_the_next_fresh_read() {
+    let (root, store, _) = fixture().await;
+    let mut run = queued_run("r");
+    store
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    run["status"] = json!("running");
+    grow(&mut run, "one");
+    store
+        .save_run(&mut run, "model_output", &json!({"output":[]}))
+        .await
+        .unwrap();
+    // Damage row 0 and put the counter back, as a write without the trigger would leave it.
+    let counter = document_counter(&store.pool, "run:r").await.unwrap();
+    sqlx::query("UPDATE recovery_input SET item=? WHERE run_id='r' AND ordinal=0")
+        .bind(
+            store
+                .seal(&json!({"type":"message","role":"user","content":"damaged"}))
+                .unwrap(),
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE run_revisions SET record=? WHERE run_id='r'")
+        .bind(counter)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(document_counter(&store.pool, "run:r").await, Some(counter));
+    // (a) This process's next save is proven and succeeds without reading the rows.
+    let rows = counting(&store, "SELECT ordinal,item FROM recovery_input").await;
+    taken(rows);
+    grow(&mut run, "two");
+    store
+        .save_run(&mut run, "model_output", &json!({"output":[]}))
+        .await
+        .unwrap();
+    assert_eq!(taken(rows), 0);
+    // (b) A started process has no kept copy and its read refuses the damaged row.
+    let started = Store::open(root.path()).await.unwrap();
+    let error = started.get("run:r").await.unwrap_err().to_string();
+    assert!(error.contains("manifest mismatch"), "{error}");
+}

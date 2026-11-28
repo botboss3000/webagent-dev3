@@ -164,6 +164,34 @@ pub async fn save_run_input_after<C: ScopedCodec>(
     value: &Value,
     prior: Option<&Value>,
 ) -> Result<Value> {
+    save_run_input_rows(tx, codec, key, value, prior, false).await
+}
+
+/// [`save_run_input_after`] for a caller that proved, in this transaction, that the stored
+/// rows are exactly the ones `prior`'s manifest describes: the run's write counter, read
+/// under its writer lock, equals the counter of a copy this process kept after its own
+/// committed save or verified read (statement reduction S2, N2). The rows are then not read
+/// again; their hashes come from that manifest. Any other case (no manifest, an older
+/// reference version) reads the rows as [`save_run_input_after`] does. The authoritative read
+/// path (`read_document`) still checks every row against the manifest.
+pub async fn save_run_input_proven<C: ScopedCodec>(
+    tx: &mut SqliteConnection,
+    codec: &C,
+    key: &str,
+    value: &Value,
+    prior: &Value,
+) -> Result<Value> {
+    save_run_input_rows(tx, codec, key, value, Some(prior), true).await
+}
+
+async fn save_run_input_rows<C: ScopedCodec>(
+    tx: &mut SqliteConnection,
+    codec: &C,
+    key: &str,
+    value: &Value,
+    prior: Option<&Value>,
+    proven: bool,
+) -> Result<Value> {
     let rid = value["id"]
         .as_str()
         .ok_or_else(|| anyhow!("Run has no id"))?;
@@ -173,37 +201,53 @@ pub async fn save_run_input_after<C: ScopedCodec>(
     let input = value["input"]
         .as_array()
         .ok_or_else(|| anyhow!("Run has no input"))?;
-    let rows =
-        sqlx::query("SELECT ordinal,item FROM recovery_input WHERE run_id=? ORDER BY ordinal")
-            .bind(rid)
-            .fetch_all(&mut *tx)
-            .await?;
-    // RECOVERY-MANIFEST-SAVE: verify every previous ciphertext against
-    // sealed metadata before any mutation. Legacy records decrypt once to
-    // establish content hashes; manifest-backed saves skip that decryption.
-    let mut prior_manifest = None;
-    if let Some(reference) = prior {
-        if reference["version"] != 1 || reference["count"].as_u64() != Some(rows.len() as u64) {
-            return Err(anyhow!("Incomplete or unsupported recovery input"));
-        }
-        prior_manifest = recovery_manifest(reference, rows.len())?;
-    }
-    let mut previous_hashes = Vec::with_capacity(rows.len());
-    for (ordinal, row) in rows.iter().enumerate() {
-        if row.get::<i64, _>("ordinal") != ordinal as i64 {
-            return Err(anyhow!("Recovery input ordinal gap"));
-        }
-        let sealed = row.get::<Vec<u8>, _>("item");
-        let sealed_hash = recovery_digest(&sealed);
-        let plain_hash = if let Some(pairs) = &prior_manifest {
-            if pairs[ordinal].1 != sealed_hash {
-                return Err(anyhow!("Recovery input manifest mismatch"));
+    // N2: rows proven to be the ones the prior manifest describes are not read again.
+    let known = prior
+        .filter(|_| proven)
+        .filter(|reference| reference["version"] == 1)
+        .and_then(|reference| {
+            let count = usize::try_from(reference["count"].as_u64()?).ok()?;
+            recovery_manifest(reference, count).ok().flatten()
+        });
+    let stored_rows;
+    let mut previous_hashes = Vec::new();
+    if let Some(pairs) = known {
+        stored_rows = pairs.len();
+        previous_hashes = pairs;
+    } else {
+        let rows =
+            sqlx::query("SELECT ordinal,item FROM recovery_input WHERE run_id=? ORDER BY ordinal")
+                .bind(rid)
+                .fetch_all(&mut *tx)
+                .await?;
+        stored_rows = rows.len();
+        // RECOVERY-MANIFEST-SAVE: verify every previous ciphertext against
+        // sealed metadata before any mutation. Legacy records decrypt once to
+        // establish content hashes; manifest-backed saves skip that decryption.
+        let mut prior_manifest = None;
+        if let Some(reference) = prior {
+            if reference["version"] != 1 || reference["count"].as_u64() != Some(rows.len() as u64) {
+                return Err(anyhow!("Incomplete or unsupported recovery input"));
             }
-            pairs[ordinal].0.clone()
-        } else {
-            recovery_item_digest(&codec.unseal(&sealed)?)?
-        };
-        previous_hashes.push((plain_hash, sealed_hash));
+            prior_manifest = recovery_manifest(reference, rows.len())?;
+        }
+        previous_hashes.reserve(rows.len());
+        for (ordinal, row) in rows.iter().enumerate() {
+            if row.get::<i64, _>("ordinal") != ordinal as i64 {
+                return Err(anyhow!("Recovery input ordinal gap"));
+            }
+            let sealed = row.get::<Vec<u8>, _>("item");
+            let sealed_hash = recovery_digest(&sealed);
+            let plain_hash = if let Some(pairs) = &prior_manifest {
+                if pairs[ordinal].1 != sealed_hash {
+                    return Err(anyhow!("Recovery input manifest mismatch"));
+                }
+                pairs[ordinal].0.clone()
+            } else {
+                recovery_item_digest(&codec.unseal(&sealed)?)?
+            };
+            previous_hashes.push((plain_hash, sealed_hash));
+        }
     }
     let mut manifest = Vec::with_capacity(input.len());
     for (ordinal, item) in input.iter().enumerate() {
@@ -220,10 +264,10 @@ pub async fn save_run_input_after<C: ScopedCodec>(
                 .bind(rid).bind(ordinal as i64).bind(sealed).execute(&mut *tx).await?;
         }
     }
-    // Every stored row was read above in this transaction with ordinals 0..rows.len() and no
-    // gap, and only ordinals below input.len() were written since, so rows past the new input
-    // exist only when the input got shorter.
-    if rows.len() > input.len() {
+    // The stored rows (read above in this transaction with ordinals 0..rows.len() and no gap,
+    // or proven equal to the manifest's) end at `stored_rows`, and only ordinals below
+    // input.len() were written since, so rows past the new input exist only when it got shorter.
+    if stored_rows > input.len() {
         sqlx::query("DELETE FROM recovery_input WHERE run_id=? AND ordinal>=?")
             .bind(rid)
             .bind(input.len() as i64)

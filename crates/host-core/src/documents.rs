@@ -105,7 +105,7 @@ impl StoreCore {
                 webagent_chat::shared::require_participation_in(self, tx, value).await?;
             }
         }
-        self.store_document(tx, key, value, None).await?;
+        self.store_document(tx, key, value, None, false).await?;
         Ok(())
     }
 
@@ -121,18 +121,29 @@ impl StoreCore {
     /// this transaction right after the write. Keep it only after the transaction commits
     /// ([`Self::keep_saved_document`]); a failed or uncertain commit keeps nothing. `None`
     /// when the counter could not be read (nothing is kept then).
+    ///
+    /// `prior_counter`: the run's write counter the caller read in `tx`, under the run's writer
+    /// lock and in the same statement as the stored metadata. When it equals the counter of a
+    /// copy this process kept (after its own committed save, or after a read that checked every
+    /// row against the manifest), no write has touched the run or its rows since, so the stored
+    /// rows are the ones `prior_input`'s manifest describes and are not read again (statement
+    /// reduction S2, N2). A missing counter, no kept copy (a process start) or a different
+    /// counter reads the rows as before.
     pub async fn write_run_document(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         key: &str,
         value: &Value,
         prior_input: Option<&Value>,
+        prior_counter: Option<i64>,
     ) -> Result<Option<(i64, Value)>> {
         if !key.starts_with("run:") {
             bail!("Only run documents are written as run saves");
         }
+        let proven = prior_input.is_some()
+            && prior_counter.is_some_and(|counter| self.kept_document(key, counter).is_some());
         let stored = self
-            .store_document(tx, key, value, Some(prior_input))
+            .store_document(tx, key, value, Some(prior_input), proven)
             .await?;
         let counter = revisions::document_counter(&mut **tx, key).await;
         Ok(counter.map(|counter| (counter, stored)))
@@ -156,6 +167,7 @@ impl StoreCore {
         key: &str,
         value: &Value,
         prior_input: Option<Option<&Value>>,
+        proven: bool,
     ) -> Result<Value> {
         let prepared;
         let value = if key.starts_with("session:") {
@@ -177,9 +189,14 @@ impl StoreCore {
         };
         let metadata;
         let stored = if key.starts_with("run:") && value["input"].is_array() {
-            metadata = match prior_input {
-                Some(prior) => recovery::save_run_input_after(tx, self, key, value, prior).await?,
-                None => recovery::save_run_input(tx, self, key, value).await?,
+            metadata = match (prior_input, proven) {
+                (Some(Some(prior)), true) => {
+                    recovery::save_run_input_proven(tx, self, key, value, prior).await?
+                }
+                (Some(prior), _) => {
+                    recovery::save_run_input_after(tx, self, key, value, prior).await?
+                }
+                (None, _) => recovery::save_run_input(tx, self, key, value).await?,
             };
             &metadata
         } else {
