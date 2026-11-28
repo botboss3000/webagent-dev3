@@ -16,6 +16,8 @@
   transition: height 0.15s ease;
   overflow-x: hidden;
   overflow-y: auto;
+  /* It scrolls when its text outgrows the cap, but never shows a scrollbar. */
+  scrollbar-width: none;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   -webkit-tap-highlight-color: transparent;
@@ -30,4 +32,10 @@
 
 .composer-input::placeholder {
   color: var(--fg-3);
+}
+
+.composer-input::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
