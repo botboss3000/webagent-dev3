@@ -12,17 +12,27 @@ export function applyUserClamp(row, bubble, config) {
     const lineHeight = parseFloat(style.lineHeight) || 20;
     const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
     if (bubble.scrollHeight - padding <= lineHeight * lines + 1) return;
-    bubble.style.setProperty('--user-clamp-lines', String(lines));
-    bubble.classList.add('is-clamped');
+    // Only the text is clamped, so the bubble's own padding never shows a clipped extra line, and
+    // the toggle sits inside the bubble under it. Files and the admission status stay outside the text.
+    const text = document.createElement('div');
+    text.className = 'bubble-clamp-text';
+    text.style.setProperty('--user-clamp-lines', String(lines));
+    for (const node of [...bubble.childNodes]) {
+      if (node.nodeType === Node.ELEMENT_NODE && node.matches('.chat-attachments, .message-admission-status, .notice-label')) continue;
+      text.append(node);
+    }
+    bubble.prepend(text);
+    const label = bubble.querySelector(':scope > .notice-label');
+    if (label) bubble.prepend(label);
     const toggle = Object.assign(document.createElement('button'), {
       type: 'button', className: 'user-clamp-toggle', textContent: config.expand_label || 'See more',
     });
     toggle.setAttribute('aria-expanded', 'false');
     toggle.addEventListener('click', () => {
-      const open = bubble.classList.toggle('is-expanded');
+      const open = text.classList.toggle('is-expanded');
       toggle.textContent = open ? config.collapse_label || 'Show less' : config.expand_label || 'See more';
       toggle.setAttribute('aria-expanded', String(open));
     });
-    bubble.after(toggle);
+    text.after(toggle);
   });
 }
