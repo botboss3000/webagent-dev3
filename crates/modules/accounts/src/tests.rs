@@ -3466,4 +3466,217 @@ mod email_verification {
             .get("set-cookie")
             .is_some());
     }
+
+    /// The sealed `account_factors` value of `id`, as the server holds it.
+    async fn factors_of(f: &Fixture, id: &str) -> Value {
+        let sealed: Vec<u8> =
+            sqlx::query_scalar("SELECT value FROM account_factors WHERE user_id=?")
+                .bind(id)
+                .fetch_one(&f.pool)
+                .await
+                .unwrap();
+        f.codec.unseal(&sealed).unwrap()
+    }
+
+    async fn enable_with(
+        f: &Fixture,
+        doc: &Value,
+        code: &str,
+        now: u64,
+    ) -> Result<axum::response::Response, crate::api::Error> {
+        crate::second_factor::totp_enable(
+            &f.repo(),
+            &host(),
+            doc,
+            &axum::http::HeaderMap::new(),
+            &json!({"code": code}),
+            false,
+            now,
+        )
+        .await
+    }
+
+    /// A step token taken while the account was usable, answered with the right code after
+    /// one field of the account changed: refused (`second_step` re-reads the account).
+    async fn step_after_change(name: &str, field: &str, changed: Value) {
+        let f = Fixture::new().await;
+        let (id, doc) = person_with_password(&f, name).await;
+        enable(&f, &id, &doc, 2_000).await;
+        let secret = secret_of(&f, &id).await;
+        let original = f.repo().account_by_id(&id).await.unwrap().unwrap();
+        let step = json_of(sign_in(&f, name, 3_000).await).await["step"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut record = original.clone();
+        record[field] = changed;
+        f.save(&id, &record).await;
+        let refused = second(
+            &f,
+            &LoginAttempts::default(),
+            json!({"step": step, "code": code(&secret, 3_000)}),
+            3_000,
+        )
+        .await;
+        assert!(
+            matches!(
+                refused,
+                Err(crate::api::Error::Public(
+                    axum::http::StatusCode::UNAUTHORIZED,
+                    _
+                ))
+            ),
+            "{field} changed after the password: the step must be refused"
+        );
+        // Control: the same account unchanged, a new step and the next code sign in.
+        f.save(&id, &original).await;
+        let step = json_of(sign_in(&f, name, 3_100).await).await["step"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(second(
+            &f,
+            &LoginAttempts::default(),
+            json!({"step": step, "code": code(&secret, 3_100)}),
+            3_100
+        )
+        .await
+        .is_ok());
+    }
+
+    #[tokio::test]
+    async fn refusal_step_after_the_account_is_suspended() {
+        step_after_change("stepsuspended", "status", json!("suspended")).await;
+    }
+
+    #[tokio::test]
+    async fn refusal_step_after_the_approval_is_withdrawn() {
+        step_after_change("stepunapproved", "is_approved", json!(false)).await;
+    }
+
+    #[tokio::test]
+    async fn refusal_step_after_the_generation_changed() {
+        step_after_change("stepgeneration", "generation", json!("a-later-generation")).await;
+    }
+
+    #[tokio::test]
+    async fn refusal_second_setup_while_on_changes_nothing() {
+        let f = Fixture::new().await;
+        let (id, doc) = person_with_password(&f, "setuptwice").await;
+        enable(&f, &id, &doc, 1_000).await;
+        let secret = secret_of(&f, &id).await;
+        let h = host();
+        // A fresh proof (password and code), so only the "already on" rule can refuse.
+        crate::second_factor::reauth(
+            &f.repo(),
+            &h,
+            &LoginAttempts::default(),
+            &doc,
+            &json!({"password": concat!("fixture", "-sign-words"), "code": code(&secret, 1_100)}),
+            1_100,
+        )
+        .await
+        .unwrap();
+        // Read after the proof: its code moved the authenticator's last accepted step.
+        let before = factors_of(&f, &id).await;
+        let again = crate::second_factor::totp_setup(&f.repo(), &h, &doc, 1_110).await;
+        assert!(matches!(
+            again,
+            Err(crate::api::Error::Public(
+                axum::http::StatusCode::CONFLICT,
+                _
+            ))
+        ));
+        // Nothing pending, the enabled secret and recovery codes untouched.
+        let after = factors_of(&f, &id).await;
+        assert!(after["pending"].is_null());
+        assert_eq!(after, before);
+    }
+
+    #[tokio::test]
+    async fn refusal_enable_with_an_expired_pending_secret() {
+        let f = Fixture::new().await;
+        let (id, doc) = person_with_password(&f, "enablelate").await;
+        let h = host();
+        crate::second_factor::reauth(
+            &f.repo(),
+            &h,
+            &LoginAttempts::default(),
+            &doc,
+            &json!({"password": concat!("fixture", "-sign-words")}),
+            1_000,
+        )
+        .await
+        .unwrap();
+        crate::second_factor::totp_setup(&f.repo(), &h, &doc, 1_000)
+            .await
+            .unwrap();
+        let secret = secret_of(&f, &id).await;
+        // The pending secret lives 10 minutes; one second later its right code is refused.
+        let late = enable_with(&f, &doc, &code(&secret, 1_601), 1_601).await;
+        assert!(matches!(
+            late,
+            Err(crate::api::Error::Public(
+                axum::http::StatusCode::FORBIDDEN,
+                _
+            ))
+        ));
+        assert_eq!(
+            f.repo().second_factor_summary(&id).await.unwrap()["totp"],
+            false
+        );
+        assert!(!crate::account_rows::has_second_factor(&f.pool, &id)
+            .await
+            .unwrap());
+        // Control: the same pending secret inside its 10 minutes (the refused try wrote
+        // nothing): the right code turns it on.
+        let live = enable_with(&f, &doc, &code(&secret, 1_590), 1_590).await;
+        assert!(live.is_ok());
+    }
+
+    #[tokio::test]
+    async fn refusal_enable_with_a_wrong_code() {
+        let f = Fixture::new().await;
+        let (id, doc) = person_with_password(&f, "enablewrong").await;
+        let h = host();
+        crate::second_factor::reauth(
+            &f.repo(),
+            &h,
+            &LoginAttempts::default(),
+            &doc,
+            &json!({"password": concat!("fixture", "-sign-words")}),
+            1_000,
+        )
+        .await
+        .unwrap();
+        crate::second_factor::totp_setup(&f.repo(), &h, &doc, 1_000)
+            .await
+            .unwrap();
+        let secret = secret_of(&f, &id).await;
+        let right = code(&secret, 1_010);
+        // A code that is not the current one (nor one step either side).
+        let wrong = (0..1_000_000)
+            .map(|n| format!("{n:06}"))
+            .find(|candidate| {
+                (-2..=2).all(|offset| *candidate != code(&secret, 1_010 + offset * 30))
+            })
+            .unwrap();
+        let refused = enable_with(&f, &doc, &wrong, 1_010).await;
+        assert!(matches!(
+            refused,
+            Err(crate::api::Error::Public(
+                axum::http::StatusCode::FORBIDDEN,
+                _
+            ))
+        ));
+        assert_eq!(
+            f.repo().second_factor_summary(&id).await.unwrap()["totp"],
+            false
+        );
+        assert!(!crate::account_rows::has_second_factor(&f.pool, &id)
+            .await
+            .unwrap());
+        // Control: the right code still turns it on.
+        assert!(enable_with(&f, &doc, &right, 1_010).await.is_ok());
+    }
 }
