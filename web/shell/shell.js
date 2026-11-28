@@ -462,6 +462,10 @@ async function boot() {
   // The layout follows the visual viewport, so the composer stays above the soft keyboard.
   installViewport();
   window.addEventListener('popstate', () => {
+    // A sidebar link changes the hash, which also fires popstate: that is a navigation, not a
+    // back press, and the hashchange that follows renders it. A back press lands on an entry
+    // with the same route (the spare entry and surface entries copy the current URL).
+    if (currentRoute() !== state.route) return;
     if (consumeBack()) return;
     // Back on the chat page has nothing behind it on a fresh load, so it opens the panel.
     if (state.route.startsWith('/chat')) closeChatPage();
