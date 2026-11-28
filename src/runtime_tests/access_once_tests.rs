@@ -1,0 +1,271 @@
+//! Statement reduction S2 section 7: a check reads the caller's access once and hands that read
+//! to its consumers; the answers and refusals stay as they were.
+use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+use webagent_storage::statement_trace;
+
+/// Every `live_access` reads the caller's membership exactly once, so statements naming
+/// `agent_memberships` on the agent database count the access reads.
+async fn access_reads(app: &App) -> &'static AtomicU64 {
+    let counter = statement_trace::counter();
+    statement_trace::attach_pool_matching(&app.store.agent_pool, counter, "agent_memberships")
+        .await
+        .unwrap();
+    counter
+}
+
+async fn pending_file_list(app: &App, sid: &str, generation: &str) -> (String, Value) {
+    let rid = queued(app, sid).await;
+    running(app, &rid, generation).await;
+    let mut run = app.run(&rid).await.unwrap();
+    run["loaded_abilities"] = json!(["codebase_admin"]);
+    let args = json!({"path":"fixture"});
+    let (mode_revision, visibility, state) = ability_controls(app, sid).await.unwrap();
+    let access = app
+        .store
+        .live_access(app.store.current_user_id(), "shared_default")
+        .await
+        .unwrap();
+    run["pending"] = json!({
+        "id":"once-pending","name":"file_list","call_id":"once-call",
+        "arguments":args,"digest":digest(&args),
+        "mode_revision":mode_revision,"visibility_revision":visibility["revision"],
+        "ability_state_revision":state["revision"],"access_revision":access.revision,
+        "state":"executing","decision":"consumed","human_approved":false
+    });
+    app.save(&mut run).await.unwrap();
+    (rid, args)
+}
+
+#[tokio::test]
+async fn the_tool_execution_check_reads_the_access_once_and_still_refuses() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    activate_codebase(&app, &sid).await;
+    let (rid, args) = pending_file_list(&app, &sid, "once").await;
+    let engine = app.engine();
+    let reads = access_reads(&app).await;
+    reads.store(0, Ordering::Relaxed);
+    assert!(engine
+        .foreground_authorized(&sid, &rid, "once", "file_list", &args, "once-pending")
+        .await
+        .unwrap());
+    // One read where the check read three times (controls, its own, the model grant).
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+    // A permission change committed before the check is refused.
+    set_tool_permission(&app, "file_list", access::Permission::Deny).await;
+    assert!(!engine
+        .foreground_authorized(&sid, &rid, "once", "file_list", &args, "once-pending")
+        .await
+        .unwrap());
+}
+
+#[tokio::test]
+async fn the_fresh_context_fingerprint_reads_the_access_once_and_equals_the_steps() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let engine = app.engine();
+    let none = json!([]);
+    let fresh = |reads: Option<&'static AtomicU64>| {
+        let engine = &engine;
+        let sid = &sid;
+        let none = &none;
+        async move {
+            if let Some(reads) = reads {
+                reads.store(0, Ordering::Relaxed);
+            }
+            engine
+                .context_fingerprint_parts(
+                    sid,
+                    "shared_default",
+                    none,
+                    none,
+                    none,
+                    &Value::Null,
+                    "admin",
+                    None,
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let reads = access_reads(&app).await;
+    let (key, access_part) = fresh(Some(reads)).await;
+    assert_eq!(reads.load(Ordering::Relaxed), 1, "one access read, not two");
+    // The same key and access part the step's own CallContext gives.
+    let access = engine
+        .live_access_in("admin", &sid, "shared_default", None)
+        .await
+        .unwrap();
+    let context = engine
+        .call_context(&sid, "shared_default", "admin", &access)
+        .await
+        .unwrap();
+    let stepped = engine
+        .context_fingerprint_parts(
+            &sid,
+            "shared_default",
+            &none,
+            &none,
+            &none,
+            &Value::Null,
+            "admin",
+            Some(&context),
+        )
+        .await
+        .unwrap();
+    assert_eq!((key.clone(), access_part), stepped);
+    // A permission change committed before the check moves the key.
+    set_tool_permission(&app, "file_list", access::Permission::Deny).await;
+    assert_ne!(fresh(None).await.0, key);
+}
+
+/// The controls a merged check composes (`ability_controls_parts`, one `live_access` for the
+/// session's agent, `decorate_visibility`) equal `ability_controls_for`'s for every kind of
+/// caller: the owner, a member (another capability level), a revoked member and an unknown
+/// account. Admitted or not, the values are identical and an error is the same error.
+#[tokio::test]
+async fn merged_controls_equal_ability_controls_for_every_kind_of_caller() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let member = app
+        .store
+        .create_user_account("once_member", "fixture-only-password-hash")
+        .await
+        .unwrap()["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.store
+        .update_account_access(&member, 1, access::AccountStatus::Active, "free")
+        .await
+        .unwrap();
+    app.store
+        .assign_agent_membership(
+            "admin",
+            &member,
+            "shared_default",
+            access::Relationship::Member,
+            false,
+            0,
+        )
+        .await
+        .unwrap();
+    // The member level (and the visitor level below it) hides one ability, so the member's
+    // decoration differs from the owner's.
+    for id in ["visitor", "member"] {
+        let levels = app.store.capability_levels("shared_default").await.unwrap();
+        let mut level = levels.levels[id].clone();
+        level
+            .ability_exposure
+            .insert("web_access".into(), access::capabilities::Exposure::Off);
+        app.store
+            .save_capability_level("shared_default", level, levels.revision)
+            .await
+            .unwrap();
+    }
+    let engine = app.engine();
+    let agent = engine.session_agent_id(&sid).await.unwrap();
+    let merged = |user: String| {
+        let engine = &engine;
+        let sid = &sid;
+        let agent = &agent;
+        async move {
+            let (revision, mut visibility, state) = engine.ability_controls_parts(sid).await?;
+            let access = engine.live_access_in(&user, sid, agent, None).await?;
+            access.capability_level.decorate_visibility(&mut visibility);
+            anyhow::Ok((
+                (revision, visibility, state),
+                (access.admitted(), access.capability_level.id.clone()),
+            ))
+        }
+    };
+    let same = |user: &str| {
+        let user = user.to_owned();
+        let engine = &engine;
+        let sid = &sid;
+        let merged = &merged;
+        async move {
+            let old = engine.ability_controls_for(sid, &user).await;
+            let new = merged(user.clone()).await;
+            match (old, new) {
+                (Ok(old), Ok((new, admitted))) => {
+                    assert_eq!(old, new, "controls for {user}");
+                    Some((new, admitted))
+                }
+                (Err(old), Err(new)) => {
+                    assert_eq!(old.to_string(), new.to_string(), "error for {user}");
+                    None
+                }
+                (old, new) => panic!("{user}: old {old:?} vs new {:?}", new.map(|v| v.1)),
+            }
+        }
+    };
+    let (_, (owner_admitted, owner_level)) = same("admin").await.unwrap();
+    let (_, (member_admitted, member_level)) = same(&member).await.unwrap();
+    assert!(owner_admitted && member_admitted);
+    // The member is decorated at another capability level than the owner, and both ways agree.
+    assert_ne!(owner_level, member_level);
+    app.store
+        .assign_agent_membership(
+            "admin",
+            &member,
+            "shared_default",
+            access::Relationship::Revoked,
+            false,
+            1,
+        )
+        .await
+        .unwrap();
+    let (_, (revoked_admitted, _)) = same(&member).await.unwrap();
+    assert!(!revoked_admitted, "a revoked member is read, not admitted");
+    assert!(
+        same("nobody").await.is_none(),
+        "an unknown account errors both ways"
+    );
+}
+
+/// The approved-dispatch and tool-execution grants take the check's access read: the answer
+/// equals the live grant's and the grant reads no access of its own.
+#[tokio::test]
+async fn the_model_grant_with_the_checks_access_equals_the_live_grant() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let rid = queued(&app, &sid).await;
+    running(&app, &rid, "grant").await;
+    let run = app.run(&rid).await.unwrap();
+    let engine = app.engine();
+    let access = engine
+        .live_access_in("admin", &sid, "shared_default", None)
+        .await
+        .unwrap();
+    let reads = access_reads(&app).await;
+    reads.store(0, Ordering::Relaxed);
+    let live = engine.run_model_authorized(&run).await;
+    assert_eq!(reads.swap(0, Ordering::Relaxed), 1);
+    assert_eq!(engine.run_model_authorized_with(&run, &access).await, live);
+    assert_eq!(reads.load(Ordering::Relaxed), 0);
+    assert!(live);
+}
+
+/// Retained recall reads the caller's access once (twice before) and still checks admission.
+#[tokio::test]
+async fn retained_recall_reads_the_access_once() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let engine = app.engine();
+    let policy = crate::tool_output::Policy {
+        enabled: true,
+        ..Default::default()
+    };
+    let mut run = json!({"id":"recall","session_id":sid,"requester_user_id":"admin",
+        "input":[],"tool_context_state":{"entries":[]}});
+    let reads = access_reads(&app).await;
+    reads.store(0, Ordering::Relaxed);
+    let restored = engine
+        .restore_retained(&sid, "shared_default", &mut run, &policy)
+        .await
+        .unwrap();
+    assert!(!restored, "nothing to restore");
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+}

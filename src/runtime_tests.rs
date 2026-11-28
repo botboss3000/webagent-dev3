@@ -21,4 +21,5 @@ mod abilities_tests;
 mod models_tests;
 mod routes_tests;
 mod publication_tests;
+mod access_once_tests;
 mod statement_reduction_tests;

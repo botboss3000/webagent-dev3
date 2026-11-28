@@ -116,6 +116,18 @@ impl<
         self.ability_controls_for(sid, self.store.current_user_id())
             .await
     }
+    /// `ability_controls_for` without its access read: the mode's revision, the agent's ability
+    /// visibility (not yet decorated with the caller's capability level) and the ability state.
+    /// For a check that reads the caller's access once itself and hands that one read to every
+    /// consumer (statement reduction S2 section 7); the caller decorates the visibility with it
+    /// (`access.capability_level.decorate_visibility`). The session's agent is resolved by the
+    /// visibility read, so a session without one is refused here as before.
+    pub async fn ability_controls_parts(&self, sid: &str) -> Result<(u64, Value, Value)> {
+        let mode_revision = self.session_mode_revision(sid).await?;
+        let visibility = self.session_agent_abilities(sid).await?;
+        let state = self.session_ability_state(sid).await?;
+        Ok((mode_revision, visibility, state))
+    }
     pub async fn ability_controls_for(
         &self,
         sid: &str,

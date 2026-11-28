@@ -440,14 +440,13 @@ impl<
                     {
                         return Ok(false);
                     }
-                    let (mode_revision, visibility, state) = app
-                        .ability_controls_for(
-                            sid,
-                            run["requester_user_id"]
-                                .as_str()
-                                .unwrap_or(app.store.current_user_id()),
-                        )
-                        .await?;
+                    // Statement reduction S2 section 7: this check reads the caller's access
+                    // once, after its other inputs, and hands that one read to the visibility,
+                    // the tool decision and the model grant. It read the same caller, session and
+                    // agent three times before (inside the controls, here, inside the grant).
+                    let (mode_revision, mut visibility, state) =
+                        app.ability_controls_parts(sid).await?;
+                    let mode = app.session_mode(sid).await?;
                     let access = app
                         .chat
                         .live_access(
@@ -459,7 +458,7 @@ impl<
                             &agent_id,
                         )
                         .await?;
-                    let mode = app.session_mode(sid).await?;
+                    access.capability_level.decorate_visibility(&mut visibility);
                     let effective = app
                         .live_tool_decision(
                             &access,
@@ -486,8 +485,10 @@ impl<
                         && pending["access_revision"] == json!(access.revision.clone())
                         && access.admitted();
                     // Evaluated exactly when the chain above would have reached it.
+                    // The grant takes this check's access read; a different caller, session or
+                    // agent in the run is still read live (`ContextView`).
                     let model_authorized = if before_model {
-                        Some(app.run_model_authorized(&run).await)
+                        Some(app.run_model_authorized_with(&run, &access).await)
                     } else {
                         None
                     };

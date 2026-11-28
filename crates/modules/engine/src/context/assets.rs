@@ -154,11 +154,26 @@ impl<
                 &owned
             }
         };
-        let access = app
-            .live_access_in(requester, sid, agent_id, context)
-            .await?;
-        let (mode_revision, visibility, state) =
-            app.ability_controls_in(sid, requester, context).await?;
+        // Statement reduction S2 section 7: read fresh (no `CallContext`: the dispatch fence,
+        // native tools), the caller's access is read once, after the controls, when it is the
+        // one `ability_controls_for` would read (the session's agent); before, twice.
+        let (access, (mode_revision, visibility, state)) = match context {
+            None if app.session_agent_id(sid).await? == agent_id => {
+                let (mode_revision, mut visibility, state) =
+                    app.ability_controls_parts(sid).await?;
+                let access = app
+                    .chat
+                    .live_access(app.store.records(), requester, sid, agent_id)
+                    .await?;
+                access.capability_level.decorate_visibility(&mut visibility);
+                (access, (mode_revision, visibility, state))
+            }
+            _ => (
+                app.live_access_in(requester, sid, agent_id, context)
+                    .await?,
+                app.ability_controls_in(sid, requester, context).await?,
+            ),
+        };
         let mode = app.session_mode_in(sid, context).await?;
         let scoped = app.store.for_agent(agent_id).await?;
         let ledger = scoped.context_assets(sid, agent_id, requester).await?;

@@ -61,19 +61,32 @@ impl<
             .filter(|e| e["promoted"] == true)
             .collect::<Vec<_>>();
         candidates.sort_by_key(|e| std::cmp::Reverse(e["last_used"].as_u64().unwrap_or(0)));
-        let (_, visibility, state) = app.ability_controls(sid).await?;
-        let mode = app.session_mode(sid).await?;
-        let access = app
-            .chat
-            .live_access(
-                app.store.records(),
-                run["requester_user_id"]
-                    .as_str()
-                    .unwrap_or(app.store.current_user_id()),
-                sid,
-                agent,
-            )
-            .await?;
+        // Statement reduction S2 section 7: one access read for this check when it is the one
+        // `ability_controls` would read (the current user, the session's agent); it is taken
+        // after the other inputs and decorates the visibility too.
+        let requester = run["requester_user_id"]
+            .as_str()
+            .unwrap_or(app.store.current_user_id());
+        let (visibility, state, mode, access) = if requester == app.store.current_user_id()
+            && app.session_agent_id(sid).await? == agent
+        {
+            let (_, mut visibility, state) = app.ability_controls_parts(sid).await?;
+            let mode = app.session_mode(sid).await?;
+            let access = app
+                .chat
+                .live_access(app.store.records(), requester, sid, agent)
+                .await?;
+            access.capability_level.decorate_visibility(&mut visibility);
+            (visibility, state, mode, access)
+        } else {
+            let (_, visibility, state) = app.ability_controls(sid).await?;
+            let mode = app.session_mode(sid).await?;
+            let access = app
+                .chat
+                .live_access(app.store.records(), requester, sid, agent)
+                .await?;
+            (visibility, state, mode, access)
+        };
         if !access.admitted() {
             return Ok(false);
         }

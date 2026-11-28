@@ -19,21 +19,34 @@ extern "C" {
     ) -> c_int;
 }
 
+/// What one attached connection counts into: every statement, or (`needle` not empty) only the
+/// statements whose text contains `needle`.
+struct Filter {
+    counter: &'static AtomicU64,
+    needle: &'static str,
+}
+
 unsafe extern "C" fn on_statement(
     _kind: c_uint,
     context: *mut c_void,
     _statement: *mut c_void,
     sql: *mut c_void,
 ) -> c_int {
-    let text = sql.cast::<c_char>();
-    // SAFETY: for `SQLITE_TRACE_STMT` SQLite passes the statement's UTF-8 text (or a `--`
-    // trigger comment) as a NUL-terminated string valid for this call; reading its first two
-    // bytes stops at the terminator because a non-NUL first byte guarantees a second byte.
-    let trigger =
-        !text.is_null() && unsafe { *text == b'-' as c_char && *text.add(1) == b'-' as c_char };
-    if !trigger {
-        // SAFETY: `context` is the `&'static AtomicU64` given to `attach`, never freed.
-        unsafe { &*context.cast::<AtomicU64>() }.fetch_add(1, Ordering::Relaxed);
+    if sql.is_null() {
+        return 0;
+    }
+    // SAFETY: for `SQLITE_TRACE_STMT` SQLite passes the statement's text (or a `--` trigger
+    // comment) as a NUL-terminated string valid for the duration of this call.
+    let text = unsafe { std::ffi::CStr::from_ptr(sql.cast::<c_char>()) }.to_bytes();
+    // SAFETY: `context` is the leaked `&'static Filter` given by `attach_matching`, never freed.
+    let filter = unsafe { &*context.cast::<Filter>() };
+    let counted = !text.starts_with(b"--")
+        && (filter.needle.is_empty()
+            || text
+                .windows(filter.needle.len())
+                .any(|window| window == filter.needle.as_bytes()));
+    if counted {
+        filter.counter.fetch_add(1, Ordering::Relaxed);
     }
     0
 }
@@ -43,9 +56,20 @@ pub async fn attach(
     connection: &mut sqlx::SqliteConnection,
     counter: &'static AtomicU64,
 ) -> anyhow::Result<()> {
+    attach_matching(connection, counter, "").await
+}
+
+/// Count into `counter` the statements `connection` starts from now on whose text contains
+/// `needle` (every statement when `needle` is empty).
+pub async fn attach_matching(
+    connection: &mut sqlx::SqliteConnection,
+    counter: &'static AtomicU64,
+    needle: &'static str,
+) -> anyhow::Result<()> {
+    let filter: &'static Filter = Box::leak(Box::new(Filter { counter, needle }));
     let mut handle = connection.lock_handle().await?;
     let db = handle.as_raw_handle().as_ptr().cast::<c_void>();
-    let context = std::ptr::from_ref(counter).cast_mut().cast::<c_void>();
+    let context = std::ptr::from_ref(filter).cast_mut().cast::<c_void>();
     // SAFETY: `db` is this connection's open handle, locked for the call; the callback only
     // reads its `context`, which is `'static`, so it stays valid for the connection's life.
     let code = unsafe { sqlite3_trace_v2(db, SQLITE_TRACE_STMT, Some(on_statement), context) };
@@ -83,10 +107,19 @@ pub async fn attach_pool(
     pool: &sqlx::SqlitePool,
     counter: &'static AtomicU64,
 ) -> anyhow::Result<()> {
+    attach_pool_matching(pool, counter, "").await
+}
+
+/// [`attach_pool`] counting only the statements whose text contains `needle`.
+pub async fn attach_pool_matching(
+    pool: &sqlx::SqlitePool,
+    counter: &'static AtomicU64,
+    needle: &'static str,
+) -> anyhow::Result<()> {
     let mut held = Vec::new();
     for _ in 0..pool.options().get_max_connections() {
         let mut connection = pool.acquire().await?;
-        attach(&mut connection, counter).await?;
+        attach_matching(&mut connection, counter, needle).await?;
         held.push(connection);
     }
     Ok(())

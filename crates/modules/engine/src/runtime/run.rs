@@ -1972,8 +1972,14 @@ impl<
             )
             .await
             .ok();
-        let admitted = current.as_ref().is_some_and(|current| current.admitted())
-            && app.run_model_authorized(&run).await;
+        // Statement reduction S2 section 7: the grant takes the access just read (one read for
+        // this admission instead of two); another caller, session or agent is read live.
+        let admitted = match current.as_ref() {
+            Some(current) if current.admitted() => {
+                app.run_model_authorized_with(&run, current).await
+            }
+            _ => false,
+        };
         // Shadow (P2): an unreadable access record is no evidence, so only a read one counts.
         if current.is_some() {
             app.shadow_check_at(
