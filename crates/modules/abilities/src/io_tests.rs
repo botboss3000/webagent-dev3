@@ -10,6 +10,7 @@ use std::{
 };
 thread_local! {static SOURCE:RefCell<Option<PathBuf>>=const {RefCell::new(None)};static OPTIONAL:RefCell<Option<PathBuf>>=const {RefCell::new(None)};}
 thread_local! {static TIER:std::cell::Cell<bool>=const {std::cell::Cell::new(true)};}
+thread_local! {static LIVE:RefCell<std::collections::HashSet<String>>=RefCell::new(Default::default());}
 #[derive(Clone)]
 struct Fixture;
 impl Host for Fixture {
@@ -63,6 +64,48 @@ impl Host for Fixture {
     }
     fn administrator_tier() -> bool {
         TIER.with(std::cell::Cell::get)
+    }
+    fn live_tool_names() -> std::collections::HashSet<String> {
+        LIVE.with(|live| live.borrow().clone())
+    }
+}
+
+/// LOOP-CPU fix 1: the live optional tools (modules, MCP) are read for every catalog view and
+/// never kept. A tool whose module was removed or whose MCP server went away between two steps
+/// is installed in the first view and not in the second; an unknown name is never installed.
+#[test]
+fn live_tools_are_read_for_each_view_and_never_kept() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("Custom/live_fixture");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("live_fixture.json"),
+        json!({"display_name":"Live fixture","kind":"ability","description":"Live tool fixture",
+            "readiness":"ready","tools":["live_tool"]})
+        .to_string(),
+    )
+    .unwrap();
+    LIVE.with(|live| *live.borrow_mut() = ["live_tool".to_owned()].into());
+    let catalog = Catalog::<Fixture>::load(root.path()).unwrap();
+    let (none, loaded) = (json!({}), json!([]));
+    // First step: the module (or MCP server) offers the tool.
+    assert!(catalog.tool_gates(&none, &none, &loaded)["live_tool"].installed);
+    assert!(catalog.tool_gate("live_tool", &none, &none, &loaded).0);
+    assert!(Catalog::<Fixture>::tool_supported_now("live_tool"));
+    // Removed before the next step: the same catalog no longer installs it.
+    LIVE.with(|live| live.borrow_mut().clear());
+    assert!(!catalog.tool_gates(&none, &none, &loaded)["live_tool"].installed);
+    assert!(!catalog.tool_gate("live_tool", &none, &none, &loaded).0);
+    assert!(!Catalog::<Fixture>::tool_supported_now("live_tool"));
+    // Back again: installed again, nothing was kept in between.
+    LIVE.with(|live| *live.borrow_mut() = ["live_tool".to_owned()].into());
+    assert!(catalog.tool_gates(&none, &none, &loaded)["live_tool"].installed);
+    LIVE.with(|live| live.borrow_mut().clear());
+    for unknown in ["unknown_tool", "", "live_too", "live_tool_"] {
+        assert!(
+            !Catalog::<Fixture>::tool_supported_now(unknown),
+            "{unknown}"
+        );
     }
 }
 

@@ -327,40 +327,68 @@ pub(crate) fn native_schemas() -> Vec<Value> {
     schemas.extend(administrator::schemas());
     schemas
 }
+/// The core native tool schemas (built once) and their names. LOOP-CPU fix 1: the catalog asks
+/// "is this a core tool?" from the name set instead of copying the whole list per name.
+fn core_native() -> &'static (Vec<Value>, std::collections::HashSet<String>) {
+    static CORE: OnceLock<(Vec<Value>, std::collections::HashSet<String>)> = OnceLock::new();
+    CORE.get_or_init(|| {
+        let schemas = core_native_schemas();
+        let names = schemas
+            .iter()
+            .filter_map(|schema| schema["name"].as_str().map(str::to_owned))
+            .collect();
+        (schemas, names)
+    })
+}
+/// Whether `name` is a core native tool (not the live module or MCP tools).
+pub(crate) fn core_native_supported(name: &str) -> bool {
+    core_native().1.contains(name)
+}
+/// The names `native_schemas_without_administrator` adds to the core list: the live optional
+/// package tools (modules, MCP), read now and never kept here.
+pub(crate) fn live_tool_names() -> std::collections::HashSet<String> {
+    crate::modules::schemas()
+        .iter()
+        .chain(crate::mcp::schemas().iter())
+        .filter_map(|schema| schema["name"].as_str().map(str::to_owned))
+        .collect()
+}
 pub(crate) fn native_schemas_without_administrator() -> Vec<Value> {
-    static SCHEMAS: OnceLock<Vec<Value>> = OnceLock::new();
-    let mut schemas=SCHEMAS.get_or_init(|| {
-        for problem in definition_problems() {eprintln!("{problem}");}
-        let mut schemas = native::schemas(&WORKSPACE_TOOLS);
-        schemas.extend(native::schemas(&CODEBASE_TOOLS));
-        schemas.extend(native::schemas(native::web_access::TOOLS));
-        schemas.extend(web_search::schemas());
-        schemas.extend(native::schemas(native::human_escalation::TOOLS));
-        schemas.extend(native::schemas(native::reply_buttons::TOOLS));
-        schemas.extend(native::schemas(native::sandbox::TOOLS));
-        schemas.extend(native::schemas(native::knowledge_files::TOOLS));
-        schemas.extend(native::schemas(native::task_list::TOOLS));
-        schemas.extend(native::schemas(native::wiki::TOOLS));
-        schemas.extend(native::schemas(native::decision::TOOLS));
-        schemas.extend(native::schemas(native::directory_decision::TOOLS));
-        schemas.extend(native::schemas(native::user_files::TOOLS));
-        schemas.extend(core_agent_management::schemas());
-        schemas.extend(native::schemas(native::image_vision::TOOLS));
-        schemas.extend(core_image_generation::schemas());
-        schemas.extend(core_config_controller::schemas());
-        schemas.extend(native::schemas(native::app_control::TOOLS));
-        schemas.extend(native::schemas(native::orchestration::TOOLS));
-        schemas.extend(native::schemas(webagent_browser::TOOLS));
-        schemas.extend(native::schemas(webagent_abilities::base::TOOLS));
-        #[cfg(test)] schemas.push(json!({"type":"function","name":"test_owner_purchase","description":"Development-only owner authorization fixture",
-            "authorization":{"kind":"credential_owner","credential_kind":"test"},
-            "parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false}}));
-        normalize_native_schemas(schemas)
-    }).clone();
+    let mut schemas = core_native().0.clone();
     // Optional package schemas are live; a cached core catalog cannot resurrect removed tools.
     schemas.extend(crate::modules::schemas());
     schemas.extend(crate::mcp::schemas());
     schemas
+}
+fn core_native_schemas() -> Vec<Value> {
+    for problem in definition_problems() {
+        eprintln!("{problem}");
+    }
+    let mut schemas = native::schemas(&WORKSPACE_TOOLS);
+    schemas.extend(native::schemas(&CODEBASE_TOOLS));
+    schemas.extend(native::schemas(native::web_access::TOOLS));
+    schemas.extend(web_search::schemas());
+    schemas.extend(native::schemas(native::human_escalation::TOOLS));
+    schemas.extend(native::schemas(native::reply_buttons::TOOLS));
+    schemas.extend(native::schemas(native::sandbox::TOOLS));
+    schemas.extend(native::schemas(native::knowledge_files::TOOLS));
+    schemas.extend(native::schemas(native::task_list::TOOLS));
+    schemas.extend(native::schemas(native::wiki::TOOLS));
+    schemas.extend(native::schemas(native::decision::TOOLS));
+    schemas.extend(native::schemas(native::directory_decision::TOOLS));
+    schemas.extend(native::schemas(native::user_files::TOOLS));
+    schemas.extend(core_agent_management::schemas());
+    schemas.extend(native::schemas(native::image_vision::TOOLS));
+    schemas.extend(core_image_generation::schemas());
+    schemas.extend(core_config_controller::schemas());
+    schemas.extend(native::schemas(native::app_control::TOOLS));
+    schemas.extend(native::schemas(native::orchestration::TOOLS));
+    schemas.extend(native::schemas(webagent_browser::TOOLS));
+    schemas.extend(native::schemas(webagent_abilities::base::TOOLS));
+    #[cfg(test)] schemas.push(json!({"type":"function","name":"test_owner_purchase","description":"Development-only owner authorization fixture",
+            "authorization":{"kind":"credential_owner","credential_kind":"test"},
+            "parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false}}));
+    normalize_native_schemas(schemas)
 }
 
 pub use webagent_engine::tools::transport::{execute, execute_host_trusted, execute_trusted};

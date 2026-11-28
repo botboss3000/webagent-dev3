@@ -104,6 +104,12 @@ impl webagent_abilities::Host for NativeHost {
     fn native_schemas_without_administrator() -> Vec<Value> {
         crate::tools::native_schemas_without_administrator()
     }
+    fn core_native_supported(name: &str) -> bool {
+        crate::tools::core_native_supported(name)
+    }
+    fn live_tool_names() -> std::collections::HashSet<String> {
+        crate::tools::live_tool_names()
+    }
     fn native_schemas() -> Vec<Value> {
         crate::tools::native_schemas()
     }
@@ -146,6 +152,52 @@ impl webagent_abilities::Host for NativeHost {
 
 #[cfg(test)]
 mod tests {
+    /// LOOP-CPU fix 1, the gate: the catalog's tool-name lookup (core name set + live module and
+    /// MCP names) answers exactly as the old scan of the whole native schema list did, for every
+    /// core, administrator, module and MCP tool name and for unknown and near-miss names.
+    #[test]
+    fn tool_name_lookup_equals_the_old_schema_scan() {
+        use webagent_abilities::{Catalog, Host};
+        type Native = crate::abilities::NativeHost;
+        // The reference: `Catalog::supported` before fix 1.
+        fn old_supported(name: &str) -> bool {
+            Native::administrator_supported(name)
+                || crate::tools::native_schemas_without_administrator()
+                    .iter()
+                    .any(|schema| schema["name"] == name)
+        }
+        let mut names: Vec<String> = crate::tools::native_schemas()
+            .iter()
+            .chain(crate::mcp::all_schemas().iter())
+            .chain(crate::modules::schemas().iter())
+            .filter_map(|schema| schema["name"].as_str().map(str::to_owned))
+            .collect();
+        assert!(
+            names.len() > 50,
+            "the native tool list is unexpectedly short"
+        );
+        let near: Vec<String> = names
+            .iter()
+            .filter(|name| name.len() > 1)
+            .flat_map(|name| {
+                [
+                    format!("{name}x"),
+                    name[..name.len() - 1].to_owned(),
+                    name.to_uppercase(),
+                    format!(" {name}"),
+                ]
+            })
+            .collect();
+        names.extend(near);
+        names.extend(["", "unknown_tool", "mcp_", "file"].map(str::to_owned));
+        for name in &names {
+            assert_eq!(
+                Catalog::<Native>::tool_supported_now(name),
+                old_supported(name),
+                "{name:?}"
+            );
+        }
+    }
     #[test]
     fn index_guidance_is_confined_to_registered_published_assets() {
         webagent_abilities::catalog_testing::tests::index_guidance_is_confined_to_registered_published_assets::<crate::abilities::NativeHost>();

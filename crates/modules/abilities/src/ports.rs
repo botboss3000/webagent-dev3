@@ -8,6 +8,20 @@ pub trait Host: Clone + Send + Sync + 'static {
     fn native_schemas_without_administrator() -> Vec<Value>;
     fn native_schemas() -> Vec<Value>;
     fn administrator_supported(name: &str) -> bool;
+    /// Whether `name` is one of the core native tools, without copying the schema list. The
+    /// default asks the full list (core plus the live optional tools), as the catalog did
+    /// before; a host with a cached core list answers from a name set built once beside it.
+    fn core_native_supported(name: &str) -> bool {
+        Self::native_schemas_without_administrator()
+            .iter()
+            .any(|schema| schema["name"] == name)
+    }
+    /// The names of the live optional tools (modules, MCP) that
+    /// `native_schemas_without_administrator` adds to the core list, read now. The catalog
+    /// reads them once per view and never keeps them across views.
+    fn live_tool_names() -> std::collections::HashSet<String> {
+        std::collections::HashSet::new()
+    }
     fn module_known(name: &str) -> bool;
     /// Installed and enabled by an administrator, whatever its health: the catalog offers
     /// a module's tools from this, so their schemas never follow a health probe.
