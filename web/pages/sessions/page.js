@@ -7,11 +7,15 @@ import { mountPageAssets } from '../../shell/page-assets.js';
 export const meta = { title: 'All sessions', legacyIds: ['tab-agents'] };
 
 const SHARED = '../../ui-components/shared/';
+const DROPDOWN = '../../../ui/chat/controls/session-dropdown/';
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url, {
     css: ['sessions.css', 'sessions-search.css', `${SHARED}search-field/search-field.css`,
-      `${SHARED}models/delete-control.css`, `${SHARED}skeleton/skeleton.css`],
+      `${SHARED}models/delete-control.css`, `${SHARED}skeleton/skeleton.css`,
+      // The two-line rows with the agent avatar at the left share the old session dropdown's
+      // styles, which the old app loaded on every page.
+      ...['row.css', 'session-list.css', 'menu.css'].map((name) => `${DROPDOWN}${name}`)],
   });
   // Loaded here, not at import, so the start page's title shows before the table code arrives.
   const [{ mountSessionsPage }, me, agents] = await Promise.all([import('./mount.js'), api('/auth/me'), api('/models/agents')]);
