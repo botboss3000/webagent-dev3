@@ -371,7 +371,23 @@ async function renderRoute() {
 }
 
 /* ── Boot ── */
+/* Code ported from ui/ writes Lucide placeholders (<i data-lucide="bot">) and relied on the old
+   shell to draw them; one observer draws any that appear, batched to one pass per frame. */
+function drawLucideIcons() {
+  if (!window.lucide?.createIcons) return;
+  let queued = false;
+  const draw = () => { queued = false; window.lucide.createIcons(); };
+  new MutationObserver((changes) => {
+    if (queued) return;
+    const found = changes.some((change) => [...change.addedNodes].some((node) => node.nodeType === 1
+      && (node.matches('i[data-lucide]') || node.querySelector('i[data-lucide]'))));
+    if (found) { queued = true; requestAnimationFrame(draw); setTimeout(() => queued && draw(), 200); }
+  }).observe(document.body, { childList: true, subtree: true });
+  draw();
+}
+
 async function boot() {
+  drawLucideIcons();
   void installPress();
   // Fetch the style recipes before any surface mounts, so a recipe never lands a frame late.
   void loadSharedStyles();
