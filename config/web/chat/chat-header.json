@@ -4,8 +4,8 @@
   "common": {
     "controls": {
       "default": { "size_px": 34, "size_px_coarse": 40, "space_px": 4, "hit_px": 44 },
-      "sidebar": {},
-      "session-title": {}
+      "sidebar": { "surface": { "style": "glass", "fill": "tint", "ink": "theme", "radius_px": "pill" } },
+      "session-title": { "surface": { "style": "glass", "fill": "tint", "ink": "theme", "radius_px": "pill" } }
     },
     "rows": [
       { "left": [], "center": [], "right": ["session-title"] },
