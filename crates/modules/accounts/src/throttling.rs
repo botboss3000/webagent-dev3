@@ -31,6 +31,8 @@ pub enum Admission {
     PasswordReset,
     /// Second sign-in step answers (`/auth/login/second-factor`).
     SecondFactor,
+    /// Passkey sign-in options and answers (`/auth/passkeys/login/*`).
+    Passkey,
 }
 /// Connection identity and the host's admission clock belong to one request.
 #[derive(Clone, Copy)]
@@ -141,6 +143,8 @@ pub struct AddressLimits {
     pub password_reset: u32,
     /// Second sign-in step answers.
     pub second_factor: u32,
+    /// Passkey sign-in options and answers.
+    pub passkey: u32,
     pub pairing: u32,
     /// Every `/api/` request; only for addresses a trusted front names.
     pub api: u32,
@@ -155,6 +159,7 @@ impl Default for AddressLimits {
             email: 10,
             password_reset: 5,
             second_factor: 10,
+            passkey: 20,
             pairing: 10,
             api: 600,
         }
@@ -219,6 +224,7 @@ impl RequestLimits {
             ("per_address_per_minute.email", a.email),
             ("per_address_per_minute.password_reset", a.password_reset),
             ("per_address_per_minute.second_factor", a.second_factor),
+            ("per_address_per_minute.passkey", a.passkey),
             ("per_address_per_minute.pairing", a.pairing),
             ("per_address_per_minute.api", a.api),
             ("per_user_per_minute.chat_send", u.chat_send),
@@ -489,6 +495,7 @@ impl LoginAttempts {
             Admission::Email => caps.email,
             Admission::PasswordReset => caps.password_reset,
             Admission::SecondFactor => caps.second_factor,
+            Admission::Passkey => caps.passkey,
         } as usize;
         let per_account = kind == Admission::Login && !client.is_unspecified();
         if windows.count(&lane, now) >= cap || (per_account && windows.count(&account, now) >= 5) {

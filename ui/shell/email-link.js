@@ -4,6 +4,8 @@
 // it never reaches the server's logs, Cloudflare or a Referer header; this page reads it,
 // removes it from the address bar at once, then posts it. Works signed in or out, in any
 // browser. A reset never signs anyone in.
+import { passkeyStep, passkeysSupported } from '../../web/ui-components/shared/passkey/passkey.js';
+
 const REFUSED = 'This link is no longer valid. Ask for a new one.';
 
 function el(tag, text) {
@@ -116,11 +118,14 @@ export function mountForgotPassword(toggle, form) {
   };
 }
 
-// The second sign-in step: a 6-digit code from the authenticator app, or a recovery code.
-// Resolves to the sign-in answer (cookie set by the server) or null when the person goes back.
-export function secondStep(step) {
+// The second sign-in step: a passkey, a 6-digit code from the authenticator app, or a
+// recovery code, as the account's `methods` allow. Resolves to the sign-in answer (cookie set
+// by the server) or null when the person goes back.
+export function secondStep(step, methods = ['totp', 'recovery']) {
   return new Promise(resolve => {
-    const {card, text, close} = panel('Enter your code');
+    const codes = methods.includes('totp');
+    const passkey = methods.includes('passkey') && passkeysSupported();
+    const {card, text, close} = panel(codes ? 'Enter your code' : 'Confirm with your passkey');
     close.remove();
     let recovery = false;
     const label = el('label', 'Code from your authenticator app');
@@ -155,7 +160,19 @@ export function secondStep(step) {
       finally { go.disabled = false; }
     };
     input.addEventListener('keydown', event => { if (event.key === 'Enter') go.click(); });
-    card.append(label, input, go, swap, back, text);
-    input.focus();
+    const usePasskey = button('Use your passkey');
+    usePasskey.onclick = async () => {
+      usePasskey.disabled = true;
+      text.textContent = 'Waiting for your passkey…';
+      try {
+        const signed = await passkeyStep(step);
+        if (signed) return finish(signed);
+        text.textContent = '';
+      } catch (error) { text.textContent = error.status === 401 ? 'That passkey did not confirm it. Try again, or go back and sign in again.' : (error.message || 'Try again in a moment.'); }
+      finally { usePasskey.disabled = false; }
+    };
+    if (!codes && !passkey) text.textContent = 'This browser cannot use your passkey. Sign in on a browser that can, or ask an administrator for help.';
+    card.append(...(passkey ? [usePasskey] : []), ...(codes ? [label, input, go, swap] : []), back, text);
+    (passkey ? usePasskey : codes ? input : back).focus();
   });
 }

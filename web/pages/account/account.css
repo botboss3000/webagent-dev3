@@ -189,6 +189,12 @@ body.light-mode .account-status { color: var(--fg-2); }
     color: var(--fg-1);
   }
 
+/* Passkeys: one row per passkey; its buttons drop below the name and dates on phones. */
+.account-passkeys .account-passkey { flex-wrap: wrap; gap: 8px; }
+.account-passkey-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 220px; overflow-wrap: anywhere; }
+.account-passkey-warning { color: var(--warning, var(--danger, #d97706)); font-size: 12px; }
+.account-passkeys .account-btn { min-height: 44px; -webkit-tap-highlight-color: transparent; }
+
 /* Email address section: a small tag beside the address; actions wrap on phones. */
 .account-email-tag { display: inline-block; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; font-size: 12px; color: var(--fg-2); }
 .account-email-confirmed { color: var(--success); border-color: rgba(var(--success-rgb), 0.4); }

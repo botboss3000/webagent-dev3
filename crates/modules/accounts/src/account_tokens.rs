@@ -205,6 +205,24 @@ pub(crate) async fn try_step(
     Ok(row.map(|row| (row.get("user_id"), row.get("value"))))
 }
 
+/// The owner of a usable second-step token (unused, unexpired, under [`STEP_TRIES`]), without
+/// counting a try: a passkey challenge for the step is bound to it.
+pub(crate) async fn step_owner(pool: &SqlitePool, token: &str, now: i64) -> Result<Option<String>> {
+    if !well_formed(token) {
+        return Ok(None);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT user_id FROM account_tokens WHERE token_hash=? AND purpose=? AND used_at IS NULL \
+         AND expires_at>? AND tries<?",
+    )
+    .bind(digest(token))
+    .bind(LOGIN_STEP)
+    .bind(now)
+    .bind(STEP_TRIES)
+    .fetch_optional(pool)
+    .await?)
+}
+
 /// Record a fresh proof for the sign-in whose record key is `auth_key`.
 pub(crate) async fn record_reauth(
     conn: &mut SqliteConnection,

@@ -5,6 +5,7 @@
 // dialog. A change ends the account's other sign-ins; this one is re-issued by the server, so
 // the new CSRF token from the answer is handed back through `onSignIn`.
 import { requestTouchVibration } from '../../ui-components/shared/vibrate/vibrate.js';
+import { passkeyReauth, passkeysSupported } from '../../ui-components/shared/passkey/passkey.js';
 
 export function mountSecondFactor(host, request, onSignIn) {
   let disposed = false;
@@ -33,15 +34,30 @@ export function mountSecondFactor(host, request, onSignIn) {
     return box;
   }
 
-  // Ask for a fresh proof, then run `next`.
-  function confirmThen(title, needsCode, next) {
+  // Ask for a fresh proof, then run `next`. With a passkey on the account, one of its passkeys
+  // is a proof on its own; the password alone is none once any second factor is on.
+  function confirmThen(title, needsCode, next, passkeys = 0) {
     const box = node('div', null, 'account-reauth');
     box.append(node('p', title, 'account-session-help'));
+    if (passkeys > 0 && passkeysSupported()) {
+      const use = button('Use a passkey', true);
+      use.onclick = async () => {
+        use.disabled = true;
+        try { await passkeyReauth(request); await next(); }
+        catch (error) { if (!disposed) status.textContent = error.message; }
+        finally { use.disabled = false; }
+      };
+      const passkeyRow = node('div', null, 'account-row account-email-actions');
+      passkeyRow.append(use);
+      box.append(passkeyRow);
+    }
     const password = input('password', 'current-password');
-    box.append(field('second-factor-password', 'Current password', password));
+    const byPassword = !(passkeys > 0 && !needsCode);
+    if (byPassword) box.append(field('second-factor-password', 'Current password', password));
     const code = input('text', 'one-time-code', {inputMode: 'numeric', maxLength: 13});
     if (needsCode) box.append(field('second-factor-code', 'Code from your authenticator app (or a recovery code)', code));
     const go = button('Continue', true);
+    go.hidden = !byPassword;
     const cancel = button('Cancel');
     cancel.onclick = () => load();
     go.onclick = async () => {
@@ -58,7 +74,7 @@ export function mountSecondFactor(host, request, onSignIn) {
     row.append(go, cancel, status);
     box.append(row);
     host.replaceChildren(node('h2', 'Authenticator app', 'account-section-title'), box);
-    password.focus();
+    box.querySelector('input, button')?.focus();
   }
 
   async function setup() {
@@ -105,16 +121,16 @@ export function mountSecondFactor(host, request, onSignIn) {
     const run = work => async () => { try { await work(); } catch (error) { status.textContent = error.message; } };
     if (data.totp) {
       const off = button('Turn off');
-      off.onclick = () => confirmThen('Turning off the authenticator signs you out everywhere else.', true, run(async () => { adopt(await request('/auth/totp', 'DELETE')); await load(); status.textContent = 'Authenticator turned off.'; }));
+      off.onclick = () => confirmThen('Turning off the authenticator signs you out everywhere else.', true, run(async () => { adopt(await request('/auth/totp', 'DELETE')); await load(); status.textContent = 'Authenticator turned off.'; }), data.passkeys);
       const codes = button('Make new recovery codes');
       codes.onclick = () => confirmThen('New codes replace the old ones and sign you out everywhere else.', true, run(async () => {
         const answer = adopt(await request('/auth/recovery-codes', 'POST', {}));
         host.replaceChildren(node('h2', 'Authenticator app', 'account-section-title'), codesPanel(answer.recovery_codes));
-      }));
+      }), data.passkeys);
       row.append(off, codes);
     } else {
       const on = button('Set up', true);
-      on.onclick = () => confirmThen('Confirm it is you to set up the authenticator.', false, run(setup));
+      on.onclick = () => confirmThen('Confirm it is you to set up the authenticator.', false, run(setup), data.passkeys);
       row.append(on);
     }
     row.append(status);

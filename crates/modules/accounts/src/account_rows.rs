@@ -289,10 +289,12 @@ mod tests {
         "REPLACE INTO ",
     ];
     /// Account tables and the one file allowed to write each outside tests.
-    const OWNERS: [(&str, &str); 3] = [
+    const OWNERS: [(&str, &str); 5] = [
         ("user_accounts", "account_rows.rs"),
         ("account_tokens", "account_tokens.rs"),
         ("account_factors", "account_factors.rs"),
+        ("account_passkeys", "account_passkeys.rs"),
+        ("auth_ceremonies", "auth_ceremonies.rs"),
     ];
 
     fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

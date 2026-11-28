@@ -1,14 +1,18 @@
 //! Account identity, encrypted persistence and authentication lifecycle.
 //! The host supplies its existing application pool and Storage codec.
 mod account_factors;
+mod account_passkeys;
 mod account_rows;
 mod account_tokens;
 mod address_lookup;
+mod auth_ceremonies;
 mod authentication;
+mod cbor;
 mod repository;
 mod sessions;
 #[cfg(test)]
 mod tests;
+mod webauthn;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -76,6 +80,8 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         webagent_notifications::mail::outbox::schema(self.app_pool).await?;
         account_tokens::schema(self.app_pool).await?;
         account_factors::schema(self.app_pool).await?;
+        account_passkeys::schema(self.app_pool).await?;
+        auth_ceremonies::schema(self.app_pool).await?;
         account_rows::ensure_auth_epoch_column(self.app_pool).await
     }
     /// The account's plain `auth_epoch`, raised by every change to its row. `None` (no row, or
@@ -153,6 +159,7 @@ pub use access_records::{AccessMutation, InitialAccess, PaidGrant, TierSources};
 
 pub mod api;
 pub mod email;
+pub mod passkeys;
 pub mod password_reset;
 pub mod second_factor;
 

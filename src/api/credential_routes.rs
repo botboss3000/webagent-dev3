@@ -277,6 +277,10 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/api/v3/auth/password-reset/confirm"),
     // The second sign-in step after a correct password (signed out; a step token, no cookie).
     public("/api/v3/auth/login/second-factor"),
+    public("/api/v3/auth/login/second-factor/passkey-options"),
+    // Passkey sign-in alone (signed out; no credential list, no username).
+    public("/api/v3/auth/passkeys/login/options"),
+    public("/api/v3/auth/passkeys/login/finish"),
     // Re-authentication and the authenticator: people only (guests, test personas refused).
     none("/api/v3/auth/reauth"),
     none("/api/v3/auth/second-factors"),
@@ -284,6 +288,12 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/auth/totp/enable"),
     none("/api/v3/auth/totp"),
     none("/api/v3/auth/recovery-codes"),
+    // Passkeys: people only (guests, test personas refused in the handler).
+    none("/api/v3/auth/reauth/passkey-options"),
+    none("/api/v3/auth/passkeys"),
+    none("/api/v3/auth/passkeys/register/options"),
+    none("/api/v3/auth/passkeys/register/finish"),
+    none("/api/v3/auth/passkeys/{id}"),
     public("/api/v3/auth/guest-login"),
     public("/api/v3/auth/login"),
     none("/api/v3/auth/logout"),

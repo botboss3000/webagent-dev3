@@ -6,7 +6,8 @@
 //! unused recovery code. Every change to how an account signs in (turning the authenticator on
 //! or off, new recovery codes) needs a fresh proof from the last 10 minutes and gives the
 //! account a new generation: every other sign-in ends and the current one is re-issued in the
-//! answer. Wrong codes count toward the same blocks and slowdowns as wrong passwords.
+//! answer. Wrong codes count toward the same blocks and slowdowns as wrong passwords. A passkey
+//! (see `passkeys`) also serves as the second step and as a fresh proof.
 use axum::{
     http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
@@ -26,22 +27,23 @@ const PENDING_SECONDS: i64 = 10 * 60;
 /// Answer when a sign-in-method change has no fresh proof.
 pub const REAUTH_REQUIRED: &str = "Confirm it is you first (password, and a code if you use one)";
 
-fn public(status: StatusCode, message: &str) -> Error {
+pub(crate) fn public(status: StatusCode, message: &str) -> Error {
     Error::Public(status, message.into())
 }
 
-fn unauthorized() -> Error {
+pub(crate) fn unauthorized() -> Error {
     public(StatusCode::UNAUTHORIZED, "Invalid login")
 }
 
-fn seconds(now: u64) -> i64 {
+pub(crate) fn seconds(now: u64) -> i64 {
     i64::try_from(now).unwrap_or(i64::MAX)
 }
 
-/// A second-step proof as typed: a 6-digit code or a recovery code.
+/// A second-step proof: a 6-digit code, a recovery code or a passkey assertion.
 pub(crate) enum Proof<'a> {
     Code(&'a str),
     Recovery(&'a str),
+    Passkey(Box<crate::passkeys::Assertion>),
 }
 
 impl<'a> Proof<'a> {
@@ -66,7 +68,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         })
     }
 
-    async fn account_in(
+    pub(crate) async fn account_in(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         user_id: &str,
@@ -93,6 +95,8 @@ impl<C: RecordCodec> Repository<'_, C> {
             return Ok(None);
         }
         let used = match proof {
+            // Passkeys are checked by `check_step_passkey`, never here.
+            Proof::Passkey(_) => return Ok(None),
             Proof::Code(code) => {
                 let secret = value["totp"]["secret"]
                     .as_str()
@@ -127,15 +131,17 @@ impl<C: RecordCodec> Repository<'_, C> {
         Ok(Some(used))
     }
 
-    /// Write the account record with a new generation and the second-factor flag; returns the
-    /// new generation (every other sign-in ends).
-    async fn new_generation_in(
+    /// Write the account record with a new generation and the second-factor flag (on while the
+    /// authenticator is on or a passkey is left); returns the new generation (every other
+    /// sign-in ends).
+    pub(crate) async fn new_generation_in(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         user_id: &str,
-        enabled: bool,
         event: &str,
     ) -> anyhow::Result<String> {
+        let enabled = factors::enabled(&self.factors_in(tx, user_id).await?)
+            || crate::account_passkeys::count(tx, user_id).await? > 0;
         let mut account = self.account_in(tx, user_id).await?;
         let generation = uuid::Uuid::new_v4().to_string();
         account["generation"] = json!(generation);
@@ -149,23 +155,26 @@ impl<C: RecordCodec> Repository<'_, C> {
     pub async fn remove_second_factors(&self, user_id: &str) -> anyhow::Result<()> {
         let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
         factors::remove(&mut tx, user_id).await?;
-        self.new_generation_in(&mut tx, user_id, false, "second_factors_removed")
+        crate::account_passkeys::remove_all(&mut tx, user_id).await?;
+        self.new_generation_in(&mut tx, user_id, "second_factors_removed")
             .await?;
         tx.commit().await?;
         Ok(())
     }
 
-    /// What the Account page shows: whether the authenticator is on and how many recovery codes
-    /// are left. Nothing secret.
+    /// What the Account page shows: whether the authenticator is on, how many recovery codes
+    /// are left and how many passkeys the account has. Nothing secret.
     pub async fn second_factor_summary(&self, user_id: &str) -> anyhow::Result<Value> {
         let mut conn = self.app_pool.acquire().await?;
         let value = match factors::read(&mut conn, user_id).await? {
             Some(sealed) => self.unseal(&sealed)?,
             None => json!({}),
         };
+        let passkeys = crate::account_passkeys::count(&mut conn, user_id).await?;
         Ok(json!({
             "totp": factors::enabled(&value),
             "recovery_codes_left": value["recovery"].as_array().map_or(0, Vec::len),
+            "passkeys": passkeys,
         }))
     }
 
@@ -227,7 +236,7 @@ impl<C: RecordCodec> Repository<'_, C> {
 }
 
 /// The sign-in cookie answer for a freshly issued sign-in.
-fn signed_in(
+pub(crate) fn signed_in(
     session: crate::IssuedSession,
     body: Value,
     now: u64,
@@ -248,14 +257,16 @@ fn signed_in(
     Ok(response)
 }
 
-/// Issue a person sign-in for `account` at `generation` (second step done, or a re-issue
-/// after a factor change).
-async fn issue_sign_in<C: RecordCodec>(
+/// Issue a person sign-in for `account` at `generation` (second step done, a passkey sign-in,
+/// or a re-issue after a factor change); `extra` adds record fields such as the sign-in
+/// `methods`.
+pub(crate) async fn issue_sign_in<C: RecordCodec>(
     repo: &Repository<'_, C>,
     account: &Value,
     generation: &str,
     now: u64,
     user_agent: &str,
+    extra: Value,
 ) -> Result<crate::IssuedSession, Error> {
     let identity = crate::identity(account)?;
     let duration = repo
@@ -264,20 +275,20 @@ async fn issue_sign_in<C: RecordCodec>(
         .checked_mul(86_400)
         .ok_or_else(|| anyhow::anyhow!("Session duration overflow"))?;
     Ok(repo
-        .issue_versioned_session(&identity, generation, now, user_agent, duration, None)
+        .issue_record(&identity, generation, now, user_agent, duration, extra)
         .await?)
 }
 
-fn user_agent(headers: &HeaderMap) -> &str {
+pub(crate) fn user_agent(headers: &HeaderMap) -> &str {
     headers
         .get("user-agent")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("Unknown browser")
 }
 
-/// `POST /auth/login/second-factor` `{"step", "code"|"recovery_code"}` (public): the second
-/// sign-in step. A wrong proof counts toward the same blocks as a wrong password and answers
-/// "Invalid login"; a step token dies after 5 minutes or 5 tries.
+/// `POST /auth/login/second-factor` `{"step", "code"|"recovery_code"|"assertion"}` (public):
+/// the second sign-in step. A wrong proof counts toward the same blocks as a wrong password and
+/// answers "Invalid login"; a step token dies after 5 minutes or 5 tries.
 pub async fn second_step<C: RecordCodec, H: Host>(
     repo: &Repository<'_, C>,
     host: &H,
@@ -300,7 +311,16 @@ pub async fn second_step<C: RecordCodec, H: Host>(
         ));
     }
     let token = body["step"].as_str().unwrap_or_default();
-    let proof = Proof::from_body(body).ok_or_else(unauthorized)?;
+    let rp = match body.get("assertion") {
+        Some(_) => Some(crate::passkeys::Rp::of(headers, secure)?),
+        None => None,
+    };
+    let proof = match &rp {
+        Some(rp) => Proof::Passkey(Box::new(
+            crate::passkeys::Assertion::read(&body["assertion"], rp).ok_or_else(unauthorized)?,
+        )),
+        None => Proof::from_body(body).ok_or_else(unauthorized)?,
+    };
     let protection = crate::LoginProtection::from_policy(&host.registration_policy()?)?;
     let at = seconds(now);
     let _guard = host.gate().lock().await;
@@ -338,13 +358,17 @@ pub async fn second_step<C: RecordCodec, H: Host>(
     let usable = current["status"] == "active"
         && current["is_approved"] == true
         && current["generation"] == bound["generation"];
-    let checked = if usable {
-        repo.check_proof(&mut tx, &user_id, &proof, at).await?
-    } else {
-        None
+    let checked = match (&proof, &rp) {
+        _ if !usable => None,
+        (Proof::Passkey(assertion), Some(rp)) => repo
+            .check_step_passkey(&mut tx, assertion, rp, &user_id, token, at)
+            .await?
+            .then_some(None),
+        _ => repo.check_proof(&mut tx, &user_id, &proof, at).await?,
     };
     let Some(left) = checked else {
-        drop(tx);
+        // Kept: a passkey challenge stays used and a "possibly copied" mark stays.
+        tx.commit().await.map_err(anyhow::Error::from)?;
         attempts
             .failed_login(&protection, client, &username, now)
             .await;
@@ -367,7 +391,21 @@ pub async fn second_step<C: RecordCodec, H: Host>(
     attempts.successful_login(client, &username).await;
     repo.record_user_login(&user_id, now).await?;
     let generation = current["generation"].as_str().unwrap_or_default();
-    let session = issue_sign_in(repo, &current, generation, now, user_agent(headers)).await?;
+    let method = match proof {
+        Proof::Code(_) => "totp",
+        Proof::Recovery(_) => "recovery",
+        Proof::Passkey(_) => "passkey",
+    };
+    let methods = json!({"methods": ["password", method], "authenticated_at": now});
+    let session = issue_sign_in(
+        repo,
+        &current,
+        generation,
+        now,
+        user_agent(headers),
+        methods,
+    )
+    .await?;
     signed_in(session, json!({"user": username}), now, secure)
 }
 
@@ -432,7 +470,28 @@ pub async fn reauth<C: RecordCodec, H: Host>(
     Ok(Json(json!({"ok": true, "minutes": 10})))
 }
 
-async fn fresh<C: RecordCodec>(
+/// `POST /auth/reauth`: a fresh proof with a passkey assertion when the body carries one,
+/// otherwise with the password (and a code when the account has a second factor).
+#[allow(clippy::too_many_arguments)]
+pub async fn reauth_any<C: RecordCodec, H: Host>(
+    repo: &Repository<'_, C>,
+    host: &H,
+    attempts: &LoginAttempts,
+    doc: &Value,
+    headers: &HeaderMap,
+    body: &Value,
+    secure: bool,
+    now: u64,
+) -> Api {
+    if body.get("assertion").is_some() {
+        crate::passkeys::reauth(repo, host, attempts, doc, headers, body, secure, now).await
+    } else {
+        reauth(repo, host, attempts, doc, body, now).await
+    }
+}
+
+/// Refuse a sign-in-method change without a proof from the last 10 minutes for this sign-in.
+pub(crate) async fn fresh<C: RecordCodec>(
     repo: &Repository<'_, C>,
     doc: &Value,
     id: &str,
@@ -524,11 +583,19 @@ pub async fn totp_enable<C: RecordCodec, H: Host>(
         "recovery": kept});
     factors::write(&mut tx, id, &repo.seal(&value)?).await?;
     let generation = repo
-        .new_generation_in(&mut tx, id, true, "authenticator_enabled")
+        .new_generation_in(&mut tx, id, "authenticator_enabled")
         .await?;
     let account = repo.account_in(&mut tx, id).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
-    let session = issue_sign_in(repo, &account, &generation, now, user_agent(headers)).await?;
+    let session = issue_sign_in(
+        repo,
+        &account,
+        &generation,
+        now,
+        user_agent(headers),
+        json!({}),
+    )
+    .await?;
     signed_in(
         session,
         json!({"ok": true, "recovery_codes": shown}),
@@ -557,11 +624,19 @@ pub async fn totp_disable<C: RecordCodec, H: Host>(
         .map_err(anyhow::Error::from)?;
     factors::remove(&mut tx, id).await?;
     let generation = repo
-        .new_generation_in(&mut tx, id, false, "authenticator_disabled")
+        .new_generation_in(&mut tx, id, "authenticator_disabled")
         .await?;
     let account = repo.account_in(&mut tx, id).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
-    let session = issue_sign_in(repo, &account, &generation, now, user_agent(headers)).await?;
+    let session = issue_sign_in(
+        repo,
+        &account,
+        &generation,
+        now,
+        user_agent(headers),
+        json!({}),
+    )
+    .await?;
     signed_in(session, json!({"ok": true}), now, secure)
 }
 
@@ -594,11 +669,19 @@ pub async fn new_recovery_codes<C: RecordCodec, H: Host>(
     value["recovery"] = json!(kept);
     factors::write(&mut tx, id, &repo.seal(&value)?).await?;
     let generation = repo
-        .new_generation_in(&mut tx, id, true, "recovery_codes_replaced")
+        .new_generation_in(&mut tx, id, "recovery_codes_replaced")
         .await?;
     let account = repo.account_in(&mut tx, id).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
-    let session = issue_sign_in(repo, &account, &generation, now, user_agent(headers)).await?;
+    let session = issue_sign_in(
+        repo,
+        &account,
+        &generation,
+        now,
+        user_agent(headers),
+        json!({}),
+    )
+    .await?;
     signed_in(
         session,
         json!({"ok": true, "recovery_codes": shown}),

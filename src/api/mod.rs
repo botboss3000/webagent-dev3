@@ -561,6 +561,23 @@ pub(super) fn router(app: App) -> Router {
         .route("/auth/totp/enable", post(auth_totp_enable))
         .route("/auth/totp", axum::routing::delete(auth_totp_disable))
         .route("/auth/recovery-codes", post(auth_recovery_codes))
+        .route(
+            "/auth/reauth/passkey-options",
+            post(auth_reauth_passkey_options),
+        )
+        .route("/auth/passkeys", get(auth_passkeys))
+        .route(
+            "/auth/passkeys/register/options",
+            post(auth_passkey_register_options),
+        )
+        .route(
+            "/auth/passkeys/register/finish",
+            post(auth_passkey_register_finish),
+        )
+        .route(
+            "/auth/passkeys/{id}",
+            axum::routing::patch(auth_passkey_rename).delete(auth_passkey_remove),
+        )
         .route("/auth/logout", post(logout))
         .merge(user_api::router())
         .merge(agent_members::router())
@@ -604,6 +621,9 @@ pub(super) fn router(app: App) -> Router {
         .route("/api/v3/auth/password-reset",post(password_reset))
         .route("/api/v3/auth/password-reset/confirm",post(password_reset_confirm))
         .route("/api/v3/auth/login/second-factor",post(login_second_factor))
+        .route("/api/v3/auth/login/second-factor/passkey-options",post(login_second_factor_passkey_options))
+        .route("/api/v3/auth/passkeys/login/options",post(passkey_login_options))
+        .route("/api/v3/auth/passkeys/login/finish",post(passkey_login_finish))
         .nest("/api/v3",api)
         .nest("/api/v3/admin/messaging",messaging)
         .route("/health/live",get(||async{Json(json!({"status":"alive"}))}))

@@ -4,11 +4,14 @@ use super::{
     HeaderValue, Json, Next, Query, Request, Response, State, StatusCode, Value,
 };
 pub(crate) use crate::account_authentication::{
-    auth_reauth, auth_recovery_codes, auth_second_factors, auth_totp_disable, auth_totp_enable,
-    auth_totp_setup, change_password, email_remove, email_request, email_resend, email_verify,
-    email_view, list_auth_sessions, login, login_second_factor, logout, me, password_reset,
-    password_reset_confirm, revoke_auth_session, session_policy, setup_admin, setup_status,
-    update_profile, update_session_policy,
+    auth_passkey_register_finish, auth_passkey_register_options, auth_passkey_remove,
+    auth_passkey_rename, auth_passkeys, auth_reauth, auth_reauth_passkey_options,
+    auth_recovery_codes, auth_second_factors, auth_totp_disable, auth_totp_enable, auth_totp_setup,
+    change_password, email_remove, email_request, email_resend, email_verify, email_view,
+    list_auth_sessions, login, login_second_factor, login_second_factor_passkey_options, logout,
+    me, passkey_login_finish, passkey_login_options, password_reset, password_reset_confirm,
+    revoke_auth_session, session_policy, setup_admin, setup_status, update_profile,
+    update_session_policy,
 };
 use axum::response::IntoResponse;
 use std::sync::Arc;

@@ -292,15 +292,18 @@ pub(crate) async fn login_second_factor(
 }
 pub(crate) async fn auth_reauth(
     State(app): State<App>,
+    headers: HeaderMap,
     Extension(doc): Extension<Value>,
     Json(body): Json<Value>,
 ) -> Api {
-    webagent_accounts::second_factor::reauth(
+    webagent_accounts::second_factor::reauth_any(
         &app.store.accounts_repository(),
         &app,
         &app.login_attempts,
         &doc,
+        &headers,
         &body,
+        app.secure,
         now(),
     )
     .await
@@ -402,4 +405,159 @@ pub(crate) fn throttle_client(
             "Client identity unavailable".into(),
         )
     })
+}
+/// Public: a challenge for signing in with a passkey alone.
+pub(crate) async fn passkey_login_options(
+    State(app): State<App>,
+    peer: Peer,
+    headers: HeaderMap,
+) -> Api {
+    let request = admission(&app, peer, &headers)?;
+    webagent_accounts::passkeys::login_options(
+        &app.store.accounts_repository(),
+        &app,
+        &app.login_attempts,
+        &headers,
+        app.secure,
+        request,
+    )
+    .await
+    .map_err(Into::into)
+}
+/// Public: sign in with a passkey alone.
+pub(crate) async fn passkey_login_finish(
+    State(app): State<App>,
+    peer: Peer,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> std::result::Result<Response, ApiError> {
+    let request = admission(&app, peer, &headers)?;
+    let result: std::result::Result<Response, ApiError> =
+        webagent_accounts::passkeys::login_finish(
+            &app.store.accounts_repository(),
+            &app,
+            &app.login_attempts,
+            &headers,
+            &body,
+            app.secure,
+            request,
+        )
+        .await
+        .map_err(Into::into);
+    // The same alerts as a password sign-in.
+    match &result {
+        Err(error) if error.0 == StatusCode::UNAUTHORIZED => {
+            crate::api::notifications::alert(&app, "login_failed");
+        }
+        Err(error) if error.0 == StatusCode::TOO_MANY_REQUESTS => {
+            crate::api::notifications::alert(&app, "login_blocked");
+        }
+        _ => {}
+    }
+    result
+}
+/// Public: a challenge for using a passkey as the second sign-in step.
+pub(crate) async fn login_second_factor_passkey_options(
+    State(app): State<App>,
+    peer: Peer,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Api {
+    let request = admission(&app, peer, &headers)?;
+    webagent_accounts::passkeys::step_options(
+        &app.store.accounts_repository(),
+        &app,
+        &app.login_attempts,
+        &headers,
+        &body,
+        app.secure,
+        request,
+    )
+    .await
+    .map_err(Into::into)
+}
+pub(crate) async fn auth_reauth_passkey_options(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Extension(doc): Extension<Value>,
+) -> Api {
+    webagent_accounts::passkeys::reauth_options(
+        &app.store.accounts_repository(),
+        &app,
+        &app.login_attempts,
+        &doc,
+        &headers,
+        app.secure,
+        now(),
+    )
+    .await
+    .map_err(Into::into)
+}
+pub(crate) async fn auth_passkey_register_options(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Extension(doc): Extension<Value>,
+) -> Api {
+    webagent_accounts::passkeys::register_options(
+        &app.store.accounts_repository(),
+        &app,
+        &app.login_attempts,
+        &doc,
+        &headers,
+        app.secure,
+        now(),
+    )
+    .await
+    .map_err(Into::into)
+}
+pub(crate) async fn auth_passkey_register_finish(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Extension(doc): Extension<Value>,
+    Json(body): Json<Value>,
+) -> std::result::Result<Response, ApiError> {
+    webagent_accounts::passkeys::register_finish(
+        &app.store.accounts_repository(),
+        &app,
+        &doc,
+        &headers,
+        &body,
+        app.secure,
+        now(),
+    )
+    .await
+    .map_err(Into::into)
+}
+pub(crate) async fn auth_passkeys(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
+    webagent_accounts::passkeys::list(&app.store.accounts_repository(), &doc)
+        .await
+        .map_err(Into::into)
+}
+pub(crate) async fn auth_passkey_rename(
+    State(app): State<App>,
+    Extension(doc): Extension<Value>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Api {
+    webagent_accounts::passkeys::rename(&app.store.accounts_repository(), &doc, &id, &body)
+        .await
+        .map_err(Into::into)
+}
+pub(crate) async fn auth_passkey_remove(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Extension(doc): Extension<Value>,
+    Path(id): Path<String>,
+) -> std::result::Result<Response, ApiError> {
+    webagent_accounts::passkeys::remove(
+        &app.store.accounts_repository(),
+        &app,
+        &doc,
+        &headers,
+        &id,
+        app.secure,
+        now(),
+    )
+    .await
+    .map_err(Into::into)
 }

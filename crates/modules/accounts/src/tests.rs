@@ -2308,6 +2308,8 @@ mod email_verification {
     use super::*;
     use crate::email;
     use webagent_notifications::mail::{Message, Settings};
+    // Passkeys (R5) reuse this module's fixtures and second-step helpers.
+    mod passkey_flows;
 
     fn settings() -> Settings {
         let mut value: Value =
@@ -3326,7 +3328,10 @@ mod email_verification {
         .await
         .is_ok());
         let summary = f.repo().second_factor_summary(&id).await.unwrap();
-        assert_eq!(summary, json!({"totp": true, "recovery_codes_left": 8}));
+        assert_eq!(
+            summary,
+            json!({"totp": true, "recovery_codes_left": 8, "passkeys": 0})
+        );
     }
 
     #[tokio::test]

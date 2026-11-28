@@ -42,6 +42,7 @@ import { renderAgentDirectory } from '../../web/pages/agent/config/page.js';
 import { mountSelectionTable } from '../../web/pages/agent/model/page.js';
 import { mountSessionsPage } from '../../web/pages/sessions/mount.js';
 import { handleEmailLink, mountForgotPassword, secondStep } from './email-link.js';
+import { mountPasskeyLogin, passkeysSupported } from '../../web/ui-components/shared/passkey/passkey.js';
 let selectionTable;
 let agentSelectionQueue=Promise.resolve();
 let sessionsPage=null,sessionsGeneration=0;
@@ -759,6 +760,7 @@ $('register-toggle').onclick=()=>{
   $('register-name').required=registerMode;
   $('login-password').autocomplete=registerMode?'new-password':'current-password';
   $('login-password').minLength=registerMode?8:0;
+  $('passkey-login').hidden=registerMode||!passkeysSupported();
   $('registration-status').textContent='';
 };
 $('login-form').onsubmit=async event=>{
@@ -775,7 +777,7 @@ $('login-form').onsubmit=async event=>{
     // An account with a second factor answers with a step token; the cookie comes after the code.
     if(result.second_factor){
       $('registration-status').textContent='';
-      const signed=await secondStep(result.step);
+      const signed=await secondStep(result.step,result.methods);
       if(!signed)return;
       csrf=signed.csrf_token;$('login-form').reset();await boot();
       return;
@@ -1058,3 +1060,4 @@ import '../shared/header-feedback/header-feedback.js';
 // An email confirmation link (`/app#verify=...`) opens its own panel, signed in or out.
 handleEmailLink();
 mountForgotPassword($('forgot-password'),$('forgot-form'));
+mountPasskeyLogin($('passkey-login'),$('registration-status'),$('login-username'),async signed=>{csrf=signed.csrf_token;$('login-form').reset();await boot();});

@@ -117,12 +117,19 @@ export function mountAccount(mount) {
     const guest = me.role === 'guest';
     $('account-email').hidden = guest;
     $('account-second-factor').hidden = guest;
+    $('account-passkeys').hidden = guest;
     if (!guest) {
       void import('./email.js').then(({ mountEmail }) => {
         if (current === generation) disposers.push(mountEmail($('account-email'), api));
       }).catch(() => {});
       void import('./second-factor.js').then(({ mountSecondFactor }) => {
         if (current === generation) disposers.push(mountSecondFactor($('account-second-factor'), api, (token) => {
+          csrf = token;
+          signal('v3-csrf-changed', { token });
+        }));
+      }).catch(() => {});
+      void import('./passkeys.js').then(({ mountPasskeys }) => {
+        if (current === generation) disposers.push(mountPasskeys($('account-passkeys'), api, (token) => {
           csrf = token;
           signal('v3-csrf-changed', { token });
         }));
