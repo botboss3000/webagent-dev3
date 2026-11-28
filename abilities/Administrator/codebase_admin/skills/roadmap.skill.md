@@ -97,3 +97,61 @@ refused at execution while the live-edit check rejects that edit.
 - Before building, add tests showing each of these is seen on the next step: an
   edit, a delete, a rename-over, a watcher failure or overflow, and a release
   switch.
+
+## Loop processor: small gains not pursued (2026-11-28)
+
+Not built and not decided. On 11-27 and 11-28 the agent loop's processor time per run was
+measured on the test machine: 4 loops, a 10 s model, about 4.8 model calls and 4 tool calls
+per run. Copying the tool-schema list once per tool name was fixed then, and a run's loop cost
+fell from 2.4 to 1.0 processor-seconds at 200 users. The items below were measured or estimated
+and parked as small. Shares are of one loop's processor samples unless stated.
+
+- **Scheduler visits only accounts with work.** Estimate 4-7 %, at most 8.6-10.9 % (measured
+  ceiling: the pass outside run steps plus the account scan). Moderate risk.
+  - Today a pass reopens every account with a run in progress on each wake.
+  - Instead, visit the accounts named by wake hints, accounts with refused claims when a slot
+    frees, deadline accounts and accounts holding an admitted but unclaimed run, plus a full
+    sweep at least every 10 s.
+  - Before any build, also cover:
+    - a run whose loop process died (lease expired) is taken over by another loop through the
+      sweep, tested;
+    - resume, recovery retry or accept, and an answered approval each emit a hint or are named
+      sweep-only;
+    - no ordinary route depends on the 10 s sweep, since the pass rule is start p90 under 5 s.
+  - Invariants: claims, fences and fair order unchanged. A missed hint is a late start, never a
+    lost or duplicated run.
+- **Tool steps run the shared step top.** About 2 % of a run (estimate), about 1 % of it thrown
+  away: a tool step reads the model call's access context and probably repeats the model grant
+  check and catalog reload, but only uses the access and workflow policy.
+  - Invariants: every model dispatch still validates tool availability and assembles its
+    schemas in that step; the per-tool decision at execution stays fresh; dispatch fences
+    unchanged; nothing kept across steps.
+- **Reusing ability text or source digests across steps** (the original fixes 3 and 4): not
+  built. Whole-digest reuse could let a changed source dispatch without a pause.
+  - Only reuse within one call was built: one live-version computation per source check.
+  - The fail-closed conditions for anything more are in "Cheaper pickup of live ability file
+    edits (2026-11-27)" above; that entry is the place to decide it.
+- **Smaller copies and hashes, each under about 5 % at 200-400 users (measured shares):**
+  - scheduler queue copies: about 4-5 % of samples, including the run-queue map drain;
+  - kept-run copies (return the kept run shared instead of copied, weigh it by its stored byte
+    length): 1.6-3.6 %;
+  - save hashing of input items: 0.2-0.6 %;
+  - the planned statement reductions (main-chat reads once per step, step values for
+    non-decisions, steering without the write lock): under 0.5 % (estimate), because statements
+    and decrypts are not where the processor time goes.
+- **Count kept-copy hits and misses per key family** in the counted document cache. Plain reads
+  grew from 0.011 to 0.038 processor-seconds per run between 200 and 400 users (measured); the
+  cause is not known.
+- **Open, not yet a gain: each step costs more at high load.** At 4 loops a run costs about 1.46x
+  more processor time at 400 users than at 200 (measured).
+  - Model calls per run, step preparations per run, refused claims, restarts and database
+    evictions are unchanged or zero (measured with the loop step counters).
+  - The hardware explains about 5-12 % (instructions per processor-second, measured).
+  - The rest is about 1.3x more instructions per run, in user and kernel code alike: kernel
+    share about 24 % at both levels, so it is not file access.
+  - Next: count per-step walks over process-wide state, or profile a build with frame pointers.
+- **Measurement improvements:**
+  - run the load generator on a separate machine (at 6 loops the 12-thread test machine itself
+    was the limit);
+  - keep per-run records (step and save events) before the generator deletes its test chats;
+  - save the loop logs before a restore recreates the loop container.
