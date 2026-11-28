@@ -1,5 +1,5 @@
-// Attach: the + button. Opens the file picker; nothing is uploaded yet (no chat
-// backend in web/), so picking files has no further effect.
+// Attach: the + button. Opens the file picker and hands the picked files to the open session as a
+// bubbling chat:attach-files event (chat/session/attachments.js uploads and stages them).
 
 import { icon } from '../../../components/icon/icon.js';
 
@@ -16,7 +16,10 @@ export function create() {
     input.type = 'file';
     input.multiple = true;
     input.hidden = true;
-    input.addEventListener('change', () => input.remove());
+    input.addEventListener('change', () => {
+      button.dispatchEvent(new CustomEvent('chat:attach-files', { bubbles: true, detail: { files: [...input.files] } }));
+      input.remove();
+    });
     document.body.append(input);
     input.click();
   });

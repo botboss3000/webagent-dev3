@@ -1,0 +1,16 @@
+/* Staged attachments above the composer, with the old #chat-preview-bar rules (ui/chat/chat.css). */
+.chat-attachments { --chat-att-thumb: 56px; --chat-attachment-frame: var(--border); --chat-att-radius: var(--r-sm); width: 100%; }
+.chat-attachments {pointer-events:auto;gap:6px;flex-wrap:nowrap;align-items:flex-start;padding:6px 4px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:thin;scroll-snap-type:x proximity;}
+.chat-attachments:not([style*="display: none"]):not([style*="display:none"]) {display:flex;}
+.chat-attachments .chat-preview-item {pointer-events:auto;position:relative;flex:0 0 auto;box-sizing:border-box;width:var(--chat-att-thumb);height:var(--chat-att-thumb);margin:0;padding:0;border:var(--border-width) solid var(--chat-attachment-frame);border-radius:var(--chat-att-radius);background:var(--bg-1);overflow:hidden;scroll-snap-align:start;}
+.chat-attachments .chat-preview-open {display:block;box-sizing:border-box;width:100%;height:100%;margin:0;padding:0;border:0;border-radius:inherit;background:transparent;cursor:zoom-in;}
+.chat-attachments .chat-preview-open img {display:block;width:100%;height:100%;object-fit:cover;border:0;border-radius:inherit;}
+.chat-attachments .chat-preview-ext {display:grid;place-items:center;width:100%;height:100%;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--fg-2);}
+.chat-attachments .chat-preview-item.is-pending .chat-preview-open img {opacity:.45;}
+.chat-attachments .chat-preview-item.is-pending::after {content:'';position:absolute;left:50%;top:50%;width:16px;height:16px;margin:-8px 0 0 -8px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;animation:chat-att-spin .8s linear infinite;pointer-events:none;}
+.chat-attachments .chat-preview-item.is-error {border-color:var(--danger);}
+.chat-attachments .chat-preview-retry {position:absolute;left:0;right:0;bottom:0;padding:1px 0;border:0;border-radius:0;background:var(--danger);color:#fff;font-size:10px;font-weight:700;line-height:1.5;}
+.chat-attachments .chat-preview-remove {position:absolute;top:0;right:0;display:grid;place-items:center;width:18px;height:18px;margin:0;padding:0;border:0;border-radius:0;background:color-mix(in oklab,#000 62%,transparent);color:#fff;font-size:13px;line-height:1;cursor:pointer;}
+.chat-attachments .chat-preview-remove:hover,.chat-attachments .chat-preview-remove:focus-visible {background:var(--danger);}
+.chat-attachments button {border:0;background:transparent;color:inherit;cursor:pointer;}
+.chat-attachments .chat-preview-item:focus-within {outline:2px solid var(--brand);outline-offset:1px;}
