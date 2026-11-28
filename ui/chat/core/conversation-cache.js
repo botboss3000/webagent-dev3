@@ -10,12 +10,16 @@
 const DB = 'webagent-chat-cache', VERSION = 2, SESSIONS = 'sessions', CHAT = 'chat', ACTIVITY = 'activity_summaries';
 const STORES = [SESSIONS, CHAT, ACTIVITY], MAX_ENTRIES = 30, MAX_AGE_MS = 7 * 86400000, MAX_REQUESTED = 5000;
 let opening = null;
+// Opening the database can stall with no event at all (seen in some browsers); past this the
+// chat goes on without the cache and the next call tries again.
+const OPEN_WAIT_MS = 3000;
 
 function database() {
   if (!globalThis.indexedDB) return Promise.resolve(null);
   return opening ||= new Promise(resolve => {
     let request;
     try { request = indexedDB.open(DB, VERSION); } catch { resolve(null); return; }
+    const stalled = setTimeout(() => { opening = null; resolve(null); }, OPEN_WAIT_MS);
     // Version 1 kept one blob per conversation; it is dropped once and refills on the next open.
     request.onupgradeneeded = () => {
       const db = request.result;
@@ -25,12 +29,13 @@ function database() {
       db.createObjectStore(ACTIVITY, {keyPath: ['owner', 'id']});
     };
     request.onsuccess = () => {
+      clearTimeout(stalled);
       const db = request.result;
       // Another tab upgrading the cache closes this connection; the next call reopens it.
       db.onversionchange = () => { db.close(); opening = null; };
       resolve(db);
     };
-    request.onerror = request.onblocked = () => { opening = null; resolve(null); };
+    request.onerror = request.onblocked = () => { clearTimeout(stalled); opening = null; resolve(null); };
   });
 }
 

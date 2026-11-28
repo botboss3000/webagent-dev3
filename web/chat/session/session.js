@@ -42,6 +42,8 @@ function loadScript(src) {
   });
 }
 
+const OPEN_WAIT_MS = 8000;
+
 /** Finds the agent's Main Chat among the caller's active sessions. */
 async function findMainChat(request, agentId) {
   const listing = await request('/sessions?status=active');
@@ -162,6 +164,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     if (typeof data.repeat_similarity === 'number') transcript.setRepeatSimilarity(data.repeat_similarity);
     seen(data);
   };
+  // Which part of opening is running; a stall past OPEN_WAIT_MS names it in the transcript.
+  let opening = 'starting';
   const openClient = () => client.open(
     session.id,
     (data) => {
@@ -174,6 +178,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     (item) => { transcript.addMessage(item); followups.paint(); progress.paint(); return true; },
     (summary) => history.changed(summary),
     onSnapshot,
+    (name) => { opening = name; },
   );
   history = createHistorySync({ reopen: openClient });
   // What the gutter under each message needs from this session (gutter/gutter.js).
@@ -192,7 +197,10 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     reopen: openClient,
     openSession: async (id) => { const data = await request(`/sessions/${encodeURIComponent(id)}`); await surface.attachChat({ ...(data.session || {}), id }); },
   });
-  await openClient();
+  const stalled = setTimeout(() => {
+    if (transcript.dataset.transcript === 'status') transcript.showStatus(`Still opening… (stuck ${opening})`);
+  }, OPEN_WAIT_MS);
+  try { await openClient(); } finally { clearTimeout(stalled); }
   // An unused tab pauses its server traffic; the extension link is silent and once per page.
   const sessionConfig = await loadSessionConfig(surface.dataset.profile || 'desktop');
   const idle = mountIdlePause({ config: sessionConfig, client, progress, reopen: openClient, note });

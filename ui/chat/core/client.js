@@ -101,12 +101,14 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     }
   }
   /** Loads a snapshot, invokes render, then opens the session SSE stream and its callbacks. */
-  async function open(id, render, publish, metadataChanged = () => {}, snapshotChanged = () => {}) {
+  async function open(id, render, publish, metadataChanged = () => {}, snapshotChanged = () => {}, step = () => {}) {
     disconnect();
     const turn = epoch;
     // A cached copy makes this a delta request: only messages past its last_seq (and the
     // newest few, which can still change) come back, unless the history was rewritten.
+    step('reading the saved copy');
     const user = cacheUser(), cached = await readConversation(user, id).catch(() => null);
+    step('asking the server');
     const query = cached ? '?since=' + cached.last_seq + '&history_revision=' + cached.history_revision : '';
     let data;
     try { data = await request('/sessions/' + encodeURIComponent(id) + query); }
@@ -114,7 +116,8 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     if (data.delta) data = {...data, messages: mergeDelta(cached?.messages || [], data)};
     void saveConversation(user, id, {history_revision: data.session?.history_revision || 0,
       last_seq: data.last_seq || 0, messages: data.messages}).catch(() => {});
-    if (turn !== epoch) return;
+    if (turn !== epoch) { step('replaced by a newer open'); return; }
+    step('drawing');
     render(data);
     const state = current = {id, epoch:turn, publish, metadataChanged, snapshotChanged, historyRevision:data.session?.history_revision||0,historyChanged:false,last:data.last_seq || 0,
       componentRevision:data.component_revision||0,appViewRevision:data.app_view?.revision||0,seen:new Set(data.messages.map(item => item.id)), runs:new Map((data.runs || []).map(run => [run.id,run.status])),
