@@ -8,8 +8,13 @@ import { renderCreateAgent } from './create-page.js';
 export const meta = { title: 'New agent' };
 
 export function render(host) {
+  // The old page's CSS expects #tab-agents > #create-agent-page around the form.
+  const outer = document.createElement('div');
+  outer.id = 'tab-agents';
   const frame = document.createElement('div');
-  host.append(frame);
+  frame.id = 'create-agent-page';
+  outer.append(frame);
+  host.append(outer);
   void mountPageAssets(frame, import.meta.url, {
     css: ['../agent/agents.css', '../../ui-components/shared/config-rows/config-rows.css', '../../ui-components/shared/controls/controls.css'],
   });

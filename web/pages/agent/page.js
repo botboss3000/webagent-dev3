@@ -56,8 +56,12 @@ async function show(host, ctx) {
   const owns = agent?.owned === true || ctx.me?.is_admin === true;
   const allowed = (page) => VIEWS[page.id] && (page.owner ? owns : agent?.canManage === true || !page.operator);
 
+  // The old pages' CSS expects #tab-agents > #agents-detail-panel around the page body.
   const frame = document.createElement('div');
   frame.className = 'agent-page';
+  frame.id = 'tab-agents';
+  const detail = document.createElement('div');
+  detail.id = 'agents-detail-panel';
   host.append(frame);
   await mountPageAssets(frame, import.meta.url, { css: CSS });
   const pages = (await loadAgentPages()).filter(allowed);
@@ -78,7 +82,8 @@ async function show(host, ctx) {
   const body = document.createElement('section');
   body.className = 'agent-page-body agent-detail-body';
   body.id = selected.panelId;
-  frame.append(tabs, body);
+  detail.append(body);
+  frame.append(tabs, detail);
   const result = await VIEWS[selected.id](body, agentId);
   if (typeof result?.destroy === 'function') mounted = result;
 }

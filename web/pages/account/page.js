@@ -4,7 +4,7 @@
 import { mountPageAssets } from '../../shell/page-assets.js';
 import { mountAccount } from './account-page.js';
 
-export const meta = { title: 'Manage account' };
+export const meta = { title: 'Manage account', legacyIds: ['tab-account'] };
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url, {

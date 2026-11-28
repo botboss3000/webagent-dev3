@@ -4,7 +4,7 @@
 import { api } from '../../shell/api.js';
 import { mountPageAssets } from '../../shell/page-assets.js';
 
-export const meta = { title: 'All sessions' };
+export const meta = { title: 'All sessions', legacyIds: ['tab-agents', 'sessions-section'] };
 
 const SHARED = '../../ui-components/shared/';
 

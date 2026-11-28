@@ -4,7 +4,7 @@
 import { mountPageAssets } from '../../../shell/page-assets.js';
 import { mountFunctions } from './functions-page.js';
 
-export const meta = { title: 'Functions' };
+export const meta = { title: 'Functions', legacyIds: ['tab-app', 'app-functions-page'] };
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url);

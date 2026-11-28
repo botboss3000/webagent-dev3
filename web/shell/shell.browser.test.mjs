@@ -223,7 +223,7 @@ for (const viewport of VIEWPORTS) {
         }
 
         // Sidebar renders the signed-in groups and the agent list from the API.
-        await page.waitForSelector('#sidebar-nav .nav-item');
+        await page.waitForSelector('#sidebar-nav .nav-item', { state: 'attached' });
         const groups = await page.$$eval('.nav-group-title', (nodes) => nodes.map((node) => node.textContent));
         assert.deepEqual(groups, ['Administrator', 'Session Management', 'Agent Management', 'Wiki', 'Account']);
         const agentLabels = await page.$$eval('.nav-item .nav-label', (nodes) => nodes.map((node) => node.textContent));
@@ -658,7 +658,7 @@ test('signed-out visitors get no Administrator group and no admin page', async (
     page.on('pageerror', (error) => errors.push(String(error)));
     page.setDefaultTimeout(8000);
     await page.goto(`${origin}/web/index.html#/admin/dashboard`, { waitUntil: 'load' });
-    await page.waitForSelector('#sidebar-nav .nav-item');
+    await page.waitForSelector('#sidebar-nav .nav-item', { state: 'attached' });
 
     const groups = await page.$$eval('.nav-group-title', (nodes) => nodes.map((node) => node.textContent));
     assert.equal(groups.includes('Administrator'), false, 'Administrator group is hidden when not an admin');
@@ -709,7 +709,7 @@ test('a pull refreshes, and a longer pull runs the hard refresh', async () => {
       });
 
     await page.goto(`${origin}/web/index.html`, { waitUntil: 'load' });
-    await page.waitForSelector('#sidebar-nav .nav-item');
+    await page.waitForSelector('#sidebar-nav .nav-item', { state: 'attached' });
 
     // A short pull shows the indicator, half a screen arms the refresh, most of one the hard refresh.
     assert.deepEqual(await pull(0.3), { hidden: false, hint: 'PULL TO REFRESH' });
@@ -757,7 +757,7 @@ test('a pull refreshes, and a longer pull runs the hard refresh', async () => {
 
     // A plain refresh keeps browser data and does not add the cache-buster.
     await page.goto(`${origin}/web/index.html`, { waitUntil: 'load' });
-    await page.waitForSelector('#sidebar-nav .nav-item');
+    await page.waitForSelector('#sidebar-nav .nav-item', { state: 'attached' });
     await page.evaluate(() => localStorage.setItem('webagent.web.theme', 'light'));
     assert.equal((await pull(0.6)).hint, 'RELEASE TO REFRESH');
     const softNavigation = page.waitForNavigation({ waitUntil: 'load' });

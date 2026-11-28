@@ -137,14 +137,49 @@ function navItem({ iconName, label, href, count, avatar, active }) {
   return button;
 }
 
-function navGroup(title, items) {
+const GROUPS_KEY = 'webagent.web.navGroups';
+
+function groupChoices() {
+  try { return JSON.parse(localStorage.getItem(GROUPS_KEY) || '{}') || {}; } catch { return {}; }
+}
+
+/* A group with `open` set is collapsible: its title is a button that shows or hides the items,
+   starting from `open` until the viewer chooses (remembered in this browser). A group holding
+   the current page opens. The icon rail shows every item whatever the choice. */
+function navGroup(title, items, { open } = {}) {
   const group = document.createElement('div');
   group.className = 'nav-group';
-  const heading = document.createElement('div');
-  heading.className = 'nav-group-title';
-  heading.textContent = title;
-  group.append(heading);
-  for (const item of items) group.append(navItem(item));
+  if (open === undefined) {
+    const heading = document.createElement('div');
+    heading.className = 'nav-group-title';
+    heading.textContent = title;
+    group.append(heading);
+    for (const item of items) group.append(navItem(item));
+    return group;
+  }
+  const list = document.createElement('div');
+  list.className = 'nav-group-items';
+  list.id = 'nav-group-' + title.toLowerCase().replace(/[^a-z]+/g, '-');
+  for (const item of items) list.append(navItem(item));
+  const heading = document.createElement('button');
+  heading.type = 'button';
+  heading.className = 'nav-group-title nav-group-toggle';
+  heading.setAttribute('aria-controls', list.id);
+  heading.innerHTML = `<span class="nav-group-name"></span>${icon('chevron', 12)}`;
+  heading.querySelector('.nav-group-name').textContent = title;
+  const current = items.some((item) => item.href === location.hash || location.hash.startsWith(item.href + '/'));
+  const choice = groupChoices()[title];
+  const set = (value) => {
+    group.classList.toggle('is-closed', !value);
+    heading.setAttribute('aria-expanded', String(value));
+  };
+  set(current || (typeof choice === 'boolean' ? choice : open));
+  heading.addEventListener('click', () => {
+    const value = group.classList.contains('is-closed');
+    set(value);
+    try { localStorage.setItem(GROUPS_KEY, JSON.stringify({ ...groupChoices(), [title]: value })); } catch { /* not remembered */ }
+  });
+  group.append(heading, list);
   return group;
 }
 
@@ -172,7 +207,7 @@ function renderNav() {
         { iconName: 'server', label: 'Host Admin', href: '#/admin/host-admin' },
         { iconName: 'chart', label: 'Session metrics', href: '#/session-metrics' },
         { iconName: 'layers', label: 'Components', href: '/web/admin/gallery/' },
-      ]),
+      ], { open: false }),
     );
   }
 
@@ -189,7 +224,7 @@ function renderNav() {
     href: `#/agents/${encodeURIComponent(agent.id)}`,
   }));
   agentItems.push({ iconName: 'plus', label: 'New agent', href: '#/agents/new' });
-  host.append(navGroup('Agent Management', agentItems));
+  host.append(navGroup('Agent Management', agentItems, { open: true }));
 
   host.append(navGroup('Wiki', [{ iconName: 'book', label: 'Wiki', href: '#/wiki' }]));
 
@@ -252,8 +287,18 @@ async function showMounted(body, page) {
     mount.dataset.pageMount = key;
     state.mounts.set(key, mount);
     body.append(mount);
+    // A ported page's CSS is written for the old app's containers (#tab-builds, #app-models-page):
+    // meta.legacyIds rebuilds that chain, outermost first, and the page starts in the innermost.
+    let target = mount;
+    for (const [index, id] of (page.meta?.legacyIds || []).entries()) {
+      if (index === 0) { mount.id = id; continue; }
+      const inner = document.createElement('div');
+      inner.id = id;
+      target.append(inner);
+      target = inner;
+    }
     try {
-      await page.start(mount);
+      await page.start(target);
     } catch (error) {
       mount.replaceChildren(noteLine(`${page.meta?.title || 'This page'} could not load: ${error.message}`));
       console.error(error);

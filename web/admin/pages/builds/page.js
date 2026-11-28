@@ -4,7 +4,7 @@
 import { mountPageAssets } from '../../../shell/page-assets.js';
 import { start as startBuilds } from './builds-page.js';
 
-export const meta = { title: 'Builds' };
+export const meta = { title: 'Builds', legacyIds: ['tab-builds'] };
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url, { css: ['builds.css'] });

@@ -611,3 +611,44 @@ body.chat-route .content-body {
 .account-button {
   padding-inline: var(--nav-pad-x);
 }
+
+/* Collapsible sidebar groups (Administrator, Agent Management): the title is a button with a
+   chevron that turns down while the group is open. The icon rail ignores the choice. */
+.nav-group-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 32px;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.nav-group-toggle:hover,
+.nav-group-toggle:focus-visible {
+  border-color: var(--border);
+  color: var(--fg-2);
+}
+
+.nav-group-toggle svg {
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+
+.nav-group-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.nav-group.is-closed .nav-group-items {
+  display: none;
+}
+
+@media (min-width: 901px) {
+  body.sidebar-collapsed .nav-group.is-closed .nav-group-items {
+    display: block;
+  }
+}

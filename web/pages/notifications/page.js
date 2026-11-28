@@ -4,7 +4,7 @@
 import { mountPageAssets } from '../../shell/page-assets.js';
 import { start as startNotifications } from './notifications-page.js';
 
-export const meta = { title: 'Notifications' };
+export const meta = { title: 'Notifications', legacyIds: ['tab-notifications'] };
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url, { css: ['notifications.css'] });

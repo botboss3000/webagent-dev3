@@ -4,7 +4,7 @@
 import { mountPageAssets } from '../../../shell/page-assets.js';
 import { mountUsers } from './users-page.js';
 
-export const meta = { title: 'Users' };
+export const meta = { title: 'Users', legacyIds: ['tab-app', 'app-users-page'] };
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url, { css: ['users.css'] });
