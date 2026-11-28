@@ -1,11 +1,12 @@
 // Mode: the composer's execution-mode control. The button shows the session's current mode; a
 // press opens a pop-out panel listing every mode the server permits, replacing the old footer
-// button that cycled through them. It reads and writes through the session's client
+// button that cycled through them. The panel is the shared Popover component (components/popover). It reads and writes through the session's client
 // (surface.chatClient, set by chat/session/session.js) and the open session (data-session).
 // The composer rebuilds its buttons when it switches idle/active, so the label is repainted
 // from a module-level cache and the open panel holds the composer active (data-hold-active).
 
 import { icon } from '../../../components/icon/icon.js';
+import { openPopover } from '../../../components/popover/popover.js';
 
 const CSS = new URL('./mode.css', import.meta.url).href;
 
@@ -36,18 +37,6 @@ async function load(button) {
   return data;
 }
 
-function close() {
-  if (!panel) return;
-  const closing = panel;
-  panel = null;
-  closing.element.classList.remove('is-open');
-  closing.host.removeAttribute('data-hold-active');
-  closing.button.setAttribute('aria-expanded', 'false');
-  document.removeEventListener('pointerdown', closing.outside, true);
-  document.removeEventListener('keydown', closing.keys, true);
-  setTimeout(() => closing.element.remove(), 300);
-}
-
 async function choose(button, mode, state) {
   const surface = surfaceOf(button);
   const session = surface.dataset.session;
@@ -59,7 +48,7 @@ async function choose(button, mode, state) {
     panel.element.querySelector(`[data-mode="${mode.id}"]`).classList.add('is-confirm');
     return;
   }
-  close();
+  panel.close();
   try {
     await surface.chatClient.mode(session, { mode: mode.id, expected_revision: state.mode.revision, confirm_write: confirmation });
     await load(button);
@@ -71,15 +60,13 @@ async function choose(button, mode, state) {
 }
 
 async function open(button) {
-  if (panel) return close();
+  if (panel) return panel.close();
   const state = await load(button).catch(() => null);
   if (!state?.execution_modes?.length) return;
   paint(button);
   const host = button.closest('#composer') || button.closest('.composer-surface')?.parentElement || button.parentElement;
-  const element = document.createElement('ul');
-  element.className = 'mode-panel';
-  element.setAttribute('role', 'listbox');
-  element.setAttribute('aria-label', 'Mode');
+  const list = document.createElement('ul');
+  list.className = 'mode-list';
   for (const mode of state.execution_modes) {
     const item = document.createElement('li');
     const choice = document.createElement('button');
@@ -92,20 +79,14 @@ async function open(button) {
     choice.querySelector('.mode-note').textContent = mode.description || '';
     choice.addEventListener('click', () => void choose(button, mode, state));
     item.append(choice);
-    element.append(item);
+    list.append(item);
   }
-  document.body.append(element);
-  const rect = button.getBoundingClientRect();
-  element.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - element.offsetWidth - 12))}px`;
-  element.style.bottom = `${window.innerHeight - rect.top + 12}px`;
   host.setAttribute('data-hold-active', '');
-  button.setAttribute('aria-expanded', 'true');
-  const outside = (event) => { if (!element.contains(event.target) && !button.contains(event.target)) close(); };
-  const keys = (event) => { if (event.key === 'Escape') { event.stopPropagation(); close(); } };
-  document.addEventListener('pointerdown', outside, true);
-  document.addEventListener('keydown', keys, true);
-  panel = { element, host, button, outside, keys, confirming: '' };
-  requestAnimationFrame(() => element.classList.add('is-open'));
+  const popover = openPopover({
+    anchor: button, content: list, label: 'Mode', role: 'listbox',
+    onClose: () => { host.removeAttribute('data-hold-active'); panel = null; },
+  });
+  panel = { close: () => popover.close(), element: list, confirming: '' };
 }
 
 export function create() {
@@ -119,6 +100,7 @@ export function create() {
   paint(button);
   button.addEventListener('click', () => void open(button));
   // Fresh buttons (after a composer rebuild) show the cached mode at once; the first one loads it.
-  if (!cache.state) queueMicrotask(() => void load(button).then(() => paint(button)).catch(() => {}));
+  // The button is not in the page yet, so the first load waits a tick to find its chat.
+  if (!cache.state) setTimeout(() => void load(button).then(() => paint(button)).catch(() => {}), 50);
   return button;
 }

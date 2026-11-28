@@ -18,6 +18,11 @@ const SPECIMENS = {
       <span class="badge" style="background: var(--accent); color: var(--bg-0)">accent</span>
       <span class="badge" style="border: var(--border-width) solid var(--border)">line</span>
     </div>`,
+  popover: `
+    <div class="popover is-open" style="position: static; width: 240px;" role="listbox" aria-label="Specimen">
+      <div style="padding: 10px 12px;"><b>Ask</b><br><small>Investigate and recommend.</small></div>
+      <div style="padding: 10px 12px;"><b>Plan</b><br><small>Agree the plan first.</small></div>
+    </div>`,
   badge: `
     <div class="g-row">
       <span class="badge">Default</span>

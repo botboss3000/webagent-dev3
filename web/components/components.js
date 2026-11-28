@@ -19,6 +19,13 @@ export const components = [
     js: 'control-box/control-box.js',
   },
   {
+    id: 'popover',
+    title: 'Popover',
+    summary: 'A floating panel anchored to its trigger: placement kept on screen, outside press and Escape to dismiss, blur-and-rise motion.',
+    css: 'popover/popover.css',
+    js: 'popover/popover.js',
+  },
+  {
     id: 'badge',
     title: 'Badge and avatar',
     summary: 'Small status pill and the identity circle it sits beside.',
