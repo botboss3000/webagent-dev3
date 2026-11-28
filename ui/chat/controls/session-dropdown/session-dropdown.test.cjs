@@ -9,8 +9,8 @@ async function fixture(t,{mobile=false}={}) {
  const server=http.createServer((req,res)=>{
   const u=new URL(req.url,'http://localhost').pathname;
   if(u==='/'){res.setHeader('content-type','text/html');return res.end(html);}
-  const root=u.startsWith('/shared/')?shared:UI;
-  const p=path.resolve(root,u.replace(/^\/(?:ui|shared)\//,''));
+  const root=u.startsWith('/web/')?path.join(UI,'..','web'):u.startsWith('/shared/')?shared:UI;
+  const p=path.resolve(root,u.replace(/^\/(?:ui|shared|web)\//,''));
   if(!p.startsWith(root+path.sep)){res.writeHead(403);return res.end();}
   fs.readFile(p,(err,b)=>{res.writeHead(err?404:200,{'content-type':p.endsWith('.js')?'text/javascript':p.endsWith('.css')?'text/css':p.endsWith('.json')?'application/json':'text/plain'});res.end(err?'missing':b);});
  });

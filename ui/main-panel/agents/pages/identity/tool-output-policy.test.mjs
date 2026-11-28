@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 const source = await fs.readFile(new URL('./tool-output-policy.js', import.meta.url), 'utf8');
-const rowSource = (await fs.readFile(new URL('../../../../shared/subpage-list/subpage-list.js', import.meta.url), 'utf8')).replace(/import \{requestTouchVibration\} from '[^']+';/, 'const requestTouchVibration=()=>{};').replace(/import \{pushBackHandler\} from '[^']+';/, 'const pushBackHandler=()=>()=>{};').replace('export function createSubpage', 'function createSubpage');
+const rowSource = (await fs.readFile(new URL('../../../../../web/ui-components/shared/subpage-list/subpage-list.js', import.meta.url), 'utf8')).replace(/import \{requestTouchVibration\} from '[^']+';/, 'const requestTouchVibration=()=>{};').replace(/import \{pushBackHandler\} from '[^']+';/, 'const pushBackHandler=()=>()=>{};').replace('export function createSubpage', 'function createSubpage');
 // The shared config rows have their own browser suite; this fixture only needs disabled stand-ins that land in the tree.
 const configRowsImport = "import {createConfigList, createNumberRow, createSelectRow, createToggleRow} from '../../../../shared/config-rows/config-rows.js';";
 assert.ok(source.includes(configRowsImport));

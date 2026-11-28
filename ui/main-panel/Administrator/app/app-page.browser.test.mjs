@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
 const source=await fs.readFile(new URL('./app-page.js',import.meta.url),'utf8');
-const adapted=source.replace(/^import .* from '\.\/pages\/(?:users|user-policies|page-access|settings|functions|modules|models|actions|capacity|files)\/[^']+';$/gm,line=>line.replace(/from '[^']+'/,"from '/stubs.js'"));
+const adapted=source.replace(/^import .* from '(?:\.\/pages|(?:\.\.\/)+web\/admin\/pages)\/(?:users|user-policies|page-access|settings|functions|modules|models|actions|capacity|files)\/[^']+';$/gm,line=>line.replace(/from '[^']+'/,"from '/stubs.js'"));
 let preferences={page_ids:['config'],revision:0,configured:false};
 const stubs="export const mountUsers=async(host)=>{document.body.dataset.usersMounts=String(Number(document.body.dataset.usersMounts||0)+1);host.textContent='Users fixture pending';await new Promise(()=>{});},mountPolicies=async()=>{},mountPageAccess=async()=>{},mountAppSettings=()=>{},mountFunctions=()=>{},mountModules=async()=>{},mountAppModels=async()=>()=>{},mountAppActions=async()=>{},mountCapacity=async()=>{},startView=async()=>{},stopView=()=>{},resetExplorerForRemount=()=>{};";
 const server=http.createServer(async(req,res)=>{

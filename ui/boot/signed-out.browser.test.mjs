@@ -24,6 +24,7 @@ const server=http.createServer(async(req,res)=>{
  let asset;
  if(url.pathname==='/'||url.pathname==='/app')asset=path.join(root,'ui/index.html');
  else if(url.pathname.startsWith('/ui/'))asset=path.join(root,'ui',url.pathname.slice(4));
+ else if(url.pathname.startsWith('/web/'))asset=path.join(root,'web',url.pathname.slice(5));
  try{
   if(!asset)throw Error('missing');
   const mime={'.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.html':'text/html','.json':'application/json','.svg':'image/svg+xml','.woff2':'font/woff2'};

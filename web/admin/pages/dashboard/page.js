@@ -1,17 +1,12 @@
-// Administrator dashboard: placeholder page. Lives under web/admin/, so the
-// existing server gate answers 404 to anyone who is not an administrator.
+// Dashboard, moved from ui/main-panel/Administrator/app/pages/dashboard/ (its old page.js is now
+// dashboard-page.js, which the old App page imports directly). Gated by web/admin/.
 
-export const meta = {
-  title: 'Dashboard',
-  note: 'Placeholder',
-};
+import { mountPageAssets } from '../../../shell/page-assets.js';
+import { mountDashboard } from './dashboard-page.js';
 
-export function render(host) {
-  const card = document.createElement('div');
-  card.className = 'card';
-  const hint = document.createElement('p');
-  hint.className = 'card-hint';
-  hint.textContent = 'Runs, builds and usage across the installation will be summarised here.';
-  card.append(hint);
-  host.append(card);
+export const meta = { title: 'Dashboard' };
+
+export async function start(mount) {
+  await mountPageAssets(mount, import.meta.url);
+  return mountDashboard(mount);
 }

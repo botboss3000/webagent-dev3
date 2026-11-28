@@ -1,0 +1,12 @@
+// Page access, moved from ui/main-panel/Administrator/app/pages/page-access/ (its old page.js is now
+// page-access-page.js, which the old App page imports directly). Gated by web/admin/.
+
+import { mountPageAssets } from '../../../shell/page-assets.js';
+import { mountPageAccess } from './page-access-page.js';
+
+export const meta = { title: 'Page access' };
+
+export async function start(mount) {
+  await mountPageAssets(mount, import.meta.url, { css: ['../users/users.css'] });
+  return mountPageAccess(mount);
+}

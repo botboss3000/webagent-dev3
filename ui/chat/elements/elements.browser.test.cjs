@@ -9,13 +9,14 @@ async function fixture(t,{mobile=false,dark=false,reduced=false,counts={}}={}) {
  const inputs=[];
  // Capture the complete local UI dependency tree so test results reject concurrent changes.
  function collect(dir){for(const item of fs.readdirSync(dir,{withFileTypes:true})){const p=path.join(dir,item.name);if(item.isDirectory())collect(p);else if(/\.(js|css|json|cjs)$/.test(p))inputs.push(p);}}
- collect(path.join(ROOT,'ui'));
+ collect(path.join(ROOT,'ui'));collect(path.join(ROOT,'web'));
  const hashes=()=>inputs.map(p=>[p,crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex')]);const before=hashes();
  const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   if(url.pathname==='/'){res.setHeader('content-type','text/html');res.setHeader('content-security-policy',CSP);return res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{--fg-3:#777;--fg-2:#444;--accent:#369;--bg-tint:#eee;--bg-2:#fff;--border-width:1px;--border:#aaa;--r-sm:6px}body{background:'+(dark?'#151515':'white')+'}</style><main id="messages"><div data-public-id="q">Question</div></main>');}
-  const file=path.resolve(ROOT,'ui',url.pathname.replace(/^\/ui\//,''));
-  if(!file.startsWith(path.join(ROOT,'ui')+path.sep)){res.writeHead(403);return res.end();}
+  const top=url.pathname.startsWith('/web/')?'web':'ui';
+  const file=path.resolve(ROOT,top,url.pathname.replace(/^\/(?:ui|web)\//,''));
+  if(!file.startsWith(path.join(ROOT,top)+path.sep)){res.writeHead(403);return res.end();}
   fs.readFile(file,(e,b)=>{res.writeHead(e?404:200,{'content-type':file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/plain'});res.end(e?'missing':b);});
  });
  await new Promise(r=>server.listen(0,'127.0.0.1',r));

@@ -1,16 +1,12 @@
-// Administrator users page: placeholder. Gated by the web/admin/ folder.
+// Users, moved from ui/main-panel/Administrator/app/pages/users/ (its old page.js is now
+// users-page.js, which the old App page imports directly). Gated by web/admin/.
 
-export const meta = {
-  title: 'Users',
-  note: 'Placeholder',
-};
+import { mountPageAssets } from '../../../shell/page-assets.js';
+import { mountUsers } from './users-page.js';
 
-export function render(host) {
-  const card = document.createElement('div');
-  card.className = 'card';
-  const hint = document.createElement('p');
-  hint.className = 'card-hint';
-  hint.textContent = 'Accounts, roles and invitations will be managed here.';
-  card.append(hint);
-  host.append(card);
+export const meta = { title: 'Users' };
+
+export async function start(mount) {
+  await mountPageAssets(mount, import.meta.url, { css: ['users.css'] });
+  return mountUsers(mount);
 }

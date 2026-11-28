@@ -1,16 +1,12 @@
-// Wiki: placeholder page. Everyone sees it, not just administrators.
+// Wiki, moved from ui/main-panel/wiki/ (that folder now holds a stub that re-exports this
+// start). Everyone sees it, not just administrators.
 
-export const meta = {
-  title: 'Wiki',
-  note: 'Placeholder',
-};
+import { mountPageAssets } from '../../shell/page-assets.js';
+import { start as startWiki } from './wiki-page.js';
 
-export function render(host) {
-  const card = document.createElement('div');
-  card.className = 'card';
-  const hint = document.createElement('p');
-  hint.className = 'card-hint';
-  hint.textContent = 'Shared notes and documentation pages will live here.';
-  card.append(hint);
-  host.append(card);
+export const meta = { title: 'Wiki' };
+
+export async function start(mount) {
+  await mountPageAssets(mount, import.meta.url, { html: 'wiki.html', css: ['wiki.css'] });
+  return startWiki(mount);
 }

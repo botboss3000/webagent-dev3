@@ -1,0 +1,12 @@
+// Functions, moved from ui/main-panel/Administrator/app/pages/functions/ (its old page.js is now
+// functions-page.js, which the old App page imports directly). Gated by web/admin/.
+
+import { mountPageAssets } from '../../../shell/page-assets.js';
+import { mountFunctions } from './functions-page.js';
+
+export const meta = { title: 'Functions' };
+
+export async function start(mount) {
+  await mountPageAssets(mount, import.meta.url);
+  return mountFunctions(mount);
+}
