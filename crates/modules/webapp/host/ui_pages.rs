@@ -187,6 +187,7 @@ mod preview {
     pub(super) fn variant_file(root: &Path, request_path: &str) -> Option<PathBuf> {
         let (mut file, relative) = match request_path {
             "/app" => (webagent_webapp::pages::web_root(root), "index.html"),
+            "/web/index.html" => return None,
             path => match path.strip_prefix("/ui/") {
                 Some(relative) => (root.to_path_buf(), relative),
                 None => (

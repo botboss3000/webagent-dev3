@@ -390,7 +390,7 @@ function drawLucideIcons() {
 async function boot() {
   // Signed out, a mailed link or the widget's sign-in popup: that screen instead of the shell.
   const { gate } = await import('./sign-in/sign-in.js');
-  if (await gate()) return;
+  if (await gate()) { window.__boot?.reveal(); return; }
   // An old /app link becomes this shell's route; its session or invitation waits for the chat.
   const legacy = legacyRoute(window.location.href);
   if (legacy) {
@@ -497,6 +497,8 @@ async function boot() {
   installPullToRefresh();
 
   await renderRoute();
+  // The first page has drawn: lift the boot curtain (web/boot/boot.js).
+  window.__boot?.reveal();
 }
 
 if (document.readyState === 'loading') {

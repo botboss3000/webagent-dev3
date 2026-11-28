@@ -218,6 +218,10 @@ for (const viewport of VIEWPORTS) {
         page.setDefaultTimeout(8000);
 
         await page.goto(`${origin}/web/index.html`, { waitUntil: 'load' });
+
+        // The boot curtain hides the shell until its first page has drawn.
+
+        await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
         if (light) {
           await page.evaluate(() => document.body.classList.add('light-mode'));
         }
@@ -658,6 +662,8 @@ test('signed-out visitors get no Administrator group and no admin page', async (
     page.on('pageerror', (error) => errors.push(String(error)));
     page.setDefaultTimeout(8000);
     await page.goto(`${origin}/web/index.html#/admin/dashboard`, { waitUntil: 'load' });
+    // The boot curtain hides the shell until its first page has drawn.
+    await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
     await page.waitForSelector('#sidebar-nav .nav-item', { state: 'attached' });
 
     const groups = await page.$$eval('.nav-group-title', (nodes) => nodes.map((node) => node.textContent));
@@ -709,6 +715,10 @@ test('a pull refreshes, and a longer pull runs the hard refresh', async () => {
       });
 
     await page.goto(`${origin}/web/index.html`, { waitUntil: 'load' });
+
+    // The boot curtain hides the shell until its first page has drawn.
+
+    await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
     await page.waitForSelector('#sidebar-nav .nav-item', { state: 'attached' });
 
     // A short pull shows the indicator, half a screen arms the refresh, most of one the hard refresh.
@@ -757,6 +767,8 @@ test('a pull refreshes, and a longer pull runs the hard refresh', async () => {
 
     // A plain refresh keeps browser data and does not add the cache-buster.
     await page.goto(`${origin}/web/index.html`, { waitUntil: 'load' });
+    // The boot curtain hides the shell until its first page has drawn.
+    await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
     await page.waitForSelector('#sidebar-nav .nav-item', { state: 'attached' });
     await page.evaluate(() => localStorage.setItem('webagent.web.theme', 'light'));
     assert.equal((await pull(0.6)).hint, 'RELEASE TO REFRESH');
@@ -772,6 +784,8 @@ test('a pull refreshes, and a longer pull runs the hard refresh', async () => {
 
     // Loading the chat page first and pressing back opens the panel instead of leaving.
     await page.goto(`${origin}/web/index.html#/chat`, { waitUntil: 'load' });
+    // The boot curtain hides the shell until its first page has drawn.
+    await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
     await page.waitForSelector('#page-body .chat-surface');
     await page.evaluate(() => history.back());
     await page.waitForFunction(() => window.location.hash === '#/sessions');
@@ -839,6 +853,8 @@ test('chat text stays readable in both themes and across a theme switch', async 
     // Start in light, the theme the inverted ink choice broke.
     await page.addInitScript(() => localStorage.setItem('webagent.web.theme', 'light'));
     await page.goto(`${origin}/web/index.html`, { waitUntil: 'load' });
+    // The boot curtain hides the shell until its first page has drawn.
+    await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
     await page.waitForSelector('.bubble[data-surface]');
     await page.waitForSelector('.composer-surface[data-surface]');
     for (const theme of ['light', 'dark after switching', 'light after switching back']) {
@@ -893,6 +909,8 @@ test('with no chat config the composer and bubbles use the coded defaults', asyn
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     page.setDefaultTimeout(8000);
     await page.goto(`${origin}/web/index.html`, { waitUntil: 'load' });
+    // The boot curtain hides the shell until its first page has drawn.
+    await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
     await page.waitForSelector('.composer-surface .composer-input');
     const buttons = await page.$$eval('.composer-surface .composer-btn', (nodes) => nodes.length);
     assert.ok(buttons >= 2, `the built-in composer layout has its buttons (${buttons})`);

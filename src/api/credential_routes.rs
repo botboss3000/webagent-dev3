@@ -450,6 +450,8 @@ pub(crate) const ROUTES: &[Route] = &[
     read("/api/v3/wiki/search"),
     none("/api/v3/workflow/policy"),
     public("/app"),
+    // Always 404: the new shell is served only at /app.
+    public("/web/index.html"),
     public("/config/ui/{*path}"),
     public("/config/web/{*path}"),
     public("/embed/{id}"),

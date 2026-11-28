@@ -293,7 +293,9 @@ pub fn routes<S: Clone + Send + Sync + 'static>(ui: &Path) -> Router<S> {
         .route("/config/ui/{*path}", get(config_ui))
         .route("/config/web/{*path}", get(config_web))
         .nest_service("/ui", ui_files(ui))
-        .nest_service("/web", ui_files(&web_root(ui)))
+        // The new shell is served only at `/app`: its file is not a second address for it.
+        .route("/web/index.html", get(|| async { StatusCode::NOT_FOUND }))
+        .nest_service("/web", web_files(&web_root(ui)))
 }
 
 /// UI settings files live in `config/ui/` (read live, checkout first), served at
@@ -363,6 +365,13 @@ type Strip = fn(axum::extract::Request) -> axum::extract::Request;
 
 fn ui_files(ui: &Path) -> tower::util::MapRequest<ServeDir, Strip> {
     ServeDir::new(ui).map_request(without_accept_encoding as Strip)
+}
+
+/// `web/` files without the folder-to-`index.html` fallback, so `/web/` is not the shell either.
+fn web_files(web: &Path) -> tower::util::MapRequest<ServeDir, Strip> {
+    ServeDir::new(web)
+        .append_index_html_on_directories(false)
+        .map_request(without_accept_encoding as Strip)
 }
 
 /// Package availability is supplied by Extensions; Webapp validates descriptors and assets.
@@ -581,6 +590,18 @@ mod tests {
             "<head><title>WebAgent</title></head><body>landing</body>",
         )
         .unwrap();
+        for uri in ["/web/index.html", "/web/"] {
+            let response = routes::<()>(&ui)
+                .oneshot(
+                    Request::builder()
+                        .uri(uri)
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+        }
         for uri in ["/", "/app", "/robots.txt", "/sitemap.xml"] {
             let response = routes::<()>(&ui)
                 .oneshot(
