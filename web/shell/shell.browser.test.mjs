@@ -395,15 +395,17 @@ for (const viewport of VIEWPORTS) {
           // An untouched composer rests idle: one row, the field beside its buttons.
           const restState = await page.evaluate(() => ({
             state: document.querySelector('#composer')?.dataset.composerState,
-            rows: document.querySelectorAll('#composer .composer-row').length,
-            row: document
-              .querySelector('#composer .composer-input')
-              ?.closest('.composer-row')
-              ?.getAttribute('data-composer-row'),
+            rows: getComputedStyle(document.querySelector('#composer .composer-grid')).gridTemplateRows.split(' ').length,
+            // The field and the attach button share one line.
+            sameLine: (() => {
+              const input = document.querySelector('#composer .composer-input').getBoundingClientRect();
+              const attach = document.querySelector('#composer .composer-btn-attach').getBoundingClientRect();
+              return attach.top < input.bottom && input.top < attach.bottom;
+            })(),
           }));
           assert.equal(restState.state, 'idle', 'the composer mounts idle');
           assert.equal(restState.rows, 1, 'idle shows one row');
-          assert.equal(restState.row, '2', 'idle keeps the field in the controls row');
+          assert.equal(restState.sameLine, true, 'idle keeps the field beside its buttons');
 
           // Focusing the field promotes it to active, and focus survives the rebuild.
           await page.click('#composer .composer-input');
@@ -419,28 +421,28 @@ for (const viewport of VIEWPORTS) {
           // The composer dock is a 3x3 grid: empty rows collapse, row 3 holds the buttons.
           const composer = await page.evaluate(() => {
             const grid = document.querySelector('#composer .composer-grid');
-            const rows = grid ? [...grid.querySelectorAll('.composer-row')] : [];
-            const last = rows[rows.length - 1];
-            const labels = (cell) =>
-              [...(cell?.querySelectorAll('.composer-btn') || [])].map((b) => b.getAttribute('aria-label'));
+            const rows = grid ? getComputedStyle(grid).gridTemplateRows.split(' ') : [];
+            // The shown buttons from left to right, named by label (the mode pill by its text).
+            const shown = [...document.querySelectorAll('#composer .composer-btn')]
+              .filter((b) => !b.hidden)
+              .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
+              .map((b) => b.getAttribute('aria-label') || b.textContent.trim());
             return {
               hasGrid: Boolean(grid),
               rowCount: rows.length,
-              left: labels(last?.querySelector('.composer-cell-left')),
-              right: labels(last?.querySelector('.composer-cell-right')),
+              first: shown[0],
+              last: shown.slice(-3),
               stop: Boolean(document.querySelector('.composer-btn-stop')),
               send: Boolean(document.querySelector('.composer-btn-send')),
               mic: Boolean(document.querySelector('.composer-btn-mic svg rect')),
               square: Boolean(document.querySelector('.composer-btn-stop svg rect')),
               triangle: Boolean(document.querySelector('.composer-btn-send svg path')),
               field: Boolean(document.querySelector('#composer .composer-input')),
-              fieldRow: document
-                .querySelector('#composer .composer-input')
-                ?.closest('.composer-row')
-                ?.getAttribute('data-composer-row'),
-              fieldCell: document
-                .querySelector('#composer .composer-input')
-                ?.parentElement?.getAttribute('data-composer-cell'),
+              fieldWide: (() => {
+                const input = document.querySelector('#composer .composer-input')?.getBoundingClientRect();
+                const box = grid?.getBoundingClientRect();
+                return Boolean(input && box && input.width >= box.width - 1);
+              })(),
               fieldValue: document.querySelector('#composer .composer-input')?.value ?? null,
               fieldClear: (() => {
                 const input = document.querySelector('#composer .composer-input');
@@ -455,19 +457,18 @@ for (const viewport of VIEWPORTS) {
           assert.equal(composer.hasGrid, true, 'the composer grid is mounted');
           assert.equal(composer.rowCount, 2, 'the active composer shows the field row and the buttons row');
           assert.equal(composer.field, true, 'the text field is mounted');
-          assert.equal(composer.fieldRow, '1', 'the active composer puts the field in row 1');
-          assert.equal(composer.fieldCell, 'center', 'the field fills the centre cell');
+          assert.equal(composer.fieldWide, true, 'the active composer gives the field the whole first row');
           assert.equal(composer.fieldValue, '', 'the field starts empty');
           assert.equal(
             composer.fieldClear,
             true,
             'the field sits clear of the buttons instead of overlapping them',
           );
-          assert.deepEqual(composer.left, ['Attach files'], 'attach sits in the left cell');
+          assert.equal(composer.first, 'Attach files', 'attach sits at the left');
           assert.deepEqual(
-            composer.right,
+            composer.last,
             ['Stop', 'Dictate', 'Send'],
-            'stop, mic and send sit in the right cell',
+            'stop, mic and send sit at the right',
           );
           assert.equal(composer.stop, true, 'stop uses the stop variant');
           assert.equal(composer.send, true, 'send uses the send variant');
@@ -485,7 +486,7 @@ for (const viewport of VIEWPORTS) {
               const style = getComputedStyle(b);
               return b.getBoundingClientRect().height + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
             });
-            const right = [...el.querySelectorAll('.composer-cell-right .composer-btn')].map((b) => b.getBoundingClientRect());
+            const right = [...el.querySelectorAll('.composer-btn-stop, .composer-btn-mic, .composer-btn-send')].map((b) => b.getBoundingClientRect());
             const host = el.parentElement.getBoundingClientRect();
             const box = el.getBoundingClientRect();
             return {

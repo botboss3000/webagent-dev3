@@ -38,7 +38,6 @@ const BAR_DEFAULT = { style: 'plain', fill: 'page', ink: 'theme' };
 const CONTROL_DEFAULT = { style: 'plain', fill: 'page', ink: 'inherit', radius_px: 'pill' };
 const INPUT_DEFAULT = { style: 'plain', fill: null, ink: 'inherit' };
 
-const ROWS = 3;
 const CELLS = ['left', 'center', 'right'];
 
 // The profile the composer mounted with, reused for state changes: a focus switch must not
@@ -158,35 +157,78 @@ function rowSpecs(rows) {
     .map((key) => rows[key] || {});
 }
 
-/* Renders one state (active or idle) into a fresh bar: the surface plus its grid. */
+/* Every control either state names, in first-seen order, each mounted once. The same elements
+   serve both states, so the field is never removed from the page: focus, caret, draft and the
+   phone's keyboard all survive a state change, and the move can be animated. */
+async function mountControls(profile) {
+  const ids = [];
+  for (const state of ['idle', 'active']) {
+    for (const row of rowSpecs(profile?.[state]?.rows)) {
+      for (const cell of CELLS) for (const id of row[cell] || []) if (!ids.includes(id)) ids.push(id);
+    }
+  }
+  const mounted = new Map();
+  for (const id of ids) {
+    const element = await control(id, profile?.controls?.[id] || {});
+    if (element) mounted.set(id, element);
+  }
+  return mounted;
+}
+
+/* One state's placement: a grid-template-areas string and column sizes where each control is
+   its own named area. Rows line up on shared tracks: left controls take auto tracks from the
+   left, right controls from the right, and the centre control spans whatever is between. A row
+   with no mounted control is left out and takes no space. */
+function planState(profile, state, mounted) {
+  const rows = rowSpecs(profile?.[state]?.rows)
+    .map((row) => Object.fromEntries(CELLS.map((cell) => [cell, (row[cell] || []).filter((id) => mounted.has(id))])))
+    .filter((row) => CELLS.some((cell) => row[cell].length));
+  const maxLeft = Math.max(0, ...rows.map((row) => row.left.length));
+  const maxRight = Math.max(0, ...rows.map((row) => row.right.length));
+  const tracks = maxLeft + 1 + maxRight;
+  const areas = rows.map((row) => {
+    const names = Array(tracks).fill(row.center[0] || '.');
+    row.left.forEach((id, i) => { names[i] = id; });
+    row.right.forEach((id, i) => { names[tracks - row.right.length + i] = id; });
+    return `"${names.join(' ')}"`;
+  });
+  const columns = [...Array(maxLeft).fill('auto'), 'minmax(0, 1fr)', ...Array(maxRight).fill('auto')].join(' ');
+  const align = new Map();
+  for (const row of rows) {
+    row.left.forEach((id) => align.set(id, 'start'));
+    row.right.forEach((id) => align.set(id, 'end'));
+    row.center.forEach((id) => align.set(id, 'stretch'));
+  }
+  return { areas: areas.join(' '), columns, align };
+}
+
+/* Places the mounted controls for one state and hides the ones it does not use. */
+function placeControls(grid, profile, state, mounted) {
+  const plan = planState(profile, state, mounted);
+  grid.style.gridTemplateAreas = plan.areas;
+  grid.style.gridTemplateColumns = plan.columns;
+  grid.dataset.composerState = state;
+  for (const [id, element] of mounted) {
+    const used = plan.align.has(id);
+    element.hidden = !used;
+    element.style.gridArea = used ? id : '';
+    element.style.justifySelf = plan.align.get(id) || '';
+  }
+}
+
+let mountedControls = null;
+
+/* Builds the bar once: the surface, the grid and every control. */
 async function renderComposer(host, profile, state) {
-  const rows = rowSpecs(profile?.[state]?.rows);
+  const mounted = await mountControls(profile);
+  mountedControls = mounted;
   const grid = document.createElement('div');
   grid.className = 'composer-grid';
-  grid.dataset.composerState = state;
-
-  for (let index = 0; index < Math.max(ROWS, rows.length); index += 1) {
-    const spec = rows[index] || {};
-    const row = document.createElement('div');
-    row.className = 'composer-row';
-    row.dataset.composerRow = String(index + 1);
-    let filled = 0;
-    for (const cellName of CELLS) {
-      const cell = document.createElement('div');
-      cell.className = `composer-cell composer-cell-${cellName}`;
-      cell.dataset.composerCell = cellName;
-      for (const id of spec[cellName] || []) {
-        const element = await control(id, profile?.controls?.[id] || {});
-        if (element) {
-          cell.append(element);
-          filled += 1;
-        }
-      }
-      row.append(cell);
-    }
-    if (filled > 0) grid.append(row);
+  for (const [id, element] of mounted) {
+    element.dataset.composerControl = id;
+    grid.append(element);
   }
-
+  placeControls(grid, profile, state, mounted);
   const surface = document.createElement('div');
   surface.className = 'composer-surface';
   surface.append(grid);
@@ -196,46 +238,16 @@ async function renderComposer(host, profile, state) {
   return { surface, grid };
 }
 
-/* Keeps what the field holds, where its caret sits and whether it owns focus, so a state
-   change can rebuild the grid without interrupting typing. */
-function snapshotField(host) {
-  const field = host.querySelector('.composer-input');
-  if (!field) return null;
-  return {
-    value: field.value,
-    start: field.selectionStart,
-    end: field.selectionEnd,
-    focused: document.activeElement === field,
-  };
-}
-
-function restoreField(host, saved) {
-  if (!saved) return;
-  const field = host.querySelector('.composer-input');
-  if (!field) return;
-  field.value = saved.value;
-  if (typeof saved.start === 'number' && typeof field.setSelectionRange === 'function') {
-    try {
-      field.setSelectionRange(saved.start, saved.end);
-    } catch {
-      // A field that cannot take a selection keeps its value; the caret lands at the end.
-    }
-  }
-  if (saved.focused) field.focus({ preventScroll: true });
-}
-
-/* Switches the composer between idle and active without losing the draft, caret or focus. */
+/* Switches the composer between idle and active: the same controls move to their new places. */
 export async function applyComposerState(host, state) {
   if (!host) return null;
   const next = state === 'idle' ? 'idle' : 'active';
   if (host.dataset.composerState === next) return null;
-  const saved = snapshotField(host);
-  const mounted = await setComposerState(host, next);
-  restoreField(host, saved);
-  return mounted;
+  return setComposerState(host, next);
 }
 
-/* Idle while the field is empty and unfocused; active once it holds text or owns focus. */
+/* Idle while the field is empty and unfocused; active once it holds text, owns focus or has
+   the mode panel open. */
 function wireComposerState(host) {
   const sync = () => {
     const field = host.querySelector('.composer-input');
@@ -272,22 +284,23 @@ export async function mountComposer(host) {
   return { ...mounted, profile };
 }
 
-/* Where the bar and each control sit, relative to the bar's own top left, so a state change can
-   slide every control from its old place to its new one. */
+/* Where the bar and each shown control sit, relative to the bar's own top left, so a state
+   change can slide every control from its old place to its new one. */
 function measure(host) {
   const surface = host.querySelector('.composer-surface');
   if (!surface) return null;
   const box = surface.getBoundingClientRect();
   const parts = new Map();
-  for (const element of surface.querySelectorAll('.composer-btn, .composer-input')) {
+  for (const element of surface.querySelectorAll('[data-composer-control]')) {
+    if (element.hidden) continue;
     const rect = element.getBoundingClientRect();
-    parts.set(element.classList.contains('composer-input') ? 'input' : [...element.classList].find((name) => name.startsWith('composer-btn-')), { x: rect.left - box.left, y: rect.top - box.top, w: rect.width });
+    parts.set(element.dataset.composerControl, { x: rect.left - box.left, y: rect.top - box.top });
   }
   return { height: box.height, parts };
 }
 
 /* Glides the new layout in from the old one with the Web Animations API: the bar's height
-   grows or shrinks, controls that existed before slide to their new cells, and new ones fade
+   grows or shrinks, controls that were shown before slide to their new cells, and new ones fade
    in out of a blur. Timing comes from the motion block of chat-footer.json (duration_ms 0
    switches it off); the page's reduced-motion setting always does. */
 function glide(host, before, motion) {
@@ -301,9 +314,9 @@ function glide(host, before, motion) {
     surface.animate([{ height: `${before.height}px`, overflow: 'hidden' }, { height: `${box.height}px`, overflow: 'hidden' }], options);
   }
   const blur = typeof motion.reveal_blur_px === 'number' ? motion.reveal_blur_px : 0;
-  for (const element of surface.querySelectorAll('.composer-btn, .composer-input')) {
-    const key = element.classList.contains('composer-input') ? 'input' : [...element.classList].find((name) => name.startsWith('composer-btn-'));
-    const was = before.parts.get(key);
+  for (const element of surface.querySelectorAll('[data-composer-control]')) {
+    if (element.hidden) continue;
+    const was = before.parts.get(element.dataset.composerControl);
     const rect = element.getBoundingClientRect();
     if (was) {
       const dx = was.x - (rect.left - box.left);
@@ -315,16 +328,21 @@ function glide(host, before, motion) {
   }
 }
 
-/* Switches between the active and idle geometry from the same config. The mount's profile is
-   reused so the change lands on the next frame instead of after a config round trip. */
+/* Switches between the active and idle geometry from the same config, moving the one set of
+   controls and gliding them there. The mount's profile is reused so the change starts on the
+   next frame instead of after a config round trip. */
 export async function setComposerState(host, state) {
   if (!host) return null;
   const profile = mountedProfile || composerProfile(await loadConfig());
   const next = state === 'idle' ? 'idle' : 'active';
+  const grid = host.querySelector('.composer-grid');
+  const surface = host.querySelector('.composer-surface');
+  if (!grid || !surface || !mountedControls) return renderComposer(host, profile, next);
   const before = measure(host);
-  const mounted = await renderComposer(host, profile, next);
-  glide(host, before, profile?.motion);
-  // Written after the grid exists, so the dataset never claims a state the DOM has not reached.
+  placeControls(grid, profile, next, mountedControls);
+  // Written with the layout, so the dataset never claims a state the DOM has not reached.
   host.dataset.composerState = next;
-  return mounted;
+  await applySurface(surface, profile);
+  glide(host, before, profile?.motion);
+  return { surface, grid };
 }

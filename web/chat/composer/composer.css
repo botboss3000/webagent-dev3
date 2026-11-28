@@ -1,49 +1,27 @@
-/* Composer: the 3x3 grid that fills the docked composer region, and the single
-   composer-button primitive every composer control is built from.
+/* Composer: one grid that fills the docked composer region, and the single composer-button
+   primitive every composer control is built from.
 
-   Rows are independent: each is its own grid of three cells, so a textarea can span
-   row 1 while row 2 holds unequal cells. An empty row takes no space. */
+   Every control is mounted once and placed by name (composer.js builds grid-template-areas from
+   chat-footer.json for the idle and active shapes), so a state change moves the same elements
+   and the field keeps focus. An empty row takes no space. */
 
 .composer-grid {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: var(--space-2);
   width: 100%;
   max-width: var(--composer-max-width, 760px);
   margin-inline: auto;
+  align-items: center;
   pointer-events: auto;
 }
 
-.composer-row {
-  display: grid;
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr) minmax(0, auto);
-  align-items: center;
-  gap: var(--space-2);
+/* Each control is a named grid area (composer.js), so a track can shrink below its content. */
+.composer-grid > * {
   min-width: 0;
 }
 
-.composer-row:empty {
+.composer-grid > [hidden] {
   display: none;
-}
-
-.composer-cell {
-  display: flex;
-  align-items: center;
-  /* Controls space themselves: each box's space_px, so neighbours sit two spaces apart. */
-  gap: 0;
-  min-width: 0;
-}
-
-.composer-cell-left {
-  justify-content: flex-start;
-}
-
-.composer-cell-center {
-  justify-content: center;
-}
-
-.composer-cell-right {
-  justify-content: flex-end;
 }
 
 /* Drops the browser's default button grey and border with zero specificity, so the painted
