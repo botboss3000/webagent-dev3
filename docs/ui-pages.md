@@ -24,6 +24,13 @@ path as under `ui/` (for example `ui/shared/models/` is now `web/ui-components/s
 the old paths hold stubs (`export * from …` or a CSS `@import`), so other `ui/` code keeps working.
 A browser test fixture that serves files must therefore serve `web/` as well as `ui/`.
 
+Manage account (`web/pages/account/`) holds all of its own logic and tells whichever shell hosts
+it what to do through window events: `v3-account-signed-out` (`{message}`), `v3-account-profile`
+(`{profile}`) and `v3-csrf-changed` (`{token}`). The agent pages (`web/pages/agent/<page>/`), All
+sessions (`web/pages/sessions/`) and New agent (`web/pages/new-agent/`) keep their render
+functions, which the old shell imports from there; in the new shell `#/agents/<id>/<page>`
+shows the agent's pages as tabs, and `web/shell/api.js` is the request helper they receive.
+
 ## page.json (required)
 
 - `id`: must equal the folder name; ASCII letters, digits, `_`, `-` only. Folders whose name starts with `_` are skipped, and symlinks are rejected.

@@ -14,7 +14,7 @@ import { mountAppActions } from '../../../../web/admin/pages/actions/actions-pag
 import { mountCapacity } from '../../../../web/admin/pages/capacity/capacity-page.js';
 import { mountSettingsPage } from '../../../shared/config-rows/settings-page.js';
 import { holdTabScroll, wirePageTabCarousel, wirePageTabDrag } from '../../../shared/page-tabs/page-tabs.js';
-import { startView as startFiles, stopView as stopFiles, resetExplorerForRemount } from './pages/file-manager/page.js';
+import { startView as startFiles, stopView as stopFiles, resetExplorerForRemount } from '../../../../web/admin/pages/file-manager/files-page.js';
 
 export async function start(mount) {
   const generation=(mount._appGeneration||0)+1;mount._appGeneration=generation;
@@ -91,7 +91,7 @@ export async function start(mount) {
         body:JSON.stringify({action:'tree',path:''})
       });
       if (!probe.ok) throw Error('V3 File Manager backend is not ready ('+probe.status+')');
-      const response=await fetch('/ui/main-panel/Administrator/app/pages/file-manager/files.html',{credentials:'same-origin'});
+      const response=await fetch('/web/admin/pages/file-manager/files.html',{credentials:'same-origin'});
       if (!response.ok) throw Error('File Manager view unavailable');
       const markup=await response.text();
       if (!active() || selected!=='files') return;

@@ -1,0 +1,25 @@
+/* The agent page's own frame: a scrollable tab row above the selected page. The pages
+   themselves keep the styles they had in the old shell (agents.css and their own files). */
+.agent-page-tabs {
+  display: flex;
+  gap: var(--space-1, 4px);
+  overflow-x: auto;
+  overscroll-behavior-x: none;
+  scrollbar-width: none;
+  margin-bottom: var(--space-3, 12px);
+  border-bottom: 1px solid var(--border);
+}
+.agent-page-tab {
+  flex: none;
+  padding: 8px 12px;
+  border-radius: var(--r-2, 8px) var(--r-2, 8px) 0 0;
+  color: var(--fg-2);
+  text-decoration: none;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.agent-page-tab[aria-current='page'] {
+  color: var(--fg-1);
+  box-shadow: inset 0 -2px 0 var(--brand);
+}
+.agent-page-body { min-width: 0; }

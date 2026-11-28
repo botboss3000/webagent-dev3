@@ -1,6 +1,6 @@
 import {requestTouchVibration} from '../../shared/vibrate/vibrate.js';
-import {advanceDeleteBtn,resetDeleteBtn} from './pages/sessions/js/delete-control.js';
-import {icon} from './pages/sessions/js/adapter.js';
+import {advanceDeleteBtn,resetDeleteBtn} from '../../../web/pages/sessions/js/delete-control.js';
+import {icon} from '../../../web/pages/sessions/js/adapter.js';
 
 // HARMONY-AGENTS-ARCHIVE — users tick agent squares and Remove them from their list: the owner's Remove
 // archives the agent, anyone else's leaves it (and its member list). The owner's archived view unarchives

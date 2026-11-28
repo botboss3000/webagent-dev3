@@ -1,16 +1,18 @@
-// Account: placeholder page reached from the sidebar footer button.
+// Manage account, moved from ui/main-panel/account/ and the account code in ui/shell/app.js
+// (that folder now holds a stub that re-exports this start). Everyone signed in sees it.
 
-export const meta = {
-  title: 'Manage account',
-  note: 'Placeholder',
-};
+import { mountPageAssets } from '../../shell/page-assets.js';
+import { mountAccount } from './account-page.js';
 
-export function render(host) {
-  const card = document.createElement('div');
-  card.className = 'card';
-  const hint = document.createElement('p');
-  hint.className = 'card-hint';
-  hint.textContent = 'Account details, sessions and sign-out will live here.';
-  card.append(hint);
-  host.append(card);
+export const meta = { title: 'Manage account' };
+
+export async function start(mount) {
+  await mountPageAssets(mount, import.meta.url, {
+    html: 'account.html',
+    css: ['account.css', '../../ui-components/shared/plan-panel/plan-panel.css'],
+  });
+  const account = mountAccount(mount);
+  // The old shell refreshes the page each time it is shown again.
+  mount.refreshAccount = account.refresh;
+  await account.refresh();
 }

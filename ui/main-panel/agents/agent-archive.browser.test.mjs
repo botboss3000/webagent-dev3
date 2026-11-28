@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
-const root=path.resolve(new URL('../../../',import.meta.url).pathname);
+const root=path.resolve(new URL('../../..',import.meta.url).pathname);
 const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/shared/ui/main-panel/agents/agents.css"><link rel="stylesheet" href="/ui/main-panel/agents/agents.css">'
  +'<main id="tab-agents"><div id="agents-grid" class="carousel"><div class="agents-top-row"><div class="agents-squares"></div><div id="agents-toolbar"><div id="agents-toolbar-left"><button type="button" id="agents-back-btn" style="display:none;">Back</button></div>'
  +'<div id="agents-toolbar-actions"><button type="button" id="agents-restore-btn" style="display:none;"><span>Restore</span></button></div></div></div>'

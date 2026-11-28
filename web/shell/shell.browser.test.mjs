@@ -141,11 +141,13 @@ function startServer(admin, missing = []) {
         }),
       );
     }
-    if (!url.pathname.startsWith('/web/')) return send(404, '{"error":"not found"}');
+    // Moved pages may still import the old chat code from ui/ (see web/README.md).
+    const top = url.pathname.startsWith('/web/') ? WEB : url.pathname.startsWith('/ui/') ? path.join(WEB, '..', 'ui') : null;
+    if (!top) return send(404, '{"error":"not found"}');
 
-    const relative = url.pathname.slice('/web/'.length) || 'index.html';
-    const file = path.join(WEB, relative);
-    if (!file.startsWith(WEB)) return send(403, '{"error":"forbidden"}');
+    const relative = url.pathname.replace(/^\/(?:web|ui)\//, '') || 'index.html';
+    const file = path.join(top, relative);
+    if (!file.startsWith(top)) return send(403, '{"error":"forbidden"}');
     try {
       const body = await readFile(file);
       return send(200, body, TYPES[path.extname(file)] || 'application/octet-stream');
@@ -242,10 +244,16 @@ for (const viewport of VIEWPORTS) {
         const bodyLines = await page.$$eval('#page-body > *', (nodes) => nodes.length);
         assert.ok(bodyLines >= 1, 'the placeholder page rendered into the body');
 
-        // The card is the raised surface: no border, elevation instead.
-        const cardStyle = await page.$eval('#page-body .card', (node) => {
+        // The card is the raised surface: no border, elevation instead. The start page is a
+        // moved page now, so a card is added to measure the shell's own style.
+        const cardStyle = await page.evaluate(() => {
+          const node = document.createElement('div');
+          node.className = 'card';
+          document.getElementById('page-body').append(node);
           const styles = getComputedStyle(node);
-          return { border: styles.borderTopWidth, shadow: styles.boxShadow };
+          const result = { border: styles.borderTopWidth, shadow: styles.boxShadow };
+          node.remove();
+          return result;
         });
         assert.equal(cardStyle.border, '0px', 'the card has no border');
         assert.notEqual(cardStyle.shadow, 'none', 'the card carries elevation');

@@ -93,6 +93,8 @@ async function loadAgents() {
           id: String(agent.id ?? agent.agent_id ?? agent.name),
           name: String(agent.name ?? 'Agent'),
           owned: Boolean(agent.owned ?? agent.is_owner),
+          // The agent pages show operator pages to managers and owner pages to owners.
+          canManage: agent.can_manage === true,
         }));
       }
     }
@@ -165,6 +167,7 @@ function renderNav() {
         { iconName: 'list', label: 'Actions', href: '#/admin/actions' },
         { iconName: 'settings', label: 'Settings', href: '#/admin/settings' },
         { iconName: 'search', label: 'All settings', href: '#/admin/all-settings' },
+        { iconName: 'folder', label: 'File manager', href: '#/admin/file-manager' },
         { iconName: 'hammer', label: 'Builds', href: '#/admin/builds' },
         { iconName: 'server', label: 'Host Admin', href: '#/admin/host-admin' },
         { iconName: 'chart', label: 'Session metrics', href: '#/session-metrics' },
@@ -387,6 +390,10 @@ async function boot() {
   account?.addEventListener('click', () => {
     window.location.hash = '#/account';
   });
+
+  // The Manage account page reports a sign-out (password change, own sign-in revoked);
+  // reloading drops every mounted page and shows the signed-out shell.
+  window.addEventListener('v3-account-signed-out', () => window.location.reload());
 
   // The content header's chat button asks to show the chat; the host routes it.
   document.addEventListener('shell:chat', () => {

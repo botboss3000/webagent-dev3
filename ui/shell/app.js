@@ -28,23 +28,20 @@ import { openSignInPanel } from '../chat/core/sign-in-panel.js';
 import { showLeftOverlay } from '../chat/controls/login-hook.js';
 
 // v2 dom-utils imports v1 auth and uploads; v3 uses text nodes and its own transport.
-import { renderIdentity } from '../main-panel/agents/pages/identity/page.js';
-import {renderMembers} from '../main-panel/agents/pages/members/page.js';
-import {renderArtifacts} from '../main-panel/agents/pages/artifacts/page.js';
-import {renderPermissionsActions} from '../main-panel/agents/pages/permissions-actions/page.js';
-import {renderDashboard} from '../main-panel/agents/pages/dashboard/page.js';
-import {loadOwnPlan,renderPlanPanel} from '../shared/plan-panel/plan-panel.js';
+import { renderIdentity } from '../../web/pages/agent/identity/page.js';
+import {renderMembers} from '../../web/pages/agent/members/page.js';
+import {renderArtifacts} from '../../web/pages/agent/artifacts/page.js';
+import {renderPermissionsActions} from '../../web/pages/agent/permissions-actions/page.js';
+import {renderDashboard} from '../../web/pages/agent/dashboard/page.js';
 import {offerAccessRequest,showAccessNotices} from '../main-panel/agents/request-access.js';
-import {renderCreateAgent} from '../main-panel/agents/pages/create/page.js';
+import {renderCreateAgent} from '../../web/pages/new-agent/create-page.js';
 import {createAgentArchive} from '../main-panel/agents/agent-archive.js';
-import { renderAbilities } from '../main-panel/agents/pages/abilities/page.js';
-import { loadAgentPages } from '../main-panel/agents/pages/catalog.js';
-import { renderAgentDirectory } from '../main-panel/agents/pages/config/page.js';
-import { mountSelectionTable } from '../main-panel/agents/pages/model/page.js';
-import { mountSessionsPage } from '../main-panel/agents/pages/sessions/page.js';
-import { mountAvailableModels } from '../main-panel/account/available-models.js';
+import { renderAbilities } from '../../web/pages/agent/abilities/page.js';
+import { loadAgentPages } from '../../web/pages/agent/catalog.js';
+import { renderAgentDirectory } from '../../web/pages/agent/config/page.js';
+import { mountSelectionTable } from '../../web/pages/agent/model/page.js';
+import { mountSessionsPage } from '../../web/pages/sessions/mount.js';
 import { handleEmailLink, mountForgotPassword, secondStep } from './email-link.js';
-let availableModelsDispose,linkedBrowsersDispose,emailDispose,secondFactorDispose;
 let selectionTable;
 let agentSelectionQueue=Promise.resolve();
 let sessionsPage=null,sessionsGeneration=0;
@@ -127,7 +124,7 @@ async function mountAgents(){
   create.querySelector('#create-page-tab').setAttribute('aria-controls',createDescriptor.panelId);
   create.querySelector('section').id=createDescriptor.panelId;
   grid.append(create);
-  const css=document.createElement('link');css.rel='stylesheet';css.href='/ui/main-panel/agents/pages/sessions/sessions.css';document.head.append(css);
+  const css=document.createElement('link');css.rel='stylesheet';css.href='/web/pages/sessions/sessions.css';document.head.append(css);
   $('agents-grid').replaceWith(grid);
   // The shared CSS fades and shows a chevron at each edge with hidden squares; these classes drive it.
   const strip=grid.querySelector('.agents-squares-wrap'),edges=()=>{
@@ -311,7 +308,6 @@ async function ensureMainPage(id){
       if(!partial.ok)throw Error(page.label+' page unavailable');
       mount.innerHTML=await partial.text();
     }
-    if(page.id==='account'){bindAccountPageControls();if(accountMe)renderAccount(accountMe);}
     if(page.id==='agents'){
       await mountAgents();
       syncAgentTabs();renderAgentCards();wireAgentTabStrip();
@@ -590,7 +586,7 @@ function abilityDriftFor(me){
 function out(){if(document.body.classList.contains('app-restricted'))return;
   // Signing out drops administrator pages from the shell, not only from view.
   catalogUser=null;if(mainPages.some(page=>page.admin))void loadMainPages().catch(()=>{});
-  void clearConversations();abilityDriftFor(null);issues.stop();disposeSessionsPage();widget?.hide();accountMe=null;agentTabsGeneration++;agentTabsReady=false;agentTabOrder=['config'];syncAgentTabs();availableModelsDispose?.();availableModelsDispose=null;linkedBrowsersDispose?.();linkedBrowsersDispose=null;emailDispose?.();emailDispose=null;secondFactorDispose?.();secondFactorDispose=null;window.dispatchEvent(new Event('v3-identity-changed'));loadGuestPolicy();csrf='';chat.disconnect();clearInterval(poll);clearInterval(accessNoticePoll);closeMobileNav();closeAccountMenu();$('app').hidden=true;privateVisible(true);window.__boot?.reveal();}
+  void clearConversations();abilityDriftFor(null);issues.stop();disposeSessionsPage();widget?.hide();accountMe=null;agentTabsGeneration++;agentTabsReady=false;agentTabOrder=['config'];syncAgentTabs();window.dispatchEvent(new Event('v3-identity-changed'));loadGuestPolicy();csrf='';chat.disconnect();clearInterval(poll);clearInterval(accessNoticePoll);closeMobileNav();closeAccountMenu();$('app').hidden=true;privateVisible(true);window.__boot?.reveal();}
 async function refresh(){if(accountMe&&!accountMe.is_admin){state=await api('/user/status');$('shutoff').hidden=true;chat.runs(state.runs||[]);return;}state=await api('/status');agentModel=state.model||agentModel;
 // The agent settings widgets belong to the agents page, which loads on first navigation.
 if($('connection')){$('shutoff').querySelector('span').textContent=state.shutoff?'Execution shut off — enable':'Shut off execution';$('connection').textContent=state.provider?.connected?'Connected':'Connection required';$('connect').hidden=!!state.provider?.connected;$('disconnect').hidden=!state.provider?.connected;if(document.activeElement!==$('model'))$('model').value=agentModel||state.model||'';$('device').replaceChildren();const login=state.provider?.login;if(login?.verification_url){const link=document.createElement('a');link.href=login.verification_url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open ChatGPT authorization';const code=document.createElement('p');code.textContent='Code: '+login.user_code+' — '+(login.status||'Waiting');$('device').append(link,code);}}chat.runs(state.runs||[]);}
@@ -826,32 +822,18 @@ document.addEventListener?.('keydown',event=>{if(event.key==='Escape')closeAccou
 let accountMe=null;
 function renderAccount(me){
   accountMe=me;
-  const guest=me.role==='guest';
-  // Main pages mount lazily, so render only the nodes that exist now; the account
-  // partial is filled again when it mounts (see ensureMainPage).
+  // The Manage account page (web/pages/account/) draws its own fields; this sets the shell's.
   const setHidden=(id,hidden)=>{const el=$(id);if(el)el.hidden=hidden;};
   const setText=(id,text)=>{const el=$(id);if(el)el.textContent=text;};
-  const setValue=(id,value)=>{const el=$(id);if(el)el.value=value;};
-  for(const id of ['account-profile-form','account-password-form','account-session-policy-form'])setHidden(id,guest);
   setHidden('shutoff',!me.is_admin);
   setHidden('header-refresh-browser',!me.is_admin);
   // Agent-scoped Models has its own permission checks and is also useful to members.
   const agentTabs=document.querySelector('#agents-grid .agent-card-tabs-wrap');if(agentTabs)agentTabs.hidden=false;
   setText('account-name',me.display_name||me.user||'Account');
   setText('account-username',me.user||'');
-  setText('account-identity',me.user||'');
-  setValue('account-login-name',me.user||'');
-  setValue('account-display-name',me.display_name||me.user||'');
   const topUser=$('top-user-id');if(topUser)topUser.title=me.user||'Manage account';
 }
 function showAccountPanel(routeMode='push'){showMainPage('account',routeMode);}
-// The Profile page's Plan panel: read on each open of the page; guests have no plan.
-async function loadPlanPanel(){
-  const section=$('account-plan-section');if(!section)return;
-  section.hidden=!accountMe||accountMe.role==='guest';if(section.hidden)return;
-  try{const {plan,billing}=await loadOwnPlan(api);renderPlanPanel($('account-plan'),{plan,billing,request:api,actions:true});}
-  catch(error){$('account-plan').textContent='Plan unavailable: '+error.message;}
-}
 function showMainPage(id,routeMode='push'){
   if(!mainPages.some(page=>page.id===id))return;
   closeMobileNav();
@@ -865,7 +847,8 @@ function showMainPage(id,routeMode='push'){
     if(sessionsScope||createScope||!$('config-page'))return;
     return showAgentView(new URL(location.href).searchParams.get('agentView')||(accountMe.is_admin?'config':'agent-models'),'replace');
   }).catch(error=>note(error.message));
-  if(id==='account')void ready.then(()=>loadAccountControls(),()=>{});
+  // The account page reads its sections again each time it is shown.
+  if(id==='account')void ready.then(()=>$('tab-account').refreshAccount?.(),()=>{});
   const route=new URL(location.href);
   route.searchParams.set('tab',id);
   if(id==='agents')route.searchParams.set('agent',agentId);
@@ -874,104 +857,10 @@ function showMainPage(id,routeMode='push'){
   updateMobileNavigation();
 }
 $('manage-account').onclick=()=>{closeAccountMenu();showAccountPanel();};
-// The account page mounts lazily; bind its controls once its partial exists.
-// loadAccountControls stays module-scoped because showMainPage calls it on mount.
-let loadAccountControls=()=>{};
-function bindAccountPageControls(){
-$('account-current-password').addEventListener('input',()=>passwordError('account-current-password','account-current-password-error'));
-$('account-profile-form').onsubmit=async event=>{
-  event.preventDefault();
-  const status=$('account-profile-status');
-  const display_name=$('account-display-name').value.trim();
-  const username=$('account-login-name').value.trim();
-  if(!display_name||!username){status.textContent='Enter a username and display name.';return;}
-  try{
-    const profile=await api('/auth/profile','PUT',{username,display_name});
-    renderAccount({...accountMe,...profile});
-    status.textContent='Saved';
-  }catch(error){status.textContent=error.message;}
-};
-loadAccountControls=async function(){
-  availableModelsDispose?.();
-  availableModelsDispose=mountAvailableModels($('account-available-models'),api);
-  // Loaded when the account page opens, so it stays out of the start-up module graph.
-  linkedBrowsersDispose?.();linkedBrowsersDispose=null;
-  void import('../main-panel/account/linked-browsers.js').then(({mountLinkedBrowsers})=>{
-    if(!accountMe||!$('account-linked-browsers'))return;
-    linkedBrowsersDispose?.();linkedBrowsersDispose=mountLinkedBrowsers($('account-linked-browsers'),api);
-  }).catch(()=>{});
-  // People only: guests have no address (the server refuses them too).
-  emailDispose?.();emailDispose=null;
-  if($('account-email'))$('account-email').hidden=accountMe?.role==='guest';
-  if(accountMe?.role!=='guest')void import('../main-panel/account/email.js').then(({mountEmail})=>{
-    if(!accountMe||!$('account-email'))return;
-    emailDispose?.();emailDispose=mountEmail($('account-email'),api);
-  }).catch(()=>{});
-  // People only, like the address: the authenticator app and recovery codes.
-  secondFactorDispose?.();secondFactorDispose=null;
-  if($('account-second-factor'))$('account-second-factor').hidden=accountMe?.role==='guest';
-  if(accountMe?.role!=='guest')void import('../main-panel/account/second-factor.js').then(({mountSecondFactor})=>{
-    if(!accountMe||!$('account-second-factor'))return;
-    secondFactorDispose?.();secondFactorDispose=mountSecondFactor($('account-second-factor'),api,token=>{csrf=token;});
-  }).catch(()=>{});
-  void loadPlanPanel();
-  try{
-    const [policy,listing]=await Promise.all([api('/auth/session-policy'),api('/auth/sessions')]);
-    $('account-session-days').value=String(policy.days);
-    const list=$('account-sessions');
-    list.replaceChildren();
-    for(const entry of listing.sessions){
-      const row=document.createElement('div');row.className='account-signin-row';
-      const details=document.createElement('div');details.className='account-signin-details';
-      const name=document.createElement('strong');name.textContent=entry.current?'This browser':(entry.user_agent||'Unknown browser');
-      const dates=document.createElement('span');
-      const when=entry.created_at?new Date(entry.created_at*1000).toLocaleString():'Earlier sign-in';
-      dates.textContent=when+' · expires '+new Date(entry.expires_at*1000).toLocaleString();
-      details.append(name,dates);
-      const revoke=document.createElement('button');revoke.type='button';
-      revoke.textContent=entry.current?'Sign out':'Revoke';revoke.onclick=async()=>{
-        await api('/auth/sessions/'+encodeURIComponent(entry.id),'DELETE');
-        if(entry.current){out();note('Signed out.');}else await loadAccountControls();
-      };
-      revoke.className='account-btn';row.append(details,revoke);list.append(row);
-    }
-    if(!listing.sessions.length)list.textContent='No active sign-ins.';
-    $('account-sessions-status').textContent='';
-  }catch(error){$('account-sessions-status').textContent=error.message;}
-};
-$('account-sessions-refresh').onclick=loadAccountControls;
-$('account-session-policy-form').onsubmit=async event=>{
-  event.preventDefault();
-  const status=$('account-session-policy-status');
-  try{
-    await api('/auth/session-policy','PUT',{days:Number($('account-session-days').value)});
-    status.textContent='Saved. Applies to new sign-ins.';
-  }catch(error){status.textContent=error.message;}
-};
-$('account-password-form').onsubmit=async event=>{
-  event.preventDefault();
-  const status=$('account-password-status');
-  passwordError('account-current-password','account-current-password-error');
-  status.classList.remove('is-error');status.textContent='';
-  const current_password=$('account-current-password').value;
-  const new_password=$('account-new-password').value;
-  if(new_password!==$('account-confirm-password').value){
-    status.classList.add('is-error');
-    status.textContent='New passwords do not match.';
-    return;
-  }
-  try{
-    await api('/auth/change-password','POST',{current_password,new_password});
-    $('account-password-form').reset();
-    out();
-    note('Password changed. Sign in again.');
-  }catch(error){
-    if(error.status===403&&error.message==='Current password is incorrect'){
-      passwordError('account-current-password','account-current-password-error','Current password is incorrect. Please try again.');
-    }else{status.classList.add('is-error');status.textContent=error.message;}
-  }
-};
-}
+// The Manage account page (web/pages/account/) reports what the shell must act on.
+window.addEventListener('v3-account-signed-out',event=>{out();note(event.detail?.message||'Signed out.');});
+window.addEventListener('v3-account-profile',event=>{if(accountMe)renderAccount({...accountMe,...event.detail.profile});});
+window.addEventListener('v3-csrf-changed',event=>{csrf=event.detail.token;});
 const mobileLayout=matchMedia('(max-width:800px)');
 let mobileView=initialTab==='account'?'main':new URL(location.href).searchParams.has('session_id')?'chat':'main';
 /* The back press the chat view holds on a phone; waits for the view that must be left. */

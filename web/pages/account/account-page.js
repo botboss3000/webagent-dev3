@@ -1,0 +1,183 @@
+// Manage account, moved out of ui/shell/app.js so the old and the new shell run one copy.
+// The page talks to whichever shell holds it through window events:
+//   v3-account-signed-out {message}  this browser was signed out (password change, own sign-in revoked)
+//   v3-account-profile    {profile}  username or display name saved
+//   v3-csrf-changed       {token}    the authenticator setup rotated the CSRF token
+// and listens for v3-identity-changed (the shell signed in or out) to redraw.
+
+import { mountAvailableModels } from './available-models.js';
+import { loadOwnPlan, renderPlanPanel } from '../../ui-components/shared/plan-panel/plan-panel.js';
+
+const OFFLINE = 'The app is unreachable. Check your connection.';
+
+export function mountAccount(mount) {
+  const $ = (id) => mount.querySelector('#' + id);
+  let me = null;
+  let csrf = '';
+  let generation = 0;
+  let disposers = [];
+
+  const signal = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
+
+  async function api(path, method = 'GET', body) {
+    let response;
+    try {
+      response = await fetch('/api/v3' + path, {
+        method, credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', ...(method === 'GET' ? {} : { 'x-csrf-token': csrf }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    } catch { throw Error(OFFLINE); }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = Error(data.error || data.message || 'Request failed (' + response.status + ')');
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  /** Set an inline password error and its accessible invalid/description state. */
+  function passwordError(fieldId, errorId, message = '') {
+    const field = $(fieldId);
+    const error = $(errorId);
+    const descriptions = new Set((field.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
+    descriptions.add(errorId); field.setAttribute('aria-describedby', [...descriptions].join(' '));
+    error.textContent = message; error.hidden = !message;
+    if (message) field.setAttribute('aria-invalid', 'true'); else field.removeAttribute('aria-invalid');
+  }
+
+  function render() {
+    const guest = me.role === 'guest';
+    for (const id of ['account-profile-form', 'account-password-form', 'account-session-policy-form']) $(id).hidden = guest;
+    $('account-identity').textContent = me.user || '';
+    $('account-login-name').value = me.user || '';
+    $('account-display-name').value = me.display_name || me.user || '';
+  }
+
+  function dispose() {
+    for (const stop of disposers) stop?.();
+    disposers = [];
+  }
+
+  async function loadPlan() {
+    const section = $('account-plan-section');
+    section.hidden = me.role === 'guest';
+    if (section.hidden) return;
+    try {
+      const { plan, billing } = await loadOwnPlan(api);
+      renderPlanPanel($('account-plan'), { plan, billing, request: api, actions: true });
+    } catch (error) { $('account-plan').textContent = 'Plan unavailable: ' + error.message; }
+  }
+
+  async function loadSessions() {
+    try {
+      const [policy, listing] = await Promise.all([api('/auth/session-policy'), api('/auth/sessions')]);
+      $('account-session-days').value = String(policy.days);
+      const list = $('account-sessions');
+      list.replaceChildren();
+      for (const entry of listing.sessions) {
+        const row = document.createElement('div'); row.className = 'account-signin-row';
+        const details = document.createElement('div'); details.className = 'account-signin-details';
+        const name = document.createElement('strong'); name.textContent = entry.current ? 'This browser' : (entry.user_agent || 'Unknown browser');
+        const dates = document.createElement('span');
+        const when = entry.created_at ? new Date(entry.created_at * 1000).toLocaleString() : 'Earlier sign-in';
+        dates.textContent = when + ' · expires ' + new Date(entry.expires_at * 1000).toLocaleString();
+        details.append(name, dates);
+        const revoke = document.createElement('button'); revoke.type = 'button';
+        revoke.textContent = entry.current ? 'Sign out' : 'Revoke';
+        revoke.onclick = async () => {
+          await api('/auth/sessions/' + encodeURIComponent(entry.id), 'DELETE');
+          if (entry.current) signal('v3-account-signed-out', { message: 'Signed out.' });
+          else await refresh();
+        };
+        revoke.className = 'account-btn'; row.append(details, revoke); list.append(row);
+      }
+      if (!listing.sessions.length) list.textContent = 'No active sign-ins.';
+      $('account-sessions-status').textContent = '';
+    } catch (error) { $('account-sessions-status').textContent = error.message; }
+  }
+
+  // Reads the signed-in account again and redraws every section.
+  async function refresh() {
+    const current = ++generation;
+    dispose();
+    const response = await fetch('/api/v3/auth/me', { credentials: 'same-origin', cache: 'no-store' });
+    if (current !== generation) return;
+    if (!response.ok) { $('account-identity').textContent = 'Signed out'; return; }
+    me = await response.json();
+    csrf = me.csrf_token || '';
+    render();
+    disposers.push(mountAvailableModels($('account-available-models'), api));
+    // Loaded when the page opens, so they stay out of the start-up module graph.
+    void import('./linked-browsers.js').then(({ mountLinkedBrowsers }) => {
+      if (current === generation) disposers.push(mountLinkedBrowsers($('account-linked-browsers'), api));
+    }).catch(() => {});
+    // People only: guests have no address or authenticator (the server refuses them too).
+    const guest = me.role === 'guest';
+    $('account-email').hidden = guest;
+    $('account-second-factor').hidden = guest;
+    if (!guest) {
+      void import('./email.js').then(({ mountEmail }) => {
+        if (current === generation) disposers.push(mountEmail($('account-email'), api));
+      }).catch(() => {});
+      void import('./second-factor.js').then(({ mountSecondFactor }) => {
+        if (current === generation) disposers.push(mountSecondFactor($('account-second-factor'), api, (token) => {
+          csrf = token;
+          signal('v3-csrf-changed', { token });
+        }));
+      }).catch(() => {});
+    }
+    void loadPlan();
+    await loadSessions();
+  }
+
+  $('account-current-password').addEventListener('input', () => passwordError('account-current-password', 'account-current-password-error'));
+  $('account-profile-form').onsubmit = async (event) => {
+    event.preventDefault();
+    const status = $('account-profile-status');
+    const display_name = $('account-display-name').value.trim();
+    const username = $('account-login-name').value.trim();
+    if (!display_name || !username) { status.textContent = 'Enter a username and display name.'; return; }
+    try {
+      const profile = await api('/auth/profile', 'PUT', { username, display_name });
+      me = { ...me, ...profile };
+      render();
+      signal('v3-account-profile', { profile });
+      status.textContent = 'Saved';
+    } catch (error) { status.textContent = error.message; }
+  };
+  $('account-password-form').onsubmit = async (event) => {
+    event.preventDefault();
+    const status = $('account-password-status');
+    passwordError('account-current-password', 'account-current-password-error');
+    status.classList.remove('is-error'); status.textContent = '';
+    const current_password = $('account-current-password').value;
+    const new_password = $('account-new-password').value;
+    if (new_password !== $('account-confirm-password').value) {
+      status.classList.add('is-error');
+      status.textContent = 'New passwords do not match.';
+      return;
+    }
+    try {
+      await api('/auth/change-password', 'POST', { current_password, new_password });
+      $('account-password-form').reset();
+      signal('v3-account-signed-out', { message: 'Password changed. Sign in again.' });
+    } catch (error) {
+      if (error.status === 403 && error.message === 'Current password is incorrect') {
+        passwordError('account-current-password', 'account-current-password-error', 'Current password is incorrect. Please try again.');
+      } else { status.classList.add('is-error'); status.textContent = error.message; }
+    }
+  };
+  $('account-sessions-refresh').onclick = () => void refresh();
+  $('account-session-policy-form').onsubmit = async (event) => {
+    event.preventDefault();
+    const status = $('account-session-policy-status');
+    try {
+      await api('/auth/session-policy', 'PUT', { days: Number($('account-session-days').value) });
+      status.textContent = 'Saved. Applies to new sign-ins.';
+    } catch (error) { status.textContent = error.message; }
+  };
+  window.addEventListener('v3-identity-changed', () => void refresh().catch(() => {}));
+  return { refresh, dispose };
+}

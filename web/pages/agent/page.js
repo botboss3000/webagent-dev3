@@ -1,49 +1,84 @@
-// One agent's dashboard: placeholder page. `ctx.route` carries the agent id.
+// One agent's pages: a tab row from catalog.json and the selected page below it, at
+// #/agents/<id>/<page>. The pages moved here from ui/main-panel/agents/pages/; the old shell
+// imports the same render functions. Operator pages ("operator": true) show only to the
+// agent's managers, owner pages ("owner": true) to its owner and administrators; the server
+// refuses everyone else as well.
 
-export const meta = {
-  title: 'Agent',
-  note: 'Placeholder',
+import { api } from '../../shell/api.js';
+import { mountPageAssets } from '../../shell/page-assets.js';
+import { loadAgentPages } from './catalog.js';
+import { renderDashboard } from './dashboard/page.js';
+import { renderIdentity } from './identity/page.js';
+import { mountSelectionTable } from './model/page.js';
+import { renderAbilities } from './abilities/page.js';
+import { renderMembers } from './members/page.js';
+import { renderArtifacts } from './artifacts/page.js';
+import { renderPermissionsActions } from './permissions-actions/page.js';
+
+export const meta = { title: 'Agent' };
+
+const SHARED = '../../ui-components/shared/';
+const CSS = [
+  'agent-page.css', 'agents.css', 'identity/identity.css', 'abilities/ability-table.css', 'dashboard/dashboard.css',
+  ...['controls/controls.css', 'config-rows/config-rows.css', 'subpage-list/subpage-list.css', 'option-list/option-list.css',
+    'skeleton/skeleton.css', 'plan-panel/plan-panel.css', 'models/models-base.css', 'models/model-table.css',
+    'models/model-analytics.css', 'models/model-menu.css', 'models/save-indicator.css', 'models/field-tip.css',
+    'models/delete-control.css'].map((name) => SHARED + name),
+];
+
+const VIEWS = {
+  dashboard: (host, agentId) => renderDashboard(host, api, { agentId }),
+  identity: (host, agentId) => renderIdentity(host, api, { agentId }),
+  'agent-models': (host, agentId) => mountSelectionTable(host, { request: api, agentId, onAssignment: () => {} }),
+  abilities: (host, agentId) => renderAbilities(host, api, { agentId }),
+  members: (host, agentId) => renderMembers(host, api, { agentId }),
+  artifacts: (host, agentId) => renderArtifacts(host, api, { agentId }),
+  'permissions-actions': (host, agentId) => renderPermissionsActions(host, api, { agentId }),
 };
 
+// The table the Models page mounts keeps listeners; it is destroyed when another page opens.
+let mounted = null;
+
 export function render(host, ctx) {
-  const id = decodeURIComponent((ctx.route || '').replace('/agents/', ''));
-  const agent = (ctx.agents || []).find((item) => item.id === id);
+  void show(host, ctx).catch((error) => {
+    const note = document.createElement('p');
+    note.className = 'card-note';
+    note.textContent = 'This agent page could not load: ' + error.message;
+    host.append(note);
+  });
+}
 
-  const stack = document.createElement('div');
-  stack.className = 'stack';
-  host.append(stack);
+async function show(host, ctx) {
+  mounted?.destroy?.();
+  mounted = null;
+  const [agentId, requested] = (ctx.route || '').replace(/^\/agents\//, '').split('/').map(decodeURIComponent);
+  const agent = (ctx.agents || []).find((item) => item.id === agentId);
+  const owns = agent?.owned === true || ctx.me?.is_admin === true;
+  const allowed = (page) => VIEWS[page.id] && (page.owner ? owns : agent?.canManage === true || !page.operator);
 
-  const card = document.createElement('div');
-  card.className = 'card';
+  const frame = document.createElement('div');
+  frame.className = 'agent-page';
+  host.append(frame);
+  await mountPageAssets(frame, import.meta.url, { css: CSS });
+  const pages = (await loadAgentPages()).filter(allowed);
+  if (!pages.length) throw Error('no pages are available for this agent');
+  const selected = pages.find((page) => page.id === requested) || pages[0];
 
-  const title = document.createElement('h2');
-  title.className = 'card-title';
-  title.textContent = agent ? agent.name : id || 'Agent';
-  card.append(title);
-
-  const hint = document.createElement('p');
-  hint.className = 'card-hint';
-  hint.textContent = 'Usage statistics, recent sessions and artifacts will be shown here, with a tile per settings area.';
-  card.append(hint);
-
-  stack.append(card);
-
-  const tiles = document.createElement('div');
-  tiles.className = 'grid grid-narrow';
-  for (const name of ['Identity', 'Models', 'Abilities', 'Members', 'Artifacts']) {
-    const tile = document.createElement('div');
-    tile.className = 'tile tile-static';
-    const head = document.createElement('div');
-    head.className = 'tile-head';
-    const label = document.createElement('span');
-    label.className = 'tile-title';
-    label.textContent = name;
-    head.append(label);
-    const note = document.createElement('span');
-    note.className = 'tile-hint';
-    note.textContent = 'Not ported yet';
-    tile.append(head, note);
-    tiles.append(tile);
+  const tabs = document.createElement('nav');
+  tabs.className = 'agent-page-tabs';
+  tabs.setAttribute('aria-label', (agent?.name || agentId) + ' pages');
+  for (const page of pages) {
+    const link = document.createElement('a');
+    link.className = 'agent-page-tab';
+    link.href = `#/agents/${encodeURIComponent(agentId)}/${page.id}`;
+    link.textContent = page.title;
+    if (page.id === selected.id) link.setAttribute('aria-current', 'page');
+    tabs.append(link);
   }
-  stack.append(tiles);
+  const body = document.createElement('section');
+  body.className = 'agent-page-body agent-detail-body';
+  body.id = selected.panelId;
+  frame.append(tabs, body);
+  const result = await VIEWS[selected.id](body, agentId);
+  if (typeof result?.destroy === 'function') mounted = result;
 }

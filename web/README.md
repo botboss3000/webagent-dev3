@@ -19,9 +19,9 @@ page the app keeps has moved here, `ui/` is deleted.
 - Shared modules a moved page needs move to `ui-components/`, keeping their path under `ui/`
   (`ui/shared/models/` becomes `ui-components/shared/models/`), with a stub left at the old
   path. They are a holding area: once the pages have moved, each is kept (and promoted to
-  `components/`), rewritten or dropped. Until the chat panel moves, two of them still import
-  the old chat code (`ui/chat/widget/window.js`, `ui/chat/core/chat-action-panel.js`); those
-  are the only imports from `ui/` allowed, and they go when the chat engine moves.
+  `components/`), rewritten or dropped. Until the chat panel moves, some moved files still
+  import the old chat code (`ui/chat/**` and `ui/embed/loader.js`); those are the only
+  imports from `ui/` allowed, and they go when the chat engine moves.
 - Colours come from `shell/tokens.css`. Each theme sets three base colours (`--bg-0`,
   `--fg-1`, `--brand`) and mix strengths; every other surface, border, text and accent
   colour is computed from them. Only the status hues and shadow ink are fixed. Use the

@@ -1,14 +1,2 @@
-/* The Plan panel (Profile page and agent Dashboard): shared option-list rows; the purchase
-   and billing-details buttons wrap under the list on phones. */
-.plan-panel { max-width: 750px; }
-.plan-row { flex-wrap: wrap; row-gap: 4px; }
-/* Read-only rows never expand: no chevron slot, so titles line up with their hints. */
-.ac-list .ac-ability-row.plan-row:not(.ac-saved-row)::before { display: none; }
-.plan-row .ac-ability-name { white-space: normal; overflow: visible; text-overflow: clip; }
-.plan-row .ac-ability-desc { display: block; -webkit-line-clamp: unset; overflow: visible; white-space: normal; margin-left: 0; }
-.plan-value { margin-left: auto; color: var(--fg-1); font-variant-numeric: tabular-nums; text-align: right; }
-.plan-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.plan-status:empty { display: none; }
-@media (max-width: 480px) {
-  .plan-value { flex: 0 0 100%; text-align: left; margin-left: 0; }
-}
+/* Moved to web/ui-components/shared/plan-panel/plan-panel.css; this stub keeps the old path working until ui/ is retired. */
+@import url("../../../web/ui-components/shared/plan-panel/plan-panel.css");
