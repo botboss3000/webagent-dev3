@@ -1,0 +1,28 @@
+/* Session title: a pill as tall as the other header controls that grows with its label and
+   truncates at the cell's width. */
+.chat-session-title {
+  display: inline-flex;
+  align-items: center;
+  max-width: min(60vw, 320px);
+  height: var(--control-size, 34px);
+  padding: 0 var(--space-3);
+  border: none;
+  border-radius: var(--r-pill);
+  color: var(--fg-1);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.chat-session-title-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-session-title:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

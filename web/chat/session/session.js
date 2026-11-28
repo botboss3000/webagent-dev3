@@ -1,4 +1,4 @@
-// Connects a mounted chat surface to an agent's Main Chat session: the transcript shows the
+// Connects a mounted chat surface to a session (the agent's Main Chat unless one is chosen): the transcript shows the
 // session's messages and follows its live stream, the composer sends to it and Stop cancels
 // its running turn. The transport is the existing chat client (ui/chat/core/client.js), the one
 // part of the old chat used as is until the chat engine moves to web/ (see web/README.md).
@@ -30,17 +30,18 @@ async function findMainChat(agentId) {
 
 /**
  * Attaches `surface` (a mounted chat: .chat-messages with showTranscript/addMessage, and
- * #composer) to the agent's Main Chat. Signed-out visitors and agents without a Main Chat keep
- * the sample transcript. Returns a disconnect function.
+ * #composer) to `chosen`, a session row, or else the agent's Main Chat. Signed-out visitors and
+ * agents without a Main Chat keep the sample transcript. Announces the attached row as a
+ * chat:session event on the surface and returns a disconnect function.
  */
-export async function connectMainChat(surface, agentId = 'shared_default') {
+export async function connectSession(surface, agentId = 'shared_default', chosen = null) {
   const transcript = surface.querySelector('#chat-messages');
   const composer = surface.querySelector('#composer');
   if (!transcript?.showTranscript || !composer) return () => {};
   let me;
   try { me = await api('/auth/me'); } catch { return () => {}; }
   await Promise.all(LIBRARIES.map(loadScript));
-  const session = await findMainChat(agentId);
+  const session = chosen || await findMainChat(agentId);
   if (!session) return () => {};
 
   const client = createChatClient({
@@ -60,6 +61,7 @@ export async function connectMainChat(surface, agentId = 'shared_default') {
     (data) => { runs = new Map((data.runs || []).map((run) => [run.id, run.status])); },
   );
   surface.dataset.session = session.id;
+  surface.dispatchEvent(new CustomEvent('chat:session', { detail: { session } }));
 
   async function send() {
     const field = composer.querySelector('.composer-input');

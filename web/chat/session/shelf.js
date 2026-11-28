@@ -1,0 +1,118 @@
+// Session shelf: slides in from the right when the header's session title is pressed and lists
+// the agent's active sessions with the same two-line rows as the old session dropdown
+// (ui/chat/controls/session-dropdown/row.js). Choosing a row, or New session, hands the
+// session to `select` and closes the shelf.
+
+import { api } from '../../shell/api.js';
+import { icon } from '../../components/icon/icon.js';
+import { createBlock, fillBlock, setFlagCatalog, tickTimes } from '../../../ui/chat/controls/session-dropdown/row.js';
+
+let open = null;
+
+/** Main Chat first, then pinned, then the most recently active. */
+function order(a, b) {
+  return (b.main_chat === true) - (a.main_chat === true)
+    || (b.pinned === true) - (a.pinned === true)
+    || (b.last_active_at || 0) - (a.last_active_at || 0);
+}
+
+function rowFor(item, current) {
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = 'chat-shelf-row';
+  row.dataset.id = item.id;
+  if (item.id === current) row.setAttribute('aria-current', 'true');
+  row.append(fillBlock(createBlock(), item, item.main_chat ? 'Main Chat' : item.title || 'New Session'));
+  return row;
+}
+
+/** Closes the open shelf, if any. */
+export function closeShelf() {
+  open?.();
+}
+
+/**
+ * Opens the shelf for `agentId`, marking `current`. `select(item)` receives the chosen session
+ * row; `trigger` is the header control, which gets focus back on close.
+ */
+export function openShelf({ agentId, current, select, trigger }) {
+  if (open) return;
+  const backdrop = document.createElement('div');
+  backdrop.className = 'chat-shelf-backdrop';
+  const shelf = document.createElement('aside');
+  shelf.className = 'chat-shelf';
+  shelf.setAttribute('role', 'dialog');
+  shelf.setAttribute('aria-label', 'Sessions');
+
+  const head = document.createElement('div');
+  head.className = 'chat-shelf-head';
+  const title = document.createElement('h2');
+  title.textContent = 'Sessions';
+  const fresh = document.createElement('button');
+  fresh.type = 'button';
+  fresh.className = 'chat-shelf-btn';
+  fresh.title = 'New session';
+  fresh.setAttribute('aria-label', 'New session');
+  fresh.innerHTML = icon('plus', 18);
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'chat-shelf-btn';
+  close.title = 'Close';
+  close.setAttribute('aria-label', 'Close');
+  close.innerHTML = icon('chevron', 18);
+  head.append(title, fresh, close);
+
+  const list = document.createElement('div');
+  list.className = 'chat-shelf-list';
+  const status = document.createElement('p');
+  status.className = 'chat-shelf-status';
+  status.textContent = 'Loading sessions…';
+  list.append(status);
+  shelf.append(head, list);
+  document.body.append(backdrop, shelf);
+  requestAnimationFrame(() => shelf.classList.add('is-open'));
+  trigger?.setAttribute('aria-expanded', 'true');
+
+  const timer = setInterval(() => tickTimes(list), 1000);
+  const onKey = (event) => { if (event.key === 'Escape') done(); };
+  function done() {
+    open = null;
+    clearInterval(timer);
+    document.removeEventListener('keydown', onKey);
+    trigger?.setAttribute('aria-expanded', 'false');
+    backdrop.remove();
+    shelf.remove();
+    trigger?.focus();
+  }
+  open = done;
+  document.addEventListener('keydown', onKey);
+  backdrop.addEventListener('click', done);
+  close.addEventListener('click', done);
+
+  const choose = (item) => { done(); select(item); };
+  list.addEventListener('click', (event) => {
+    const row = event.target.closest('.chat-shelf-row');
+    const item = row && sessions.find((entry) => entry.id === row.dataset.id);
+    if (item) choose(item);
+  });
+  fresh.addEventListener('click', async () => {
+    fresh.disabled = true;
+    try {
+      choose(await api('/sessions', 'POST', { agent_id: agentId, client_request_id: crypto.randomUUID(), reuse_draft: true }));
+    } catch (error) {
+      fresh.disabled = false;
+      status.textContent = 'Could not start a session: ' + error.message;
+      list.prepend(status);
+    }
+  });
+
+  let sessions = [];
+  api('/sessions?status=active').then((listing) => {
+    setFlagCatalog(listing.flags);
+    sessions = (Array.isArray(listing) ? listing : listing.sessions || [])
+      .filter((item) => item.agent_id === agentId).sort(order);
+    if (!sessions.length) { status.textContent = 'No sessions yet.'; return; }
+    list.replaceChildren(...sessions.map((item) => rowFor(item, current)));
+    list.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+  }).catch((error) => { status.textContent = 'Sessions unavailable: ' + error.message; });
+}

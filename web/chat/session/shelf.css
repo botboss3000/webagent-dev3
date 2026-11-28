@@ -1,0 +1,107 @@
+/* Session shelf: a full-height panel from the right edge over a dimmed backdrop, as wide as a
+   phone allows and 360 px on a desktop. Rows reuse the dropdown's two-line block (row.css). */
+.chat-shelf-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-drawer-backdrop, 40);
+  background: rgb(0 0 0 / 0.35);
+}
+
+.chat-shelf {
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: var(--z-drawer, 41);
+  display: flex;
+  flex-direction: column;
+  width: min(360px, 88vw);
+  background: var(--bg-1);
+  color: var(--fg-1);
+  border-left: var(--border-width, 1px) solid var(--border);
+  transform: translateX(100%);
+  transition: transform 0.2s ease-out;
+}
+
+.chat-shelf.is-open {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-shelf { transition: none; }
+}
+
+.chat-shelf-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+}
+
+.chat-shelf-head h2 {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 16px;
+}
+
+.chat-shelf-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: var(--border-width, 1px) solid transparent;
+  border-radius: var(--r-pill);
+  background: none;
+  color: var(--fg-2);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.chat-shelf-btn:hover,
+.chat-shelf-btn:focus-visible {
+  border-color: var(--border);
+  color: var(--fg-1);
+}
+
+.chat-shelf-btn:active {
+  background: var(--bg-tint);
+}
+
+.chat-shelf-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 0 var(--space-2) var(--space-3);
+}
+
+.chat-shelf-row {
+  display: flex;
+  width: 100%;
+  min-height: 52px;
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width, 1px) solid transparent;
+  border-radius: var(--r-md, 10px);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.chat-shelf-row:hover,
+.chat-shelf-row:focus-visible {
+  border-color: var(--border);
+}
+
+.chat-shelf-row:active {
+  background: var(--bg-2);
+}
+
+.chat-shelf-row[aria-current] {
+  background: var(--bg-2);
+  border-color: var(--border);
+}
+
+.chat-shelf-status {
+  margin: var(--space-3);
+  color: var(--fg-3);
+}

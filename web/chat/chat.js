@@ -5,7 +5,7 @@ import { WEB_ASSET_VERSION } from '../shell/version.js';
 import { mountChatHeader } from './header/header.js';
 import { mountComposer } from './composer/composer.js';
 import { mountMessages } from './messages/messages.js';
-import { connectMainChat } from './session/session.js';
+import { connectSession } from './session/session.js';
 
 const PARTIAL = new URL(`./chat.html?v=${WEB_ASSET_VERSION}`, import.meta.url);
 const SHELL_CONFIG = '/config/web/chat/chat-shell.json';
@@ -51,10 +51,33 @@ export async function mountChat(host, mount = 'desktop', agent = '') {
   await mountChatHeader(host.querySelector('.chat-panel-head'));
   await mountMessages(host.querySelector('#chat-messages'), host.dataset.profile);
   await mountComposer(host.querySelector('#composer'));
-  // The surface draws first; the session attaches when it answers. Until the session panel
-  // chooses one, every chat shows the default agent's Main Chat.
-  void connectMainChat(host, agent || 'shared_default')
-    .then((disconnect) => { host.disconnectChat = disconnect; })
-    .catch((error) => console.warn('chat: session unavailable', error));
+  // The surface draws first; the session attaches when it answers: the agent's Main Chat, until
+  // the session shelf chooses another.
+  const agentId = agent || 'shared_default';
+  const attach = (chosen) => {
+    host.disconnectChat?.();
+    host.disconnectChat = null;
+    void connectSession(host, agentId, chosen)
+      .then((disconnect) => { host.disconnectChat = disconnect; })
+      .catch((error) => console.warn('chat: session unavailable', error));
+  };
+  // A remount for another agent replaces the previous mount's listeners.
+  host.chatEvents?.abort();
+  host.chatEvents = new AbortController();
+  const { signal } = host.chatEvents;
+  host.addEventListener('chat:session', (event) => {
+    const { session } = event.detail;
+    const label = host.querySelector('.chat-session-title-label');
+    if (label) label.textContent = session.main_chat ? 'Main Chat' : session.title || 'New Session';
+  }, { signal });
+  host.addEventListener('chat:session-shelf', (event) => {
+    void import('./session/shelf.js').then(({ openShelf }) => openShelf({
+      agentId,
+      current: host.dataset.session,
+      trigger: event.target,
+      select: (item) => { if (item.id !== host.dataset.session) attach(item); },
+    }));
+  }, { signal });
+  attach(null);
   return host;
 }

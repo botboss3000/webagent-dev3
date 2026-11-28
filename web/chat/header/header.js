@@ -14,6 +14,7 @@ const CONTROL_DEFAULT = { style: 'plain', fill: 'page', ink: 'theme', radius_px:
 
 const CONTROLS = {
   sidebar: () => import('../controls/sidebar/sidebar.js'),
+  'session-title': () => import('../controls/session-title/session-title.js'),
 };
 
 const ROWS = 3;
