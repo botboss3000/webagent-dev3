@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '../ui/main-panel/agents/pages/abilities/ability-row-controls/ability-row-controls.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../web/pages/agent/abilities/ability-row-controls/ability-row-controls.js'), 'utf8');
 function control({ capable = true, maxConcurrency = capable ? 4 : 1, canEdit = true, save = async () => {}, execution, policies, duplicateCapable = false } = {}) {
   const handlers = {};
   const tri = {
@@ -18,7 +18,7 @@ function control({ capable = true, maxConcurrency = capable ? 4 : 1, canEdit = t
     _noop() {}, _buildPermissionTri: () => tri, _markSaving() {},
     _flashSaveCheck: (_, ok, message) => flashes.push({ ok, message }),
     _TOOL_STATE_OFF_SVG: '', _TOOL_STATE_ASK_SVG: '', _TOOL_STATE_AUTO_SVG: '',
-    _EYE_OFF_SVG: '', _EYE_ON_SVG: '',
+    _EYE_OFF_SVG: '', _EYE_ON_SVG: '', _DOWNLOAD_SVG: '',
     document: { getElementById: () => null },
     closeFloatingMenu() {}, openFloatingMenu: items => { factory = items; },
   };
@@ -35,10 +35,10 @@ function control({ capable = true, maxConcurrency = capable ? 4 : 1, canEdit = t
   return { items: () => factory(), flashes, opened: () => !!factory };
 }
 
-test('execution radios share the permission/visibility menu with bounded number input', () => {
+test('execution radios share the availability/approval menu with bounded number input', () => {
   const ui = control();
   const items = ui.items();
-  for (const heading of ['Permission', 'Visibility', 'Execution']) {
+  for (const heading of ['Availability', 'Approval', 'Execution']) {
     assert(items.some(item => item.info && item.label === heading));
   }
   assert(!items.some(item => item.label === 'When run ends'));
@@ -99,7 +99,7 @@ test('execution writes cannot overlap and pending controls are disabled', async 
 });
 
 test('abilities adapter uses current revision, encoded route, full settings and conflict feedback', async () => {
-  const page = fs.readFileSync(path.join(__dirname, '../ui/main-panel/agents/pages/abilities/page.js'), 'utf8');
+  const page = fs.readFileSync(path.join(__dirname, '../web/pages/agent/abilities/page.js'), 'utf8');
   const start = page.indexOf('onExecutionChange: async');
   const end = page.indexOf('        onPermissionChange:', start);
   const requests = [];
@@ -109,7 +109,7 @@ test('abilities adapter uses current revision, encoded route, full settings and 
     request: async (...args) => { requests.push(args); return { revision: 8 }; },
     scope: '/agents/agent-1', ability: { id: 'codebase_admin' }, tool: { name: 'file/read' },
     data: { revision: 7 }, rerender: async notice => notices.push(notice),
-    status, expandedAbility: null,
+    status, expandedAbility: null, refreshComposition() {},
   };
   const callback = vm.runInNewContext('({' + page.slice(start, end) + '}).onExecutionChange', context);
   const settings = { mode: 'model', max_concurrency: 2 };
@@ -174,10 +174,10 @@ test('policy disclosure renders native collapsed details and clamps to measured 
       addEventListener(name, fn) { this.handlers[name] = fn; }, getBoundingClientRect() { return { width: 320, height: this.height }; } };
   }
   const body = element('body');
-  const context = { closeFloatingMenu() {}, _refreshLucideIcons() {},
+  const context = { closeFloatingMenu() {}, _refreshLucideIcons() {}, releaseBack: null, pushBackHandler: () => () => {},
     window: { innerWidth: 360, innerHeight: 640, addEventListener() {} },
     document: { createElement: element, body, addEventListener() {} } };
-  const start = source.indexOf('export function openFloatingMenu(');
+  const start = source.indexOf('function openFloatingMenu(');
   const end = source.indexOf('export function _buildAbilitySettingsList', start);
   vm.runInNewContext(source.slice(start, end).replace('export function', 'function') +
     '\nglobalThis.open = openFloatingMenu;', context);
@@ -210,9 +210,9 @@ test('floating panel closes on outside scroll and swallows the dismissing press'
   const document = { createElement: element, body: element('body'), activeElement: null,
     addEventListener(type, fn) { (handlers[type] ||= new Set()).add(fn); },
     removeEventListener(type, fn) { handlers[type]?.delete(fn); } };
-  const context = { closeFloatingMenu() { closes++; }, _refreshLucideIcons() {}, document,
+  const context = { closeFloatingMenu() { closes++; }, _refreshLucideIcons() {}, releaseBack: null, pushBackHandler: () => () => {}, document,
     window: { innerWidth: 800, innerHeight: 600, addEventListener() {} } };
-  const start = source.indexOf('export function openFloatingMenu(');
+  const start = source.indexOf('function openFloatingMenu(');
   const end = source.indexOf('export function _buildAbilitySettingsList', start);
   vm.runInNewContext(source.slice(start, end).replace('export function', 'function') +
     '\nglobalThis.open = openFloatingMenu;', context);
@@ -252,17 +252,16 @@ test('duplicate protection is independently configurable and retains the complet
   assert(failed.items().find(item => item.label === 'On').checked);
 });
 
-test('ability, tool and skill rows show their declared default read-only', () => {
-  const page = fs.readFileSync(path.join(__dirname, '../ui/main-panel/agents/pages/abilities/page.js'), 'utf8');
+test('tool and skill rows show their declared default read-only', () => {
+  const page = fs.readFileSync(path.join(__dirname, '../web/pages/agent/abilities/page.js'), 'utf8');
   const start = page.indexOf('  const markDefault =');
   const end = page.indexOf('};', start) + 2;
   const appended = [];
   const anchor = { after: el => appended.push(el) };
-  const context = { node: (tag, cls, text) => ({ tag, cls, text, style: {} }) };
+  const context = { node: (tag, cls, text) => ({ tag, cls, text, style: {} }), modeLabel: mode => ({ loaded: 'Skill loaded', on_request: 'Skill on request' })[mode] || mode };
   const mark = vm.runInNewContext('(() => {' + page.slice(start, end) + '; return markDefault; })()', context);
   const row = { querySelector: sel => (sel === '.ac-ability-desc' ? anchor : null) };
-  mark(row, 'deny'); mark(row, 'auto'); mark(row, 'discoverable'); mark(row, undefined);
-  assert.deepEqual(appended.map(el => el.text), ['Default: Off', 'Default: Auto', 'Default: Discoverable']);
-  for (const call of ['markDefault(label, projected.default ?? ability.default)', 'markDefault(toolRow, effectiveTool.default)',
-    'markDefault(skill.row, entry.default_mode)']) assert(page.includes(call), call);
+  mark(row, 'deny'); mark(row, 'allow'); mark(row, 'on_request'); mark(row, undefined);
+  assert.deepEqual(appended.map(el => el.text), ['Default: Deny', 'Default: Allow', 'Default: Skill on request']);
+  for (const call of ['markDefault(toolRow, effectiveTool.default)', 'markDefault(skill.row, entry.default_mode)']) assert(page.includes(call), call);
 });

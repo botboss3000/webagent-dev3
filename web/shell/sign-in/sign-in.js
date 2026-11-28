@@ -1,0 +1,201 @@
+// Signing in to the new shell, moved from ui/shell/app.js and ui/embed/authorize.js. Before the
+// shell boots, gate() handles what needs no signed-in shell: a mailed link (/app#verify=,
+// /app#reset=), an uninitialised server (setup page), a signed-out visitor (the sign-in screen:
+// password, account creation, guest, passkey, second step, forgotten password) and the embedded
+// widget's sign-in popup (/app?embed_auth=). A finished sign-in reloads, so the shell boots signed in.
+
+import { handleEmailLink, mountForgotPassword, secondStep } from './email-link.js';
+import { mountPasskeyLogin, passkeysSupported } from '../../ui-components/shared/passkey/passkey.js';
+
+const HERE = new URL('.', import.meta.url);
+
+async function call(path, method = 'GET', body, csrf = '') {
+  const response = await fetch('/api/v3' + path, {
+    method, credentials: 'same-origin', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', ...(method === 'GET' ? {} : { 'x-csrf-token': csrf }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = Error(data.error || data.message || `Request failed (${response.status})`);
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function stylesheet() {
+  const href = new URL('sign-in.css', HERE).href;
+  if (!document.querySelector(`link[href="${href}"]`)) {
+    document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
+  }
+}
+
+const signedIn = () => window.location.reload();
+
+/** The sign-in screen over the whole page; it stays until a sign-in reloads the page. */
+async function showSignIn() {
+  stylesheet();
+  const overlay = document.createElement('div');
+  overlay.id = 'app-restricted-overlay';
+  overlay.innerHTML = await (await fetch(new URL('sign-in.html', HERE))).text();
+  document.body.classList.add('app-restricted');
+  document.body.append(overlay);
+  const $ = (id) => overlay.querySelector('#' + id);
+  const form = $('login-form');
+  const status = $('registration-status');
+  const host = overlay.querySelector('[data-private-access-form]');
+  const reveal = overlay.querySelector('[data-private-access-reveal]');
+  reveal.onclick = () => {
+    host.hidden = false;
+    reveal.hidden = true;
+    reveal.setAttribute('aria-expanded', 'true');
+    $('login-username').focus({ preventScroll: true });
+  };
+
+  const passwordError = (message = '') => {
+    const field = $('login-password');
+    const error = $('login-password-error');
+    error.textContent = message;
+    error.hidden = !message;
+    if (message) field.setAttribute('aria-invalid', 'true');
+    else field.removeAttribute('aria-invalid');
+  };
+  $('login-password').addEventListener('input', () => passwordError());
+  $('login-username').addEventListener('input', () => passwordError());
+
+  // Guest sign-in and the approval notice follow the server's access mode.
+  const approval = overlay.querySelector('.private-access-approval');
+  try {
+    const policy = await call('/auth/access-mode');
+    $('guest-login').hidden = !policy.guest_access;
+    approval.hidden = policy.access_mode !== 'admin_approval';
+  } catch {
+    $('guest-login').hidden = true;
+  }
+  $('guest-login').onclick = async () => {
+    $('guest-login').disabled = true;
+    try { await call('/auth/guest-login', 'POST', {}); signedIn(); }
+    catch (error) { status.textContent = error.message; $('guest-login').disabled = false; }
+  };
+
+  let registerMode = false;
+  $('register-toggle').onclick = () => {
+    registerMode = !registerMode;
+    passwordError();
+    status.classList.remove('is-error');
+    status.textContent = '';
+    $('login-title').textContent = registerMode ? 'Create account' : 'Sign in';
+    $('login-submit').textContent = registerMode ? 'Create account' : 'Sign in';
+    $('register-toggle').textContent = registerMode ? 'Back to sign in' : 'Create an account';
+    $('register-name-row').hidden = !registerMode;
+    $('register-name').disabled = !registerMode;
+    $('register-name').required = registerMode;
+    $('login-password').autocomplete = registerMode ? 'new-password' : 'current-password';
+    $('login-password').minLength = registerMode ? 8 : 0;
+    $('passkey-login').hidden = registerMode || !passkeysSupported();
+  };
+
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const submit = $('login-submit');
+    submit.disabled = true;
+    passwordError();
+    status.classList.remove('is-error');
+    status.textContent = registerMode ? 'Creating account…' : 'Signing in…';
+    try {
+      const data = new FormData(form);
+      const body = { username: String(data.get('username')).trim(), password: data.get('password') };
+      if (registerMode) body.display_name = String(data.get('display_name')).trim();
+      const result = await call(registerMode ? '/auth/register' : '/auth/login', 'POST', body);
+      // An account with a second factor answers with a step token; the cookie comes after the code.
+      if (result.second_factor) {
+        status.textContent = '';
+        if (await secondStep(result.step, result.methods)) signedIn();
+        return;
+      }
+      if (result.pending_approval) {
+        $('login-password').value = '';
+        status.textContent = 'Account created and waiting for administrator approval.';
+        return;
+      }
+      signedIn();
+    } catch (error) {
+      if (!registerMode && error.status === 401) {
+        status.textContent = '';
+        passwordError('Incorrect username or password. Please try again.');
+      } else {
+        status.classList.add('is-error');
+        status.textContent = error.message;
+      }
+    } finally {
+      submit.disabled = false;
+    }
+  };
+  mountForgotPassword($('forgot-password'), $('forgot-form'));
+  mountPasskeyLogin($('passkey-login'), status, $('login-username'), signedIn);
+}
+
+/** The embedded widget's sign-in popup: explains the request and authorizes it on consent. */
+async function authorizeEmbed(challenge, me) {
+  stylesheet();
+  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/ui/embed/embed.css' }));
+  document.body.classList.add('app-restricted');
+  const card = document.createElement('section');
+  card.className = 'wa-embed-connect';
+  const title = Object.assign(document.createElement('h1'), { textContent: 'Connect website chat' });
+  const detail = document.createElement('p');
+  const status = document.createElement('p');
+  status.setAttribute('role', 'status');
+  const connect = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Connect', disabled: true });
+  const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Cancel' });
+  cancel.onclick = () => window.close();
+  card.append(title, detail, connect, cancel, status);
+  const overlay = document.createElement('div');
+  overlay.id = 'app-restricted-overlay';
+  overlay.append(card);
+  document.body.append(overlay);
+  try {
+    const info = await call('/embed/challenges/' + encodeURIComponent(challenge));
+    detail.textContent = `${info.origin} wants to use ${info.agent.name} as ${me.display_name || me.user || 'your account'}. `
+      + 'The website can control this agent’s chat, including approvals and recovery. Existing permissions still apply.';
+    connect.disabled = false;
+  } catch (error) {
+    status.textContent = error.message;
+    return;
+  }
+  connect.onclick = async () => {
+    connect.disabled = true;
+    try {
+      await call('/embed/authorize', 'POST', { challenge_id: challenge }, me.csrf_token);
+      window.opener?.postMessage({ namespace: 'webagent.widget.auth', challenge_id: challenge, authorized: true }, location.origin);
+      status.textContent = 'Connected. You can close this window.';
+      window.close();
+    } catch (error) {
+      status.textContent = error.message;
+      connect.disabled = false;
+    }
+  };
+}
+
+/** Runs before the shell boots; true means this page is the sign-in screen or popup instead. */
+export async function gate() {
+  handleEmailLink();
+  try {
+    const setup = await call('/auth/setup-status');
+    if (!setup.initialized) { window.location.replace('/setup.html'); return true; }
+  } catch {
+    // An unreachable server is the shell's problem to show; carry on.
+  }
+  let me;
+  try {
+    me = await call('/auth/me');
+  } catch (error) {
+    if (error.status !== 401) return false;
+    await showSignIn();
+    return true;
+  }
+  const challenge = new URL(window.location.href).searchParams.get('embed_auth');
+  if (challenge) { await authorizeEmbed(challenge, me); return true; }
+  return false;
+}

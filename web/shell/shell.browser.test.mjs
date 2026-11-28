@@ -775,6 +775,8 @@ test('a pull refreshes, and a longer pull runs the hard refresh', async () => {
     await page.waitForSelector('#page-body .chat-surface');
     await page.evaluate(() => history.back());
     await page.waitForFunction(() => window.location.hash === '#/sessions');
+    // The route renders asynchronously, so wait for the header to catch up.
+    await page.waitForFunction(() => document.getElementById('page-title').textContent === 'All sessions');
     assert.equal(
       await page.locator('#page-title').textContent(),
       'All sessions',

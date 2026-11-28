@@ -388,6 +388,9 @@ function drawLucideIcons() {
 }
 
 async function boot() {
+  // Signed out, a mailed link or the widget's sign-in popup: that screen instead of the shell.
+  const { gate } = await import('./sign-in/sign-in.js');
+  if (await gate()) return;
   // An old /app link becomes this shell's route; its session or invitation waits for the chat.
   const legacy = legacyRoute(window.location.href);
   if (legacy) {

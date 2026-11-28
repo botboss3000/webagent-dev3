@@ -263,7 +263,11 @@ async fn app_shell(index: PathBuf) -> Response {
 }
 
 pub fn routes<S: Clone + Send + Sync + 'static>(ui: &Path) -> Router<S> {
-    let (index, landing) = (ui.join("index.html"), ui.join("landing/landing.html"));
+    // `/app` is the new shell in `web/`; the old app stays readable at `/ui/index.html`.
+    let (index, landing) = (
+        web_root(ui).join("index.html"),
+        ui.join("landing/landing.html"),
+    );
     Router::new()
         .route("/app", get(move || app_shell(index.clone())))
         .route("/", get(move || app_shell(landing.clone())))
@@ -450,23 +454,26 @@ mod tests {
     #[tokio::test]
     async fn live_ui_switch_and_saved_edits_are_visible() {
         let state = tempfile::tempdir().unwrap();
-        let ui = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let ui = root.path().join("ui");
+        fs::create_dir_all(root.path().join("web")).unwrap();
+        fs::create_dir(&ui).unwrap();
         fs::create_dir(state.path().join("config")).unwrap();
         let config_path = state.path().join("config/app-settings.json");
         let mut config: Value = serde_json::from_str(r#"{"admin_database_encryption":{"enabled":false},"development":{"live_ui_editing":false}}"#).unwrap();
         fs::write(&config_path, config.to_string()).unwrap();
-        assert!(crate::configuration::live_root(&config_path, ui.path()).is_none());
+        assert!(crate::configuration::live_root(&config_path, &ui).is_none());
         config["development"]["live_ui_editing"] = json!(true);
         fs::write(&config_path, config.to_string()).unwrap();
         assert_eq!(
-            crate::configuration::live_root(&config_path, ui.path()).unwrap(),
-            ui.path()
+            crate::configuration::live_root(&config_path, &ui).unwrap(),
+            ui
         );
         // Storage policy is preserved; switching does not require a restart.
         assert_eq!(config["admin_database_encryption"]["enabled"], false);
         for text in ["first edit", "saved edit"] {
-            fs::write(ui.path().join("index.html"), text).unwrap();
-            let response = routes::<()>(ui.path())
+            fs::write(root.path().join("web/index.html"), text).unwrap();
+            let response = routes::<()>(&ui)
                 .oneshot(
                     Request::builder()
                         .uri("/app")
@@ -483,14 +490,14 @@ mod tests {
         }
         config["development"]["live_ui_editing"] = json!(false);
         fs::write(&config_path, config.to_string()).unwrap();
-        assert!(crate::configuration::live_root(&config_path, ui.path()).is_none());
+        assert!(crate::configuration::live_root(&config_path, &ui).is_none());
         // Invalid or missing settings and absent checkout mounts fail closed.
         fs::write(&config_path, "{}").unwrap();
-        assert!(crate::configuration::live_root(&config_path, ui.path()).is_none());
+        assert!(crate::configuration::live_root(&config_path, &ui).is_none());
         fs::write(&config_path, "{broken").unwrap();
-        assert!(crate::configuration::live_root(&config_path, ui.path()).is_none());
+        assert!(crate::configuration::live_root(&config_path, &ui).is_none());
         fs::remove_file(&config_path).unwrap();
-        assert!(crate::configuration::live_root(&config_path, ui.path()).is_none());
+        assert!(crate::configuration::live_root(&config_path, &ui).is_none());
     }
 
     #[tokio::test]
@@ -559,20 +566,23 @@ mod tests {
             robots("https://example.test").contains("Sitemap: https://example.test/sitemap.xml")
         );
         assert!(sitemap("https://example.test").contains("<loc>https://example.test/</loc>"));
-        let ui = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let ui = root.path().join("ui");
+        fs::create_dir_all(root.path().join("web")).unwrap();
+        fs::create_dir(&ui).unwrap();
         fs::write(
-            ui.path().join("index.html"),
+            root.path().join("web/index.html"),
             "<head><title>WebAgent</title></head>",
         )
         .unwrap();
-        fs::create_dir(ui.path().join("landing")).unwrap();
+        fs::create_dir(&ui.join("landing")).unwrap();
         fs::write(
-            ui.path().join("landing/landing.html"),
+            &ui.join("landing/landing.html"),
             "<head><title>WebAgent</title></head><body>landing</body>",
         )
         .unwrap();
         for uri in ["/", "/app", "/robots.txt", "/sitemap.xml"] {
-            let response = routes::<()>(ui.path())
+            let response = routes::<()>(&ui)
                 .oneshot(
                     Request::builder()
                         .uri(uri)

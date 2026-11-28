@@ -182,11 +182,11 @@ mod preview {
     }
 
     /// The file a UI request names under a variant's `ui/` folder (or its `web/` sibling for
-    /// `/web/...`), or `None` when the request is not a UI file or would leave the folder.
+    /// `/web/...` and `/app`), or `None` when the request is not a UI file or would leave the folder.
     /// Symlinks are never followed.
     pub(super) fn variant_file(root: &Path, request_path: &str) -> Option<PathBuf> {
         let (mut file, relative) = match request_path {
-            "/app" => (root.to_path_buf(), "index.html"),
+            "/app" => (webagent_webapp::pages::web_root(root), "index.html"),
             path => match path.strip_prefix("/ui/") {
                 Some(relative) => (root.to_path_buf(), relative),
                 None => (
@@ -452,7 +452,6 @@ mod preview {
             std::fs::create_dir_all(dir.path().join("chat")).expect("folder");
             std::fs::write(dir.path().join("index.html"), "x").expect("file");
             std::fs::write(dir.path().join("chat/a.js"), "x").expect("file");
-            assert!(variant_file(dir.path(), "/app").is_some());
             assert!(variant_file(dir.path(), "/ui/chat/a.js").is_some());
             assert!(variant_file(dir.path(), "/v3-ui/chat/a.js").is_none());
             assert!(variant_file(dir.path(), "/ui/chat/missing.js").is_none());
@@ -468,6 +467,10 @@ mod preview {
             assert!(variant_file(&ui, "/web/chat/b.js").is_some());
             assert!(variant_file(&ui, "/web/../ui/x.js").is_none());
             assert!(variant_file(&ui, "/web/chat/missing.js").is_none());
+            // `/app` is the variant's new shell, `web/index.html`.
+            assert!(variant_file(&ui, "/app").is_none());
+            std::fs::write(dir.path().join("web/index.html"), "x").expect("file");
+            assert!(variant_file(&ui, "/app").is_some());
             assert!(variant_ok("option-a") && !variant_ok("A") && !variant_ok("../x"));
         }
     }
