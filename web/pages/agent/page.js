@@ -72,6 +72,8 @@ async function show(host, ctx) {
   mounted?.destroy?.();
   mounted = null;
   const [agentId, requested] = (ctx.route || '').replace(/^\/agents\//, '').split('/').map(decodeURIComponent);
+  // The old agent Sessions tile opened the session list; it is the shell's Sessions page now.
+  if (requested === 'sessions') { window.location.replace('#/sessions'); return; }
   const agent = (ctx.agents || []).find((item) => item.id === agentId);
   const owns = agent?.owned === true || ctx.me?.is_admin === true;
   const allowed = (page) => VIEWS[page.id] && (page.owner ? owns : agent?.canManage === true || !page.operator);
@@ -109,6 +111,8 @@ async function show(host, ctx) {
     if (page.id === selected.id) link.setAttribute('aria-current', 'page');
     tabs.append(link);
   }
+  // On a phone the strip scrolls; the open tab is scrolled into view.
+  requestAnimationFrame(() => tabs.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
   const body = document.createElement('section');
   body.className = 'agent-page-body agent-detail-body';
   body.id = selected.panelId;

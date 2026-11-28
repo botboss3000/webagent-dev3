@@ -719,3 +719,7 @@ button, input, select, textarea {font:inherit}
    unreadable on the dark theme. */
 #page-body { color-scheme: dark; }
 body.light-mode #page-body { color-scheme: light; }
+
+/* Modules: the action buttons get room between them (the old page relied on the light browser
+   default, which separated them visually). */
+#app-modules-page button { margin: 0 6px 6px 0; }

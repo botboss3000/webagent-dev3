@@ -1,0 +1,34 @@
+{
+  "_instructions": "Chat shell: how each mount shows the chat. chat_is: column (docked beside the page), page (its own route) or embed. narrow_follows_mobile: a narrow window hands this mount over to the mobile profile. column sets the docked width (default, minimum, flex basis) and whether the divider drags; divider sizes its hit area and grip; breakpoints.mobile_px is where the phone layout starts and column_clamp_px where the column stops shrinking. A surface block (appearance keys) paints the chat column; without one it is plain.",
+  "version": 1,
+  "common": {
+    "column": {
+      "default_width_px": 380,
+      "min_width_px": 250,
+      "flex_basis": "45%",
+      "draggable": true
+    },
+    "divider": {
+      "hit_width_px": 14,
+      "grip_width_px": 2,
+      "grip_height_px": 36,
+      "grip_height_active_px": 56
+    },
+    "breakpoints": {
+      "mobile_px": 800,
+      "column_clamp_px": 514
+    }
+  },
+  "desktop": {
+    "chat_is": "column",
+    "narrow_follows_mobile": false
+  },
+  "mobile": {
+    "chat_is": "page",
+    "narrow_follows_mobile": true
+  },
+  "widget": {
+    "chat_is": "embed",
+    "narrow_follows_mobile": false
+  }
+}
