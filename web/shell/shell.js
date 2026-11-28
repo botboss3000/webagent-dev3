@@ -84,12 +84,12 @@ async function loadMe() {
 // Real agents when the API answers; three mocks keep the shell usable without it.
 async function loadAgents() {
   try {
-    const response = await fetch('/api/v3/agents', { headers: { accept: 'application/json' } });
+    const response = await fetch('/api/v3/models/agents', { headers: { accept: 'application/json' } });
     if (response.ok) {
       const body = await response.json();
       const list = Array.isArray(body) ? body : body.agents || [];
       if (list.length) {
-        return list.slice(0, 8).map((agent) => ({
+        return list.map((agent) => ({
           id: String(agent.id ?? agent.agent_id ?? agent.name),
           name: String(agent.name ?? 'Agent'),
           owned: Boolean(agent.owned ?? agent.is_owner),

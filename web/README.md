@@ -20,8 +20,12 @@ page the app keeps has moved here, `ui/` is deleted.
   (`ui/shared/models/` becomes `ui-components/shared/models/`), with a stub left at the old
   path. They are a holding area: once the pages have moved, each is kept (and promoted to
   `components/`), rewritten or dropped. Until the chat panel moves, some moved files still
-  import the old chat code (`ui/chat/**` and `ui/embed/loader.js`); those are the only
-  imports from `ui/` allowed, and they go when the chat engine moves.
+  import the old chat code (`ui/chat/**` and `ui/embed/loader.js`), and the new chat uses
+  the chat client (`ui/chat/core/client.js`) and the Markdown libraries in `ui/vendor/`;
+  those are the only uses of `ui/` allowed, and they go when the chat engine moves.
+- The chat panel (`chat/`) shows the default agent's Main Chat: `chat/session/session.js`
+  finds it, fills the transcript from the session and its live stream, and wires the
+  composer's send, Enter and Stop to it.
 - Colours come from `shell/tokens.css`. Each theme sets three base colours (`--bg-0`,
   `--fg-1`, `--brand`) and mix strengths; every other surface, border, text and accent
   colour is computed from them. Only the status hues and shadow ink are fixed. Use the

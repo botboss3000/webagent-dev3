@@ -1,0 +1,108 @@
+// Connects a mounted chat surface to an agent's Main Chat session: the transcript shows the
+// session's messages and follows its live stream, the composer sends to it and Stop cancels
+// its running turn. The transport is the existing chat client (ui/chat/core/client.js), the one
+// part of the old chat used as is until the chat engine moves to web/ (see web/README.md).
+
+import { api } from '../../shell/api.js';
+import { createChatClient } from '../../../ui/chat/core/client.js';
+
+// Markdown for agent replies; the libraries stay in ui/vendor/ until ui/ is retired.
+const LIBRARIES = ['/ui/vendor/marked.min.js', '/ui/vendor/purify.min.js'];
+// Run states that a Stop press can still cancel.
+const ACTIVE = new Set(['queued', 'running', 'waiting_approval', 'waiting_gate', 'waiting_external', 'finalizing']);
+
+function loadScript(src) {
+  if (document.querySelector(`script[src="${src}"]`)) return Promise.resolve();
+  return new Promise((resolve) => {
+    const script = document.createElement('script');
+    script.src = src;
+    script.onload = script.onerror = () => resolve();
+    document.head.append(script);
+  });
+}
+
+/** Finds the agent's Main Chat among the caller's active sessions. */
+async function findMainChat(agentId) {
+  const listing = await api('/sessions?status=active');
+  const sessions = Array.isArray(listing) ? listing : listing.sessions || [];
+  return sessions.find((item) => item.main_chat === true && item.agent_id === agentId) || null;
+}
+
+/**
+ * Attaches `surface` (a mounted chat: .chat-messages with showTranscript/addMessage, and
+ * #composer) to the agent's Main Chat. Signed-out visitors and agents without a Main Chat keep
+ * the sample transcript. Returns a disconnect function.
+ */
+export async function connectMainChat(surface, agentId = 'shared_default') {
+  const transcript = surface.querySelector('#chat-messages');
+  const composer = surface.querySelector('#composer');
+  if (!transcript?.showTranscript || !composer) return () => {};
+  let me;
+  try { me = await api('/auth/me'); } catch { return () => {}; }
+  await Promise.all(LIBRARIES.map(loadScript));
+  const session = await findMainChat(agentId);
+  if (!session) return () => {};
+
+  const client = createChatClient({
+    request: api,
+    note: (message) => console.warn('chat:', message),
+    cacheUser: () => me.user_id || me.user || '',
+  });
+  let runs = new Map();
+  await client.open(
+    session.id,
+    (data) => {
+      runs = new Map((data.runs || []).map((run) => [run.id, run.status]));
+      transcript.showTranscript(data.messages || []);
+    },
+    (item) => { transcript.addMessage(item); return true; },
+    () => {},
+    (data) => { runs = new Map((data.runs || []).map((run) => [run.id, run.status])); },
+  );
+  surface.dataset.session = session.id;
+
+  async function send() {
+    const field = composer.querySelector('.composer-input');
+    const text = field?.value.trim();
+    if (!text) return;
+    field.value = '';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    try {
+      await client.send(session.id, { text, attachment_ids: [], client_message_id: crypto.randomUUID() });
+    } catch (error) {
+      // Nothing was sent: the text goes back so it is not lost.
+      field.value = text;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      console.warn('chat: send failed', error);
+    }
+  }
+
+  async function stop() {
+    const snapshot = await client.snapshot(session.id).catch(() => null);
+    if (snapshot) runs = new Map((snapshot.runs || []).map((run) => [run.id, run.status]));
+    for (const [id, status] of runs) {
+      if (ACTIVE.has(status)) await client.cancel(id, { client_request_id: crypto.randomUUID() }).catch(() => {});
+    }
+  }
+
+  // The composer redraws its buttons when it changes shape, so its events are delegated.
+  const onClick = (event) => {
+    if (event.target.closest('.composer-btn-send')) void send();
+    else if (event.target.closest('.composer-btn-stop')) void stop();
+  };
+  const onKey = (event) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+    if (!event.target.closest?.('.composer-input')) return;
+    // Phones keep Enter as a new line; the send button sends there.
+    if (window.matchMedia('(pointer: coarse)').matches) return;
+    event.preventDefault();
+    void send();
+  };
+  composer.addEventListener('click', onClick);
+  composer.addEventListener('keydown', onKey);
+  return () => {
+    composer.removeEventListener('click', onClick);
+    composer.removeEventListener('keydown', onKey);
+    client.disconnect();
+  };
+}

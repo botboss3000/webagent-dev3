@@ -1,6 +1,6 @@
-// Renders the transcript's bubbles from config/web/chat/chat-messages.json. The content is
-// sample data today, so the two surfaces, radius and wrapping can be judged before any message
-// arrives from the API; the shapes and the config path are the real ones.
+// Renders the transcript's bubbles from config/web/chat/chat-messages.json. Sample messages fill
+// it until a session is attached (chat/session/session.js), which then calls the host's
+// showTranscript(messages) and addMessage(message) with messages from the API.
 
 const CONFIG = '/config/web/chat/chat-messages.json';
 
@@ -61,6 +61,20 @@ const STYLES = `
 .bubble { padding: var(--bubble-pad); border-radius: var(--bubble-radius, calc(0.5lh + var(--bubble-pad)));
   font-size: var(--font-body); line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
 /* User and agent paints come from chat-messages.json through the shared resolver. */
+/* Agent replies are Markdown: block elements space themselves, so pre-wrap is dropped there. */
+.bubble.bubble-md { white-space: normal; }
+.bubble-md > :first-child { margin-top: 0; }
+.bubble-md > :last-child { margin-bottom: 0; }
+.bubble-md p, .bubble-md ul, .bubble-md ol, .bubble-md pre, .bubble-md blockquote, .bubble-md table { margin: 0 0 0.6em; }
+.bubble-md ul, .bubble-md ol { padding-inline-start: 1.4em; }
+.bubble-md h1, .bubble-md h2, .bubble-md h3, .bubble-md h4 { margin: 0.8em 0 0.4em; font-size: 1em; font-weight: 650; }
+.bubble-md code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.92em;
+  background: var(--bg-tint); border-radius: 4px; padding: 0.1em 0.3em; }
+.bubble-md pre { overflow-x: auto; background: var(--bg-tint); border-radius: var(--r-2, 8px); padding: 10px 12px; }
+.bubble-md pre code { background: none; padding: 0; }
+.bubble-md a { color: var(--accent, var(--brand)); }
+.bubble-md table { border-collapse: collapse; display: block; overflow-x: auto; }
+.bubble-md th, .bubble-md td { border: 1px solid var(--border); padding: 4px 8px; }
 `;
 
 function injectStyles() {
@@ -119,20 +133,59 @@ export async function mountMessages(host, profile = 'desktop') {
     : '';
   host.style.maskImage = mask;
   host.style.webkitMaskImage = mask;
-  list.replaceChildren();
-  for (const message of SAMPLES) {
-    const side = (message.role === 'user' ? spec.user : spec.agent) || {};
+  // One bubble per message; the API's assistant role is the agent side.
+  const createRow = (message) => {
+    const role = message.role === 'user' ? 'user' : 'agent';
+    const side = (role === 'user' ? spec.user : spec.agent) || {};
     const row = document.createElement('div');
-    row.className = `bubble-row bubble-row-${message.role}`;
+    row.className = `bubble-row bubble-row-${role}`;
+    if (message.id) row.dataset.messageId = message.id;
     const bubble = document.createElement('div');
-    bubble.className = `bubble bubble-${message.role}`;
+    bubble.className = `bubble bubble-${role}`;
     if (typeof side.max_width_pct === 'number') bubble.style.maxWidth = `${side.max_width_pct}%`;
     if (typeof side.radius_px === 'number') bubble.style.setProperty('--bubble-radius', `${side.radius_px}px`);
     if (paintSurface) paintSurface(bubble, side.surface || BUBBLE_DEFAULT);
-    bubble.textContent = message.text;
+    fillBubble(bubble, role, message.content ?? message.text ?? '');
     row.append(bubble);
-    list.append(row);
-  }
+    return row;
+  };
+  // Follows new messages only while the reader is at the bottom already.
+  const atBottom = () => host.scrollHeight - host.scrollTop - host.clientHeight < 48;
+  const toBottom = () => { host.scrollTop = host.scrollHeight; };
+
+  host.showTranscript = (messages) => {
+    list.replaceChildren(...messages.filter(shown).map(createRow));
+    host.dataset.transcript = 'session';
+    toBottom();
+  };
+  host.addMessage = (message) => {
+    if (!shown(message)) return;
+    const follow = atBottom();
+    const existing = message.id && list.querySelector(`[data-message-id="${CSS.escape(message.id)}"]`);
+    const row = createRow(message);
+    if (existing) existing.replaceWith(row);
+    else list.append(row);
+    if (follow) toBottom();
+  };
+  list.replaceChildren(...SAMPLES.map(createRow));
+  host.dataset.transcript = 'samples';
   host.dataset.mounted = 'yes';
   return host;
+}
+
+/* Public user and agent messages are shown; other roles wait for their own components. */
+function shown(message) {
+  return message && (message.role === 'user' || message.role === 'assistant' || message.role === 'agent');
+}
+
+/* Agent text is Markdown when the page has marked and DOMPurify (chat/session/session.js loads
+   them); everything else, and Markdown without them, is plain text with its line breaks. */
+function fillBubble(bubble, role, text) {
+  if (role === 'agent' && window.marked?.parse && window.DOMPurify?.sanitize) {
+    bubble.classList.add('bubble-md');
+    bubble.innerHTML = window.DOMPurify.sanitize(window.marked.parse(String(text), { gfm: true, breaks: true }));
+    for (const link of bubble.querySelectorAll('a[href]')) { link.target = '_blank'; link.rel = 'noopener noreferrer'; }
+    return;
+  }
+  bubble.textContent = String(text);
 }

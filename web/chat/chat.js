@@ -5,6 +5,7 @@ import { WEB_ASSET_VERSION } from '../shell/version.js';
 import { mountChatHeader } from './header/header.js';
 import { mountComposer } from './composer/composer.js';
 import { mountMessages } from './messages/messages.js';
+import { connectMainChat } from './session/session.js';
 
 const PARTIAL = new URL(`./chat.html?v=${WEB_ASSET_VERSION}`, import.meta.url);
 const SHELL_CONFIG = '/config/web/chat/chat-shell.json';
@@ -40,6 +41,7 @@ export async function mountChat(host, mount = 'desktop', agent = '') {
   if (host.dataset.chatMount === identity) return host;
   const response = await fetch(PARTIAL, { headers: { accept: 'text/html' } });
   if (!response.ok) throw new Error(`chat shell ${response.status}`);
+  host.disconnectChat?.();
   host.replaceChildren();
   host.innerHTML = await response.text();
   host.dataset.mounted = 'yes';
@@ -49,5 +51,10 @@ export async function mountChat(host, mount = 'desktop', agent = '') {
   await mountChatHeader(host.querySelector('.chat-panel-head'));
   await mountMessages(host.querySelector('#chat-messages'), host.dataset.profile);
   await mountComposer(host.querySelector('#composer'));
+  // The surface draws first; the session attaches when it answers. Until the session panel
+  // chooses one, every chat shows the default agent's Main Chat.
+  void connectMainChat(host, agent || 'shared_default')
+    .then((disconnect) => { host.disconnectChat = disconnect; })
+    .catch((error) => console.warn('chat: session unavailable', error));
   return host;
 }

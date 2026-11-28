@@ -14,7 +14,7 @@ export async function start(mount) {
       `${SHARED}models/delete-control.css`, `${SHARED}skeleton/skeleton.css`],
   });
   // Loaded here, not at import, so the start page's title shows before the table code arrives.
-  const [{ mountSessionsPage }, me, agents] = await Promise.all([import('./mount.js'), api('/auth/me'), api('/agents')]);
+  const [{ mountSessionsPage }, me, agents] = await Promise.all([import('./mount.js'), api('/auth/me'), api('/models/agents')]);
   return mountSessionsPage(mount, {
     request: api,
     userId: me.user_id || me.user,

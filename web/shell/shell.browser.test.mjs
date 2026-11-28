@@ -38,7 +38,7 @@ function startServer(admin, missing = []) {
     if (url.pathname === '/api/v3/auth/me') {
       return send(200, JSON.stringify({ is_admin: admin, user_id: 'fixture', csrf_token: 'fixture' }));
     }
-    if (url.pathname === '/api/v3/agents') {
+    if (url.pathname === '/api/v3/models/agents') {
       return send(200, JSON.stringify({ agents: [{ id: 'fixture-agent', name: 'Fixture Agent', owned: true }] }));
     }
     // The shell reads its geometry from here; the fixture serves it so the measured
@@ -227,7 +227,7 @@ for (const viewport of VIEWPORTS) {
         const groups = await page.$$eval('.nav-group-title', (nodes) => nodes.map((node) => node.textContent));
         assert.deepEqual(groups, ['Administrator', 'Session Management', 'Agent Management', 'Wiki', 'Account']);
         const agentLabels = await page.$$eval('.nav-item .nav-label', (nodes) => nodes.map((node) => node.textContent));
-        assert.ok(agentLabels.includes('Fixture Agent'), 'agent from /api/v3/agents is listed');
+        assert.ok(agentLabels.includes('Fixture Agent'), 'agent from /api/v3/models/agents is listed');
         assert.ok(agentLabels.includes('New agent'), 'New agent entry is listed');
 
         // The shell is header, empty body and footer: three regions, nothing else.
