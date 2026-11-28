@@ -130,6 +130,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     canWrite: () => access.canManageQueue(), guard, note, keys, onSnapshot: (data) => onSnapshot(data),
   });
   applyExtras = (data) => {
+    // The header title follows the open session's run state (chat.js).
+    surface.dispatchEvent(new CustomEvent('chat:runs', { bubbles: true, detail: { runs: data.runs || [] } }));
     access.update(data);
     notices.update(data);
     appView.handle(data.app_view);

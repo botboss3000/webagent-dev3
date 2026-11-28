@@ -7,6 +7,7 @@ import { mountComposer } from './composer/composer.js';
 import { mountMessages } from './messages/messages.js';
 import { connectSession } from './session/session.js';
 import { api } from '../shell/api.js';
+import { isLive, setFlagCatalog } from '../../ui/chat/controls/session-dropdown/row.js';
 
 const PARTIAL = new URL(`./chat.html?v=${WEB_ASSET_VERSION}`, import.meta.url);
 const SHELL_CONFIG = '/config/web/chat/chat-shell.json';
@@ -106,10 +107,30 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   host.chatEvents?.abort();
   host.chatEvents = new AbortController();
   const { signal } = host.chatEvents;
+  // The header title draws the open session as the session list does: its list row on attach
+  // and whenever a run starts or settles (a new flag and notification), the live run between.
+  let row = null;
+  let live = false;
+  const showRow = () => host.querySelector('.chat-session-title')?.showSession?.(row);
+  const fetchRow = (id) => (transport?.request || api)('/sessions?status=active').then((listing) => {
+    setFlagCatalog(listing.flags);
+    const found = (listing.sessions || []).find((item) => item.id === id);
+    if (found && host.dataset.session === id) { row = found; showRow(); }
+  }).catch(() => {});
   host.addEventListener('chat:session', (event) => {
     const { session } = event.detail;
-    const label = host.querySelector('.chat-session-title-label');
-    if (label) label.textContent = session.main_chat ? 'Main Chat' : session.title || 'New Session';
+    row = session;
+    live = false;
+    showRow();
+    void fetchRow(session.id);
+  }, { signal });
+  host.addEventListener('chat:runs', ({ detail }) => {
+    if (!row) return;
+    const active = detail.runs.find((run) => isLive({ run_status: run.status }));
+    const status = active?.status || detail.runs[0]?.status;
+    if (status) row = { ...row, run_status: status, run_started_at: active ? active.created_at || row.run_started_at : null };
+    showRow();
+    if (!!active !== live) { live = !!active; void fetchRow(row.id); }
   }, { signal });
   host.addEventListener('chat:session-shelf', (event) => {
     void import('./session/shelf.js').then(({ openShelf }) => openShelf({

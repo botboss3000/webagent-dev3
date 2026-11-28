@@ -1,25 +1,42 @@
-/* Session title: a pill as tall as the other header controls that grows with its label and
-   truncates at the cell's width. */
+/* Session title: a pill holding the session list's two-line row (avatar, title and flag, note
+   and time) and a list icon. It grows with its text and truncates at the cell's width. */
 .chat-session-title {
   display: inline-flex;
   align-items: center;
-  max-width: min(60vw, 320px);
-  height: var(--control-size, 34px);
-  padding: 0 var(--space-3);
+  gap: var(--space-2);
+  width: min(70vw, 320px);
+  min-height: var(--control-size, 34px);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
   border: none;
   border-radius: var(--r-pill);
   color: var(--fg-1);
   font: inherit;
-  font-weight: 600;
+  text-align: left;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
 
-.chat-session-title-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.chat-session-title .srow-top .session-row-title-label {
+  font-weight: 600;
+}
+
+.chat-session-title .session-row-agent-icon {
+  border-radius: 50%;
+}
+
+/* A pinned session's avatar ring, as the Sessions page draws it. */
+.chat-session-title .sess-title-agent-warning {
+  box-shadow: 0 0 0 1.25px var(--warning), 0 0 4px rgba(var(--warning-rgb), 0.55);
+}
+
+.chat-session-title-list {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--fg-2);
+}
+
+.chat-session-title-list svg {
+  display: block;
 }
 
 .chat-session-title:focus-visible {
