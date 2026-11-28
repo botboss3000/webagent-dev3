@@ -70,7 +70,10 @@ export function openShelf({ agentId, current, select, trigger }) {
   list.append(status);
   shelf.append(head, list);
   document.body.append(backdrop, shelf);
-  requestAnimationFrame(() => shelf.classList.add('is-open'));
+  // A forced layout gives the closed position a frame to slide from; requestAnimationFrame
+  // is not used because a hidden tab never runs it.
+  shelf.getBoundingClientRect();
+  shelf.classList.add('is-open');
   trigger?.setAttribute('aria-expanded', 'true');
 
   const timer = setInterval(() => tickTimes(list), 1000);
