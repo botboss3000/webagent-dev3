@@ -93,6 +93,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     panels.runs(data.runs || []);
     panels.components(data.components);
   };
+  // Set first: the transcript's attachment links name the session.
+  surface.dataset.session = session.id;
   await client.open(
     session.id,
     (data) => {

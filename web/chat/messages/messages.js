@@ -149,6 +149,7 @@ export async function mountMessages(host, profile = 'desktop') {
     if (typeof side.radius_px === 'number') bubble.style.setProperty('--bubble-radius', `${side.radius_px}px`);
     if (paintSurface) paintSurface(bubble, side.surface || BUBBLE_DEFAULT);
     fillBubble(bubble, role, message.content ?? message.text ?? '');
+    appendAttachments(bubble, message.attachments, host.closest('[data-session]')?.dataset.session);
     row.append(bubble);
     return row;
   };
@@ -177,6 +178,35 @@ export async function mountMessages(host, profile = 'desktop') {
 }
 
 /* Public user and agent messages are shown; other roles wait for their own components. */
+/* A message's files, as the old message view drew them: images as tiles that open full size,
+   other files as named download links. Content is read with the session cookie. */
+function appendAttachments(bubble, files, sessionId) {
+  if (!Array.isArray(files) || !files.length || !sessionId) return;
+  const row = document.createElement('div');
+  row.className = 'chat-attachments';
+  for (const file of files) {
+    if (typeof file?.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(file.id)) continue;
+    const link = document.createElement('a');
+    link.href = `/api/v3/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(file.id)}/content`;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    const name = file.name || 'Attachment';
+    const image = file.preview === true || /^image\//i.test(file.media_type || '') || /\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/i.test(name);
+    if (image) {
+      link.className = 'chat-attachment-image';
+      link.title = name;
+      const img = Object.assign(document.createElement('img'), { alt: name, loading: 'lazy', decoding: 'async', src: link.href });
+      link.append(img);
+    } else {
+      link.className = 'chat-attachment-file';
+      link.textContent = name;
+      link.download = name;
+    }
+    row.append(link);
+  }
+  if (row.childElementCount) bubble.append(row);
+}
+
 function shown(message) {
   return message && (message.role === 'user' || message.role === 'assistant' || message.role === 'agent');
 }

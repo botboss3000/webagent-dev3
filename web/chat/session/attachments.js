@@ -11,7 +11,7 @@ const CSS = new URL('./attachments.css', import.meta.url).href;
 export function mountAttachments({ surface, band, sessionId, client }) {
   if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: CSS }));
   const bar = document.createElement('div');
-  bar.className = 'chat-attachments';
+  bar.className = 'chat-staged-files';
   bar.style.display = 'none';
   band.append(bar);
   let items = [];
