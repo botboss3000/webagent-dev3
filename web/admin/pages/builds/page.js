@@ -1,16 +1,12 @@
-// Administrator builds page: placeholder. Gated by the web/admin/ folder.
+// Builds, moved from ui/main-panel/Administrator/builds/ (with app/builds.js and the scheduler
+// panel); that folder now holds a stub that re-exports this start. Gated by web/admin/.
 
-export const meta = {
-  title: 'Builds',
-  note: 'Placeholder',
-};
+import { mountPageAssets } from '../../../shell/page-assets.js';
+import { start as startBuilds } from './builds-page.js';
 
-export function render(host) {
-  const card = document.createElement('div');
-  card.className = 'card';
-  const hint = document.createElement('p');
-  hint.className = 'card-hint';
-  hint.textContent = 'Broker jobs and releases will be listed here.';
-  card.append(hint);
-  host.append(card);
+export const meta = { title: 'Builds' };
+
+export async function start(mount) {
+  await mountPageAssets(mount, import.meta.url, { css: ['builds.css'] });
+  return startBuilds(mount);
 }

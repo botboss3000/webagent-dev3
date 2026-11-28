@@ -14,7 +14,7 @@ page the app keeps has moved here, `ui/` is deleted.
 - Pages move, they are not copied: a page's files go to `web/pages/<id>/` (administrator
   pages to `web/admin/pages/<id>/`), its `page.js` exports `start(mount)` and loads its own
   HTML and CSS with `shell/page-assets.js`, and `ui/main-panel/<page>/` keeps only `page.json`
-  and a one-line stub entry: `export { start } from '/web/pages/<id>/page.js';`. The new shell
+  and a one-line stub entry: `export { start } from '../../../web/pages/<id>/page.js';` (relative, so Node tests resolve it too). The new shell
   starts a moved page once and keeps its mount, as the old shell did.
 - Colours come from `shell/tokens.css`. Each theme sets three base colours (`--bg-0`,
   `--fg-1`, `--brand`) and mix strengths; every other surface, border, text and accent

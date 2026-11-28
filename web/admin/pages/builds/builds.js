@@ -1,6 +1,6 @@
 'use strict';
-import {schedulerPanel} from '../builds/scheduler.js';
-import {readLoops, paintLoopsStrip} from './pages/dashboard/loops.js';
+import {schedulerPanel} from './scheduler.js';
+import {readLoops, paintLoopsStrip} from '../dashboard/loops.js';
 
 // Operator tasks carry their provenance at the end of the summary:
 // "[origin=claude-code; session=<session name>; session_id=<id>]". Only the session name is shown.

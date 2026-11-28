@@ -159,6 +159,7 @@ function renderNav() {
         { iconName: 'cpu', label: 'Models', href: '#/admin/models' },
         { iconName: 'settings', label: 'Settings', href: '#/admin/settings' },
         { iconName: 'hammer', label: 'Builds', href: '#/admin/builds' },
+        { iconName: 'server', label: 'Host Admin', href: '#/admin/host-admin' },
         { iconName: 'chart', label: 'Session metrics', href: '#/session-metrics' },
         { iconName: 'layers', label: 'Components', href: '/web/admin/gallery/' },
       ]),
