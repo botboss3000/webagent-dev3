@@ -255,6 +255,33 @@ class ControlTests(unittest.TestCase):
             c.weigh_build_slices({"container_capacity":{"builds":{"cpu_weight":50}}})
             self.assertEqual(3,run.call_count)
             with self.assertRaises(ValueError):c.weigh_build_slices({"container_capacity":{"builds":{"cpu_weight":0}}})
+    def test_build_slices_get_the_lowest_disk_weight_with_iocost_on(self):
+        import tempfile
+        from unittest.mock import patch
+        c=control.Control({"instance":"development","state_root":"/srv/jobs"})
+        names=("webagent.slice","webagent-build.slice","webagent-build-development.slice")
+        with patch.object(control,"state_disk",return_value="259:0"),patch.object(control,"enable_iocost",return_value="enabled 259:0")as iocost,patch.object(control.subprocess,"run")as run:
+            c.weigh_build_io({})
+            c.weigh_build_io({"container_capacity":{"builds":{"io_weight":1}}})
+        iocost.assert_called_once_with("259:0");self.assertEqual("enabled 259:0",c.iocost)
+        self.assertEqual([["systemctl","set-property","--runtime",name,"IOWeight=1"]for name in names],[call.args[0]for call in run.call_args_list])
+        with patch.object(control,"enable_iocost")as iocost,patch.object(control.subprocess,"run")as run:
+            c.weigh_build_io({"container_capacity":{"builds":{"io_weight":None}}})
+            self.assertEqual((0,0),(run.call_count,iocost.call_count))
+            with self.assertRaises(ValueError):c.weigh_build_io({"container_capacity":{"builds":{"io_weight":0}}})
+        # iocost: only a MAJ:MIN disk; written once; an unwritable file never raises.
+        with tempfile.TemporaryDirectory()as root:
+            qos=Path(root)/"io.cost.qos";qos.write_text("")
+            self.assertEqual("enabled 259:0",control.enable_iocost("259:0",qos));self.assertEqual("259:0 enable=1\n",qos.read_text())
+            qos.write_text("259:0 enable=1 ctrl=auto rpct=0.00\n");self.assertEqual("on 259:0",control.enable_iocost("259:0",qos))
+            self.assertEqual("no single disk",control.enable_iocost(None,qos));self.assertEqual("no single disk",control.enable_iocost("x; rm",qos))
+            self.assertTrue(control.enable_iocost("259:0",Path(root)/"missing"/"qos").startswith("unavailable"))
+            # LV -> dm-crypt -> partition -> whole disk; a layer over two devices has no single disk.
+            base=Path(root)/"sys";disk=base/"nvme0n1";part=disk/"nvme0n1p3";crypt=base/"dm-0";lv=base/"dm-1";raid=base/"md0"
+            for d in (part,crypt/"slaves",lv/"slaves",raid/"slaves"):d.mkdir(parents=True)
+            (part/"partition").write_text("3");(crypt/"slaves"/"nvme0n1p3").symlink_to(part);(lv/"slaves"/"dm-0").symlink_to(crypt)
+            (raid/"slaves"/"a").symlink_to(crypt);(raid/"slaves"/"b").symlink_to(part)
+            self.assertEqual(disk.resolve(),control.whole_disk(lv));self.assertIsNone(control.whole_disk(raid))
     def test_build_slices_yield_fully_to_the_app_by_default(self):
         # Stream D1: with no setting the build slices get CPUWeight=idle (cgroup cpu.idle) on every
         # ancestor; a number switches back to an ordinary weight; any other text is refused.

@@ -23,6 +23,32 @@ def host_memory():
     for line in Path("/proc/meminfo").read_text().splitlines():
         key,raw=line.split(":",1);values[key]=int(raw.split()[0])*1024
     return values
+def whole_disk(block):
+    """The whole-disk sysfs block folder under block, through device-mapper/LVM layers and partitions; None when a
+    layer spans several devices (no single disk to weigh)."""
+    block=Path(block).resolve()
+    for _ in range(8):
+        slaves=sorted((block/"slaves").iterdir())if(block/"slaves").is_dir()else[]
+        if not slaves:break
+        if len(slaves)>1:return None
+        block=slaves[0].resolve()
+    return block.parent if(block/"partition").exists()else block
+def state_disk(path):
+    """MAJ:MIN of the whole disk holding path, or None."""
+    try:
+        dev=os.stat(path).st_dev
+        disk=whole_disk("/sys/dev/block/%d:%d"%(os.major(dev),os.minor(dev)))
+        return (disk/"dev").read_text().strip()if disk else None
+    except OSError:return None
+def enable_iocost(disk,qos=Path("/sys/fs/cgroup/io.cost.qos")):
+    """Switch the iocost controller on for one disk (default cost model, `ctrl=auto`); returns what happened."""
+    if not disk or not re.fullmatch(r"\d+:\d+",disk):return "no single disk"
+    try:
+        rows={line.split()[0]:line for line in qos.read_text().splitlines()if line.strip()}
+        if "enable=1"in rows.get(disk,"").split():return "on "+disk
+        qos.write_text(disk+" enable=1\n")
+        return "enabled "+disk
+    except OSError as error:return "unavailable: "+str(error)[:120]
 # Protected cgroup controls. Config: build-service/scheduler-defaults.json -> mode, reserve_bytes, reserve_percent; installation overrides at restart.
 class Control:
     """Resolve cgroups from exact Docker identities and reject all non-scheduler targets."""
@@ -58,6 +84,7 @@ class Control:
         if required is not None and(type(required)is not int or required<=0 or required>memory["MemTotal"]):raise ValueError("Invalid aggregate reservation")
         subprocess.run(["systemctl","start",self.slice],check=True,timeout=5,stdout=subprocess.DEVNULL)
         self.weigh_build_slices(policy)
+        self.weigh_build_io(policy)
         pool=self.pool();current=int((pool/"memory.current").read_text())if(pool/"memory.current").exists()else 0
         budget=min(memory["MemTotal"]-reserve,current+max(0,memory["MemAvailable"]-reserve))
         if required is not None and required>budget:return {"admitted":False,"memory_budget":budget,"reserve":reserve}
@@ -85,6 +112,21 @@ class Control:
         for count in range(1,len(parts)+1):
             subprocess.run(["systemctl","set-property","--runtime","-".join(parts[:count])+".slice","CPUWeight="+str(weight)],check=True,timeout=5,stdout=subprocess.DEVNULL)
         self.build_weight=weight
+    def weigh_build_io(self,policy):
+        """Give build jobs the lowest disk weight (container_capacity.builds.io_weight, default 1; null = off) on the
+        build slice and each ancestor, like the processor weight. This host's NVMe runs the `none` scheduler, which
+        ignores io.weight unless the kernel's iocost controller is on for that disk (2026-11-27: the app logged
+        "database is locked" while builds wrote), so iocost is switched on for the disk under the state root first.
+        If that fails the weight is set but not enforced; a build never stops for it."""
+        weight=((policy.get("container_capacity")or{}).get("builds")or{}).get("io_weight",1)
+        if weight is None:return
+        if type(weight)is not int or not 1<=weight<=10000:raise ValueError("Invalid build disk weight")
+        if getattr(self,"build_io_weight",None)==weight:return
+        self.iocost=enable_iocost(state_disk(self.config.get("state_root","/")))
+        parts=self.slice[:-len(".slice")].split("-")
+        for count in range(1,len(parts)+1):
+            subprocess.run(["systemctl","set-property","--runtime","-".join(parts[:count])+".slice","IOWeight="+str(weight)],check=True,timeout=5,stdout=subprocess.DEVNULL)
+        self.build_io_weight=weight
     def seal(self,args,group,phase,identity):
         """Seal only an already enforced zero-swap cap into its exact transient unit."""
         if phase not in {"compile_test","compile_release","compile_linked","plugin_compile","plugin_test","package"}:

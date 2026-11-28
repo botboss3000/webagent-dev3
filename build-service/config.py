@@ -58,7 +58,9 @@ def container_capacity(policy):
   result[role]=value
  builds={**defaults["builds"],**given.get("builds",{})}
  # "idle" (the default) is systemd's CPUWeight=idle: builds take only processor time the app leaves.
- if set(builds)!={"cpu_weight"}or builds["cpu_weight"]!="idle"and(type(builds["cpu_weight"])is not int or not 1<=builds["cpu_weight"]<=10000):raise ValueError("Invalid container capacity: builds")
+ if set(builds)!={"cpu_weight","io_weight"}or builds["cpu_weight"]!="idle"and(type(builds["cpu_weight"])is not int or not 1<=builds["cpu_weight"]<=10000):raise ValueError("Invalid container capacity: builds")
+ # io_weight: build slices' disk weight (systemd IOWeight, enforced through iocost); null leaves disk sharing untouched.
+ if builds["io_weight"]is not None and(type(builds["io_weight"])is not int or not 1<=builds["io_weight"]<=10000):raise ValueError("Invalid container capacity: builds")
  result["builds"]=builds
  return result
 def runc_cpu_weight(shares):
