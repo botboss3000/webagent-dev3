@@ -1669,9 +1669,10 @@ body.light-mode .sess-agent-badge {
 /* The page fills the panel instead of growing it: the toolbar, chart and footer stay put and
    only the table area scrolls, both ways, with its sideways bar at the panel's bottom edge
    rather than below the last row. The mount is a plain block from the shell, so it takes the
-   panel's height itself; [hidden] has to beat its display. */
-#tab-agents.page-mount { display:flex; flex-direction:column; height:100%; min-height:0; }
-#tab-agents.page-mount[hidden] { display:none; }
+   panel's height itself, outweighing page-compat.css's #tab-agents block/auto rule (also
+   !important), and [hidden] has to beat that display. */
+#tab-agents.page-mount { display:flex !important; flex-direction:column; height:100% !important; min-height:0; overflow:hidden !important; }
+#tab-agents.page-mount[hidden] { display:none !important; }
 #tab-agents.page-mount > * { flex-shrink:0; }
 #tab-agents.page-mount > #sessions-table-wrap { flex:1 1 0; }
 #sessions-footer, #sessions-footer-dock { background:var(--bg-1); }
