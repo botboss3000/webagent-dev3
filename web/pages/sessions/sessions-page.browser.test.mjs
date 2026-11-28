@@ -61,7 +61,9 @@ let browser;try{
  assert.equal(await page.locator('.session-row-title-label').first().innerText(),'Beta');
  assert.equal(await page.evaluate(()=>fixture.calls.some(p=>p.includes('/api/v1'))),false);
  await page.setViewportSize({width:390,height:780});await page.waitForTimeout(100);
- assert.equal(await page.locator('#sessions-table-wrap').evaluate(n=>n.scrollWidth<=n.clientWidth+2),true);
+ // Narrow: the title fills the view and the data columns sit to its right, reached by scrolling sideways.
+ const narrow=await page.locator('#sessions-table-wrap').evaluate(n=>({narrow:n.classList.contains('narrow'),scroll:n.scrollWidth,client:n.clientWidth,title:n.querySelector('th.col-title').offsetWidth,cost:getComputedStyle(n.querySelector('td.col-cost')).display}));
+ assert.ok(narrow.narrow&&narrow.scroll>narrow.client+2&&narrow.title<=narrow.client+2&&narrow.cost==='table-cell',JSON.stringify(narrow));
  await page.evaluate(()=>document.body.classList.add('light-mode'));
  await page.locator('#sessions-search-input').fill('');await page.waitForTimeout(250);
  await page.evaluate(()=>fixture.controller.destroy());const before=await page.evaluate(()=>fixture.calls.length);await page.evaluate(()=>window.dispatchEvent(new Event('v3:sessions-changed')));await page.waitForTimeout(100);assert.equal(await page.evaluate(()=>fixture.calls.length),before);

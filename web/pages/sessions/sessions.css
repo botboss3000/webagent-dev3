@@ -1251,19 +1251,18 @@ body.light-mode .sess-agent-badge {
   max-width: var(--sessions-title-width) !important;
 }
 
-/* In title-only mode, the relative time belongs inside the title row alongside
-   More and Delete. Hide the separate desktop data columns so none can claim
-   the right edge of the mobile scrollport. */
+/* In narrow mode the relative time and status sit inside the title row, so
+   only their own columns are hidden. The data columns stay to the right of the
+   view-wide title; the fixed-layout table grows to their total width and the
+   table area scrolls sideways to reveal them. */
 #sessions-table-wrap.narrow #sessions-table .col-status,
-#sessions-table-wrap.narrow #sessions-table .col-links,
-#sessions-table-wrap.narrow #sessions-table .col-msgs,
-#sessions-table-wrap.narrow #sessions-table .col-tokens_in,
-#sessions-table-wrap.narrow #sessions-table .col-tokens_out,
-#sessions-table-wrap.narrow #sessions-table .col-cache_writes,
-#sessions-table-wrap.narrow #sessions-table .col-cost,
-#sessions-table-wrap.narrow #sessions-table .col-duration,
 #sessions-table-wrap.narrow #sessions-table .col-updated {
   display: none !important;
+}
+/* Narrow mode reaches the data columns by scrolling, so the screen-width
+   hiding above does not apply to them. */
+#sessions-table-wrap.narrow #sessions-table :is(.col-resp-hide-600, .col-resp-hide-900, .col-resp-hide-1100) {
+  display: table-cell;
 }
 
 /* ── Mobile mode: larger type ───────────────────────────────────────────
@@ -1670,8 +1669,10 @@ body.light-mode .sess-agent-badge {
    only the table area scrolls, both ways, with its sideways bar at the panel's bottom edge
    rather than below the last row. The mount is a plain block from the shell, so it takes the
    panel's height itself, outweighing page-compat.css's #tab-agents block/auto rule (also
-   !important), and [hidden] has to beat that display. */
-#tab-agents.page-mount { display:flex !important; flex-direction:column; height:100% !important; min-height:0; overflow:hidden !important; }
+   !important), and [hidden] has to beat that display. The table and footer run to the panel's
+   edges, so the same rule drops page-compat's 12px padding and the shared row's top margin. */
+#tab-agents.page-mount { display:flex !important; flex-direction:column; height:100% !important; min-height:0; overflow:hidden !important; padding:0 !important; }
+#tab-agents.page-mount > #sessions-footer-dock { margin-top:0; }
 #tab-agents.page-mount[hidden] { display:none !important; }
 #tab-agents.page-mount > * { flex-shrink:0; }
 #tab-agents.page-mount > #sessions-table-wrap { flex:1 1 0; }
