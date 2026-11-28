@@ -275,7 +275,8 @@ diagnostics database lives in `/state/diagnostics/`; these hold only with the wo
 
 ## 4. Validating the maximum number of active users
 
-This section gives the **method** only. The results table is filled in by a later validation.
+This section gives the **method**, and the measured delayed-model results of 11-27 on the test
+machine ("Results, delayed model" below). The instant-model table is still to be filled in.
 
 **Definitions.** A *run in progress* is an agent run queued, running or waiting for a tool. An
 *active user* is someone who sends messages and reads replies in a given period. The server's
@@ -324,6 +325,60 @@ repository yet; until it is, any script that uses the app API as above works.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Development, 12 threads, 31 GB | — | — | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured |
 | Small cloud, 2 threads, 4 GB | — | — | not yet measured | not yet measured | not yet measured | not yet measured | not yet measured |
+
+**Results, delayed model (measured 11-27 on the test machine).** All numbers are **measured**
+unless marked *estimate*. Shares of processor time come from `perf` samples of one loop process.
+
+- **Test conditions:**
+  - Test machine ("sidekick"): Intel i7-10710U, 6 cores / 12 threads, 15.7 GB. It runs an isolated
+    copy of the app (its own data) and the load generator (at most 0.11 core).
+  - Load: `loadtest` model with a 10 s model wait per call, about 4-5 model calls and some tool
+    calls per run.
+  - Each simulated user thinks 2 x its previous run's time before sending again (closed loop), so
+    the offered load falls when runs get slower.
+  - Each level: a 60 s ramp and a 300 s hold. Pass rule: start p90 at most 5 s, and completed runs
+    within 10 % of the offered load.
+  - API task limit 2,048 in every level. Loop container task limit max(1024, 512 x loops), so
+    2,048 at 4 loops and 3,072 at 6.
+  - Storage pools: as shipped up to 250 users, 384x4 at 300 users, 512x4 at 350 users and above.
+- **Core-s per run:** the loop container's processor time over the hold ÷ runs completed.
+
+| Release | Loops | Users | Runs a minute | Start p90 | Pass | Loop cores | API cores | Loop core-s per run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| before the catalog fix (2e6e67ed) | 4 | 200 | 82.6-82.8 | 16.0-18.0 s | no | 3.30-3.37 | 0.78-0.79 | 2.40-2.45 |
+| after (20fc4d05) | 4 | 200 | 120.8 | 0.55 s | yes | 2.02 | 0.72 | 1.00 |
+| after (20fc4d05) | 4 | 250 | 149.2 | 1.02 s | yes | 2.67 | 0.90 | 1.07 |
+| after (20fc4d05) | 4 | 300 | 160.4 | 1.57 s | yes | 3.26 | 1.10 | 1.22 |
+| after (0d5d0396) | 4 | 200 | 121.0 | 0.56 s | yes | 1.97 | 0.74 | 0.98 |
+| after (0d5d0396) | 4 | 400 | 157.6 | 15.46 s | no | 3.94 | 1.61 | 1.50 |
+| after (0d5d0396) | 6 | 350 | 192.8 | 0.67 s | yes | 3.93 | 1.36 | 1.22 |
+| after (0d5d0396) | 6 | 375 | 195.0 | 1.85 s | yes | 4.57 | 1.58 | 1.41 |
+| after (0d5d0396) | 6 | 400 | 200.4 | 6.79 s | no (narrowly) | 4.53 | 1.63 | 1.35 |
+
+- **The releases:**
+  - The "catalog fix" (commit 20fc4d05) stopped the run step from copying the whole tool-schema
+    list once per tool name. That copying was about 40 % of a loop's processor time.
+  - 0d5d0396 adds one installed-tool read per run step and one live-version computation per
+    source check. At 200 users it measured -2 % core-s per run, within run-to-run noise.
+- **Before the catalog fix,** this machine's 4-loop maximum was **150 users**, with a plateau of
+  about 82.6 runs a minute. The 150-user figure is *read*, from the 11-27 series of the session
+  "Loop lock work" on 2d7e742b (150 users: 84.4 runs a minute).
+- **Maximum users that passed:** 300 at 4 loops; **375 at 6 loops** (400 failed narrowly).
+- **Core-s per run rises with load:** 0.98-1.00 at 200 users, 1.07 at 250, 1.22 at 300-350,
+  1.35-1.50 at 375-400.
+
+**What limits each configuration (measured):**
+- **4 loops: the loops' own processor time.** At 400 users the four loops used 3.94 cores, about
+  one core each, which is one loop's ceiling. Completed runs stay at about 158-160 a minute from
+  300 to 400 users.
+- **6 loops: the whole 12-thread test machine.** At 375-400 users the host's 1-minute load
+  reached 13-14.5 on 12 threads. The loops (4.5 cores), the API (1.6 cores), the generator and
+  the system share it.
+- **Not the task limits.** Peaks: API 1,356 of 2,048 tasks; loop container 1,460 of 3,072 at
+  6 loops and 1,318 of 2,048 at 4 loops. Account-database pools: no waiting and no wait timeouts
+  in the counters.
+- **Other machines:** with more processor threads, more loops would raise the ceiling until the
+  next limit (*estimate*, not measured).
 
 ## 4a. The loop's shared-database writer: what a crash can lose
 
