@@ -105,6 +105,9 @@ async fn codebase_admin_supplies(app: &App, sid: &str, run: &Value, name: &str) 
     let mut scoped = app.clone();
     scoped.store = app.store.for_agent(&agent).await?;
     let (_, visibility, state) = ability_controls(&scoped, sid).await?;
+    // A modes or Main Chat read error still withholds the grant, as when `ability_controls`
+    // read the full mode (statement reduction S2 item 3).
+    session_mode(&scoped, sid).await?;
     let loaded = &run["loaded_abilities"];
     if !scoped
         .abilities

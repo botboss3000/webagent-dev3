@@ -108,7 +108,7 @@ impl<
         } else {
             None
         };
-        let (_, settings, _) = app.ability_controls(sid).await?;
+        let settings = app.ability_settings(sid).await?;
         Ok(crate::digest(&json!([
             policy,
             template,
@@ -141,9 +141,6 @@ impl<
         &'a self,
         sid: &'a str,
     ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
-        async move {
-            let (_, settings, _) = self.ability_controls(sid).await?;
-            Ok(settings)
-        }
+        async move { self.ability_settings(sid).await }
     }
 }

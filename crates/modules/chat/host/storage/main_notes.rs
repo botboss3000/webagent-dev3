@@ -29,6 +29,38 @@ impl Store {
     // Journal recovery has independent SQL transactions. Keep its future on
     // the heap rather than growing every model/context caller's async frame.
     pub(crate) async fn main_chat_state(&self) -> Result<Value> {
+        // Statement reduction S2 item 7: the pending-journal marker, the state and the notes
+        // high-water mark in one statement (one committed snapshot) instead of three or four.
+        // When no journal is pending and no notes wait to be emitted, that snapshot is the
+        // answer; otherwise recovery and emission run exactly as before.
+        let (pending, state, emitted): (i64, Option<Vec<u8>>, Option<Vec<u8>>) = sqlx::query_as(
+            "SELECT EXISTS(SELECT 1 FROM docs WHERE key=?1),
+                (SELECT value FROM docs WHERE key=?2),
+                (SELECT value FROM docs WHERE key='main_notes_emitted')",
+        )
+        .bind(PENDING)
+        .bind(KEY)
+        .fetch_one(&self.agent_pool)
+        .await?;
+        if pending == 0 {
+            let state = state.map(|raw| self.unseal(&raw)).transpose()?;
+            let quiet = match &state {
+                None => true,
+                Some(state) => {
+                    let through = emitted
+                        .map(|raw| self.unseal(&raw))
+                        .transpose()?
+                        .and_then(|value| value.as_u64())
+                        .unwrap_or(0);
+                    state["notes_version"].as_u64().unwrap_or(0) <= through
+                }
+            };
+            if quiet {
+                let mut state = state.unwrap_or_else(crate::main_chat::empty);
+                state["agent_id"] = json!(self.agent_id);
+                return Ok(state);
+            }
+        }
         Box::pin(self.reconcile_main_chat()).await?;
         let mut state = self
             .main_chat_raw(KEY)

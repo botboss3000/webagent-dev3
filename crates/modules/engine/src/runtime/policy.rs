@@ -79,6 +79,39 @@ impl<
         }
         Ok(value)
     }
+    /// The session mode's revision with the check [`Self::session_mode`] applies to it. The
+    /// agent's modes and the Main Chat schedule approval are not read: the revision does not
+    /// depend on them (statement reduction S2 item 3). Callers that need the mode itself call
+    /// `session_mode`, which reads them as before. `ability_controls_for` resolves the session's
+    /// agent right after, so a session without one is still refused there.
+    pub async fn session_mode_revision(&self, sid: &str) -> Result<u64> {
+        let value = self
+            .store
+            .get(&format!("session_mode:{sid}"))
+            .await?
+            .unwrap_or_else(default_session_mode);
+        value["revision"]
+            .as_u64()
+            .ok_or_else(|| anyhow!("Invalid session capability mode"))
+    }
+    /// The visibility `ability_controls` returns, for a caller that reads only the agent's
+    /// ability settings (tool result deduplication): the mode and the ability state are not
+    /// read (statement reduction S2 item 6). The caller's access is still read as
+    /// `ability_controls` reads it, so an access error still fails the call where it did.
+    /// The capability decoration (`_capability_exposure`) is left out; no setting reads it.
+    pub async fn ability_settings(&self, sid: &str) -> Result<Value> {
+        let settings = self.session_agent_abilities(sid).await?;
+        let agent = self.session_agent_id(sid).await?;
+        self.chat
+            .live_access(
+                self.store.records(),
+                self.store.current_user_id(),
+                sid,
+                &agent,
+            )
+            .await?;
+        Ok(settings)
+    }
     pub async fn ability_controls(&self, sid: &str) -> Result<(u64, Value, Value)> {
         self.ability_controls_for(sid, self.store.current_user_id())
             .await
@@ -88,9 +121,7 @@ impl<
         sid: &str,
         requester: &str,
     ) -> Result<(u64, Value, Value)> {
-        let mode_revision = self.session_mode(sid).await?["revision"]
-            .as_u64()
-            .expect("session_mode validates a numeric revision");
+        let mode_revision = self.session_mode_revision(sid).await?;
         let mut visibility = self.session_agent_abilities(sid).await?;
         let agent = self.session_agent_id(sid).await?;
         let access = self
