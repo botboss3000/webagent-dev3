@@ -341,6 +341,8 @@ unless marked *estimate*. Shares of processor time come from `perf` samples of o
   - API task limit 2,048 in every level. Loop container task limit max(1024, 512 x loops), so
     2,048 at 4 loops and 3,072 at 6.
   - Storage pools: as shipped up to 250 users, 384x4 at 300 users, 512x4 at 350 users and above.
+  - The 11-28 levels above 400 users: 800 test accounts, API task limit 3,072, storage pools
+    768x4 at 4 loops and 1,024x4 at 6.
 - **Core-s per run:** the loop container's processor time over the hold ÷ runs completed.
 
 | Release | Loops | Users | Runs a minute | Start p90 | Pass | Loop cores | API cores | Loop core-s per run |
@@ -354,28 +356,47 @@ unless marked *estimate*. Shares of processor time come from `perf` samples of o
 | after (0d5d0396) | 6 | 350 | 192.8 | 0.67 s | yes | 3.93 | 1.36 | 1.22 |
 | after (0d5d0396) | 6 | 375 | 195.0 | 1.85 s | yes | 4.57 | 1.58 | 1.41 |
 | after (0d5d0396) | 6 | 400 | 200.4 | 6.79 s | no (narrowly) | 4.53 | 1.63 | 1.35 |
+| slot indexes (0d6a5585) | 4 | 200 | 121.6 | 0.53 s | yes | 1.38 | 0.58 | 0.68 |
+| slot indexes (0d6a5585) | 4 | 400 | 222.2 | 2.53 s | yes | 3.24 | 1.25 | 0.88 |
+| slot indexes + S2 (716c724) | 4 | 450 | 231.6 | 6.15 s | no (narrowly) | 3.37 | 1.40 | 0.87 |
+| slot indexes + S2 (fac7e58) | 4 | 500 | 204.2 | 22.6 s | no | 3.49 | 1.70 | 1.03 |
+| slot indexes + S2 (716c724) | 6 | 500 | 277.6 | 1.64 s | yes | 4.38 | 1.70 | 0.95 |
+| slot indexes + S2 (716c724) | 6 | 550 | 278.6 | 6.15 s | no (narrowly) | 4.61 | 1.85 | 0.99 |
 
 - **The releases:**
   - The "catalog fix" (commit 20fc4d05) stopped the run step from copying the whole tool-schema
     list once per tool name. That copying was about 40 % of a loop's processor time.
   - 0d5d0396 adds one installed-tool read per run step and one live-version computation per
     source check. At 200 users it measured -2 % core-s per run, within run-to-run noise.
+  - 0d6a5585 (measured 11-28) adds three indexes to the run-slot table, which keeps every
+    released slot. Seven run-path statements had read that table whole (6-7 ms each at 86,843
+    rows): the slot reconcile at each run end, each claim's place in line and each admission's
+    next sequence number. Loop core-s per run fell about 30 % at 200 users and 40 % at 400.
+  - fac7e58 and 716c724 add the "Statement reduction S2" changes on top of the indexes (fewer
+    statements per access check). The levels above 400 users ran on those two releases; each
+    row names its release.
 - **Before the catalog fix,** this machine's 4-loop maximum was **150 users**, with a plateau of
   about 82.6 runs a minute. The 150-user figure is *read*, from the 11-27 series of the session
   "Loop lock work" on 2d7e742b (150 users: 84.4 runs a minute).
-- **Maximum users that passed:** 300 at 4 loops; **375 at 6 loops** (400 failed narrowly).
+- **Maximum users that passed:** before the slot indexes, 300 at 4 loops and 375 at 6 loops.
+  After them, **400 at 4 loops** (450 failed narrowly) and **500 at 6 loops** (550 failed
+  narrowly; completed runs level off at about 278 a minute).
 - **Core-s per run rises with load:** 0.98-1.00 at 200 users, 1.07 at 250, 1.22 at 300-350,
   1.35-1.50 at 375-400.
 
 **What limits each configuration (measured):**
-- **4 loops: the loops' own processor time.** At 400 users the four loops used 3.94 cores, about
-  one core each, which is one loop's ceiling. Completed runs stay at about 158-160 a minute from
-  300 to 400 users.
+- **4 loops: the loops' own processor time.** Before the slot indexes, at 400 users the four
+  loops used 3.94 cores, about one core each, which is one loop's ceiling. Completed runs stayed
+  at about 158-160 a minute from 300 to 400 users. After the indexes, 400 users used 3.24 cores
+  and passed. At 450-500 users the loops used 0.84-0.87 core each and the host's 1-minute load
+  was 10.8-13.6, so the loops and the rest of the machine both run close to full.
 - **6 loops: the whole 12-thread test machine.** At 375-400 users the host's 1-minute load
   reached 13-14.5 on 12 threads. The loops (4.5 cores), the API (1.6 cores), the generator and
-  the system share it.
+  the system share it. After the indexes the same holds at 550 users: load 15.8, with the loops at
+  0.77 core each, below one loop's one-core ceiling.
 - **Not the task limits.** Peaks: API 1,356 of 2,048 tasks; loop container 1,460 of 3,072 at
-  6 loops and 1,318 of 2,048 at 4 loops. Account-database pools: no waiting and no wait timeouts
+  6 loops and 1,318 of 2,048 at 4 loops. On 11-28 (550 users): API 1,789 and loop 1,968, both
+  of 3,072. Account-database pools: no waiting and no wait timeouts
   in the counters.
 - **Other machines:** with more processor threads, more loops would raise the ceiling until the
   next limit (*estimate*, not measured).
