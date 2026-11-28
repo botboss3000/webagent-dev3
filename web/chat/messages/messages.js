@@ -141,6 +141,8 @@ export async function mountMessages(host, profile = 'desktop') {
     row.className = `bubble-row bubble-row-${role}`;
     // publicId is the key the ported activity groups anchor to (ui/chat/elements).
     if (message.id) row.dataset.messageId = row.dataset.publicId = message.id;
+    // Presented panels (chat/panels) follow the last row of the run that made them.
+    if (message.run_id || message.turn_id) row.dataset.runId = message.run_id || message.turn_id;
     const bubble = document.createElement('div');
     bubble.className = `bubble bubble-${role}`;
     if (typeof side.max_width_pct === 'number') bubble.style.maxWidth = `${side.max_width_pct}%`;

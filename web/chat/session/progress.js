@@ -18,7 +18,7 @@ const PROFILE = { idle_footer: { above_pill: { rows: [{ center: ['activity'] }] 
  * next run update. Runs are polled like the old shell's status poll: every 3 s while one is
  * busy, every 15 s otherwise.
  */
-export function mountProgress(surface, sessionId, me, client) {
+export function mountProgress(surface, sessionId, me, client, onSnapshot = () => {}) {
   const composer = surface.querySelector('#composer');
   const list = surface.querySelector('#chat-messages-inner');
   // The old control looks for these regions; above-pill is visible, the other two only carry
@@ -56,7 +56,11 @@ export function mountProgress(surface, sessionId, me, client) {
     if (!stopped) timer = setTimeout(poll, busy() ? 3000 : 15000);
   };
   async function poll() {
-    try { runs((await client.snapshot(sessionId)).runs || []); } catch { schedule(); }
+    try {
+      const data = await client.snapshot(sessionId);
+      runs(data.runs || []);
+      onSnapshot(data);
+    } catch { schedule(); }
   }
   function runs(items) {
     latest = items.filter((run) => !run.session_id || run.session_id === sessionId);
@@ -68,6 +72,8 @@ export function mountProgress(surface, sessionId, me, client) {
   return {
     runs,
     paint,
+    poll,
+    band: root.querySelector('#chat-above-pill'),
     note: (text) => { progress.note(text); if (text) { clearTimeout(timer); timer = setTimeout(poll, 1000); } },
     destroy() {
       stopped = true;

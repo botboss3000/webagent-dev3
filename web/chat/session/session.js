@@ -6,6 +6,7 @@
 import { api } from '../../shell/api.js';
 import { createChatClient } from '../../../ui/chat/core/client.js';
 import { mountProgress } from './progress.js';
+import { mountPanels } from '../panels/panels.js';
 
 // Markdown for agent replies; the libraries stay in ui/vendor/ until ui/ is retired.
 const LIBRARIES = ['/ui/vendor/marked.min.js', '/ui/vendor/purify.min.js'];
@@ -51,10 +52,20 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     cacheUser: () => me.user_id || me.user || '',
   });
   let runs = new Map();
-  const progress = mountProgress(surface, session.id, me, client);
+  let panels = null;
+  const progress = mountProgress(surface, session.id, me, client, (data) => {
+    panels?.runs(data.runs || []);
+    panels?.components(data.components);
+  });
+  panels = mountPanels({
+    surface, band: progress.band, list: transcript.querySelector('#chat-messages-inner') || transcript,
+    sessionId: session.id, client, refresh: () => progress.poll(),
+  });
   const seen = (data) => {
     runs = new Map((data.runs || []).map((run) => [run.id, run.status]));
     progress.runs(data.runs || []);
+    panels.runs(data.runs || []);
+    panels.components(data.components);
   };
   await client.open(
     session.id,
@@ -113,6 +124,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   return () => {
     composer.removeEventListener('click', onClick);
     composer.removeEventListener('keydown', onKey);
+    panels.destroy();
     progress.destroy();
     client.disconnect();
   };

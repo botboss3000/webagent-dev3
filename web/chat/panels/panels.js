@@ -1,0 +1,157 @@
+// Panels in the chat, ported from the old panel (ui/chat/core/panel.js runs() and
+// renderComponent()). Approvals and recovery use the old card module as is
+// (ui/chat/core/chat-action-panel.js, in the band above the composer); the panels an agent
+// presents (choice and form replies, status, to-do lists) are drawn in the transcript on the same
+// .chat-action card, so every panel shares one look.
+
+import { mountChatActionPanel, createChatAction } from '../../../ui/chat/core/chat-action-panel.js';
+import { buildReplyForm } from '../../../ui/chat/core/reply-panel.js';
+import { createRecoveryDetails } from '../../../ui/chat/core/recovery-details.js';
+
+const CSS = new URL('./panels.css', import.meta.url).href;
+const ID = /^[-A-Za-z0-9_]{1,64}$/;
+
+function ensureStyles() {
+  for (const href of [CSS, new URL('../../../ui/chat/core/recovery-details.css', import.meta.url).href]) {
+    if (document.querySelector(`link[href="${href}"]`)) continue;
+    const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href });
+    document.head.append(link);
+  }
+}
+
+/**
+ * Mounts panels for `sessionId`. `band` is the progress band's #chat-above-pill, `list` the
+ * transcript's inner list. `runs(items)` draws approval and recovery cards, `components(items)`
+ * the presented panels; `refresh()` asks the session for a fresh snapshot after a decision.
+ */
+export function mountPanels({ surface, band, list, sessionId, client, refresh }) {
+  ensureStyles();
+  const host = document.createElement('div');
+  host.id = 'chat-action-panel';
+  band.append(host);
+  const note = (message) => console.warn('chat:', message);
+  const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (error) { note(error.message); } };
+  const actions = mountChatActionPanel({ root: surface, guard, request: null, note });
+  const expandedApprovals = new Set();
+  const expandedRecovery = new Set();
+  const key = (text) => text + ':' + crypto.randomUUID();
+
+  function runs(items) {
+    const relevant = items.filter((run) => !run.session_id || run.session_id === sessionId);
+    const active = relevant.some((run) => ['queued', 'running', 'waiting_approval', 'waiting_gate', 'waiting_external'].includes(run.status));
+    actions.beginRuns();
+    for (const run of relevant) {
+      const cancel = () => client.cancel(run.id, { client_request_id: key('cancel:' + run.id) }).then(refresh);
+      if (run.pending && run.status === 'waiting_approval' && run.pending.id && run.pending.can_decide !== false) {
+        const p = run.pending;
+        actions.showTool({
+          approval: p, run, active, agentId: run.agent_id, expanded: expandedApprovals,
+          decide: async (decision, extra = {}) => {
+            await client.decide(p.id, { decision, ...extra, client_request_id: key('approval:' + p.id + ':' + decision) });
+            await refresh();
+          },
+          cancel,
+        });
+        continue;
+      }
+      actions.showRun({
+        run, active, canControl: true, expanded: expandedRecovery, renderRecovery: createRecoveryDetails, cancel,
+        recover: async (decision, output, call_id) => {
+          await client.recover(run.id, { decision, output, ...(call_id ? { call_id } : {}), client_request_id: key('recovery:' + run.id) });
+          await refresh();
+        },
+      });
+    }
+    actions.endRuns();
+  }
+
+  // Presented panels follow the run's last drawn row, as the old placeCards() did.
+  function place(card) {
+    const run = card.dataset.componentRun;
+    const rows = [...list.children].filter((node) => (node.dataset.runId === run || node.dataset.turnId === run) && !node.dataset.componentId);
+    const after = rows.at(-1);
+    if (after) after.after(card);
+    else list.append(card);
+  }
+
+  function render(row) {
+    const spec = row?.component;
+    if (!spec || typeof spec.id !== 'string' || !ID.test(spec.id)) return;
+    const existing = [...list.children].find((node) => node.dataset.componentId === spec.id);
+    if (spec.lifecycle?.dismissed === true) { existing?.remove(); return; }
+    const reply = spec.authority === 'user_reply' && spec.type === 'choice';
+    const replyForm = spec.authority === 'user_reply' && spec.type === 'form';
+    if ((spec.authority !== 'display_only' && !reply && !replyForm) || !['status', 'todo_list', 'choice', 'approval', 'form'].includes(spec.type)) return;
+    if (existing && Number(existing.dataset.componentRevision) >= Number(row.revision)) return;
+    const data = spec.data || {};
+    const body = document.createElement('div');
+    body.className = 'message-content';
+    if (reply || replyForm) {
+      const state = spec.lifecycle?.user_state;
+      const answer = spec.lifecycle?.answer || {};
+      if (typeof data.prompt === 'string' && data.prompt) {
+        const prompt = Object.assign(document.createElement('p'), { className: 'v3-reply-prompt', textContent: data.prompt });
+        body.append(prompt);
+      }
+      const settle = (value) => {
+        spec.lifecycle = value ? { user_state: 'answered', answer: value } : { user_state: 'dismissed' };
+        render({ ...row, revision: Number(row.revision || 0) + 1 });
+      };
+      const dismiss = Object.assign(document.createElement('button'), { type: 'button', className: 'v3-reply-dismiss', textContent: 'Dismiss' });
+      dismiss.onclick = async () => {
+        dismiss.disabled = true;
+        try { await client.dismissComponent(sessionId, spec.id); settle(null); } catch (error) { dismiss.disabled = false; note(error.message); }
+      };
+      const options = reply ? (Array.isArray(data.options) ? data.options.slice(0, 8) : []).filter((option) => typeof option?.label === 'string' && option.label) : [];
+      const fields = reply
+        ? [{ name: 'choice', label: '', type: 'radio', options: options.map((option) => option.label), required: true }]
+        : (Array.isArray(data.fields) ? data.fields.slice(0, 20) : []).filter((field) => typeof field?.name === 'string');
+      const comments = !reply && answer.comments && typeof answer.comments === 'object' ? answer.comments : {};
+      const values = reply ? { choice: options.find((option) => option.id === answer.option_id)?.label || '' }
+        : answer.values && typeof answer.values === 'object' ? answer.values : {};
+      body.append(buildReplyForm({
+        fields, paged: !reply && data.paged === true, state, values, comments, dismiss,
+        // Files staged from a panel wait for the composer's attachments (not ported yet).
+        addFiles: async () => 0,
+        send: async (answers) => {
+          const submitted = reply
+            ? { option_id: options.find((option) => option.label === answers[0].value)?.id }
+            : { values: Object.fromEntries(answers.map((item) => [item.name, item.value])), comments: Object.fromEntries(answers.filter((item) => item.comment).map((item) => [item.name, item.comment])) };
+          await client.answerComponent(sessionId, spec.id, { answer: submitted, revision: Number(row.revision || 0), client_message_id: key('answer:' + spec.id), attachment_ids: [] });
+          settle(submitted);
+          await refresh();
+        },
+      }));
+    } else {
+      const lines = spec.type === 'status' ? data.sections?.map((item) => [item.label, item.value].filter(Boolean).join(': '))
+        : spec.type === 'todo_list' ? data.items?.map((item) => (item.done ? '☑ ' : '☐ ') + item.label)
+          : spec.type === 'choice' ? data.options?.map((item) => 'Option: ' + item.label)
+            : spec.type === 'form' ? data.fields?.map((item) => 'Field: ' + item.label)
+              : [data.message];
+      for (const value of Array.isArray(lines) ? lines.slice(0, 100) : []) {
+        if (typeof value === 'string') body.append(Object.assign(document.createElement('p'), { textContent: value }));
+      }
+      if (['choice', 'approval', 'form'].includes(spec.type)) body.append(Object.assign(document.createElement('small'), { textContent: 'Display only — no action submitted' }));
+    }
+    const card = document.createElement('div');
+    card.className = 'chat-panel-card';
+    card.dataset.componentId = spec.id;
+    card.dataset.componentRevision = String(row.revision);
+    if (typeof row.run_id === 'string') card.dataset.componentRun = row.run_id;
+    const panel = createChatAction({ title: spec.title || (reply ? 'Choice' : replyForm ? 'Form' : 'Session display'), body });
+    if (reply || replyForm) panel.classList.add('v3-reply-panel');
+    if (spec.lifecycle?.user_state) panel.classList.add('is-' + spec.lifecycle.user_state);
+    card.append(panel);
+    if (existing?.isConnected) existing.replaceWith(card);
+    else place(card);
+  }
+
+  function components(items) {
+    if (!Array.isArray(items)) return;
+    const current = new Set(items.map((row) => row?.component?.id));
+    for (const node of [...list.children]) if (node.dataset.componentId && !current.has(node.dataset.componentId)) node.remove();
+    for (const row of items.slice(0, 64)) render(row);
+  }
+
+  return { runs, components, destroy() { actions.destroy(); host.remove(); } };
+}
