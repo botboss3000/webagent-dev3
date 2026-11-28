@@ -5,6 +5,7 @@
 
 import { api } from '../../shell/api.js';
 import { createChatClient } from '../../../ui/chat/core/client.js';
+import { mountProgress } from './progress.js';
 
 // Markdown for agent replies; the libraries stay in ui/vendor/ until ui/ is retired.
 const LIBRARIES = ['/ui/vendor/marked.min.js', '/ui/vendor/purify.min.js'];
@@ -50,15 +51,20 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     cacheUser: () => me.user_id || me.user || '',
   });
   let runs = new Map();
+  const progress = mountProgress(surface, session.id, me, client);
+  const seen = (data) => {
+    runs = new Map((data.runs || []).map((run) => [run.id, run.status]));
+    progress.runs(data.runs || []);
+  };
   await client.open(
     session.id,
     (data) => {
-      runs = new Map((data.runs || []).map((run) => [run.id, run.status]));
       transcript.showTranscript(data.messages || []);
+      seen(data);
     },
-    (item) => { transcript.addMessage(item); return true; },
+    (item) => { transcript.addMessage(item); progress.paint(); return true; },
     () => {},
-    (data) => { runs = new Map((data.runs || []).map((run) => [run.id, run.status])); },
+    seen,
   );
   surface.dataset.session = session.id;
   surface.dispatchEvent(new CustomEvent('chat:session', { detail: { session } }));
@@ -69,10 +75,12 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     if (!text) return;
     field.value = '';
     field.dispatchEvent(new Event('input', { bubbles: true }));
+    progress.note('Sending…');
     try {
       await client.send(session.id, { text, attachment_ids: [], client_message_id: crypto.randomUUID() });
     } catch (error) {
       // Nothing was sent: the text goes back so it is not lost.
+      progress.note('');
       field.value = text;
       field.dispatchEvent(new Event('input', { bubbles: true }));
       console.warn('chat: send failed', error);
@@ -105,6 +113,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   return () => {
     composer.removeEventListener('click', onClick);
     composer.removeEventListener('keydown', onKey);
+    progress.destroy();
     client.disconnect();
   };
 }

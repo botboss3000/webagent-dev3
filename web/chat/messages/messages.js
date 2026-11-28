@@ -139,7 +139,8 @@ export async function mountMessages(host, profile = 'desktop') {
     const side = (role === 'user' ? spec.user : spec.agent) || {};
     const row = document.createElement('div');
     row.className = `bubble-row bubble-row-${role}`;
-    if (message.id) row.dataset.messageId = message.id;
+    // publicId is the key the ported activity groups anchor to (ui/chat/elements).
+    if (message.id) row.dataset.messageId = row.dataset.publicId = message.id;
     const bubble = document.createElement('div');
     bubble.className = `bubble bubble-${role}`;
     if (typeof side.max_width_pct === 'number') bubble.style.maxWidth = `${side.max_width_pct}%`;

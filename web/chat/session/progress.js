@@ -1,0 +1,81 @@
+// Run progress, ported as is from the old chat: the progress bar above the composer
+// (ui/chat/core/composer-progress.js, with this run's tool calls under it) and the activity
+// groups and typing ellipsis in the transcript (ui/chat/elements). Both stay in ui/chat/ until
+// the chat engine moves to web/; this file gives them the markup and run lists they expect.
+
+import { mountComposerProgress } from '../../../ui/chat/core/composer-progress.js';
+import { createChatElements } from '../../../ui/chat/elements/index.js';
+
+// Run states as the activity view names them (the old panel's paintActivity mapping).
+const STATE = { completed: 'completed', failed: 'failed', stopped: 'cancelled', waiting_approval: 'running', waiting_gate: 'finalizing' };
+const BUSY = ['queued', 'running', 'waiting_approval', 'waiting_gate', 'waiting_external'];
+// The old footer profile the progress control reads: the activity control centred above the pill.
+const PROFILE = { idle_footer: { above_pill: { rows: [{ center: ['activity'] }] } } };
+
+/**
+ * Mounts progress for `sessionId` on a chat surface. `runs(items)` takes run snapshots,
+ * `paint()` redraws activity after new transcript rows, `note(text)` shows a label until the
+ * next run update. Runs are polled like the old shell's status poll: every 3 s while one is
+ * busy, every 15 s otherwise.
+ */
+export function mountProgress(surface, sessionId, me, client) {
+  const composer = surface.querySelector('#composer');
+  const list = surface.querySelector('#chat-messages-inner');
+  // The old control looks for these regions; above-pill is visible, the other two only carry
+  // the classes it reads and writes.
+  const root = document.createElement('div');
+  root.className = 'chat-progress-root';
+  root.innerHTML = '<div id="chat-above-pill" class="chat-above-pill"></div>'
+    + '<div id="chat-input-area" hidden><div id="chat-input-row"></div></div>';
+  composer.before(root);
+  // The composer is absolute at the bottom and rebuilds its children, so the progress band
+  // sits outside it and follows its height.
+  const follow = new ResizeObserver(() => { root.style.bottom = composer.offsetHeight + 'px'; });
+  follow.observe(composer);
+
+  const isAdmin = () => me.is_admin === true;
+  const progress = mountComposerProgress({ root, getProfile: () => PROFILE, isAdmin });
+  const elements = createChatElements({
+    app: { get currentSessionId() { return sessionId; } },
+    isAdmin,
+    chatUiFlag: (key, fallback) => (key === 'show_activity_groups' ? true : fallback),
+    cacheUser: () => me.user_id || '',
+  });
+  let latest = [];
+  const paint = () => {
+    try {
+      elements.render({ sessionId, runs: latest.map((run) => ({ ...run, state: STATE[run.status] || run.status })) }, list);
+    } catch (error) { console.warn('chat: activity unavailable', error); }
+  };
+  progress.open(sessionId);
+
+  let timer = 0, stopped = false;
+  const busy = () => latest.some((run) => BUSY.includes(run.status));
+  const schedule = () => {
+    clearTimeout(timer);
+    if (!stopped) timer = setTimeout(poll, busy() ? 3000 : 15000);
+  };
+  async function poll() {
+    try { runs((await client.snapshot(sessionId)).runs || []); } catch { schedule(); }
+  }
+  function runs(items) {
+    latest = items.filter((run) => !run.session_id || run.session_id === sessionId);
+    client.updateRuns(latest.map((run) => ({ session_id: sessionId, ...run })));
+    progress.update(latest);
+    paint();
+    schedule();
+  }
+  return {
+    runs,
+    paint,
+    note: (text) => { progress.note(text); if (text) { clearTimeout(timer); timer = setTimeout(poll, 1000); } },
+    destroy() {
+      stopped = true;
+      clearTimeout(timer);
+      follow.disconnect();
+      progress.destroy();
+      elements.disconnect();
+      root.remove();
+    },
+  };
+}

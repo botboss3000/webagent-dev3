@@ -77,3 +77,15 @@
 #composer > * {
   pointer-events: auto;
 }
+
+/* Run progress band (chat/session/progress.js): the ported progress bar, just above the
+   composer and pass-through like it. */
+.chat-progress-root {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: var(--z-chat-composer);
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
