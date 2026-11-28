@@ -1,0 +1,31 @@
+.chat-messages-inner { display: flex; flex-direction: column; gap: var(--bubble-gap, 10px); }
+.bubble-row { display: flex; }
+/* Each side's space to its panel edge. User bubbles default to the bubble padding, so a bubble's
+   edge sits as far in from the right as an unfilled agent reply's text sits from the left. */
+.bubble-row-user { justify-content: flex-end; padding-inline-end: var(--bubble-edge-user, var(--bubble-pad)); }
+.bubble-row-agent { justify-content: flex-start; padding-inline-start: var(--bubble-edge-agent, 0px); }
+/* The corner is half the height of a one-line bubble (one line of text plus its padding), so a
+   single line is a pill and a longer bubble keeps the same corner. radius_px in config overrides it. */
+.bubble { padding: var(--bubble-pad); border-radius: var(--bubble-radius, calc(0.5lh + var(--bubble-pad)));
+  font-size: var(--font-body); line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
+/* User and agent paints come from chat-messages.json through the shared resolver. */
+/* Agent replies are Markdown: block elements space themselves, so pre-wrap is dropped there. */
+.bubble.bubble-md { white-space: normal; }
+.bubble-md > :first-child { margin-top: 0; }
+.bubble-md > :last-child { margin-bottom: 0; }
+.bubble-md p, .bubble-md ul, .bubble-md ol, .bubble-md pre, .bubble-md blockquote, .bubble-md table { margin: 0 0 0.6em; }
+.bubble-md ul, .bubble-md ol { padding-inline-start: 1.4em; }
+.bubble-md h1, .bubble-md h2, .bubble-md h3, .bubble-md h4 { margin: 0.8em 0 0.4em; font-size: 1em; font-weight: 650; }
+.bubble-md code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.92em;
+  background: var(--bg-tint); border-radius: 4px; padding: 0.1em 0.3em; }
+.bubble-md pre { overflow-x: auto; background: var(--bg-tint); border-radius: var(--r-2, 8px); padding: 10px 12px; }
+.bubble-md pre code { background: none; padding: 0; }
+.bubble-md a { color: var(--accent, var(--brand)); }
+.bubble-md table { border-collapse: collapse; display: block; overflow-x: auto; }
+
+.bubble-md th, .bubble-md td { border: 1px solid var(--border); padding: 4px 8px; }
+/* Background updates, run notices and system lines: quiet rows, not bubbles. */
+.notice-row { display: flex; flex-direction: column; gap: 2px; padding-inline: var(--bubble-pad); color: var(--fg-2); font-size: 13px; }
+.notice-card { margin: 0 var(--bubble-pad); padding: 10px 12px; border-radius: 14px; background: var(--bg-tint); color: var(--fg-1); font-size: 13px; }
+.notice-card strong { display: block; margin-bottom: 2px; }
+.notice-label { display: block; margin: 0 var(--bubble-pad) 2px; color: var(--fg-2); font-size: 12px; }

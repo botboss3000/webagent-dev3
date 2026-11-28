@@ -1,0 +1,78 @@
+import { icon } from '../../components/icon/icon.js';
+import { kindOf } from './row-kinds.js';
+import { fillText } from './text.js';
+
+const NOTICE_STATE = { completed: 'finished', waiting_approval: 'waiting for approval', slow: 'running slow', stalled: 'stalled', failed: 'failed', cancelled: 'failed' };
+const SAFE_ID = /^[-A-Za-z0-9_]{1,128}$/;
+
+/* A quiet row for a message that is not a conversation turn: a background update (one expandable
+   line per sub-agent, build or background call), a run notice card, or a system line. */
+export function noticeRow(message, how) {
+  const row = document.createElement('div');
+  row.className = 'bubble-row notice-row';
+  if (message.id) row.dataset.messageId = row.dataset.publicId = message.id;
+  if (message.run_id || message.turn_id) row.dataset.runId = message.run_id || message.turn_id;
+  const kind = kindOf(message);
+  if (kind === 'background_update') {
+    // The same row the legacy chat built: data-subagent-notices and data-notice-kinds are what
+    // the activity group (ui/chat/elements) looks for to fold these under its "N tool calls" summary
+    // and to count them as builds, background calls and sub-agents.
+    const notices = message.platform_notice.notices.slice(0, how.max_rows || 20);
+    const article = document.createElement('article');
+    article.className = 'v3-message v3-subagent-notices';
+    Object.assign(article.dataset, { publicId: message.id || '', msgId: message.id || '', seq: String(message.seq ?? ''), created: String(message.created_at ?? ''),
+      turnId: message.run_id || message.turn_id || '', subagentNotices: String(notices.length) });
+    article.dataset.noticeKinds = JSON.stringify(notices.reduce((kinds, notice) => {
+      const name = notice.source === 'build' ? 'build' : notice.source === 'tool' ? 'background call' : 'sub-agent';
+      kinds[name] = (kinds[name] || 0) + 1;
+      return kinds;
+    }, {}));
+    for (const notice of notices) {
+      const source = notice.source || (notice.spawn ? 'sub_agent' : 'session');
+      const entry = document.createElement('details');
+      entry.className = 'v3-subagent-row';
+      const summary = document.createElement('summary');
+      const glyph = document.createElement('span');
+      glyph.innerHTML = icon(source === 'build' ? 'hammer' : source === 'tool' ? 'zap' : 'bot', 13);
+      const fallback = source === 'build' ? 'Build' : source === 'tool' ? 'Background call' : 'Sub-agent';
+      const state = NOTICE_STATE[notice.status] || String(notice.status || 'ended');
+      summary.append(glyph, ` ${notice.title || fallback} · ${state}`);
+      entry.append(summary);
+      if (typeof notice.reason === 'string' && notice.reason) entry.append(Object.assign(document.createElement('p'), { className: 'v3-subagent-reason', textContent: `Reason: ${notice.reason}` }));
+      const report = document.createElement('div');
+      report.className = 'v3-subagent-report';
+      fillText(report, typeof notice.reply === 'string' && notice.reply ? notice.reply : '(no reply text)');
+      entry.append(report);
+      if (typeof notice.session_id === 'string' && SAFE_ID.test(notice.session_id)) {
+        if (Array.isArray(notice.attachments)) {
+          const files = document.createElement('div');
+          files.className = 'v3-subagent-files';
+          for (const file of notice.attachments.slice(0, 4)) {
+            if (typeof file?.id !== 'string' || !SAFE_ID.test(file.id)) continue;
+            files.append(Object.assign(document.createElement('img'), { loading: 'lazy', decoding: 'async', alt: file.name || 'capture',
+              src: `/api/v3/sessions/${encodeURIComponent(notice.session_id)}/attachments/${encodeURIComponent(file.id)}/content` }));
+          }
+          if (files.childElementCount) entry.append(files);
+        }
+        entry.append(Object.assign(document.createElement('a'), { className: 'v3-subagent-link', href: `/app?session_id=${encodeURIComponent(notice.session_id)}`,
+          textContent: source === 'session' ? 'Open session' : 'Open sub-agent session' }));
+      }
+      article.append(entry);
+    }
+    return article.childElementCount ? article : null;
+  }
+  if (kind === 'run_notice') {
+    const notice = message.content && typeof message.content === 'object' ? message.content : {};
+    const card = document.createElement('div');
+    card.className = 'notice-card';
+    const title = ({ failed: 'Run failed', paused: 'Paused' }[notice.status] || 'Stopped') + (notice.error ? ` — ${notice.error}` : '');
+    card.append(Object.assign(document.createElement('strong'), { textContent: title }),
+      typeof notice.guidance === 'string' && notice.guidance ? notice.guidance : 'To continue, write a new message in the chat.');
+    // The server sends the full cause only to agent operators and installation administrators.
+    if (typeof notice.detail === 'string' && notice.detail) card.append(Object.assign(document.createElement('p'), { textContent: `Administrator detail: ${notice.detail}` }));
+    row.append(card);
+    return row;
+  }
+  row.append(Object.assign(document.createElement('span'), { textContent: typeof message.content === 'string' ? message.content : JSON.stringify(message.content) }));
+  return row;
+}
