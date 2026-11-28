@@ -104,13 +104,19 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
         : answer.values && typeof answer.values === 'object' ? answer.values : {};
       body.append(buildReplyForm({
         fields, paged: !reply && data.paged === true, state, values, comments, dismiss,
-        // Files staged from a panel wait for the composer's attachments (not ported yet).
-        addFiles: async () => 0,
+        // A panel's + stages files with the composer's attachments; they go out with the answer.
+        addFiles: async (files) => {
+          surface.dispatchEvent(new CustomEvent('chat:attach-files', { detail: { files } }));
+          return surface.chatAttachments?.count() || 0;
+        },
         send: async (answers) => {
           const submitted = reply
             ? { option_id: options.find((option) => option.label === answers[0].value)?.id }
             : { values: Object.fromEntries(answers.map((item) => [item.name, item.value])), comments: Object.fromEntries(answers.filter((item) => item.comment).map((item) => [item.name, item.comment])) };
-          await client.answerComponent(sessionId, spec.id, { answer: submitted, revision: Number(row.revision || 0), client_message_id: key('answer:' + spec.id), attachment_ids: [] });
+          // Files wait until their uploads finish; a failed one blocks the answer and says why.
+          const ids = surface.chatAttachments?.ids() || [];
+          await client.answerComponent(sessionId, spec.id, { answer: submitted, revision: Number(row.revision || 0), client_message_id: key('answer:' + spec.id), attachment_ids: ids });
+          surface.chatAttachments?.committed(ids);
           settle(submitted);
           await refresh();
         },

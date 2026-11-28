@@ -132,6 +132,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   };
   void notices.refresh();
   const attachments = mountAttachments({ surface, band: progress.band, sessionId: session.id, client, note: (message) => progress.note(message) });
+  // Panels stage and send files through the same staging (panels/panels.js).
+  surface.chatAttachments = attachments;
   const runCache = createRunCache();
   const seen = (data) => {
     runCache.remember(data.runs);
@@ -276,6 +278,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       draftField().value = '';
       draftField().dispatchEvent(new Event('input', { bubbles: true }));
     }
+    surface.chatAttachments = null;
     surface.chatHistory = surface.chatRuns = surface.chatRefreshMessage = null;
     idle.destroy();
     history.destroy();
