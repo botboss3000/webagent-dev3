@@ -111,16 +111,6 @@ const STYLES = `
 .bubble-md th, .bubble-md td { border: 1px solid var(--border); padding: 4px 8px; }
 /* Background updates, run notices and system lines: quiet rows, not bubbles. */
 .notice-row { display: flex; flex-direction: column; gap: 2px; padding-inline: var(--bubble-pad); color: var(--fg-2); font-size: 13px; }
-.notice-row details { border-radius: 10px; }
-.notice-row summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; min-height: 28px; }
-.notice-row summary::-webkit-details-marker { display: none; }
-.notice-row summary::after { content: '›'; margin-inline-start: auto; transition: transform 0.15s ease; }
-.notice-row details[open] > summary::after { transform: rotate(90deg); }
-.notice-row .notice-body { padding: 4px 0 8px 22px; overflow-wrap: anywhere; }
-.notice-row .notice-reason { margin: 0 0 4px; }
-.notice-row .notice-link { color: var(--accent, var(--brand)); }
-.notice-row .notice-files { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-.notice-row .notice-files img { max-width: 120px; max-height: 120px; border-radius: 8px; }
 .notice-card { margin: 0 var(--bubble-pad); padding: 10px 12px; border-radius: 14px; background: var(--bg-tint); color: var(--fg-1); font-size: 13px; }
 .notice-card strong { display: block; margin-bottom: 2px; }
 .notice-label { display: block; margin: 0 var(--bubble-pad) 2px; color: var(--fg-2); font-size: 12px; }
@@ -314,40 +304,52 @@ function noticeRow(message, how) {
   if (message.run_id || message.turn_id) row.dataset.runId = message.run_id || message.turn_id;
   const kind = kindOf(message);
   if (kind === 'background_update') {
-    row.dataset.noticeKinds = 'background';
-    for (const notice of message.platform_notice.notices.slice(0, how.max_rows || 20)) {
+    // The same row the legacy chat built: data-subagent-notices and data-notice-kinds are what
+    // the activity group (ui/chat/elements) looks for to fold these under its "N tool calls" summary
+    // and to count them as builds, background calls and sub-agents.
+    const notices = message.platform_notice.notices.slice(0, how.max_rows || 20);
+    const article = document.createElement('article');
+    article.className = 'v3-message v3-subagent-notices';
+    Object.assign(article.dataset, { publicId: message.id || '', msgId: message.id || '', seq: String(message.seq ?? ''), created: String(message.created_at ?? ''),
+      turnId: message.run_id || message.turn_id || '', subagentNotices: String(notices.length) });
+    article.dataset.noticeKinds = JSON.stringify(notices.reduce((kinds, notice) => {
+      const name = notice.source === 'build' ? 'build' : notice.source === 'tool' ? 'background call' : 'sub-agent';
+      kinds[name] = (kinds[name] || 0) + 1;
+      return kinds;
+    }, {}));
+    for (const notice of notices) {
       const source = notice.source || (notice.spawn ? 'sub_agent' : 'session');
       const entry = document.createElement('details');
+      entry.className = 'v3-subagent-row';
       const summary = document.createElement('summary');
       const glyph = document.createElement('span');
-      glyph.innerHTML = icon(source === 'build' ? 'hammer' : source === 'tool' ? 'zap' : 'bot', 14);
+      glyph.innerHTML = icon(source === 'build' ? 'hammer' : source === 'tool' ? 'zap' : 'bot', 13);
       const fallback = source === 'build' ? 'Build' : source === 'tool' ? 'Background call' : 'Sub-agent';
       const state = NOTICE_STATE[notice.status] || String(notice.status || 'ended');
-      summary.append(glyph, `${notice.title || fallback} · ${state}`);
-      const body = document.createElement('div');
-      body.className = 'notice-body';
-      if (typeof notice.reason === 'string' && notice.reason) body.append(Object.assign(document.createElement('p'), { className: 'notice-reason', textContent: `Reason: ${notice.reason}` }));
+      summary.append(glyph, ` ${notice.title || fallback} · ${state}`);
+      entry.append(summary);
+      if (typeof notice.reason === 'string' && notice.reason) entry.append(Object.assign(document.createElement('p'), { className: 'v3-subagent-reason', textContent: `Reason: ${notice.reason}` }));
       const report = document.createElement('div');
+      report.className = 'v3-subagent-report';
       fillText(report, typeof notice.reply === 'string' && notice.reply ? notice.reply : '(no reply text)');
-      body.append(report);
+      entry.append(report);
       if (typeof notice.session_id === 'string' && SAFE_ID.test(notice.session_id)) {
         if (Array.isArray(notice.attachments)) {
           const files = document.createElement('div');
-          files.className = 'notice-files';
+          files.className = 'v3-subagent-files';
           for (const file of notice.attachments.slice(0, 4)) {
             if (typeof file?.id !== 'string' || !SAFE_ID.test(file.id)) continue;
             files.append(Object.assign(document.createElement('img'), { loading: 'lazy', decoding: 'async', alt: file.name || 'capture',
               src: `/api/v3/sessions/${encodeURIComponent(notice.session_id)}/attachments/${encodeURIComponent(file.id)}/content` }));
           }
-          if (files.childElementCount) body.append(files);
+          if (files.childElementCount) entry.append(files);
         }
-        body.append(Object.assign(document.createElement('a'), { className: 'notice-link', href: `/app?session_id=${encodeURIComponent(notice.session_id)}`,
+        entry.append(Object.assign(document.createElement('a'), { className: 'v3-subagent-link', href: `/app?session_id=${encodeURIComponent(notice.session_id)}`,
           textContent: source === 'session' ? 'Open session' : 'Open sub-agent session' }));
       }
-      entry.append(summary, body);
-      row.append(entry);
+      article.append(entry);
     }
-    return row.childElementCount ? row : null;
+    return article.childElementCount ? article : null;
   }
   if (kind === 'run_notice') {
     const notice = message.content && typeof message.content === 'object' ? message.content : {};
