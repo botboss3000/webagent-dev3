@@ -1673,6 +1673,8 @@ body.light-mode .sess-agent-badge {
    edges, so the same rule drops page-compat's 12px padding and the shared row's top margin. */
 #tab-agents.page-mount { display:flex !important; flex-direction:column; height:100% !important; min-height:0; overflow:hidden !important; padding:0 !important; }
 #tab-agents.page-mount > #sessions-footer-dock { margin-top:0; }
+/* With no page padding, the chart line takes the toolbar's 12px side inset. */
+#tab-agents.page-mount > #sessions-activity-chart-host { padding-inline:12px; }
 #tab-agents.page-mount[hidden] { display:none !important; }
 #tab-agents.page-mount > * { flex-shrink:0; }
 #tab-agents.page-mount > #sessions-table-wrap { flex:1 1 0; }
@@ -1703,7 +1705,7 @@ body.light-mode .sess-agent-badge {
 #tab-agents.sessions-view #sessions-region .agent-detail-panel, #tab-agents.sessions-view #sessions-region .agent-detail-content { display:flex; flex:1; height:auto; min-height:0; overflow:hidden; }
 #sessions-region #sessions-section { flex:1; min-height:0; }
 #sessions-region #sessions-table-wrap { flex:1; min-height:0; max-height:none; touch-action:auto; overscroll-behavior:contain; }
-#sessions-footer-dock { flex:0 0 auto; margin-inline:-12px; width:auto; box-shadow:0 -1px 0 var(--border); }
+#sessions-footer-dock { flex:0 0 auto; margin-inline:0; width:auto; box-shadow:0 -1px 0 var(--border); }
 #sessions-footer-dock button:disabled { opacity:.5; cursor:not-allowed; }
 
 /* ── Storage panel (opened from the footer storage meter) ─────────────
