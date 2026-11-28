@@ -6,31 +6,46 @@
 <title>WebAgent</title>
 <!-- Stylesheets first: tokens, then the shell frame, then one file per component.
      Every URL carries the release stamp so no cache layer can serve an older file. -->
-<link rel="stylesheet" href="./shell/tokens.css?v=2026-11-28h">
-<link rel="stylesheet" href="./shell/shell.css?v=2026-11-28h">
-<link rel="stylesheet" href="./ui-components/shared/css/page-compat.css?v=2026-11-28h">
-<link rel="stylesheet" href="./content/content.css?v=2026-11-28h">
-<link rel="stylesheet" href="./components/badge/badge.css?v=2026-11-28h">
-<link rel="stylesheet" href="./components/button/button.css?v=2026-11-28h">
-<link rel="stylesheet" href="./components/card/card.css?v=2026-11-28h">
-<link rel="stylesheet" href="./components/elevation/elevation.css?v=2026-11-28h">
-<link rel="stylesheet" href="./components/grid/grid.css?v=2026-11-28h">
-<link rel="stylesheet" href="./components/list/list.css?v=2026-11-28h">
-<link rel="stylesheet" href="./components/stat/stat.css?v=2026-11-28h">
-<link rel="stylesheet" href="./components/stack/stack.css?v=2026-11-28h">
-<link rel="stylesheet" href="./components/tile/tile.css?v=2026-11-28h">
-<link rel="stylesheet" href="./chat/chat.css?v=2026-11-28h">
-<link rel="stylesheet" href="./chat/header/header.css?v=2026-11-28h">
-<link rel="stylesheet" href="./chat/controls/session-title/session-title.css?v=2026-11-28h">
-<link rel="stylesheet" href="./chat/session/shelf.css?v=2026-11-28h">
-<link rel="stylesheet" href="/ui/chat/controls/session-dropdown/row.css?v=2026-11-28h">
-<link rel="stylesheet" href="/ui/chat/composer-above.css?v=2026-11-28h">
-<link rel="stylesheet" href="./chat/composer/composer.css?v=2026-11-28h">
-<link rel="stylesheet" href="./chat/controls/input/input.css?v=2026-11-28h">
-<link rel="stylesheet" href="./components/refresh/refresh.css?v=2026-11-28h">
-<link rel="stylesheet" href="./components/sidebar-button/sidebar-button.css?v=2026-11-28h">
-<link rel="stylesheet" href="./components/control-box/control-box.css?v=2026-11-28h">
-<link rel="stylesheet" href="./components/press/press.css?v=2026-11-28h">
+<link rel="stylesheet" href="./shell/tokens.css?v=2026-11-28i">
+<link rel="stylesheet" href="./shell/shell.css?v=2026-11-28i">
+<link rel="stylesheet" href="./ui-components/shared/css/page-compat.css?v=2026-11-28i">
+<!-- Shared component styles the old app loaded on every page; the ported pages rely on them. -->
+<link rel="stylesheet" href="./ui-components/shared/models/models-base.css?v=2026-11-28i">
+<link rel="stylesheet" href="./ui-components/shared/models/model-table.css?v=2026-11-28i">
+<link rel="stylesheet" href="./ui-components/shared/models/model-analytics.css?v=2026-11-28i">
+<link rel="stylesheet" href="./ui-components/shared/models/model-menu.css?v=2026-11-28i">
+<link rel="stylesheet" href="./ui-components/shared/models/save-indicator.css?v=2026-11-28i">
+<link rel="stylesheet" href="./ui-components/shared/models/field-tip.css?v=2026-11-28i">
+<link rel="stylesheet" href="./ui-components/shared/models/delete-control.css?v=2026-11-28i">
+<link rel="stylesheet" href="./ui-components/shared/search-field/search-field.css?v=2026-11-28i">
+<link rel="stylesheet" href="./ui-components/shared/plan-panel/plan-panel.css?v=2026-11-28i">
+<link rel="stylesheet" href="./ui-components/shared/option-list/option-list.css?v=2026-11-28i">
+<link rel="stylesheet" href="./ui-components/shared/skeleton/skeleton.css?v=2026-11-28i">
+<link rel="stylesheet" href="./ui-components/shared/controls/controls.css?v=2026-11-28i">
+<link rel="stylesheet" href="./ui-components/shared/config-rows/config-rows.css?v=2026-11-28i">
+<link rel="stylesheet" href="./ui-components/shared/subpage-list/subpage-list.css?v=2026-11-28i">
+<link rel="stylesheet" href="./content/content.css?v=2026-11-28i">
+<link rel="stylesheet" href="./components/badge/badge.css?v=2026-11-28i">
+<link rel="stylesheet" href="./components/button/button.css?v=2026-11-28i">
+<link rel="stylesheet" href="./components/card/card.css?v=2026-11-28i">
+<link rel="stylesheet" href="./components/elevation/elevation.css?v=2026-11-28i">
+<link rel="stylesheet" href="./components/grid/grid.css?v=2026-11-28i">
+<link rel="stylesheet" href="./components/list/list.css?v=2026-11-28i">
+<link rel="stylesheet" href="./components/stat/stat.css?v=2026-11-28i">
+<link rel="stylesheet" href="./components/stack/stack.css?v=2026-11-28i">
+<link rel="stylesheet" href="./components/tile/tile.css?v=2026-11-28i">
+<link rel="stylesheet" href="./chat/chat.css?v=2026-11-28i">
+<link rel="stylesheet" href="./chat/header/header.css?v=2026-11-28i">
+<link rel="stylesheet" href="./chat/controls/session-title/session-title.css?v=2026-11-28i">
+<link rel="stylesheet" href="./chat/session/shelf.css?v=2026-11-28i">
+<link rel="stylesheet" href="/ui/chat/controls/session-dropdown/row.css?v=2026-11-28i">
+<link rel="stylesheet" href="/ui/chat/composer-above.css?v=2026-11-28i">
+<link rel="stylesheet" href="./chat/composer/composer.css?v=2026-11-28i">
+<link rel="stylesheet" href="./chat/controls/input/input.css?v=2026-11-28i">
+<link rel="stylesheet" href="./components/refresh/refresh.css?v=2026-11-28i">
+<link rel="stylesheet" href="./components/sidebar-button/sidebar-button.css?v=2026-11-28i">
+<link rel="stylesheet" href="./components/control-box/control-box.css?v=2026-11-28i">
+<link rel="stylesheet" href="./components/press/press.css?v=2026-11-28i">
 </head>
 <body>
 <div class="app">
@@ -93,6 +108,6 @@
 </div>
 <!-- Lucide draws the <i data-lucide> icons the pages and chat code ported from ui/ use. -->
 <script src="/ui/vendor/lucide/lucide.min.js"></script>
-<script type="module" src="./shell/shell.js?v=2026-11-28h"></script>
+<script type="module" src="./shell/shell.js?v=2026-11-28i"></script>
 </body>
 </html>
