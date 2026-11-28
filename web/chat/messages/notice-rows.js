@@ -1,13 +1,14 @@
 import { icon } from '../../components/icon/icon.js';
 import { kindOf } from './row-kinds.js';
 import { fillText } from './text.js';
+import { contextRemedyCard } from './context-remedy.js';
 
 const NOTICE_STATE = { completed: 'finished', waiting_approval: 'waiting for approval', slow: 'running slow', stalled: 'stalled', failed: 'failed', cancelled: 'failed' };
 const SAFE_ID = /^[-A-Za-z0-9_]{1,128}$/;
 
 /* A quiet row for a message that is not a conversation turn: a background update (one expandable
    line per sub-agent, build or background call), a run notice card, or a system line. */
-export function noticeRow(message, how) {
+export function noticeRow(message, how, host = null) {
   const row = document.createElement('div');
   row.className = 'bubble-row notice-row';
   if (message.id) row.dataset.messageId = row.dataset.publicId = message.id;
@@ -73,7 +74,13 @@ export function noticeRow(message, how) {
     if (typeof notice.detail === 'string' && notice.detail) card.append(Object.assign(document.createElement('p'), { textContent: `Administrator detail: ${notice.detail}` }));
     // Marks the row as a run notice so a run's live row is never mistaken for it (transcript/live-slot.js).
     if (message.run_id) row.dataset.noticeRunId = message.run_id;
-    row.append(card);
+    // A context error with an operator-approvable fix gets its decision card instead.
+    const surface = host?.closest('[data-session]');
+    const remedy = surface && contextRemedyCard(title, notice, message, {
+      client: surface.chatClient, getSession: () => surface.dataset.session, getAccess: () => surface.chatAccess,
+      note: (text) => surface.dispatchEvent(new CustomEvent('chat:note', { detail: { message: text } })),
+    });
+    row.append(remedy || card);
     return row;
   }
   row.append(Object.assign(document.createElement('span'), { textContent: typeof message.content === 'string' ? message.content : JSON.stringify(message.content) }));

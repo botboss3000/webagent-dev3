@@ -152,5 +152,7 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
     transcript.placeCards();
   }
 
-  return { runs, components, destroy() { actions.destroy(); host.remove(); } };
+  /* The agent's private credential form, or null to clear it. */
+  function credential(detail, session) { actions.showCredential(detail, session); }
+  return { runs, components, credential, destroy() { actions.destroy(); host.remove(); } };
 }

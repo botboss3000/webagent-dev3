@@ -83,7 +83,7 @@ export async function mountMessages(host, profile = 'desktop') {
     const how = { ...KINDS[kind], ...(spec.kinds?.[kind] || {}) };
     if (how.render === 'hidden') return null;
     if (how.render !== 'bubble') {
-      const row = noticeRow(message, how);
+      const row = noticeRow(message, how, host);
       if (row) return row;
     }
     return createBubbleRow(message, { spec, how, paintSurface, host });

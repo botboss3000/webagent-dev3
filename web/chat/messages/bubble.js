@@ -2,6 +2,7 @@
 import { kindOf } from './row-kinds.js';
 import { fillBubble } from './text.js';
 import { appendAttachments } from './attachments-row.js';
+import { updateAdmission } from './admission-status.js';
 
 // The bubbles when chat-messages.json is absent or names no surface: no fill, no border, and
 // the theme's text colour (black in light, white in dark).
@@ -40,6 +41,7 @@ export function createBubbleRow(message, { spec, how, paintSurface, host }) {
       : message.author_name || 'Message from another agent';
     bubble.prepend(Object.assign(document.createElement('span'), { className: 'notice-label', textContent: name }));
   }
+  updateAdmission(bubble, message.admission);
   row.append(bubble);
   return row;
 }

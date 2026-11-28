@@ -12,6 +12,13 @@ import { enterSubmits } from '../../../ui/chat/core/composer-enter.js';
 import { readDraft, saveDraft } from '../../../ui/chat/core/composer-draft.js';
 import { mountDictation } from './dictation.js';
 import { createHistorySync } from '../transcript/history-sync.js';
+import { createKeys } from './keys.js';
+import { createAccess } from './access.js';
+import { sendWithRetry } from './send.js';
+import { mountFollowups } from './followups.js';
+import { mountServerNotices } from './server-notices.js';
+import { createAppView } from './app-view.js';
+import { armNewSession } from './new-session.js';
 import { mountSharedChat } from '../sharing/sharing.js';
 import { mountScreenAwake } from '../../../ui/chat/screen-awake/screen-awake.js';
 
@@ -52,7 +59,11 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   try { me = transport.me || await request('/auth/me'); } catch { return () => {}; }
   await Promise.all(LIBRARIES.map(loadScript));
   const session = chosen || await findMainChat(request, agentId);
-  if (!session) return () => {};
+  if (!session) {
+    // Nothing to attach to yet: the first send creates a session and attaches to it.
+    if (transport.request || !surface.attachChat) return () => {};
+    return armNewSession({ surface, composer, agentId, request, attach: (item) => surface.attachChat(item), note: (message) => console.warn('chat:', message) });
+  }
 
   const client = createChatClient({
     request,
@@ -66,6 +77,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   awake.select(session.id);
   let panels = null;
   let history = null;
+  // What every snapshot updates beyond runs and panels (set once the pieces below exist).
+  let applyExtras = () => {};
   const progress = mountProgress(surface, session.id, me, client, (data) => {
     // A snapshot of another history is not drawn: the session is reopened instead.
     if (history && !history.matches(data)) { history.changed(data.session); return; }
@@ -73,6 +86,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     awake.runs(data.runs || []);
     panels?.runs(data.runs || []);
     panels?.components(data.components);
+    applyExtras(data);
   });
   panels = mountPanels({
     surface, band: progress.band, list: transcript.querySelector('#chat-messages-inner') || transcript,
@@ -95,6 +109,23 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   surface.shareControls = shareSlot;
   void sharing.open(session.id).catch(() => {});
   const dictation = mountDictation({ composer, sessionId: session.id, client, note: (message) => progress.note(message) });
+  const keys = createKeys();
+  const note = (message) => progress.note(message);
+  const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (error) { note(error.message); } };
+  const access = createAccess(composer, surface);
+  const notices = mountServerNotices({ band: progress.band, request, getAgentId: () => session.agent_id || agentId });
+  const appView = createAppView({ me, sessionId: session.id, panels, composer, request, note, navigate: !transport.request });
+  const followups = mountFollowups({
+    list: transcript.querySelector('#chat-messages-inner') || transcript, client, getSession: () => session.id,
+    canWrite: () => access.canManageQueue(), guard, note, keys, onSnapshot: (data) => onSnapshot(data),
+  });
+  applyExtras = (data) => {
+    access.update(data);
+    notices.update(data);
+    appView.handle(data.app_view);
+    followups.update(data);
+  };
+  void notices.refresh();
   const attachments = mountAttachments({ surface, band: progress.band, sessionId: session.id, client, note: (message) => progress.note(message) });
   const seen = (data) => {
     runs = new Map((data.runs || []).map((run) => [run.id, run.status]));
@@ -103,6 +134,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     awake.runs(data.runs || []);
     panels.runs(data.runs || []);
     panels.components(data.components);
+    applyExtras(data);
   };
   // Set first: the transcript's attachment links name the session (and fetch through the
   // host's credential when it has no cookie).
@@ -124,8 +156,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       transcript.setRepeatSimilarity(data.repeat_similarity);
       transcript.showTranscript(data.messages || []);
       seen(data);
+      followups.paint();
     },
-    (item) => { transcript.addMessage(item); progress.paint(); return true; },
+    (item) => { transcript.addMessage(item); followups.paint(); progress.paint(); return true; },
     (summary) => history.changed(summary),
     onSnapshot,
   );
@@ -138,6 +171,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     const field = composer.querySelector('.composer-input');
     const typed = field?.value.trim() || '';
     if (!typed && !attachments.count()) return;
+    if (!access.canSend()) { progress.note('You can only read this conversation.'); return; }
     if (transport.onLogin && typed.toLowerCase() === '/login') {
       field.value = '';
       field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -153,8 +187,11 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     field.dispatchEvent(new Event('input', { bubbles: true }));
     progress.note('Sending…');
     try {
-      const sent = await client.send(session.id, { text, attachment_ids: ids, client_message_id: crypto.randomUUID() });
+      // One id for every attempt: the server replays its receipt for a repeated id.
+      const clientMessageId = crypto.randomUUID();
+      const sent = await sendWithRetry(() => client.send(session.id, { text, attachment_ids: ids, client_message_id: clientMessageId }), note);
       attachments.committed(ids);
+      void notices.refresh();
       return sent;
     } catch (error) {
       // Nothing was sent: the text goes back so it is not lost.
@@ -167,6 +204,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   }
 
   async function stop() {
+    if (!access.canControl()) return;
     const snapshot = await client.snapshot(session.id).catch(() => null);
     if (snapshot) runs = new Map((snapshot.runs || []).map((run) => [run.id, run.status]));
     for (const [id, status] of runs) {
@@ -211,6 +249,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       draftField().dispatchEvent(new Event('input', { bubbles: true }));
     }
     history.destroy();
+    followups.destroy();
+    notices.destroy();
     dictation.destroy();
     attachments.destroy();
     sharing.destroy();

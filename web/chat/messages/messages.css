@@ -29,3 +29,7 @@
 .notice-card { margin: 0 var(--bubble-pad); padding: 10px 12px; border-radius: 14px; background: var(--bg-tint); color: var(--fg-1); font-size: 13px; }
 .notice-card strong { display: block; margin-bottom: 2px; }
 .notice-label { display: block; margin: 0 var(--bubble-pad) 2px; color: var(--fg-2); font-size: 12px; }
+/* Admission review status under a message; a message the agent never received is a prominent notice. */
+.message-admission-status { margin: 6px 0 0; font-size: 12px; color: var(--fg-2); }
+.message-admission-status.is-blocked { display: block; margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; border: 1px solid color-mix(in oklab, var(--warning, #d97706) 55%, transparent); background: color-mix(in oklab, var(--warning, #d97706) 14%, transparent); color: var(--fg-1); font-size: 13px; font-weight: 600; }
+.message-admission-status.is-blocked::before { content: '⚠ '; color: var(--warning, #d97706); }
