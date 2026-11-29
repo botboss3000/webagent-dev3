@@ -1,0 +1,195 @@
+// Browser fixture: the web chat renderer is safe for hostile message content. It runs the real
+// text.js / bubble.js with the shipped marked and DOMPurify in Chromium, because DOMPurify needs a
+// real DOM. Every payload tries to run script (a flag, window.__pwned) or to plant a script, an
+// event-handler attribute, or a javascript:/data: link; none may survive, and user text stays text.
+// (A bare <form> may survive DOMPurify's defaults; its javascript: action may not, which is checked.)
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
+const PAGE = `<!doctype html><meta charset="utf-8"><body><div id="host"></div>
+<script src="/web/vendor/marked.min.js"></script><script src="/web/vendor/purify.min.js"></script>
+<script type="module">
+import { fillBubble } from '/web/chat/messages/text.js';
+import { createBubbleRow } from '/web/chat/messages/bubble.js';
+window.fillBubble = fillBubble;
+window.createBubbleRow = createBubbleRow;
+window.ready = true;
+</script>`;
+
+async function withPage(run) {
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1');
+    if (url.pathname === '/') { response.writeHead(200, { 'content-type': TYPES['.html'] }); return response.end(PAGE); }
+    try {
+      const file = path.join(WEB, '..', path.normalize(url.pathname));
+      if (!file.startsWith(WEB)) throw new Error('outside');
+      response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
+      response.end(await readFile(file));
+    } catch { response.writeHead(404); response.end('{}'); }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.waitForFunction(() => window.ready === true);
+    await run(page);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+// Fills a bubble through `fillBubble` and reports what ended up in the DOM. `libs: false` removes
+// marked and DOMPurify first, the plain-text path. A payload that runs sets window.__pwned.
+function render(page, role, text, libs = true) {
+  return page.evaluate(async ({ role, text, libs }) => {
+    window.__pwned = 0;
+    const saved = { marked: window.marked, DOMPurify: window.DOMPurify };
+    if (!libs) { window.marked = undefined; window.DOMPurify = undefined; }
+    const bubble = document.createElement('div');
+    document.querySelector('#host').replaceChildren(bubble);
+    window.fillBubble(bubble, role, text);
+    Object.assign(window, saved);
+    await new Promise((resolve) => setTimeout(resolve, 150)); // let any onerror/onload payload fire
+    return report(bubble);
+    function report(node) {
+      const all = [...node.querySelectorAll('*')];
+      const handlers = all.flatMap((el) => [...el.attributes].filter((a) => /^on/i.test(a.name)).map((a) => `${el.tagName}.${a.name}`));
+      const urls = all.flatMap((el) => ['href', 'src', 'action', 'formaction', 'xlink:href', 'srcdoc'].map((n) => el.getAttribute(n)).filter(Boolean));
+      return {
+        text: node.textContent, html: node.innerHTML, children: node.childElementCount, pwned: window.__pwned,
+        scripts: node.querySelectorAll('script').length,
+        active: node.querySelectorAll('script,iframe,object,embed,base,meta,link,style').length,
+        handlers, badUrls: urls.filter((u) => /^\s*(javascript|vbscript|data):/i.test(u)),
+      };
+    }
+  }, { role, text, libs });
+}
+
+const clean = (r) => {
+  assert.equal(r.pwned, 0, 'no payload ran');
+  assert.equal(r.active, 0, `no script/iframe/object/embed/base/meta/link/style: ${r.html}`);
+  assert.deepEqual(r.handlers, [], 'no on* attributes');
+  assert.deepEqual(r.badUrls, [], 'no javascript:, vbscript: or data: URL');
+};
+
+const SCRIPT = '<script>unsafe()</script>';
+
+test('plain-text path (no markdown libraries): script text is shown as text, no element', async () => {
+  await withPage(async (page) => {
+    const r = await render(page, 'agent', SCRIPT, false);
+    assert.equal(r.text, SCRIPT);
+    assert.equal(r.children, 0);
+    assert.equal(r.scripts, 0);
+    clean(r);
+  });
+});
+
+test('plain-text path: markup and handlers stay text too', async () => {
+  await withPage(async (page) => {
+    const text = '<img src=x onerror="window.__pwned=1"> [a](javascript:window.__pwned=1)';
+    const r = await render(page, 'agent', text, false);
+    assert.equal(r.text, text);
+    assert.equal(r.children, 0);
+    clean(r);
+  });
+});
+
+test('assistant Markdown with a script tag: the element is dropped and nothing runs', async () => {
+  await withPage(async (page) => {
+    for (const text of [SCRIPT, `hello ${SCRIPT} world`, '<script>window.__pwned=1</script>', '<SCRIPT SRC=//x.test/a.js></SCRIPT>', '<svg><script>window.__pwned=1</script></svg>']) {
+      const r = await render(page, 'agent', text);
+      assert.equal(r.scripts, 0, text);
+      clean(r);
+    }
+  });
+});
+
+test('assistant Markdown: onerror, onclick, onload and similar attributes are stripped', async () => {
+  await withPage(async (page) => {
+    for (const text of [
+      '<img src=x onerror="window.__pwned=1">',
+      '<a href="https://example.test" onclick="window.__pwned=1">click</a>',
+      '<svg onload="window.__pwned=1"></svg>',
+      '<body onload="window.__pwned=1">',
+      '<details open ontoggle="window.__pwned=1">x</details>',
+      '<div onmouseover="window.__pwned=1" style="position:fixed;inset:0">cover</div>',
+      '![x](x" onerror="window.__pwned=1)',
+      '<math><mtext><img src=x onerror="window.__pwned=1"></mtext></math>',
+    ]) clean(await render(page, 'agent', text));
+  });
+});
+
+test('assistant Markdown: javascript:, vbscript: and data: links and images are not kept', async () => {
+  await withPage(async (page) => {
+    for (const text of [
+      '[x](javascript:window.__pwned=1)',
+      '[x](JaVaScRiPt:window.__pwned=1)',
+      '[x](&#106;avascript:window.__pwned=1)',
+      '<a href="javascript:window.__pwned=1">x</a>',
+      '<a href=" javascript:window.__pwned=1">x</a>',
+      '[x](data:text/html,<script>window.__pwned=1</script>)',
+      '<a href="data:text/html;base64,PHNjcmlwdD53aW5kb3cuX19wd25lZD0xPC9zY3JpcHQ+">x</a>',
+      '<iframe src="data:text/html,<script>window.__pwned=1</script>"></iframe>',
+      '<iframe srcdoc="<script>window.__pwned=1</script>"></iframe>',
+      '<object data="data:text/html,<script>window.__pwned=1</script>"></object>',
+      '<embed src="javascript:window.__pwned=1">',
+      '<form action="javascript:window.__pwned=1"><button>go</button></form>',
+      '![x](javascript:window.__pwned=1)',
+    ]) clean(await render(page, 'agent', text));
+  });
+});
+
+test('assistant Markdown: safe formatting and links still render, and links open safely', async () => {
+  await withPage(async (page) => {
+    const r = await render(page, 'agent', '**bold** and [site](https://example.test/a)');
+    assert.match(r.html, /<strong>bold<\/strong>/);
+    const link = await page.evaluate(() => { const a = document.querySelector('#host a'); return { href: a.href, target: a.target, rel: a.rel }; });
+    assert.deepEqual(link, { href: 'https://example.test/a', target: '_blank', rel: 'noopener noreferrer' });
+  });
+});
+
+test('user messages are text only, with or without the libraries', async () => {
+  await withPage(async (page) => {
+    for (const libs of [true, false]) {
+      for (const text of [SCRIPT, '<img src=x onerror="window.__pwned=1">', '**not bold** [x](javascript:window.__pwned=1)', '<a href="javascript:window.__pwned=1">x</a>']) {
+        const r = await render(page, 'user', text, libs);
+        assert.equal(r.text, text);
+        assert.equal(r.children, 0);
+        clean(r);
+      }
+    }
+  });
+});
+
+test('whole rows built by createBubbleRow: user and assistant bodies are safe', async () => {
+  await withPage(async (page) => {
+    const rows = await page.evaluate(async ({ SCRIPT }) => {
+      window.__pwned = 0;
+      const host = document.querySelector('#host');
+      const make = (role, content) => window.createBubbleRow({ id: `m-${role}`, role, content }, { spec: {}, how: {}, paintSurface: null, host });
+      const out = {};
+      for (const [role, content] of [['user', SCRIPT], ['assistant', `${SCRIPT}<img src=x onerror="window.__pwned=1">`]]) {
+        const row = make(role, content);
+        host.replaceChildren(row);
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        const bubble = row.querySelector('.bubble');
+        out[role] = { text: bubble.textContent, children: bubble.childElementCount, scripts: row.querySelectorAll('script').length, handlers: row.querySelectorAll('[onerror],[onclick],[onload]').length, pwned: window.__pwned };
+      }
+      return out;
+    }, { SCRIPT });
+    assert.deepEqual(rows.user, { text: SCRIPT, children: 0, scripts: 0, handlers: 0, pwned: 0 });
+    assert.equal(rows.assistant.scripts, 0);
+    assert.equal(rows.assistant.handlers, 0);
+    assert.equal(rows.assistant.pwned, 0);
+  });
+});
