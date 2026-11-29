@@ -270,8 +270,12 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
 
   // The composer redraws its buttons when it changes shape, so its events are delegated.
   const onClick = (event) => {
-    if (event.target.closest('.composer-btn-send')) void send();
-    else if (event.target.closest('.composer-btn-stop')) void stop();
+    if (event.target.closest('.composer-btn-send')) {
+      // Every other composer button keeps the field focused; Send lets go of it, so a phone's
+      // keyboard drops and the conversation has the room.
+      composer.querySelector('.composer-input')?.blur();
+      void send();
+    } else if (event.target.closest('.composer-btn-stop')) void stop();
   };
   const onKey = (event) => {
     const field = event.target.closest?.('.composer-input');

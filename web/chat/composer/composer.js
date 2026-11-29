@@ -267,11 +267,16 @@ function wireComposerState(host) {
   host.addEventListener('input', () => fitField(host, true));
   // Touching anything in the bar but the field keeps the field focused, so the composer stays
   // active and the phone's keyboard stays up. A press on a button still clicks; only the focus
-  // change is cancelled. A tap on the bar itself (no control) focuses the field.
-  host.addEventListener('mousedown', (event) => {
+  // change is cancelled. A tap on the bar itself (no control) focuses the field. Touch browsers
+  // fire mousedown only after the finger lifts, so pointerdown is cancelled too (that suppresses
+  // the compatibility mousedown and its focus change, never the click). Send blurs the field
+  // itself (chat/session/session.js) so the keyboard drops and the messages show.
+  const keepFocus = (event) => {
     const field = host.querySelector('.composer-input');
     if (field && event.target !== field && document.activeElement === field) event.preventDefault();
-  });
+  };
+  host.addEventListener('pointerdown', keepFocus);
+  host.addEventListener('mousedown', keepFocus);
   host.addEventListener('click', (event) => {
     if (event.target.closest('button, a, input, textarea, select')) return;
     host.querySelector('.composer-input')?.focus({ preventScroll: true });

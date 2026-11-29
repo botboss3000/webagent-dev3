@@ -12,14 +12,22 @@ export function create() {
   button.innerHTML = icon('plus', 18);
 
   button.addEventListener('click', () => {
+    // The picker covers the page; a field that had focus gets it back once it closes, picked or
+    // cancelled, so the composer stays where the user left it.
+    const field = document.activeElement?.matches?.('.composer-input') ? document.activeElement : null;
+    const done = () => {
+      input.remove();
+      field?.focus({ preventScroll: true });
+    };
     const input = document.createElement('input');
     input.type = 'file';
     input.multiple = true;
     input.hidden = true;
     input.addEventListener('change', () => {
       button.dispatchEvent(new CustomEvent('chat:attach-files', { bubbles: true, detail: { files: [...input.files] } }));
-      input.remove();
+      done();
     });
+    input.addEventListener('cancel', done);
     document.body.append(input);
     input.click();
   });

@@ -1,7 +1,8 @@
 // Dictation, ported from ui/chat/controls/composer-media.js: the composer's mic streams audio
 // through the old capture module (ui/chat/controls/audio-capture.js) to the session's voice
-// endpoint, and the transcript is typed at the cursor, letter by letter, while the field is
-// read-only. A dictation of three or more words gets the server's tidy pass, applied only if
+// endpoint, and the transcript is typed at the cursor, letter by letter. The field stays
+// editable (a read-only field drops a phone's keyboard); typing into it hands it back and ends
+// the dictation. A dictation of three or more words gets the server's tidy pass, applied only if
 // the field is unchanged. The microphone opens when the press goes down, not when it lifts.
 
 import { createAudioCapture } from '../../../ui/chat/controls/audio-capture.js';
@@ -56,7 +57,6 @@ export function mountDictation({ composer, sessionId, client, note }) {
     if (value === 'idle') {
       lagging = false;
       stopTyping();
-      if (field()) field().readOnly = false;
     }
     paint();
   }
@@ -110,7 +110,6 @@ export function mountDictation({ composer, sessionId, client, note }) {
     around = null;
     const input = field();
     if (!input) return;
-    input.readOnly = false;
     if (!disposed && document.activeElement !== input) input.focus();
   }
   function tidy(text) {
@@ -164,7 +163,6 @@ export function mountDictation({ composer, sessionId, client, note }) {
       after: input.value.slice(input.selectionEnd),
       target: '', shown: 0, lead: '', trail: '',
     };
-    input.readOnly = true;
     try { if (!await capture.start(sessionId)) release(); } catch (error) { release(); note(error.message); }
   }
   // Drops the dictation, keeping what was typed.
@@ -173,7 +171,6 @@ export function mountDictation({ composer, sessionId, client, note }) {
     capture.cancel();
     if (voiceState === 'tidying') state('idle');
     around = null;
-    if (field()) field().readOnly = false;
   }
 
   // The composer rebuilds its buttons, so the mic is found by delegation. The microphone starts
@@ -209,17 +206,23 @@ export function mountDictation({ composer, sessionId, client, note }) {
   };
   composer.addEventListener('pointerdown', onPointerDown);
   composer.addEventListener('pointercancel', onPointerCancel);
+  // Typing while the transcript is being written takes the field back: the dictation stops
+  // where it is and the keystroke lands at the caret.
+  const onBeforeInput = (event) => {
+    if (around && event.target === field()) abandon();
+  };
   composer.addEventListener('click', onClick);
+  composer.addEventListener('beforeinput', onBeforeInput);
   return {
     destroy() {
       disposed = true;
       composer.removeEventListener('pointerdown', onPointerDown);
       composer.removeEventListener('pointercancel', onPointerCancel);
       composer.removeEventListener('click', onClick);
+      composer.removeEventListener('beforeinput', onBeforeInput);
       capture.cancel();
       stopTyping();
       around = null;
-      if (field()) field().readOnly = false;
     },
   };
 }
