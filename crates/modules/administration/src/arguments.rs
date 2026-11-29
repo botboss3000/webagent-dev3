@@ -245,8 +245,8 @@ mod tests {
             Some(Some("src/app.rs".into()))
         );
         assert_eq!(
-            write("file_edit", "/live-checkout/ui/app.css").ok(),
-            Some(Some("ui/app.css".into()))
+            write("file_edit", "/live-checkout/web/app.css").ok(),
+            Some(Some("web/app.css".into()))
         );
         assert_eq!(write("file_write", "/workspaces/own/file").ok(), Some(None));
         assert_eq!(write("file_read", "src/app.rs").ok(), Some(None));

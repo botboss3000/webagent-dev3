@@ -39,13 +39,12 @@ fn asset(folder: &Path, base: &str, name: &str) -> Result<String, String> {
     Ok(format!("{base}/{name}"))
 }
 
-/// The folder under `ui/main-panel/` whose pages and files only signed-in administrators get.
-pub const ADMINISTRATOR_FOLDER: &str = "Administrator";
 /// The folder under `web/` whose files only signed-in administrators get.
 pub const WEB_ADMINISTRATOR_FOLDER: &str = "admin";
 
-/// The released UI folder: `V3_UI_ROOT`, else `ui/` in the app root.
-pub fn release_ui_root() -> PathBuf {
+/// Where the released app keeps its UI: `V3_UI_ROOT`, else `ui` in the app root. Only its
+/// parent folder matters, because `web/` is its sibling; the `ui` folder itself need not exist.
+fn release_ui_root() -> PathBuf {
     std::env::var_os("V3_UI_ROOT").map_or_else(
         || webagent_configuration::paths::app().join("ui"),
         PathBuf::from,
@@ -53,8 +52,8 @@ pub fn release_ui_root() -> PathBuf {
 }
 
 /// The released `web/` folder: `V3_WEB_ROOT`, else beside the released UI root, so an
-/// installation that sets only `V3_UI_ROOT` keeps working. The path is only computed, never
-/// read from `ui/`, so `web/` serves with no `ui/` folder on disk.
+/// installation that sets only `V3_UI_ROOT` keeps working. The path is only computed, so
+/// `web/` serves with no `ui` folder on disk.
 pub fn release_web_root() -> PathBuf {
     std::env::var_os("V3_WEB_ROOT")
         .map_or_else(|| release_ui_root().with_file_name("web"), PathBuf::from)
@@ -86,13 +85,12 @@ fn percent_decoded(path: &str) -> Vec<u8> {
     out
 }
 
-/// Whether a request path names something in an administrator folder (`ui/main-panel/Administrator/`
-/// or `web/admin/`), read the way the `/ui` and `/web` file servers resolve it (escapes decoded,
-/// empty and `.` segments skipped). A `..` segment counts as inside, failing closed; the file
-/// servers refuse those paths anyway.
+/// Whether a request path names something in the administrator folder `web/admin/`, read the
+/// way the `/web` file server resolves it (escapes decoded, empty and `.` segments skipped). A
+/// `..` segment counts as inside, failing closed; the file server refuses those paths anyway.
 pub fn administrator_file(path: &str) -> bool {
-    // Only the `/ui` and `/web` trees serve files; the router matches those prefixes undecoded.
-    if !path.starts_with("/ui") && !path.starts_with("/web") {
+    // Only the `/web` tree serves files; the router matches that prefix undecoded.
+    if !path.starts_with("/web") {
         return false;
     }
     let decoded = percent_decoded(path);
@@ -100,7 +98,6 @@ pub fn administrator_file(path: &str) -> bool {
         .split(|&b| b == b'/')
         .filter(|segment| !segment.is_empty() && *segment != b".");
     let folder: &[&[u8]] = match segments.next() {
-        Some(b"ui") => &[b"main-panel", ADMINISTRATOR_FOLDER.as_bytes()],
         Some(b"web") => &[WEB_ADMINISTRATOR_FOLDER.as_bytes()],
         _ => return false,
     };
@@ -255,7 +252,7 @@ async fn app_shell(index: PathBuf) -> Response {
     }
 }
 
-pub fn routes<S: Clone + Send + Sync + 'static>(ui: &Path, web: &Path) -> Router<S> {
+pub fn routes<S: Clone + Send + Sync + 'static>(web: &Path) -> Router<S> {
     // `/app`, the landing page at `/` and the setup page are all files in `web/`.
     let (index, landing) = (web.join("index.html"), web.join("landing/landing.html"));
     Router::new()
@@ -282,14 +279,13 @@ pub fn routes<S: Clone + Send + Sync + 'static>(ui: &Path, web: &Path) -> Router
         .route_service("/setup.html", ServeFile::new(web.join("setup/setup.html")))
         .route("/config/ui/{*path}", get(config_ui))
         .route("/config/web/{*path}", get(config_web))
-        .nest_service("/ui", ui_files(ui))
         // The new shell is served only at `/app`: its file is not a second address for it.
         .route("/web/index.html", get(|| async { StatusCode::NOT_FOUND }))
         .nest_service("/web", web_files(web))
 }
 
 /// UI settings files live in `config/ui/` (read live, checkout first), served at
-/// `/config/ui/<path>`; the `/ui/` tree serves only the released UI files.
+/// `/config/ui/<path>`.
 pub fn ui_config(path: &str) -> Option<Vec<u8>> {
     let relative = path.trim_start_matches('/');
     if !relative.ends_with(".json") {
@@ -352,10 +348,6 @@ fn without_accept_encoding(mut request: axum::extract::Request) -> axum::extract
 }
 
 type Strip = fn(axum::extract::Request) -> axum::extract::Request;
-
-fn ui_files(ui: &Path) -> tower::util::MapRequest<ServeDir, Strip> {
-    ServeDir::new(ui).map_request(without_accept_encoding as Strip)
-}
 
 /// `web/` files without the folder-to-`index.html` fallback, so `/web/` is not the shell either.
 fn web_files(web: &Path) -> tower::util::MapRequest<ServeDir, Strip> {
@@ -454,9 +446,8 @@ mod tests {
     async fn live_ui_switch_and_saved_edits_are_visible() {
         let state = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
-        let ui = root.path().join("ui");
-        fs::create_dir_all(root.path().join("web")).unwrap();
-        fs::create_dir(&ui).unwrap();
+        let ui = root.path().join("web");
+        fs::create_dir_all(&ui).unwrap();
         fs::create_dir(state.path().join("config")).unwrap();
         let config_path = state.path().join("config/app-settings.json");
         let mut config: Value = serde_json::from_str(r#"{"admin_database_encryption":{"enabled":false},"development":{"live_ui_editing":false}}"#).unwrap();
@@ -472,7 +463,7 @@ mod tests {
         assert_eq!(config["admin_database_encryption"]["enabled"], false);
         for text in ["first edit", "saved edit"] {
             fs::write(root.path().join("web/index.html"), text).unwrap();
-            let response = routes::<()>(&ui, &ui.with_file_name("web"))
+            let response = routes::<()>(&ui)
                 .oneshot(
                     Request::builder()
                         .uri("/app")
@@ -505,11 +496,11 @@ mod tests {
         fs::create_dir(ui.path().join("vibrate")).unwrap();
         fs::write(ui.path().join("vibrate/vibrate.js"), "x").unwrap();
         for (path, status) in [
-            ("/ui/vibrate.js", StatusCode::NOT_FOUND),
-            ("/ui/vibrate/vibrate.js", StatusCode::OK),
+            ("/web/vibrate.js", StatusCode::NOT_FOUND),
+            ("/web/vibrate/vibrate.js", StatusCode::OK),
         ] {
             for encoding in ["identity", "gzip, br"] {
-                let response = routes::<()>(ui.path(), &ui.path().with_file_name("web"))
+                let response = routes::<()>(ui.path())
                     .oneshot(
                         Request::builder()
                             .uri(path)
@@ -524,10 +515,10 @@ mod tests {
         }
     }
 
-    /// `web/` serves the landing page, shell, setup page, files and page catalog by itself:
-    /// the `ui/` folder named in the router does not exist on disk.
+    /// `web/` serves the landing page, shell, setup page, files and page catalog by itself,
+    /// and nothing is served under the retired `/ui` path.
     #[tokio::test]
-    async fn web_serves_with_no_ui_folder() {
+    async fn web_serves_alone() {
         let root = tempfile::tempdir().unwrap();
         let web = root.path().join("elsewhere");
         for (file, body) in [
@@ -543,17 +534,15 @@ mod tests {
             fs::create_dir_all(web.join(file).parent().unwrap()).unwrap();
             fs::write(web.join(file), body).unwrap();
         }
-        let ui = root.path().join("ui");
-        assert!(!ui.exists());
         for (uri, status, needle) in [
             ("/", StatusCode::OK, "landing"),
             ("/app", StatusCode::OK, "shell"),
             ("/setup.html", StatusCode::OK, "setup"),
             ("/web/chat/a.js", StatusCode::OK, "chat"),
             ("/web/index.html", StatusCode::NOT_FOUND, ""),
-            ("/ui/chat/a.js", StatusCode::NOT_FOUND, ""),
+            ("/ui", StatusCode::NOT_FOUND, ""),
         ] {
-            let response = routes::<()>(&ui, &web)
+            let response = routes::<()>(&web)
                 .oneshot(
                     Request::builder()
                         .uri(uri)
@@ -572,32 +561,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn web_files_are_served_from_the_folder_beside_ui() {
-        let root = tempfile::tempdir().unwrap();
-        let ui = root.path().join("ui");
-        fs::create_dir_all(ui.join("chat")).unwrap();
-        fs::create_dir_all(root.path().join("web/chat")).unwrap();
-        fs::write(ui.join("chat/a.js"), "old").unwrap();
-        fs::write(root.path().join("web/chat/a.js"), "new").unwrap();
-        for (path, body) in [("/ui/chat/a.js", "old"), ("/web/chat/a.js", "new")] {
-            let response = routes::<()>(&ui, &ui.with_file_name("web"))
-                .oneshot(
-                    Request::builder()
-                        .uri(path)
-                        .body(axum::body::Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(response.status(), StatusCode::OK, "{path}");
-            let bytes = axum::body::to_bytes(response.into_body(), 64)
-                .await
-                .unwrap();
-            assert_eq!(bytes.as_ref(), body.as_bytes(), "{path}");
-        }
-    }
-
-    #[tokio::test]
     async fn app_shell_carries_absolute_seo_tags_and_crawler_files() {
         let head = seo_head("https://example.test");
         for tag in [
@@ -613,9 +576,7 @@ mod tests {
         );
         assert!(sitemap("https://example.test").contains("<loc>https://example.test/</loc>"));
         let root = tempfile::tempdir().unwrap();
-        let ui = root.path().join("ui");
         fs::create_dir_all(root.path().join("web")).unwrap();
-        fs::create_dir(&ui).unwrap();
         fs::write(
             root.path().join("web/index.html"),
             "<head><title>WebAgent</title></head>",
@@ -628,7 +589,7 @@ mod tests {
         )
         .unwrap();
         for uri in ["/web/index.html", "/web/"] {
-            let response = routes::<()>(&ui, &ui.with_file_name("web"))
+            let response = routes::<()>(&root.path().join("web"))
                 .oneshot(
                     Request::builder()
                         .uri(uri)
@@ -640,7 +601,7 @@ mod tests {
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
         }
         for uri in ["/", "/app", "/robots.txt", "/sitemap.xml"] {
-            let response = routes::<()>(&ui, &ui.with_file_name("web"))
+            let response = routes::<()>(&root.path().join("web"))
                 .oneshot(
                     Request::builder()
                         .uri(uri)
@@ -667,10 +628,9 @@ mod tests {
         }
     }
 
-    /// A `ui/` folder beside a `web/` folder holding the page catalog file.
+    /// A `web/` folder holding the page catalog file.
     fn catalog_root(listed: &str) -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
-        fs::create_dir_all(root.path().join("ui")).unwrap();
         fs::create_dir_all(root.path().join("web")).unwrap();
         fs::write(root.path().join("web").join(PAGE_CATALOG), listed).unwrap();
         root
@@ -728,13 +688,9 @@ mod tests {
     #[test]
     fn administrator_files_are_recognised_however_the_path_is_spelled() {
         for path in [
-            "/ui/main-panel/Administrator/builds/builds-page.js",
-            "/ui/main-panel/Administrator",
-            "/ui/main-panel/administrator/app/app-page.css",
-            "/ui//main-panel/./Administrator/x.js",
-            "/ui/main-panel/%41dministrator/x.js",
-            "/ui/main%2Dpanel/Administrator/x.js",
-            "/ui/main-panel/agents/../Administrator/x.js",
+            "/web//./admin/x.js",
+            "/web/%41dmin/x.js",
+            "/web/ad%6Din/x.js",
             "/web/admin/builds/page.js",
             "/web/Admin",
             "/web/%61dmin/x.js",
@@ -743,9 +699,7 @@ mod tests {
             assert!(administrator_file(path), "{path}");
         }
         for path in [
-            "/ui/main-panel/agents/agents.css",
-            "/ui/main-panel/notifications/notifications-page.js",
-            "/ui/shared/Administrator/x.js",
+            "/ui",
             "/web/chat/admin/x.js",
             "/web/administration.js",
             "/website/admin/x.js",
@@ -763,7 +717,6 @@ mod package_tests {
     #[tokio::test]
     async fn validated_packages_and_asset_limits() {
         let root = tempfile::tempdir().unwrap();
-        fs::create_dir_all(root.path().join("ui")).unwrap();
         fs::create_dir_all(root.path().join("web")).unwrap();
         fs::write(
             root.path().join("web").join(PAGE_CATALOG),

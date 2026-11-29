@@ -26,10 +26,10 @@ TARGETS = {
 }
 ANDROID_ABI = {"aarch64-linux-android": ("arm64-v8a", "aarch64"),
                "x86_64-linux-android": ("x86_64", "x86_64")}
-APP_FOLDERS = ["ui", "web", "abilities", "config", "plugins/gates", "plugins/engine"]
+APP_FOLDERS = ["web", "abilities", "config", "plugins/gates", "plugins/engine"]
 # Server-only parts: the administrator pages (Builds, Host Admin, App), the Administrator ability
 # pack (a drop-in pack the core build does not include) and the developer docs.
-APP_EXCLUDE = ["ui/main-panel/Administrator", "web/admin", "abilities/Administrator", "docs"]
+APP_EXCLUDE = ["web/admin", "abilities/Administrator", "docs"]
 FEATURES = "linked-context,stable-abilities"
 # Phones with 16 KB memory pages (and Google Play since 2025-11) need every native library's
 # LOAD segments aligned to 16 KB. NDK 27 links with 4 KB unless told, so each Android target gets
@@ -219,7 +219,7 @@ def main():
     if args.bundle_only:
         return
     # Icons are generated from the web app's own icon on every build (not committed).
-    run(["cargo", "tauri", "icon", str(ROOT / "ui/app-icon.svg")], cwd=SHELL, env=env)
+    run(["cargo", "tauri", "icon", str(ROOT / "web/app-icon.svg")], cwd=SHELL, env=env)
     if args.platform == "android" and not (SHELL / "gen/android/build.gradle.kts").exists():
         run(["cargo", "tauri", "android", "init", "--ci"], cwd=SHELL, env=env)
     binaries = SHELL / "binaries"

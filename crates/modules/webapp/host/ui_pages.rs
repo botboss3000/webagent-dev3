@@ -47,7 +47,7 @@ pub(super) async fn live_ui(
     request: Request,
     next: Next,
 ) -> Response {
-    // Files in `ui/main-panel/Administrator/` get the missing-file 404 unless the caller is a
+    // Files in `web/admin/` get the missing-file 404 unless the caller is a
     // signed-in administrator; checked first, so draft previews and the live root are gated too.
     if webagent_webapp::pages::administrator_file(request.uri().path())
         && !administrator_browser(&app, request.headers()).await
@@ -55,7 +55,7 @@ pub(super) async fn live_ui(
         return StatusCode::NOT_FOUND.into_response();
     }
     let path = request.uri().path();
-    if (path == "/app" || path.starts_with("/ui/") || path.starts_with("/web/"))
+    if (path == "/app" || path.starts_with("/web/"))
         && request
             .headers()
             .get("cookie")
@@ -68,25 +68,13 @@ pub(super) async fn live_ui(
         }
     }
     let path = request.uri().path();
-    if matches!(path, "/" | "/app" | "/setup.html")
-        || path == "/ui"
-        || path.starts_with("/ui/")
-        || path.starts_with("/web/")
-    {
-        let settings = Path::new(webagent_webapp::configuration::LIVE_SETTINGS);
-        let live_ui = webagent_webapp::configuration::live_root(
-            settings,
-            &webagent_configuration::paths::checkout().join("ui"),
-        );
-        let live_web = webagent_webapp::configuration::live_root(
-            settings,
+    if matches!(path, "/" | "/app" | "/setup.html") || path.starts_with("/web/") {
+        // The source checkout's `web/` is served while live UI editing is on.
+        if let Some(web) = webagent_webapp::configuration::live_root(
+            Path::new(webagent_webapp::configuration::LIVE_SETTINGS),
             &webagent_webapp::pages::checkout_web_root(),
-        );
-        // `web/` is live on its own: it needs no live `ui/` folder beside it.
-        if live_ui.is_some() || live_web.is_some() {
-            let ui = live_ui.unwrap_or_else(webagent_webapp::pages::release_ui_root);
-            let web = live_web.unwrap_or_else(webagent_webapp::pages::release_web_root);
-            return webagent_webapp::pages::routes(&ui, &web)
+        ) {
+            return webagent_webapp::pages::routes(&web)
                 .oneshot(request)
                 .await
                 .expect("infallible UI router");
@@ -183,17 +171,13 @@ mod preview {
         uuid::Uuid::parse_str(sid).is_ok_and(|id| id.hyphenated().to_string() == sid)
     }
 
-    /// The file a UI request names under a variant's `ui/` folder (or its `web/` sibling for
-    /// `/web/...` and `/app`), or `None` when the request is not a UI file or would leave the folder.
-    /// Symlinks are never followed.
-    pub(super) fn variant_file(root: &Path, request_path: &str) -> Option<PathBuf> {
+    /// The file a UI request (`/web/...` or `/app`) names under a variant's `web/` folder, or
+    /// `None` when the request is not a UI file or would leave the folder. Symlinks are never followed.
+    pub(super) fn variant_file(web: &Path, request_path: &str) -> Option<PathBuf> {
         let (mut file, relative) = match request_path {
-            "/app" => (root.with_file_name("web"), "index.html"),
+            "/app" => (web.to_path_buf(), "index.html"),
             "/web/index.html" => return None,
-            path => match path.strip_prefix("/ui/") {
-                Some(relative) => (root.to_path_buf(), relative),
-                None => (root.with_file_name("web"), path.strip_prefix("/web/")?),
-            },
+            path => (web.to_path_buf(), path.strip_prefix("/web/")?),
         };
         for part in relative.split('/') {
             if part.is_empty() || part == "." || part == ".." || part.contains('\\') {
@@ -242,7 +226,7 @@ mod preview {
                 .join(&grant.session_id)
                 .join("previews")
                 .join(&grant.variant)
-                .join("ui"),
+                .join("web"),
         )
     }
 
@@ -437,7 +421,7 @@ mod preview {
             std::fs::write(&file, "/* variant */").expect("file");
             // The browser's cached live copy is newer than the variant file.
             let request = Request::builder()
-                .uri("/ui/a.css")
+                .uri("/web/a.css")
                 .header(header::IF_MODIFIED_SINCE, "Fri, 01 Jan 2100 00:00:00 GMT")
                 .body(axum::body::Body::empty())
                 .expect("request");
@@ -452,25 +436,19 @@ mod preview {
             std::fs::create_dir_all(dir.path().join("chat")).expect("folder");
             std::fs::write(dir.path().join("index.html"), "x").expect("file");
             std::fs::write(dir.path().join("chat/a.js"), "x").expect("file");
-            assert!(variant_file(dir.path(), "/ui/chat/a.js").is_some());
+            assert!(variant_file(dir.path(), "/web/chat/a.js").is_some());
             assert!(variant_file(dir.path(), "/v3-ui/chat/a.js").is_none());
-            assert!(variant_file(dir.path(), "/ui/chat/missing.js").is_none());
-            assert!(variant_file(dir.path(), "/ui/../index.html").is_none());
-            assert!(variant_file(dir.path(), "/ui/shared/x.css").is_none());
+            assert!(variant_file(dir.path(), "/web/chat/missing.js").is_none());
+            assert!(variant_file(dir.path(), "/web/../index.html").is_none());
+            assert!(variant_file(dir.path(), "/web/shared/x.css").is_none());
             std::os::unix::fs::symlink("/etc/hostname", dir.path().join("link")).expect("link");
-            assert!(variant_file(dir.path(), "/ui/link").is_none());
-            // `/web/...` reads the variant's `web/` folder beside its `ui/` folder.
-            let ui = dir.path().join("ui");
-            std::fs::create_dir_all(&ui).expect("ui folder");
-            std::fs::create_dir_all(dir.path().join("web/chat")).expect("web folder");
-            std::fs::write(dir.path().join("web/chat/b.js"), "x").expect("file");
-            assert!(variant_file(&ui, "/web/chat/b.js").is_some());
-            assert!(variant_file(&ui, "/web/../ui/x.js").is_none());
-            assert!(variant_file(&ui, "/web/chat/missing.js").is_none());
-            // `/app` is the variant's new shell, `web/index.html`.
-            assert!(variant_file(&ui, "/app").is_none());
-            std::fs::write(dir.path().join("web/index.html"), "x").expect("file");
-            assert!(variant_file(&ui, "/app").is_some());
+            assert!(variant_file(dir.path(), "/web/link").is_none());
+            // `/app` is the variant's shell, `index.html`.
+            std::fs::remove_file(dir.path().join("index.html")).expect("remove");
+            assert!(variant_file(dir.path(), "/app").is_none());
+            std::fs::write(dir.path().join("index.html"), "x").expect("file");
+            assert!(variant_file(dir.path(), "/app").is_some());
+            assert!(variant_file(dir.path(), "/web/index.html").is_none());
             assert!(variant_ok("option-a") && !variant_ok("A") && !variant_ok("../x"));
         }
     }
@@ -501,12 +479,12 @@ mod administrator_pages_tests {
         format!("v3_session={token}")
     }
 
-    /// One `ui/` folder (beside a `web/` page catalog) with a public page and an administrator page (script and stylesheet).
-    fn ui_tree() -> tempfile::TempDir {
+    /// One `web/` folder with a page catalog, a public page and an administrator page (script and stylesheet).
+    fn web_tree() -> tempfile::TempDir {
         let ui = tempfile::tempdir().unwrap();
         for (folder, id) in [
-            ("ui/main-panel/wiki", "wiki"),
-            ("ui/main-panel/Administrator/builds", "builds"),
+            ("web/pages/wiki", "wiki"),
+            ("web/admin/pages/builds", "builds"),
         ] {
             let folder = ui.path().join(folder);
             std::fs::create_dir_all(&folder).unwrap();
@@ -530,7 +508,7 @@ mod administrator_pages_tests {
     /// The status, headers and body a UI file request gets through the administrator gate.
     async fn fetch(
         app: &crate::App,
-        ui: &Path,
+        web: &Path,
         path: &str,
         headers: &[(&str, &str)],
     ) -> (StatusCode, String, Vec<u8>) {
@@ -538,7 +516,7 @@ mod administrator_pages_tests {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        let response = webagent_webapp::pages::routes::<crate::App>(ui, &ui.with_file_name("web"))
+        let response = webagent_webapp::pages::routes::<crate::App>(web)
             .layer(axum::middleware::from_fn_with_state(app.clone(), live_ui))
             .with_state(app.clone())
             .oneshot(request.body(Body::empty()).unwrap())
@@ -553,7 +531,7 @@ mod administrator_pages_tests {
         (status, kind, body)
     }
 
-    async fn catalog_ids(app: &crate::App, ui: &Path, headers: &[(&str, &str)]) -> Vec<String> {
+    async fn catalog_ids(app: &crate::App, web: &Path, headers: &[(&str, &str)]) -> Vec<String> {
         let mut map = HeaderMap::new();
         for (name, value) in headers {
             map.insert(
@@ -561,9 +539,7 @@ mod administrator_pages_tests {
                 value.parse().unwrap(),
             );
         }
-        let Json(catalog) = catalog_at(app, &map, &ui.with_file_name("web"))
-            .await
-            .unwrap();
+        let Json(catalog) = catalog_at(app, &map, web).await.unwrap();
         catalog["main"]
             .as_array()
             .unwrap()
@@ -577,7 +553,7 @@ mod administrator_pages_tests {
     #[tokio::test]
     async fn administrator_pages_are_refused_to_everyone_else() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let ui = ui_tree();
+        let ui = web_tree();
         let member = app
             .store
             .create_user_account("pages_member", "fixture-only-password-hash")
@@ -596,8 +572,8 @@ mod administrator_pages_tests {
         let test_cookie = session(&app, "test_free", "Fixture browser").await;
         let missing = fetch(
             &app,
-            &ui.path().join("ui"),
-            "/ui/main-panel/wiki/missing.js",
+            &ui.path().join("web"),
+            "/web/pages/wiki/missing.js",
             &[],
         )
         .await;
@@ -615,12 +591,12 @@ mod administrator_pages_tests {
         ];
         for caller in callers {
             for path in [
-                "/ui/main-panel/Administrator/builds/page.js",
-                "/ui/main-panel/Administrator/builds/page.css",
-                "/ui/main-panel/%41dministrator/builds/page.js",
+                "/web/admin/pages/builds/page.js",
+                "/web/admin/pages/builds/page.css",
+                "/web/%61dmin/pages/builds/page.js",
             ] {
                 assert_eq!(
-                    fetch(&app, &ui.path().join("ui"), path, caller).await,
+                    fetch(&app, &ui.path().join("web"), path, caller).await,
                     missing,
                     "{path} {caller:?}"
                 );
@@ -628,15 +604,15 @@ mod administrator_pages_tests {
             assert_eq!(
                 fetch(
                     &app,
-                    &ui.path().join("ui"),
-                    "/ui/main-panel/wiki/page.js",
+                    &ui.path().join("web"),
+                    "/web/pages/wiki/page.js",
                     caller
                 )
                 .await
                 .0,
                 StatusCode::OK
             );
-            let ids = catalog_ids(&app, &ui.path().join("ui"), caller).await;
+            let ids = catalog_ids(&app, &ui.path().join("web"), caller).await;
             assert!(
                 ids.contains(&"wiki".into()) && !ids.contains(&"builds".into()),
                 "{caller:?}"
@@ -649,24 +625,24 @@ mod administrator_pages_tests {
     #[tokio::test]
     async fn administrator_pages_are_served_to_a_signed_in_administrator() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let ui = ui_tree();
+        let ui = web_tree();
         let cookie = session(&app, "admin", "Fixture browser").await;
         let caller = [("cookie", cookie.as_str())];
         for (path, body) in [
             (
-                "/ui/main-panel/Administrator/builds/page.js",
+                "/web/admin/pages/builds/page.js",
                 "export function start() {}",
             ),
-            ("/ui/main-panel/Administrator/builds/page.css", "main{}"),
+            ("/web/admin/pages/builds/page.css", "main{}"),
         ] {
-            let (status, _, bytes) = fetch(&app, &ui.path().join("ui"), path, &caller).await;
+            let (status, _, bytes) = fetch(&app, &ui.path().join("web"), path, &caller).await;
             assert_eq!(
                 (status, bytes.as_slice()),
                 (StatusCode::OK, body.as_bytes()),
                 "{path}"
             );
         }
-        let ids = catalog_ids(&app, &ui.path().join("ui"), &caller).await;
+        let ids = catalog_ids(&app, &ui.path().join("web"), &caller).await;
         assert!(ids.contains(&"wiki".into()) && ids.contains(&"builds".into()));
     }
 }

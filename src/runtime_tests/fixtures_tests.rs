@@ -174,13 +174,16 @@ pub(crate) async fn fixture_uninitialized() -> (TempDir, App) {
         control_dir,
         tool_socket: root.path().join("worker.sock"),
         build_socket: root.path().join("host-build.sock"),
-        chat_ui_config_path: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/chat/chat_ui.json"),
+        chat_ui_config_path: root.path().join("config/chat.json"),
         secure: false,
     };
     (root, app)
 }
 /// The default agent's roster: one subscription model on the fixture's `provider_tokens`.
-pub(crate) async fn default_subscription_roster(store: &Store, catalog: &mut model_selection::Catalog) {
+pub(crate) async fn default_subscription_roster(
+    store: &Store,
+    catalog: &mut model_selection::Catalog,
+) {
     use model_selection::*;
     use std::collections::{BTreeMap, BTreeSet};
     let selection = provider::ProviderSelection::parse(
@@ -497,7 +500,8 @@ pub(crate) fn native_ability_frames<'a>(request: &'a Value, ability: &str) -> Ve
 }
 
 /// Preload journey: the stub scores `file read` high and `file search` as a suggestion.
-pub(crate) static WARM_ITEMS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub(crate) static WARM_ITEMS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 pub(crate) fn warm_stub(_query: &str, items: &[Vec<String>]) -> Option<Vec<f32>> {
     WARM_ITEMS.store(items.len(), std::sync::atomic::Ordering::SeqCst);
     Some(vec![0.0; items.len()])
@@ -1249,7 +1253,13 @@ pub(crate) async fn visibility_fixture_ability_access(app: &App, id: &str) {
         .await
         .unwrap();
 }
-pub(crate) async fn visibility_native_call(app: &App, sid: &str, id: &str, name: &str, args: Value) -> Value {
+pub(crate) async fn visibility_native_call(
+    app: &App,
+    sid: &str,
+    id: &str,
+    name: &str,
+    args: Value,
+) -> Value {
     let mut run = app.run(id).await.unwrap();
     run["pending"] = json!({"name":name,"call_id":uuid(),"arguments":args});
     let policy = workflow::Policy::resolve(None).unwrap();

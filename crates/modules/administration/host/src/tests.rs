@@ -579,12 +579,12 @@ async fn find_lists_ranked_blocks_and_refuses_drafts() {
     let dir = root();
     let host = Fake::new(dir.path()).await;
     let found = json!({"find":true,"blocks":40,"limited":false,"candidates":[
-        {"path":"ui/a.css","start":3,"end":9,"name":".row:has(.menu)","gist":"Keeps the row inside the screen","text":"t","score":4.0},
-        {"path":"ui/b.js","start":1,"end":20,"name":"function open()","text":"t","score":2.0}]});
+        {"path":"web/a.css","start":3,"end":9,"name":".row:has(.menu)","gist":"Keeps the row inside the screen","text":"t","score":4.0},
+        {"path":"web/b.js","start":1,"end":20,"name":"function open()","text":"t","score":2.0}]});
     let reply = crate::tools::ranked_blocks(
         &host,
         "s1",
-        &json!({"query":"menu row","path":"ui"}),
+        &json!({"query":"menu row","path":"web"}),
         json!({"status":"success","output":found.to_string()}),
         &webagent_administration::find_ranking::Ranking::default(),
         std::time::Instant::now(),
@@ -592,7 +592,7 @@ async fn find_lists_ranked_blocks_and_refuses_drafts() {
     .await;
     let text = reply["output"].as_str().unwrap();
     assert!(
-        text.starts_with("ui/a.css:3-9  .row:has(.menu)\n    Keeps the row inside the screen\nui/b.js:1-20  function open()\n"),
+        text.starts_with("web/a.css:3-9  .row:has(.menu)\n    Keeps the row inside the screen\nweb/b.js:1-20  function open()\n"),
         "{text}"
     );
     assert!(
@@ -603,7 +603,7 @@ async fn find_lists_ranked_blocks_and_refuses_drafts() {
     crate::find_log::read(
         &host,
         "s1",
-        &json!({"path":"/code/ui/b.js","offset":5,"limit":10}),
+        &json!({"path":"/code/web/b.js","offset":5,"limit":10}),
     )
     .await;
     let (outcome, rank): (String, Option<i64>) =
@@ -615,7 +615,7 @@ async fn find_lists_ranked_blocks_and_refuses_drafts() {
     let refused = call(
         &host,
         "file_search",
-        json!({"path":"ui","query":"menu","find":true,"broker_id":"new"}),
+        json!({"path":"web","query":"menu","find":true,"broker_id":"new"}),
     )
     .await
     .unwrap();

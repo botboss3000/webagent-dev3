@@ -1482,7 +1482,7 @@ pub fn find_lookup(
 
 /// Folders whose children a `find` lookup scans as separate areas, so one large folder can
 /// neither use up the scan budget nor fill the candidate list.
-const FIND_AREA_PARENTS: [&str; 4] = ["abilities", "crates", "crates/modules", "ui"];
+const FIND_AREA_PARENTS: [&str; 4] = ["abilities", "crates", "crates/modules", "web"];
 
 /// One area of a `find` lookup: whole folders, or the loose files of a parent folder.
 struct Area {
@@ -1899,7 +1899,7 @@ fn search(
         // An empty page alone reads as "no matches"; say the scan stopped before covering the path.
         return Ok(Written::Text(format!(
             "No matches in the part scanned: the search stopped at its time or size budget \
-             before covering {raw}. Search a narrower path (for example ui/, src/ or one crate)."
+             before covering {raw}. Search a narrower path (for example web/, src/ or one crate)."
         )));
     }
     Ok(Written::Text(search.found.join("\n")))

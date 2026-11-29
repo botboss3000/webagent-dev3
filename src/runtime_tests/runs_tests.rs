@@ -799,7 +799,7 @@ async fn runtime_restart_retains_pending_read_for_startup_retry() {
     let mock = Router::new().route("/responses", post(|| async {
         let event = json!({"type":"response.completed","response":{"status":"completed",
             "output":[{"type":"function_call","call_id":"restart-read","name":"file_read",
-                "arguments":json!({"path":"ui/app.js","offset":1,"limit":5,"task_id":null}).to_string()}]}});
+                "arguments":json!({"path":"web/app.js","offset":1,"limit":5,"task_id":null}).to_string()}]}});
         ([("content-type", "text/event-stream")], format!("data: {event}\n\n"))
     }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

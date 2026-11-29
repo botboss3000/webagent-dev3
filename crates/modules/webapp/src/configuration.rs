@@ -93,12 +93,12 @@ pub fn app_settings(settings: &Path) -> Result<Value> {
         Err(error) => Err(error),
     }
 }
-pub fn live_root(settings: &Path, ui: &Path) -> Option<PathBuf> {
+pub fn live_root(settings: &Path, root: &Path) -> Option<PathBuf> {
     (app_settings(settings)
         .is_ok_and(|s| s["development"]["live_ui_editing"].as_bool() == Some(true))
-        && ui.is_dir()
-        && !ui.is_symlink())
-    .then(|| ui.to_path_buf())
+        && root.is_dir()
+        && !root.is_symlink())
+    .then(|| root.to_path_buf())
 }
 #[derive(Debug)]
 pub enum Error {

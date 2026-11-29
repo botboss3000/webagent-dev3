@@ -586,7 +586,6 @@ pub(super) fn router(app: App) -> Router {
         // Dependency scan card: administrators only, 404 to everyone else.
         .merge(supply_chain::router(&app))
         .route_layer(middleware::from_fn_with_state(app.clone(), auth));
-    let ui = webagent_webapp::pages::release_ui_root();
     let web = webagent_webapp::pages::release_web_root();
     Router::new().merge(event_aliases).route("/api/v3/pages/catalog",get(ui_pages::catalog))
         .route("/embed/{id}",get(embed::page))
@@ -635,7 +634,7 @@ pub(super) fn router(app: App) -> Router {
                 };
             (if healthy{StatusCode::OK}else{StatusCode::SERVICE_UNAVAILABLE},Json(json!({"ready":healthy,"catalog_version":app.abilities.version()})))
         }))
-        .merge(webagent_webapp::pages::routes(&ui, &web))
+        .merge(webagent_webapp::pages::routes(&web))
         .layer(middleware::from_fn_with_state(app.clone(), ui_pages::live_ui))
         .layer(DefaultBodyLimit::max(2*1024*1024))
         // A body that sends nothing for 30 s ends (each received frame restarts the timer).
@@ -643,13 +642,13 @@ pub(super) fn router(app: App) -> Router {
         .layer(middleware::from_fn_with_state(app.clone(), crate::request_limits::per_address))
         .layer(middleware::from_fn(diagnostics::http_errors))
         .layer(middleware::from_fn(|request:Request,next:Next|async move{
-            let public_widget_module=matches!(request.uri().path(),"/web/chat/widget/window.js"|"/ui/chat/widget/window.js");
+            let public_widget_module=matches!(request.uri().path(),"/web/chat/widget/window.js");
             // Static UI code is the same for every account: let the browser keep it and
             // revalidate each use (a body-less 304 when unchanged), so a page load stops
             // re-downloading every module while a live UI publish still applies at once.
             // Everything else, including generated JSON and API data, is never stored.
             let path=request.uri().path();
-            let static_code=(path.starts_with("/ui/")||path.starts_with("/web/"))
+            let static_code=path.starts_with("/web/")
                 &&[".js",".css",".svg",".png",".woff2"].iter().any(|ext|path.ends_with(ext));
             let mut response=next.run(request).await;
             if public_widget_module {response.headers_mut().insert("access-control-allow-origin",HeaderValue::from_static("*"));}

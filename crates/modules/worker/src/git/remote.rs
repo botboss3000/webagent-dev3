@@ -182,7 +182,7 @@ pub fn connections(trusted: &Value) -> Outcome<Vec<Connection>> {
 /// Reviewed, already committed regression-test lines (SHA-256 of the full added diff line)
 /// accepted by the outgoing scan in exactly this commit and path. Tool arguments cannot
 /// select them.
-const REVIEWED_HISTORY_LINES: [(&str, &str, &[&str]); 6] = [
+const REVIEWED_HISTORY_LINES: [(&str, &str, &[&str]); 5] = [
     // Models tests exercise encrypted storage and device-flow fencing with dummy tokens.
     (
         "22934cce71b2157b3e257b02f266256f5e4a1833",
@@ -202,12 +202,6 @@ const REVIEWED_HISTORY_LINES: [(&str, &str, &[&str]); 6] = [
         "4f2442caad651fed6d64cb7147f48c512a352246",
         "crates/modules/manager/src/tests.rs",
         &["9232707750cebd746de222b1620b3a04c17b31500b8e0ae973ffb06cb5d8b4b1"],
-    ),
-    // UI observer fixture uses a public sentinel to prove private arguments stay hidden.
-    (
-        "f2d332c246ce23dae46b6267b5301a59182df87f",
-        "ui/chat/core/chat-notifications.browser.test.cjs",
-        &["6ef6c6a7a40bbb800a8a9b78261065a47f9d524d661cfcce61ee8202761596d6"],
     ),
     (
         "0aa6da670fba3fed8018af1c125eaca164f6f3a0",

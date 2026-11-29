@@ -18,7 +18,7 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
     ("src/api/mod.rs", "let event_aliases", Some(""), true),
     ("src/api/mod.rs", "let messaging", None, false),
     ("src/api/mod.rs", "let admin_api", Some("/api/v3"), true),
-    ("src/api/mod.rs", "let ui =", Some(""), false),
+    ("src/api/mod.rs", "let web =", Some(""), false),
     (
         "src/api/mod.rs",
         "pub(crate) fn core_tools_router",
