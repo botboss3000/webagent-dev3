@@ -1593,6 +1593,9 @@ class RecoveryDockerBoundaryTests(unittest.TestCase):
     targets=[m[0]for m in shapes[2][0]]
     self.assertEqual(len(targets),len(set(targets)),role)
     self.assertIn("SETTING=kept",shapes[2][2])
+    # The frozen release has no ui/ folder here; the web root is still set explicitly, once.
+    self.assertEqual(1,shapes[2][2].count("V3_WEB_ROOT=/opt/v3/assets/current/v3/web"),role)
+    self.assertEqual(1,shapes[2][2].count("V3_UI_ROOT=/opt/v3/assets/current/v3/ui"),role)
    job,configs=generations[2]
    loop={m[0]:m[1:]for m in shape(job,configs["loop"])[0]}
    self.assertEqual(loop["/code"],(str(checkout),True));self.assertEqual(loop["/code/plugins"],(str(checkout/"plugins"),True))

@@ -3193,11 +3193,13 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                                           _config_module.layout(CONFIG))
             if name in TARGETS:
                 env = [value for value in config.get("Env", [])
-                       if not value.startswith(("V3_UI_ROOT=", "V3_SHARED_UI_ROOT=",
+                       if not value.startswith(("V3_UI_ROOT=", "V3_WEB_ROOT=", "V3_SHARED_UI_ROOT=",
                                                 "V3_ABILITIES_ROOT="))]
                 abilities = next((m["Target"] for m in host.get("Mounts") or []
                                   if m.get("Target") in release.ABILITY_TARGETS), "/opt/v3/abilities")
+                # web/ lives in the same frozen asset mount; its path never depends on ui/ existing.
                 env.extend(("V3_UI_ROOT=/opt/v3/assets/current/v3/ui",
+                            "V3_WEB_ROOT=/opt/v3/assets/current/v3/web",
                             "V3_ABILITIES_ROOT=" + abilities))
                 # Stream D4: the external-worker layout, only while the switch is on and the host is
                 # ready; otherwise the API's launcher starts its own worker as before.
