@@ -529,11 +529,16 @@ function openFloatingMenu(items, owner) {
     if (!element || element.contains(event.target) || (active?.tagName === 'INPUT' && element.contains(active))) return;
     closeFloatingMenu();
   };
+  // Open on the side with more room (a row near the bottom of the screen opens upward) and
+  // scroll inside the panel rather than past the screen edge.
+  const rect = owner.getBoundingClientRect();
+  const below = window.innerHeight - rect.bottom >= rect.top;
+  const room = (below ? window.innerHeight - rect.bottom : rect.top) - 24;
   const popover = openPopover({
     anchor: owner,
     content: renderFloatingMenu(list, items, owner),
     role: 'menu',
-    placement: 'below',
+    placement: below ? 'below' : 'above',
     align: 'end',
     width: wide ? 300 : null,
     onClose: () => {
@@ -546,6 +551,7 @@ function openFloatingMenu(items, owner) {
       release?.();
     },
   });
+  popover.element.style.maxHeight = `min(80vh, 640px, ${Math.max(room, 160)}px)`;
   floatingMenu = { popover, owner };
   releaseBack = pushBackHandler(() => { closeFloatingMenu(); return true; });
   document.addEventListener('scroll', onScroll, true);
