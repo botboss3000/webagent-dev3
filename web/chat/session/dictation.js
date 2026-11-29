@@ -6,6 +6,7 @@
 // the field is unchanged. The microphone opens when the press goes down, not when it lifts.
 
 import { createAudioCapture } from '../../../ui/chat/controls/audio-capture.js';
+import { createDictationPill } from './dictation-pill.js';
 
 const LABELS = { requesting_microphone: 'Waiting for microphone permission…', reconnecting: 'Reconnecting…', tidying: 'Tidying dictation…' };
 // Delay between typed characters of new transcript text.
@@ -27,6 +28,8 @@ export function mountDictation({ composer, sessionId, client, note }) {
   let lagging = false;
   let pendingTidy = null;
   let disposed = false;
+  // The glimmer pill around the text being dictated, empty until the first words arrive.
+  const pill = createDictationPill();
   let level = 0;
 
   // The mic pulses with the voice while recording: --mic-level (0–1) sizes its red circle.
@@ -71,6 +74,7 @@ export function mountDictation({ composer, sessionId, client, note }) {
     const shown = text.slice(0, around.shown);
     const trail = around.shown >= text.length && text ? around.trail : '';
     input.value = around.before + around.lead + shown + trail + around.after;
+    pill.show(input, around.before + around.lead, shown, trail + around.after);
     const at = (around.before + around.lead + shown).length;
     input.setSelectionRange(at, at);
     input.scrollTop = input.scrollHeight;
@@ -108,6 +112,7 @@ export function mountDictation({ composer, sessionId, client, note }) {
   // Hands the field back with the caret after the dictated text.
   function release() {
     stopTyping();
+    pill.hide();
     around = null;
     const input = field();
     if (!input) return;
@@ -164,11 +169,13 @@ export function mountDictation({ composer, sessionId, client, note }) {
       after: input.value.slice(input.selectionEnd),
       target: '', shown: 0, lead: '', trail: '',
     };
+    pill.show(input, around.before + (around.before && !/\s$/.test(around.before) ? ' ' : ''), '', around.after);
     try { if (!await capture.start(sessionId)) release(); } catch (error) { release(); note(error.message); }
   }
   // Drops the dictation, keeping what was typed.
   function abandon() {
     stopTyping();
+    pill.hide();
     capture.cancel();
     if (voiceState === 'tidying') state('idle');
     around = null;
@@ -223,6 +230,7 @@ export function mountDictation({ composer, sessionId, client, note }) {
       composer.removeEventListener('beforeinput', onBeforeInput);
       capture.cancel();
       stopTyping();
+      pill.hide();
       around = null;
     },
   };

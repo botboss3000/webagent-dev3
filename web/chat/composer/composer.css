@@ -118,3 +118,38 @@
 .composer-btn-mic.recording.lagging {
   --mic-fill: var(--warning);
 }
+
+/* The glimmer pill over the field while a dictation writes into it (chat/session/dictation-pill.js):
+   a click-through layer on the field, a pill per line of dictated text (an empty 16px one before
+   the first words), tinted in the field's own text colour with a light sweeping across it. */
+.dictation-pill-layer {
+  position: fixed;
+  z-index: calc(var(--z-chat-composer, 5) + 1);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.dictation-pill-layer > div {
+  position: absolute;
+  inset: 0;
+}
+
+.dictation-pill {
+  position: absolute;
+  border-radius: 999px;
+  background:
+    linear-gradient(100deg, transparent 30%, color-mix(in srgb, currentColor 26%, transparent) 50%, transparent 70%),
+    color-mix(in srgb, currentColor 9%, transparent);
+  background-size: 300% 100%, auto;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent);
+  animation: dictation-glimmer 1.4s linear infinite;
+}
+
+@keyframes dictation-glimmer {
+  from { background-position: 100% 0, 0 0; }
+  to { background-position: 0% 0, 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dictation-pill { animation: none; }
+}
