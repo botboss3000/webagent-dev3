@@ -14,6 +14,101 @@ finish, decide, receipt, wait, cancel and abandon. Begin every new piece of work
 explicitly (label and summary); file tools then continue it but cannot create a
 task. Creating or editing a task never builds or deploys.
 
+## Arguments
+
+The tool schema lists only field names, types and limits; this section is the
+meaning of every field and what each action takes. Any argument an action does
+not take is refused by name.
+
+### Fields
+
+- `action`: which operation to run (below).
+- `broker_id`: the Broker ID. Omit it to continue your current broker work; `new`
+  with `begin` creates independent work; a returned Broker ID selects that work.
+  The runtime attaches chat identity. Never invent an ID.
+- `task_id`: deprecated alias for `broker_id`. Do not supply both. Also names
+  another task for `status`: its label or 64-hex id.
+- `label`: required with `begin`. The new task's name and Broker ID, a lowercase
+  hyphenated slug naming the outcome (for example abilities-chart-refresh).
+  Unique; pick another if refused.
+- `summary`: required with `begin`. One plain sentence (at most 200 characters)
+  describing the outcome, shown in full on the Broker card. No chat or session
+  IDs; the runtime attaches them.
+- `job_id`: the Broker Job ID. `status` inspects it; `wait` follows it again after
+  an early `still_running` result (returning at the next alert or its end);
+  `wait` without `job_id` but with `broker_id` follows that task's queued claim
+  request until it is granted; `cancel` stops it and keeps the task for a fix.
+- `check`: for action `check`, one of check, test, fmt, clippy, ui_test.
+- `feature_profile`: only with check=check. `default` compiles the linked build;
+  `live` compiles the live host without the linked implementation crates.
+- `test_filter`: only with check=test. Runs just the tests whose names contain this
+  text, such as a module path or test name (letters, digits, `_` and `:`).
+- `timeout_seconds`: 1 to 600, for a check.
+- `expected_inputs_sha256`: the 64-hex input digest from a fresh review, status or
+  file read. `check` and `finish` run against exactly this digest.
+- `expected_revision`, `expected_epoch`, `request_id`: ownership revision and epoch
+  as `status` reports them, plus a distinct stable request ID; reuse the ID to
+  reconcile a lost response.
+- `sync_decision` (synchronize, proceed or cancel) and `expected_sync_digest`: the
+  answer to a preflight synchronization question, for `decide`.
+- `task_key`: an administrator's handle for another caller's task, the `task.id`
+  from `takeover_preview`.
+- `reason`: up to 500 characters; the text of a `note`, or why an administrator
+  acts on another task or clears a note.
+- `target_task_id`: another task's Broker ID, for `note`, `notes` and handoff.
+- `note_id`: a note's id from a `notes` read.
+- `kind`: for `note_remove`: `retract` your own note, `resolve` one that was
+  answered, or `clear` a stale one (needs `reason`).
+- `archived`: for `notes`, read the archive (removed notes, kept 30 days) instead
+  of open notes.
+- `mode`: for `maintenance`: `status` reads, `drain` stops new jobs, `resume`
+  restarts the broker queue.
+- `bump`: for `production_request`, which part of the version to raise: patch
+  (default), minor or major.
+- `notes`: for `production_request`, release notes for the release commit (up to
+  4000 characters).
+- `release_id`: for `production_status`, the 36-character id `production_request`
+  returned.
+- `paths`: up to 128 source paths, for `reserve`.
+- `phase_id`, `priority` (-2 to 2): resource controls for `pause`, `resume` and
+  `priority`.
+- `commit`, `acceptance`, `limit`, `offset`: evidence and paging fields for the
+  rare actions `acceptance` and `complete`, and for paged reads such as
+  `preflight`; most work never sets them.
+
+### Actions and their arguments
+
+Every action also takes `broker_id` unless it says otherwise.
+
+| Action | Arguments |
+| --- | --- |
+| `begin` | `label`, `summary`, with `broker_id` new |
+| `check` | `check`, `expected_inputs_sha256`; optional `test_filter`, `feature_profile`, `timeout_seconds` |
+| `preflight` | none (`offset` pages the result) |
+| `finish` | `expected_inputs_sha256` |
+| `decide` | `sync_decision`, `expected_sync_digest` |
+| `reopen` | `expected_revision`, `expected_epoch`, `request_id`; for a task whose release failed or was cancelled before any deployment effect; keeps its draft and claims |
+| `status` | optional `job_id`, or optional `task_id` (label or the 64-hex id) |
+| `wait` | `job_id`, or none to follow your queued claim request |
+| `cancel` | `job_id` |
+| `receipt` | `request_id` |
+| `review`, `reservations` | none |
+| `reserve` | `paths` |
+| `abandon`, `suspend` | none; an administrator acts on any caller's task with `task_key` and `reason` |
+| `takeover_preview` | the other task's `task_id` |
+| `maintenance` | `mode` (administrators only) |
+| `note` | `target_task_id`, `reason`: a note on another task's blocker board, signed with your `broker_id` |
+| `notes` | optional `target_task_id` (another task's notes) and `archived` |
+| `note_remove` | `note_id`, `kind`; `reason` is required to clear |
+| `production_request` | optional `bump` and `notes`; asks for a production release, which an administrator approves on the Host Admin page |
+| `production_status` | `release_id` |
+| `production_list` | none |
+
+The remaining actions (`create`, `heartbeat`, `continue`, `handoff`, `takeover`,
+`recover`, `acceptance`, `complete`, `resources`, `pause`, `resume`, `priority`,
+`reconcile`) are rarely needed: see Ownership and cleanup below for the ones that
+matter, and expect the runtime to refuse an unsupported argument by name.
+
 ## Checks before finish
 
 A full build takes about 25 minutes and fails late, so prove a Rust change first
