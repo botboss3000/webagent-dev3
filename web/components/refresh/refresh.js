@@ -38,8 +38,10 @@ export function wireRefreshButton(button) {
 }
 
 // Two-stage pull from the top of the viewport: half a screen refreshes, most of
-// one resets browser data. Returns a teardown so a page can stop listening.
-export function installPullToRefresh({ startZone = 50 } = {}) {
+// one resets browser data. Only a touch that starts in the top `startZone` pixels
+// of the app arms it, and while it is armed only the indicator moves: the page
+// never scrolls. Returns a teardown so a page can stop listening.
+export function installPullToRefresh({ startZone = 25 } = {}) {
   const indicator = document.getElementById('ptr-indicator');
   const soft = document.getElementById('ptr-soft');
   const hard = document.getElementById('ptr-hard');
@@ -49,6 +51,32 @@ export function installPullToRefresh({ startZone = 50 } = {}) {
   let dragging = false;
   let startY = 0;
   let stage = 0;
+  // Scroll positions held still while the pull is armed: every scroller the touch
+  // could move (the target's scrollable ancestors and the page itself).
+  const frozen = new Map();
+
+  const freezeScrollers = (target) => {
+    frozen.clear();
+    for (let el = target instanceof Element ? target : null; el; el = el.parentElement) {
+      if (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth) {
+        frozen.set(el, [el.scrollTop, el.scrollLeft]);
+      }
+    }
+    const root = document.scrollingElement;
+    if (root) frozen.set(root, [root.scrollTop, root.scrollLeft]);
+  };
+
+  // A scroll that slips past preventDefault (a browser that cannot cancel the
+  // move) is put straight back.
+  const onScroll = (event) => {
+    if (!dragging) return;
+    const el = event.target === document ? document.scrollingElement : event.target;
+    const held = frozen.get(el);
+    if (held && (el.scrollTop !== held[0] || el.scrollLeft !== held[1])) {
+      el.scrollTop = held[0];
+      el.scrollLeft = held[1];
+    }
+  };
 
   const hide = () => {
     indicator.hidden = true;
@@ -64,6 +92,7 @@ export function installPullToRefresh({ startZone = 50 } = {}) {
     // Only the top band arms the gesture; a pull anywhere else stays scrolling.
     if (touch.clientY < 0 || touch.clientY > startZone || window.scrollY > 5) return;
     dragging = true;
+    freezeScrollers(event.target);
     startY = touch.clientY;
     stage = 0;
     indicator.hidden = false;
@@ -143,11 +172,13 @@ export function installPullToRefresh({ startZone = 50 } = {}) {
   document.addEventListener('touchmove', onMove, { passive: false });
   document.addEventListener('touchend', onEnd, { passive: true });
   document.addEventListener('touchcancel', onCancel, { passive: true });
+  document.addEventListener('scroll', onScroll, { capture: true, passive: true });
 
   return () => {
     document.removeEventListener('touchstart', onStart);
     document.removeEventListener('touchmove', onMove);
     document.removeEventListener('touchend', onEnd);
     document.removeEventListener('touchcancel', onCancel);
+    document.removeEventListener('scroll', onScroll, { capture: true });
   };
 }

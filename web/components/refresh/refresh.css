@@ -1,6 +1,13 @@
 /* Refresh component: the two-stage pull indicator and the header button that runs
    the hard refresh. Arc colours come from the palette, so both themes follow it. */
 
+/* The browser's own pull (bounce, stretch or native pull-to-refresh) would move
+   the page under the indicator; the pull gesture is this component's alone. */
+html,
+body {
+  overscroll-behavior-y: none;
+}
+
 #ptr-indicator {
   position: fixed;
   inset: 0 0 auto;
