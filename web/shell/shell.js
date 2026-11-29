@@ -215,7 +215,7 @@ function renderNav() {
         { iconName: 'hammer', label: 'Builds', href: '#/admin/builds' },
         { iconName: 'server', label: 'Host Admin', href: '#/admin/host-admin' },
         { iconName: 'chart', label: 'Session metrics', href: '#/session-metrics' },
-        { iconName: 'layers', label: 'Components', href: '/web/admin/gallery/' },
+        { iconName: 'layers', label: 'Components', href: '/web/admin/gallery/index.html' },
       ], { open: false }),
     );
   }
