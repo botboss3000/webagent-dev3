@@ -111,74 +111,33 @@ export function _buildToolRow(toolMeta, opts) {
   // and the description drops to its own full-width line below it.
   const label = document.createElement('span');
   label.className = 'ac-ability-label';
-  // A skill editor is available only when this exact tool has a current Markdown
-  // association. The App caller also uses the same association for its purely
-  // informational missing-skill chip; per-agent callers leave it disabled.
-  const hasToolSkill = opts && opts.hasToolSkill === true;
-  const canOpenSkill = !!(opts && opts.abilityId && hasToolSkill && typeof opts.onOpenToolSkill === 'function');
-  const nameEl = document.createElement(canOpenSkill ? 'button' : 'span');
-  nameEl.className = 'ac-ability-name ac-tool-name' + (canOpenSkill ? ' ac-tool-skill-link' : '');
-  // Only the per-agent V3 catalog supplies callCount. Other shared row callers
-  // retain their existing labels.
-  const count = Number.isSafeInteger(toolMeta.callCount) && toolMeta.callCount >= 0
-    ? ` (${toolMeta.callCount})` : '';
-  nameEl.textContent = toolMeta.name + count;
-  nameEl.title = count
-    ? `${toolMeta.name}: ${toolMeta.callCount} recorded calls in your sessions with this agent`
-    : (canOpenSkill ? `Open ${toolMeta.name} tool skill` : toolMeta.name);
-  if (canOpenSkill) {
-    nameEl.type = 'button';
-    nameEl.addEventListener('click', (event) => {
-      event.stopPropagation();
-      void opts.onOpenToolSkill(toolMeta.name);
-    });
-  }
+  // The name is plain text: the whole row opens the tool's description, skill and
+  // parameters (makeRowExpandable in rows.js), so no part of it is a separate link.
+  const nameEl = document.createElement('span');
+  nameEl.className = 'ac-ability-name ac-tool-name';
+  nameEl.textContent = toolMeta.name;
+  nameEl.title = toolMeta.name;
   // The semantic header wraps the name while `display: contents` preserves the
   // shared stacked-row flex layout.
   const header = document.createElement('span');
   header.className = 'ac-tool-header';
   header.appendChild(nameEl);
   label.appendChild(header);
-  if (toolMeta.description) {
+  // Only the per-agent V3 catalog supplies callCount; it ends the description, which
+  // reads in full once the row is open.
+  const calls = Number.isSafeInteger(toolMeta.callCount) && toolMeta.callCount >= 0
+    ? `${toolMeta.callCount} ${toolMeta.callCount === 1 ? 'call' : 'calls'}` : '';
+  const description = [toolMeta.description, calls].filter(Boolean).join(' · ');
+  if (description) {
     // The description line is a separate, full-width flex item.
     const descLine = document.createElement('span');
     descLine.className = 'ac-tool-description-line';
     const descEl = document.createElement('span');
     descEl.className = 'ac-ability-desc ac-tool-description';
-    descEl.textContent = toolMeta.description;
-    descEl.title = toolMeta.description;
+    descEl.textContent = description;
+    if (calls) descEl.title = `${toolMeta.callCount} recorded calls in your sessions with this agent`;
     descLine.appendChild(descEl);
     label.appendChild(descLine);
-
-    // Only a genuinely clamped description becomes interactive. This keeps
-    // short descriptions inert while making the full canonical tool text
-    // available with a click (or Enter/Space) on the text itself.
-    requestAnimationFrame(() => {
-      if (descEl.scrollHeight <= descEl.clientHeight + 1) return;
-      descEl.classList.add('ac-tool-description-toggle');
-      descEl.tabIndex = 0;
-      descEl.setAttribute('role', 'button');
-      descEl.setAttribute('aria-expanded', 'false');
-      descEl.setAttribute('aria-label', `Expand description for ${toolMeta.name}`);
-      const toggleDescription = () => {
-        const expanded = row.classList.toggle('ac-tool-desc-expanded');
-        descEl.setAttribute('aria-expanded', String(expanded));
-        descEl.setAttribute(
-          'aria-label',
-          `${expanded ? 'Collapse' : 'Expand'} description for ${toolMeta.name}`,
-        );
-      };
-      descEl.addEventListener('click', (event) => {
-        event.stopPropagation();
-        toggleDescription();
-      });
-      descEl.addEventListener('keydown', (event) => {
-        if (event.key !== 'Enter' && event.key !== ' ') return;
-        event.preventDefault();
-        event.stopPropagation();
-        toggleDescription();
-      });
-    });
   }
   row.appendChild(label);
 

@@ -804,18 +804,28 @@ pub(crate) async fn tool_skill_content(
     Path((id, ability, tool)): Path<(String, String, String)>,
 ) -> Api {
     authority(&app, &identity, &id, true).await?;
+    // The Abilities page opens a tool row with its skill and its parameters, so one
+    // read returns both; a tool without a skill has null content. Schemas are keyed by
+    // tool name, and the catalog list leaves out administrator tools.
+    let named = |schema: &Value| schema["name"] == tool.as_str();
+    let parameters = app
+        .abilities
+        .all_schemas()
+        .into_iter()
+        .find(named)
+        .or_else(|| crate::tools::native_schemas().into_iter().find(named))
+        .map(|mut schema| schema["parameters"].take());
     let content = app
         .abilities
-        .configuration_skill_asset(&ability, "tool", &tool)
-        .ok_or_else(|| {
-            ApiError(
-                StatusCode::NOT_FOUND,
-                "Tool skill unavailable; reload the validated catalog".into(),
-            )
-        })?;
-    Ok(Json(
-        json!({"content":content,"catalog_version":app.abilities.version()}),
-    ))
+        .configuration_skill_asset(&ability, "tool", &tool);
+    if content.is_none() && parameters.is_none() {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "Tool unavailable; reload the validated catalog".into(),
+        ));
+    }
+    Ok(Json(json!({"content":content,"parameters":parameters,
+        "catalog_version":app.abilities.version()})))
 }
 
 // Prompt configuration belongs to the same selected tenant, not the installation.

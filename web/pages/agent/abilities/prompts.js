@@ -1,5 +1,5 @@
 // Ported from v2 ui/main-panel/agents/js/tab-abilities.js: Prompts group and viewer.
-import { createRichTextEditor } from '../../../ui-components/shared/rich-text-editor/rich-text-editor.js';
+import { makeRowExpandable, rowSection, readOnlyText } from './rows.js';
 
 const chevronSvg = () => '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>';
 const iconHtml = (name, size = '18px') => `<i data-lucide="${name}" style="width:${size};height:${size}"></i>`;
@@ -90,27 +90,11 @@ function _buildPromptItem(slot, overrides, figureFor) {
   const isOverridden = overrides && slotId in overrides;
   const content = slot.override_content != null ? slot.override_content : (slot.content || '');
 
-  // A collapsible row: the head keeps the icon + name + truncated preview +
-  // lock/override badges; clicking it toggles a text-viewer panel that shows the
-  // FULL prompt content (untruncated, pre-wrapped, scrollable) below.
-  const item = document.createElement('div');
-  item.className = 'prompt-item-wrap';
-  item.dataset.promptSlot = slotId;
-
+  // The same row as a skill or tool: icon, name, figure and badges on the title line,
+  // the start of the prompt below, and a click anywhere opens the full prompt under it.
   const head = document.createElement('div');
   head.className = 'ac-ability-row prompt-item';
-  head.style.cursor = 'pointer';
-
-  const chevron = document.createElement('span');
-  chevron.className = 'ac-row-chevron ac-row-chevron--left';
-  chevron.innerHTML = chevronSvg();
-  head.appendChild(chevron);
-
-  const iconWrap = document.createElement('div');
-  iconWrap.className = 'ac-ability-icon';
-  iconWrap.style.color = 'var(--fg-2)';
-  iconWrap.innerHTML = iconHtml(_PROMPT_ICON_MAP[slotId] || 'file-text', '16px');
-  head.appendChild(iconWrap);
+  head.dataset.promptSlot = slotId;
 
   const label = document.createElement('div');
   label.className = 'ac-ability-label';
@@ -128,37 +112,22 @@ function _buildPromptItem(slot, overrides, figureFor) {
   if (figure) head.appendChild(figure);
 
   const badges = document.createElement('div');
-  badges.style.cssText = 'display:flex;gap:6px;align-items:center;';
+  badges.className = 'prompt-badges';
   if (slot.locked) {
     const b = document.createElement('span');
-    b.style.cssText = 'font-size:10px;color:var(--accent);border:1px solid var(--accent-soft);border-radius:3px;padding:1px 6px;';
+    b.className = 'prompt-badge';
     b.textContent = 'Admin lock';
     badges.appendChild(b);
   }
   if (isOverridden) {
     const b = document.createElement('span');
-    b.style.cssText = 'font-size:10px;color:var(--warning);border:1px solid var(--warning);border-radius:3px;padding:1px 6px;';
+    b.className = 'prompt-badge';
     b.textContent = 'Override';
     badges.appendChild(b);
   }
   if (badges.childNodes.length) head.appendChild(badges);
 
-  item.appendChild(head);
-
-  const body = document.createElement('div');
-  body.className = 'prompt-viewer';
-  body.style.cssText = 'padding:2px 4px 8px;';
-  body.style.display = 'none';
-  // A prompt slot is read here: the shared editor, read-only.
-  body.appendChild(createRichTextEditor({ value: content || '(empty prompt)', label: slotId + ' prompt',
-    readOnly: true, minHeight: 40, maxHeight: 420 }).element);
-  item.appendChild(body);
-
-  head.addEventListener('click', () => {
-    const expanded = item.classList.toggle('expanded');
-    body.style.display = expanded ? '' : 'none';
-    chevron.style.transform = expanded ? 'rotate(90deg)' : '';
-  });
-
-  return item;
+  makeRowExpandable(head, { icon: iconHtml(_PROMPT_ICON_MAP[slotId] || 'file-text', '16px'),
+    load: () => [rowSection('Prompt', readOnlyText(slotId + ' prompt', content || '(empty prompt)', 420))] });
+  return head;
 }

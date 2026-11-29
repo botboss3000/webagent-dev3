@@ -78,7 +78,8 @@ const request = async (url, method = 'GET', body) => {
     if (path.endsWith('/slots')) return {slots:[{slot_name:'system',content:'Configured prompt'}]};
     if (path.endsWith('/repository-connections')) return {load_failed:true};
     if (path.endsWith('/source-control/sites')) return {load_failed:true};
-    if (path.endsWith('/tools/get_weather/skill-content')) return {content:'Use the weather tool for forecasts.'};
+    if (path.endsWith('/tools/get_weather/skill-content')) return {content:'Use the weather tool for forecasts.',
+      parameters:{type:'object',properties:{city:{type:'string',description:'City name'}},required:['city']}};
     throw new Error('Unexpected GET ' + url);
   }
   const visibility = path.match(/\\/abilities\\/([^/]+)\\/visibility$/);
@@ -317,9 +318,9 @@ test('each row carries its token share and the groups add up to the chart', asyn
   }
 });
 
-// The ability page is pushed onto its group's page, and a tool's skill opens in place in the
-// shared editor instead of a modal, read-only.
-test("a tool's skill opens in the shared editor under its row", async () => {
+// The ability page is pushed onto its group's page, and a click on a tool row opens its skill
+// (in the shared editor, read-only) and its parameters under the row.
+test("a tool row opens its skill and parameters under it", async () => {
   const server = await serve();
   let browser;
   try {
@@ -341,25 +342,27 @@ test("a tool's skill opens in the shared editor under its row", async () => {
       (await openGroupOf('web_access')).click();
       const host = document.querySelector('.spl-detail .ab-page[data-ability-id="web_access"]');
       const shell = !!host;
-      const link = host.querySelector('.ac-tool-skill-link');
-      link.click();
-      const band = () => document.querySelector('.ab-tool-skill');
+      const link = host.querySelector('.ac-tool-row');
+      link.querySelector('.ac-tool-name').click();
+      const band = () => document.querySelector('.ab-row-band');
       for (let i = 0; i < 60 && !(band()?.querySelector('.rte-doc')?.innerText || '').trim(); i += 1) {
         await new Promise(resolve => setTimeout(resolve, 25));
       }
-      const opened = {bands: document.querySelectorAll('.ab-tool-skill').length,
+      const opened = {bands: document.querySelectorAll('.ab-row-band').length,
         text: band()?.querySelector('.rte-doc')?.innerText || '',
+        params: band()?.querySelector('.ab-param-list')?.innerText || '',
         editable: band()?.querySelector('.rte-doc')?.isContentEditable,
         expanded: link.getAttribute('aria-expanded')};
-      link.click();
-      return {...opened, shell, after: document.querySelectorAll('.ab-tool-skill').length};
+      link.querySelector('.ac-tool-description').click();
+      return {...opened, shell, after: document.querySelectorAll('.ab-row-band').length};
     });
     assert.equal(result.shell, true, 'the ability page is pushed under the group page');
     assert.equal(result.bands, 1, 'one editor opens under the clicked tool row: ' + JSON.stringify(result));
     assert.equal(result.text, 'Use the weather tool for forecasts.');
+    assert.match(result.params, /city[\s\S]*string · required[\s\S]*City name/);
     assert.equal(result.editable, false, 'a read view: tool skills are edited at the App Default level');
     assert.equal(result.expanded, 'true');
-    assert.equal(result.after, 0, 'a second press closes the editor');
+    assert.equal(result.after, 0, 'a second click anywhere on the row closes it');
   } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));

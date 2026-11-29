@@ -10,9 +10,8 @@ import { buildStaleSettings } from './stale-settings.js';
 import { APP_DEFAULT, APP_DEFAULTS_CSS, buildAbilityDefaultsPanels, buildAppDefaultsBar, buildGroupDefaultsPanel, buildToolDefaultsPanel, createAppDefaults, loadAppDefaults } from './app-defaults.js';
 
 import { _buildMoreButton, _buildToolRow, _buildAbilitySettingsList, closeFloatingMenu } from './ability-row-controls/ability-row-controls.js';
-import { buildSkillRow } from './rows.js';
+import { buildSkillRow, makeRowExpandable, rowSection, readOnlyText, parameterList, WRENCH_ICON } from './rows.js';
 import { createSubpageLinks, createSubpageList, createSubpage } from '../../../ui-components/shared/subpage-list/subpage-list.js';
-import { createRichTextEditor } from '../../../ui-components/shared/rich-text-editor/rich-text-editor.js';
 import { _markSaving, _flashSaveCheck } from '../../../ui-components/shared/models/dom-utils.js';
 
 const node = (tag, className = '', text = '') => {
@@ -300,38 +299,13 @@ export async function renderAbilities(host, request, options) {
     if (anchorOnly) trigger.classList.add('ac-ability-more-anchor');
     return trigger;
   };
-  // A tool's skill opens in place under its own row, in the shared editor, so the
-  // tool page never leaves for a modal. A second press closes it again.
-  const toggleToolSkill = (row, ability, tool) => {
-    const link = row.querySelector('.ac-tool-skill-link');
-    const open = row.nextElementSibling;
-    if (open && open.classList.contains('ab-tool-skill')) {
-      open.remove();
-      row.classList.remove('skill-open');
-      link?.setAttribute('aria-expanded', 'false');
-      return;
-    }
-    // One skill at a time: a tool page is short, and two editors would push the
-    // rest of its settings off screen.
-    for (const stale of row.parentElement?.querySelectorAll('.ab-tool-skill') || []) stale.remove();
-    const band = node('div', 'ab-tool-skill');
-    // A read view: tool skills are edited, and saved, at the App Default level.
-    const editor = createRichTextEditor({
-      value: '', label: tool + ' skill', placeholder: 'Loading tool skill…', readOnly: true,
-    });
-    band.append(editor.element);
-    row.after(band);
-    row.classList.add('skill-open');
-    link?.setAttribute('aria-expanded', 'true');
-    request(scope + '/abilities/' + encodeURIComponent(ability.id) + '/tools/' +
-      encodeURIComponent(tool) + '/skill-content').then(result => {
-        if (band.isConnected) editor.setValue(result.content || 'No skill text.');
-      }).catch(error => {
-        if (!band.isConnected) return;
-        editor.setValue('');
-        band.append(node('p', 'ac-hint', error.message || 'Could not load tool skill.'));
-      });
-  };
+  // An open tool row shows its skill and its parameters, both from one read: a tool
+  // with no skill still has parameters.
+  const toolDetails = (ability, tool) => request(scope + '/abilities/' + encodeURIComponent(ability.id) +
+    '/tools/' + encodeURIComponent(tool) + '/skill-content').then(result => [
+    rowSection('Tool skill', result.content ? readOnlyText(tool + ' skill', result.content) : node('div', 'ab-row-empty', 'No tool skill.')),
+    rowSection('Parameters', parameterList(result.parameters)),
+  ]);
   const toolPolicy = () => data.capability_levels?.levels?.[levelId] || data.permissions;
   // An ability's page is pushed onto the group's subpage, which draws its back header.
   const pageShell = () => { const element = node('div', 'ab-config'); return { element, body: element }; };
@@ -362,8 +336,8 @@ export async function renderAbilities(host, request, options) {
           (entry.skill_id === 'core' ? '/skill-content' :
             '/skills/' + encodeURIComponent(entry.skill_id) + '/content')),
       });
-      attachTokenFigure(skill.row, 'skill:' + ability.id + ':' + (entry.skill_id || 'core'));
-      tools.append(skill.row, skill.body);
+      attachTokenFigure(skill, 'skill:' + ability.id + ':' + (entry.skill_id || 'core'));
+      tools.append(skill);
     }
     if (ability.id === "git_control" && canManage) tools.append(buildSourceControlControls({ data: sourceSites, request, scope, enabled: levelId === "operator", status, rerender }));
     const administrator = buildAdministratorControls({ ability, data, repository, request, scope,
@@ -421,9 +395,6 @@ export async function renderAbilities(host, request, options) {
       }, {
         canEdit: canManage,
         showPerm: true,
-        abilityId: ability.id,
-        hasToolSkill: tool.has_tool_skill === true,
-        onOpenToolSkill: name => toggleToolSkill(toolRow, ability, name),
         onExecutionChange: async (_, settings) => {
           try {
             const saved = await request(scope + '/abilities/' + encodeURIComponent(ability.id) +
@@ -458,6 +429,7 @@ export async function renderAbilities(host, request, options) {
       if (tool.supported === false) toolRow.querySelector('.ac-tool-name').style.color = 'var(--danger)';
       toolRow.title = [tool.supported ? '' : 'Unavailable in v3', effectiveLabel(effectiveTool)].filter(Boolean).join(' · ');
       attachTokenFigure(toolRow, 'tool:' + ability.id + ':' + tool.name);
+      makeRowExpandable(toolRow, { icon: WRENCH_ICON, load: () => toolDetails(ability, tool.name) });
       tools.append(toolRow);
     }
     config.body.append(tools);
@@ -600,9 +572,7 @@ export async function renderAbilities(host, request, options) {
     + '.v3-abilities-page .v3-register-prompts>.ac-group-body{padding:0}'
     // The ability page sits at the register's side inset, so its rows line up with
     // the rows it opened from instead of being indented into the card.
-    + '.v3-abilities-page .ab-page{padding:0;margin:0}'
-    + '.v3-abilities-page .ab-tool-skill{padding:2px 0 10px}'
-    + '.v3-abilities-page .ab-tool-skill .rte-doc{max-height:300px}';
+    + '.v3-abilities-page .ab-page{padding:0;margin:0}';
   style.textContent += APP_DEFAULTS_CSS;
   page.append(style);
   closeFloatingMenu();

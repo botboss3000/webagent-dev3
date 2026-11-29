@@ -2,9 +2,107 @@
 // Ported from v2 agent-ability-table.js skill row and expansion lifecycle.
 import { buildConfigRow, buildStateFlag } from './ability-row-controls/ability-row-controls.js';
 import { createRichTextEditor } from '../../../ui-components/shared/rich-text-editor/rich-text-editor.js';
-const chevronSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>';
+// Inline (lucide sticky-note and wrench): ability pages are built after the page's one icon pass.
+const svg = paths => '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>';
+export const NOTE_ICON = svg('<path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/>');
+export const WRENCH_ICON = svg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>');
+
+// Skill, tool and prompt rows open the same way: a click anywhere but the row's control
+// unclamps its description and opens a band under it holding what `load` returns (the
+// skill text, then a tool's parameters). One row per list is open at a time.
+export function makeRowExpandable(row, { icon, load }) {
+  if (icon) {
+    const iconEl = document.createElement('span');
+    iconEl.className = 'ac-ability-icon ab-row-icon';
+    iconEl.setAttribute('aria-hidden', 'true');
+    if (icon instanceof Node) iconEl.append(icon); else iconEl.innerHTML = icon;
+    row.prepend(iconEl);
+  }
+  row.classList.add('ab-expandable');
+  row.tabIndex = 0;
+  row.setAttribute('aria-expanded', 'false');
+  let band = null;
+  row._closeRow = () => {
+    band?.remove();
+    band = null;
+    row.classList.remove('ac-row-open');
+    row.setAttribute('aria-expanded', 'false');
+  };
+  const toggle = () => {
+    if (band) { row._closeRow(); return; }
+    for (const other of row.parentElement?.querySelectorAll(':scope > .ab-expandable.ac-row-open') || []) other._closeRow?.();
+    const mine = band = document.createElement('div');
+    band.className = 'ab-row-band';
+    band.textContent = 'Loading…';
+    row.after(band);
+    row.classList.add('ac-row-open');
+    row.setAttribute('aria-expanded', 'true');
+    Promise.resolve().then(load).then(sections => {
+      if (band === mine) mine.replaceChildren(...sections);
+    }, error => {
+      if (band === mine) mine.textContent = (error && error.message) || 'Could not load the details. Close and reopen to retry.';
+    });
+  };
+  row.addEventListener('click', event => {
+    if (event.target.closest('button, a, input, select, .ac-config-control')) return;
+    event.stopPropagation();
+    toggle();
+  });
+  row.addEventListener('keydown', event => {
+    if (event.target !== row || (event.key !== 'Enter' && event.key !== ' ')) return;
+    event.preventDefault();
+    toggle();
+  });
+}
+
+// One labelled section of an open row's band.
+export function rowSection(label, content) {
+  const section = document.createElement('div');
+  section.className = 'ab-row-section';
+  const head = document.createElement('div');
+  head.className = 'ab-row-label';
+  head.textContent = label;
+  section.append(head, content);
+  return section;
+}
+
+// Skill and prompt text is read here and edited at the App Default level: the shared editor, read-only.
+export function readOnlyText(label, value, maxHeight = 280) {
+  return createRichTextEditor({ value, label, readOnly: true, minHeight: 40, maxHeight }).element;
+}
+
+// A tool's parameters from its JSON schema: one line per property with its type,
+// whether it is required and what it is for.
+export function parameterList(parameters) {
+  const properties = Object.entries((parameters && parameters.properties) || {});
+  if (!properties.length) {
+    const none = document.createElement('div');
+    none.className = 'ab-row-empty';
+    none.textContent = 'No parameters.';
+    return none;
+  }
+  const required = new Set((parameters && parameters.required) || []);
+  const typeOf = spec => Array.isArray(spec.enum) ? 'one of ' + spec.enum.join(', ')
+    : spec.type === 'array' && spec.items?.type ? spec.items.type + ' list'
+    : [].concat(spec.type || 'any').join(' or ');
+  const list = document.createElement('dl');
+  list.className = 'ab-param-list';
+  for (const [name, spec = {}] of properties) {
+    const term = document.createElement('dt');
+    const code = document.createElement('code');
+    code.textContent = name;
+    const type = document.createElement('span');
+    type.className = 'ab-param-type';
+    type.textContent = typeOf(spec) + (required.has(name) ? ' · required' : '');
+    term.append(code, type);
+    const detail = document.createElement('dd');
+    detail.textContent = spec.description || '';
+    list.append(term, detail);
+  }
+  return list;
+}
+
 export function buildSkillRow(skill, { canEdit, menu, loadContent }) {
-let skillRow, skillBody;
 const skillMode = skill.mode || 'on_request';
 let skillCtrl;
 if (skillMode === 'core') {
@@ -31,43 +129,16 @@ skillCtrl.addEventListener('click', event => {
 }
     // "Skill" is the row HEADING and the skill text drops to its own line below it,
     // exactly like a tool row's name + description (shared buildConfigRow).
-    skillRow = buildConfigRow({
+    const skillRow = buildConfigRow({
       name: skill.skill_id === 'core' ? 'Skill' : (skill.title || skill.skill_id),
       desc: skill.when_to_use || 'How-to for this ability',
       descTitle: skill.when_to_use || '',
       control: skillCtrl,
       className: 'ability-skill-row',
     });
-    skillBody = document.createElement('div');
-    skillBody.style.cssText = 'display:none;';
-    let _skillLoaded = false;
-    skillRow.classList.add('conn-card-header-clickable');
-    const skillChevron = document.createElement('span');
-    skillChevron.className = 'ac-row-chevron ac-row-chevron--left';
-    skillChevron.innerHTML = chevronSvg;
-    skillRow.insertBefore(skillChevron, skillRow.firstChild);
-    skillRow.addEventListener('click', async (e) => {
-      if (e.target.closest('.conn-toggle-wrap, button')) return;
-      e.stopPropagation();
-      const open = skillBody.style.display === 'none';
-      skillBody.style.display = open ? 'block' : 'none';
-      skillChevron.style.transform = open ? 'rotate(90deg)' : '';
-      if (open && !_skillLoaded) {
-        _skillLoaded = true;
-        skillBody.innerHTML = '<div style="font-size:11px;color:var(--fg-3);">Loading…</div>';
-        try {
-          const d = await loadContent();
-          skillBody.innerHTML = '';
-          // Skills are read here and edited at the App Default level: the shared editor, read-only.
-          skillBody.appendChild(createRichTextEditor({ value: (d && d.content) || 'No skill text.',
-            label: 'Skill text', readOnly: true, minHeight: 40, maxHeight: 280 }).element);
-        } catch (_) {
-          _skillLoaded = false;
-          skillBody.innerHTML = '<div style="font-size:11px;color:var(--danger);">Could not load skill content. The v3 runtime must support the skill-content endpoint. Close and reopen to retry.</div>';
-        }
-      }
-    });
-    // Keep the optional expanded how-to panel tied to its row so search never
-    // leaves an already-open skill body visible after hiding that skill row.
-return { row: skillRow, body: skillBody };
+    makeRowExpandable(skillRow, { icon: NOTE_ICON, load: async () => {
+      const d = await loadContent();
+      return [rowSection('Skill', readOnlyText('Skill text', (d && d.content) || 'No skill text.'))];
+    } });
+return skillRow;
 }
