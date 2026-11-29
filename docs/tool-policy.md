@@ -263,8 +263,14 @@ Status:
 - Remaining tools: convert one tool at a time, largest schema first, by measuring each tool's
   description text, moving it into the skill, and moving rare-argument detail into `hints`.
   Check each with a deliberately bad call and read the real rejection text.
-- Open: carry the matching `action` hint onto errors a tool returns after the schema check
-  (broker `ValueError` text), and the same for tools in other languages.
+- Done for every tool: the call's `action` hint is also added to a failure the tool reports
+  itself about arguments (`unsupported`, `missing_argument`, `invalid_arguments`), such as a
+  field the schema allows but the action does not take (`arguments::add_action_hint`).
+- Events carry their own next step: job results and notices (`next` in
+  `runtime/recovery.rs::next_step`, slow-job alerts, `ownership_conflict` refusals, board
+  notes) say what to do, so the skill keeps one sentence per event instead of the procedure.
+- Open: other tools' event texts, and tools in other languages that fail arguments without an
+  `error_kind`.
 
 When the whole toolset is converted, replace this roadmap with the finished description and
 drop the status list.

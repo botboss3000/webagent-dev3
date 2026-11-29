@@ -1266,12 +1266,43 @@ fn job_title(follow: &Value) -> String {
     }
 }
 
-/// What a passed check leaves for the agent to do: a check never releases, so its
-/// notice names the finish that would ship the same inputs.
+/// What a job's end leaves for the agent to do. A passed check never releases, so its
+/// notice names the finish that would ship the same inputs; the other ending states name
+/// the safe way on, so the agent need not recall it from the skill.
 fn next_step(follow: &Value, output: &Value) -> Option<String> {
-    if output["status"] != "completed" {
-        return None;
+    match output["status"].as_str()? {
+        "completed" => passed_check_next(follow),
+        "failed" => Some(
+            "The job failed and the task stays open. Read failing_tests and failure_line in this \
+             result (never the log tail), fix those named tests and rerun each with \
+             build_work action=check check=test before the next finish. A timeout in a test you \
+             did not touch is usually load from the full suite: rerun it alone, and if it \
+             passes retry the release once on the same digest without editing."
+                .to_owned(),
+        ),
+        "uncertain" => Some(
+            "A deployment effect may have happened. Reconcile it first: read build_work \
+             action=status with this job_id, and do not submit finish again to recover a \
+             lookup."
+                .to_owned(),
+        ),
+        "needs_decision" => Some(
+            "Preflight found drift that needs an explicit synchronization decision: call \
+             build_work action=decide with sync_decision and expected_sync_digest. A decision \
+             never authorises overwriting another writer."
+                .to_owned(),
+        ),
+        "cancelled" | "interrupted" => Some(
+            "Read build_work action=status with this job_id to see whether anything deployed. If \
+             nothing did, call action=reopen with expected_revision, expected_epoch and a new \
+             request_id from status, redo your edits, and finish again."
+                .to_owned(),
+        ),
+        _ => None,
     }
+}
+
+fn passed_check_next(follow: &Value) -> Option<String> {
     let args = &follow["pending"]["arguments"];
     if args["action"] != "check" {
         return None;
@@ -1857,7 +1888,18 @@ mod tests {
         let next = next_step(&follow, &json!({"status":"completed"})).unwrap();
         assert!(next.contains("did not release"));
         assert!(next.contains("expected_inputs_sha256 abc123"));
-        assert!(next_step(&follow, &json!({"status":"failed"})).is_none());
+        assert!(next_step(&follow, &json!({"status":"stale"})).is_none());
+        let failed = next_step(&follow, &json!({"status":"failed"})).unwrap();
+        assert!(failed.contains("failing_tests") && failed.contains("check=test"));
+        for (state, word) in [
+            ("uncertain", "Reconcile"),
+            ("needs_decision", "decide"),
+            ("cancelled", "reopen"),
+            ("interrupted", "reopen"),
+        ] {
+            let text = next_step(&follow, &json!({"status":state})).unwrap();
+            assert!(text.contains(word), "{state}: {text}");
+        }
         let finish = json!({"pending":{"arguments":{"action":"finish",
             "expected_inputs_sha256":"abc123"}}});
         assert!(next_step(&finish, &json!({"status":"completed"})).is_none());
