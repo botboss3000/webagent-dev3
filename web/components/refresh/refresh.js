@@ -41,7 +41,7 @@ export function wireRefreshButton(button) {
 // one resets browser data. Only a touch that starts in the top `startZone` pixels
 // of the app arms it, and while it is armed only the indicator moves: the page
 // never scrolls. Returns a teardown so a page can stop listening.
-export function installPullToRefresh({ startZone = 25 } = {}) {
+export function installPullToRefresh({ startZone = 40 } = {}) {
   const indicator = document.getElementById('ptr-indicator');
   const soft = document.getElementById('ptr-soft');
   const hard = document.getElementById('ptr-hard');

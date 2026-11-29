@@ -731,11 +731,11 @@ test('a pull refreshes, and a longer pull runs the hard refresh', async () => {
     await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
     await page.waitForSelector('#sidebar-nav .nav-item', { state: 'attached' });
 
-    // Only the top 25px arms the pull; lower down a drag stays an ordinary scroll.
+    // Only the top 40px arms the pull; lower down a drag stays an ordinary scroll.
     assert.deepEqual(
       await page.evaluate(() => {
         const at = (y) => [new Touch({ identifier: 2, target: document.body, clientX: 180, clientY: y })];
-        document.dispatchEvent(new TouchEvent('touchstart', { touches: at(40), bubbles: true }));
+        document.dispatchEvent(new TouchEvent('touchstart', { touches: at(41), bubbles: true }));
         document.dispatchEvent(new TouchEvent('touchmove', { touches: at(300), cancelable: true, bubbles: true }));
         document.dispatchEvent(new TouchEvent('touchend', { touches: [], bubbles: true }));
         return document.getElementById('ptr-indicator').hidden;
