@@ -1,19 +1,23 @@
 'use strict';
 
 // Identity → Chat customization: this agent's own chat.json values (its chat overlay, merged
-// over the app's chat.json for this agent's chats). The composer box turns a request in plain
-// words into the matching settings and changes; the rows below show every described chat
-// setting for one surface at a time (Common, Desktop, Mobile, Widget), each marked with where
-// its value comes from and, when this agent overrides it, a Use app value action. Advanced
-// lists every remaining chat.json value, drawn from its JSON type, saved through the same
-// overlay (PATCH /agents/{id}/chat-config/chat).
+// over the app's chat.json for this agent's chats) and the look of its web chat (the
+// agent_web_overlay store, served by config/web/chat/*.json). The composer box turns a request
+// in plain words into the matching settings and changes; the rows below show every described
+// chat setting for one surface at a time (Common, Desktop, Mobile, Widget) plus the chat's
+// appearance, each marked with where its value comes from and, when this agent overrides it, a
+// Use app value action. The whole-look row sits above the surfaces: a look applies to all of
+// them. Advanced lists every remaining chat.json value, drawn from its JSON type, saved through
+// the same overlay (PATCH /agents/{id}/chat-config/chat).
 import { createSubpage } from '../../../ui-components/shared/subpage-list/subpage-list.js';
 import { createConfigList, createSelectRow } from '../../../ui-components/shared/config-rows/config-rows.js';
-import { SURFACES, createComposerBox, createRawRows, createSettingRow, createSettingsStore, highlight, settingTitle }
-  from '../../../ui-components/shared/config-rows/settings-page.js';
+import { SURFACES, createComposerBox, createRawRows, createSettingRow, createSettingsStore, highlight, settingKey,
+  settingTitle, webSettingTitle } from '../../../ui-components/shared/config-rows/settings-page.js';
 import { requestTouchVibration } from '../../../ui-components/shared/vibrate/vibrate.js';
 
-const CHAT = 'config/ui/chat/chat.json';
+const CHAT = 'config/chat/chat.json';
+// The web chat's appearance overlay (its own store, not an overlaid config file).
+const WEB = 'agent_web_overlay';
 const node = (tag, className = '', text = '') => {
   const element = document.createElement(tag);
   if (className) element.className = className;
@@ -34,7 +38,7 @@ const AREAS = {chat_header: 'Header', main_notes: 'Header', composer: 'Message b
   limits: 'Attachments', screen_display: 'Screen'};
 // Settings written for one surface only ("chat.mobile.…", "chat.widget.…") belong under it.
 const FIXED = /^chat\.(mobile|widget)\./;
-const surfaceOf = setting => setting.params?.surface || setting.id.match(FIXED)?.[1] || 'common';
+const surfaceOf = setting => setting.params?.surface || setting.params?.layer || setting.id.match(FIXED)?.[1] || 'common';
 const area = id => { const key = id.replace(FIXED, 'chat.').split('.')[1] || ''; return AREAS[key] || capital(words(key)); };
 const button = (label, onClick) => {
   const element = node('button', 'ac-btn ac-btn-sm', label);
@@ -49,22 +53,45 @@ export function renderChatCustomization(stage, request, {agentId, canManage}) {
   const page = 'agent:' + agentId;
   body.append(node('p', 'ac-hint', 'How chats with this agent look and behave. Values you change here apply to this '
     + 'agent only; everything else follows the app’s chat settings. Common is the shared default; Desktop, '
-    + 'Mobile and Widget override it on those surfaces.'));
+    + 'Mobile and Widget override it on those surfaces. Appearance rows paint the web chat: its message box, '
+    + 'bubbles, header buttons, frame and embed widget.'));
   const status = node('p', 'ac-hint');
   status.setAttribute('role', 'status');
   const composerHost = node('div');
+  const lookHost = node('div');
   const surfaceHost = node('div');
   const lists = node('div');
   const advanced = node('details', 'stp-unavailable');
   advanced.append(node('summary', 'ac-hint', 'Advanced: every chat value'));
-  body.append(composerHost, surfaceHost, status, lists, advanced);
+  body.append(composerHost, lookHost, surfaceHost, status, lists, advanced);
   const store = createSettingsStore(request, page);
   let surface = 'common';
   const rows = new Map();
 
+  // One described setting as a row, with the reset that drops this agent's own value.
+  const addRow = (list, setting, title) => {
+    const row = createSettingRow(list, {...setting, value: setting.value},
+      {onSave: canManage ? store.save(setting) : undefined, title});
+    if (!row) return;
+    if (!canManage) row.setDisabled(true);
+    rows.set(settingKey(setting), row.row);
+    if (canManage && setting.source === 'agent') {
+      row.row.querySelector('.ac-ability-label')?.append(button('Use app value', async element => {
+        element.disabled = true;
+        try { await store.reset(setting); draw(); } catch (error) { status.textContent = error.message; element.disabled = false; }
+      }));
+    }
+  };
+
   const draw = () => {
     rows.clear();
     lists.replaceChildren();
+    // The whole look applies to every surface, so it sits above the surface rows.
+    lookHost.replaceChildren();
+    for (const setting of store.settings.filter(s => s.id === 'web.look' && !s.unavailable)) {
+      const list = createConfigList(lookHost, {label: 'Whole look'});
+      addRow(list, setting, webSettingTitle(setting));
+    }
     const chat = store.settings.filter(s => s.owner === CHAT && !s.unavailable && surfaceOf(s) === surface);
     const areas = new Map();
     for (const setting of chat) {
@@ -75,21 +102,19 @@ export function renderChatCustomization(stage, request, {agentId, canManage}) {
     for (const [name, settings] of areas) {
       lists.append(node('div', 'ac-label stp-area', name));
       const list = createConfigList(lists, {label: name});
-      for (const setting of settings) {
-        const row = createSettingRow(list, {...setting, value: setting.value},
-          {onSave: canManage ? store.save(setting) : undefined, title: settingTitle(setting, false)});
-        if (!row) continue;
-        if (!canManage) row.setDisabled(true);
-        rows.set(setting.id, row.row);
-        if (canManage && setting.source === 'agent') {
-          row.row.querySelector('.ac-ability-label')?.append(button('Use app value', async element => {
-            element.disabled = true;
-            try { await store.reset(setting); draw(); } catch (error) { status.textContent = error.message; element.disabled = false; }
-          }));
-        }
-      }
+      for (const setting of settings) addRow(list, setting, settingTitle(setting, false));
     }
-    if (!chat.length) lists.append(node('p', 'ac-hint', 'No chat settings are described for this surface yet.'));
+    // The web chat's own appearance, for this surface.
+    const web = store.settings.filter(s => s.owner === WEB && s.id !== 'web.look' && !s.unavailable
+      && (s.params?.layer || 'common') === surface);
+    if (web.length) {
+      lists.append(node('div', 'ac-label stp-area', 'Appearance'));
+      const list = createConfigList(lists, {label: 'Appearance'});
+      for (const setting of web) addRow(list, setting, webSettingTitle(setting));
+      lists.append(node('p', 'ac-hint', 'A whole look is a starting point: appearance rows set here keep '
+        + 'their own values until you reset them.'));
+    }
+    if (!chat.length && !web.length) lists.append(node('p', 'ac-hint', 'No chat settings are described for this surface yet.'));
   };
   const reload = async () => { await store.load(); draw(); };
 
@@ -100,9 +125,10 @@ export function renderChatCustomization(stage, request, {agentId, canManage}) {
 
   if (canManage) {
     createComposerBox(composerHost, {request, page, placeholder: 'e.g. "bigger message text and hide the header on phones"',
-      onOpen: (id, chosen) => {
+      onOpen: (id, params = {}) => {
+        const chosen = params.layer || params.surface;
         if (chosen && chosen !== surface) { surface = chosen; surfaceRow.setValue(chosen); draw(); }
-        const row = rows.get(id);
+        const row = rows.get(settingKey({id, params})) || rows.get(id);
         if (row) highlight(row);
       },
       onApplied: reload});

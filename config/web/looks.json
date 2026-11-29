@@ -1,0 +1,215 @@
+{
+  "_instructions": "Whole-look presets for an agent's web chat, chosen through the web.look setting (config/web/chat-ui.settings.json). Each patch has the shape of an agent's web overlay: an optional styles block plus components and layers. A look is applied as one merge patch over the agent's current overrides, so keys the look does not name keep their agent value; the default look clears every override. Colours are tones or {light, dark} pairs only. Every look is validated against the app's chat files when the configuration catalog loads.",
+  "looks": [
+    {
+      "id": "glass",
+      "label": "Frosted glass",
+      "description": "Frosted message box and header buttons over tinted bubbles.",
+      "examples": ["make my chat look like frosted glass", "give it a glass look", "frost the message box"],
+      "patch": {
+        "styles": {
+          "look_glass": {
+            "fill_alpha": 0.55,
+            "backdrop": {"blur_px": 12, "saturate": 1.4},
+            "elevation": 2,
+            "bevel_px": 4
+          }
+        },
+        "composer": {"common": {"surface": {"style": "look_glass"}}},
+        "header": {
+          "common": {
+            "controls": {
+              "sidebar": {"surface": {"style": "look_glass"}},
+              "session-title": {"surface": {"style": "look_glass"}},
+              "more": {"surface": {"style": "look_glass"}}
+            }
+          }
+        },
+        "bubble.user": {"common": {"user": {"surface": {"fill": "accent_soft"}}}},
+        "bubble.agent": {"common": {"agent": {"surface": {"fill": "elev"}}}}
+      }
+    },
+    {
+      "id": "solid",
+      "label": "Solid panels",
+      "description": "Crisp bordered panels with a small shadow, no blur.",
+      "examples": ["give my chat a solid look", "crisp bordered panels", "flat solid message box"],
+      "patch": {
+        "styles": {
+          "look_solid": {"fill": "elev", "elevation": 2, "border": "line", "radius_px": 14}
+        },
+        "composer": {"common": {"surface": {"style": "look_solid"}}},
+        "bubble.user": {"common": {"user": {"surface": {"style": "look_solid"}}}},
+        "bubble.agent": {"common": {"agent": {"surface": {"style": "look_solid"}}}},
+        "frame": {"common": {"surface": {"style": "look_solid"}}}
+      }
+    },
+    {
+      "id": "minimal",
+      "label": "Minimal",
+      "description": "Flat surfaces, thin outlines and small corners; nothing floats.",
+      "examples": ["make my chat minimal", "flat simple look", "remove the shadows and blur"],
+      "patch": {
+        "styles": {
+          "look_minimal": {"elevation": 0, "border": "line", "radius_px": 8, "fill_alpha": 1}
+        },
+        "composer": {"common": {"surface": {"style": "look_minimal"}}},
+        "bubble.user": {"common": {"user": {"surface": {"style": "look_minimal"}}}},
+        "bubble.agent": {"common": {"agent": {"surface": {"style": "look_minimal"}}}},
+        "frame": {"common": {"surface": {"style": "look_minimal"}}},
+        "header": {
+          "common": {
+            "controls": {
+              "sidebar": {"surface": {"style": "look_minimal"}},
+              "session-title": {"surface": {"style": "look_minimal"}},
+              "more": {"surface": {"style": "look_minimal"}}
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "soft",
+      "label": "Soft",
+      "description": "Rounded, gently raised panels with roomy bubbles.",
+      "examples": ["give my chat a soft look", "rounder friendlier chat", "soft rounded message box"],
+      "patch": {
+        "styles": {
+          "look_soft": {"elevation": 1, "border": "hairline", "radius_px": 20, "highlight": "top"}
+        },
+        "composer": {"common": {"surface": {"style": "look_soft"}}},
+        "bubble.user": {"common": {"user": {"surface": {"style": "look_soft", "padding_px": 14}}}},
+        "bubble.agent": {"common": {"agent": {"surface": {"style": "look_soft", "padding_px": 14}}}},
+        "header": {
+          "common": {
+            "controls": {
+              "sidebar": {"surface": {"style": "look_soft"}},
+              "session-title": {"surface": {"style": "look_soft"}},
+              "more": {"surface": {"style": "look_soft"}}
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "high_contrast",
+      "label": "High contrast",
+      "description": "Black and white panels with strong outlines and large text contrast.",
+      "examples": ["switch to high contrast", "make the chat easier to read", "black and white chat"],
+      "patch": {
+        "styles": {
+          "look_contrast": {"elevation": 0, "border": "strong", "radius_px": 4, "fill_alpha": 1}
+        },
+        "composer": {
+          "common": {
+            "surface": {
+              "style": "look_contrast",
+              "fill": {"light": "#ffffff", "dark": "#000000"},
+              "ink": {"light": "#000000", "dark": "#ffffff"}
+            }
+          }
+        },
+        "bubble.user": {
+          "common": {
+            "user": {
+              "surface": {
+                "style": "look_contrast",
+                "fill": {"light": "#ffffff", "dark": "#000000"},
+                "ink": {"light": "#000000", "dark": "#ffffff"}
+              }
+            }
+          }
+        },
+        "bubble.agent": {
+          "common": {
+            "agent": {
+              "surface": {
+                "style": "look_contrast",
+                "fill": {"light": "#ffffff", "dark": "#000000"},
+                "ink": {"light": "#000000", "dark": "#ffffff"}
+              }
+            }
+          }
+        },
+        "frame": {
+          "common": {
+            "surface": {
+              "style": "look_contrast",
+              "fill": {"light": "#ffffff", "dark": "#000000"},
+              "ink": {"light": "#000000", "dark": "#ffffff"}
+            }
+          }
+        },
+        "header": {
+          "common": {
+            "controls": {
+              "sidebar": {"surface": {"style": "look_contrast", "fill": {"light": "#ffffff", "dark": "#000000"}, "ink": {"light": "#000000", "dark": "#ffffff"}}},
+              "session-title": {"surface": {"style": "look_contrast", "fill": {"light": "#ffffff", "dark": "#000000"}, "ink": {"light": "#000000", "dark": "#ffffff"}}},
+              "more": {"surface": {"style": "look_contrast", "fill": {"light": "#ffffff", "dark": "#000000"}, "ink": {"light": "#000000", "dark": "#ffffff"}}}
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "night",
+      "label": "Night",
+      "description": "Dark blue-grey panels with pale text in both themes.",
+      "examples": ["give my chat a night look", "dark blue chat", "dark mode style panels"],
+      "patch": {
+        "styles": {
+          "look_night": {"elevation": 1, "border": "hairline", "radius_px": 12}
+        },
+        "composer": {
+          "common": {
+            "surface": {
+              "style": "look_night",
+              "fill": {"light": "#1f2937", "dark": "#0f172a"},
+              "ink": {"light": "#f8fafc", "dark": "#f8fafc"}
+            }
+          }
+        },
+        "bubble.user": {
+          "common": {
+            "user": {
+              "surface": {
+                "style": "look_night",
+                "fill": {"light": "#334155", "dark": "#1e293b"},
+                "ink": {"light": "#f8fafc", "dark": "#f8fafc"}
+              }
+            }
+          }
+        },
+        "bubble.agent": {
+          "common": {
+            "agent": {
+              "surface": {
+                "style": "look_night",
+                "fill": {"light": "#0f172a", "dark": "#020617"},
+                "ink": {"light": "#e2e8f0", "dark": "#e2e8f0"}
+              }
+            }
+          }
+        },
+        "frame": {
+          "common": {
+            "surface": {
+              "style": "look_night",
+              "fill": {"light": "#0f172a", "dark": "#020617"},
+              "ink": {"light": "#e2e8f0", "dark": "#e2e8f0"}
+            }
+          }
+        },
+        "header": {
+          "common": {
+            "controls": {
+              "sidebar": {"surface": {"style": "look_night", "fill": {"light": "#1f2937", "dark": "#0f172a"}, "ink": {"light": "#f8fafc", "dark": "#f8fafc"}}},
+              "session-title": {"surface": {"style": "look_night", "fill": {"light": "#1f2937", "dark": "#0f172a"}, "ink": {"light": "#f8fafc", "dark": "#f8fafc"}}},
+              "more": {"surface": {"style": "look_night", "fill": {"light": "#1f2937", "dark": "#0f172a"}, "ink": {"light": "#f8fafc", "dark": "#f8fafc"}}}
+            }
+          }
+        }
+      }
+    }
+  ]
+}

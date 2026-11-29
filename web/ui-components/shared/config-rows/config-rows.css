@@ -27,3 +27,6 @@
 .stp-result-title { font-weight: 600; }
 .stp-change { font-variant-numeric: tabular-nums; }
 .stp-area { max-width: 750px; margin: 16px auto 6px; }
+/* Colour rows: a tone (or "none") dropdown and, for a custom colour, the light and dark pair. */
+.cfr-colour-input { width: 44px; height: 30px; padding: 2px; border-radius: 8px; cursor: pointer; }
+.cfr-colour-input:disabled { cursor: default; opacity: .6; }

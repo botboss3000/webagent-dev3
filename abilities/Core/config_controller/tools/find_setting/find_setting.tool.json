@@ -44,12 +44,14 @@
     "examples": [
       "which setting controls this",
       "find the setting for dark mode",
-      "change a configuration value"
+      "change a configuration value",
+      "how do I make my chat look different"
     ],
     "keywords": [
       "setting",
       "configure",
-      "preference"
+      "preference",
+      "appearance"
     ]
   }
 }

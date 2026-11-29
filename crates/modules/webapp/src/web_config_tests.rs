@@ -1,5 +1,6 @@
 use crate::web_config::{
-    base_from_files, check, effective, merge, registry, resolve_file, validate, LAYERS,
+    base_from_files, check, contains, effective, look, look_of, looks_live, merge, registry,
+    resolve_file, validate, Look, LAYERS,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -573,4 +574,107 @@ fn contrast_is_warned_in_either_theme_and_never_refused() {
         .unwrap()
         .iter()
         .any(|w| w.contains("light theme")));
+}
+
+fn looks() -> Vec<Look> {
+    looks_live().expect("looks file")
+}
+
+#[test]
+fn every_look_passes_the_validator_and_warns_on_no_contrast() {
+    let base = real_base();
+    let looks = looks();
+    assert!(!looks.is_empty(), "no looks shipped");
+    for look in &looks {
+        check(&base, &look.patch).unwrap_or_else(|error| panic!("{}: {error}", look.id));
+        assert_eq!(
+            validate(&base, &look.patch).unwrap_or_else(|error| panic!("{}: {error}", look.id)),
+            Vec::<String>::new(),
+            "{} warns on contrast",
+            look.id
+        );
+        assert!(
+            look_of(&looks, &look.patch) == look.id,
+            "{} is not found back",
+            look.id
+        );
+    }
+}
+
+#[test]
+fn a_look_file_refuses_reserved_and_malformed_entries() {
+    let empty = json!({"looks": [{"id": "glass", "label": "Frosted", "patch": {}}]});
+    assert!(crate::web_config::parse_looks(empty.to_string().as_bytes()).is_err());
+    let typed = json!({"looks": [{"id": "glass", "label": "Frosted",
+        "patch": {"composer": {"common": {"surface": {"elevation": 2}}}}}]});
+    assert_eq!(
+        crate::web_config::parse_looks(typed.to_string().as_bytes())
+            .expect("a plain look")
+            .len(),
+        1
+    );
+    for bad in [
+        json!({"matches": []}),
+        json!({"looks": [{"id": "default", "patch": {"frame": {}}}]}),
+        json!({"looks": [{"id": "custom", "patch": {"frame": {}}}]}),
+        json!({"looks": [{"id": "Glass", "patch": {"frame": {}}}]}),
+        json!({"looks": [{"id": "a b", "patch": {"frame": {}}}]}),
+        json!({"looks": [{"id": "glass", "patch": {}}]}),
+        json!({"looks": [{"id": "glass", "patch": {"frame": {}}},
+                         {"id": "glass", "patch": {"frame": {}}}]}),
+    ] {
+        assert!(
+            crate::web_config::parse_looks(bad.to_string().as_bytes()).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn look_of_names_the_contained_look_custom_and_default() {
+    let looks = looks();
+    assert_eq!(look_of(&looks, &json!({})), "default");
+    let glass = look(&looks, "glass").expect("glass").patch.clone();
+    assert_eq!(look_of(&looks, &glass), "glass");
+    // Extra agent keys the look does not name keep it recognisable.
+    let mut tweaked = glass.clone();
+    tweaked["frame"] = json!({"common": {"surface": {"radius_px": 6}}});
+    assert_eq!(look_of(&looks, &tweaked), "glass");
+    // A different value in a key the look does name is no longer that look.
+    let mut changed = glass;
+    changed["composer"]["common"]["surface"]["style"] = json!("look_solid");
+    assert_eq!(look_of(&looks, &changed), "custom");
+    assert_eq!(
+        look_of(&looks, &json!({"styles": {"mine": {"elevation": 1}}})),
+        "custom"
+    );
+    assert!(contains(
+        &json!({"a": {"b": 1, "c": 2}}),
+        &json!({"a": {"b": 1}})
+    ));
+    assert!(!contains(&json!({"a": {"b": 1}}), &json!({"a": {"c": 2}})));
+}
+
+#[test]
+fn the_look_choices_and_the_shipped_presets_agree() {
+    // The descriptor's enum is written by hand; the preset file is what a look really is.
+    let catalog = read(config_root().join("chat-ui.settings.json"));
+    let look_setting = catalog["settings"]
+        .as_array()
+        .expect("settings")
+        .iter()
+        .find(|setting| setting["id"] == "web.look")
+        .cloned()
+        .expect("web.look descriptor");
+    let mut choices: Vec<String> = look_setting["enum"]
+        .as_array()
+        .expect("enum")
+        .iter()
+        .map(|choice| choice.as_str().expect("choice").to_owned())
+        .collect();
+    choices.sort();
+    let mut ids: Vec<String> = looks().iter().map(|look| look.id.clone()).collect();
+    ids.push("default".to_owned());
+    ids.sort();
+    assert_eq!(choices, ids);
 }

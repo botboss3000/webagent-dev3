@@ -4,9 +4,9 @@
 //! `POST /config/apply` writes one value the user confirmed, through the owner's existing save:
 //! live configuration files through the administrator configuration save (validator, digest
 //! fence, broker write), agent settings through the agent identity update (its revision and
-//! management check), an agent's `chat.json` and model backup policy values through that
-//! agent's overlay of that file (the chat module's per-agent overrides, which `reset` removes
-//! so the app value applies again),
+//! management check), an agent's `chat.json`, model backup policy values and the web chat's
+//! appearance through that agent's overlay of that document (the chat module's per-agent
+//! overrides, which `reset` removes so the app value applies again),
 //! and the display name through the profile update. Nothing else writes.
 //! `GET /config/settings` lists every setting a page can change with its current value and
 //! revision, for the settings pages' rows; each row saves through `apply`.
@@ -25,13 +25,14 @@ use crate::{bad, conflict, Api, ApiError, App, State};
 
 const LIVE_LIMIT: u64 = 4 * 1024 * 1024;
 
-/// The catalog's descriptors with the owner file each came from.
+/// The catalog's descriptors with the owner each came from: the live configuration file, or the
+/// store kind for a store owner.
 fn descriptors() -> Result<Vec<(Setting, Value, String)>, ApiError> {
     let root = &webagent_configuration::paths::checkout();
     Ok(catalog::load(root)?
         .into_iter()
         .map(|s| {
-            let owner = s.config.unwrap_or_default();
+            let owner = s.config.or(s.store).unwrap_or_default();
             (Setting::from_descriptor(&s.descriptor), s.descriptor, owner)
         })
         .collect())
@@ -114,13 +115,22 @@ struct Current {
     /// Where a chat value comes from: `agent` (the agent's override), `app` (the app file's own
     /// value on that surface) or `common` (a surface without its own value shows Common's).
     source: Option<&'static str>,
+    /// The app's own value behind an agent override, so "reset" can say what returns.
+    inherited: Option<Value>,
 }
 
 /// Target of agent-layer values kept in an agent overlay of a live file.
 const OVERLAY: &str = "overlay";
+/// The store owner of an agent's web chat appearance.
+const WEB_OWNER: &str = "agent_web_overlay";
+/// The web chat's overlay document for the agent-chat API.
+const WEB_DOCUMENT: &str = "web";
 
-/// The agent overlay document (`/agents/{id}/chat-config/{document}`) for a live file.
+/// The agent overlay document (`/agents/{id}/chat-config/{document}`) for a live file or store.
 fn overlay_document(owner: &str) -> Option<&'static str> {
+    if owner == WEB_OWNER {
+        return Some(WEB_DOCUMENT);
+    }
     [
         ("chat", "chat"),
         ("model_backup", webagent_models::backup_policy::DOCUMENT),
@@ -130,6 +140,26 @@ fn overlay_document(owner: &str) -> Option<&'static str> {
     .map(|(_, document)| document)
 }
 
+/// The agent's web overlay record for an agent page, read once per request: its overlay, the
+/// resolved and inherited views, the revision a save checks and any contrast warnings.
+async fn web_record(app: &App, page: &str) -> Option<Value> {
+    let agent = page.strip_prefix("agent:")?;
+    let Ok(Json(record)) = crate::chat_config::get(
+        State(app.clone()),
+        Path((agent.to_owned(), WEB_DOCUMENT.to_owned())),
+    )
+    .await
+    else {
+        return None;
+    };
+    Some(record)
+}
+
+/// The whole-look presets, or none when the file can't be read (the web chat still works).
+fn looks() -> Vec<webagent_webapp::web_config::Look> {
+    webagent_webapp::web_config::looks_live().unwrap_or_default()
+}
+
 async fn current(
     app: &App,
     identity: &Value,
@@ -137,6 +167,7 @@ async fn current(
     layer: &str,
     (descriptor, owner): (&Value, &str),
     pointer: &str,
+    web: Option<&Value>,
 ) -> Result<Current, ApiError> {
     let unsupported = || bad("This setting can't be changed here yet");
     match layer {
@@ -156,19 +187,50 @@ async fn current(
                 document,
                 target: id.to_owned(),
                 source,
+                inherited: None,
             })
         }
         // Values of an overlaid file without an identity field live in the agent's overlay.
         "agent"
             if descriptor.get("agent_pointer").is_none() && overlay_document(owner).is_some() =>
         {
-            let agent = page.trim_start_matches("agent:").to_owned();
             let document = overlay_document(owner).unwrap_or_default().to_owned();
-            let Json(record) =
-                crate::chat_config::get(State(app.clone()), Path((agent, document))).await?;
+            let record = match web {
+                Some(record) => record.clone(),
+                None => {
+                    let agent = page.trim_start_matches("agent:").to_owned();
+                    let Json(record) = crate::chat_config::get(
+                        State(app.clone()),
+                        Path((agent, document.clone())),
+                    )
+                    .await?;
+                    record
+                }
+            };
+            let revision = json!({"overlay_revision": record["revision"]});
+            // A whole-look setting has no key of its own: its value is the preset the overlay
+            // holds, or `custom` when it holds something else.
+            if descriptor["whole_document"] == true {
+                let looks = looks();
+                let named = webagent_webapp::web_config::look_of(&looks, &record["overlay"]);
+                let source = if named == webagent_webapp::web_config::DEFAULT_LOOK {
+                    "app"
+                } else {
+                    "agent"
+                };
+                return Ok(Current {
+                    value: json!(named),
+                    revision,
+                    source: Some(source),
+                    document: Value::Null,
+                    target: OVERLAY.into(),
+                    inherited: None,
+                });
+            }
             let effective = &record["effective"];
+            let own_pointer = descriptor["overlay_pointer"].as_str().unwrap_or(pointer);
             let own = effective.pointer(pointer).cloned();
-            let source = if record["overlay"].pointer(pointer).is_some() {
+            let source = if record["overlay"].pointer(own_pointer).is_some() {
                 "agent"
             } else if own.is_some() {
                 "app"
@@ -179,13 +241,18 @@ async fn current(
                 .or_else(|| {
                     inherit(descriptor, pointer).and_then(|p| effective.pointer(p).cloned())
                 })
-                .ok_or_else(unsupported)?;
+                .unwrap_or(Value::Null);
+            let inherited = record["inherited"]
+                .pointer(pointer)
+                .cloned()
+                .filter(|_| source == "agent");
             Ok(Current {
                 value,
-                revision: json!({"overlay_revision": record["revision"]}),
+                revision,
                 source: Some(source),
                 document: Value::Null,
                 target: OVERLAY.into(),
+                inherited,
             })
         }
         "agent" => {
@@ -205,6 +272,7 @@ async fn current(
                 document: identity_doc,
                 target: field,
                 source: None,
+                inherited: None,
             })
         }
         _ => {
@@ -218,6 +286,7 @@ async fn current(
                 document: json!({"username": me["user"]}),
                 target: "profile".into(),
                 source: None,
+                inherited: None,
             })
         }
     }
@@ -268,6 +337,21 @@ fn merged(old: &Value, new: &Value) -> Value {
         }
         _ => new.clone(),
     }
+}
+
+/// A colour as a merge patch: the pair keys and the "paint nothing" marker replace each other,
+/// so a key the new shape does not use is removed explicitly.
+fn colour_patch(current: &Value, next: &Value) -> Value {
+    let (Some(old), Some(new)) = (current.as_object(), next.as_object()) else {
+        return next.clone();
+    };
+    let mut patch = new.clone();
+    for key in ["light", "dark", webagent_webapp::web_config::NONE_KEY] {
+        if !new.contains_key(key) && old.contains_key(key) {
+            patch.insert(key.to_owned(), Value::Null);
+        }
+    }
+    Value::Object(patch)
 }
 
 /// A relative change applied to the current value, or `None` when the user must pick a value
@@ -330,8 +414,16 @@ pub(crate) async fn propose(
         );
     }
     let agents = app.store.agent_ids().await.unwrap_or_default();
-    let mut result =
-        ask(json!({"text": text, "page": page, "agents": agents, "limits": limits})).await?;
+    // The styles an agent invented are not in the catalog: the matcher needs them by name.
+    let web = web_record(&app, page).await;
+    let styles: Vec<String> = web
+        .as_ref()
+        .and_then(|record| record["overlay"]["styles"].as_object())
+        .map(|styles| styles.keys().cloned().collect())
+        .unwrap_or_default();
+    let mut result = ask(json!({"text": text, "page": page, "agents": agents,
+        "limits": limits, "styles": styles}))
+    .await?;
     // Every setting the answer names: a card's, a pick list's, and each part's of a request
     // with several changes.
     let describe = |id: &Value| {
@@ -356,12 +448,31 @@ pub(crate) async fn propose(
     result["settings"] = ids.iter().filter_map(describe).collect();
     // Each card to confirm gets its review: the request's single change, or every card part.
     if result["outcome"] == "card" {
-        result["review"] = review(&app, &identity, page, layer, &all, &limits, &result).await?;
+        result["review"] = review(
+            &app,
+            &identity,
+            page,
+            layer,
+            &all,
+            &limits,
+            &result,
+            web.as_ref(),
+        )
+        .await?;
     }
     for (index, part) in parts.iter().enumerate() {
         if part["outcome"] == "card" {
-            result["parts"][index]["review"] =
-                review(&app, &identity, page, layer, &all, &limits, part).await?;
+            result["parts"][index]["review"] = review(
+                &app,
+                &identity,
+                page,
+                layer,
+                &all,
+                &limits,
+                part,
+                web.as_ref(),
+            )
+            .await?;
         }
     }
     Ok(Json(result))
@@ -377,6 +488,7 @@ async fn review(
     all: &[(Setting, Value, String)],
     limits: &Map<String, Value>,
     card: &Value,
+    web: Option<&Value>,
 ) -> Result<Value, ApiError> {
     let (setting, descriptor, owner) = all
         .iter()
@@ -385,7 +497,17 @@ async fn review(
     let params = card["params"].as_object().cloned().unwrap_or_default();
     let pointer = pointer(descriptor, layer, &params)?;
     Ok(
-        match current(app, identity, page, layer, (descriptor, owner), &pointer).await {
+        match current(
+            app,
+            identity,
+            page,
+            layer,
+            (descriptor, owner),
+            &pointer,
+            web,
+        )
+        .await
+        {
             Ok(now) => {
                 let proposed = match card.get("value") {
                     Some(value) => Some(merged(&now.value, value)),
@@ -395,8 +517,13 @@ async fn review(
                 let range = proposed
                     .as_ref()
                     .and_then(|p| values::out_of_range(setting, p, limit));
-                json!({"current": now.value, "proposed": proposed, "revision": now.revision,
-                    "out_of_range": range, "source": now.source})
+                let mut review = json!({"current": now.value, "proposed": proposed,
+                    "revision": now.revision, "out_of_range": range, "source": now.source});
+                // An agent override can be reset: say what the app's own value is.
+                if let Some(inherited) = now.inherited {
+                    review["inherited"] = inherited;
+                }
+                review
             }
             Err(ApiError(_, reason)) => json!({"unavailable": reason}),
         },
@@ -436,6 +563,8 @@ pub(crate) async fn settings(
         .map(String::as_str)
         .ok_or_else(|| bad("Page required"))?;
     let layer = page_layer(&app, &identity, page).await?;
+    // One web overlay read serves every row of the page.
+    let web = web_record(&app, page).await;
     let mut out = Vec::new();
     for (setting, descriptor, owner) in descriptors()? {
         if !setting.layers.iter().any(|l| l == layer) {
@@ -445,12 +574,16 @@ pub(crate) async fn settings(
             let mut entry = descriptor.clone();
             if let Some(fields) = entry.as_object_mut() {
                 // Matcher wording and storage paths are not for the page.
-                for key in ["examples", "pointer", "agent_pointer"] {
+                for key in ["examples", "pointer", "agent_pointer", "overlay_pointer"] {
                     fields.remove(key);
                 }
             }
             entry["owner"] = json!(owner);
             entry["params"] = Value::Object(params.clone());
+            // A colour row offers the app's tone names beside a light and dark pair.
+            if setting.kind == "colour" {
+                entry["tones"] = json!(catalog::COLOUR_TONES);
+            }
             let found = match pointer(&descriptor, layer, &params) {
                 Ok(pointer) => {
                     current(
@@ -460,6 +593,7 @@ pub(crate) async fn settings(
                         layer,
                         (&descriptor, owner.as_str()),
                         &pointer,
+                        web.as_ref(),
                     )
                     .await
                 }
@@ -498,11 +632,23 @@ pub(crate) async fn apply(
     if !setting.layers.iter().any(|l| l == layer) {
         return Err(bad("This setting isn't changed on this page"));
     }
-    let reset = body["reset"] == true;
     let params = body["params"].as_object().cloned().unwrap_or_default();
+    let web = web_record(&app, page).await;
     let pointer = pointer(descriptor, layer, &params)?;
-    let now = current(&app, &identity, page, layer, (descriptor, owner), &pointer).await?;
-    // Reset drops an agent's override, or an app surface value so Common's applies.
+    let now = current(
+        &app,
+        &identity,
+        page,
+        layer,
+        (descriptor, owner),
+        &pointer,
+        web.as_ref(),
+    )
+    .await?;
+    // `null` (or `"reset"`) drops an agent's override; an app surface value resets so Common's
+    // applies. Nothing else can be reset.
+    let reset = body["reset"] == true
+        || (body.get("value").is_some_and(Value::is_null) && now.target == OVERLAY);
     let resettable =
         now.target == OVERLAY || (layer == "app" && inherit(descriptor, &pointer).is_some());
     if reset && !resettable {
@@ -512,7 +658,23 @@ pub(crate) async fn apply(
         Value::Null
     } else {
         let value = body.get("value").ok_or_else(|| bad("Value required"))?;
-        let value = merged(&now.value, value);
+        // A colour replaces rather than merges: a tone, a pair and "paint nothing" are
+        // different shapes of the same value. The tool's "none" is the stored marker.
+        let value = if setting.kind == "colour" {
+            match value
+                .as_str()
+                .map(str::trim)
+                .map(str::to_lowercase)
+                .as_deref()
+            {
+                Some("none" | "transparent" | "no fill" | "no colour" | "no color") => {
+                    json!({ webagent_webapp::web_config::NONE_KEY: true })
+                }
+                _ => value.clone(),
+            }
+        } else {
+            merged(&now.value, value)
+        };
         check_kind(setting, &value)?;
         if let Some(limit) = values::out_of_range(setting, &value, None) {
             return Err(bad(&format!("Out of range: {limit}")));
@@ -523,10 +685,50 @@ pub(crate) async fn apply(
         return Err(conflict("Setting changed; review it again"));
     }
     let mut document = now.document;
+    let mut saved = None;
     match layer {
+        // A whole look is one merge patch over the agent's overlay; the default look clears it.
+        "agent" if now.target == OVERLAY && descriptor["whole_document"] == true => {
+            let default = value.as_str() == Some(webagent_webapp::web_config::DEFAULT_LOOK);
+            let patch = if reset || default {
+                // Every key the overlay holds is removed, so the app's values apply again.
+                let overlay = web
+                    .as_ref()
+                    .and_then(|record| record["overlay"].as_object());
+                let clear: Map<String, Value> = overlay
+                    .into_iter()
+                    .flat_map(|overlay| overlay.keys())
+                    .map(|key| (key.clone(), Value::Null))
+                    .collect();
+                Value::Object(clear)
+            } else {
+                let id = value.as_str().ok_or_else(|| bad("Unknown look"))?;
+                webagent_webapp::web_config::look(&looks(), id)
+                    .map(|look| look.patch.clone())
+                    .ok_or_else(|| bad("Unknown look"))?
+            };
+            let body = serde_json::from_value(
+                json!({"patch": patch, "expected_revision": now.revision["overlay_revision"]}),
+            )
+            .map_err(anyhow::Error::from)?;
+            let agent = page.trim_start_matches("agent:").to_owned();
+            let document = overlay_document(owner).unwrap_or_default().to_owned();
+            saved = Some(
+                crate::chat_config::patch(State(app), Path((agent, document)), Json(body)).await?,
+            );
+        }
         "agent" if now.target == OVERLAY => {
-            // A merge patch nested along the pointer; null drops the override.
-            let mut patch = value.clone();
+            // A merge patch nested along the overlay pointer; null drops the override.
+            let pointer = descriptor["overlay_pointer"]
+                .as_str()
+                .filter(|pointer| !pointer.is_empty())
+                .unwrap_or(&pointer);
+            let value = if setting.kind == "colour" {
+                colour_patch(&now.value, &value)
+            } else {
+                value.clone()
+            };
+            let mut patch = value;
             for key in pointer
                 .split('/')
                 .skip(1)
@@ -542,8 +744,9 @@ pub(crate) async fn apply(
             .map_err(anyhow::Error::from)?;
             let agent = page.trim_start_matches("agent:").to_owned();
             let document = overlay_document(owner).unwrap_or_default().to_owned();
-            let _saved =
-                crate::chat_config::patch(State(app), Path((agent, document)), Json(body)).await?;
+            saved = Some(
+                crate::chat_config::patch(State(app), Path((agent, document)), Json(body)).await?,
+            );
         }
         "app" => {
             put_at(&mut document, &pointer, (!reset).then(|| value.clone()))?;
@@ -571,9 +774,27 @@ pub(crate) async fn apply(
                 super::update_profile(State(app), Extension(identity), Json(update)).await?;
         }
     }
-    Ok(Json(
-        json!({"setting": setting.id, "layer": layer, "value": value, "previous": now.value}),
-    ))
+    let saved = saved.map(|Json(record)| record).unwrap_or(Value::Null);
+    let mut answer = json!({"setting": setting.id, "layer": layer, "value": value,
+        "previous": now.value});
+    // The web chat reports contrast warnings and the value that now applies, so the agent can
+    // relay both without another read.
+    if let Some(record) = saved.as_object() {
+        if let Some(effective) = record.get("effective").filter(|_| !pointer.is_empty()) {
+            answer["effective"] = effective
+                .pointer(pointer.as_str())
+                .cloned()
+                .unwrap_or(Value::Null);
+            answer["revision"] = record.get("revision").cloned().unwrap_or(Value::Null);
+        }
+        if let Some(warnings) = record
+            .get("warnings")
+            .filter(|w| w.as_array().is_some_and(|w| !w.is_empty()))
+        {
+            answer["warnings"] = warnings.clone();
+        }
+    }
+    Ok(Json(answer))
 }
 
 /// The value has the setting's type: a number for numbers, one of its choices, and so on.
@@ -592,6 +813,24 @@ fn check_kind(setting: &Setting, value: &Value) -> Result<(), ApiError> {
             value["width"].is_number() && matches!(value["unit"].as_str(), Some("px" | "%"))
         }
         "object" => value.is_object(),
+        "colour" => {
+            let tone = |value: &Value| {
+                value
+                    .as_str()
+                    .is_some_and(|text| catalog::COLOUR_TONES.contains(&text))
+            };
+            let pair = value.as_object().is_some_and(|pair| {
+                pair.len() == 2
+                    && ["light", "dark"]
+                        .iter()
+                        .all(|key| pair.get(*key).is_some_and(Value::is_string))
+            });
+            let none = value
+                .get(webagent_webapp::web_config::NONE_KEY)
+                .and_then(Value::as_bool)
+                == Some(true);
+            none || tone(value) || pair
+        }
         "agent_id" => value
             .as_str()
             .is_some_and(|v| !v.is_empty() && v.len() <= 128),

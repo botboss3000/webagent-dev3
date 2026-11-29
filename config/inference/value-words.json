@@ -3,51 +3,373 @@
  "settings": {
   "access.registration": {
    "phrases": [
-    ["close", "restricted"],
-    ["nobody new", "restricted"],
-    ["invite only", "restricted"],
-    ["anyone sign up", "open"],
-    ["let anyone", "open"],
-    ["reopen", "open"]
+    [
+     "close",
+     "restricted"
+    ],
+    [
+     "nobody new",
+     "restricted"
+    ],
+    [
+     "invite only",
+     "restricted"
+    ],
+    [
+     "anyone sign up",
+     "open"
+    ],
+    [
+     "let anyone",
+     "open"
+    ],
+    [
+     "reopen",
+     "open"
+    ]
    ]
   },
   "agent.message_visibility.mode": {
    "phrases": [
-    ["only show the final answer", "none"],
-    ["no progress", "none"],
-    ["show progress", "auto"]
+    [
+     "only show the final answer",
+     "none"
+    ],
+    [
+     "no progress",
+     "none"
+    ],
+    [
+     "show progress",
+     "auto"
+    ]
    ]
   },
   "agent.member_access.conversation_privacy": {
    "phrases": [
-    ["private", "private"],
-    ["review", "operator_reviewable"]
+    [
+     "private",
+     "private"
+    ],
+    [
+     "review",
+     "operator_reviewable"
+    ]
    ]
   },
   "chat.execution_mode.default_mode": {
    "phrases": [
-    ["plan mode", "plan"],
-    ["ask mode", "ask"],
-    ["auto mode", "auto"]
+    [
+     "plan mode",
+     "plan"
+    ],
+    [
+     "ask mode",
+     "ask"
+    ],
+    [
+     "auto mode",
+     "auto"
+    ]
    ]
   },
   "agent.voice_output": {
    "phrases": [
-    ["different voice", {"needs": "voice"}],
-    ["another voice", {"needs": "voice"}]
+    [
+     "different voice",
+     {
+      "needs": "voice"
+     }
+    ],
+    [
+     "another voice",
+     {
+      "needs": "voice"
+     }
+    ]
    ]
   },
   "app_ui.chat_panel.width": {
    "phrases": [
-    ["don't show the chat", {"width": 0, "unit": "%"}],
-    ["hide the chat", {"width": 0, "unit": "%"}]
+    [
+     "don't show the chat",
+     {
+      "width": 0,
+      "unit": "%"
+     }
+    ],
+    [
+     "hide the chat",
+     {
+      "width": 0,
+      "unit": "%"
+     }
+    ]
    ]
   },
   "app_ui.pull_to_refresh.start_zone_px": {
-   "decrease": ["by accident", "accidentally"]
+   "decrease": [
+    "by accident",
+    "accidentally"
+   ]
   },
   "context.compaction.trigger_tokens": {
-   "increase": ["forgets", "too early"]
+   "increase": [
+    "forgets",
+    "too early"
+   ]
+  },
+  "web.look": {
+   "phrases": [
+    [
+     "back to the default",
+     "default"
+    ],
+    [
+     "original look",
+     "default"
+    ],
+    [
+     "default look",
+     "default"
+    ],
+    [
+     "no particular look",
+     "default"
+    ],
+    [
+     "frosted glass",
+     "glass"
+    ],
+    [
+     "glass look",
+     "glass"
+    ],
+    [
+     "glass",
+     "glass"
+    ],
+    [
+     "solid look",
+     "solid"
+    ],
+    [
+     "solid panels",
+     "solid"
+    ],
+    [
+     "solid",
+     "solid"
+    ],
+    [
+     "minimal look",
+     "minimal"
+    ],
+    [
+     "minimal",
+     "minimal"
+    ],
+    [
+     "flat simple",
+     "minimal"
+    ],
+    [
+     "soft look",
+     "soft"
+    ],
+    [
+     "soft",
+     "soft"
+    ],
+    [
+     "rounded friendly",
+     "soft"
+    ],
+    [
+     "high contrast",
+     "high_contrast"
+    ],
+    [
+     "high-contrast",
+     "high_contrast"
+    ],
+    [
+     "easier to read",
+     "high_contrast"
+    ],
+    [
+     "black and white",
+     "high_contrast"
+    ],
+    [
+     "night look",
+     "night"
+    ],
+    [
+     "night",
+     "night"
+    ],
+    [
+     "dark blue",
+     "night"
+    ],
+    [
+     "dark mode style",
+     "night"
+    ]
+   ]
+  },
+  "web.composer.easing": {
+   "phrases": [
+    [
+     "ease in and out",
+     "ease-in-out"
+    ],
+    [
+     "ease-in-out",
+     "ease-in-out"
+    ],
+    [
+     "ease in out",
+     "ease-in-out"
+    ],
+    [
+     "ease in",
+     "ease-in"
+    ],
+    [
+     "ease-in",
+     "ease-in"
+    ],
+    [
+     "ease out",
+     "ease-out"
+    ],
+    [
+     "ease-out",
+     "ease-out"
+    ],
+    [
+     "linear",
+     "linear"
+    ],
+    [
+     "smooth",
+     "ease"
+    ],
+    [
+     "natural",
+     "ease"
+    ],
+    [
+     "springy",
+     "cubic-bezier(0.34, 1.56, 0.64, 1)"
+    ]
+   ]
+  },
+  "web.controls.enter_behavior": {
+   "phrases": [
+    [
+     "new line",
+     "newline"
+    ],
+    [
+     "newline",
+     "newline"
+    ],
+    [
+     "shift enter",
+     "newline"
+    ],
+    [
+     "enter sends",
+     "send"
+    ],
+    [
+     "enter should send",
+     "send"
+    ],
+    [
+     "enter key sends",
+     "send"
+    ],
+    [
+     "enter adds",
+     "newline"
+    ]
+   ]
+  },
+  "web.widget.launcher_shape": {
+   "phrases": [
+    [
+     "rounded square",
+     "rounded-square"
+    ],
+    [
+     "rounded-square",
+     "rounded-square"
+    ],
+    [
+     "squarish",
+     "rounded-square"
+    ],
+    [
+     "round button",
+     "circle"
+    ],
+    [
+     "circle",
+     "circle"
+    ],
+    [
+     "pill",
+     "pill"
+    ]
+   ]
+  },
+  "web.widget.launcher_position": {
+   "phrases": [
+    [
+     "top left",
+     "top-left"
+    ],
+    [
+     "top-left",
+     "top-left"
+    ],
+    [
+     "top right",
+     "top-right"
+    ],
+    [
+     "top-right",
+     "top-right"
+    ],
+    [
+     "bottom left",
+     "bottom-left"
+    ],
+    [
+     "bottom-left",
+     "bottom-left"
+    ],
+    [
+     "bottom right",
+     "bottom-right"
+    ],
+    [
+     "bottom-right",
+     "bottom-right"
+    ],
+    [
+     "left side",
+     "left"
+    ],
+    [
+     "right side",
+     "right"
+    ]
+   ]
   }
  }
 }

@@ -50,6 +50,10 @@
       "descriptors": "config/accounts/user-profile.settings.json"
     },
     {
+      "store": "agent_web_overlay",
+      "descriptors": "config/web/chat-ui.settings.json"
+    },
+    {
       "config": "config/system/capacity.json",
       "descriptors": "config/system/capacity.settings.json"
     },
@@ -114,8 +118,10 @@
     "config/ui/*.json": "Touch feedback settings for app pages; not offered by the composer yet.",
     "config/ui/chat/chat.json": "Retired chat presentation file; no server code reads it (the web chat and the embed use config/web/chat). The server's own chat settings are in config/chat/chat.json.",
     "config/ui/chat/controls/session-dropdown/*.json": "UI page descriptor or display data; not offered by the composer yet.",
-    "config/web/*.json": "New UI settings read live by the web/ shell; the composer does not offer them yet.",
-    "config/web/chat/*.json": "New UI settings read live by the web/ shell; the composer does not offer them yet.",
+    "config/web/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
+    "config/web/*.json": "Web chat app base, shared style recipes, whole-look presets and the setting descriptors beside them; agents change the chat through config/web/chat-ui.settings.json, administrators edit the rest in Advanced.",
+    "config/web/chat/*.json": "App base for the agent web chat overlay; agents change it through config/web/chat-ui.settings.json, administrators edit it in Advanced.",
+    "config/web/looks.json": "Whole-look presets for the web chat, chosen through the web.look setting; data, not a setting of its own.",
     "abilities/*/_group.json": "Ability definitions, manifests and skills, edited on the Abilities page's App Default level, not composer settings.",
     "abilities/*/*/*.json": "Ability definitions, manifests and skills, edited on the Abilities page's App Default level, not composer settings.",
     "abilities/*/*/skills/*.json": "Ability definitions, manifests and skills, edited on the Abilities page's App Default level, not composer settings.",

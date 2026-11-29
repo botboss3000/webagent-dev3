@@ -27,7 +27,7 @@
         "description": "A setting id from find_setting."
       },
       "value": {
-        "description": "The complete new value: a number, true/false, one of the setting's choices, text, or {\"width\": N, \"unit\": \"px\"|\"%\"} for widths."
+        "description": "The complete new value: a number, true/false, one of the setting's choices, text, {\"width\": N, \"unit\": \"px\"|\"%\"} for widths, a colour tone name or {\"light\": c, \"dark\": c} pair for colours, \"none\" for no fill, or a look id for the whole look. Null resets a chat appearance value to the app's."
       },
       "params": {
         "type": "object",
@@ -48,10 +48,12 @@
   "match": {
     "examples": [
       "change this agent's setting",
-      "set the agent's temperature"
+      "set the agent's temperature",
+      "make this agent's chat look different"
     ],
     "keywords": [
-      "agent setting"
+      "agent setting",
+      "agent appearance"
     ]
   },
   "critical": true

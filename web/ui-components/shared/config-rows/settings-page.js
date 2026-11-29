@@ -2,16 +2,16 @@
 
 // Described settings as shared config rows, from the configuration catalog
 // (GET /api/v3/config/settings?page=). The setting's type picks the control: boolean → switch,
-// enum → dropdown, integer/number → stepper with its range and unit, length → width plus px/%,
-// string → text. Each row saves alone through POST /api/v3/config/apply with the revision it was
+// enum → dropdown, colour → tone dropdown or a light and dark pair, integer/number → stepper with
+// its range and unit, length → width plus px/%, string → text. Each row saves alone through POST /api/v3/config/apply with the revision it was
 // drawn from, so the server's validators, ranges and permission checks decide every save.
 // The composer box asks the configuration composer what a request means and lists every
 // matching setting and every change it found, each change with its own Apply.
 // Used by App → All Settings (mountSettingsPage) and an agent's Identity → Chat customization.
 
 import { createSubpage, createSubpageList } from '../subpage-list/subpage-list.js';
-import { createConfigForm, createConfigList, createLengthRow, createLongTextRow, createNumberRow, createSelectRow,
-  createTextRow, createToggleRow } from './config-rows.js';
+import { createColourRow, createConfigForm, createConfigList, createLengthRow, createLongTextRow, createNumberRow,
+  createSelectRow, createTextRow, createToggleRow } from './config-rows.js';
 import { createTextField } from '../controls/controls.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 
@@ -27,6 +27,10 @@ const GENERIC = new Set(['enabled', 'mode', 'max', 'min', 'seconds', 'minutes', 
   'visible', 'label', 'top', 'bottom', 'intensity', 'margin_bottom', 'pill_width', 'pill_radius', 'line_height',
   'bg_light', 'bg_dark', 'background_opacity', 'new_session', 'existing_session']);
 const UNIT_SUFFIX = /_(px|mb|kb|ms|tokens|seconds|minutes)$/;
+// The web chat's ids name an area then a key ("web.bubble.user_fill"); the areas read better as
+// the part of the chat they paint.
+const WEB_AREAS = {composer: 'Message box', controls: 'Message field', bubble: 'Messages', header: 'Header',
+  frame: 'Chat frame', widget: 'Embed'};
 // Id words read better spelled out.
 const SPELLED = {bg_light: 'background (light mode)', bg_dark: 'background (dark mode)'};
 export const SURFACES = [['common', 'Common'], ['desktop', 'Desktop'], ['mobile', 'Mobile'], ['widget', 'Widget']];
@@ -51,8 +55,16 @@ export function settingTitle(setting, withParams = true) {
 /** "config/models/models-runtime.json" → "Models runtime"; the agent and user stores keep plain names. */
 export function groupTitle(owner) {
   if (owner === 'agent_metadata') return 'Agent';
+  if (owner === 'agent_web_overlay') return 'Chat appearance';
   if (owner === 'user_profile') return 'Profile';
   return capital(words(owner.split('/').pop().replace(/\.json$/, '')));
+}
+/** "web.bubble.user_fill" → "Messages user fill"; the whole-look setting needs no area. */
+export function webSettingTitle(setting) {
+  if (setting.id === 'web.look') return 'Whole look';
+  const [, area, ...rest] = setting.id.split('.');
+  const key = words(rest.join(' '));
+  return capital((WEB_AREAS[area] || words(area || '')) + (key ? ' ' + key : ''));
 }
 export const settingKey = setting => setting.id + JSON.stringify(setting.params || {});
 const shown = value => value == null ? 'none' : typeof value === 'object'
@@ -66,9 +78,17 @@ export function createSettingRow(list, setting, {onSave, agents = [], title = se
   switch (setting.type) {
     case 'boolean':
       return createToggleRow(list, {title, hint, value: !!value, onSave});
-    case 'enum':
-      return createSelectRow(list, {title, hint, value: String(value ?? ''),
-        options: (setting.enum || []).map(choice => [choice, capital(words(String(choice)))]), onSave});
+    case 'enum': {
+      const current = String(value ?? '');
+      const options = (setting.enum || []).map(choice => [choice, capital(words(String(choice)))]);
+      // A value the catalog does not offer ("custom" for the whole look) still shows, and choosing
+      // it again saves nothing.
+      if (current && !(setting.enum || []).includes(current)) options.unshift([current, capital(words(current))]);
+      return createSelectRow(list, {title, hint, value: current, options,
+        onSave: next => (setting.enum || []).includes(next) ? onSave(next) : Promise.resolve()});
+    }
+    case 'colour':
+      return createColourRow(list, {title, hint, value, tones: setting.tones || [], onSave});
     case 'integer':
     case 'number':
       // Arrows move by 1 unless the setting holds fractions (a ratio like 0.5).
@@ -279,8 +299,8 @@ export function createComposerBox(host, {request, page, onOpen, onApplied, place
   const describe = (result, id) => (result.settings || []).find(setting => setting.id === id);
   // One answer (a whole request's, or one change of several) as a result card.
   const draw = (result, answer) => {
-    const surface = answer.params?.surface;
-    const titleOf = id => settingTitle({id, params: surface ? {surface} : {}});
+    const params = answer.params || {};
+    const titleOf = id => settingTitle({id, params});
     const card = node('div', 'stp-result');
     if (answer.outcome === 'card') {
       const review = answer.review || {};
@@ -309,12 +329,12 @@ export function createComposerBox(host, {request, page, onOpen, onApplied, place
           }
         }));
       }
-      actions.append(button('Open', '', () => onOpen?.(answer.setting, surface)));
+      actions.append(button('Open', '', () => onOpen?.(answer.setting, params)));
       card.append(actions);
     } else if (answer.outcome === 'pick') {
       card.append(node('div', 'stp-result-title', answer.needs ? 'Which value? Open the row to set it.' : 'Matching settings'));
       const list = node('div', 'cfr-actions');
-      for (const id of answer.candidates || []) list.append(button(titleOf(id), '', () => onOpen?.(id, surface)));
+      for (const id of answer.candidates || []) list.append(button(titleOf(id), '', () => onOpen?.(id, params)));
       card.append(list);
     } else if (answer.outcome === 'other_page') {
       card.append(node('div', 'ac-hint', titleOf(answer.setting) + ' is set on another page (' + (answer.reason || 'not here') + ').'));
@@ -387,9 +407,9 @@ export async function mountSettingsPage(host, {page}) {
     if (setting.unavailable) { unavailable.push(setting); continue; }
     // Settings stored on the agent or the account itself have no owner file.
     const owner = setting.owner || (page === 'user' ? 'user_profile' : 'agent_metadata');
-    const surface = setting.params?.surface;
+    const surface = setting.params?.surface || setting.params?.layer;
     const id = (owner + (surface ? '-' + surface : '')).replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
-    const title = groupTitle(owner) + (surface ? ' · ' + (SURFACES.find(([s]) => s === surface)?.[1] || surface) : '');
+    const title = groupTitle(owner) + (surface ? ' · ' + (SURFACES.find(([s]) => s === surface)?.[1] || capital(words(surface))) : '');
     if (!groups.has(id)) groups.set(id, {id, title, settings: []});
     groups.get(id).settings.push(setting);
   }
@@ -406,7 +426,8 @@ export async function mountSettingsPage(host, {page}) {
     const list = createConfigList(section.body, {label: group.title});
     for (const setting of group.settings) {
       const row = createSettingRow(list, setting, {onSave: store.save(setting), agents,
-        title: settingTitle(setting, !setting.params?.surface)});
+        title: setting.owner === 'agent_web_overlay' ? webSettingTitle(setting)
+          : settingTitle(setting, !setting.params?.surface && !setting.params?.layer)});
       if (row) rows.set(settingKey(setting), {row: row.row, group: group.id});
       else unavailable.push({...setting, unavailable: 'This kind of setting is changed in chat'});
     }
@@ -433,8 +454,8 @@ export async function mountSettingsPage(host, {page}) {
     });
   }
   createComposerBox(composer, {request, page,
-    onOpen: (id, surface) => {
-      const match = rows.get(settingKey({id, params: surface ? {surface} : {}}))
+    onOpen: (id, params = {}) => {
+      const match = rows.get(settingKey({id, params}))
         || [...rows.entries()].find(([k]) => k.startsWith(id + '{'))?.[1];
       if (!match) return;
       register.open(match.group);

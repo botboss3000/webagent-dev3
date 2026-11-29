@@ -15,3 +15,12 @@ Answer kinds:
 - `no_match`: say no setting matched and ask them to rephrase or name the setting.
 - `review.proposed` is null for "bigger"/"smaller" with no amount: ask for a value.
 - `review.unavailable` explains a setting that can't be changed on that layer yet.
+
+## Chat appearance
+
+- Appearance settings (the agent's web chat: message box, bubbles, header buttons, frame, embed widget) carry `params.layer`: `common` is the shared value, `desktop`, `mobile` and `widget` override it on that surface. Keep the params in the save call.
+- `review.source` says where the value comes from: `agent` (this agent overrides it), `app` (the app's own value) or `common`. When the source is `agent`, `review.inherited` is the app's value the agent would fall back to, and `"reset"` wording ("reset it", "use the default") proposes no value, because the save is a reset.
+- A colour needs a colour for both themes. "make my message box blue" comes back as a pick with `needs: "a light and dark colour"`: ask the user for the light and dark values (or a tone name such as `tint` or `accent`) rather than guessing one.
+- A whole look ("make my chat look like frosted glass") is the single `web.look` setting: its card describes the look, and `"default"` clears every appearance override.
+- Saving an appearance value can return contrast warnings. They never block the save; relay them and offer a fix.
+- Changing a reusable style recipe (an agent's own `styles`) stays with `manage_agent_chat_config`; find_setting only names the existing style.

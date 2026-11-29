@@ -1,0 +1,1630 @@
+{
+  "_instructions": "Setting descriptors for an agent's own web chat appearance (the agent_web_overlay store, see config/configuration/settings-catalog.json). Each setting names the component key it changes in both views: pointer is the editor's effective view, overlay_pointer is the stored overlay and merge patch. The layer parameter is the web layer (common, desktop, mobile or widget); web.look is one whole-document preset. Current values are always read live.",
+  "settings": [
+    {
+      "id": "web.composer.style",
+      "description": "How the message box at the bottom of the chat is built: flat, raised, floating or frosted glass.",
+      "type": "enum",
+      "pointer": "/components/composer/{layer}/surface/style",
+      "overlay_pointer": "/composer/{layer}/surface/style",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make my message box flat",
+        "use the glass style for the send bar",
+        "give the composer a floating look",
+        "less shadow on the message box"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "enum": [
+        "flat",
+        "raised",
+        "floating",
+        "glass",
+        "glass_strong"
+      ],
+      "bounds": "validator",
+      "enum_from": "styles"
+    },
+    {
+      "id": "web.composer.fill",
+      "description": "Colour of the message box at the bottom of the chat (the composer bar), for light and dark themes.",
+      "type": "colour",
+      "pointer": "/components/composer/{layer}/surface/fill",
+      "overlay_pointer": "/composer/{layer}/surface/fill",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make my message box blue",
+        "send box dark grey in dark mode",
+        "change the colour of the input bar",
+        "paint the composer accent"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.composer.fill_alpha",
+      "description": "How see-through the message box fill is: 0 invisible, 1 solid.",
+      "type": "number",
+      "pointer": "/components/composer/{layer}/surface/fill_alpha",
+      "overlay_pointer": "/composer/{layer}/surface/fill_alpha",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make the message box see through",
+        "composer 50 percent transparent",
+        "more opaque send bar"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "min": 0,
+      "max": 1,
+      "bounds": "validator"
+    },
+    {
+      "id": "web.composer.ink",
+      "description": "Text and icon colour inside the message box.",
+      "type": "colour",
+      "pointer": "/components/composer/{layer}/surface/ink",
+      "overlay_pointer": "/composer/{layer}/surface/ink",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "white text in the message box",
+        "make the composer text dark",
+        "change the send bar text colour"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.composer.radius_px",
+      "description": "Corner rounding of the message box in pixels.",
+      "type": "integer",
+      "pointer": "/components/composer/{layer}/surface/radius_px",
+      "overlay_pointer": "/composer/{layer}/surface/radius_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "rounder message box",
+        "message box corners 20",
+        "square send bar",
+        "less rounded composer"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "min": 0,
+      "max": 64,
+      "unit": "px",
+      "bounds": "validator"
+    },
+    {
+      "id": "web.composer.border",
+      "description": "Outline of the message box: a normal line, a hairline or a strong border.",
+      "type": "enum",
+      "pointer": "/components/composer/{layer}/surface/border",
+      "overlay_pointer": "/composer/{layer}/surface/border",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "give the message box a border",
+        "strong outline on the send bar",
+        "hairline around the composer"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "enum": [
+        "line",
+        "hairline",
+        "strong"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.composer.elevation",
+      "description": "Shadow depth of the message box: 0 flat to 4 highest.",
+      "type": "integer",
+      "pointer": "/components/composer/{layer}/surface/elevation",
+      "overlay_pointer": "/composer/{layer}/surface/elevation",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "raise the message box",
+        "less shadow under the composer",
+        "message box elevation 3"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "min": 0,
+      "max": 4,
+      "bounds": "validator"
+    },
+    {
+      "id": "web.composer.blur_px",
+      "description": "Frosted blur behind the message box in pixels; 0 turns it off.",
+      "type": "integer",
+      "pointer": "/components/composer/{layer}/surface/backdrop/blur_px",
+      "overlay_pointer": "/composer/{layer}/surface/backdrop/blur_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "blur behind the message box",
+        "frosted composer",
+        "no blur on the send bar"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "min": 0,
+      "max": 64,
+      "unit": "px",
+      "bounds": "validator"
+    },
+    {
+      "id": "web.composer.margin_px",
+      "description": "Gap in pixels between the message box and the chat panel edges.",
+      "type": "integer",
+      "pointer": "/components/composer/{layer}/surface/margin_px",
+      "overlay_pointer": "/composer/{layer}/surface/margin_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "message box closer to the edges",
+        "more margin around the composer",
+        "composer margin 8"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "min": 0,
+      "max": 64,
+      "unit": "px",
+      "bounds": "validator"
+    },
+    {
+      "id": "web.composer.motion_duration_ms",
+      "description": "How long the message box takes to glide between its idle and active shapes, in milliseconds; 0 turns it off.",
+      "type": "integer",
+      "pointer": "/components/composer/{layer}/motion/duration_ms",
+      "overlay_pointer": "/composer/{layer}/motion/duration_ms",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "faster message box animation",
+        "composer animation 200 ms",
+        "turn off the send bar animation"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "min": 0,
+      "max": 5000,
+      "unit": "ms",
+      "bounds": "proposed"
+    },
+    {
+      "id": "web.composer.easing",
+      "description": "Timing curve of the message box animation: smooth, linear, ease in, ease out or a cubic-bezier.",
+      "type": "string",
+      "pointer": "/components/composer/{layer}/motion/easing",
+      "overlay_pointer": "/composer/{layer}/motion/easing",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make the composer animation smooth",
+        "linear message box animation",
+        "ease out on the send bar"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.controls.placeholder",
+      "description": "Placeholder text shown in the empty message field.",
+      "type": "string",
+      "pointer": "/components/controls/{layer}/controls/input/placeholder",
+      "overlay_pointer": "/controls/{layer}/controls/input/placeholder",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "message box should say 'Ask me anything'",
+        "change the composer placeholder",
+        "empty send box text"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "max_length": 200,
+      "bounds": "validator"
+    },
+    {
+      "id": "web.controls.enter_behavior",
+      "description": "What Enter does in the message field: send, newline, or auto (send except on touch screens).",
+      "type": "enum",
+      "pointer": "/components/controls/{layer}/controls/input/enter_behavior",
+      "overlay_pointer": "/controls/{layer}/controls/input/enter_behavior",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "enter should send messages",
+        "shift enter for a new line",
+        "make enter add a newline"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "enum": [
+        "newline",
+        "send",
+        "auto"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.controls.line_height_px",
+      "description": "Line height of the message field text in pixels.",
+      "type": "integer",
+      "pointer": "/components/controls/{layer}/controls/input/line_height_px",
+      "overlay_pointer": "/controls/{layer}/controls/input/line_height_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "taller lines in the message box",
+        "message field line height 24"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "min": 8,
+      "max": 200,
+      "unit": "px",
+      "bounds": "proposed"
+    },
+    {
+      "id": "web.bubble.user_max_width",
+      "description": "Widest my own message bubbles get, as a percentage of the chat width.",
+      "type": "integer",
+      "pointer": "/components/bubble.user/{layer}/user/max_width_pct",
+      "overlay_pointer": "/bubble.user/{layer}/user/max_width_pct",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "wider message bubbles",
+        "my messages can use the full width",
+        "narrower user bubbles"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "messages"
+      ],
+      "min": 20,
+      "max": 100,
+      "unit": "%",
+      "bounds": "proposed"
+    },
+    {
+      "id": "web.bubble.user_fill",
+      "description": "Colour of the bubbles with my own messages.",
+      "type": "colour",
+      "pointer": "/components/bubble.user/{layer}/user/surface/fill",
+      "overlay_pointer": "/bubble.user/{layer}/user/surface/fill",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make my messages blue",
+        "change my bubble colour",
+        "my messages stand out more"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "messages"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.bubble.user_ink",
+      "description": "Text colour in my own message bubbles.",
+      "type": "colour",
+      "pointer": "/components/bubble.user/{layer}/user/surface/ink",
+      "overlay_pointer": "/bubble.user/{layer}/user/surface/ink",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "white text in my messages",
+        "darker text in my bubbles"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "messages"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.bubble.user_style",
+      "description": "How my own message bubbles are built: flat, raised, floating or glass.",
+      "type": "enum",
+      "pointer": "/components/bubble.user/{layer}/user/surface/style",
+      "overlay_pointer": "/bubble.user/{layer}/user/surface/style",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "flat bubbles for my messages",
+        "glass look on my messages"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "messages"
+      ],
+      "enum": [
+        "flat",
+        "raised",
+        "floating",
+        "glass",
+        "glass_strong"
+      ],
+      "bounds": "validator",
+      "enum_from": "styles"
+    },
+    {
+      "id": "web.bubble.user_radius",
+      "description": "Corner rounding of my own message bubbles.",
+      "type": "integer",
+      "pointer": "/components/bubble.user/{layer}/user/surface/radius_px",
+      "overlay_pointer": "/bubble.user/{layer}/user/surface/radius_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "rounder my messages",
+        "square corners on my bubbles"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "messages"
+      ],
+      "min": 0,
+      "max": 64,
+      "unit": "px",
+      "bounds": "validator"
+    },
+    {
+      "id": "web.bubble.user_padding",
+      "description": "Space inside my own message bubbles, in pixels.",
+      "type": "integer",
+      "pointer": "/components/bubble.user/{layer}/user/surface/padding_px",
+      "overlay_pointer": "/bubble.user/{layer}/user/surface/padding_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "more padding in my messages",
+        "tighter bubbles"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "messages"
+      ],
+      "min": 0,
+      "max": 64,
+      "unit": "px",
+      "bounds": "validator"
+    },
+    {
+      "id": "web.bubble.agent_fill",
+      "description": "Colour of the bubbles with the agent's replies.",
+      "type": "colour",
+      "pointer": "/components/bubble.agent/{layer}/agent/surface/fill",
+      "overlay_pointer": "/bubble.agent/{layer}/agent/surface/fill",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make your replies grey",
+        "agent message colour",
+        "change the reply bubble colour"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "messages"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.bubble.agent_ink",
+      "description": "Text colour in the agent's reply bubbles.",
+      "type": "colour",
+      "pointer": "/components/bubble.agent/{layer}/agent/surface/ink",
+      "overlay_pointer": "/bubble.agent/{layer}/agent/surface/ink",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "darker text in your replies",
+        "white text on your messages"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "messages"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.bubble.agent_style",
+      "description": "How the agent's reply bubbles are built: flat, raised, floating or glass.",
+      "type": "enum",
+      "pointer": "/components/bubble.agent/{layer}/agent/surface/style",
+      "overlay_pointer": "/bubble.agent/{layer}/agent/surface/style",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "flat reply bubbles",
+        "raised bubbles for your replies"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "messages"
+      ],
+      "enum": [
+        "flat",
+        "raised",
+        "floating",
+        "glass",
+        "glass_strong"
+      ],
+      "bounds": "validator",
+      "enum_from": "styles"
+    },
+    {
+      "id": "web.bubble.agent_radius",
+      "description": "Corner rounding of the agent's reply bubbles.",
+      "type": "integer",
+      "pointer": "/components/bubble.agent/{layer}/agent/surface/radius_px",
+      "overlay_pointer": "/bubble.agent/{layer}/agent/surface/radius_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "rounder reply bubbles",
+        "square corners on your messages"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "messages"
+      ],
+      "min": 0,
+      "max": 64,
+      "unit": "px",
+      "bounds": "validator"
+    },
+    {
+      "id": "web.header.sidebar_fill",
+      "description": "Colour of the sidebar button in the chat header.",
+      "type": "colour",
+      "pointer": "/components/header/{layer}/controls/sidebar/surface/fill",
+      "overlay_pointer": "/header/{layer}/controls/sidebar/surface/fill",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make the sidebar button blue",
+        "change the sessions button colour",
+        "colour the sidebar button"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "header"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.header.sidebar_ink",
+      "description": "Text and icon colour of the sidebar button in the chat header.",
+      "type": "colour",
+      "pointer": "/components/header/{layer}/controls/sidebar/surface/ink",
+      "overlay_pointer": "/header/{layer}/controls/sidebar/surface/ink",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "white text on the sidebar button",
+        "darker icons on the sessions button"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "header"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.header.sidebar_radius",
+      "description": "Corner rounding of the sidebar button in the chat header.",
+      "type": "integer",
+      "pointer": "/components/header/{layer}/controls/sidebar/surface/radius_px",
+      "overlay_pointer": "/header/{layer}/controls/sidebar/surface/radius_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "rounder sidebar button",
+        "square sessions button"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "header"
+      ],
+      "min": 0,
+      "max": 64,
+      "unit": "px",
+      "bounds": "validator"
+    },
+    {
+      "id": "web.header.session_title_fill",
+      "description": "Colour of the session title button in the chat header.",
+      "type": "colour",
+      "pointer": "/components/header/{layer}/controls/session-title/surface/fill",
+      "overlay_pointer": "/header/{layer}/controls/session-title/surface/fill",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make the session title button blue",
+        "change the chat title button colour",
+        "colour the session title button"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "header"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.header.session_title_ink",
+      "description": "Text and icon colour of the session title button in the chat header.",
+      "type": "colour",
+      "pointer": "/components/header/{layer}/controls/session-title/surface/ink",
+      "overlay_pointer": "/header/{layer}/controls/session-title/surface/ink",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "white text on the session title button",
+        "darker icons on the chat title button"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "header"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.header.session_title_radius",
+      "description": "Corner rounding of the session title button in the chat header.",
+      "type": "integer",
+      "pointer": "/components/header/{layer}/controls/session-title/surface/radius_px",
+      "overlay_pointer": "/header/{layer}/controls/session-title/surface/radius_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "rounder session title button",
+        "square chat title button"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "header"
+      ],
+      "min": 0,
+      "max": 64,
+      "unit": "px",
+      "bounds": "validator"
+    },
+    {
+      "id": "web.header.more_fill",
+      "description": "Colour of the more button in the chat header.",
+      "type": "colour",
+      "pointer": "/components/header/{layer}/controls/more/surface/fill",
+      "overlay_pointer": "/header/{layer}/controls/more/surface/fill",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make the more button blue",
+        "change the menu button in the header colour",
+        "colour the more button"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "header"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.header.more_ink",
+      "description": "Text and icon colour of the more button in the chat header.",
+      "type": "colour",
+      "pointer": "/components/header/{layer}/controls/more/surface/ink",
+      "overlay_pointer": "/header/{layer}/controls/more/surface/ink",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "white text on the more button",
+        "darker icons on the menu button in the header"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "header"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.header.more_radius",
+      "description": "Corner rounding of the more button in the chat header.",
+      "type": "integer",
+      "pointer": "/components/header/{layer}/controls/more/surface/radius_px",
+      "overlay_pointer": "/header/{layer}/controls/more/surface/radius_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "rounder more button",
+        "square menu button in the header"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "header"
+      ],
+      "min": 0,
+      "max": 64,
+      "unit": "px",
+      "bounds": "validator"
+    },
+    {
+      "id": "web.frame.fill",
+      "description": "Colour of the chat panel frame behind the messages.",
+      "type": "colour",
+      "pointer": "/components/frame/{layer}/surface/fill",
+      "overlay_pointer": "/frame/{layer}/surface/fill",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "change the chat background",
+        "chat panel colour",
+        "make the chat frame grey"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "frame"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.frame.ink",
+      "description": "Default text colour of the chat panel.",
+      "type": "colour",
+      "pointer": "/components/frame/{layer}/surface/ink",
+      "overlay_pointer": "/frame/{layer}/surface/ink",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "text colour of the whole chat",
+        "dark text in the chat panel"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "frame"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.frame.style",
+      "description": "How the chat panel frame is built: flat, raised, floating or glass.",
+      "type": "enum",
+      "pointer": "/components/frame/{layer}/surface/style",
+      "overlay_pointer": "/frame/{layer}/surface/style",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "flat chat panel",
+        "glass chat frame"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "frame"
+      ],
+      "enum": [
+        "flat",
+        "raised",
+        "floating",
+        "glass",
+        "glass_strong"
+      ],
+      "bounds": "validator",
+      "enum_from": "styles"
+    },
+    {
+      "id": "web.widget.window_width",
+      "description": "Width of the embedded website chat window in pixels.",
+      "type": "integer",
+      "pointer": "/components/widget.window/{layer}/window/width",
+      "overlay_pointer": "/widget.window/{layer}/window/width",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "wider embed window",
+        "website chat window 600 px"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "min": 200,
+      "max": 2000,
+      "unit": "px",
+      "bounds": "proposed"
+    },
+    {
+      "id": "web.widget.window_height",
+      "description": "Height of the embedded website chat window in pixels.",
+      "type": "integer",
+      "pointer": "/components/widget.window/{layer}/window/height",
+      "overlay_pointer": "/widget.window/{layer}/window/height",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "taller embed window",
+        "website chat window 800 px"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "min": 200,
+      "max": 2000,
+      "unit": "px",
+      "bounds": "proposed"
+    },
+    {
+      "id": "web.widget.window_radius",
+      "description": "Corner rounding of the embedded website chat window.",
+      "type": "integer",
+      "pointer": "/components/widget.window/{layer}/window/radius",
+      "overlay_pointer": "/widget.window/{layer}/window/radius",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "rounder embed window",
+        "square website chat window"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "min": 0,
+      "max": 64,
+      "unit": "px",
+      "bounds": "proposed"
+    },
+    {
+      "id": "web.widget.window_background",
+      "description": "Background colour of the embedded website chat window.",
+      "type": "colour",
+      "pointer": "/components/widget.window/{layer}/window/background",
+      "overlay_pointer": "/widget.window/{layer}/window/background",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "white embed window background",
+        "dark background for the website chat"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.window_theme",
+      "description": "Light or dark theme for the embedded website chat window.",
+      "type": "enum",
+      "pointer": "/components/widget.window/{layer}/window/theme",
+      "overlay_pointer": "/widget.window/{layer}/window/theme",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "dark embed window",
+        "light website chat"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "enum": [
+        "light",
+        "dark"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.window_resizable",
+      "description": "Whether the embedded website chat window can be resized.",
+      "type": "boolean",
+      "pointer": "/components/widget.window/{layer}/window/resizable",
+      "overlay_pointer": "/widget.window/{layer}/window/resizable",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make the embed window resizable",
+        "lock the website chat size"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.window_movable",
+      "description": "Whether the embedded website chat window can be moved.",
+      "type": "boolean",
+      "pointer": "/components/widget.window/{layer}/window/movable",
+      "overlay_pointer": "/widget.window/{layer}/window/movable",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "let people move the embed window",
+        "pin the website chat in place"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.launcher_mode",
+      "description": "Shape of the website chat launcher: a round button or a pill with a label.",
+      "type": "enum",
+      "pointer": "/components/widget.launcher/{layer}/launcher/mode",
+      "overlay_pointer": "/widget.launcher/{layer}/launcher/mode",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "launcher as a pill",
+        "make the chat button round"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "enum": [
+        "button",
+        "pill"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.launcher_shape",
+      "description": "Outline of the website chat launcher button.",
+      "type": "enum",
+      "pointer": "/components/widget.launcher/{layer}/launcher/shape",
+      "overlay_pointer": "/widget.launcher/{layer}/launcher/shape",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "square launcher",
+        "rounded launcher button"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "enum": [
+        "circle",
+        "rounded-square",
+        "pill"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.launcher_position",
+      "description": "Corner where the website chat launcher sits.",
+      "type": "enum",
+      "pointer": "/components/widget.launcher/{layer}/launcher/position",
+      "overlay_pointer": "/widget.launcher/{layer}/launcher/position",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "move the chat button to the left",
+        "launcher bottom right"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "enum": [
+        "left",
+        "right",
+        "top-left",
+        "top-right",
+        "bottom-left",
+        "bottom-right"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.launcher_icon",
+      "description": "Lucide icon name shown on the website chat launcher.",
+      "type": "string",
+      "pointer": "/components/widget.launcher/{layer}/launcher/icon",
+      "overlay_pointer": "/widget.launcher/{layer}/launcher/icon",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "chat launcher icon message-circle",
+        "change the launcher icon"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "max_length": 40,
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.launcher_accent",
+      "description": "Accent colour of the website chat launcher.",
+      "type": "colour",
+      "pointer": "/components/widget.launcher/{layer}/launcher/accent",
+      "overlay_pointer": "/widget.launcher/{layer}/launcher/accent",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "blue chat launcher",
+        "change the launcher colour"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.launcher_label",
+      "description": "Text on the website chat launcher pill.",
+      "type": "string",
+      "pointer": "/components/widget.launcher/{layer}/launcher/label",
+      "overlay_pointer": "/widget.launcher/{layer}/launcher/label",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "launcher label 'Chat with us'",
+        "rename the chat button"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "max_length": 200,
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.launcher_aria_label",
+      "description": "Screen-reader label of the website chat launcher.",
+      "type": "string",
+      "pointer": "/components/widget.launcher/{layer}/launcher/aria_label",
+      "overlay_pointer": "/widget.launcher/{layer}/launcher/aria_label",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "launcher screen reader label 'Open support chat'"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "max_length": 200,
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.launcher_placeholder",
+      "description": "Placeholder text in the embedded chat's message field.",
+      "type": "string",
+      "pointer": "/components/widget.launcher/{layer}/launcher/placeholder",
+      "overlay_pointer": "/widget.launcher/{layer}/launcher/placeholder",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "embed message box should say 'Ask us anything'"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "max_length": 200,
+      "bounds": "validator"
+    },
+    {
+      "id": "web.widget.launcher_draggable",
+      "description": "Whether the website chat launcher can be dragged.",
+      "type": "boolean",
+      "pointer": "/components/widget.launcher/{layer}/launcher/draggable",
+      "overlay_pointer": "/widget.launcher/{layer}/launcher/draggable",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "let people drag the chat button",
+        "keep the launcher fixed"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "widget"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.look",
+      "description": "A whole look for the chat: glass, solid, minimal, soft, high contrast, night, or default to clear every appearance override.",
+      "type": "enum",
+      "enum": [
+        "glass",
+        "solid",
+        "minimal",
+        "soft",
+        "high_contrast",
+        "night",
+        "default"
+      ],
+      "whole_document": true,
+      "layers": [
+        "agent"
+      ],
+      "examples": [
+        "give my chat a glass look",
+        "make it look like frosted glass",
+        "switch to high contrast",
+        "go back to the default look",
+        "dark night look for the chat"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "look"
+      ],
+      "bounds": "validator"
+    }
+  ]
+}

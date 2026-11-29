@@ -50,6 +50,11 @@ fn regex(pattern: &str) -> Regex {
 
 static EVERY: LazyLock<Regex> =
     LazyLock::new(|| regex(r"\b(every|each|per) (second|minute|hour)\b"));
+
+/// The app's colour roles, from the catalog that defines them for descriptors too.
+fn tones() -> &'static [&'static str] {
+    &webagent_configuration::catalog::COLOUR_TONES
+}
 static NUMBER_WORD: LazyLock<Regex> = LazyLock::new(|| {
     let words: Vec<&str> = NUMBER_WORDS.iter().map(|(word, _)| *word).collect();
     regex(&format!(r"\b({})\b", words.join("|")))
@@ -77,6 +82,21 @@ static ONE_MORE: LazyLock<Regex> = LazyLock::new(|| regex(r"\bone more\b"));
 static AFTER_UP: LazyLock<Regex> = LazyLock::new(|| regex(&format!(r"^\s*(?:\w+\s)?({UP})\b")));
 static AFTER_DOWN: LazyLock<Regex> = LazyLock::new(|| regex(&format!(r"^\s*(?:\w+\s)?({DOWN})\b")));
 static HALF_SCREEN: LazyLock<Regex> = LazyLock::new(|| regex(r"\bhalf (my|the) screen\b"));
+static RESET: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"\b(default|reset|inherit|inherited|original|as it was|back to normal|app value|app default)\b",
+    )
+});
+static NO_FILL: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"\b(none|no fill|no colou?r|nothing|transparent|see[- ]through|invisible)\b")
+});
+static COLOUR: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"\b(red|orange|yellow|green|blue|purple|violet|pink|brown|black|white|gr[ae]y|teal|cyan|magenta|maroon|navy|gold|silver|beige|turquoise|indigo|amber|cream|charcoal|slate)\b|#[0-9a-f]{3,8}\b|\b(rgba?|hsla?)\s*\(",
+    )
+});
+static THEME: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"\b(dark|light) (mode|theme)\b|\bnight mode\b"));
 static INCREASE: LazyLock<Regex> =
     LazyLock::new(|| regex(&format!(r"\b({UP}|too (small|narrow|slow|short))\b")));
 static DECREASE: LazyLock<Regex> =
@@ -248,8 +268,15 @@ fn phrases(words: &Value) -> impl Iterator<Item = (&str, &Value)> {
         .filter_map(|pair| Some((pair.get(0)?.as_str()?, pair.get(1)?)))
 }
 
-/// Read a value for `setting` from `text`; `agents` are the agent ids a request may name.
-pub fn read(text: &str, setting: &Setting, words: &Value, agents: &[String]) -> Reading {
+/// Read a value for `setting` from `text`; `agents` are the agent ids a request may name and
+/// `styles` the agent's own style recipe names.
+pub fn read(
+    text: &str,
+    setting: &Setting,
+    words: &Value,
+    agents: &[String],
+    styles: &[String],
+) -> Reading {
     let (t, numbers) = quantities(text);
     for (phrase, value) in phrases(words) {
         if t.contains(phrase) {
@@ -259,13 +286,35 @@ pub fn read(text: &str, setting: &Setting, words: &Value, agents: &[String]) -> 
             };
         }
     }
+    // An agent's own value can always go back to the app's (`null` deletes the override).
+    if setting.resettable && RESET.is_match(&t) {
+        return Reading::Value(Value::Null);
+    }
     match setting.kind.as_str() {
         "enum" => {
-            return setting
+            // A style setting also accepts the agent's own recipes, which are not in the
+            // catalog's enum.
+            let own = setting.styles.then_some(styles).into_iter().flatten();
+            let found = setting
                 .choices
                 .iter()
-                .find(|choice| has_word(&t, choice))
-                .map_or(Reading::Nothing, |choice| Reading::Value(json!(choice)))
+                .map(String::as_str)
+                .chain(own.map(String::as_str))
+                .find(|choice| has_word(&t, choice));
+            return found.map_or(Reading::Nothing, |choice| Reading::Value(json!(choice)));
+        }
+        "colour" => {
+            if NO_FILL.is_match(&t) {
+                return Reading::Value(json!({ "$none": true }));
+            }
+            if let Some(tone) = tones().iter().copied().find(|tone| has_word(&t, tone)) {
+                return Reading::Value(json!(tone));
+            }
+            // One colour serves one theme only: the app's colours are chosen for both.
+            if COLOUR.is_match(&t) || THEME.is_match(&t) {
+                return Reading::Needs("a light and dark colour".to_owned());
+            }
+            return Reading::Nothing;
         }
         "boolean" | "object" => {
             let on = !OFF.is_match(&t);
@@ -343,13 +392,19 @@ pub fn parameters(text: &str, setting: &Setting) -> Result<Map<String, Value>, S
         return Ok(Map::new());
     }
     let t = text.to_lowercase();
-    // A chat surface the request names, else the shared Common profile.
-    if setting.surface {
-        let surface = SURFACES
+    let surface = || {
+        SURFACES
             .iter()
             .find(|(_, pattern)| pattern.is_match(&t))
-            .map_or("common", |(surface, _)| surface);
-        return Ok(Map::from_iter([("surface".to_owned(), json!(surface))]));
+            .map_or("common", |(surface, _)| surface)
+    };
+    // A chat surface the request names, else the shared Common profile.
+    if setting.surface {
+        return Ok(Map::from_iter([("surface".to_owned(), json!(surface()))]));
+    }
+    // The same words choose which appearance layer of the web chat a value lands in.
+    if setting.layer {
+        return Ok(Map::from_iter([("layer".to_owned(), json!(surface()))]));
     }
     TIERS
         .iter()
@@ -379,18 +434,42 @@ pub fn out_of_range(setting: &Setting, value: &Value, limit: Option<f64>) -> Opt
 }
 
 /// How strongly `text` names a value for `setting`: 2 for the setting's own value words, one of
-/// its enum values, a unit of its family or quoted text; 1 for a value read only generically (a
-/// bare number, on/off, "bigger"); 0 for none.
-pub fn evidence(text: &str, setting: &Setting, words: &Value, agents: &[String]) -> u8 {
-    if read(text, setting, words, agents) == Reading::Nothing {
+/// its enum values, a unit of its family or quoted text; 2 for any colour (a colour is only ever
+/// this setting's, and a tone names one outright); 1 for a value read only generically (a bare
+/// number, on/off, "bigger"); 0 for none.
+pub fn evidence(
+    text: &str,
+    setting: &Setting,
+    words: &Value,
+    agents: &[String],
+    styles: &[String],
+) -> u8 {
+    if read(text, setting, words, agents, styles) == Reading::Nothing {
         return 0;
+    }
+    if setting.kind == "colour" {
+        return 2;
     }
     let (t, numbers) = quantities(text);
     let own = phrases(words).any(|(phrase, _)| t.contains(phrase))
         || word_list(words, "increase")
             .chain(word_list(words, "decrease"))
-            .any(|word| t.contains(word));
-    let enum_value = setting.kind == "enum" && setting.choices.iter().any(|c| has_word(&t, c));
+            .any(|word| t.contains(word))
+        || (setting.resettable && RESET.is_match(&t));
+    let enum_value = setting.kind == "enum"
+        && setting
+            .choices
+            .iter()
+            .map(String::as_str)
+            .chain(
+                setting
+                    .styles
+                    .then_some(styles)
+                    .into_iter()
+                    .flatten()
+                    .map(String::as_str),
+            )
+            .any(|choice| has_word(&t, choice));
     let quoted = setting.kind == "string" && QUOTE.is_match(text);
     let unit = if setting.unit.is_empty() && setting.kind == "length" {
         "%"

@@ -150,6 +150,73 @@ export function createNumberRow(list, {title, hint, tip, value = 0, min, max, st
     setValue: next => { stepper.setValue(next); saved = Number(next); }, setDisabled: stepper.setDisabled};
 }
 
+/** A colour row for the web chat's `colour` settings: a tone dropdown (the app's theme roles,
+ *  plus "none" for painting nothing), or "custom" with a light and a dark colour input. The
+ *  value is a tone name, "none", or a {light, dark} pair of hex colours. Saves whenever the
+ *  chosen form is complete. */
+export function createColourRow(list, {title, hint, tip, value, tones = [], disabled = false, key, form, onSave} = {}) {
+  const {row, control, error} = shell(list, {title, hint, tip});
+  const commit = saver({key, form, onSave, control, error});
+  const held = colourShape(value, tones);
+  let saved = held;
+  const options = [...tones.map(tone => [tone, tone.replace(/_/g, ' ')]),
+    ...(held.kind === 'tone' && held.tone ? [] : []), ['none', 'No fill'], ['custom', 'Light and dark colours']];
+  const select = createSelect({label: title, options, value: held.kind === 'pair' ? 'custom' : held.kind, disabled,
+    onChange: next => { saved = {...saved, kind: next}; paint(); if (next !== 'custom') save(); }});
+  const light = node('input', 'ac-input cfr-colour-input');
+  const dark = node('input', 'ac-input cfr-colour-input');
+  for (const [input, label] of [[light, 'light'], [dark, 'dark']]) {
+    input.type = 'color';
+    input.setAttribute('aria-label', title + ' ' + label + ' colour');
+    input.value = saved.pair?.[label] || '#000000';
+    input.disabled = disabled;
+    input.addEventListener('change', () => { saved = {...saved, pair: {...saved.pair, [label]: input.value}}; save(); });
+  }
+  const pair = node('span', 'cfr-length');
+  pair.append(light, dark);
+  control.append(select.element, pair);
+  const paint = () => { pair.hidden = saved.kind !== 'custom'; };
+  const current = () => saved.kind === 'pair' || saved.kind === 'custom'
+    ? {light: saved.pair?.light || '#000000', dark: saved.pair?.dark || '#000000'}
+    : (saved.kind === 'none' ? 'none' : saved.kind);
+  const save = () => {
+    const next = current();
+    if (JSON.stringify(next) === JSON.stringify(savedValue)) return;
+    const previous = savedValue;
+    savedValue = next;
+    commit(next, previous, prior => { revertColour(prior); });
+  };
+  const revertColour = prior => {
+    saved = colourShape(prior, tones);
+    savedValue = prior;
+    select.setValue(saved.kind === 'pair' ? 'custom' : saved.kind);
+    if (saved.pair) { light.value = saved.pair.light; dark.value = saved.pair.dark; }
+    paint();
+  };
+  let savedValue = held.kind === 'pair' ? {light: held.pair.light, dark: held.pair.dark}
+    : (held.kind === 'none' ? 'none' : held.tone);
+  paint();
+  if (form && key) form.set(key, savedValue, true);
+  return {row, control: select.input, getValue: () => savedValue,
+    setValue: next => revertColour(next), setDisabled: off => { select.setDisabled(off); light.disabled = off; dark.disabled = off; }};
+}
+
+/** A colour value as the row's three shapes: `{kind: 'tone', tone}`, `{kind: 'none'}` or
+ *  `{kind: 'pair', pair: {light, dark}}`. Anything else (a pair already applied) starts as a
+ *  custom pair; a value of `null` means the agent inherits the app's colour. */
+function colourShape(value, tones) {
+  const text = value?.['$none'] === true ? 'none' : value;
+  if (typeof text === 'string') {
+    if (text === 'none' || text === '') return {kind: 'none'};
+    if (tones.includes(text)) return {kind: 'tone', tone: text};
+  }
+  if (text && typeof text === 'object') {
+    const light = text.light, dark = text.dark;
+    if (typeof light === 'string' && typeof dark === 'string') return {kind: 'pair', pair: {light, dark}};
+  }
+  return {kind: 'tone', tone: tones[0] || 'tint'};
+}
+
 /** A width row: a stepper and a px/% dropdown; the value is {width, unit}. Saves the pair
  *  whenever either part changes. min and max bound the number. */
 export function createLengthRow(list, {title, hint, tip, value = {width: 0, unit: 'px'}, min, max, disabled = false, onSave} = {}) {

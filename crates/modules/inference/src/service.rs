@@ -179,11 +179,18 @@ fn answer<S: FnMut(&str) -> Result<Vec<f32>>>(
         .filter_map(|a| a.as_str().map(str::to_owned))
         .collect();
     let limits = request["limits"].as_object().cloned().unwrap_or_default();
+    let styles: Vec<String> = request["styles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str().map(str::to_owned))
+        .collect();
     matcher.decide(&Request {
         text,
         page,
         agents: &agents,
         limits: &limits,
+        styles: &styles,
     })
 }
 
@@ -333,7 +340,7 @@ mod tests {
             }
             let text = case["request"].as_str().unwrap_or_default();
             let setting_words = words.get(&setting.id).cloned().unwrap_or(Value::Null);
-            let read = values::read(text, setting, &setting_words, &agents);
+            let read = values::read(text, setting, &setting_words, &agents, &[]);
             let params = values::parameters(text, setting).unwrap_or_default();
             let want = match expect.get("value") {
                 Some(value) => Reading::Value(value.clone()),

@@ -25,16 +25,7 @@ pub const PROFILES: [&str; 3] = ["desktop", "mobile", "widget"];
 /// Replace `null` in an overlay with this marker object to paint nothing for a key.
 pub const NONE_KEY: &str = "$none";
 
-const TONES: [&str; 8] = [
-    "page",
-    "elev",
-    "tint",
-    "tint_2",
-    "tint_strong",
-    "accent",
-    "accent_soft",
-    "danger",
-];
+const TONES: [&str; 8] = webagent_configuration::catalog::COLOUR_TONES;
 const INK_WORDS: [&str; 3] = ["inherit", "auto", "theme"];
 const BORDERS: [&str; 3] = ["line", "hairline", "strong"];
 const BORDER_TONES: [&str; 4] = ["muted", "accent", "danger", "success"];
@@ -1254,6 +1245,113 @@ fn contrast_warnings(base: &Value, overlay: &Value) -> Vec<String> {
         }
     }
     warnings.into_iter().collect()
+}
+
+// -------------------------------------------------------------------- looks
+
+/// The whole-look preset file: `{"looks": [{id, label, description, patch}]}`.
+pub const LOOKS_FILE: &str = "config/web/looks.json";
+/// The look id meaning "clear every override", and the one shown when no preset fits.
+pub const DEFAULT_LOOK: &str = "default";
+pub const CUSTOM_LOOK: &str = "custom";
+
+/// One whole-look preset: what it is called and the overlay-shaped patch it applies.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Look {
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    pub patch: Value,
+}
+
+/// Read the presets through the live-file reader. `default` and `custom` are answers, never
+/// presets, and ids are unique lowercase words.
+pub fn looks_live() -> anyhow::Result<Vec<Look>> {
+    use webagent_configuration::live;
+    let bytes = live::read(LOOKS_FILE, FILE_LIMIT, |_| Ok(()))?;
+    parse_looks(&bytes)
+}
+
+/// Parse the preset file's bytes (live reading and this stay separate so the refusals are
+/// testable).
+pub(crate) fn parse_looks(bytes: &[u8]) -> anyhow::Result<Vec<Look>> {
+    let document: Value = serde_json::from_slice(bytes)?;
+    let list = document
+        .get("looks")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("{LOOKS_FILE} must hold a list under \"looks\""))?;
+    let mut ids = BTreeSet::new();
+    let mut looks = Vec::new();
+    for entry in list {
+        let id = entry.get("id").and_then(Value::as_str).unwrap_or_default();
+        anyhow::ensure!(
+            look_id_ok(id),
+            "{LOOKS_FILE}: look id {id:?} must be lowercase words"
+        );
+        anyhow::ensure!(
+            id != DEFAULT_LOOK && id != CUSTOM_LOOK,
+            "{LOOKS_FILE}: {id} is reserved"
+        );
+        anyhow::ensure!(
+            ids.insert(id.to_owned()),
+            "{LOOKS_FILE}: duplicate look {id}"
+        );
+        let text = |key: &str| {
+            entry
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+        };
+        let patch = entry
+            .get("patch")
+            .filter(|patch| patch.as_object().is_some_and(|map| !map.is_empty()))
+            .ok_or_else(|| anyhow::anyhow!("{LOOKS_FILE}: look {id} needs a patch object"))?;
+        looks.push(Look {
+            id: id.to_owned(),
+            label: text("label").unwrap_or(id).to_owned(),
+            description: text("description").unwrap_or_default().to_owned(),
+            patch: patch.clone(),
+        });
+    }
+    Ok(looks)
+}
+
+fn look_id_ok(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 40
+        && id.starts_with(|c: char| c.is_ascii_lowercase())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// The preset with this id.
+pub fn look<'a>(looks: &'a [Look], id: &str) -> Option<&'a Look> {
+    looks.iter().find(|look| look.id == id)
+}
+
+/// Whether every key and value of `patch` also appears in `overlay` (objects by subset, arrays
+/// and scalars by equality): the overlay holds the whole look.
+pub fn contains(overlay: &Value, patch: &Value) -> bool {
+    match (overlay, patch) {
+        (Value::Object(over), Value::Object(under)) => under
+            .iter()
+            .all(|(key, value)| over.get(key).is_some_and(|held| contains(held, value))),
+        _ => overlay == patch,
+    }
+}
+
+/// The preset whose whole patch the overlay holds, else `custom` when the overlay overrides
+/// anything, else `default`.
+pub fn look_of<'a>(looks: &'a [Look], overlay: &Value) -> &'a str {
+    if let Some(found) = looks.iter().find(|look| contains(overlay, &look.patch)) {
+        return &found.id;
+    }
+    match overlay.as_object().is_some_and(|map| !map.is_empty()) {
+        true => CUSTOM_LOOK,
+        false => DEFAULT_LOOK,
+    }
 }
 
 // -------------------------------------------------------------------- files

@@ -50,6 +50,13 @@ pub struct Setting {
     pub parameterized: bool,
     /// Parameterized by chat surface (`common`, `desktop`, `mobile`, `widget`).
     pub surface: bool,
+    /// Parameterized by an appearance layer of the web chat (`common` or a profile).
+    pub layer: bool,
+    /// An enum whose choices are the app's style recipes, plus the agent's own recipes
+    /// (`enum_from: "styles"`).
+    pub styles: bool,
+    /// Agent-overlay settings can be reset to the app value (`value: null`).
+    pub resettable: bool,
     /// The description and example requests, each embedded on its own.
     pub texts: Vec<String>,
 }
@@ -81,17 +88,22 @@ impl Setting {
             choices: list("enum"),
             parameterized: descriptor.get("parameters").is_some(),
             surface: descriptor["parameters"].get("surface").is_some(),
+            layer: descriptor["parameters"].get("layer").is_some(),
+            styles: descriptor["enum_from"].as_str() == Some("styles"),
+            resettable: descriptor.get("overlay_pointer").is_some(),
         }
     }
 }
 
 /// One request: its text, the page it was made on (`app`, `agent:<id>` or `user`), the agent
-/// ids it may name, and tighter maxima the caller derived from live values (`{id: number}`).
+/// ids it may name, tighter maxima the caller derived from live values (`{id: number}`) and the
+/// agent's own style recipe names, for `enum_from: styles` settings.
 pub struct Request<'a> {
     pub text: &'a str,
     pub page: &'a str,
     pub agents: &'a [String],
     pub limits: &'a Map<String, Value>,
+    pub styles: &'a [String],
 }
 
 /// The request's agent names ("the shared default agent"), when it names any agents.
@@ -257,7 +269,7 @@ impl<S: FnMut(&str) -> Result<Vec<f32>>> Matcher<S> {
             Ok(params) => params,
             Err(needs) => return Ok(pick(&needs)),
         };
-        let (key, value) = match values::read(text, setting, &self.words[top], r.agents) {
+        let (key, value) = match values::read(text, setting, &self.words[top], r.agents, r.styles) {
             Reading::Value(value) => ("value", value),
             Reading::Change(change) => ("change", change),
             Reading::Needs(detail) => return Ok(pick(&detail)),
@@ -306,7 +318,7 @@ impl<S: FnMut(&str) -> Result<Vec<f32>>> Matcher<S> {
     }
 
     fn evidence(&self, r: &Request, text: &str, i: usize) -> u8 {
-        values::evidence(text, &self.settings[i], &self.words[i], r.agents)
+        values::evidence(text, &self.settings[i], &self.words[i], r.agents, r.styles)
     }
 
     /// Why setting `i` cannot be changed from this page for `text`, or `None`.

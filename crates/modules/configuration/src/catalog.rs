@@ -3,18 +3,18 @@
 //! into one validated catalog. Descriptors hold no current values: those are read live.
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde_json::{Map, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The catalog index, relative to the checkout.
 pub const INDEX: &str = "config/configuration/settings-catalog.json";
 const LIVE_FILES: &str = "live-files.json";
 const LAYERS: [&str; 3] = ["app", "agent", "user"];
-const STORES: [&str; 2] = ["agent_metadata", "user_profile"];
-const KINDS: [&str; 8] = [
-    "boolean", "integer", "number", "enum", "string", "length", "object", "agent_id",
+const STORES: [&str; 3] = ["agent_metadata", "user_profile", "agent_web_overlay"];
+const KINDS: [&str; 9] = [
+    "boolean", "integer", "number", "enum", "string", "length", "object", "agent_id", "colour",
 ];
-const FIELDS: [&str; 20] = [
+const FIELDS: [&str; 23] = [
     "id",
     "description",
     "type",
@@ -28,21 +28,39 @@ const FIELDS: [&str; 20] = [
     "recommended_max",
     "max_length",
     "enum",
+    "enum_from",
     "parameters",
     "agent_pointer",
+    "overlay_pointer",
+    "whole_document",
     "value_shape",
     "bounds",
     "notes",
     "nullable",
     "inherit_pointer",
 ];
+/// The app's colour roles: the only names a colour value may use besides a `{light, dark}`
+/// pair. The catalog holds the list because descriptors of type `colour` name it too.
+pub const COLOUR_TONES: [&str; 8] = [
+    "page",
+    "elev",
+    "tint",
+    "tint_2",
+    "tint_strong",
+    "accent",
+    "accent_soft",
+    "danger",
+];
+/// The layers a web chat appearance descriptor may name (the web files' own layer names).
+const WEB_LAYERS: [&str; 4] = ["common", "desktop", "mobile", "widget"];
 
-/// One validated descriptor, the descriptor file it came from and the live configuration file
-/// its app-layer value lives in (`None` for stores).
+/// One validated descriptor, the descriptor file it came from, the live configuration file
+/// its app-layer value lives in (`None` for stores) and, for a store owner, the store kind.
 #[derive(Debug, Clone)]
 pub struct Setting {
     pub owner: String,
     pub config: Option<String>,
+    pub store: Option<String>,
     pub descriptor: Value,
 }
 
@@ -50,10 +68,16 @@ pub struct Setting {
 pub fn load(root: &Path) -> Result<Vec<Setting>> {
     let mut ids = BTreeSet::new();
     let mut settings = Vec::new();
+    let components = web_components(root)?;
     for owner in owners(root)? {
         for descriptor in array(&owner.descriptors, "settings")? {
-            let id =
-                validate(descriptor, owner.config.as_ref()).with_context(|| owner.file.clone())?;
+            let id = validate(
+                descriptor,
+                owner.config.as_ref(),
+                owner.store.as_deref(),
+                &components,
+            )
+            .with_context(|| owner.file.clone())?;
             ensure!(
                 ids.insert(id.to_owned()),
                 "{}: duplicate setting {id}",
@@ -62,11 +86,43 @@ pub fn load(root: &Path) -> Result<Vec<Setting>> {
             settings.push(Setting {
                 owner: owner.file.clone(),
                 config: owner.config_path.clone(),
+                store: owner.store.clone(),
                 descriptor: descriptor.clone(),
             });
         }
     }
     Ok(settings)
+}
+
+/// The components the app's web chat files declare and the keys each one lets an agent
+/// override (`config/web/chat/*.json` `components` blocks). Empty when the folder is absent.
+fn web_components(root: &Path) -> Result<BTreeMap<String, Vec<String>>> {
+    let mut found = BTreeMap::new();
+    let folder = root.join("config/web/chat");
+    let Ok(entries) = std::fs::read_dir(&folder) else {
+        return Ok(found);
+    };
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let document: Value = serde_json::from_slice(&std::fs::read(&path)?)
+            .with_context(|| path.display().to_string())?;
+        let Some(declared) = document.get("components").and_then(Value::as_object) else {
+            continue;
+        };
+        for (name, keys) in declared {
+            let keys = keys
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|key| key.as_str().map(str::to_owned))
+                .collect();
+            found.insert(name.clone(), keys);
+        }
+    }
+    Ok(found)
 }
 
 /// Live files and config leaves that are neither described nor excluded with a reason.
@@ -122,6 +178,7 @@ struct Owner {
     file: String,
     config_path: Option<String>,
     config: Option<Value>,
+    store: Option<String>,
     descriptors: Value,
 }
 
@@ -131,9 +188,11 @@ fn owners(root: &Path) -> Result<Vec<Owner>> {
         .iter()
         .map(|owner| {
             let file = text(owner, "descriptors")?.to_owned();
-            let config_path = match (owner.get("config"), owner.get("store")) {
-                (Some(Value::String(path)), None) => Some(path.clone()),
-                (None, Some(Value::String(store))) if STORES.contains(&store.as_str()) => None,
+            let (config_path, store) = match (owner.get("config"), owner.get("store")) {
+                (Some(Value::String(path)), None) => (Some(path.clone()), None),
+                (None, Some(Value::String(store))) if STORES.contains(&store.as_str()) => {
+                    (None, Some(store.clone()))
+                }
                 _ => bail!("{file}: an owner needs one config path or a known store"),
             };
             let config = match &config_path {
@@ -145,14 +204,21 @@ fn owners(root: &Path) -> Result<Vec<Owner>> {
                 file,
                 config_path,
                 config,
+                store,
                 descriptors,
             })
         })
         .collect()
 }
 
-/// Check one descriptor; when its owner is a file, check each pointer resolves to its type.
-fn validate<'a>(descriptor: &'a Value, config: Option<&Value>) -> Result<&'a str> {
+/// Check one descriptor; when its owner is a file, check each pointer resolves to its type,
+/// and for the web chat overlay check both pointers name a component key an agent may change.
+fn validate<'a>(
+    descriptor: &'a Value,
+    config: Option<&Value>,
+    store: Option<&str>,
+    components: &BTreeMap<String, Vec<String>>,
+) -> Result<&'a str> {
     let id = text(descriptor, "id")?;
     let fields = descriptor
         .as_object()
@@ -179,9 +245,28 @@ fn validate<'a>(descriptor: &'a Value, config: Option<&Value>) -> Result<&'a str
         (kind == "enum") != strings(descriptor, "enum")?.is_empty(),
         "{id}: enum values belong to enum settings"
     );
+    if let Some(source) = descriptor.get("enum_from") {
+        ensure!(kind == "enum", "{id}: enum_from belongs to enum settings");
+        ensure!(
+            source.as_str() == Some("styles"),
+            "{id}: enum_from must be styles"
+        );
+    }
     if let (Some(min), Some(max)) = (descriptor["min"].as_f64(), descriptor["max"].as_f64()) {
         ensure!(min <= max, "{id}: min exceeds max");
     }
+    if store == Some("agent_web_overlay") {
+        validate_web(descriptor, components)?;
+        return Ok(id);
+    }
+    ensure!(
+        descriptor.get("overlay_pointer").is_none(),
+        "{id}: overlay_pointer belongs to an agent web overlay setting"
+    );
+    ensure!(
+        descriptor.get("whole_document").is_none(),
+        "{id}: whole_document belongs to an agent web overlay setting"
+    );
     let pointers = expand(text(descriptor, "pointer")?, descriptor.get("parameters"))?;
     if let Some(config) = config {
         ensure!(
@@ -208,6 +293,79 @@ fn validate<'a>(descriptor: &'a Value, config: Option<&Value>) -> Result<&'a str
     Ok(id)
 }
 
+/// An agent web appearance setting: agent-only, and its two pointers must name the same
+/// component key the web chat file lets an agent override.
+fn validate_web(descriptor: &Value, components: &BTreeMap<String, Vec<String>>) -> Result<()> {
+    let id = text(descriptor, "id")?;
+    ensure!(
+        strings(descriptor, "layers")?
+            .iter()
+            .all(|layer| *layer == "agent"),
+        "{id}: a web appearance setting is agent-only"
+    );
+    if descriptor["whole_document"] == true {
+        ensure!(
+            descriptor.get("overlay_pointer").is_none(),
+            "{id}: a whole-document setting has no overlay_pointer"
+        );
+        ensure!(
+            text(descriptor, "type")? == "enum",
+            "{id}: a whole-document setting is an enum"
+        );
+        return Ok(());
+    }
+    let pointer = text(descriptor, "pointer")?;
+    let overlay = text(descriptor, "overlay_pointer")?;
+    ensure!(
+        overlay.starts_with('/') && pointer == format!("/components{overlay}"),
+        "{id}: pointer must be /components followed by overlay_pointer"
+    );
+    ensure!(
+        placeholders(pointer) == placeholders(overlay),
+        "{id}: both pointers must use the same placeholders"
+    );
+    let parameters = descriptor["parameters"]
+        .as_object()
+        .ok_or_else(|| anyhow!("{id}: needs a layer parameter"))?;
+    let layers = parameters
+        .get("layer")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow!("{id}: needs a layer parameter"))?;
+    ensure!(
+        layers
+            .iter()
+            .all(|layer| layer.as_str().is_some_and(|l| WEB_LAYERS.contains(&l))),
+        "{id}: a layer value is not common, desktop, mobile or widget"
+    );
+    let mut segments = overlay.split('/').skip(1);
+    let component = segments.next().unwrap_or_default();
+    ensure!(
+        segments.next() == Some("{layer}"),
+        "{id}: the second segment of overlay_pointer must be {{layer}}"
+    );
+    let key = segments.next().unwrap_or_default();
+    let keys = components
+        .get(component)
+        .ok_or_else(|| anyhow!("{id}: unknown web component {component}"))?;
+    ensure!(
+        keys.iter().any(|allowed| allowed == key),
+        "{id}: {component} cannot override {key}; it may override {}",
+        keys.join(", ")
+    );
+    Ok(())
+}
+
+/// The `{name}` placeholders in a pointer.
+fn placeholders(pointer: &str) -> BTreeSet<&str> {
+    pointer
+        .match_indices('{')
+        .filter_map(|(at, _)| {
+            let rest = &pointer[at + 1..];
+            rest.find('}').map(|end| &rest[..end])
+        })
+        .collect()
+}
+
 fn fits(kind: &str, value: &Value) -> Result<bool> {
     Ok(match kind {
         "boolean" => value.is_boolean(),
@@ -215,6 +373,7 @@ fn fits(kind: &str, value: &Value) -> Result<bool> {
         "number" => value.is_number(),
         "enum" | "string" | "agent_id" => value.is_string(),
         "length" | "object" => value.is_object(),
+        "colour" => value.is_string() || value.is_object(),
         _ => bail!("Unknown setting type {kind}"),
     })
 }
@@ -362,31 +521,87 @@ mod tests {
     #[test]
     fn descriptors_reject_wrong_types_unknown_fields_and_unbound_parameters() {
         let config = json!({"chat":{"size":17,"mode":"auto"},"tiers":{"free":{"cap":2}}});
+        let components = BTreeMap::new();
         let base = json!({"id":"x","description":"Size.","type":"number","pointer":"/chat/size",
             "layers":["app"],"examples":["bigger"]});
-        assert_eq!(validate(&base, Some(&config)).unwrap(), "x");
+        assert_eq!(
+            validate(&base, Some(&config), None, &components).unwrap(),
+            "x"
+        );
         let mut wrong = base.clone();
         wrong["type"] = json!("boolean");
-        assert!(validate(&wrong, Some(&config)).is_err());
+        assert!(validate(&wrong, Some(&config), None, &components).is_err());
         let mut unknown = base.clone();
         unknown["default"] = json!(17);
-        assert!(validate(&unknown, Some(&config)).is_err());
+        assert!(validate(&unknown, Some(&config), None, &components).is_err());
         let mut missing = base.clone();
         missing["pointer"] = json!("/chat/absent");
-        assert!(validate(&missing, Some(&config)).is_err());
+        assert!(validate(&missing, Some(&config), None, &components).is_err());
         let mut no_app = base.clone();
         no_app["layers"] = json!(["user"]);
-        assert!(validate(&no_app, Some(&config)).is_err());
-        assert!(validate(&no_app, None).is_ok());
+        assert!(validate(&no_app, Some(&config), None, &components).is_err());
+        assert!(validate(&no_app, None, None, &components).is_ok());
         let tier = json!({"id":"t","description":"Cap.","type":"integer","pointer":"/tiers/{tier}/cap",
             "parameters":{"tier":["free"]},"layers":["app"],"examples":["more"]});
-        assert!(validate(&tier, Some(&config)).is_ok());
+        assert!(validate(&tier, Some(&config), None, &components).is_ok());
         let mut unbound = tier.clone();
         unbound.as_object_mut().unwrap().remove("parameters");
-        assert!(validate(&unbound, Some(&config)).is_err());
+        assert!(validate(&unbound, Some(&config), None, &components).is_err());
         let mut enum_without_values = base.clone();
         enum_without_values["type"] = json!("enum");
         enum_without_values["pointer"] = json!("/chat/mode");
-        assert!(validate(&enum_without_values, Some(&config)).is_err());
+        assert!(validate(&enum_without_values, Some(&config), None, &components).is_err());
+    }
+
+    #[test]
+    fn web_descriptors_name_a_component_key_an_agent_may_override() {
+        let components = BTreeMap::from([
+            (
+                "composer".to_owned(),
+                vec!["surface".to_owned(), "motion".to_owned()],
+            ),
+            ("bubble.user".to_owned(), vec!["user".to_owned()]),
+        ]);
+        fn web<'a>(
+            descriptor: &'a Value,
+            components: &BTreeMap<String, Vec<String>>,
+        ) -> Result<&'a str> {
+            validate(descriptor, None, Some("agent_web_overlay"), components)
+        }
+        let base = json!({"id":"web.composer.fill","description":"Fill.","type":"colour",
+            "pointer":"/components/composer/{layer}/surface/fill",
+            "overlay_pointer":"/composer/{layer}/surface/fill",
+            "parameters":{"layer":["common","desktop","mobile","widget"]},
+            "layers":["agent"],"examples":["blue message box"]});
+        assert_eq!(web(&base, &components).unwrap(), "web.composer.fill");
+        let mut unknown_component = base.clone();
+        unknown_component["pointer"] = json!("/components/nope/{layer}/surface/fill");
+        unknown_component["overlay_pointer"] = json!("/nope/{layer}/surface/fill");
+        assert!(web(&unknown_component, &components).is_err());
+        let mut layout_key = base.clone();
+        layout_key["pointer"] = json!("/components/composer/{layer}/rows/fill");
+        layout_key["overlay_pointer"] = json!("/composer/{layer}/rows/fill");
+        assert!(web(&layout_key, &components).is_err());
+        let mut mismatched = base.clone();
+        mismatched["pointer"] = json!("/components/composer/{layer}/surface/fill/{other}");
+        assert!(web(&mismatched, &components).is_err());
+        let mut no_overlay = base.clone();
+        no_overlay
+            .as_object_mut()
+            .unwrap()
+            .remove("overlay_pointer");
+        assert!(web(&no_overlay, &components).is_err());
+        let mut wrong_layer = base.clone();
+        wrong_layer["parameters"] = json!({"layer":["common","tablet"]});
+        assert!(web(&wrong_layer, &components).is_err());
+        let mut app_layer = base.clone();
+        app_layer["layers"] = json!(["app"]);
+        assert!(web(&app_layer, &components).is_err());
+        let whole = json!({"id":"web.look","description":"Look.","type":"enum","enum":["glass","default"],
+            "whole_document":true,"layers":["agent"],"examples":["glass look"]});
+        assert_eq!(web(&whole, &components).unwrap(), "web.look");
+        let mut pointerless_whole = whole.clone();
+        pointerless_whole["overlay_pointer"] = json!("/composer/{layer}/surface/fill");
+        assert!(web(&pointerless_whole, &components).is_err());
     }
 }

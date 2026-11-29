@@ -227,6 +227,43 @@ laid over the shared recipes.
 - An overlay the current app files no longer accept is ignored at read time and the app's
   values are served.
 
+## Changing the look: settings, looks and the composer
+
+The Configuration Controller can change this appearance in conversation. `find_setting` reads the
+catalog's descriptors, so the keys an agent may change are declared once, in
+`config/web/chat-ui.settings.json` (owner `agent_web_overlay` in
+`config/configuration/settings-catalog.json`); `change_agent_setting` saves through the same
+overlay save (fence, validator, contrast warnings) as the API and the editor.
+
+- A descriptor names `pointer` in the resolved view (`/components/<component>/{layer}/...`) and
+  `overlay_pointer` in the agent's sparse overlay (`/<component>/{layer}/...`). The save nests a
+  merge patch along `overlay_pointer`, so `null` deletes just that key and the app's value applies.
+- The `layer` parameter (`common`, `desktop`, `mobile`, `widget`) is read from the request the way
+  `surface` is for `config/chat/chat.json` ("on my phone" → `mobile`, otherwise `common`).
+- `type: "colour"` accepts a tone name (`page`, `elev`, `tint`, `tint_2`, `tint_strong`, `accent`,
+  `accent_soft`, `danger`), a `{light, dark}` pair, or nothing painted. One named colour is not a
+  value: the matcher asks for a light and a dark colour rather than guessing one.
+- `enum_from: "styles"` marks a style dropdown: the catalog's enum holds the shared recipes
+  (`config/web/styles.json`) and the request may also name one of the agent's own `styles`.
+- `whole_document: true` marks a setting with no pointer of its own. `web.look` is one: its value
+  is a preset id from `config/web/looks.json` (or `default`), and the save is one merge patch of
+  that preset over the agent's overlay, or a delete of every key for `default`.
+
+Whole looks live in `config/web/looks.json` (a live data file). Each entry is `{id, label,
+description, examples, patch}`, where `patch` has the shape of an agent overlay: an optional
+`styles` block plus components and layers, built from tones and `{light, dark}` pairs only. The
+presets are validated against the real app files when the configuration catalog loads (unit
+tests in `crates/modules/webapp/src/web_config_tests.rs`: every preset passes the same validator
+an agent does and warns on no contrast in either theme), and each save is validated again. The
+editor shows the preset whose whole patch the overlay contains, otherwise `custom` (some
+overrides) or `default` (none).
+
+The rows are drawn from `GET /api/v3/config/settings?page=agent:<id>`: Identity → Chat
+customization lists the appearance rows for the chosen surface plus the whole-look row, and the
+All Settings pages draw a `colour` row (a tone dropdown or a light and dark pair) and the
+whole-look dropdown. A saved value answers with `warnings` (contrast) and the `effective` value;
+the chat repaints after a reload.
+
 ## Resolution and swapping between agents
 
 - **Cache key:** `(agent, profile, app base revision, agent config revision)` — never a single
@@ -303,8 +340,8 @@ changed. A draft being typed postpones that remount until the next time the tab 
 
 Not built:
 
-- the editor on the agent's page: one row per component with the inherited value beside each
-  key;
+- the free-form editor on the agent's page: one row per component with the inherited value beside
+  each key, and raw editing of the web overlay (Advanced there edits `chat.json` only);
 - the structural hash that chooses repaint over remount;
 - decoration keys beyond `backdrop`: `gradient`, `border.inner`, `texture`.
 
