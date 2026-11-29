@@ -339,6 +339,24 @@ fn merged(old: &Value, new: &Value) -> Value {
     }
 }
 
+/// The overlay's merge patch for a resolved pointer: `/components/...` is the editor view's
+/// prefix, the stored overlay starts below it, so the patch nests along the rest. `null` in it
+/// removes that key.
+fn overlay_patch(pointer: &str, value: Value) -> Value {
+    let overlay = pointer.strip_prefix("/components").unwrap_or(pointer);
+    let mut patch = value;
+    for key in overlay
+        .split('/')
+        .skip(1)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
+        patch = json!({ key.replace("~1", "/").replace("~0", "~"): patch });
+    }
+    patch
+}
+
 /// A colour as a merge patch: the pair keys and the "paint nothing" marker replace each other,
 /// so a key the new shape does not use is removed explicitly.
 fn colour_patch(current: &Value, next: &Value) -> Value {
@@ -718,26 +736,12 @@ pub(crate) async fn apply(
             );
         }
         "agent" if now.target == OVERLAY => {
-            // A merge patch nested along the overlay pointer; null drops the override.
-            let pointer = descriptor["overlay_pointer"]
-                .as_str()
-                .filter(|pointer| !pointer.is_empty())
-                .unwrap_or(&pointer);
             let value = if setting.kind == "colour" {
                 colour_patch(&now.value, &value)
             } else {
                 value.clone()
             };
-            let mut patch = value;
-            for key in pointer
-                .split('/')
-                .skip(1)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-            {
-                patch = json!({ key.replace("~1", "/").replace("~0", "~"): patch });
-            }
+            let patch = overlay_patch(&pointer, value);
             let body = serde_json::from_value(
                 json!({"patch": patch, "expected_revision": now.revision["overlay_revision"]}),
             )
@@ -880,6 +884,26 @@ mod tests {
             Some("/chat_common/fade/top")
         );
         assert_eq!(inherit(&descriptor, "/chat_common/fade/top"), None);
+    }
+
+    #[test]
+    fn a_web_value_nests_below_its_component_not_the_view_prefix() {
+        assert_eq!(
+            overlay_patch("/components/composer/common/surface/fill", json!("accent")),
+            json!({"composer": {"common": {"surface": {"fill": "accent"}}}})
+        );
+        assert_eq!(
+            overlay_patch(
+                "/components/bubble.user/common/user/surface/fill",
+                Value::Null
+            ),
+            json!({"bubble.user": {"common": {"user": {"surface": {"fill": null}}}}})
+        );
+        // A chat overlay's pointer is already overlay-shaped.
+        assert_eq!(
+            overlay_patch("/chat_common/fade/top", json!(12)),
+            json!({"chat_common": {"fade": {"top": 12}}})
+        );
     }
 
     #[test]
