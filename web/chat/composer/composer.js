@@ -10,6 +10,7 @@ const CONFIG = '/config/web/chat/chat-footer.json';
 const CONTROLS = {
   input: () => import('../controls/input/input.js'),
   attach: () => import('../controls/attach/attach.js'),
+  paste: () => import('../controls/paste/paste.js'),
   mode: () => import('../controls/mode/mode.js'),
   stop: () => import('../controls/stop/stop.js'),
   mic: () => import('../controls/mic/mic.js'),

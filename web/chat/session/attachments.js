@@ -93,10 +93,16 @@ export function mountAttachments({ surface, band, sessionId, client, note = () =
     }
     paint();
   }
-  const onFiles = (event) => add(event.detail?.files || []);
+  const onFiles = (event) => {
+    if (event.detail?.notice) note(event.detail.notice);
+    add(event.detail?.files || []);
+  };
   // Paste and drop stage files like the old composer; text paste and plain drags are left alone.
+  // Some browsers list a pasted image only among the clipboard items, with an empty file list.
   const onPaste = (event) => {
-    const files = [...(event.clipboardData?.files || [])];
+    const data = event.clipboardData;
+    let files = [...(data?.files || [])];
+    if (!files.length) files = [...(data?.items || [])].filter((item) => item.kind === 'file').map((item) => item.getAsFile()).filter(Boolean);
     if (files.length) { event.preventDefault(); add(files); }
   };
   const hasFiles = (event) => event.dataTransfer?.types?.includes('Files');
