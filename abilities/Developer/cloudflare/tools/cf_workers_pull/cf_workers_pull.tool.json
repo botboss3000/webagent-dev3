@@ -1,0 +1,53 @@
+{
+  "name": "cf_workers_pull",
+  "description": "Download a Worker's text modules and settings into a sandbox folder.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 63
+      },
+      "folder": {
+        "type": "string",
+        "maxLength": 512
+      }
+    },
+    "required": [
+      "name",
+      "folder"
+    ],
+    "additionalProperties": false
+  },
+  "hints": {
+    "arguments": {
+      "folder": "A folder relative to this conversation's sandbox, for example workers/my-worker."
+    }
+  },
+  "match": {
+    "examples": [
+      "download my worker code",
+      "pull the worker into the sandbox"
+    ],
+    "keywords": [
+      "cloudflare",
+      "workers",
+      "pull",
+      "download"
+    ]
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "name": "cf_workers_versions",
+  "description": "List a Worker's versions and deployments, including rollout percentages.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 63
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "show worker versions",
+      "what percentage is on the new version"
+    ],
+    "keywords": [
+      "cloudflare",
+      "workers",
+      "versions",
+      "rollout"
+    ]
+  }
+}

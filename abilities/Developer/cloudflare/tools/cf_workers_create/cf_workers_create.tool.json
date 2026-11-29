@@ -1,0 +1,67 @@
+{
+  "name": "cf_workers_create",
+  "description": "Create a Worker from a sandbox folder or a built-in template without deploying a route.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 63
+      },
+      "folder": {
+        "type": "string",
+        "maxLength": 512
+      },
+      "template": {
+        "type": "string",
+        "enum": [
+          "hello",
+          "json-api",
+          "static-redirect",
+          "kv-cache"
+        ]
+      },
+      "compatibility_date": {
+        "type": "string",
+        "maxLength": 10
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "additionalProperties": false
+  },
+  "hints": {
+    "arguments": {
+      "folder": "Defaults to workers/<name>. It must hold worker.json and its modules.",
+      "template": "Writes starter files into the folder before uploading.",
+      "compatibility_date": "YYYY-MM-DD for a template; omit to keep the default."
+    }
+  },
+  "match": {
+    "examples": [
+      "create a worker",
+      "scaffold a new worker from a template"
+    ],
+    "keywords": [
+      "cloudflare",
+      "workers",
+      "create",
+      "template"
+    ]
+  }
+}

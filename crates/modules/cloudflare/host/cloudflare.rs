@@ -37,6 +37,26 @@ pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = 
     webagent_abilities::argument_type!("cf_pages_env_set", EnvSetArgs),
     webagent_abilities::argument_type!("cf_pages_env_unset", EnvUnsetArgs),
     webagent_abilities::argument_type!("cf_pages_delete", DeleteProjectArgs),
+    webagent_abilities::argument_type!("cf_workers_list", WorkerListArgs),
+    webagent_abilities::argument_type!("cf_workers_get", WorkerGetArgs),
+    webagent_abilities::argument_type!("cf_workers_pull", WorkerPullArgs),
+    webagent_abilities::argument_type!("cf_workers_create", WorkerCreateArgs),
+    webagent_abilities::argument_type!("cf_workers_deploy", WorkerDeployArgs),
+    webagent_abilities::argument_type!("cf_workers_versions", WorkerVersionsArgs),
+    webagent_abilities::argument_type!("cf_workers_rollback", WorkerRollbackArgs),
+    webagent_abilities::argument_type!("cf_workers_routes", WorkerRoutesArgs),
+    webagent_abilities::argument_type!("cf_workers_route_add", WorkerRouteAddArgs),
+    webagent_abilities::argument_type!("cf_workers_route_remove", WorkerRouteRemoveArgs),
+    webagent_abilities::argument_type!("cf_workers_domains", WorkerDomainsArgs),
+    webagent_abilities::argument_type!("cf_workers_domain_add", WorkerDomainAddArgs),
+    webagent_abilities::argument_type!("cf_workers_domain_remove", WorkerDomainRemoveArgs),
+    webagent_abilities::argument_type!("cf_workers_subdomain", WorkerSubdomainArgs),
+    webagent_abilities::argument_type!("cf_workers_cron", WorkerCronArgs),
+    webagent_abilities::argument_type!("cf_workers_cron_set", WorkerCronSetArgs),
+    webagent_abilities::argument_type!("cf_workers_delete", WorkerDeleteArgs),
+    webagent_abilities::argument_type!("cf_secret_set", SecretSetArgs),
+    webagent_abilities::argument_type!("cf_secret_list", SecretListArgs),
+    webagent_abilities::argument_type!("cf_secret_delete", SecretDeleteArgs),
 ];
 
 const USER_AGENT: &str = "WebAgent-v3/1.0 (+https://webagent.live)";
@@ -68,6 +88,8 @@ fn limits() -> Result<Value> {
         "pages_max_file_mib",
         "upload_batch_bytes",
         "deploy_poll_seconds",
+        "worker_max_modules",
+        "worker_max_module_mib",
     ] {
         if limits[key].as_u64().is_none() {
             bail!("Cloudflare limit {key} must be a whole number");
@@ -306,6 +328,26 @@ pub async fn execute(
         "cf_pages_env_set" => pages_env_set(host, args).await,
         "cf_pages_env_unset" => pages_env_unset(host, args).await,
         "cf_pages_delete" => pages_delete(host, args).await,
+        "cf_workers_list" => workers_list(host, args).await,
+        "cf_workers_get" => workers_get(host, args).await,
+        "cf_workers_pull" => workers_pull(host, call, &run, args, cancel).await,
+        "cf_workers_create" => workers_create(host, call, &run, args, cancel).await,
+        "cf_workers_deploy" => workers_deploy(host, call, &run, args, cancel).await,
+        "cf_workers_versions" => workers_versions(host, args).await,
+        "cf_workers_rollback" => workers_rollback(host, args).await,
+        "cf_workers_routes" => workers_routes(host, args).await,
+        "cf_workers_route_add" => worker_route_add(host, args).await,
+        "cf_workers_route_remove" => worker_route_remove(host, args).await,
+        "cf_workers_domains" => workers_domains(host, args).await,
+        "cf_workers_domain_add" => worker_domain_add(host, args).await,
+        "cf_workers_domain_remove" => worker_domain_remove(host, args).await,
+        "cf_workers_subdomain" => workers_subdomain(host, args).await,
+        "cf_workers_cron" => workers_cron(host, args).await,
+        "cf_workers_cron_set" => workers_cron_set(host, args).await,
+        "cf_workers_delete" => workers_delete(host, args).await,
+        "cf_secret_set" => secret_set(host, args).await,
+        "cf_secret_list" => secret_list(host, args).await,
+        "cf_secret_delete" => secret_delete(host, args).await,
         _ => Err(anyhow!("Unknown Cloudflare tool")),
     }
 }
@@ -520,6 +562,49 @@ impl Api {
             Some((content_type, body)),
         )
         .await
+    }
+
+    /// Download a script body and its content type (never JSON).
+    async fn download(&self, path: &str) -> Result<(String, Vec<u8>)> {
+        let url = format!("{}{}{path}", rules::API_ORIGIN, rules::API_PREFIX);
+        let response = client()?
+            .get(url)
+            .header(
+                reqwest::header::AUTHORIZATION,
+                format!("Bearer {}", self.token),
+            )
+            .header(reqwest::header::ACCEPT, "multipart/form-data")
+            .send()
+            .await
+            .map_err(|error| {
+                anyhow!(
+                    "Cloudflare request failed: {}",
+                    rules::redact(&error.to_string(), &self.token)
+                )
+            })?;
+        let status = response.status();
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        let bytes = response.bytes().await.map_err(|error| {
+            anyhow!(
+                "Cloudflare response failed: {}",
+                rules::redact(&error.to_string(), &self.token)
+            )
+        })?;
+        if !status.is_success() {
+            if let Err(failure) = rules::envelope_object(&bytes, &self.token) {
+                bail!("Cloudflare API error {}: {}", failure.code, failure.message);
+            }
+            bail!("Cloudflare refused the download (HTTP {})", status.as_u16());
+        }
+        if bytes.len() > MAX_BODY {
+            bail!("The download is larger than {MAX_BODY} bytes");
+        }
+        Ok((content_type, bytes.to_vec()))
     }
 
     /// One Pages asset call with the short-lived upload JWT.
@@ -1877,5 +1962,1269 @@ async fn pages_delete(host: &dyn NativeHost, args: &Value) -> Result<Value> {
     Ok(json!({
         "status": "success",
         "output": {"account": {"id": account.id, "name": account.name}, "deleted_project": args.project}
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerListArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerGetArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerPullArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    name: String,
+    folder: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerCreateArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    name: String,
+    #[serde(default)]
+    folder: Option<String>,
+    #[serde(default)]
+    template: Option<String>,
+    #[serde(default)]
+    compatibility_date: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerDeployArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    name: String,
+    folder: String,
+    #[serde(default)]
+    rollout_percent: Option<u64>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerVersionsArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerRollbackArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    name: String,
+    version_id: String,
+    #[serde(default)]
+    percentage: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerRoutesArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    zone: String,
+    #[serde(default)]
+    script: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerRouteAddArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    zone: String,
+    pattern: String,
+    script: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerRouteRemoveArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    zone: String,
+    route_id: String,
+    confirm_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerDomainsArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    script: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerDomainAddArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    zone_id: String,
+    hostname: String,
+    script: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerDomainRemoveArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    domain_id: String,
+    confirm_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerSubdomainArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    name: String,
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerCronArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerCronSetArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    name: String,
+    crons: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerDeleteArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    name: String,
+    confirm_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SecretSetArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    target: String,
+    name: String,
+    secret_name: String,
+    vault_key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SecretListArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    target: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SecretDeleteArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    target: String,
+    name: String,
+    secret_name: String,
+    confirm_name: String,
+}
+
+async fn download_script(
+    api: &Api,
+    account: &rules::Account,
+    name: &str,
+) -> Result<(String, Vec<u8>)> {
+    let path = rules::worker_script_path(&account.id, name)?;
+    api.download(&path).await
+}
+
+/// The Worker's current settings, if the script exists.
+async fn worker_settings(api: &Api, account: &rules::Account, name: &str) -> Result<Option<Value>> {
+    let path = rules::worker_path(&account.id, name, "settings")?;
+    match api.call(reqwest::Method::GET, &path, "", None).await {
+        Ok(envelope) => Ok(Some(envelope["result"].clone())),
+        Err(error) => {
+            let text = format!("{error}").to_ascii_lowercase();
+            if text.contains("10007") || text.contains("not found") {
+                Ok(None)
+            } else {
+                Err(error)
+            }
+        }
+    }
+}
+
+fn worker_bindings(settings: &Value) -> Vec<Value> {
+    settings["bindings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|binding| {
+            binding["type"].as_str() != Some("secret_text") || binding["text"].is_null()
+        })
+        .map(|binding| {
+            let mut binding = binding.clone();
+            if let Some(object) = binding.as_object_mut() {
+                object.remove("text");
+            }
+            binding
+        })
+        .collect()
+}
+
+async fn upload_worker(
+    api: &Api,
+    account: &rules::Account,
+    name: &str,
+    config: &rules::workers::Config,
+    modules: &[(String, Vec<u8>)],
+    version: bool,
+) -> Result<Value> {
+    let metadata = config.metadata().to_string();
+    let boundary = boundary(&format!("worker-{name}"), modules.len());
+    let mut parts: Vec<rules::pages::FormFile<'_>> = Vec::with_capacity(modules.len() + 1);
+    parts.push(rules::pages::FormFile {
+        name: "metadata",
+        filename: None,
+        content_type: Some("application/json"),
+        bytes: metadata.as_bytes(),
+    });
+    for (file, bytes) in modules {
+        parts.push(rules::pages::FormFile {
+            name: file,
+            filename: Some(file),
+            content_type: Some(rules::workers::module_content_type(file)),
+            bytes,
+        });
+    }
+    let form = rules::pages::multipart(&boundary, &[], &parts);
+    let (method, path) = if version {
+        (
+            reqwest::Method::POST,
+            rules::worker_path(&account.id, name, "versions")?,
+        )
+    } else {
+        (
+            reqwest::Method::PUT,
+            rules::worker_script_path(&account.id, name)?,
+        )
+    };
+    let envelope = api
+        .send_raw(
+            method,
+            &path,
+            "",
+            &format!("multipart/form-data; boundary={boundary}"),
+            form,
+        )
+        .await?;
+    Ok(envelope["result"].clone())
+}
+
+async fn read_worker_folder(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    cancel: &CancellationToken,
+    folder: &str,
+    max_files: usize,
+    max_file: u64,
+) -> Result<(rules::workers::Config, Vec<(String, Vec<u8>)>)> {
+    let config_path = join_path(folder, "worker.json");
+    let text = read_text_opt(host, call, run, cancel, &config_path)
+        .await?
+        .ok_or_else(|| anyhow!("{folder} has no worker.json; create one with main, bindings and compatibility_date"))?;
+    let config = rules::workers::Config::read(text.as_bytes())?;
+    let listed = walk(host, call, run, cancel, folder, 12, max_files).await?;
+    let mut modules = Vec::new();
+    for (relative, path, size) in listed {
+        if relative == "worker.json" || !rules::pages::deployable(&relative) {
+            continue;
+        }
+        if relative.contains('/') {
+            bail!("Module {relative} is nested; put every module in the folder root");
+        }
+        if !rules::workers::valid_module_name(&relative) {
+            bail!("{relative} is not a valid module file name");
+        }
+        if size > max_file {
+            bail!("{relative} is larger than {} MB", max_file / MIB);
+        }
+        modules.push((
+            relative,
+            read_file(host, call, run, cancel, &path, size).await?,
+        ));
+    }
+    if !modules.iter().any(|(name, _)| name == &config.main) {
+        bail!(
+            "{} names main {}, which is not in the folder",
+            config_path,
+            config.main
+        );
+    }
+    Ok((config, modules))
+}
+
+fn worker_requirements(config: &rules::workers::Config) -> Vec<String> {
+    config.secrets().into_iter().map(str::to_owned).collect()
+}
+
+async fn workers_list(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: WorkerListArgs = webagent_abilities::tool_arguments::read("cf_workers_list", args)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let scripts = api
+        .get(&rules::workers_scripts_path(&account.id)?, "")
+        .await?;
+    let scripts: Vec<Value> = scripts["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|script| {
+            json!({
+                "name": script["id"],
+                "created_on": script["created_on"],
+                "modified_on": script["modified_on"],
+                "etag": script["etag"]
+            })
+        })
+        .collect();
+    let subdomain = api
+        .get(&rules::account_worker_subdomain_path(&account.id)?, "")
+        .await
+        .ok()
+        .and_then(|envelope| envelope["result"]["subdomain"].as_str().map(str::to_owned));
+    let domains = api
+        .get(&rules::account_worker_domains_path(&account.id)?, "")
+        .await
+        .ok()
+        .and_then(|envelope| envelope["result"].as_array().cloned())
+        .unwrap_or_default();
+    let domains: Vec<Value> = domains
+        .iter()
+        .map(|domain| {
+            json!({
+                "id": domain["id"],
+                "hostname": domain["hostname"],
+                "service": domain["service"],
+                "zone_name": domain["zone_name"]
+            })
+        })
+        .collect();
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "account": {"id": account.id, "name": account.name},
+            "scripts": scripts,
+            "workers_dev": subdomain.as_ref().map(|subdomain| format!("https://{subdomain}.workers.dev")),
+            "custom_domains": domains,
+            "note": "Zone routes are listed by cf_workers_routes with a zone ID."
+        }
+    }))
+}
+
+async fn workers_get(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: WorkerGetArgs = webagent_abilities::tool_arguments::read("cf_workers_get", args)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let settings = worker_settings(&api, &account, &args.name)
+        .await?
+        .ok_or_else(|| anyhow!("No Worker script named {}", args.name))?;
+    let schedules = api
+        .get(
+            &rules::worker_path(&account.id, &args.name, "schedules")?,
+            "",
+        )
+        .await
+        .ok()
+        .and_then(|envelope| envelope["result"]["schedules"].as_array().cloned())
+        .unwrap_or_default();
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "name": args.name,
+            "bindings": settings["bindings"],
+            "compatibility_date": settings["compatibility_date"],
+            "compatibility_flags": settings["compatibility_flags"],
+            "usage_model": settings["usage_model"],
+            "observability": settings["observability"],
+            "crons": schedules,
+            "next": "cf_workers_pull downloads the script into the sandbox; cf_workers_deploy uploads a new version."
+        }
+    }))
+}
+
+async fn workers_pull(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    let args: WorkerPullArgs = webagent_abilities::tool_arguments::read("cf_workers_pull", args)?;
+    let folder = sandbox_folder(&args.folder)?;
+    if host
+        .dependency(call.sid, run, "sandbox_file")
+        .await
+        .is_err()
+    {
+        return Ok(json!({
+            "status": "denied",
+            "output": "cf_workers_pull writes this conversation's sandbox through sandbox_file, which this agent cannot use now"
+        }));
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let settings = worker_settings(&api, &account, &args.name)
+        .await?
+        .ok_or_else(|| anyhow!("No Worker script named {}", args.name))?;
+    let (content_type, body) = download_script(&api, &account, &args.name).await?;
+    let parts = if content_type.contains("multipart") {
+        rules::workers::parse_multipart(&content_type, &body)?
+    } else {
+        vec![rules::workers::Part {
+            name: "index.js".into(),
+            filename: Some("index.js".into()),
+            content_type: Some("application/javascript+module".into()),
+            bytes: body.clone(),
+        }]
+    };
+    let mut written = Vec::new();
+    let mut skipped = Vec::new();
+    let mut main: Option<String> = None;
+    for part in &parts {
+        let file = part.filename.clone().unwrap_or_else(|| part.name.clone());
+        if !rules::workers::valid_module_name(&file) {
+            skipped.push(json!({"name": file, "reason": "not a plain module file name"}));
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(&part.bytes) else {
+            skipped
+                .push(json!({"name": file, "reason": "binary module parts cannot be written yet"}));
+            continue;
+        };
+        write_text(host, call, run, &cancel, &join_path(&folder, &file), text).await?;
+        if main.is_none() && (file.ends_with(".js") || file.ends_with(".mjs")) {
+            main = Some(file.clone());
+        }
+        written.push(file);
+    }
+    let main = main
+        .or_else(|| written.first().cloned())
+        .ok_or_else(|| anyhow!("The download held no text module to use as main"))?;
+    let worker = json!({
+        "main": main,
+        "compatibility_date": settings["compatibility_date"],
+        "compatibility_flags": settings["compatibility_flags"],
+        "bindings": worker_bindings(&settings)
+    });
+    write_text(
+        host,
+        call,
+        run,
+        &cancel,
+        &join_path(&folder, "worker.json"),
+        &serde_json::to_string_pretty(&worker)?,
+    )
+    .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "worker": args.name,
+            "folder": folder,
+            "main": main,
+            "written": written,
+            "skipped": skipped
+        }
+    }))
+}
+
+async fn workers_create(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    let args: WorkerCreateArgs =
+        webagent_abilities::tool_arguments::read("cf_workers_create", args)?;
+    if !rules::workers::valid_script_name(&args.name) {
+        bail!("name must use letters, digits, \"_\" and \"-\"");
+    }
+    if host.dependency(call.sid, run, "sandbox_file").await.is_err() {
+        return Ok(json!({
+            "status": "denied",
+            "output": "cf_workers_create reads this conversation's sandbox through sandbox_file, which this agent cannot use now"
+        }));
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    if worker_settings(&api, &account, &args.name).await?.is_some() {
+        bail!(
+            "A Worker named {} already exists; deploy to it instead",
+            args.name
+        );
+    }
+    let limits = limits()?;
+    let max_files = limits["worker_max_modules"].as_u64().unwrap_or(32) as usize;
+    let max_file = limits["worker_max_module_mib"].as_u64().unwrap_or(10) * MIB;
+    let folder = args
+        .folder
+        .as_deref()
+        .map(sandbox_folder)
+        .transpose()?
+        .unwrap_or_else(|| format!("workers/{}", args.name));
+    let (config, modules) = if let Some(name) = args.template.as_deref() {
+        let template = rules::workers::template(name).ok_or_else(|| {
+            anyhow!("template must be hello, json-api, static-redirect or kv-cache")
+        })?;
+        for (file, source) in &template.files {
+            write_text(host, call, run, &cancel, &join_path(&folder, file), source).await?;
+        }
+        let worker = json!({
+            "main": template.main,
+            "compatibility_date": args.compatibility_date,
+            "bindings": []
+        });
+        write_text(
+            host,
+            call,
+            run,
+            &cancel,
+            &join_path(&folder, "worker.json"),
+            &serde_json::to_string_pretty(&worker)?,
+        )
+        .await?;
+        read_worker_folder(host, call, run, &cancel, &folder, max_files, max_file).await?
+    } else {
+        read_worker_folder(host, call, run, &cancel, &folder, max_files, max_file).await?
+    };
+    let result = upload_worker(&api, &account, &args.name, &config, &modules, false).await?;
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "name": args.name,
+            "folder": folder,
+            "id": result["id"],
+            "etag": result["etag"],
+            "modules": modules.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>(),
+            "secrets_required": worker_requirements(&config),
+            "next": "Set declared secrets with cf_secret_set, then enable a route or workers.dev subdomain."
+        }
+    }))
+}
+
+async fn worker_versions(api: &Api, account: &rules::Account, name: &str) -> Result<Vec<Value>> {
+    let path = rules::worker_path(&account.id, name, "versions")?;
+    let envelope = api.get(&path, "").await?;
+    Ok(envelope["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|version| {
+            json!({
+                "id": version["id"],
+                "created_on": version["created_on"],
+                "message": version["annotations"]["workers/message"]
+            })
+        })
+        .collect())
+}
+
+async fn workers_versions(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: WorkerVersionsArgs =
+        webagent_abilities::tool_arguments::read("cf_workers_versions", args)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let path = rules::worker_path(&account.id, &args.name, "deployments")?;
+    let deployments = api.get(&path, "").await?;
+    let deployments: Vec<Value> = deployments["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|deployment| {
+            json!({
+                "id": deployment["id"],
+                "created_on": deployment["created_on"],
+                "strategy": deployment["strategy"],
+                "versions": deployment["versions"]
+            })
+        })
+        .collect();
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "name": args.name,
+            "versions": worker_versions(&api, &account, &args.name).await.unwrap_or_default(),
+            "deployments": deployments
+        }
+    }))
+}
+
+async fn workers_deploy(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    let args: WorkerDeployArgs =
+        webagent_abilities::tool_arguments::read("cf_workers_deploy", args)?;
+    if !rules::workers::valid_script_name(&args.name) {
+        bail!("name must use letters, digits, \"_\" and \"-\"");
+    }
+    if args
+        .rollout_percent
+        .is_some_and(|percent| percent == 0 || percent > 100)
+    {
+        bail!("rollout_percent must be 1 to 100");
+    }
+    let folder = sandbox_folder(&args.folder)?;
+    if host
+        .dependency(call.sid, run, "sandbox_file")
+        .await
+        .is_err()
+    {
+        return Ok(json!({
+            "status": "denied",
+            "output": "cf_workers_deploy reads this conversation's sandbox through sandbox_file, which this agent cannot use now"
+        }));
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let limits = limits()?;
+    let max_files = limits["worker_max_modules"].as_u64().unwrap_or(32) as usize;
+    let max_file = limits["worker_max_module_mib"].as_u64().unwrap_or(10) * MIB;
+    let (config, modules) =
+        read_worker_folder(host, call, run, &cancel, &folder, max_files, max_file).await?;
+    let previous = worker_versions(&api, &account, &args.name)
+        .await
+        .ok()
+        .and_then(|versions| {
+            versions
+                .first()
+                .and_then(|version| version["id"].clone().as_str().map(str::to_owned))
+        });
+    let percent = args.rollout_percent.unwrap_or(100);
+    let result = if percent >= 100 {
+        upload_worker(&api, &account, &args.name, &config, &modules, false).await?
+    } else {
+        let version = upload_worker(&api, &account, &args.name, &config, &modules, true).await?;
+        let version_id = version["id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Cloudflare did not return a version ID"))?;
+        let body = json!({
+            "strategy": "percentage",
+            "versions": [{"version_id": version_id, "percentage": percent}]
+        });
+        let path = rules::worker_path(&account.id, &args.name, "deployments")?;
+        let deployed = api
+            .call(reqwest::Method::POST, &path, "", Some(&body))
+            .await?["result"]
+            .clone();
+        json!({"version_id": version_id, "deployment": deployed, "percentage": percent})
+    };
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "name": args.name,
+            "folder": folder,
+            "modules": modules.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>(),
+            "previous_version": previous,
+            "result": result,
+            "secrets_required": worker_requirements(&config),
+            "next": "Set declared secrets with cf_secret_set, and enable a route or workers.dev subdomain."
+        }
+    }))
+}
+
+async fn workers_rollback(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: WorkerRollbackArgs =
+        webagent_abilities::tool_arguments::read("cf_workers_rollback", args)?;
+    if !rules::valid_version_id(&args.version_id) {
+        bail!("version_id must be a version ID from cf_workers_versions");
+    }
+    let percentage = args.percentage.unwrap_or(100).clamp(1, 100);
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let versions = worker_versions(&api, &account, &args.name).await?;
+    if !versions
+        .iter()
+        .any(|version| version["id"] == args.version_id)
+    {
+        bail!("No version {} for {}", args.version_id, args.name);
+    }
+    let body = json!({
+        "strategy": "percentage",
+        "versions": [{"version_id": args.version_id, "percentage": percentage}]
+    });
+    let path = rules::worker_path(&account.id, &args.name, "deployments")?;
+    let deployed = api
+        .call(reqwest::Method::POST, &path, "", Some(&body))
+        .await?["result"]
+        .clone();
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "name": args.name,
+            "version_id": args.version_id,
+            "percentage": percentage,
+            "deployment": deployed
+        }
+    }))
+}
+
+async fn workers_routes(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: WorkerRoutesArgs =
+        webagent_abilities::tool_arguments::read("cf_workers_routes", args)?;
+    let (_credential, api, _account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let envelope = api.get(&rules::zone_routes_path(&args.zone)?, "").await?;
+    let routes: Vec<Value> = envelope["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|route| {
+            args.script
+                .as_deref()
+                .is_none_or(|script| route["script"].as_str() == Some(script))
+        })
+        .map(|route| {
+            json!({
+                "id": route["id"],
+                "pattern": route["pattern"],
+                "script": route["script"]
+            })
+        })
+        .collect();
+    Ok(json!({
+        "status": "success",
+        "output": {"zone": args.zone, "routes": routes}
+    }))
+}
+
+fn route_pattern(pattern: &str) -> Result<&str> {
+    if pattern.trim().is_empty()
+        || pattern.len() > 256
+        || pattern
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
+        || !pattern.contains('/')
+    {
+        bail!("pattern must be a route such as example.com/*");
+    }
+    Ok(pattern)
+}
+
+async fn worker_route_add(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: WorkerRouteAddArgs =
+        webagent_abilities::tool_arguments::read("cf_workers_route_add", args)?;
+    let pattern = route_pattern(args.pattern.trim())?;
+    if !rules::workers::valid_script_name(&args.script) {
+        bail!("script must be a Worker name");
+    }
+    let (_credential, api, _account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let route = api
+        .call(
+            reqwest::Method::POST,
+            &rules::zone_routes_path(&args.zone)?,
+            "",
+            Some(&json!({"pattern": pattern, "script": args.script})),
+        )
+        .await?["result"]
+        .clone();
+    Ok(json!({
+        "status": "success",
+        "output": {"zone": args.zone, "route": {"id": route["id"], "pattern": route["pattern"], "script": route["script"]}}
+    }))
+}
+
+async fn worker_route_remove(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: WorkerRouteRemoveArgs =
+        webagent_abilities::tool_arguments::read("cf_workers_route_remove", args)?;
+    if args.confirm_name != args.route_id {
+        bail!("confirm_name must equal the route ID");
+    }
+    let (_credential, api, _account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    api.call(
+        reqwest::Method::DELETE,
+        &rules::zone_route_path(&args.zone, &args.route_id)?,
+        "",
+        None,
+    )
+    .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"zone": args.zone, "removed_route": args.route_id}
+    }))
+}
+
+async fn workers_domains(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: WorkerDomainsArgs =
+        webagent_abilities::tool_arguments::read("cf_workers_domains", args)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let envelope = api
+        .get(&rules::account_worker_domains_path(&account.id)?, "")
+        .await?;
+    let domains: Vec<Value> = envelope["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|domain| {
+            args.script
+                .as_deref()
+                .is_none_or(|script| domain["service"].as_str() == Some(script))
+        })
+        .map(|domain| {
+            json!({
+                "id": domain["id"],
+                "hostname": domain["hostname"],
+                "service": domain["service"],
+                "zone_name": domain["zone_name"],
+                "environment": domain["environment"]
+            })
+        })
+        .collect();
+    Ok(json!({
+        "status": "success",
+        "output": {"account": {"id": account.id, "name": account.name}, "domains": domains}
+    }))
+}
+
+async fn worker_domain_add(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: WorkerDomainAddArgs =
+        webagent_abilities::tool_arguments::read("cf_workers_domain_add", args)?;
+    if !rules::valid_zone(&args.zone_id) {
+        bail!("zone_id must be a Cloudflare zone ID");
+    }
+    let hostname = domain_argument(&args.hostname)?;
+    if !rules::workers::valid_script_name(&args.script) {
+        bail!("script must be a Worker name");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let domain = api
+        .call(
+            reqwest::Method::PUT,
+            &rules::account_worker_domains_path(&account.id)?,
+            "",
+            Some(&json!({
+                "zone_id": args.zone_id,
+                "hostname": hostname,
+                "service": args.script,
+                "environment": "production"
+            })),
+        )
+        .await?["result"]
+        .clone();
+    Ok(json!({
+        "status": "success",
+        "output": {"hostname": hostname, "script": args.script, "domain": domain}
+    }))
+}
+
+async fn worker_domain_remove(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: WorkerDomainRemoveArgs =
+        webagent_abilities::tool_arguments::read("cf_workers_domain_remove", args)?;
+    if args.confirm_name != args.domain_id {
+        bail!("confirm_name must equal the custom-domain ID");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    api.call(
+        reqwest::Method::DELETE,
+        &rules::worker_domain_path(&account.id, &args.domain_id)?,
+        "",
+        None,
+    )
+    .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"removed_domain": args.domain_id}
+    }))
+}
+
+async fn workers_subdomain(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: WorkerSubdomainArgs =
+        webagent_abilities::tool_arguments::read("cf_workers_subdomain", args)?;
+    if !rules::workers::valid_script_name(&args.name) {
+        bail!("name must use letters, digits, \"_\" and \"-\"");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    api.call(
+        reqwest::Method::POST,
+        &rules::worker_path(&account.id, &args.name, "subdomain")?,
+        "",
+        Some(&json!({"enabled": args.enabled})),
+    )
+    .await?;
+    let subdomain = api
+        .get(&rules::account_worker_subdomain_path(&account.id)?, "")
+        .await
+        .ok()
+        .and_then(|envelope| envelope["result"]["subdomain"].as_str().map(str::to_owned));
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "name": args.name,
+            "enabled": args.enabled,
+            "url": if args.enabled {
+                subdomain.map(|subdomain| format!("https://{}.{}.workers.dev", args.name, subdomain))
+            } else {
+                None
+            }
+        }
+    }))
+}
+
+async fn workers_cron(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: WorkerCronArgs = webagent_abilities::tool_arguments::read("cf_workers_cron", args)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let envelope = api
+        .get(
+            &rules::worker_path(&account.id, &args.name, "schedules")?,
+            "",
+        )
+        .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"name": args.name, "crons": envelope["result"]["schedules"]}
+    }))
+}
+
+async fn workers_cron_set(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: WorkerCronSetArgs =
+        webagent_abilities::tool_arguments::read("cf_workers_cron_set", args)?;
+    if args.crons.len() > 8 {
+        bail!("At most 8 cron triggers are supported");
+    }
+    for cron in &args.crons {
+        if cron.trim().is_empty() || cron.len() > 64 || cron.chars().any(char::is_control) {
+            bail!("Each cron trigger must be 1 to 64 characters");
+        }
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    api.call(
+        reqwest::Method::PUT,
+        &rules::worker_path(&account.id, &args.name, "schedules")?,
+        "",
+        Some(&json!({"crons": args.crons})),
+    )
+    .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"name": args.name, "crons": args.crons}
+    }))
+}
+
+async fn workers_delete(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: WorkerDeleteArgs =
+        webagent_abilities::tool_arguments::read("cf_workers_delete", args)?;
+    if args.confirm_name != args.name {
+        bail!("confirm_name must equal the Worker name");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    api.call(
+        reqwest::Method::DELETE,
+        &rules::worker_script_path(&account.id, &args.name)?,
+        "",
+        None,
+    )
+    .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"deleted_worker": args.name}
+    }))
+}
+
+/// The secret value for `name` from the caller's vault; never returned.
+async fn vault_value(
+    host: &dyn NativeHost,
+    name: &str,
+) -> Result<std::result::Result<String, Value>> {
+    if !webagent_native_tools::vault::valid_name(name) {
+        bail!("vault_key must be 1 to 64 letters, digits, \"_\" or \"-\"");
+    }
+    let store = host.store();
+    if host.actor() != store.current_user_id() {
+        bail!("Use an owner-private conversation for secrets");
+    }
+    let record = store
+        .get(&format!("core_vault:{name}"))
+        .await?
+        .unwrap_or(Value::Null);
+    let value = record["value"].as_str().filter(|value| !value.is_empty());
+    let Some(value) = value else {
+        return Ok(Err(json!({
+            "status": "error",
+            "error_kind": "credential_missing",
+            "output": format!("No credential named \"{name}\" is stored. Save the secret with request_credential first."),
+            "credential": name,
+            "next": "request_credential"
+        })));
+    };
+    if record["origin"].as_str() != Some(rules::CREDENTIAL_ORIGIN) {
+        return Ok(Err(json!({
+            "status": "error",
+            "error_kind": "credential_rejected",
+            "output": format!("Credential \"{name}\" was saved for another origin."),
+            "credential": name
+        })));
+    }
+    Ok(Ok(value.to_owned()))
+}
+
+fn secret_target(target: &str) -> Result<&str> {
+    if matches!(target, "worker" | "pages") {
+        Ok(target)
+    } else {
+        bail!("target must be worker or pages")
+    }
+}
+
+async fn secret_set(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: SecretSetArgs = webagent_abilities::tool_arguments::read("cf_secret_set", args)?;
+    let target = secret_target(&args.target)?;
+    if !rules::valid_env_name(&args.secret_name) {
+        bail!("secret_name must be a JavaScript identifier such as API_KEY");
+    }
+    let value = match vault_value(host, &args.vault_key).await? {
+        Ok(value) => value,
+        Err(reply) => return Ok(reply),
+    };
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    if target == "worker" {
+        if !rules::workers::valid_script_name(&args.name) {
+            bail!("name must be a Worker name");
+        }
+        api.call(
+            reqwest::Method::PUT,
+            &rules::worker_path(&account.id, &args.name, "secrets")?,
+            "",
+            Some(&json!({"name": args.secret_name, "text": value, "type": "secret_text"})),
+        )
+        .await?;
+    } else {
+        let path = rules::pages_project_path(&account.id, &args.name)?;
+        let body = json!({
+            "deployment_configs": {"production": {"env_vars": {(args.secret_name.clone()): {"value": value, "type": "secret_text"}}}}
+        });
+        api.call(reqwest::Method::PATCH, &path, "", Some(&body))
+            .await?;
+    }
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "target": target,
+            "name": args.name,
+            "secret_name": args.secret_name,
+            "next": "The value stays in the vault; it is never shown here."
+        }
+    }))
+}
+
+async fn secret_list(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: SecretListArgs = webagent_abilities::tool_arguments::read("cf_secret_list", args)?;
+    let target = secret_target(&args.target)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let names: Vec<Value> = if target == "worker" {
+        if !rules::workers::valid_script_name(&args.name) {
+            bail!("name must be a Worker name");
+        }
+        api.get(&rules::worker_path(&account.id, &args.name, "secrets")?, "")
+            .await?["result"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|secret| secret["name"].as_str())
+            .map(|name| json!(name))
+            .collect()
+    } else {
+        let path = rules::pages_project_path(&account.id, &args.name)?;
+        let project = api.get(&path, "").await?["result"].clone();
+        project["deployment_configs"]["production"]["env_vars"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, variable)| variable["type"].as_str() == Some("secret_text"))
+            .map(|(name, _)| json!(name))
+            .collect()
+    };
+    Ok(json!({
+        "status": "success",
+        "output": {"target": target, "name": args.name, "secrets": names}
+    }))
+}
+
+async fn secret_delete(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: SecretDeleteArgs =
+        webagent_abilities::tool_arguments::read("cf_secret_delete", args)?;
+    let target = secret_target(&args.target)?;
+    if !rules::valid_env_name(&args.secret_name) {
+        bail!("secret_name must be a JavaScript identifier such as API_KEY");
+    }
+    if args.confirm_name != args.secret_name {
+        bail!("confirm_name must equal the secret name");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    if target == "worker" {
+        api.call(
+            reqwest::Method::DELETE,
+            &rules::worker_secret_path(&account.id, &args.name, &args.secret_name)?,
+            "",
+            None,
+        )
+        .await?;
+    } else {
+        let path = rules::pages_project_path(&account.id, &args.name)?;
+        let body = json!({
+            "deployment_configs": {"production": {"env_vars": {(args.secret_name.clone()): Value::Null}}}
+        });
+        api.call(reqwest::Method::PATCH, &path, "", Some(&body))
+            .await?;
+    }
+    Ok(json!({
+        "status": "success",
+        "output": {"target": target, "name": args.name, "deleted_secret": args.secret_name}
     }))
 }

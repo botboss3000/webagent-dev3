@@ -12,5 +12,7 @@
   "d1_max_mib": 1,
   "tail_seconds": 60,
   "tail_events": 200,
-  "requests_per_5m": 1000
+  "requests_per_5m": 1000,
+  "worker_max_modules": 32,
+  "worker_max_module_mib": 10
 }

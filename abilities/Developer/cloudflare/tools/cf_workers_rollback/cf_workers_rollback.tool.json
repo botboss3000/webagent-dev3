@@ -1,0 +1,54 @@
+{
+  "name": "cf_workers_rollback",
+  "description": "Deploy an earlier Worker version again, at 100% by default.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 63
+      },
+      "version_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "percentage": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "name",
+      "version_id"
+    ],
+    "additionalProperties": false
+  },
+  "critical": true,
+  "match": {
+    "examples": [
+      "roll back my worker",
+      "restore the previous worker version"
+    ],
+    "keywords": [
+      "cloudflare",
+      "workers",
+      "rollback",
+      "restore"
+    ]
+  }
+}

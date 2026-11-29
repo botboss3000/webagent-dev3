@@ -9,6 +9,7 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 
 pub mod pages;
+pub mod workers;
 
 /// The ability id and tool folder group.
 pub const ABILITY: &str = "cloudflare";
@@ -40,7 +41,141 @@ pub const TOOLS: &[&str] = &[
     "cf_pages_env_set",
     "cf_pages_env_unset",
     "cf_pages_delete",
+    "cf_workers_list",
+    "cf_workers_get",
+    "cf_workers_pull",
+    "cf_workers_create",
+    "cf_workers_deploy",
+    "cf_workers_versions",
+    "cf_workers_rollback",
+    "cf_workers_routes",
+    "cf_workers_route_add",
+    "cf_workers_route_remove",
+    "cf_workers_domains",
+    "cf_workers_domain_add",
+    "cf_workers_domain_remove",
+    "cf_workers_subdomain",
+    "cf_workers_cron",
+    "cf_workers_cron_set",
+    "cf_workers_delete",
+    "cf_secret_set",
+    "cf_secret_list",
+    "cf_secret_delete",
 ];
+
+/// Whether `zone` is a 32-character hexadecimal zone ID.
+#[must_use]
+pub fn valid_zone(zone: &str) -> bool {
+    zone.len() == 32 && zone.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Whether `id` could be a Cloudflare version or deployment ID (hex and hyphens).
+#[must_use]
+pub fn valid_version_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+}
+
+fn account_path(account: &str, tail: &str) -> Result<String> {
+    if !valid_account(account) {
+        bail!("Invalid Cloudflare account ID");
+    }
+    Ok(format!("/accounts/{account}{tail}"))
+}
+
+/// `/accounts/{account}/workers/scripts`.
+pub fn workers_scripts_path(account: &str) -> Result<String> {
+    account_path(account, "/workers/scripts")
+}
+
+/// `/accounts/{account}/workers/scripts/{script}`.
+pub fn worker_script_path(account: &str, script: &str) -> Result<String> {
+    let base = workers_scripts_path(account)?;
+    if !workers::valid_script_name(script) {
+        bail!("Invalid Worker script name");
+    }
+    Ok(format!("{base}/{script}"))
+}
+
+/// A script setting path: `/accounts/{account}/workers/scripts/{script}/{tail}`.
+pub fn worker_path(account: &str, script: &str, tail: &str) -> Result<String> {
+    if !tail
+        .trim_matches('/')
+        .bytes()
+        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'/')
+        || tail.is_empty()
+    {
+        bail!("Invalid Worker path");
+    }
+    Ok(format!(
+        "{}/{}",
+        worker_script_path(account, script)?,
+        tail.trim_matches('/')
+    ))
+}
+
+/// `/accounts/{account}/workers/scripts/{script}/secrets/{secret}`.
+pub fn worker_secret_path(account: &str, script: &str, secret: &str) -> Result<String> {
+    if !valid_env_name(secret) {
+        bail!("Invalid secret name");
+    }
+    Ok(format!(
+        "{}/secrets/{secret}",
+        worker_script_path(account, script)?
+    ))
+}
+
+/// A secret binding name: a JavaScript identifier.
+#[must_use]
+pub fn valid_env_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+/// `/zones/{zone}/workers/routes/{id}`.
+pub fn zone_route_path(zone: &str, id: &str) -> Result<String> {
+    if !valid_version_id(id) {
+        bail!("Invalid route ID");
+    }
+    Ok(format!("{}/{id}", zone_routes_path(zone)?))
+}
+
+/// `/accounts/{account}/workers/domains/{id}`.
+pub fn worker_domain_path(account: &str, id: &str) -> Result<String> {
+    if !valid_version_id(id) {
+        bail!("Invalid custom-domain ID");
+    }
+    Ok(format!("{}/{id}", account_worker_domains_path(account)?))
+}
+
+/// `/accounts/{account}/workers/domains`.
+pub fn account_worker_domains_path(account: &str) -> Result<String> {
+    account_path(account, "/workers/domains")
+}
+
+/// `/accounts/{account}/workers/subdomain`.
+pub fn account_worker_subdomain_path(account: &str) -> Result<String> {
+    account_path(account, "/workers/subdomain")
+}
+
+/// `/zones/{zone}/workers/routes`.
+#[must_use]
+pub fn zone_routes_path(zone: &str) -> Result<String> {
+    if !valid_zone(zone) {
+        bail!("Invalid Cloudflare zone ID");
+    }
+    Ok(format!("/zones/{zone}/workers/routes"))
+}
 
 /// The longest API error text kept; longer text is cut and marked.
 pub const MAX_ERROR_CHARS: usize = 500;

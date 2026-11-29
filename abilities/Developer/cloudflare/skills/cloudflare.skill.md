@@ -77,6 +77,35 @@ A failed deploy whose outcome is unclear (timeout, connection reset) must be che
   through the vault (`cf_secret_set`), never through these tools, a file or chat.
 - Changes apply to the next deployment, not to one already live.
 
+## Workers
+
+A Worker folder holds `worker.json` (main module, compatibility date and flags, bindings)
+and its modules.
+
+- `cf_workers_list` finds scripts, the workers.dev base URL and custom domains;
+  `cf_workers_get` reads one script's settings and cron triggers.
+- `cf_workers_pull` downloads a script's text modules and writes `worker.json`; binary parts
+  are skipped, so say when a folder is incomplete.
+- `cf_workers_create` makes a new script from a folder or a template (`hello`, `json-api`,
+  `static-redirect`, `kv-cache`). It refuses an existing name.
+- `cf_workers_deploy` uploads a new version, at 100% or a smaller gradual rollout. Give the
+  previous version ID and URL, and set any declared secrets with `cf_secret_set` before
+  saying the Worker is ready.
+- `cf_workers_versions` lists versions and deployments; `cf_workers_rollback` restores one.
+- Routing: `cf_workers_routes` (`zone` is a zone ID) and `cf_workers_route_add` for routes,
+  `cf_workers_domains` and `cf_workers_domain_add` for custom hostnames,
+  `cf_workers_subdomain` for the public workers.dev URL, `cf_workers_cron` and
+  `cf_workers_cron_set` for schedules. A deploy never changes routing.
+- `cf_workers_delete` stops the script everywhere; offer removing routes first.
+
+## Secrets
+
+Secret values live in the vault. The user saves one with `request_credential` (for example
+`cf-secret-api-key`, origin `https://api.cloudflare.com`), then `cf_secret_set` writes it to
+a Worker or a Pages project with `vault_key`. `cf_secret_list` shows names only and
+`cf_secret_delete` removes one. Never place a secret in a file, a plain-text binding,
+`cf_pages_env_set`, a tool argument or chat.
+
 ## Destructive actions
 
 Rollback, deleting a deployment, removing a domain and deleting a project are critical:
