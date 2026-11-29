@@ -28,15 +28,15 @@
      (el.style.background = 'rgba(var(--brand-rgb), 0.12)'). Need a colour that
      doesn't exist? Add a token HERE (this block AND its body.light-mode twin),
      then reference it. Animated BACKGROUNDS are now drop-in plugins under
-     ui/background/<id>/ and each owns its own colour tokens in its folder CSS
-     (e.g. Stargaze's --sg-* moved to ui/background/stargaze/stargaze.css) —
+     legacy background/<id>/ and each owns its own colour tokens in its folder CSS
+     (e.g. Stargaze's --sg-* moved to legacy background/stargaze/stargaze.css) —
      derived from this palette but self-contained, so deleting a background
      folder removes its look and its tokens together. See docs/claude/ui-guidance.md.
 
      KNOWN EXCEPTIONS that deliberately own their colours and will NOT follow a
      palette swap (don't try to "fix" them): the agent-loop visualizer
-     (ui/agents/agent-loop/loop-visual.css), the terminal ANSI palette
-     (ui/shared/js/terminal.js). Full list → docs/claude/ui-guidance.md.
+     (legacy agents/agent-loop/loop-visual.css), the terminal ANSI palette
+     (legacy shared/js/terminal.js). Full list → the old UI guidance.
      ═══════════════════════════════════════════════════════════════════ */
 
   /* Brand / accent — DARK default = white */
@@ -126,7 +126,7 @@
   --fg-4: color-mix(in oklab, var(--fg-3) 70%, var(--bg-0));
 
   /* Ambient page-background glow. The animated BACKGROUNDS (starfield,
-     bullet-grid, …) are drop-in plugins under ui/background/<id>/ and carry
+     bullet-grid, …) are drop-in plugins under legacy background/<id>/ and carry
      their own colour tokens in their folder CSS — they are NOT defined here. */
   --ambient-2-rgb:  64, 64, 64;   /* 2nd page-background glow (bottom-right) */
 
@@ -151,7 +151,7 @@
   --purple-alt:   var(--purple-strong);
 
   /* Chat bubbles. The theme-following DEFAULT is derived at the bubble element
-     in ui/boot/loading-shell.css (color-mix over var(--bg-elev)), NOT here — declaring it at
+     in legacy boot/loading-shell.css (color-mix over var(--bg-elev)), NOT here — declaring it at
      :root would bake in the pre-theme panel colour (the "peach bubbles in every
      theme" bug). --user-bubble-bg / --agent-bubble-bg are left UNSET on purpose:
      the Appearance panel's "User bubble" / "Agent bubble" swatches set them only
@@ -167,7 +167,7 @@
      DEPTH KNOB: every neutral drop-shadow alpha is multiplied by
      --shadow-strength (1 = design default, 0 = flat / no depth, 2 = heavy).
      Overridable app-wide from data/config/app-settings.json (`shadow_strength`)
-     via ui/shared/js/appearance.js. The accent --shadow-glow is left unscaled
+     via legacy shared/js/appearance.js. The accent --shadow-glow is left unscaled
      (it's emphasis, like a focus ring — it should survive a "flat" setting). */
   --shadow-strength: 1;
   --shadow-rest:
@@ -298,7 +298,7 @@ body.light-mode {
   --danger-mid:   rgba(var(--danger-rgb), 0.25);
   --purple-alt:   var(--purple-strong);
 
-  /* Bubble bg left UNSET — themed default derived at the element in ui/boot/loading-shell.css. */
+  /* Bubble bg left UNSET — themed default derived at the element in legacy boot/loading-shell.css. */
   --user-bubble-border:  var(--border);
   --agent-bubble-border: var(--border);
   --chat-pill-border:    var(--border);
@@ -334,7 +334,7 @@ body {
   text-rendering: optimizeLegibility;
   /* SIZE KNOB: scale the whole UI. 1 = normal; driven by --ui-scale, which is
      overridable app-wide from data/config/app-settings.json (`ui_scale`) via
-     ui/shared/js/appearance.js. Uses `zoom` so layout (not just text) scales. */
+     legacy shared/js/appearance.js. Uses `zoom` so layout (not just text) scales. */
   zoom: var(--ui-scale, 1);
 }
 
@@ -756,7 +756,7 @@ body.light-mode .settings-menu-item:hover {
    All dropdown panels (user menu, feedback view, login) MUST share the same
    visual dimensions: 360px wide, 12px border-radius, var(--bg-elev) background,
    the global border (var(--border-width) solid var(--border)), box-shadow
-   0 8px 32px rgba(0,0,0,0.5). Keep these values in sync with ui/shell/header.css. */
+   0 8px 32px rgba(0,0,0,0.5). Keep these values in sync with legacy shell/header.css. */
 .user-dropdown-menu {
   border-radius: 12px;
   border: var(--border-width) solid var(--border);
@@ -971,7 +971,7 @@ body.light-mode *::-webkit-scrollbar-thumb:hover {
    center of the header stays free for the dedicated center logo label. Tapping
    it reopens whichever main panel page was opened last (Sessions by default),
    with the label showing that page's name (wired in
-   ui/shared/js/mobile-navigation.js) — an interactive target, never
+   legacy shared/js/mobile-navigation.js) — an interactive target, never
    decorative. max-width + ellipsis keep a long page name from crowding the
    center slot. */
 .mobile-back-main-btn {
@@ -1291,7 +1291,7 @@ body.app-restricted.mobile-mode .mobile-nav-items { display: none; }
   background: rgba(var(--brand-rgb),0.08);
 }
 /* Admin Tools is an admin-only page. It stays hidden until the post-login
-   admin check (ui/shared/js/left-login.js → main.js _applyAdminToolsVisibility)
+   admin check (legacy shared/js/left-login.js → main.js _applyAdminToolsVisibility)
    adds `is-admin` to <body>. Hidden-by-default means a non-admin never sees a
    flash of it, and the !important survives any header re-paint that re-creates
    the tab. The matching <select> option is hidden/disabled the same way. */

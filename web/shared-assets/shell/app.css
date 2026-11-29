@@ -1,5 +1,5 @@
 /* V3 uses the v2 header and panel mounts with its own Rust API wiring. */
-/* SISTER-PANEL: floating-menu styles ported from ui/main-panel/admin-tools/files.css.
+/* SISTER-PANEL: floating-menu styles ported from legacy main-panel/admin-tools/files.css.
    The body portal is shared by ability/skill/tool controls, even without File Manager. */
 body {
   --files-bg-menu: var(--bg-1);
@@ -242,7 +242,7 @@ body #app-restricted-overlay {
 }
 /* Shared desktop scrollbar: a persistent 6px rounded thumb on a transparent
    track in every browser. Chromium/Safari draw it from the layer below; desktop
-   Firefox draws the same thumb (.wa-scrollbar) from /ui/shared/scrollbars/scrollbars.js.
+   Firefox draws the same thumb (.wa-scrollbar) from legacy shared/scrollbars/scrollbars.js.
    Layered !important outranks every unlayered !important, so page-specific
    widths and colours yield. Bars hidden with scrollbar-width:none stay hidden,
    and touch devices keep their native bars. */

@@ -1,4 +1,4 @@
-/* The boot curtain, copied from ui/boot/boot.css; initial-paint scene, the app cannot paint until it lifts. */
+/* The boot curtain, copied from the old boot stylesheet; initial-paint scene, the app cannot paint until it lifts. */
 body.is-booting > :not(#boot-curtain):not(#cursor-glow):not(script) {visibility:hidden !important}
 /* The boot scene is black in every theme; boot.js fades it out over the revealed app. */
 #boot-curtain {position:fixed;inset:0;z-index:2147483600;background:#000;overflow:hidden}

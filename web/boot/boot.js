@@ -1,5 +1,5 @@
 "use strict";
-// The boot curtain, copied from ui/boot/boot.js for the new shell (web/index.html). The shell calls
+// The boot curtain, copied from the old boot script for the new shell (web/index.html). The shell calls
 // window.__boot.reveal() once its first page has drawn, or when it shows the sign-in screen instead.
 // Reuse the v2 renderer unchanged; the v3 scene owns its boot-only lifetime.
 window.WA_BG?.whenReady('bullet-grid', function (renderer) {

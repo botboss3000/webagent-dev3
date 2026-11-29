@@ -105,7 +105,7 @@ body {
     to { background-position: 0 0; }
 }
 
-/* COLOR SCHEME → ui/shared/css/design-system.css (single source of truth).
+/* COLOR SCHEME → legacy shared/css/design-system.css (single source of truth).
    No raw hex/rgb here: use var(--brand) / var(--accent) / var(--accent-hover) for
    the brand accent, rgba(var(--brand-rgb), a) for any accent opacity, var(--success|
    warning|danger) (or rgba(var(--*-rgb), a)) for status, var(--purple) for the 2nd hue.
@@ -132,7 +132,7 @@ body {
 
 /* ── Debug Console Log Panel ─────────────────────────────────────────────── */
 /* Body becomes a flex column so the panel sits below the stage in normal flow,
-   rather than overlay-fixed over the chat footer. html (ui/shell/layout.css) is already
+   rather than overlay-fixed over the chat footer. html (legacy shell/layout.css) is already
    display:flex;flex-direction:column — body fills it and passes the flex down. */
 body {
   display: flex;
