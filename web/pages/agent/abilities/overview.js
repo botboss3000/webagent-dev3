@@ -1,4 +1,4 @@
-// Ported from ui/main-panel/agents/js/tab-abilities.js: v2 chart markup and radial interactions.
+// Ported from legacy main-panel/agents/js/tab-abilities.js: v2 chart markup and radial interactions.
 export function buildAbilitiesOverview() {
   const overview = document.createElement('section');
   overview.className = 'agent-abilities-overview';

@@ -1,5 +1,5 @@
 // Shared optional touch feedback.
-import {createTouchVibration} from '../../../../ui/chat/widget/window.js';
+import {createTouchVibration} from '../../../chat/widget/window.js';
 let config = null;
 
 /** Accepts one stage object; malformed stages are ignored. */

@@ -1,4 +1,4 @@
-// Dashboard, moved from ui/main-panel/Administrator/app/pages/dashboard/ (its old page.js is now
+// Dashboard, moved from legacy main-panel/Administrator/app/pages/dashboard/ (its old page.js is now
 // dashboard-page.js, which the old App page imports directly). Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';

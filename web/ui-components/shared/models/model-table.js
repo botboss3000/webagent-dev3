@@ -9,7 +9,7 @@ import { modelAddGuard } from './model-add-guard.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 import { createEffortSlider, modelEfforts } from './effort-slider.js';
 
-// COLOR SCHEME → ui/shared/css/design-system.css (single source of truth).
+// COLOR SCHEME → legacy shared/css/design-system.css (single source of truth).
 // Don't write hex/rgb colour literals when styling elements. CSS variables resolve
 // inside inline styles, so use e.g. el.style.background = 'rgba(var(--brand-rgb), 0.12)'.
 
@@ -17,8 +17,8 @@ import { createEffortSlider, modelEfforts } from './effort-slider.js';
  * Shared LLM model-table component — the "Models" configurator + saved-models
  * list (Text / Vision / Image capability columns + token usage) used in TWO places:
  *
- *   • Admin → Agent Settings → Models   (ui/admin-tools/instances/app-config/agent-settings/agent-settings.js)
- *   • Agent card → Config tab → LLM     (ui/main-panel/agents/js/tab-config.js)
+ *   • Admin → Agent Settings → Models   (legacy admin-tools/instances/app-config/agent-settings/agent-settings.js)
+ *   • Agent card → Config tab → LLM     (legacy main-panel/agents/js/tab-config.js)
  *
  * ╔══════════════════════════════════════════════════════════════════════════╗
  * ║  SISTER-PANEL: MODEL-TABLE — these two mounts MUST stay mirrored in look   ║
@@ -31,7 +31,7 @@ import { createEffortSlider, modelEfforts } from './effort-slider.js';
  * The markup (configurator rows + advanced row) is built here, not in HTML, so
  * the single source of truth is one file. All DOM refs are instance-scoped
  * closures (NO document.getElementById) so two instances never collide on ids.
- * Styling reuses the app-wide `.ac-*` model-table classes in ui/shared/models/model-table.css.
+ * Styling reuses the app-wide `.ac-*` model-table classes in legacy shared/models/model-table.css.
  *
  * Contract — mountModelTable(host, opts) → { reload(), destroy(), getState() }
  *   opts.adapter (required):
@@ -169,7 +169,7 @@ function numericCost(value) {
 // checkbox is disabled and a hazard triangle drops on TOP of it (blocking a
 // second click) while the save runs. The ONLY way to reverse the change is a
 // deliberate LONG-PRESS of that triangle — the same hold-to-confirm affordance
-// the delete buttons use (ui/shared/js/admin-ability-table.js) — which reverts
+// the delete buttons use (legacy shared/js/admin-ability-table.js) — which reverts
 // the box and persists the reverted value. Once the save lands (or the hold
 // cancels it) the triangle settles to the shared green ✓ / orange ⚠ save overlay
 // (dom-utils `_flashSaveCheck`), so it still speaks the app-wide save language.
@@ -267,7 +267,7 @@ function guardCapToggle(cb, { writeFlag, save, afterChange }) {
 
 /* CAPABILITY-FLAGS — the single capability list for the whole app.
    The primary model table's Flags column (below) and the Free Model Ranking
-   capability column (ui/main-panel/app/settings/agent-settings/agent-settings.js)
+   capability column (legacy main-panel/app/settings/agent-settings/agent-settings.js)
    render the SAME squares from this one list, so the two can never disagree about
    what "Vision" or "Voice" means. Fields:
    [symbol, label, tooltip, primaryKey, capKey, onByDefault]
@@ -514,7 +514,7 @@ export function mountModelTable(host, opts = {}) {
 
   // CHEVRON-CONSISTENCY: Provider's in-field dropdown arrow and every
   // prompt-injection-row expander below use this exact 16px / 1.8-stroke glyph.
-  // Provider rotates it 90° in CSS (see `.ac-model-search-chevron` in ui/shared/models/model-table.css)
+  // Provider rotates it 90° in CSS (see `.ac-model-search-chevron` in legacy shared/models/model-table.css)
   // so the right-pointing row chevron reads as down; Model Name intentionally
   // has no chevron because its catalog is a persistent inline panel.
   const ROW_CHEVRON_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>';
@@ -2222,7 +2222,7 @@ export function mountModelTable(host, opts = {}) {
     // format for this entire panel: a muted grey label followed by the value in
     // the bright detail tone. Specs, token usage + cost, capabilities and the
     // editable Display name all render through these two helpers, so a new field
-    // can never grow its own look. Styles: MODEL-META-LINES in ui/shared/models/model-table.css.
+    // can never grow its own look. Styles: MODEL-META-LINES in legacy shared/models/model-table.css.
     const metaLine = (label, valueHtml) =>
       `<div class="ac-model-meta-line"><span class="ac-model-meta-k">${esc(label)}</span> ${valueHtml}</div>`;
     const metaValue = (text, cls) => `<span class="ac-model-meta-v${cls || ''}">${esc(text)}</span>`;

@@ -1,4 +1,4 @@
-// Builds, moved from ui/main-panel/Administrator/builds/ (with app/builds.js and the scheduler
+// Builds, moved from legacy main-panel/Administrator/builds/ (with app/builds.js and the scheduler
 // panel); that folder now holds a stub that re-exports this start. Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';

@@ -1,4 +1,4 @@
-// App settings, moved from ui/main-panel/Administrator/app/pages/settings/ (its old page.js is now
+// App settings, moved from legacy main-panel/Administrator/app/pages/settings/ (its old page.js is now
 // settings-page.js, which the old App page imports directly). Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';

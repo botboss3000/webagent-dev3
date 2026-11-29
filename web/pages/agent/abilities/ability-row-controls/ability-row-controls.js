@@ -1,6 +1,6 @@
 'use strict';
 // SISTER-PANEL: AGENT-ABILITY-TABLE. Actual v2 dom-utils row/menu builders.
-// Keep these copies synchronized with ui/shared/js/dom-utils.js; v3 saves are supplied as callbacks.
+// Keep these copies synchronized with legacy shared/js/dom-utils.js; v3 saves are supplied as callbacks.
 // Credential and tool-editor workflows remain unported; callers do not enable their options.
 import { _markSaving, _flashSaveCheck } from '../../../../ui-components/shared/models/dom-utils.js';
 import {requestTouchVibration} from '../../../../ui-components/shared/vibrate/vibrate.js';

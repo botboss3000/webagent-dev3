@@ -1,4 +1,4 @@
-// All sessions, moved from ui/main-panel/agents/pages/sessions/ (the old shell imports
+// All sessions, moved from legacy main-panel/agents/pages/sessions/ (the old shell imports
 // mount.js from here). Until the new chat panel opens conversations, a session opens in /app.
 
 import { api } from '../../shell/api.js';
@@ -7,7 +7,7 @@ import { mountPageAssets } from '../../shell/page-assets.js';
 export const meta = { title: 'All sessions', legacyIds: ['tab-agents'], fullBleed: true };
 
 const SHARED = '../../ui-components/shared/';
-const DROPDOWN = '../../../ui/chat/controls/session-dropdown/';
+const DROPDOWN = '../../chat/controls/session-dropdown/';
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url, {

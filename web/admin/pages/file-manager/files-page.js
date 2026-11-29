@@ -1,7 +1,7 @@
 'use strict';
 
 // ── FEATURE: File Manager (Explorer admin sub-view) ───────────────────────
-// FILE: ui/main-panel/explorer/explorer-view.js
+// FILE: legacy main-panel/explorer/explorer-view.js
 //
 // Self-contained Explorer / File Manager drop-in. Owns everything file-side:
 // the directory tree, breadcrumb, file tabs + editor panes, markdown preview,
@@ -15,7 +15,7 @@
 //
 // Lifecycle: this module was once its own main-panel page (explorer/page.json,
 // startView()/stopView()); that descriptor is now gone. It is embedded as a TAB
-// inside the Instances page's "This device" tile (ui/main-panel/app/),
+// inside the Instances page's "This device" tile (legacy main-panel/app/),
 // which dynamically imports it and calls startView()/stopView() — plus
 // resetExplorerForRemount() before a fresh mount — to show the File Manager
 // between Dashboard and Settings. The exported hooks are unchanged.
@@ -1456,7 +1456,7 @@ async function toggleDir(node, path, depth) {
 
 // Phantom shimmer rows for the file tree while /tree loads — indented bars that
 // echo the tree's shape instead of a plain "Loading…" line. `.sk-shimmer` (the
-// animated fill) is shared in ui/shared/skeleton/skeleton.css.
+// animated fill) is shared in legacy shared/skeleton/skeleton.css.
 function _treeSkeletonHtml(rows = 9) {
   // [indent-level, bar-width%] — a plausible folder/file mix.
   const shape = [[0, 62], [1, 48], [1, 70], [2, 40], [0, 55], [1, 66], [1, 44], [0, 72], [1, 50]];
@@ -3374,7 +3374,7 @@ export function stopView() {
 // Re-arm the one-time init guard so a RE-MOUNT into a fresh container re-wires
 // its (fresh) toolbar and restores persisted state. The File Manager is now
 // embedded as a tab inside the Instances page, where the host is created/destroyed
-// on each tile open — see ui/main-panel/app/instances.js _unmountFileManager.
+// on each tile open — see legacy main-panel/app/instances.js _unmountFileManager.
 // The standalone main-panel page usage never calls this: its #tab-explorer mount
 // persists, so _explInit stays true and listeners are never double-wired.
 export function resetExplorerForRemount() {

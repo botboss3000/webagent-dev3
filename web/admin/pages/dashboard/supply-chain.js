@@ -62,7 +62,7 @@ export function prepareBrief(view){
   'Please: open an ordinary broker task (build_work begin, broker_id new) and propose the smallest version bumps that',
   'clear these: Cargo.lock crate updates for cargo findings, the container base image or its Debian packages for',
   'api/loop/gate findings (first check the Blocker board and the Builds page for an open base-image task and work with',
-  'it instead of duplicating it), and ui/vendor plus ui/vendor/package-lock.json for UI libraries. Run the normal',
+  'it instead of duplicating it), and web/vendor plus web/vendor/package-lock.json for UI libraries. Run the normal',
   'checks and release it like any change, then report the commit and which findings remain. Do not change the scanner.'].join('\n');
 }
 

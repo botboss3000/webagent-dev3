@@ -1,4 +1,4 @@
-// Wiki, moved from ui/main-panel/wiki/ (that folder now holds a stub that re-exports this
+// Wiki, moved from legacy main-panel/wiki/ (that folder now holds a stub that re-exports this
 // start). Everyone sees it, not just administrators.
 
 import { mountPageAssets } from '../../shell/page-assets.js';

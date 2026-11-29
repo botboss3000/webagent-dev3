@@ -1,4 +1,4 @@
-// Host Admin, moved from ui/main-panel/Administrator/host-admin/ (that folder now holds a stub
+// Host Admin, moved from legacy main-panel/Administrator/host-admin/ (that folder now holds a stub
 // that re-exports this start). Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';

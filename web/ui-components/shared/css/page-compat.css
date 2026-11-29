@@ -1,8 +1,8 @@
-/* Generated from the old global sheets (ui/shared/css/design-system.css, ui/shell/layout.css, ui/shell/app.css, ui/main-panel/Administrator/app/app-page.css) for pages ported from ui/.
+/* Generated from the old global sheets (legacy shared/css/design-system.css, legacy shell/layout.css, legacy shell/app.css, legacy main-panel/Administrator/app/app-page.css) for pages ported from the old UI.
    The old pages style their buttons, cards, chips and switches through these sheets, which the
    new shell does not load. Rules apply only inside the page area (#page-body) and never inside
    the chat surface; shell-level rules (body, header, chat, sidebar) are dropped, and only the
-   colour tokens the new tokens.css lacks are added. Regenerate rather than edit; remove with ui/. */
+   colour tokens the new tokens.css lacks are added. Regenerate rather than edit; remove with the old UI. */
 
 :root {
   --brand-rgb: 255, 255, 255;

@@ -61,9 +61,9 @@ test('uncertain transport preserves request identity and refreshes before retry'
 
 test('queue preview renders bounded conflict evidence without writes',async()=>{
   const f=fixture('queued',['job'],{status:'conflicts',truncated:true,peers:[
-    {job_id:'peer/unsafe',reason:'Conflicting edits',conflict_count:1,paths:['ui/<script>.js'],paths_truncated:true}
+    {job_id:'peer/unsafe',reason:'Conflicting edits',conflict_count:1,paths:['web/<script>.js'],paths_truncated:true}
   ]});await flush();
-  assert(f.find(node=>node.textContent==='Conflicting files: ui/<script>.js (more files omitted)'));
+  assert(f.find(node=>node.textContent==='Conflicting files: web/<script>.js (more files omitted)'));
   assert.equal(f.find(node=>node.textContent==='peer/unsafe').href,'/app?tab=builds&job_id=peer%2Funsafe');
   assert(f.find(node=>String(node.textContent||'').includes('Partial queue preview')));
   assert.equal(f.calls.filter(c=>c.options.method==='POST').length,0);f.dispose();

@@ -106,7 +106,7 @@ function serve() {
     const path = new URL(req.url, 'http://x').pathname;
     if (path === '/') { res.setHeader('content-type', 'text/html'); res.end(html); return; }
     if (path === '/fixture.js') { res.setHeader('content-type', 'text/javascript'); res.end(fixture); return; }
-    if (!path.startsWith('/ui/') && !path.startsWith('/web/')) { res.statusCode = 404; res.end(); return; }
+    if (!path.startsWith('/web/')) { res.statusCode = 404; res.end(); return; }
     try {
       const body = await fs.readFile(new URL('.' + path, root));
       res.setHeader('content-type', path.endsWith('.css') ? 'text/css' : 'text/javascript');

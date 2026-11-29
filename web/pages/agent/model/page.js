@@ -2,7 +2,7 @@
 import { mountModelTable } from '../../../ui-components/shared/models/model-table.js';
 import { initModelAnalytics } from '../../../ui-components/shared/models/model-analytics.js';
 import { createModelAdapter, usageFetch } from '../../../ui-components/shared/models/v3-adapter.js';
-import { showNotification } from '../../../../ui/chat/core/chat-action-panel.js';
+import { showNotification } from '../../../chat/core/chat-action-panel.js';
 
 // Agent Models mount: analytics sibling + shared model table, through the agent catalog adapter.
 export async function mountSelectionTable(host,{request,agentId,onAssignment}) {

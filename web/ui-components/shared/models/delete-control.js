@@ -10,12 +10,12 @@ import { icon } from './icons.js';
  * SINGLE source of truth for that interaction and is shared by THREE call sites
  * that must stay in sync. Grep `SHARED-DELETE-CONTROL` to find them:
  *
- *   1) Chat header session menu  →  ui/chat/js/session-core.js + session-init.js
+ *   1) Chat header session menu  →  legacy chat/js/session-core.js + session-init.js
  *        - the trash button on every session row in the dropdown
  *        - the trash button in the chat header itself (#session-delete-header)
- *   2) Agents page agent card    →  ui/main-panel/agents/js/view.js
+ *   2) Agents page agent card    →  legacy main-panel/agents/js/view.js
  *        - the trash button on each custom agent's card
- *   3) Agents page Config tab    →  ui/main-panel/agents/js/tab-config.js
+ *   3) Agents page Config tab    →  legacy main-panel/agents/js/tab-config.js
  *        - the "Delete agent" button at the top of the Config tab (soft-delete
  *          to the recycling bin, sessions included)
  *

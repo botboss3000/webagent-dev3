@@ -52,7 +52,7 @@ body.light-mode .ac-info-banner { background: var(--bg-1); border-left-color: va
    ║  >>> If you restyle these groups, change them HERE only. Do not fork    ║
    ║  >>> per-page copies — every page reads from this single block so the   ║
    ║  >>> whole app stays visually coherent. The matching markup contract    ║
-   ║  >>> is documented in ui/main-panel/app/settings/pages/agent-tools.html (search   ║
+   ║  >>> is documented in legacy main-panel/app/settings/pages/agent-tools.html (search   ║
    ║  >>> "COLLAPSIBLE SECTION PATTERN").                                    ║
    ║                                                                        ║
    ║  STICKY-NAV PAGES (App/Agent Settings · Data Management · Features —    ║

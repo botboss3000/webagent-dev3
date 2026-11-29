@@ -1,4 +1,4 @@
-// Functions, moved from ui/main-panel/Administrator/app/pages/functions/ (its old page.js is now
+// Functions, moved from legacy main-panel/Administrator/app/pages/functions/ (its old page.js is now
 // functions-page.js, which the old App page imports directly). Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';

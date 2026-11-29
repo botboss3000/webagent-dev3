@@ -31,7 +31,7 @@
  *
  * AUTOMATIONS_CONFIG is retained for reference only — Automations is no longer
  * offered by the sessions switcher; it is its own dashboard embedded in the
- * Agents page (ui/main-panel/agents/automations, rendered by js/automations.js).
+ * Agents page (legacy main-panel/agents/automations, rendered by js/automations.js).
  *
  * The JSON files in data/config/data.*.json are REFERENCE COPIES — they are
  * NOT the runtime source. The runtime is this file.

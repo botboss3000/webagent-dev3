@@ -1,4 +1,4 @@
-// Notifications, moved from ui/main-panel/notifications/ (that folder now holds a stub that
+// Notifications, moved from legacy main-panel/notifications/ (that folder now holds a stub that
 // re-exports this start). The administrator alerts section loads from web/admin/notifications/.
 
 import { mountPageAssets } from '../../shell/page-assets.js';

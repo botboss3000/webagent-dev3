@@ -1,4 +1,4 @@
-/* Moved from the app-wide stylesheets (ui/shared/css/app1-3.css, index.css) in their
+/* Moved from the app-wide stylesheets (legacy shared/css/app1-3.css, index.css) in their
    original order; linked from index.html where that sheet loaded. */
 /* ── Skeleton loading placeholders (shared) ─────────────────────────────────
    Phantom "shimmer" shapes shown while a page's data loads, so the layout has
@@ -12,7 +12,7 @@
    gradient is built from design-system elevation vars, so it works in dark and
    light with no per-page colours.
 
-   The Agents page (ui/main-panel/agents/agents.css) was the original home of
+   The Agents page (legacy main-panel/agents/agents.css) was the original home of
    `.sk-shimmer`; its `.agent-skeleton .sk-icon/.sk-lines/.sk-line` LAYOUT stays
    page-local, but the shimmer paint + keyframe were promoted HERE. */
 .sk-shimmer {

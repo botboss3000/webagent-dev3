@@ -5,7 +5,7 @@
 // styles are in controls.css beside this file (loaded by index.html for every page).
 //
 // A control only draws itself and reports changes through onChange. Saving, rows,
-// labels and errors belong to the caller (ui/shared/config-rows/ for setting rows).
+// labels and errors belong to the caller (legacy shared/config-rows/ for setting rows).
 // Each returns {element, input, getValue, setValue, setDisabled}: element goes in the
 // page, input is the focusable part.
 

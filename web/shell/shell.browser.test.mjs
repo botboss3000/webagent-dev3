@@ -141,11 +141,10 @@ function startServer(admin, missing = []) {
         }),
       );
     }
-    // Moved pages may still import the old chat code from ui/ (see web/README.md).
-    const top = url.pathname.startsWith('/web/') ? WEB : url.pathname.startsWith('/ui/') ? path.join(WEB, '..', 'ui') : null;
+    const top = url.pathname.startsWith('/web/') ? WEB : null;
     if (!top) return send(404, '{"error":"not found"}');
 
-    const relative = url.pathname.replace(/^\/(?:web|ui)\//, '') || 'index.html';
+    const relative = url.pathname.replace(/^\/web\//, '') || 'index.html';
     const file = path.join(top, relative);
     if (!file.startsWith(top)) return send(403, '{"error":"forbidden"}');
     try {

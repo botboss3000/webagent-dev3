@@ -22,7 +22,7 @@ export async function renderEmbedSettings(host,request,{agentId}){
  form.register('allowed_origins');form.set('allowed_origins',origins.value,true);origins.addEventListener('input',()=>form.set('allowed_origins',origins.value));
  const hint=document.createElement('p');hint.className='ac-hint';hint.textContent='Allow exact website origins. Agent, account and tool policies govern chat actions. Appearance and launcher choices use chat.json → chat_widget.';
  section.append(origins,hint);form.attach();
- const snippet=document.createElement('pre');snippet.style.whiteSpace='pre-wrap';snippet.textContent='<script src="'+location.origin+'/ui/embed/loader.js" data-agent="'+agentId+'" async></script>';
+ const snippet=document.createElement('pre');snippet.style.whiteSpace='pre-wrap';snippet.textContent='<script src="'+location.origin+'/web/embed/loader.js" data-agent="'+agentId+'" async></script>';
  section.append(snippet);
 }
 // Describes the agent owner's widget plan: included, not included, or the one-time trial with its end date.

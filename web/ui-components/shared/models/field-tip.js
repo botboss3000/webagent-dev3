@@ -8,7 +8,7 @@
 // affordance the App Settings → Deploy form grew per-field (where to find a
 // value / how to choose); factored out here so any config form can reuse it.
 //
-// The bubble's look lives in ui/shared/models/field-tip.css (.ac-field-tip + .ac-tip-pop
+// The bubble's look lives in legacy shared/models/field-tip.css (.ac-field-tip + .ac-tip-pop
 // + .ac-tip-gallery + .ac-tip-lightbox) — the single source of truth, themed for
 // dark + light. Don't restyle here.
 //
@@ -17,8 +17,8 @@
 //   label.appendChild(tipBadge('Plain-text help.'));
 //   label.appendChild(tipBadge({ html: '<b>Steps…</b>', wide: true }));   // rich
 //   label.appendChild(tipBadge({ html: '<b>Steps…</b>',
-//                                images: ['/ui/.../step1.png',
-//                                         { src: '/ui/.../step2.png', alt: '…' }] }));
+//                                images: ['/example/step1.png',
+//                                         { src: '/example/step2.png', alt: '…' }] }));
 //
 // `tip` is either a plain string or an object { html, wide, images }:
 //   • html   — trusted markup (numbered <ol>, <b>, <code>…). The bubble is

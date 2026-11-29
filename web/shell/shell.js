@@ -286,7 +286,7 @@ async function loadPage(specifier, key) {
   return state.pages.get(key);
 }
 
-/* A page moved from ui/ starts once in its own mount, which is shown again on later visits. */
+/* A page moved from the old ui starts once in its own mount, which is shown again on later visits. */
 async function showMounted(body, page, current) {
   const key = state.keys.get(page);
   let mount = state.mounts.get(key);
@@ -387,7 +387,7 @@ async function renderRoute() {
 }
 
 /* ── Boot ── */
-/* Code ported from ui/ writes Lucide placeholders (<i data-lucide="bot">) and relied on the old
+/* Code ported from the old UI writes Lucide placeholders (<i data-lucide="bot">) and relied on the old
    shell to draw them; one observer draws any that appear, batched to one pass per frame. */
 function drawLucideIcons() {
   if (!window.lucide?.createIcons) return;
@@ -407,7 +407,7 @@ async function boot() {
   const { gate } = await import('./sign-in/sign-in.js');
   if (await gate()) {
     // Signed out: this browser's saved conversations go, as the old shell's sign-out did.
-    void import('../../ui/chat/core/conversation-cache.js').then((cache) => cache.clearConversations());
+    void import('../chat/core/conversation-cache.js').then((cache) => cache.clearConversations());
     window.__boot?.reveal();
     return;
   }
@@ -487,7 +487,7 @@ async function boot() {
   // The Manage account page reports a sign-out (password change, own sign-in revoked);
   // reloading drops every mounted page and shows the signed-out shell.
   window.addEventListener('v3-account-signed-out', async () => {
-    const cache = await import('../../ui/chat/core/conversation-cache.js');
+    const cache = await import('../chat/core/conversation-cache.js');
     await cache.clearConversations().catch(() => {});
     window.location.reload();
   });

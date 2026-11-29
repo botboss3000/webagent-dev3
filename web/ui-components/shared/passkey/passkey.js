@@ -1,7 +1,7 @@
 'use strict';
 // Passkeys in the browser: turn the server's options (base64url text) into what
 // navigator.credentials needs, and the browser's answer back into JSON for the server. Used by
-// the sign-in page in ui/shell (button and username autofill), the second sign-in step and the
+// the sign-in page in the old shell (button and username autofill), the second sign-in step and the
 // Account page. Passkeys need a secure page on a domain name; where the browser has no
 // WebAuthn (some app shells, plain HTTP) every passkey control stays hidden and codes remain.
 

@@ -1,4 +1,4 @@
-// Modules, moved from ui/main-panel/Administrator/app/pages/modules/ (its old page.js is now
+// Modules, moved from legacy main-panel/Administrator/app/pages/modules/ (its old page.js is now
 // modules-page.js, which the old App page imports directly). Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';

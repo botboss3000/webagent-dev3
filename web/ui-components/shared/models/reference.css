@@ -1,5 +1,5 @@
 /* Models pages only (agent Model page, App → Model Catalog): the rules these pages add on
-   top of ui/shared/models/model-table.css, which every page already loads. Loaded after
+   top of legacy shared/models/model-table.css, which every page already loads. Loaded after
    it, so a rule here wins over the model-table.css rule with the same selector. */
 .ac-model-add-control[hidden] { display: none !important; }
 .ac-model-item-selectable { cursor: pointer; }

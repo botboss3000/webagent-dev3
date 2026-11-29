@@ -1,5 +1,5 @@
 // One agent's pages: a tab row from catalog.json and the selected page below it, at
-// #/agents/<id>/<page>. The pages moved here from ui/main-panel/agents/pages/; the old shell
+// #/agents/<id>/<page>. The pages moved here from legacy main-panel/agents/pages/; the old shell
 // imports the same render functions. Operator pages ("operator": true) show only to the
 // agent's managers, owner pages ("owner": true) to its owner and administrators; the server
 // refuses everyone else as well.

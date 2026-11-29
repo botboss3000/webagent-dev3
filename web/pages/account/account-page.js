@@ -1,4 +1,4 @@
-// Manage account, moved out of ui/shell/app.js so the old and the new shell run one copy.
+// Manage account, moved out of legacy shell/app.js so the old and the new shell run one copy.
 // The page talks to whichever shell holds it through window events:
 //   v3-account-signed-out {message}  this browser was signed out (password change, own sign-in revoked)
 //   v3-account-profile    {profile}  username or display name saved

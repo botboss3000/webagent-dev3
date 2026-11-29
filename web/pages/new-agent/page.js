@@ -1,4 +1,4 @@
-// New agent, moved from ui/main-panel/agents/pages/create/ (the old shell imports
+// New agent, moved from legacy main-panel/agents/pages/create/ (the old shell imports
 // create-page.js from here). A created agent opens on the page it needs next.
 
 import { api } from '../../shell/api.js';

@@ -4,7 +4,7 @@
 // instead of letting the browser leave the page, so back closes the surface and the
 // page behind it stays where it was.
 //
-// Ported from ui/shared/history-back/history-back.js. The shell's single popstate
+// Ported from legacy shared/history-back/history-back.js. The shell's single popstate
 // listener (web/shell/shell.js) asks consumeBack() first; nothing claims a press by
 // itself, so a surface opts in only while it is open.
 

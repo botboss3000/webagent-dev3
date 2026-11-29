@@ -1,4 +1,4 @@
-/* Moved from the app-wide stylesheets (ui/shared/css/app1-3.css, index.css) in their
+/* Moved from the app-wide stylesheets (legacy shared/css/app1-3.css, index.css) in their
    original order; linked from index.html where that sheet loaded. */
 /* ── Model list panel (footer model button) ─────────────────────────────
    Reuses .chat-skill-picker base (position, border, shadow, max-height).

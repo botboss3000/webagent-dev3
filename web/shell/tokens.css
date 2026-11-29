@@ -1,6 +1,6 @@
 /* WebAgent web/ design tokens.
-   Started as a copy of ui/shared/css/design-system.css; web/ owns its palette and never
-   imports /ui/. Fonts are system stacks because web/ ships no binaries.
+   Started as a copy of legacy shared/css/design-system.css; web/ owns its palette and never
+   imports /legacy. Fonts are system stacks because web/ ships no binaries.
 
    Palette: each theme sets three base colours (--bg-0 page, --fg-1 text, --brand) plus
    mix strengths; every other surface, border, text and accent colour is computed from them,

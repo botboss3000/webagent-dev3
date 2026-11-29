@@ -1,8 +1,8 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-const source=fs.readFileSync(path.join(__dirname,'../ui/chat/core/administrator-notices.js'),'utf8');
-function load(){const ctx={};vm.createContext(ctx);vm.runInContext(fs.readFileSync(path.join(__dirname,'../ui/chat/core/notification-panel.js'),'utf8').replaceAll('export function','function')+'\n'+source.replace(/^import .*;\n/m,'').replaceAll('export function','function'),ctx);return ctx;}
+const source=fs.readFileSync(path.join(__dirname,'../web/chat/core/administrator-notices.js'),'utf8');
+function load(){const ctx={};vm.createContext(ctx);vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/chat/core/chat-action-panel.js'),'utf8').replaceAll('export function','function')+'\n'+source.replace(/^import .*;\n/m,'').replaceAll('export function','function'),ctx);return ctx;}
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 const flush=async()=>{for(let i=0;i<4;i++)await new Promise(setImmediate);};
 const notice=(sha='a')=>({notice:{snapshot_sha256:sha.repeat(64),dirty:true,ahead:0,observed_at:123,notification:'Repository changed. Review before editing.'}});
@@ -61,7 +61,7 @@ test('chat client clears timer and stale EventSource epoch while preserving note
  ctx.document={getElementById:id=>id==='chat-toggle-btn'?button:null};
  ctx.EventSource=Events;
  ctx.createAdministratorNotices=args=>load().createAdministratorNotices({...args,...timer,render:()=>{}});
- const clientSource=fs.readFileSync(path.join(__dirname,'../ui/chat/core/client.js'),'utf8')
+ const clientSource=fs.readFileSync(path.join(__dirname,'../web/chat/core/client.js'),'utf8')
  .replace(/^import .*;\n/m,'').replace('export function','function');
  vm.runInContext(clientSource,ctx);
  const client=ctx.createChatClient({request:async url=>url.endsWith('/administrator/notices')?{notice:null}:{last_seq:0,messages:[],runs:[]},

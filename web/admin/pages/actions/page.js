@@ -1,4 +1,4 @@
-// Actions, moved from ui/main-panel/Administrator/app/pages/actions/ (its old page.js is now
+// Actions, moved from legacy main-panel/Administrator/app/pages/actions/ (its old page.js is now
 // actions-page.js, which the old App page imports directly). Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';

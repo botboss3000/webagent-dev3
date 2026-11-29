@@ -1,6 +1,6 @@
 'use strict';
 
-// COLOR SCHEME → ui/shared/css/design-system.css (single source of truth).
+// COLOR SCHEME → legacy shared/css/design-system.css (single source of truth).
 // Don't write hex/rgb colour literals when styling elements. CSS variables resolve
 // inside inline styles, so use e.g. el.style.background = 'rgba(var(--brand-rgb), 0.12)'
 // or el.style.color = 'var(--accent)'. New colour? Add a token to the palette there first.
@@ -1068,7 +1068,7 @@ function drawGraph(rootEl, g) {
 }
 
 // Reused by the Instances page's "Local changes" card (This device Overview) to
-// render the commit graph in a second location — see ui/admin-tools/instances/
+// render the commit graph in a second location — see legacy admin-tools/instances/
 // instances.js (_gitGraphSectionHtml / _wireGitGraph). Keep these in sync when
 // the graph renderer changes.
 export { renderGraphRow, drawGraph, GRAPH_LANE_W, GRAPH_ROW_H };

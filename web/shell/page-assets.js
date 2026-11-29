@@ -1,9 +1,9 @@
-// Loads a page's own HTML partial and stylesheets from beside its module. Pages moved from ui/
+// Loads a page's own HTML partial and stylesheets from beside its module. Pages moved from the old UI
 // call this from their start(mount), so the old shell (through the one-line stub left in
-// ui/main-panel/<page>/) and the new shell mount the same single copy the same way.
+// legacy main-panel/<page>/) and the new shell mount the same single copy the same way.
 
 // The old shell keeps page styles ahead of its own app.css, as its catalog loader did.
-const OLD_SHELL_CSS = 'link[href^="/ui/shell/app.css"]';
+const OLD_SHELL_CSS = 'link[href^="/web/shared-assets/shell/app.css"]';
 
 export async function mountPageAssets(mount, base, { html, css = [] } = {}) {
   for (const name of css) {

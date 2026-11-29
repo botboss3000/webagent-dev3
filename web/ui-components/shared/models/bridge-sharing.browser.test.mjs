@@ -9,7 +9,7 @@ const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
 const server=http.createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://localhost').pathname;
-  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/ui/shared/css/design-system.css"><link rel="stylesheet" href="/web/ui-components/shared/models/model-table.css"><link rel="stylesheet" href="/web/ui-components/shared/models/reference.css"><main id="host" style="padding:12px;max-width:650px"></main>');return;}
+  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css"><link rel="stylesheet" href="/web/ui-components/shared/models/model-table.css"><link rel="stylesheet" href="/web/ui-components/shared/models/reference.css"><main id="host" style="padding:12px;max-width:650px"></main>');return;}
   if(u.startsWith('/config/')){res.setHeader('content-type','application/json');res.end('{}');return;}
   const file=path.resolve(root,'.'+u);
   if(!['ui','web'].some(top=>file.startsWith(path.join(root,top)+'/')))throw Error('outside');

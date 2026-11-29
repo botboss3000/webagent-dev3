@@ -1,4 +1,4 @@
-// Manage account, moved from ui/main-panel/account/ and the account code in ui/shell/app.js
+// Manage account, moved from legacy main-panel/account/ and the account code in legacy shell/app.js
 // (that folder now holds a stub that re-exports this start). Everyone signed in sees it.
 
 import { mountPageAssets } from '../../shell/page-assets.js';

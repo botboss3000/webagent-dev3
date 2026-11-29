@@ -1,4 +1,4 @@
-// Capacity, moved from ui/main-panel/Administrator/app/pages/capacity/ (its old page.js is now
+// Capacity, moved from legacy main-panel/Administrator/app/pages/capacity/ (its old page.js is now
 // capacity-page.js, which the old App page imports directly). Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';

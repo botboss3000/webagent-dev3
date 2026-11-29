@@ -1,4 +1,4 @@
-// Models, moved from ui/main-panel/Administrator/app/pages/models/ (its old page.js is now
+// Models, moved from legacy main-panel/Administrator/app/pages/models/ (its old page.js is now
 // models-page.js, which the old App page imports directly). Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';

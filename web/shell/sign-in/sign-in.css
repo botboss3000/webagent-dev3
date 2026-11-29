@@ -213,7 +213,7 @@ body.app-restricted #session-new-header-btn { display: none !important; }
 .private-access-sign-in .password-error[hidden] {display:none;}
 body.app-restricted #app {display:none!important;}
 .private-access-glow {max-width:100%;}
-/* The new shell's sign-in screen, moved from ui/private-access/private-access-page/. It covers
+/* The new shell's sign-in screen, moved from legacy private-access/private-access-page/. It covers
    the shell while nobody is signed in; sign-in.js shows it. */
 #app-restricted-overlay {
   --brand-rgb: 99, 102, 241;

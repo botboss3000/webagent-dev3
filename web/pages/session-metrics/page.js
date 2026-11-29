@@ -1,4 +1,4 @@
-// Session metrics, moved from ui/main-panel/session-metrics/ (that folder now holds a stub that
+// Session metrics, moved from legacy main-panel/session-metrics/ (that folder now holds a stub that
 // re-exports this start). Public on purpose: it is the agent browsers' landing page.
 
 import { mountPageAssets } from '../../shell/page-assets.js';

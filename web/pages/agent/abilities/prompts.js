@@ -1,4 +1,4 @@
-// Ported from v2 ui/main-panel/agents/js/tab-abilities.js: Prompts group and viewer.
+// Ported from v2 legacy main-panel/agents/js/tab-abilities.js: Prompts group and viewer.
 import { makeRowExpandable, rowSection, readOnlyText } from './rows.js';
 
 const chevronSvg = () => '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>';

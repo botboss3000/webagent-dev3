@@ -1,5 +1,5 @@
 // Tracks the visible viewport height and the mobile soft keyboard, ported from
-// ui/boot/viewport.js without the FLIP motion. The shell shrinks with the keyboard instead
+// legacy boot/viewport.js without the FLIP motion. The shell shrinks with the keyboard instead
 // of letting it cover the composer, and returns to rest when the keyboard closes.
 
 const MOBILE_MAX = 800;
@@ -68,7 +68,7 @@ function applyAll() {
 
 /* Browsers scroll a focused field into view while the keyboard animates in. For that animation
    (400 ms) the page is pinned to the top every frame, so the browser cannot overshoot; ported
-   from ui/boot/viewport.js. Phone widths and editable fields only. */
+   from legacy boot/viewport.js. Phone widths and editable fields only. */
 let lockFrame = 0;
 function lockScroll() {
   const start = performance.now();

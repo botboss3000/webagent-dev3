@@ -15,7 +15,7 @@
  * calls re-render the data.
  */
 
-import { blockHTML,bindNotes,flagToggle,isLive,rowFlag,setFlagCatalog,tickTimes } from '../../../../ui/chat/controls/session-dropdown/row.js';
+import { blockHTML,bindNotes,flagToggle,isLive,rowFlag,setFlagCatalog,tickTimes } from '../../../chat/controls/session-dropdown/row.js';
 import { _esc,_escAttr,_fmtTime,_formatRelativeTime,positionKebabPopup,icon,claudeMark,codexMark,ICON_PICKER_ICONS,compareSessionsByPinnedOrder,createSessionAdapter } from './adapter.js';
 import { advanceDeleteBtn,resetDeleteBtn } from './delete-control.js';
 import { openStoragePanel,usedPercent } from './storage-panel.js';
@@ -393,7 +393,7 @@ if (!['sessions', 'archived', 'both'].includes(_viewId)) _viewId = 'sessions';
 _searchMode = _stored.searchMode || 'content';
 // Which parent rows are currently expanded in the tree. Persists across the
 // 30s auto-refresh so an open group stays open. Mirrors the chat session list's
-// _expandedGroups (ui/chat/js/session-list.js).
+// _expandedGroups (legacy chat/js/session-list.js).
 const _expandedGroups = new Set();
 
 // Spawned helper sessions belong beneath their orchestrator's avatar, never in
@@ -1216,13 +1216,13 @@ function _toggleGroup(sid) {
 
 // Fill the table body with phantom "shimmer" rows that mirror the real column
 // layout, so the first paint has the table's shape instead of a lone centered
-// spinner. Uses the shared skeleton primitives (sk-shimmer in ui/shared/skeleton/skeleton.css).
+// spinner. Uses the shared skeleton primitives (sk-shimmer in legacy shared/skeleton/skeleton.css).
 // SESSIONS-SKELETON (breadcrumb) — the sessions table paints a DETERMINISTIC
 // loading state: exactly SIX rows, every content cell one 60%-wide shimmer bar,
 // so loading reads as the same shape on every load and on every agent switch.
 // This deliberately DIVERGES from the ragged 6–15 row / 30–100% draw used by the
 // session-dropdown menu skeleton
-// (ui/chat/elements/session-dropdown/controller.js → _renderSessionMenuSkeleton)
+// (legacy chat/elements/session-dropdown/controller.js → _renderSessionMenuSkeleton)
 // and from the Agents-page static phantom rows — keep the sessions table itself
 // at six uniform rows and do not "re-sync" it to the dropdown ranges.
 // The title heading is part of this same loading state (title skeleton).
@@ -1262,7 +1262,7 @@ function _renderSkeletonRows(count) {
 // ── Footer storage meter ───────────────────────────────────────────
 // SESSION-STORAGE-METER (breadcrumb): "how much session storage is used vs
 // available" for the Sessions footer, which lives inside the Agents page
-// (ui/main-panel/agents/agents.html). The backend reports the same SQLite
+// (legacy main-panel/agents/agents.html). The backend reports the same SQLite
 // file + live-WAL footprint that the user_database_size_limit quota enforces,
 // so what a user reads here and the pressure the cleanup worker reacts to are
 // the same number — see GET historical storage usage endpoint in app/api/db_viewer.py.
@@ -1753,7 +1753,7 @@ function _toast(msg) {
 
 // ── Per-row session actions — same panel contract as chat dropdown ─────────
 // DESIGN SYNC CONTRACT: Keep this body-mounted .session-row-actions popup in
-// lockstep with ui/chat/elements/session-dropdown/controller.js.  The title
+// lockstep with legacy chat/elements/session-dropdown/controller.js.  The title
 // surfaces intentionally share both their action-panel design and lifecycle.
 let _sessionRowActionsEl = null;
 
@@ -2301,7 +2301,7 @@ function _wireDom() {
 
   // The footer no longer carries a search field of its own: the shared page-chat
   // launcher drives #sessions-search-input directly (see hiddenSearchSelector in
-  // ui/shared/js/agents-page-chat-widget.js), so the engine listener wired below
+  // legacy shared/js/agents-page-chat-widget.js), so the engine listener wired below
   // stays the single entry point for the table's search.
   _listen(document,'click', (e) => {
     const mode = e.target.closest('[data-sessions-footer-mode]');
@@ -2594,7 +2594,7 @@ function _wireSelectionColumnToggle() {
   }
   _narrowUpdater = _updateNarrowMode;
   // Watch the table wrap's box size directly — NOT just window resize. The
-  // #chat-resize-handle drag (ui/shared/js/chatResize.js) resizes #main-panel
+  // #chat-resize-handle drag (legacy shared/js/chatResize.js) resizes #main-panel
   // by setting chat-panel width inline and never fires a window resize event,
   // so only an element-level observer catches the split-layout drag path.
   if (typeof ResizeObserver !== 'undefined' && _tableWrap) {

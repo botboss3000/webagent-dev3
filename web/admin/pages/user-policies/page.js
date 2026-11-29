@@ -1,4 +1,4 @@
-// User policies, moved from ui/main-panel/Administrator/app/pages/user-policies/ (its old page.js is now
+// User policies, moved from legacy main-panel/Administrator/app/pages/user-policies/ (its old page.js is now
 // user-policies-page.js, which the old App page imports directly). Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';

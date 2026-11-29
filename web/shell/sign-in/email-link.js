@@ -1,5 +1,5 @@
 'use strict';
-// Copied from ui/shell/email-link.js for the new shell; the old app keeps its own copy.
+// Copied from legacy shell/email-link.js for the new shell; the old app keeps its own copy.
 // Mailed links and the forgotten-password form. Links are `/app#verify=<token>` (confirm an
 // email address) and `/app#reset=<token>` (choose a new password). The token is after `#`, so
 // it never reaches the server's logs, Cloudflare or a Referer header; this page reads it,

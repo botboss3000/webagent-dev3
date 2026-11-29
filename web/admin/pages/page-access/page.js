@@ -1,4 +1,4 @@
-// Page access, moved from ui/main-panel/Administrator/app/pages/page-access/ (its old page.js is now
+// Page access, moved from legacy main-panel/Administrator/app/pages/page-access/ (its old page.js is now
 // page-access-page.js, which the old App page imports directly). Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';

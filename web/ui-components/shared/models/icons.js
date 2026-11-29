@@ -32,7 +32,7 @@ export function icon(name, opts = {}) {
 // (#D97757) radial sunburst of tapered petals on a transparent tile. Ships as a
 // static file in the claude_code engine's own asset folder and is served by the
 // generic /plugins/engines mount (see app/main.py "_UIStaticFiles" — engines may
-// ship a ui/ folder). Referenced here by URL so the engine owns its brand mark
+// ship a UI folder). Referenced here by URL so the engine owns its brand mark
 // and we never re-draw it from memory. The auto-render observer below ignores it
 // (no data-lucide attribute).
 const CLAUDE_MARK_URL = '/plugins/engines/claude_code/ui/claude-color.svg';
@@ -57,7 +57,7 @@ export function claudeMark(opts = {}) {
 // square tile with the purple-blue gradient knot inside (the square sibling of
 // ChatGPT's hexagonal knot). Ships as a static file in the codex engine's own
 // asset folder and is served by the generic /plugins/engines mount (see
-// app/main.py "_UIStaticFiles" — engines may ship a ui/ folder). Referenced
+// app/main.py "_UIStaticFiles" — engines may ship a UI folder). Referenced
 // here by URL so the engine owns its brand mark and we never re-draw it from
 // memory. The auto-render observer below ignores it (no data-lucide attribute).
 const CODEX_MARK_URL = '/plugins/engines/codex/ui/codex-color.svg';

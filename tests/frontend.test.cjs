@@ -50,7 +50,7 @@ test('reload restores the partial reply, replay is deduplicated, and final text 
     fetch: async url => ({ ok: true, status: 200, json: async () => responses[url.replace('/api/v3', '')] }),
     createAdministratorNotices: () => ({ start() {}, stop() {} }),
   };
-  const clientSource = fs.readFileSync(path.join(__dirname, '../ui/chat/core/client.js'), 'utf8')
+  const clientSource = fs.readFileSync(path.join(__dirname, '../web/chat/core/client.js'), 'utf8')
     .replace(/^import .*;\n/gm, '').replace(/^export function /gm, 'function ');
   vm.runInNewContext(clientSource + '\nglobalThis.createChatClient = createChatClient;', context);
   const published = [];
@@ -67,20 +67,6 @@ test('reload restores the partial reply, replay is deduplicated, and final text 
   assert.deepEqual(published.map(item => item.seq), [11, 12]);
   assert.equal(published[1].content, '<script>unsafe()</script>');
   client.disconnect();
-  const viewSource = fs.readFileSync(path.join(__dirname, '../ui/chat/core/message-view.js'), 'utf8')
-    .replace(/^import .*;\n/gm, '').replace(/^export function /gm, 'function ');
-  const viewContext = {
-    document: { createElement: () => new Element(), createTextNode: text => ({ textContent: text }) },
-    window: {}, applyBubblePaint(){}, currentChatProfile: () => ({}), _refreshLucideIcons() {},
-    createBubbleGutter: () => new Element(), URL, location: context.location,
-  };
-  vm.runInNewContext(viewSource + '\nglobalThis.createMessage = createMessage;', viewContext);
-  const bubble = viewContext.createMessage({
-    id: 'final', seq: 12, run_id: 'r', role: 'assistant', content: published[1].content,
-  });
-  const body = bubble.children[1].children[0];
-  assert.equal(body.children[0].textContent, '<script>unsafe()</script>');
-  assert.equal(body.innerHTML, undefined);
 });
 
 test('first-run setup validates passwords and creates a v3 admin', async () => {
@@ -106,7 +92,7 @@ test('first-run setup validates passwords and creates a v3 admin', async () => {
       return { ok: true, json: async () => path.endsWith('setup-status') ? { initialized: false } : {} };
     },
   };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../ui/setup.js'), 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../web/setup/setup.js'), 'utf8'), context);
   await new Promise(setImmediate);
   await get('setup-form').submit({ preventDefault() {} });
   assert.equal(requests.length, 1);

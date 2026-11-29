@@ -1,4 +1,4 @@
-// Signing in to the new shell, moved from ui/shell/app.js and ui/embed/authorize.js. Before the
+// Signing in to the new shell, moved from legacy shell/app.js and legacy embed/authorize.js. Before the
 // shell boots, gate() handles what needs no signed-in shell: a mailed link (/app#verify=,
 // /app#reset=), an uninitialised server (setup page), a signed-out visitor (the sign-in screen:
 // password, account creation, guest, passkey, second step, forgotten password) and the embedded
@@ -139,7 +139,7 @@ async function showSignIn() {
 /** The embedded widget's sign-in popup: explains the request and authorizes it on consent. */
 async function authorizeEmbed(challenge, me) {
   stylesheet();
-  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/ui/embed/embed.css' }));
+  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/web/embed/embed-base.css' }));
   document.body.classList.add('app-restricted');
   const card = document.createElement('section');
   card.className = 'wa-embed-connect';

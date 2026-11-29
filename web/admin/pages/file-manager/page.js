@@ -1,4 +1,4 @@
-// File manager, moved from ui/main-panel/Administrator/app/pages/file-manager/ (its old
+// File manager, moved from legacy main-panel/Administrator/app/pages/file-manager/ (its old
 // page.js is now files-page.js, which the old App page imports directly). Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';

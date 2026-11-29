@@ -1,4 +1,4 @@
-// Users, moved from ui/main-panel/Administrator/app/pages/users/ (its old page.js is now
+// Users, moved from legacy main-panel/Administrator/app/pages/users/ (its old page.js is now
 // users-page.js, which the old App page imports directly). Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';

@@ -1,5 +1,5 @@
 /* Users tab — app-wide user management, mirroring the Agents page Members tab
-   (ui/main-panel/agents/agents.css "Members tab" block, copied so this folder
+   (legacy main-panel/agents/agents.css "Members tab" block, copied so this folder
    stays self-contained). Same classes, same look — the tab reads identically
    to the agent Members tab, at the instance level. Theme-safe: design-system
    variables only, no hard-coded colors. */
@@ -24,7 +24,7 @@
   color: var(--fg-3);
   padding: 8px 12px;
 }
-/* Loading skeleton — shape helpers only; shimmer fill from .sk-shimmer (ui/shared/skeleton/skeleton.css) */
+/* Loading skeleton — shape helpers only; shimmer fill from .sk-shimmer (legacy shared/skeleton/skeleton.css) */
 .members-skeleton { padding: 4px 2px; }
 .mem-sk { display: block; height: 11px; border-radius: 6px; }
 .mem-sk-head { height: 12px; margin-bottom: 12px; }
