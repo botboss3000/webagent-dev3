@@ -189,4 +189,12 @@ class ComponentBuildTests(unittest.TestCase):
             self.assertEqual(docker.count(f"/usr/local/lib/webagent/engine/{identity}/{binary}"),2)
         self.assertIn("webagent-background-service",executor.BINARIES)
         self.assertIn("webagent-boot-service",executor.BINARIES)
+    # The reviewed pin follows the removal of the compiler stage's `COPY v3/ui ./ui` line and nothing else.
+    def test_compiler_stage_pin_covers_only_the_removed_ui_copy(self):
+        docker=(ROOT/"Dockerfile").read_text()
+        stage=docker[docker.index("FROM rust:"):docker.index("FROM debian:",docker.index("FROM rust:"))]
+        digest=lambda text:hashlib.sha256(text.encode()).hexdigest()
+        self.assertEqual(digest(stage.replace("COPY v3/ui ./ui\n","")),executor.NO_UI_COMPILER_STAGE_SHA256)
+        self.assertNotEqual(digest(stage.replace("COPY v3/ui ./ui\n","")+"COPY v3/extra ./extra\n"),executor.NO_UI_COMPILER_STAGE_SHA256)
+        self.assertNotIn("COPY v3/ui",stage.replace("COPY v3/ui ./ui\n",""))
 if __name__=="__main__":unittest.main()

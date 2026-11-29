@@ -221,9 +221,6 @@ HOT_OPERATIONS={"ui_deploy","index_deploy","plugin_deploy"}
 # Limit no-compile publication to UI assets and ability metadata paths.
 def hot_source_path(path):return path.startswith(UI_SOURCE_PREFIXES)or ability_asset_path(path) or (path.startswith("v3/config/") and path.endswith(".json")) or path=="v3/src/engine/tools/administrator-schemas.json" or path=="v3/tests/test_codebase_plugin.py"
 
-# Rust tests read these files from the source tree. fixtures_tests.rs still reads ui/chat/chat_ui.json; stream W4
-# of the ui/ retirement moves it and then replaces this entry with the new path.
-RUST_UI_FIXTURES = {"v3/ui/chat/chat_ui.json"}
 ASSET_ROOT = STATE / "ui-assets"
 TARGETS = (CONFIG["api_container"], CONFIG["loop_container"])
 # webagent-work: the tool worker's own group, shared with the app only for workspaces and the
@@ -8223,8 +8220,6 @@ class Broker:
                     raise ValueError("runtime build inputs changed during UI release")
             if any(old_ui.get(name)!=new_ui.get(name)for name in set(core_inputs)|set(built_inputs)):
                 raise ValueError("Compiler-attested runtime input changed during rebase")
-            if any(old_ui.get(name) != new_ui.get(name) for name in RUST_UI_FIXTURES):
-                raise ValueError("Rust test fixture changed during image build")
             if precompile:
                 return merged
             job["built_inputs_sha256"] = job["inputs_sha256"]

@@ -126,7 +126,7 @@ class RuntimeRecipeTests(unittest.TestCase):
 
     def test_os_base_reuse_ignores_unrelated_application_copy_edits(self):
         first = self.runtime.runtime_recipe(self.dockerfile, "api", b"helper")
-        changed = self.dockerfile.replace("COPY v3/ui /opt/v3/ui", "COPY v3/ui /opt/v3/alternate-ui")
+        changed = self.dockerfile.replace("COPY v3/plugins/gates /opt/v3/plugins/gates", "COPY v3/plugins/gates /opt/v3/alternate-gates")
         self.assertEqual(first["key"], self.runtime.runtime_recipe(changed, "api", b"helper")["key"])
         for modified in (
             self.dockerfile.replace("chromium-driver valgrind", "chromium-driver jq valgrind"),
