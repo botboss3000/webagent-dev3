@@ -8,7 +8,7 @@ import { buildConfigRow } from './ability-row-controls/ability-row-controls.js';
 export const APP_DEFAULT = 'app_default';
 const DRAFTS = '/admin/app-defaults/drafts';
 const LEVELS = ['operator', 'member', 'visitor'];
-const POLICIES = [['', 'Not set (next role down)'], ['allow', 'Allow'], ['require_approval', 'Require approval'], ['deny', 'Deny']];
+const POLICIES = [['', 'Not set (next role down)'], ['allow', 'Allow'], ['require_approval', 'Require approval'], ['deny', 'Off']];
 const TYPES = ['string', 'integer', 'number', 'boolean', 'array', 'object'];
 
 const node = (tag, className = '', text = '') => {

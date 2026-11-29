@@ -131,17 +131,35 @@ pub(crate) fn composition_revision(
         visibility["revision"].as_u64().unwrap_or(0),
     )
 }
+/// Capability levels hold each tool's Off (its permission deny), so a toggle there moves
+/// the composition stamp too.
+async fn levels_stamp(app: &App, id: &str) -> Result<u64> {
+    let levels = app.store.capability_levels(id).await?;
+    Ok(levels.revision
+        + levels
+            .levels
+            .values()
+            .map(|level| level.revision)
+            .sum::<u64>())
+}
+/// `sent` names the tools a model call would receive; one switched Off counts only in
+/// the potential.
 pub(crate) async fn agent_context_composition(
     State(app): State<App>,
     Path(id): Path<String>,
+    sent: impl Fn(&str) -> bool,
 ) -> Api {
+    let levels = levels_stamp(&app, &id).await?;
     let app = admin_agent_view(&app, &id).await?;
     let slots = app.store.list_prompt_slots().await?;
     let visibility = agent_abilities(&app).await?;
-    let revision = composition_revision(
-        app.abilities.version(),
-        &visibility,
-        app.store.prompt_slot_stamp().await?,
+    let revision = format!(
+        "{}:{levels}",
+        composition_revision(
+            app.abilities.version(),
+            &visibility,
+            app.store.prompt_slot_stamp().await?,
+        )
     );
     // Base instructions and every prompt slot are always in the prompt.
     let base_tokens = estimated_tokens(provider::DEFAULT_INSTRUCTIONS);
@@ -159,18 +177,25 @@ pub(crate) async fn agent_context_composition(
     let prompt_tokens = base_tokens + slot_tokens;
     // Guidance arrives one line at a time, so an ability, its skills and its tools each
     // carry their own share of the estimate and the parts add up to the whole.
-    let lines = app.abilities.guidance_lines(&visibility, &Value::Null);
+    let lines = app
+        .abilities
+        .guidance_lines(&visibility, &Value::Null, &sent);
     let schemas = app.abilities.all_schemas();
     let mut offered_tokens: std::collections::BTreeMap<String, usize> = Default::default();
-    for schema in app.abilities.schemas_with(&json!([]), &visibility, &Value::Null) {
+    for schema in app
+        .abilities
+        .schemas_with(&json!([]), &visibility, &Value::Null)
+    {
         if let Some(name) = schema["name"].as_str() {
             offered_tokens.insert(name.to_owned(), estimated_tokens(&schema.to_string()));
         }
     }
     let mut prompt_sources = vec![json!({"label":"Base instructions","tokens":base_tokens})];
-    prompt_sources.extend(prompt_slots.iter().map(|slot| {
-        json!({"label":slot["name"],"tokens":slot["tokens"]})
-    }));
+    prompt_sources.extend(
+        prompt_slots
+            .iter()
+            .map(|slot| json!({"label":slot["name"],"tokens":slot["tokens"]})),
+    );
     let mut groups: Vec<Value> = Vec::new();
     let mut positions: std::collections::BTreeMap<String, usize> = Default::default();
     let mut skill_sources: Vec<Value> = Vec::new();
@@ -178,15 +203,23 @@ pub(crate) async fn agent_context_composition(
     for item in app.abilities.configuration_catalog(&visibility) {
         let id = item["id"].as_str().unwrap_or_default().to_owned();
         let group = item["group"].as_str().unwrap_or_default().to_owned();
-        let group_name = item["group_name"].as_str().unwrap_or(group.as_str()).to_owned();
+        let group_name = item["group_name"]
+            .as_str()
+            .unwrap_or(group.as_str())
+            .to_owned();
         // The ability's own line is its header and core guidance.
-        let own = lines.iter().find(|line| line.ability == id && line.kind == "ability");
+        let own = lines
+            .iter()
+            .find(|line| line.ability == id && line.kind == "ability");
         let own_now = own.map_or(0, |line| estimated_tokens(&line.now));
         let own_potential = own.map_or(0, |line| estimated_tokens(&line.potential));
         let mut skills = Vec::new();
         let mut guidance_now = own_now;
         let mut guidance_potential = own_potential;
-        for line in lines.iter().filter(|line| line.ability == id && line.kind != "ability" && line.kind != "tool") {
+        for line in lines
+            .iter()
+            .filter(|line| line.ability == id && line.kind != "ability" && line.kind != "tool")
+        {
             let now = estimated_tokens(&line.now);
             let potential = estimated_tokens(&line.potential);
             guidance_now += now;
@@ -196,29 +229,40 @@ pub(crate) async fn agent_context_composition(
         let mut tools = Vec::new();
         for tool in item["tools"].as_array().cloned().unwrap_or_default() {
             let name = tool["name"].as_str().unwrap_or_default().to_owned();
-            let skill = lines.iter()
+            let skill = lines
+                .iter()
                 .find(|line| line.ability == id && line.kind == "tool" && line.name == name);
             let skill_now = skill.map_or(0, |line| estimated_tokens(&line.now));
             let skill_potential = skill.map_or(0, |line| estimated_tokens(&line.potential));
             let schema = if tool["supported"].as_bool() == Some(true) {
-                schemas.iter().find(|schema| schema["name"].as_str() == Some(name.as_str()))
+                schemas
+                    .iter()
+                    .find(|schema| schema["name"].as_str() == Some(name.as_str()))
             } else {
                 None
             };
             let schema_potential = schema.map_or(0, |schema| estimated_tokens(&schema.to_string()));
-            let schema_now = offered_tokens.get(&name).copied().unwrap_or(0);
+            let schema_now = if sent(&name) {
+                offered_tokens.get(&name).copied().unwrap_or(0)
+            } else {
+                0
+            };
             guidance_now += skill_now;
             guidance_potential += skill_potential;
             tools.push(json!({"name":name,"supported":tool["supported"],
                 "schema_now":schema_now,"schema_potential":schema_potential,
                 "skill_now":skill_now,"skill_potential":skill_potential}));
         }
-        let now = guidance_now + tools.iter()
-            .map(|tool| tool["schema_now"].as_u64().unwrap_or(0) as usize)
-            .sum::<usize>();
-        let potential = guidance_potential + tools.iter()
-            .map(|tool| tool["schema_potential"].as_u64().unwrap_or(0) as usize)
-            .sum::<usize>();
+        let now = guidance_now
+            + tools
+                .iter()
+                .map(|tool| tool["schema_now"].as_u64().unwrap_or(0) as usize)
+                .sum::<usize>();
+        let potential = guidance_potential
+            + tools
+                .iter()
+                .map(|tool| tool["schema_potential"].as_u64().unwrap_or(0) as usize)
+                .sum::<usize>();
         if guidance_now > 0 {
             skill_sources.push(json!({"label":item["name"],"tokens":guidance_now}));
         }
@@ -235,11 +279,16 @@ pub(crate) async fn agent_context_composition(
             let entry = &mut groups[at];
             entry["now"] = json!(entry["now"].as_u64().unwrap_or(0) + now as u64);
             entry["potential"] = json!(entry["potential"].as_u64().unwrap_or(0) + potential as u64);
-            entry["abilities"].as_array_mut().expect("abilities list").push(ability);
+            entry["abilities"]
+                .as_array_mut()
+                .expect("abilities list")
+                .push(ability);
         } else {
             positions.insert(group.clone(), groups.len());
-            groups.push(json!({"id":group,"name":group_name,"now":now,"potential":potential,
-                "abilities":[ability]}));
+            groups.push(
+                json!({"id":group,"name":group_name,"now":now,"potential":potential,
+                "abilities":[ability]}),
+            );
         }
     }
     let sum = |sources: &Vec<Value>| -> usize {
@@ -269,12 +318,16 @@ pub(crate) async fn agent_context_composition_revision(
     State(app): State<App>,
     Path(id): Path<String>,
 ) -> Api {
+    let levels = levels_stamp(&app, &id).await?;
     let app = admin_agent_view(&app, &id).await?;
     let visibility = agent_abilities(&app).await?;
-    let revision = composition_revision(
-        app.abilities.version(),
-        &visibility,
-        app.store.prompt_slot_stamp().await?,
+    let revision = format!(
+        "{}:{levels}",
+        composition_revision(
+            app.abilities.version(),
+            &visibility,
+            app.store.prompt_slot_stamp().await?,
+        )
     );
     Ok(Json(json!({"revision":revision})))
 }
@@ -488,6 +541,47 @@ mod composition_revision_tests {
         );
     }
 
+    /// A tool switched Off (refused by `sent`) adds nothing now, schema or skill, and
+    /// keeps the amount it would add once on.
+    #[tokio::test]
+    async fn composition_counts_an_off_tool_only_in_its_potential() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let tool_of = |value: &Value, name: &str| {
+            value["groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|group| group["abilities"].as_array().cloned().unwrap_or_default())
+                .flat_map(|ability| ability["tools"].as_array().cloned().unwrap_or_default())
+                .find(|tool| tool["name"] == name)
+                .unwrap()
+        };
+        let Json(all) =
+            agent_context_composition(State(app.clone()), Path("shared_default".into()), |_| true)
+                .await
+                .unwrap();
+        let on = all["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|group| group["abilities"].as_array().cloned().unwrap_or_default())
+            .flat_map(|ability| ability["tools"].as_array().cloned().unwrap_or_default())
+            .find(|tool| tool["schema_now"].as_u64().unwrap_or(0) > 0)
+            .expect("a tool is sent");
+        let name = on["name"].as_str().unwrap().to_owned();
+        let Json(off) =
+            agent_context_composition(State(app), Path("shared_default".into()), |tool| {
+                tool != name
+            })
+            .await
+            .unwrap();
+        let tool = tool_of(&off, &name);
+        assert_eq!(tool["schema_now"], 0);
+        assert_eq!(tool["skill_now"], 0);
+        assert_eq!(tool["schema_potential"], on["schema_potential"]);
+        assert_eq!(tool["skill_potential"], on["skill_potential"]);
+        assert!(off["tokens"].as_u64().unwrap() < all["tokens"].as_u64().unwrap());
+    }
     /// Every level of the estimate adds up: the groups to the chart total, each
     /// group's abilities to the group, and each ability's own, skill and tool
     /// amounts to the ability. An item left out of the prompt is zero now and
@@ -495,12 +589,10 @@ mod composition_revision_tests {
     #[tokio::test]
     async fn composition_groups_abilities_skills_and_tools_add_up() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let Json(value) = agent_context_composition(
-            State(app.clone()),
-            Path("shared_default".into()),
-        )
-        .await
-        .unwrap();
+        let Json(value) =
+            agent_context_composition(State(app.clone()), Path("shared_default".into()), |_| true)
+                .await
+                .unwrap();
         let count = |value: &Value| value.as_u64().unwrap_or(0);
         let prompt = count(&value["prompt"]["now"]);
         let groups = value["groups"].as_array().unwrap();
@@ -509,7 +601,10 @@ mod composition_revision_tests {
         for group in groups {
             let abilities = group["abilities"].as_array().unwrap();
             assert_eq!(
-                abilities.iter().map(|ability| count(&ability["now"])).sum::<u64>(),
+                abilities
+                    .iter()
+                    .map(|ability| count(&ability["now"]))
+                    .sum::<u64>(),
                 count(&group["now"]),
                 "group {}",
                 group["id"]
@@ -538,7 +633,10 @@ mod composition_revision_tests {
             now += count(&group["now"]);
         }
         assert_eq!(now + prompt, count(&value["tokens"]));
-        assert_eq!(count(&value["breakdown"]["system_prompt"]["tokens"]), prompt);
+        assert_eq!(
+            count(&value["breakdown"]["system_prompt"]["tokens"]),
+            prompt
+        );
         assert_eq!(
             count(&value["breakdown"]["skills"]["tokens"])
                 + count(&value["breakdown"]["tools"]["tokens"])
@@ -575,13 +673,16 @@ mod composition_revision_tests {
                 .expect("the ability keeps its row")
         };
         let composition = |app: App| async move {
-            agent_context_composition(State(app), Path("shared_default".into()))
+            agent_context_composition(State(app), Path("shared_default".into()), |_| true)
                 .await
                 .unwrap()
                 .0
         };
         let visible = ability_value(&composition(app.clone()).await);
-        assert!(count(&visible["now"]) > 0, "a visible ability adds to the prompt");
+        assert!(
+            count(&visible["now"]) > 0,
+            "a visible ability adds to the prompt"
+        );
         let potential = count(&visible["potential"]);
         assert!(potential >= count(&visible["now"]));
         let mut settings = app.store.agent_abilities().await.unwrap();
@@ -593,7 +694,11 @@ mod composition_revision_tests {
             .unwrap();
         let hidden = ability_value(&composition(app.clone()).await);
         assert_eq!(count(&hidden["now"]), 0, "an off ability adds nothing now");
-        assert_eq!(count(&hidden["potential"]), potential, "the potential stays");
+        assert_eq!(
+            count(&hidden["potential"]),
+            potential,
+            "the potential stays"
+        );
     }
 }
 

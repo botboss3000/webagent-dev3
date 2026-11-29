@@ -835,7 +835,29 @@ pub(crate) async fn composition(
     Path(id): Path<String>,
 ) -> Api {
     authority(&app, &identity, &id, true).await?;
-    agent_context_composition(State(app), Path(id)).await
+    let caller = identity["_user_id"].as_str().ok_or_else(denied)?;
+    let access = app
+        .store
+        .live_access(caller, &id)
+        .await
+        .map_err(|_| denied())?;
+    let scoped = admin_agent_view(&app, &id).await?;
+    let visibility = agent_abilities(&scoped).await?;
+    // The estimate counts what a model call receives: a tool switched Off (its permission
+    // deny, or visibility off) is left out, decided as the Abilities page decides it.
+    let mut sent = std::collections::HashSet::new();
+    for ability in app.abilities.configuration_catalog(&visibility) {
+        let ability_id = ability["id"].as_str().unwrap_or("");
+        let active = json!({"active":[ability_id],"suppressed":[]});
+        let loaded = json!([ability_id]);
+        for tool in ability["tools"].as_array().into_iter().flatten() {
+            let name = tool["name"].as_str().unwrap_or("");
+            if live_tool_decision(&scoped, &access, name, &visibility, &active, &loaded).offered() {
+                sent.insert(name.to_owned());
+            }
+        }
+    }
+    agent_context_composition(State(app), Path(id), move |name| sent.contains(name)).await
 }
 pub(crate) async fn composition_revision(
     State(app): State<App>,

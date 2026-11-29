@@ -482,7 +482,7 @@ export function buildAbilitiesOverview() {
     if (compositionFocusState || compositionPoppedKey) hideCompositionFocus();
   };
   document.addEventListener('pointerdown', onCompositionOutsidePointerDown);
-  const setComposition = (parts, total, breakdown = {}, counts = {}) => {
+  const setComposition = (parts, total, breakdown = {}, counts = {}, emptyText = 'Unavailable') => {
     if (!compositionChart || !compositionLegend || !compositionTotal || !compositionBars) return;
     // Short names — the legend is a compact one-line-per-group list now, so the
     // long labels ("System prompt", "Tool documentation") became Prompt/Tools/Gates.
@@ -528,8 +528,8 @@ export function buildAbilitiesOverview() {
       compositionChart.style.background = '';
       compositionBars.replaceChildren();
       compositionChart.setAttribute('aria-label', 'Base context composition is unavailable');
-      compositionTotal.textContent = 'Unavailable';
-      compositionLegend.innerHTML = '<span class="is-loading">Composition unavailable</span>';
+      compositionTotal.textContent = emptyText;
+      compositionLegend.innerHTML = `<span class="is-loading">${emptyText === 'Unavailable' ? 'Composition unavailable' : emptyText}</span>`;
       return;
     }
     let position = 0;
@@ -642,10 +642,10 @@ export function buildAbilitiesOverview() {
     // One signature covers everything this repaint depends on: the server estimate
     // (totals, breakdown and source list) and the inventory counts from this page's
     // own ability model. An unchanged read leaves the pointer state alone.
-    const signature = JSON.stringify([composition, counts]);
+    const signature = JSON.stringify([composition, counts, options.emptyText]);
     if (options.live === true && compositionInspecting()) return 'busy';
     if (signature === compositionSignature) return false;
-    setComposition(composition.breakdown, composition.tokens, composition.sources, counts);
+    setComposition(composition.breakdown, composition.tokens, composition.sources, counts, options.emptyText);
     compositionSignature = signature;
     const heading = compositionTotal.querySelector('b');
     if (heading) heading.textContent = 'Estimated';

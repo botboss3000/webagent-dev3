@@ -221,7 +221,7 @@ function _buildToolStateControl(toolMeta, opts) {
   const flag = buildStateFlag({ canEdit: canEdit && !roleBlocked });
   flag.classList.add('ac-tool-state-flag');
 
-  const _permText = m => (m === 'deny' ? 'Deny' : (m === 'require_approval' ? 'Require approval' : 'Allow'));
+  const _permText = m => (m === 'deny' ? 'Off' : (m === 'require_approval' ? 'Require approval' : 'Allow'));
   const _visText = m => (m === 'on_request' ? 'Skill on request' : 'Skill loaded');
   const _permSvg = m => (m === 'deny' ? _TOOL_STATE_OFF_SVG : (m === 'require_approval' ? _TOOL_STATE_ASK_SVG : _TOOL_STATE_AUTO_SVG));
 

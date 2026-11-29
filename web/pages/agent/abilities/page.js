@@ -117,6 +117,43 @@ export async function renderAbilities(host, request, options) {
   // The composition carries one entry per ability and every figure reads it, so a
   // repaint after a save or a poll never rebuilds a row.
   let compositionData = compositionResult;
+  // The chart follows the page: the whole agent on the group list, a group's abilities
+  // on its page, and one ability's skills and tools on the ability's page.
+  const chartScope = { group: null, ability: null };
+  const scopedChart = () => {
+    const group = (compositionData?.groups || []).find(item => (item.id || 'Other') === chartScope.group);
+    if (!group) return [compositionData, abilities, slots];
+    const count = list => list.reduce((sum, item) => sum + item.tokens, 0);
+    const schemas = ability => (ability.tools || []).map(tool => ({ label: tool.name, tokens: tool.schema_now || 0 }));
+    let skills, tools, shown;
+    const ability = group.abilities.find(item => item.id === chartScope.ability);
+    if (ability) {
+      skills = [{ label: 'Ability guidance', tokens: ability.guidance?.now || 0 },
+        ...(ability.skills || []).map(skill => ({ label: skill.name, tokens: skill.now || 0 })),
+        ...(ability.tools || []).map(tool => ({ label: tool.name + ' skill', tokens: tool.skill_now || 0 }))];
+      tools = schemas(ability);
+      shown = abilities.filter(item => item.id === ability.id);
+    } else {
+      // A group's slices are its abilities: guidance and tool skills, then tool schemas.
+      tools = group.abilities.map(item => ({ label: item.name, tokens: count(schemas(item)) }));
+      skills = group.abilities.map((item, index) => ({ label: item.name, tokens: (item.now || 0) - tools[index].tokens }));
+      shown = abilities.filter(item => (item.group || 'Other') === group.id);
+    }
+    const parts = { system_prompt: [], skills: skills.filter(item => item.tokens > 0), tools: tools.filter(item => item.tokens > 0) };
+    return [{ ...compositionData, tokens: count(parts.skills) + count(parts.tools),
+      breakdown: { system_prompt: { tokens: 0 }, skills: { tokens: count(parts.skills) }, tools: { tokens: count(parts.tools) } },
+      sources: parts }, shown, []];
+  };
+  const paintChart = (options = {}) => {
+    const [composition, shown, shownSlots] = scopedChart();
+    return overview.update(composition, shown, shownSlots,
+      { ...options, emptyText: chartScope.group ? 'Nothing in context' : undefined });
+  };
+  const scopeChart = (group, ability) => {
+    chartScope.group = group;
+    chartScope.ability = ability;
+    paintChart();
+  };
   const compositionAbility = id => {
     for (const group of compositionData?.groups || []) {
       const ability = (group.abilities || []).find(item => item.id === id);
@@ -181,7 +218,7 @@ export async function renderAbilities(host, request, options) {
       // 'busy' means the pointer or keyboard is inspecting the chart; retry a
       // couple of times, then leave it to the poll. The figures repaint either way.
       paintTokenFigures(page);
-      if (overview.update(composition, abilities, slots, { live: true }) === 'busy' && attempt < 2) {
+      if (paintChart({ live: true }) === 'busy' && attempt < 2) {
         clearTimeout(compositionRetry);
         compositionRetry = setTimeout(() => refreshComposition(attempt + 1), 900);
       }
@@ -455,7 +492,8 @@ export async function renderAbilities(host, request, options) {
   // Saved settings that name a renamed or removed tool, ability or skill no longer apply.
   const stale = canManage && !appDefaults ? buildStaleSettings({ data, abilities: data.abilities || [], request, scope, rerender, status }) : null;
   if (stale) page.append(stale);
-  const register = createSubpageList(page, {label: 'Ability groups', categories});
+  const register = createSubpageList(page, {label: 'Ability groups', categories,
+    onCategory: id => scopeChart(id?.startsWith('g-') ? id.slice(2) : null, null)});
   const abilityPages = new Map();
   for (const [groupId, group] of groups) {
     const section = createSubpage(register.stage, {id: 'g-' + groupId, title: group.name});
@@ -475,11 +513,11 @@ export async function renderAbilities(host, request, options) {
       const entry = {element: pageHost};
       // A restored page claims nothing, so a reload never adds a history entry.
       const pushed = register.push({title: ability.name, body: pageHost, claim, anyWidth: true, onPop: () => {
-        if (current === entry) current = null;
+        if (current === entry) { current = null; scopeChart(groupId, null); }
         if (expandedAbility === ability.id) expandedAbility = null;
         holder.querySelector('.spl-row[data-register-link="' + ability.id + '"]')?.focus({preventScroll: true});
       }});
-      if (pushed) current = entry;
+      if (pushed) { current = entry; scopeChart(groupId, ability.id); }
     };
     for (const ability of group.items) {
       const projected = projection(ability);

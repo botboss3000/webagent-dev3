@@ -2,7 +2,7 @@
 const node = (tag, cls = '', text = '') => {
   const el = document.createElement(tag); el.className = cls; el.textContent = text; return el;
 };
-const title = mode => ({ deny: 'Deny', require_approval: 'Require approval', allow: 'Allow' })[mode] || mode;
+const title = mode => ({ deny: 'Off', require_approval: 'Require approval', allow: 'Allow' })[mode] || mode;
 const select = (label, choices, current) => {
   const el = node('select', 'ac-input ac-config-sel'); el.setAttribute('aria-label', label);
   for (const [value, name] of choices) {

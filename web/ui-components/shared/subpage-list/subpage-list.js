@@ -126,7 +126,9 @@ export function createSubpageLinks(host, {label = 'Settings', items = []} = {}) 
 }
 
 /** A list of setting categories that opens one category's page at a time. */
-export function createSubpageList(host, {label = 'Settings', categories = []}) {
+/** onCategory, when given, hears the open category page's id on open and null when the
+ *  list returns. */
+export function createSubpageList(host, {label = 'Settings', categories = [], onCategory = null}) {
   const shell = document.createElement('div');
   shell.className = 'spl-shell';
   const stack = document.createElement('div');
@@ -298,6 +300,7 @@ export function createSubpageList(host, {label = 'Settings', categories = []}) {
     while (levels.length) dropBack(levels.pop());
     levels.push({title: entry.title, body: entry.body, toggleWrap: entry.toggleWrap, release: null});
     render();
+    onCategory?.(id);
     animating = true;
     menu.classList.add('is-out-left');
     detail.hidden = false;
@@ -320,6 +323,7 @@ export function createSubpageList(host, {label = 'Settings', categories = []}) {
     // The list is back, so the history entries these pages claimed are no longer needed.
     while (levels.length > 1) { const level = levels.pop(); dropBack(level); level.onPop?.(); }
     if (levels[0]) dropBack(levels[0]);
+    onCategory?.(null);
     animating = true;
     detail.classList.add('is-out-right');
     menu.hidden = false;

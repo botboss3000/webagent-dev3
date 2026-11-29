@@ -2079,9 +2079,15 @@ impl<H: Host> Catalog<H> {
 
     /// Every guidance line this prompt can carry, with the text it adds once visible.
     /// This reads each ability's whole guidance, so only the configuration estimate
-    /// asks for it; the per-call path uses the current text alone.
-    pub fn guidance_lines(&self, visibility: &Value, state: &Value) -> Vec<GuidanceLine> {
-        self.guidance_lines_with(visibility, state, |_| true, |_| true, |_| true, true)
+    /// asks for it; the per-call path uses the current text alone. A tool `sent` refuses
+    /// (one switched Off) adds only to the potential, as on a model call.
+    pub fn guidance_lines(
+        &self,
+        visibility: &Value,
+        state: &Value,
+        sent: impl Fn(&str) -> bool,
+    ) -> Vec<GuidanceLine> {
+        self.guidance_lines_with(visibility, state, |_| true, |_| true, sent, true)
     }
 
     /// Guidance split into the lines that carry it. `potential` reads every line's text;
@@ -2117,7 +2123,8 @@ impl<H: Host> Catalog<H> {
             // Group guidance arrives with the group's first supplied tool; Visible
             // selectable skills are always on.
             let has_tool = ability.tools.iter().any(|tool| supplied_tool(tool));
-            let core_now = ability_on && has_tool && in_prompt(Self::skill_mode(visibility, ability));
+            let core_now =
+                ability_on && has_tool && in_prompt(Self::skill_mode(visibility, ability));
             let core = if core_now || potential {
                 Self::core_skill(ability)
             } else {
@@ -2127,7 +2134,11 @@ impl<H: Host> Catalog<H> {
             // One line per contribution, in the order the prompt receives them.
             let mut body: Vec<GuidanceLine> = Vec::new();
             for (tool, cached) in &ability.tool_skills {
-                let now = ability_on && supplied_tool(tool) && Self::tool_mode(visibility, tool) != "off";
+                // As on a model call: a tool's skill joins the prompt only when its mode is
+                // loaded or core; on request it waits for load_skill.
+                let now = ability_on
+                    && supplied_tool(tool)
+                    && in_prompt(Self::tool_mode(visibility, tool));
                 if !now && !potential {
                     continue;
                 }
@@ -3227,7 +3238,8 @@ pub mod registered_tests {
 
         pub fn visible_guidance_filters_denied_ability_and_tool_text<H: crate::TestHost>() {
             let (_root, catalog) = fixture::<H>();
-            let visibility = json!({"visibility":{"codebase_admin":"loaded"},"skill_visibility":{"codebase_admin":"loaded"}});
+            // file_edit's skill is loaded: an on-request tool skill waits for load_skill.
+            let visibility = json!({"visibility":{"codebase_admin":"loaded"},"skill_visibility":{"codebase_admin":"loaded"},"tool_modes":{"file_edit":"loaded"}});
             let state = json!({"active":[],"suppressed":[]});
             let normal = catalog.visible_guidance(&visibility, &state);
             assert!(normal.contains("Use scoped workspace tools."));
