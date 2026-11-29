@@ -43,7 +43,9 @@ impl<
         async move {
             let app = self;
             let start = std::time::Instant::now();
-            outcome::capture(Box::pin(app.call_inner(
+            let action = args["action"].as_str().map(str::to_owned);
+            let tool = name.clone();
+            let mut outcome = outcome::capture(Box::pin(app.call_inner(
                 sid,
                 run_id,
                 generation,
@@ -61,7 +63,15 @@ impl<
                     failure::Delivery::PossiblySent,
                     start,
                 )
-            })
+            })?;
+            if let Some(definition) = webagent_abilities::tool_definitions::get(&tool) {
+                tools::arguments::add_action_hint(
+                    &mut outcome.content,
+                    action.as_deref(),
+                    &definition.hints,
+                );
+            }
+            Ok(outcome)
         }
     }
     fn call_inner(

@@ -62,6 +62,29 @@ pub fn check_hinted(
     })
 }
 
+/// Failure kinds a tool reports for arguments the schema alone cannot refuse, such as a
+/// field that exists but that the chosen `action` does not take.
+const TOOL_ARGUMENT_FAILURES: [&str; 3] = ["unsupported", "missing_argument", "invalid_arguments"];
+
+/// Adds the tool's text for the call's `action` to a `failed` result whose kind says the
+/// tool refused the call's arguments. Schema rejections (`rejected`) already carry it from
+/// [`check_hinted`], so they are left alone.
+pub fn add_action_hint(result: &mut Value, action: Option<&str>, hints: &ArgumentHints) {
+    let Some(text) = action.and_then(|action| hints.actions.get(action)) else {
+        return;
+    };
+    if result["status"] != "failed"
+        || !TOOL_ARGUMENT_FAILURES
+            .iter()
+            .any(|kind| result["error_kind"] == *kind)
+    {
+        return;
+    }
+    if let Some(output) = result["output"].as_str() {
+        result["output"] = Value::String(format!("{}. {text}", output.trim_end_matches('.')));
+    }
+}
+
 /// The top-level argument [`value`] reports first: a missing required one, else the first
 /// given one that is unknown or fails its own schema. `None` when the problem is not one
 /// argument's.
@@ -678,6 +701,36 @@ mod tests {
             ),
             err("t: missing required argument 'action'")
         );
+    }
+
+    #[test]
+    fn action_hint_follows_tool_reported_argument_failures() {
+        use std::collections::BTreeMap;
+        let hints = ArgumentHints {
+            arguments: BTreeMap::new(),
+            actions: BTreeMap::from([("status".into(), "status takes job_id.".into())]),
+        };
+        let failed = |kind: &str| json!({"status":"failed","error_kind":kind,"output":"unsupported argument: reason"});
+        let mut unsupported = failed("unsupported");
+        add_action_hint(&mut unsupported, Some("status"), &hints);
+        assert_eq!(
+            unsupported["output"],
+            "unsupported argument: reason. status takes job_id."
+        );
+        for (mut result, action) in [
+            (failed("unsupported"), Some("begin")),
+            (failed("unsupported"), None),
+            (failed("stale"), Some("status")),
+            (
+                json!({"status":"rejected","error_kind":"invalid_arguments","output":"x"}),
+                Some("status"),
+            ),
+            (json!({"status":"success","output":"x"}), Some("status")),
+        ] {
+            let before = result.clone();
+            add_action_hint(&mut result, action, &hints);
+            assert_eq!(result, before);
+        }
     }
 
     #[test]
