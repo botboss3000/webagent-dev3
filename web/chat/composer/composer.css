@@ -85,10 +85,17 @@
   animation: composer-mic-busy 1.2s ease-in-out infinite;
 }
 
+/* A slow connection: orange and flashing until the upload backlog drains. */
+.composer-btn-mic.lagging {
+  color: var(--warning);
+  animation: composer-mic-busy 1s ease-in-out infinite;
+}
+
 @keyframes composer-mic-busy {
   50% { opacity: 0.45; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .composer-btn-mic.transcribing { animation: none; }
+  .composer-btn-mic.transcribing,
+  .composer-btn-mic.lagging { animation: none; }
 }
