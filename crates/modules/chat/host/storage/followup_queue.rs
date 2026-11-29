@@ -529,7 +529,7 @@ impl Store {
             .to_owned();
         let config = crate::chat_config::effective_chat(
             self,
-            std::path::Path::new(webagent_chat::configuration::LIVE_CHAT),
+            std::path::Path::new(webagent_chat::configuration::LIVE_PREFERENCES),
             &agent,
         )
         .await?;

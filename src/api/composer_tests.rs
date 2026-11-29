@@ -323,10 +323,10 @@ async fn voice_composer_audio_stays_ephemeral_and_describes_uploads_in_place() {
 }
 
 #[tokio::test]
-async fn attachment_limits_follow_chat_json_and_fail_closed() {
+async fn attachment_limits_follow_the_preferences_file_and_fail_closed() {
     let (root, mut app) = fixture().await;
     let sid = session(&app).await;
-    app.chat_ui_config_path = root.path().join("chat.json");
+    app.chat_preferences_path = root.path().join("chat.json");
     let defaults = uploads::limits(&app, &sid).await.unwrap();
     assert_eq!(
         (defaults.max_file_size_mb, defaults.max_per_message),
@@ -334,7 +334,7 @@ async fn attachment_limits_follow_chat_json_and_fail_closed() {
     );
     let write = |mb: Value, count: Value| {
         std::fs::write(
-            &app.chat_ui_config_path,
+            &app.chat_preferences_path,
             json!({"chat_limits":{"attachments":{"max_file_size_mb":mb,"max_per_message":count}}})
                 .to_string(),
         )
@@ -494,13 +494,13 @@ async fn attachment_limits_follow_chat_json_and_fail_closed() {
 async fn unrestricted_attachment_defaults_remove_size_count_and_storage_caps() {
     let (root, mut app) = fixture().await;
     let sid = session(&app).await;
-    app.chat_ui_config_path = root.path().join("chat.json");
+    app.chat_preferences_path = root.path().join("chat.json");
     for config in [
         json!({}),
         json!({"chat_limits":{"attachments":{}}}),
         json!({"chat_limits":{"attachments":{"max_file_size_mb":null,"max_per_message":null}}}),
     ] {
-        std::fs::write(&app.chat_ui_config_path, config.to_string()).unwrap();
+        std::fs::write(&app.chat_preferences_path, config.to_string()).unwrap();
         let limit = uploads::limits(&app, &sid).await.unwrap();
         assert_eq!(
             (limit.max_file_size_mb, limit.max_per_message),
@@ -553,7 +553,7 @@ async fn unrestricted_attachment_defaults_remove_size_count_and_storage_caps() {
     assert_eq!(prepared.metadata.len(), 13);
     // Configuration is a refinement, without the former 256 MiB/100-file ceilings.
     std::fs::write(
-        &app.chat_ui_config_path,
+        &app.chat_preferences_path,
         json!({"chat_limits":{"attachments":{"max_file_size_mb":512,"max_per_message":1000}}})
             .to_string(),
     )

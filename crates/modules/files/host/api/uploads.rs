@@ -15,7 +15,7 @@ pub(crate) async fn limits(app: &App, sid: &str) -> Result<AttachmentLimits, Api
     limits_for(app, &agent).await
 }
 pub(crate) async fn limits_for(app: &App, agent: &str) -> Result<AttachmentLimits, ApiError> {
-    crate::chat_config::effective_chat(&app.store, &app.chat_ui_config_path, agent)
+    crate::chat_config::effective_chat(&app.store, &app.chat_preferences_path, agent)
         .await
         .and_then(|config| webagent_chat::configuration::parse_attachment_limits(&config))
         .map_err(|error| ApiError(StatusCode::SERVICE_UNAVAILABLE, error.to_string()))
@@ -103,7 +103,7 @@ async fn check_storage(app: &App, agent: &str, added: u64) -> Result<(), ApiErro
         added,
     )
     .map_err(too_large)?;
-    let chat = crate::chat_config::effective_chat(&app.store, &app.chat_ui_config_path, agent)
+    let chat = crate::chat_config::effective_chat(&app.store, &app.chat_preferences_path, agent)
         .await
         .map_err(|error| ApiError(StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
     let Some(limit) = agent_user_limit(&chat, &tier) else {

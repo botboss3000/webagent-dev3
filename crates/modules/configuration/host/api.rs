@@ -29,7 +29,7 @@ const IDS: [&str; 19] = [
 /// Live files (checkout-relative, listed in `live-files.json`) for configuration edited in place.
 pub(crate) fn live(id: &str) -> Option<&'static str> {
     Some(match id {
-        "chat" => "config/ui/chat/chat.json",
+        "chat" => "config/chat/chat.json",
         "app_ui" => webagent_webapp::configuration::LIVE_SETTINGS,
         "context_compaction" => "config/context/context-compaction.json",
         "tool_output_retention" => crate::tool_output::LIVE_POLICY,
@@ -464,7 +464,10 @@ mod tests {
             "config/configuration/prompts/*.md",
             "config/configuration/prompts/a.md"
         ));
-        assert!(!glob("config/ui/*.json", "config/ui/chat/chat.json"));
+        assert!(!glob(
+            "config/web/*.json",
+            "config/web/chat/chat-shell.json"
+        ));
         assert!(!glob(
             "config/media/voice.json",
             "config/media/voice.json.bak"

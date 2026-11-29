@@ -18,7 +18,8 @@ async fn record(store: &Store, agent: &str, document: &str) -> Result<Value> {
     overlays::read(&view.agent_pool, &view, agent, document).await
 }
 
-/// Effective chat.json for an agent: the installation base with that agent's valid overlay.
+/// Effective chat preferences for an agent: the installation file (`LIVE_PREFERENCES`) with
+/// that agent's valid overlay.
 pub(crate) async fn effective_chat(
     store: &Store,
     base: &std::path::Path,
@@ -34,40 +35,17 @@ pub(crate) async fn effective_chat(
 
 /// Execution-mode preferences (default mode, Auto confirmation) for sessions of this agent.
 pub(crate) async fn preferences(app: &App, agent: &str) -> Result<ChatModePreferences> {
-    parse_chat_preferences(&effective_chat(&app.store, &app.chat_ui_config_path, agent).await?)
-}
-
-/// Replace the UI response's `chat_ui` with the agent's effective document and add its dropdown overlay.
-pub(crate) async fn apply_to_ui_config(
-    store: &Store,
-    agent: &str,
-    value: &mut Value,
-) -> Result<()> {
-    let chat = record(store, agent, "chat").await?;
-    let dropdown = record(store, agent, "session_dropdown").await?;
-    value["chat_ui"] = overlays::effective("chat", &value["chat_ui"], &chat["overlay"]);
-    // The browser merges this overlay over the published component JSON.
-    value["components"] = json!({"session_dropdown":
-        overlays::effective("session_dropdown", &json!({}), &dropdown["overlay"])});
-    Ok(())
-}
-
-/// The published session-dropdown component JSON, from the same UI root the app serves.
-fn session_dropdown_base(_state: &std::path::Path) -> Value {
-    webagent_webapp::pages::ui_config("chat/controls/session-dropdown/session-dropdown.json")
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}))
+    parse_chat_preferences(&effective_chat(&app.store, &app.chat_preferences_path, agent).await?)
 }
 
 async fn base(app: &App, document: &str) -> Result<Value> {
     match document {
-        "chat" => read_chat_document(&app.chat_ui_config_path).await,
+        "chat" => read_chat_document(&app.chat_preferences_path).await,
         overlays::WEB_DOCUMENT => Ok(webagent_webapp::web_config::load_live()?.base),
         webagent_models::backup_policy::DOCUMENT => Ok(serde_json::to_value(
             webagent_models::backup_policy::BackupPolicy::live(),
         )?),
-        _ => Ok(session_dropdown_base(&app.store.root)),
+        _ => Err(anyhow::anyhow!("Unknown chat configuration document")),
     }
 }
 
@@ -301,11 +279,11 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn agent_api_requires_management_and_overlays_reach_enforcement_and_ui() {
+    async fn agent_api_requires_management_and_overlays_reach_enforcement() {
         let (root, mut app) = crate::runtime_tests::fixture().await;
-        app.chat_ui_config_path = root.path().join("host-chat.json");
+        app.chat_preferences_path = root.path().join("host-chat.json");
         std::fs::write(
-            &app.chat_ui_config_path,
+            &app.chat_preferences_path,
             json!({"chat_common":{"execution_mode":{"confirm_auto_mode":true}},
             "chat_limits":{"attachments":{"max_file_size_mb":10}}})
             .to_string(),
@@ -344,7 +322,7 @@ mod tests {
                 .confirm_auto_mode
         );
         let limits = webagent_chat::configuration::parse_attachment_limits(
-            &effective_chat(&app.store, &app.chat_ui_config_path, "shared_default")
+            &effective_chat(&app.store, &app.chat_preferences_path, "shared_default")
                 .await
                 .unwrap(),
         )
@@ -357,32 +335,24 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(stale.0, StatusCode::CONFLICT);
-        let invalid = patch(
-            State(app.clone()),
-            path("session_dropdown"),
-            body(json!({"other":{"x":1}}), 0),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
-        let _ = patch(
-            State(app.clone()),
-            path("session_dropdown"),
-            body(json!({"mobile":{"footer":{"enabled":false}}}), 0),
-        )
-        .await
-        .unwrap();
-        let mut ui = json!({"chat_ui":{"chat_common":{}}});
-        apply_to_ui_config(&app.store, "shared_default", &mut ui)
-            .await
-            .unwrap();
+        // The session dropdown document no longer exists, for reads and writes alike.
         assert_eq!(
-            ui["chat_ui"]["chat_common"]["execution_mode"]["confirm_auto_mode"],
-            false
+            patch(
+                State(app.clone()),
+                path("session_dropdown"),
+                body(json!({"common":{"x":1}}), 0)
+            )
+            .await
+            .unwrap_err()
+            .0,
+            StatusCode::NOT_FOUND
         );
         assert_eq!(
-            ui["components"]["session_dropdown"],
-            json!({"mobile":{"footer":{"enabled":false}}})
+            get(State(app.clone()), path("session_dropdown"))
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::NOT_FOUND
         );
         let cleared = reset(
             State(app.clone()),

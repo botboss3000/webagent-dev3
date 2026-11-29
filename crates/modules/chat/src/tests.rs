@@ -118,6 +118,30 @@ mod configuration {
     }
 
     #[test]
+    fn shipped_preferences_file_holds_only_the_server_settings() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join(LIVE_PREFERENCES);
+        let Ok(bytes) = std::fs::read(&file) else {
+            eprintln!("skipped: no checkout {LIVE_PREFERENCES} beside this build");
+            return;
+        };
+        let document: Value = serde_json::from_slice(&bytes).unwrap();
+        validate_chat_config(&document).unwrap();
+        parse_chat_preferences(&document).unwrap();
+        parse_attachment_limits(&document).unwrap();
+        let mut keys: Vec<_> = document.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["chat_common", "chat_limits"]);
+        let sections: Vec<_> = document["chat_common"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect();
+        assert_eq!(sections, ["execution_mode"]);
+    }
+
+    #[test]
     fn validation_covers_chat_sections_and_ignores_presentation_siblings() {
         let document = json!({"chat_common":{"display":{"anything":true},"execution_mode":{"default_mode":"ask"}},
             "desktop":{"width":"wide"},"chat_limits":{"attachments":{"max_per_message":4}}});
@@ -1105,14 +1129,8 @@ mod agent_config {
             &json!({"big":"x".repeat(MAX_OVERLAY_BYTES)})
         )
         .is_err());
-        assert!(validate(
-            "session_dropdown",
-            &json!({}),
-            &json!({"common":{"menu":{"rename":false}},"mobile":{}})
-        )
-        .is_ok());
-        assert!(validate("session_dropdown", &json!({}), &json!({"other":{}})).is_err());
-        assert!(validate("session_dropdown", &json!({}), &json!({"common":true})).is_err());
+        // The session dropdown document was removed with its reader.
+        assert!(validate("session_dropdown", &json!({}), &json!({"common":{}})).is_err());
         assert!(validate("other", &json!({}), &json!({})).is_err());
         // Read time: an overlay that the current base no longer accepts falls back to base.
         let stale = json!({"chat_common":{"execution_mode":{"confirm_auto_mode":7}}});
@@ -1143,6 +1161,7 @@ mod agent_config {
     #[test]
     fn web_document_is_known_validated_and_resolved_by_the_webapp_module() {
         assert!(known_document("web") && known_document("chat") && !known_document("web2"));
+        assert!(!known_document("session_dropdown"));
         let base = web_base();
         let good = json!({"bubble.user":{"common":{"user":{"surface":{
             "fill":{"light":"#2563eb","dark":"#1c1c1c"},"ink":"auto"}}}}});
@@ -1317,7 +1336,6 @@ mod agent_config {
         // Records are sealed, keyed per agent and document.
         assert_eq!(raw(&pool, &key("one", "chat")).await[0], b'S');
         assert_eq!(read("two", "chat").await["revision"], 0);
-        assert_eq!(read("one", "session_dropdown").await["revision"], 0);
         assert!(matches!(
             save(
                 &pool,

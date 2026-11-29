@@ -1,6 +1,6 @@
 {
   "name": "manage_agent_chat_config",
-  "description": "Read, merge-patch or reset an agent's chat.json, session dropdown or web chat appearance overlay.",
+  "description": "Read, merge-patch or reset an agent's chat preferences (new-session mode, attachment limits) or web chat appearance overlay.",
   "effect": "write",
   "default_policy": {
     "operator": "allow",
@@ -25,7 +25,6 @@
       "document": {
         "enum": [
           "chat",
-          "session_dropdown",
           "web"
         ],
         "type": "string"
@@ -48,7 +47,7 @@
   "match": {
     "examples": [
       "change an agent's chat settings",
-      "reset the session dropdown config"
+      "reset an agent's chat appearance"
     ],
     "keywords": [
       "chat config"

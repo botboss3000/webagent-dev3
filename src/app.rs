@@ -26,7 +26,7 @@ struct App {
     tool_socket: PathBuf,
     build_socket: PathBuf,
     secure: bool,
-    chat_ui_config_path: PathBuf,
+    chat_preferences_path: PathBuf,
     message_api_token_hash: Option<[u8; 32]>,
 }
 use webagent_configuration::digest;
@@ -1118,7 +1118,7 @@ pub(crate) async fn run_process() -> Result<()> {
         })),
         secure: std::env::var("V3_SECURE_COOKIE").unwrap_or_else(|_| "true".into()) != "false",
         // Checkout-relative: read live (`live-files.json`) on every use.
-        chat_ui_config_path: PathBuf::from(webagent_chat::configuration::LIVE_CHAT),
+        chat_preferences_path: PathBuf::from(webagent_chat::configuration::LIVE_PREFERENCES),
     };
     // Each half stops on SIGTERM or Ctrl-C; a desktop process also when the app window
     // closes its standard input (`V3_STOP_ON_STDIN_EOF=1`).
@@ -1460,7 +1460,7 @@ impl App {
 struct EngineHostState {
     pub(crate) login_attempts: webagent_accounts::LoginAttempts,
     pub(crate) secure: bool,
-    pub(crate) chat_ui_config_path: PathBuf,
+    pub(crate) chat_preferences_path: PathBuf,
     pub(crate) message_api_token_hash: Option<[u8; 32]>,
 }
 impl EngineHostState {
@@ -1468,7 +1468,7 @@ impl EngineHostState {
         Self {
             login_attempts: app.login_attempts.clone(),
             secure: app.secure,
-            chat_ui_config_path: app.chat_ui_config_path.clone(),
+            chat_preferences_path: app.chat_preferences_path.clone(),
             message_api_token_hash: app.message_api_token_hash,
         }
     }
@@ -1507,7 +1507,7 @@ impl EngineHostState {
             build_socket: view.build_socket.to_owned(),
             login_attempts: self.login_attempts.clone(),
             secure: self.secure,
-            chat_ui_config_path: self.chat_ui_config_path.clone(),
+            chat_preferences_path: self.chat_preferences_path.clone(),
             message_api_token_hash: self.message_api_token_hash,
         }
     }

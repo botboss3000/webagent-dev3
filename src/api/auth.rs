@@ -1,7 +1,7 @@
 //! Authentication middleware composes Accounts identity with live Access authorization.
 use super::{
     access, json, now, phase3_api, registration, Api, ApiError, App, HashMap, HeaderMap,
-    HeaderValue, Json, Next, Query, Request, Response, State, StatusCode, Value,
+    HeaderValue, Json, Next, Request, Response, State, StatusCode, Value,
 };
 pub(crate) use crate::account_authentication::{
     auth_passkey_register_finish, auth_passkey_register_options, auth_passkey_remove,
@@ -381,36 +381,21 @@ pub(crate) async fn admin_auth(State(app): State<App>, request: Request, next: N
     }
     next.run(request).await
 }
-/// Base UI configuration; with `agent_id`, that agent's effective chat.json and component overlays.
-pub(crate) async fn chat_ui_config(
-    State(app): State<App>,
-    Query(args): Query<HashMap<String, String>>,
-) -> Api {
-    let mut value = ui_config_value(&app).await?;
-    if let Some(agent) = args.get("agent_id") {
-        // Agent overlays are served only to callers admitted to use that agent (session-creation authority).
-        if !app
-            .store
-            .live_access(app.store.current_user_id(), agent)
-            .await
-            .is_ok_and(|access| access.admitted())
-        {
-            return Err(ApiError(StatusCode::NOT_FOUND, "Agent not found".into()));
-        }
-        crate::chat_config::apply_to_ui_config(&app.store, agent, &mut value).await?;
-    }
-    Ok(Json(value))
+/// App-wide UI switches (`app_ui`) from the app settings. Chat presentation is not served here:
+/// the web chat reads `/config/web/chat/<file>` (per-agent through its `agent`/`profile` query).
+pub(crate) async fn chat_ui_config() -> Api {
+    let app_ui = webagent_webapp::configuration::app_ui(std::path::Path::new(
+        webagent_webapp::configuration::LIVE_SETTINGS,
+    ))?;
+    Ok(Json(app_ui))
 }
-/// `chat_ui_config` with an ETag of its exact bytes: tabs poll it every few seconds, so an
-/// unchanged document answers 304 with no body. The response is per caller (agent overlays),
-/// so it is `private, no-cache` (set by the router layer for responses with an ETag).
+/// `chat_ui_config` with an ETag of its exact bytes: tabs revalidate it, so an unchanged
+/// document answers 304 with no body.
 pub(crate) async fn chat_ui_config_revalidated(
-    State(app): State<App>,
-    query: Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> std::result::Result<Response, ApiError> {
     use sha2::Digest;
-    let Json(value) = chat_ui_config(State(app), query).await?;
+    let Json(value) = chat_ui_config().await?;
     let body = serde_json::to_vec(&value)
         .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let digest = sha2::Sha256::digest(&body);
@@ -436,20 +421,6 @@ pub(crate) async fn chat_ui_config_revalidated(
     )
         .into_response())
 }
-pub(crate) async fn ui_config_value(app: &App) -> std::result::Result<Value, ApiError> {
-    webagent_webapp::configuration::ui_config(
-        &app.chat_ui_config_path,
-        std::path::Path::new(webagent_webapp::configuration::LIVE_SETTINGS),
-    )
-    .await
-    .map_err(|error| match error {
-        webagent_webapp::configuration::Error::Http(status, message) => {
-            ApiError(status, message.into())
-        }
-        webagent_webapp::configuration::Error::Settings(error) => error.into(),
-    })
-}
-
 #[cfg(test)]
 mod account_open_tests {
     use super::*;
@@ -523,15 +494,12 @@ mod webapp_adapter_tests {
 
     #[tokio::test]
     async fn ui_config_answers_not_modified_for_its_own_etag() {
-        let (root, mut app) = crate::runtime_tests::fixture().await;
-        app.chat_ui_config_path = root.path().join("etag-chat-ui.json");
-        std::fs::write(&app.chat_ui_config_path, br#"{"chat_common":{}}"#).unwrap();
         let get = |tag: Option<&str>| {
             let mut headers = HeaderMap::new();
             if let Some(tag) = tag {
                 headers.insert("if-none-match", HeaderValue::from_str(tag).unwrap());
             }
-            chat_ui_config_revalidated(State(app.clone()), Query(HashMap::new()), headers)
+            chat_ui_config_revalidated(headers)
         };
         let first = get(None).await.unwrap();
         assert_eq!(first.status(), StatusCode::OK);
@@ -544,110 +512,18 @@ mod webapp_adapter_tests {
             get(Some("\"other\"")).await.unwrap().status(),
             StatusCode::OK
         );
-        std::fs::write(&app.chat_ui_config_path, br#"{"chat_common":{"x":1}}"#).unwrap();
-        let changed = get(Some(&etag)).await.unwrap();
-        assert_eq!(changed.status(), StatusCode::OK);
-        assert_ne!(changed.headers()["etag"], etag.as_str());
     }
 
     #[tokio::test]
-    async fn ui_config_adapter_delegates_and_preserves_error_status() {
-        let (root, mut app) = crate::runtime_tests::fixture().await;
-        app.chat_ui_config_path = root.path().join("adapter-chat-ui.json");
-        std::fs::write(&app.chat_ui_config_path, br#"{"chat_common":{}}"#).unwrap();
+    async fn ui_config_serves_app_ui_only() {
         // Domain schema/default/privacy assertions live in Webapp; this verifies host wiring.
-        let expected = webagent_webapp::configuration::ui_config(
-            &app.chat_ui_config_path,
-            std::path::Path::new(webagent_webapp::configuration::LIVE_SETTINGS),
-        )
-        .await
+        let expected = webagent_webapp::configuration::app_ui(std::path::Path::new(
+            webagent_webapp::configuration::LIVE_SETTINGS,
+        ))
         .unwrap();
-        assert_eq!(
-            chat_ui_config(State(app.clone()), Query(HashMap::new()))
-                .await
-                .unwrap()
-                .0,
-            expected
-        );
-        std::fs::write(&app.chat_ui_config_path, "{}").unwrap();
-        assert_eq!(
-            chat_ui_config(State(app.clone()), Query(HashMap::new()))
-                .await
-                .err()
-                .unwrap()
-                .0,
-            StatusCode::INTERNAL_SERVER_ERROR
-        );
-        // Agent selection requires use authority; overlays reach only the agent-scoped response.
-        std::fs::write(&app.chat_ui_config_path, br#"{"chat_common":{"x":1}}"#).unwrap();
-        let agent = |id: &str| Query(HashMap::from([("agent_id".to_owned(), id.to_owned())]));
-        let view = app.store.for_agent("shared_default").await.unwrap();
-        webagent_chat::agent_config::save(
-            &view.agent_pool,
-            &view,
-            "shared_default",
-            "chat",
-            webagent_chat::agent_config::Change::Patch(&json!({"chat_common":{"x":2}})),
-            0,
-            &json!({}),
-            "admin",
-            1,
-        )
-        .await
-        .unwrap();
-        let scoped = chat_ui_config(State(app.clone()), agent("shared_default"))
-            .await
-            .unwrap()
-            .0;
-        assert_eq!(
-            (
-                scoped["chat_ui"]["chat_common"]["x"].clone(),
-                scoped["components"]["session_dropdown"].clone()
-            ),
-            (json!(2), json!({}))
-        );
-        let plain = chat_ui_config(State(app.clone()), Query(HashMap::new()))
-            .await
-            .unwrap()
-            .0;
-        assert_eq!(
-            (
-                plain["chat_ui"]["chat_common"]["x"].clone(),
-                plain.get("components")
-            ),
-            (json!(1), None)
-        );
-        assert_eq!(
-            chat_ui_config(State(app.clone()), agent("missing-agent"))
-                .await
-                .err()
-                .unwrap()
-                .0,
-            StatusCode::NOT_FOUND
-        );
-        let guest = app.store.create_guest_account().await.unwrap();
-        let mut outsider = app.clone();
-        outsider.store = app
-            .store
-            .for_user(guest["user_id"].as_str().unwrap())
-            .await
-            .unwrap();
-        assert_eq!(
-            chat_ui_config(State(outsider), agent("shared_default"))
-                .await
-                .err()
-                .unwrap()
-                .0,
-            StatusCode::NOT_FOUND
-        );
-        std::fs::remove_file(&app.chat_ui_config_path).unwrap();
-        assert_eq!(
-            chat_ui_config(State(app), Query(HashMap::new()))
-                .await
-                .err()
-                .unwrap()
-                .0,
-            StatusCode::SERVICE_UNAVAILABLE
-        );
+        let served = chat_ui_config().await.unwrap().0;
+        assert_eq!(served, expected);
+        assert!(served["app_ui"].is_object());
+        assert!(served.get("chat_ui").is_none() && served.get("components").is_none());
     }
 }

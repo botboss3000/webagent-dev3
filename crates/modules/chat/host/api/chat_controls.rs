@@ -761,13 +761,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn chat_json_controls_new_session_default_and_auto_confirmation() {
+    async fn preferences_file_controls_new_session_default_and_auto_confirmation() {
         let (root, mut app) = fixture().await;
-        app.chat_ui_config_path = root.path().join("config/chat.json");
-        std::fs::create_dir_all(app.chat_ui_config_path.parent().unwrap()).unwrap();
+        app.chat_preferences_path = root.path().join("config/chat.json");
+        std::fs::create_dir_all(app.chat_preferences_path.parent().unwrap()).unwrap();
         let write = |default: &str, confirm: bool| {
             std::fs::write(
-                &app.chat_ui_config_path,
+                &app.chat_preferences_path,
                 json!({"chat_common":{"execution_mode":{
                 "default_mode":default,"confirm_auto_mode":confirm}}})
                 .to_string(),

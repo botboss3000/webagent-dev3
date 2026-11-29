@@ -1,5 +1,5 @@
-//! Per-agent sparse overlays of `config/chat.json` (`chat`), the session dropdown component
-//! JSON (`session_dropdown`), the web chat appearance overlay (`web`, validated and resolved
+//! Per-agent sparse overlays of `config/chat/chat.json` (`chat`: execution-mode preferences
+//! and attachment limits), the web chat appearance overlay (`web`, validated and resolved
 //! by the webapp module's `web_config`) and the model backup policy (`model_backup`, owned by
 //! the models module), stored encrypted in that agent's database. The base JSON stays
 //! authoritative: overlays merge over it, attachment limits only tighten, and an overlay that no
@@ -12,13 +12,12 @@ use sqlx::SqlitePool;
 /// The web chat appearance overlay document.
 pub const WEB_DOCUMENT: &str = "web";
 pub const MAX_OVERLAY_BYTES: usize = 64 * 1024;
-const SURFACES: [&str; 4] = ["common", "desktop", "mobile", "widget"];
 const LIMITS: [&str; 2] = ["max_file_size_mb", "max_per_message"];
 
 pub fn known_document(document: &str) -> bool {
     matches!(
         document,
-        "chat" | "session_dropdown" | WEB_DOCUMENT | webagent_models::backup_policy::DOCUMENT
+        "chat" | WEB_DOCUMENT | webagent_models::backup_policy::DOCUMENT
     )
 }
 
@@ -92,7 +91,9 @@ fn reserved_key(value: &Value) -> bool {
 
 /// Check one overlay against the current base; a chat overlay must leave a valid merged chat.json.
 pub fn validate(document: &str, base: &Value, overlay: &Value) -> Result<(), String> {
-    let object = overlay.as_object().ok_or("Overlay must be an object")?;
+    if !overlay.is_object() {
+        return Err("Overlay must be an object".into());
+    }
     if serde_json::to_vec(overlay).map_or(true, |bytes| bytes.len() > MAX_OVERLAY_BYTES) {
         return Err("Overlay exceeds 64 KiB".into());
     }
@@ -104,16 +105,6 @@ pub fn validate(document: &str, base: &Value, overlay: &Value) -> Result<(), Str
         "chat" => {
             validate_chat_config(base).map_err(|_| "Base chat configuration is invalid")?;
             validate_chat_config(&merged_chat(base, overlay)).map_err(|error| error.to_string())
-        }
-        "session_dropdown" => {
-            if object
-                .iter()
-                .all(|(key, value)| SURFACES.contains(&key.as_str()) && value.is_object())
-            {
-                Ok(())
-            } else {
-                Err("Session dropdown overlays allow only common, desktop, mobile and widget objects".into())
-            }
         }
         WEB_DOCUMENT => {
             webagent_webapp::web_config::check(base, overlay).map_err(|error| error.to_string())

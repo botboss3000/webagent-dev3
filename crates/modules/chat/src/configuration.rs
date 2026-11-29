@@ -1,5 +1,6 @@
-//! Chat-owned execution-mode preferences, attachment limits and Main Chat skill prompt loading.
-//! Presentation fields of `config/chat.json` belong to Webapp; Named mode definitions belong to Agents.
+//! Chat-owned execution-mode preferences, attachment limits and Main Chat skill prompt loading,
+//! read from `config/chat/chat.json`. Chat presentation belongs to the web chat files
+//! (`config/web/chat/`); named mode definitions belong to Agents.
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 use std::path::Path;
@@ -38,12 +39,13 @@ pub fn parse_chat_preferences(document: &Value) -> Result<ChatModePreferences> {
     })
 }
 
-/// Chat's live file (`live-files.json`), relative to the checkout.
-pub const LIVE_CHAT: &str = "config/ui/chat/chat.json";
+/// Chat's own preferences file (`live-files.json`), relative to the checkout: the new-session
+/// execution mode and the attachment limits, the only chat values the server decides on.
+pub const LIVE_PREFERENCES: &str = "config/chat/chat.json";
 
-/// The installation chat.json, parsed again only when it changes; per-agent overlays merge
-/// over this base. A missing file means defaults; a broken live edit keeps the last good
-/// version, and with none (or for a fixture path) it fails closed.
+/// The chat preferences file (`LIVE_PREFERENCES`), parsed again only when it changes; per-agent
+/// overlays merge over this base. A missing file means defaults; a broken live edit keeps the
+/// last good version, and with none (or for a fixture path) it fails closed.
 pub async fn read_chat_document(path: &Path) -> Result<Value> {
     let parse = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).map_err(Into::into);
     match webagent_configuration::live::parsed_path(path, 4 * 1024 * 1024, parse) {
@@ -96,7 +98,7 @@ pub fn parse_attachment_limits(config: &Value) -> Result<AttachmentLimits> {
     })
 }
 
-/// Validate Chat-owned sections of `config/chat.json` while preserving Webapp presentation siblings.
+/// Validate the chat-owned sections of the preferences file.
 pub fn validate_chat_config(value: &Value) -> Result<()> {
     if !value.is_object() {
         bail!("Configuration must be an object");

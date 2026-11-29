@@ -185,7 +185,7 @@ async fn skills<H: Host + Sync>(host: &H, args: &Arguments<'_>) -> Result<Value,
 
 async fn chat_config<H: Host + Sync>(host: &H, args: &Arguments<'_>) -> Result<Value, String> {
     let document = match args.text("document") {
-        Some(document @ ("chat" | "session_dropdown" | "web")) => document,
+        Some(document @ ("chat" | "web")) => document,
         _ => return Err("Unknown chat configuration document".into()),
     };
     let params = json!({"agent_id": args.id("agent_id")?, "document": document});
@@ -487,6 +487,12 @@ mod tests {
             &host,
             "manage_agent_chat_config",
             json!({"agent_id":"a","document":"other","action":"read"})
+        )
+        .is_err());
+        assert!(run(
+            &host,
+            "manage_agent_chat_config",
+            json!({"agent_id":"a","document":"session_dropdown","action":"read"})
         )
         .is_err());
         run(&host, "manage_agent_chat_config", json!({"agent_id":"a","document":"chat","action":"patch","patch":{"x":1},"expected_revision":4})).unwrap();

@@ -174,7 +174,7 @@ pub(crate) async fn fixture_uninitialized() -> (TempDir, App) {
         control_dir,
         tool_socket: root.path().join("worker.sock"),
         build_socket: root.path().join("host-build.sock"),
-        chat_ui_config_path: root.path().join("config/chat.json"),
+        chat_preferences_path: root.path().join("config/chat.json"),
         secure: false,
     };
     (root, app)

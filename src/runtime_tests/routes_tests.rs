@@ -2,24 +2,18 @@
 use super::*;
 
 #[tokio::test]
-async fn chat_ui_config_reads_data_config_on_each_request_and_requires_auth() {
-    let (root, mut app) = fixture().await;
-    app.chat_ui_config_path = root.path().join("config/chat.json");
-    std::fs::create_dir_all(app.chat_ui_config_path.parent().unwrap()).unwrap();
-    std::fs::write(
-        &app.chat_ui_config_path,
-        r#"{"chat_common":{"messages":{"pill_placeholder":"First"}}}"#,
-    )
-    .unwrap();
-    let request = || {
-        Request::builder()
-            .uri("/api/v3/auth/ui-config")
-            .body(Body::empty())
-            .unwrap()
+async fn ui_config_serves_app_ui_without_chat_ui_and_requires_auth() {
+    let (_root, app) = fixture().await;
+    let request = |cookie: Option<String>| {
+        let mut builder = Request::builder().uri("/api/v3/auth/ui-config");
+        if let Some(cookie) = cookie {
+            builder = builder.header("cookie", cookie);
+        }
+        builder.body(Body::empty()).unwrap()
     };
     assert_eq!(
         router(app.clone())
-            .oneshot(request())
+            .oneshot(request(None))
             .await
             .unwrap()
             .status(),
@@ -33,37 +27,23 @@ async fn chat_ui_config_reads_data_config_on_each_request_and_requires_auth() {
         )
         .await
         .unwrap();
-    for expected in ["First", "Updated"] {
-        if expected == "Updated" {
-            std::fs::write(
-                &app.chat_ui_config_path,
-                r#"{"chat_common":{"messages":{"pill_placeholder":"Updated"}}}"#,
-            )
-            .unwrap();
-        }
-        let response = router(app.clone())
-            .oneshot(
-                Request::builder()
-                    .uri("/api/v3/auth/ui-config")
-                    .header("cookie", format!("v3_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        // Per-caller JSON with an ETag: the browser may keep it but must revalidate each use.
-        assert_eq!(response.headers()["cache-control"], "private, no-cache");
-        assert!(response.headers().contains_key("etag"));
-        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-            .await
-            .unwrap();
-        let config: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(
-            config["chat_ui"]["chat_common"]["messages"]["pill_placeholder"],
-            expected
-        );
-    }
+    let response = router(app.clone())
+        .oneshot(request(Some(format!("v3_session={token}"))))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    // JSON with an ETag: the browser may keep it but must revalidate each use.
+    assert_eq!(response.headers()["cache-control"], "private, no-cache");
+    assert!(response.headers().contains_key("etag"));
+    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let config: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        config.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["app_ui"]
+    );
+    assert!(config["app_ui"]["feedback"]["enabled"].is_boolean());
 }
 
 #[tokio::test]

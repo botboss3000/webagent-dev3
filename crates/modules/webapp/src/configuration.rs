@@ -100,41 +100,19 @@ pub fn live_root(settings: &Path, root: &Path) -> Option<PathBuf> {
         && !root.is_symlink())
     .then(|| root.to_path_buf())
 }
-#[derive(Debug)]
-pub enum Error {
-    Http(axum::http::StatusCode, &'static str),
-    Settings(anyhow::Error),
-}
-/// Preserve the UI API's bounded status and public error messages.
-pub async fn ui_config(chat_path: &Path, settings: &Path) -> Result<Value, Error> {
-    use axum::http::StatusCode;
-    let parse = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).map_err(Into::into);
-    let chat_ui = webagent_configuration::live::parsed_path(chat_path, 4 * 1024 * 1024, parse)
-        .map_err(|_| {
-            Error::Http(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Chat UI configuration unavailable",
-            )
-        })?;
-    if !chat_ui["chat_common"].is_object() {
-        return Err(Error::Http(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Chat UI configuration invalid",
-        ));
-    }
-    let settings = app_settings(settings).map_err(Error::Settings)?;
-    let start_zone_px = pull_refresh_start_zone(&settings).map_err(Error::Settings)?;
-    let panel = chat_panel(&settings).map_err(Error::Settings)?;
-    let full_height = mobile_full_height(&settings).map_err(Error::Settings)?;
+/// The app-wide UI switches the browser reads (`GET /api/v3/auth/ui-config`): derived from
+/// the app settings only, with no private siblings and no chat presentation.
+pub fn app_ui(settings: &Path) -> Result<Value, anyhow::Error> {
+    let settings = app_settings(settings)?;
+    let start_zone_px = pull_refresh_start_zone(&settings)?;
+    let panel = chat_panel(&settings)?;
+    let full_height = mobile_full_height(&settings)?;
     // Only the switch reaches the UI; the relay address stays server-side.
-    let feedback = crate::feedback::settings(&settings)
-        .map_err(Error::Settings)?
-        .enabled;
+    let feedback = crate::feedback::settings(&settings)?.enabled;
     Ok(
-        json!({"chat_ui":chat_ui,"app_ui":{"chat_panel":panel,"pull_to_refresh":{"start_zone_px":start_zone_px},"mobile_mode":{"full_height":full_height},"feedback":{"enabled":feedback}}}),
+        json!({"app_ui":{"chat_panel":panel,"pull_to_refresh":{"start_zone_px":start_zone_px},"mobile_mode":{"full_height":full_height},"feedback":{"enabled":feedback}}}),
     )
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,13 +145,33 @@ mod tests {
             assert!(validate_app_settings(&settings).is_err());
         }
     }
-    #[tokio::test]
-    async fn chat_boot_geometry_is_validated_and_reloaded() {
+    #[test]
+    fn app_ui_needs_only_the_settings_file_and_projects_no_chat_presentation() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("app-settings.json");
+        std::fs::write(
+            &path,
+            json!({"ui":{"pull_to_refresh":{"start_zone_px":12.5}},"private_marker":"private","feedback":{"enabled":false,"relay_url":"https://relay.example/submit"}}).to_string(),
+        )
+        .unwrap();
+        let result = app_ui(&path).unwrap();
+        assert_eq!(
+            result.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["app_ui"]
+        );
+        assert_eq!(
+            result["app_ui"],
+            json!({"chat_panel":{"width":45.0,"unit":"%"},"pull_to_refresh":{"start_zone_px":12.5},"mobile_mode":{"full_height":false},"feedback":{"enabled":false}})
+        );
+        assert!(!result.to_string().contains("private"));
+        std::fs::write(&path, "{").unwrap();
+        assert!(app_ui(&path).is_err());
+    }
+    #[test]
+    fn chat_boot_geometry_is_validated_and_reloaded() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("config")).unwrap();
         let path = root.path().join("config/app-settings.json");
-        let chat = root.path().join("chat.json");
-        std::fs::write(&chat, r#"{"chat_common":{}}"#).unwrap();
         for (width, unit) in [
             (420.0, "px"),
             (30.0, "%"),
@@ -185,7 +183,7 @@ mod tests {
             let settings = json!({"ui":{"chat_panel":panel},"private":"never project"});
             validate_app_settings(&settings).unwrap();
             std::fs::write(&path, settings.to_string()).unwrap();
-            let result = ui_config(&chat, &path).await.unwrap();
+            let result = app_ui(&path).unwrap();
             assert_eq!(
                 result["app_ui"]["chat_panel"],
                 json!({"width":width,"unit":unit})
@@ -203,32 +201,22 @@ mod tests {
             let settings = json!({"ui":{"chat_panel":panel}});
             assert!(validate_app_settings(&settings).is_err());
             std::fs::write(&path, settings.to_string()).unwrap();
-            assert!(ui_config(&chat, &path).await.is_err());
+            assert!(app_ui(&path).is_err());
         }
     }
-    #[tokio::test]
-    async fn configuration_reloads_rejects_invalid_and_never_projects_private_siblings() {
+    #[test]
+    fn configuration_reloads_rejects_invalid_and_never_projects_private_siblings() {
         let root = tempfile::tempdir().unwrap();
-        let chat = root.path().join("chat.json");
         let config = root.path().join("config");
         std::fs::create_dir(&config).unwrap();
         let settings = config.join("app-settings.json");
-        std::fs::write(
-            &chat,
-            r#"{"chat_common":{"execution_mode":{"default_mode":"ask"}},"chat_mobile":{}}"#,
-        )
-        .unwrap();
         for zone in [50.0, 0.0, 200.0, 12.5] {
             let value = json!({"ui":{"pull_to_refresh":{"start_zone_px":zone}},"admin_database_encryption":{"enabled":true},"private_marker":"private"});
             std::fs::write(&settings, value.to_string()).unwrap();
-            let result = ui_config(&chat, &settings).await.unwrap();
+            let result = app_ui(&settings).unwrap();
             assert_eq!(
                 result["app_ui"],
                 json!({"chat_panel":{"width":45.0,"unit":"%"},"pull_to_refresh":{"start_zone_px":zone},"mobile_mode":{"full_height":false},"feedback":{"enabled":true}})
-            );
-            assert_eq!(
-                result["chat_ui"]["chat_common"]["execution_mode"]["default_mode"],
-                "ask"
             );
             assert!(!result.to_string().contains("private"));
             assert_eq!(
@@ -242,7 +230,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            ui_config(&chat, &settings).await.unwrap()["app_ui"]["mobile_mode"],
+            app_ui(&settings).unwrap()["app_ui"]["mobile_mode"],
             json!({"full_height":true})
         );
         std::fs::write(
@@ -251,7 +239,7 @@ mod tests {
                 .to_string(),
         )
         .unwrap();
-        let result = ui_config(&chat, &settings).await.unwrap();
+        let result = app_ui(&settings).unwrap();
         assert_eq!(result["app_ui"]["feedback"], json!({"enabled":false}));
         assert!(!result.to_string().contains("relay.example"));
         for value in [
@@ -262,26 +250,15 @@ mod tests {
             assert!(validate_app_settings(&value).is_err());
         }
         std::fs::write(&settings, "{").unwrap();
-        assert!(ui_config(&chat, &settings).await.is_err());
+        assert!(app_ui(&settings).is_err());
         std::fs::write(&settings, "{}").unwrap();
         assert_eq!(
-            ui_config(&chat, &settings).await.unwrap()["app_ui"]["pull_to_refresh"]
-                ["start_zone_px"],
+            app_ui(&settings).unwrap()["app_ui"]["pull_to_refresh"]["start_zone_px"],
             50.0
         );
         assert_eq!(
-            ui_config(&chat, &settings).await.unwrap()["app_ui"]["mobile_mode"]["full_height"],
+            app_ui(&settings).unwrap()["app_ui"]["mobile_mode"]["full_height"],
             false
         );
-        std::fs::write(&chat, "{}").unwrap();
-        assert!(matches!(
-            ui_config(&chat, &settings).await.unwrap_err(),
-            Error::Http(axum::http::StatusCode::INTERNAL_SERVER_ERROR, _)
-        ));
-        std::fs::remove_file(&chat).unwrap();
-        assert!(matches!(
-            ui_config(&chat, &settings).await.unwrap_err(),
-            Error::Http(axum::http::StatusCode::SERVICE_UNAVAILABLE, _)
-        ));
     }
 }

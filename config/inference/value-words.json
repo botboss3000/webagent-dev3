@@ -11,11 +11,6 @@
     ["reopen", "open"]
    ]
   },
-  "chat.widget.launcher.position": {
-   "phrases": [
-    ["other side", "left"]
-   ]
-  },
   "agent.message_visibility.mode": {
    "phrases": [
     ["only show the final answer", "none"],
@@ -41,9 +36,6 @@
     ["different voice", {"needs": "voice"}],
     ["another voice", {"needs": "voice"}]
    ]
-  },
-  "chat.live_reload.interval_ms": {
-   "inverse": ["often", "frequent"]
   },
   "app_ui.chat_panel.width": {
    "phrases": [
