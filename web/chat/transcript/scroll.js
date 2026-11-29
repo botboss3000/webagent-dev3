@@ -6,23 +6,12 @@
 import { mountTranscriptAnchor } from '../core/transcript-anchor.js';
 import { mountTranscriptWindow } from '../core/transcript-window.js';
 import { forwardFooterGestures } from '../core/footer-gesture-forward.js';
+import { loadChatConfig } from '../../components/chat-config/chat-config.js';
 
-const CONFIG = '/config/web/chat/chat-scroll.json';
-let loaded;
-
-function merge(base, override) {
-  if (override === null || override === undefined) return base;
-  if (typeof override !== 'object' || Array.isArray(override)) return override;
-  const merged = { ...(base || {}) };
-  for (const [key, value] of Object.entries(override)) merged[key] = merge(base?.[key], value);
-  return merged;
-}
-
-/** The scroll settings for a mount profile; without the file every block keeps its own defaults. */
-export async function loadScrollConfig(profile) {
-  loaded ??= fetch(CONFIG, { headers: { accept: 'application/json' } }).then((response) => (response.ok ? response.json() : {})).catch(() => ({}));
-  const config = await loaded;
-  return merge(config.common || {}, config[profile] || {});
+/** The scroll settings for a mount profile, resolved by the server; without the file every block keeps its own defaults.
+ *  The file owns no agent-overridable component, so no agent is named. */
+export function loadScrollConfig(profile) {
+  return loadChatConfig('chat-scroll.json', { profile });
 }
 
 /**

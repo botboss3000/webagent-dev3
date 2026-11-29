@@ -1,9 +1,9 @@
 //! Embed credentials authorize only the selected agent's caller-owned chat.
 //! Host-page configuration never changes agent, account, or tool authority.
 use super::{
-    access, admin_agent_view, bad, conflict, digest, json, key, now, registration, required,
-    ui_config_value, uuid, Api, ApiError, App, Deserialize, HashMap, HeaderMap, HeaderValue, Json,
-    Mutex, Path, PathBuf, Query, Request, Response, Sha256, State, StatusCode, Value,
+    access, admin_agent_view, bad, conflict, digest, json, key, now, registration, required, uuid,
+    Api, ApiError, App, Deserialize, HashMap, HeaderMap, HeaderValue, Json, Mutex, Path, PathBuf,
+    Query, Request, Response, Sha256, State, StatusCode, Value,
 };
 use axum::response::IntoResponse;
 use axum::Extension;
@@ -250,6 +250,50 @@ pub(super) async fn config_put(
     value["widget_plan"] = state.view();
     Ok(Json(value))
 }
+/// The chat files the embed iframe mounts with the `widget` profile.
+const WIDGET_CHAT_FILES: [&str; 6] = [
+    "chat-footer.json",
+    "chat-header.json",
+    "chat-messages.json",
+    "chat-scroll.json",
+    "chat-session.json",
+    "chat-shell.json",
+];
+/// `chat-widget.json` and each chat file for the `widget` profile, resolved for `agent`: the app's
+/// own files, then the agent's saved `web` overlay (an overlay the files no longer accept is
+/// ignored, as in the signed-in route). The visitor has no sign-in cookie, so the descriptor
+/// carries these instead of the iframe asking `/config/web/chat/<file>?agent=`.
+async fn widget_files(app: &App, agent: &str) -> std::result::Result<(Value, Value), ApiError> {
+    use webagent_chat::agent_config as overlays;
+    use webagent_webapp::web_config;
+    let loaded = web_config::load_live()?;
+    let scoped = admin_agent_view(app, agent).await?;
+    let stored = overlays::read(
+        &scoped.store.agent_pool,
+        &scoped.store,
+        agent,
+        overlays::WEB_DOCUMENT,
+    )
+    .await?;
+    let overlay = if web_config::check(&loaded.base, &stored["overlay"]).is_ok() {
+        stored["overlay"].clone()
+    } else {
+        json!({})
+    };
+    let resolve = |file: &str| -> std::result::Result<Option<Value>, ApiError> {
+        let resolved = web_config::resolve_file(&loaded.base, file, "widget", &overlay)
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        Ok(resolved.map(|found| found.document))
+    };
+    let widget = resolve("chat-widget.json")?.unwrap_or_else(|| json!({}));
+    let mut files = serde_json::Map::new();
+    for file in WIDGET_CHAT_FILES {
+        if let Some(document) = resolve(file)? {
+            files.insert(file.to_owned(), document);
+        }
+    }
+    Ok((widget, Value::Object(files)))
+}
 pub(super) async fn descriptor(
     State(app): State<App>,
     Path(id): Path<String>,
@@ -266,17 +310,22 @@ pub(super) async fn descriptor(
         return Err(denied());
     }
     widget_serves(&app, &id).await?;
-    // The embed's agent overlay applies exactly as in the authenticated UI response.
-    let mut ui = ui_config_value(&app).await?;
-    crate::chat_config::apply_to_ui_config(&app.store, &id, &mut ui).await?;
-    let chat = ui["chat_ui"].clone();
     let name: Option<String> = sqlx::query_scalar("SELECT name FROM agents WHERE id=?")
         .bind(&id)
         .fetch_optional(&admin_agent_view(&app, &id).await?.store.agent_pool)
         .await
         .map_err(anyhow::Error::from)?;
-    // Public descriptor deliberately exposes only presentation profiles.
-    let mut response=Json(json!({"agent":{"id":id,"name":name},"config":config["config"],"chat_ui":{"chat_common":chat["chat_common"],"chat_widget":chat["chat_widget"]}})).into_response();
+    // The public descriptor deliberately exposes only what the widget draws: its own profile of
+    // chat-widget.json and of each chat file, resolved for this agent. No chat_common, so server
+    // behaviour such as the execution mode never reaches an anonymous visitor.
+    let (widget, web_chat) = widget_files(&app, &id).await?;
+    let mut response = Json(json!({
+        "agent": {"id": id, "name": name},
+        "config": config["config"],
+        "widget": widget,
+        "web_chat": web_chat,
+    }))
+    .into_response();
     response.headers_mut().insert(
         "access-control-allow-origin",
         HeaderValue::from_str(origin).map_err(|_| denied())?,
@@ -1649,6 +1698,34 @@ mod tests {
         .await
         .unwrap()
         .0;
+        // The public descriptor carries only the widget's presentation, resolved for the agent:
+        // no chat_common, and so no execution mode, for an anonymous visitor.
+        let mut allowed_args = HashMap::new();
+        allowed_args.insert("origin".to_owned(), "https://example.com".to_owned());
+        let answered = descriptor(
+            State(app.clone()),
+            Path("shared_default".into()),
+            Query(allowed_args),
+            HeaderMap::new(),
+        )
+        .await
+        .unwrap();
+        let bytes = axum::body::to_bytes(answered.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        let text = body.to_string();
+        assert!(body.get("chat_common").is_none() && body.get("chat_ui").is_none());
+        for hidden in ["chat_common", "execution_mode", "confirm_auto_mode"] {
+            assert!(
+                !text.contains(hidden),
+                "the public descriptor leaks {hidden}"
+            );
+        }
+        assert_eq!(body["agent"]["id"], "shared_default");
+        assert!(body["widget"]["window"].is_object() && body["widget"]["launcher"].is_object());
+        assert!(body["web_chat"]["chat-footer.json"].is_object());
+        assert!(body["web_chat"].get("chat-widget.json").is_none());
         let credential_key = format!("embed:credential:{}", digest(&issued["token"]));
         let doc = app.store.get(&credential_key).await.unwrap().unwrap();
         assert!(credential_valid(&app, &doc).await);

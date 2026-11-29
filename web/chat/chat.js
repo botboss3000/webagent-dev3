@@ -9,31 +9,31 @@ import { connectSession } from './session/session.js';
 import { api } from '../shell/api.js';
 import { isLive, setFlagCatalog } from './controls/session-dropdown/row.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../components/session-menu/session-menu.js';
+import { paintSurface } from '../components/appearance/appearance.js';
+import { AGENT_FILES, SHARED_FILES, agentStylesOf, loadChatConfig, refreshChatConfig } from '../components/chat-config/chat-config.js';
 
 const PARTIAL = new URL(`./chat.html?v=${WEB_ASSET_VERSION}`, import.meta.url);
-const SHELL_CONFIG = '/config/web/chat/chat-shell.json';
-
-let shellConfig;
-
-async function loadShellConfig() {
-  if (shellConfig !== undefined) return shellConfig;
-  shellConfig = null;
-  try {
-    const response = await fetch(SHELL_CONFIG, { headers: { accept: 'application/json' } });
-    if (response.ok) shellConfig = await response.json();
-  } catch {
-    // Without the config each mount keeps the profile it declared.
-  }
-  return shellConfig;
-}
+// The agent whose look the default (agent-less) mount shows.
+const DEFAULT_AGENT = 'shared_default';
 
 // The mount declares its profile; narrow_follows_mobile decides whether a narrow window hands over.
-async function resolveProfile(mount) {
+// It is not an agent-overridable key, so it is read from the memory held for this mount.
+async function resolveProfile(mount, agent) {
   if (mount === 'mobile') return mount;
   const narrow = window.matchMedia('(max-width: 800px)').matches;
   if (!narrow) return mount;
-  const config = await loadShellConfig();
-  return config?.[mount]?.narrow_follows_mobile === true ? 'mobile' : mount;
+  const config = await loadChatConfig('chat-shell.json', { agent, profile: mount });
+  return config.narrow_follows_mobile === true ? 'mobile' : mount;
+}
+
+/* Revalidates the mount's files with the server (an unchanged file is a 304): the four an agent may
+   restyle for this agent, the two that are the app's alone for every agent. True when any changed. */
+async function refreshMount(agent, profile) {
+  const changed = await Promise.all([
+    refreshChatConfig({ agent, profile, files: AGENT_FILES }),
+    refreshChatConfig({ profile, files: SHARED_FILES }),
+  ]);
+  return changed.some(Boolean);
 }
 
 /* The session an old /app link asked for (shell/legacy-url.js), taken once by the first chat:
@@ -65,10 +65,13 @@ async function requestedSession() {
  */
 export async function mountChat(host, mount = 'desktop', agent = '', transport = null, opening = null) {
   if (!host) return host;
-  const profile = await resolveProfile(mount);
+  const configAgent = agent || DEFAULT_AGENT;
+  const profile = await resolveProfile(mount, configAgent);
   // A host keeps the identity it was filled for, so a different agent or profile replaces it.
   const identity = `${profile}|${agent}`;
   if (host.dataset.chatMount === identity) return host;
+  // First paint is this agent's look: its resolved files are revalidated before anything is drawn.
+  await refreshMount(configAgent, profile);
   const response = await fetch(PARTIAL, { headers: { accept: 'text/html' } });
   if (!response.ok) throw new Error(`chat shell ${response.status}`);
   host.disconnectChat?.();
@@ -79,17 +82,19 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   host.dataset.profile = profile;
   host.dataset.chatMount = identity;
   host.dataset.chatAgent = agent;
-  // Width caps per profile (chat-shell.json widths): transcript column, header and composer.
-  const config = await loadShellConfig();
-  const widths = { ...config?.common?.widths, ...config?.[profile]?.widths };
+  // The frame paints from the shell's surface block (the agent's own look included); width caps
+  // per profile (chat-shell.json widths): transcript column, header and composer.
+  const config = await loadChatConfig('chat-shell.json', { agent: configAgent, profile });
+  await paintSurface(host, config.surface || { style: 'plain' }, agentStylesOf(config));
+  const widths = config.widths || {};
   for (const [key, name] of [['content_max_width', '--chat-content-max-width'],
     ['header_max_width', '--chat-header-max-width'], ['footer_max_width', '--chat-footer-max-width']]) {
     if (typeof widths[key] === 'string' && CSS.supports('max-width', widths[key])) host.style.setProperty(name, widths[key]);
     else host.style.removeProperty(name);
   }
-  await mountChatHeader(host.querySelector('.chat-panel-head'));
-  await mountMessages(host.querySelector('#chat-messages'), host.dataset.profile);
-  await mountComposer(host.querySelector('#composer'));
+  await mountChatHeader(host.querySelector('.chat-panel-head'), profile, configAgent);
+  await mountMessages(host.querySelector('#chat-messages'), profile, configAgent);
+  await mountComposer(host.querySelector('#composer'), profile, configAgent);
   // The surface draws first; the session attaches when it answers: the agent's Main Chat, until
   // the session shelf chooses another.
   const agentId = agent || 'shared_default';
@@ -176,7 +181,24 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   host.addEventListener('chat:details-shelf', (event) => {
     void import('./session/details.js').then(({ openDetails }) => openDetails({ details: host.chatDetails, trigger: event.target }));
   }, { signal });
+  if (!transport) watchConfig(host, { mount, agent, configAgent, profile, signal, transport, current: () => row || (host.dataset.session ? { id: host.dataset.session } : null) });
   if (opening) void attach(opening);
   else if (transport?.connect !== false) void requestedSession().then(attach);
   return host;
+}
+
+/* When the tab is shown again, the mount's files are revalidated (no polling). A changed file means
+   the app's or the agent's look moved while the chat was open, so the chat mounts again on the same
+   session; the partial structure of a swapped look is not repainted piecemeal. A draft being typed
+   is never thrown away: the check simply waits for the next time the tab is shown. */
+function watchConfig(host, { mount, agent, configAgent, profile, signal, transport, current }) {
+  const check = async () => {
+    if (document.visibilityState === 'hidden' || !host.isConnected || host.dataset.chatMount !== `${profile}|${agent}`) return;
+    if (!(await refreshMount(configAgent, profile))) return;
+    if (host.querySelector('.composer-input')?.value) return;
+    host.dataset.chatMount = '';
+    await mountChat(host, mount, agent, transport, current());
+  };
+  document.addEventListener('visibilitychange', check, { signal });
+  window.addEventListener('focus', check, { signal });
 }

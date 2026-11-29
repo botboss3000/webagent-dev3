@@ -7,7 +7,8 @@ page explains it and says what is built and what is not.
 
 Status: the surface layer is implemented and released. Per-agent overrides are built on the
 server (storage, validation, the resolved serving route, the management API and the agent
-tool); the browser side (shared loader, agent-keyed cache, editor) is not. See
+tool) and in the browser (shared loader, agent-keyed memory, the embed descriptor); the
+editor is not. See
 [Implementation status](#implementation-status).
 
 ## The one idea
@@ -284,21 +285,29 @@ Known gaps in the released browser layer (to confirm in the browser check before
   (`luminanceOf` in `web/components/appearance/appearance.js` drops the alpha channel);
 - the colour parser accepts any value that starts with `rgb(`/`hsl(`; the server now refuses
   anything else in an agent overlay, but the browser parser should match;
-- the embed code reads `window.background` and `launcher.accent` as plain colour text; an
-  agent's `{ light, dark }` pair for either must be resolved by theme there, which it does not
-  do yet.
+Built (browser): `web/components/chat-config/chat-config.js` is the one reader. It fetches the
+resolved file with `agent` and `profile` (`cache: 'no-cache'`, so the ETag turns an unchanged file
+into a 304), keeps the last eight (profile, agent) pairs in memory, and falls back to the caller's
+built-in layout (never to nothing) when a fetch fails. `mountChat` revalidates on mount, on an
+agent swap and when the tab is shown again (no polling), and paints the frame from the shell's
+`surface` block; the footer, header and message files are read with the agent, the scroll and session
+files (no agent-overridable component) without one. The embed descriptor returns
+`{agent, config, widget, web_chat}` with each file resolved for the `widget` profile (no
+`chat_common`), the iframe mounts that profile and reads the files from the descriptor, and a
+`{light, dark}` pair in `window` or `launcher` follows the visitor's theme. A null in
+`chat-widget.json` is unset.
+
+The mount repaints a changed look by mounting again for the same session, not by the structural
+hash below: a mount whose rows, controls or styles are unchanged is not told apart from one that
+changed. A draft being typed postpones that remount until the next time the tab is shown.
 
 Not built:
 
-- the shared browser loader that fetches the resolved file with `agent` and `profile`, keeps
-  the last few results, and replaces the six per-file merges in `web/` (they exist in
-  `messages.js`, `composer.js`, `header.js`, `shell.js`, `scroll.js` and `session-config.js`,
-  plus `mergeProfile` in `web/chat/widget/window.js`), and the embed descriptor's widget
-  payload;
 - the editor on the agent's page: one row per component with the inherited value beside each
   key;
-- the agent-keyed caches and the structural hash that chooses repaint over remount;
+- the structural hash that chooses repaint over remount;
 - decoration keys beyond `backdrop`: `gradient`, `border.inner`, `texture`.
 
-Nothing in this document has been verified in a browser yet; the server side is covered by
-unit tests and a live API check.
+The browser loader has node tests (`chat-config.test.mjs`) and a Chromium fixture at phone and desktop
+size (`web/chat/chat-config.browser.test.mjs`); the server side is covered by unit tests and a live API
+check.

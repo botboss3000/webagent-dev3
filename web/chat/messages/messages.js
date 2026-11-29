@@ -1,4 +1,5 @@
-// Renders the transcript's rows from config/web/chat/chat-messages.json. It starts empty; an
+// Renders the transcript's rows from config/web/chat/chat-messages.json, resolved for the mount's
+// profile and agent (components/chat-config). It starts empty; an
 // attached session (chat/session/session.js) calls the host's showTranscript(messages) and
 // addMessage(message) with messages from the API, and showStatus(text) while it opens or fails.
 // Each kind of row has its own module: bubble.js, notice-rows.js (with attachments-row.js and
@@ -14,23 +15,11 @@ import { startGutterClock } from '../gutter/actions/time.js';
 import { loadScrollConfig, mountTranscriptScroll } from '../transcript/scroll.js';
 import { mountZoom } from '../transcript/zoom.js';
 import { loadSessionConfig } from '../session/session-config.js';
+import { agentStylesOf, loadChatConfig } from '../../components/chat-config/chat-config.js';
 
-const CONFIG = '/config/web/chat/chat-messages.json';
 const STYLES = [new URL('./messages.css', import.meta.url).href, new URL('../gutter/gutter.css', import.meta.url).href, new URL('../transcript/zoom.css', import.meta.url).href];
-const BUILT_IN = { common: { user: {}, agent: {} } };
-
-function merge(base, override) {
-  if (override === null || override === undefined) return base;
-  if (typeof override !== 'object' || Array.isArray(override)) return override;
-  const merged = { ...(base || {}) };
-  for (const [key, value] of Object.entries(override)) merged[key] = merge(base?.[key], value);
-  return merged;
-}
-
-/* The mount declares its profile, so the config keys follow the caller, not the window width. */
-function messageProfile(config, profile) {
-  return merge(config?.common || {}, config?.[profile] || {});
-}
+// The rows when chat-messages.json cannot be read, so the transcript never disappears.
+const BUILT_IN = { user: {}, agent: {} };
 
 /* Every size in messages.css is a token, so a coarse pointer widens the bubbles without a second sheet. */
 function loadStyles() {
@@ -42,23 +31,16 @@ function loadStyles() {
 
 /* Mounts the rows into the transcript container the chat partial provides. */
 
-export async function mountMessages(host, profile = 'desktop') {
+export async function mountMessages(host, profile = 'desktop', agent = '') {
   if (!host || host.dataset.mounted === 'yes') return host;
   loadStyles();
-  let config = null;
-  try {
-    const response = await fetch(CONFIG, { headers: { accept: 'application/json' } });
-    if (response.ok) config = await response.json();
-    else console.warn(`messages: ${CONFIG} answered ${response.status}; using the coded defaults`);
-  } catch (error) {
-    console.warn(`messages: ${CONFIG} unreadable; using the coded defaults`, error);
-  }
-  config ??= BUILT_IN;
-  const spec = messageProfile(config, profile);
+  const spec = await loadChatConfig('chat-messages.json', { agent, profile, fallback: BUILT_IN });
   // Bubble paint and ink come from each side's surface block through the shared resolver.
   let paintSurface = null;
   try {
-    ({ paintSurface } = await import('../../components/appearance/appearance.js'));
+    const appearance = await import('../../components/appearance/appearance.js');
+    // The agent's own style recipes lie over the shared ones.
+    paintSurface = (element, surface) => appearance.paintSurface(element, surface, agentStylesOf(spec));
   } catch {
     // Without the resolver the bubbles keep their token styling.
   }

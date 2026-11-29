@@ -556,34 +556,20 @@ if (document.readyState === 'loading') {
    mount the widget profile. narrow_follows_mobile lets a profile hand a narrow
    window to the mobile profile. */
 
-const CHAT_SHELL_CONFIG = '/config/web/chat/chat-shell.json';
-
-/* Objects merge, arrays replace, null inherits — the rule the config documents. */
-function mergeProfile(base, override) {
-  if (override === null || override === undefined) return base;
-  if (Array.isArray(override)) return override;
-  if (typeof override !== 'object') return override;
-  const merged = { ...(base || {}) };
-  for (const [key, value] of Object.entries(override)) {
-    merged[key] = mergeProfile(base?.[key], value);
-  }
-  return merged;
-}
-
+/* The server resolves each profile's shell file (common, then the profile) into one flat document,
+   so nothing is merged here. The column is drawn before any agent is known, so these are the app's
+   own values; chat/chat.js paints the frame again from the active agent's. */
 async function loadChatShellConfig() {
-  try {
-    const response = await fetch(CHAT_SHELL_CONFIG, { headers: { accept: 'application/json' } });
-    if (!response.ok) return null;
-    return await response.json();
-  } catch {
-    return null;
-  }
+  const { loadChatConfig } = await import('../components/chat-config/chat-config.js');
+  const [desktop, mobile] = await Promise.all(
+    ['desktop', 'mobile'].map((profile) => loadChatConfig('chat-shell.json', { profile })),
+  );
+  return { desktop, mobile };
 }
 
 function chatShellProfile(config, mount) {
-  const common = config?.common || {};
-  const desktop = mergeProfile(common, config?.desktop || {});
-  const mobile = mergeProfile(common, config?.mobile || {});
+  const desktop = { ...(config?.desktop || {}) };
+  const mobile = { ...(config?.mobile || {}) };
   // The mount decides the shape, so a missing or unreachable config is never a reason
   // to drop the chat: an absent chat_is falls back to what this mount is.
   if (!desktop.chat_is) desktop.chat_is = 'column';

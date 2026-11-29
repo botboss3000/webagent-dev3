@@ -30,6 +30,22 @@ function startServer(admin, missing = []) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
     const send = (status, body, type = 'application/json; charset=utf-8') => {
+      // The real route resolves a chat file for ?profile= (common, then that profile) into one flat
+      // document, which is what the browser's loader (components/chat-config) reads; the fixtures
+      // below are written in the files' own shape, so they are flattened here the same way.
+      const profile = url.searchParams.get('profile');
+      if (status === 200 && profile && url.pathname.startsWith('/config/web/chat/') && type.startsWith('application/json')) {
+        const merge = (base, over) => {
+          if (over === null || over === undefined) return base;
+          if (Array.isArray(over) || typeof over !== 'object') return over;
+          const out = { ...(base || {}) };
+          for (const [key, value] of Object.entries(over)) out[key] = merge(base?.[key], value);
+          return out;
+        };
+        const document = JSON.parse(body);
+        const flat = merge(document.common || {}, document[profile] || {});
+        body = JSON.stringify(flat);
+      }
       response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
       response.end(body);
     };

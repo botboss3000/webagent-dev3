@@ -12,6 +12,12 @@ export const components = [
     js: 'appearance/appearance.js',
   },
   {
+    id: 'chat-config',
+    title: 'Chat configuration',
+    summary: 'The one browser reader of the chat\'s config files: asks the server for a file resolved for an agent and a mount profile, revalidates by ETag, keeps the last few in memory, and settles { light, dark } pairs by theme.',
+    js: 'chat-config/chat-config.js',
+  },
+  {
     id: 'control-box',
     title: 'Control box',
     summary: 'Size, surrounding space and touch target shared by every chat control (size_px, space_px, hit_px).',

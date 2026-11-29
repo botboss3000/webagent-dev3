@@ -1,6 +1,7 @@
 // Connects the native chat surface, floating window, and launcher.
 // Purpose: Use fallback geometry whenever a configured or saved value is non-finite.
-const finite=(v,d)=>Number.isFinite(Number(v))?Number(v):d;
+// null, '' and a missing value are unset (the config's own null): Number(null) is 0, which must not win.
+const finite=(v,d)=>v===null||v===undefined||v===''||typeof v==='boolean'?d:Number.isFinite(Number(v))?Number(v):d;
 /** Clamps widget dimensions and position to the viewport using profile min/default sizes; narrow viewports use the full available width. */
 export function clampGeometry(value,profile={},viewport={width:innerWidth,height:innerHeight}){
  const cfg=profile.window||{}, margin=8, maxW=Math.max(1,viewport.width-margin*2),maxH=Math.max(1,viewport.height-margin*2);
@@ -11,8 +12,8 @@ export function clampGeometry(value,profile={},viewport={width:innerWidth,height
 }
 /** Applies window.radius (px) and window.background (CSS colour) to the shell; invalid or unset values keep the stylesheet defaults. */
 export function applyWindowStyle(shell,profile={}){
- const cfg=profile.window||{},radius=Number(cfg.radius),background=typeof cfg.background==='string'?cfg.background.trim():'';
- shell.style.borderRadius=cfg.radius!==undefined&&cfg.radius!==''&&Number.isFinite(radius)?Math.max(0,Math.min(64,radius))+'px':'';
+ const cfg=profile.window||{},unset=cfg.radius===null||cfg.radius===undefined||cfg.radius==='',radius=Number(cfg.radius),background=typeof cfg.background==='string'?cfg.background.trim():'';
+ shell.style.borderRadius=!unset&&Number.isFinite(radius)?Math.max(0,Math.min(64,radius))+'px':'';
  const colour=background&&globalThis.CSS?.supports?.('color',background)?background:'';
  for(const token of ['--bg-1','--bg-elev'])colour?shell.style.setProperty(token,colour):shell.style.removeProperty(token);
 }
@@ -158,9 +159,6 @@ function wireLauncherFeatures({element,button,profile,onAction,onPickup,error,st
  // Methods: rebuild applies profile actions, dismiss hides the menu, beforeOpen handles drag/touch gating and pickup, decorate installs the marker, and destroy releases listeners.
  return {rebuild,dismiss,beforeOpen(e){if(dragged){dragged=false;return false}if(e.detail!==0&&(e.pointerType==='touch'||lastPointerTouch)&&menu.hidden&&menu.children.length){reveal();return false}sample();return true},decorate(){button.append(dot)},destroy(){disposed=true;clear();clearTimeout(animation);document.removeEventListener('pointerdown',outside);document.removeEventListener('pointermove',magnet);window.removeEventListener('resize',resize)}};
 }
-
-/** Recursively overlays object-valued widget profile fields; arrays and scalar values replace the base. */
-export function mergeProfile(base,override){const result={...base};for(const [key,value] of Object.entries(override||{}))result[key]=value&&typeof value==='object'&&!Array.isArray(value)?mergeProfile(base?.[key]||{},value):value;return result;}
 
 // Shared optional touch-feedback factories and bounded gesture ownership.
 /** Accepts one stage object; a missing or malformed stage falls back to the legacy single duration. */

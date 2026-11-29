@@ -1,12 +1,12 @@
 // Builds the chat header: three rows of three cells filled from
-// config/web/chat/chat-header.json. A control the config does not name is not rendered,
-// and a row with no controls takes no space. Profiles are the same four blocks as the
-// composer, so a control can appear in one view and not in another.
+// config/web/chat/chat-header.json, resolved for the mount's profile and agent
+// (components/chat-config). A control the config does not name is not rendered, and a row with
+// no controls takes no space. Each profile has its own block, so a control can appear in one
+// view and not in another.
 
-import { paintSurface } from '../../components/appearance/appearance.js';
+import { paintSurface as paintWithStyles } from '../../components/appearance/appearance.js';
+import { agentStylesOf, loadChatConfig } from '../../components/chat-config/chat-config.js';
 import { applyControlBoxes } from '../../components/control-box/control-box.js';
-
-const CONFIG = '/config/web/chat/chat-header.json';
 
 // What a header control without its own surface block looks like: a solid circle in the page
 // background colour, no border, with the theme's text colour (black in light, white in dark).
@@ -21,33 +21,8 @@ const CONTROLS = {
 const ROWS = 3;
 const CELLS = ['left', 'center', 'right'];
 
-/* Objects merge, arrays replace, null inherits — the rule the config documents. */
-function merge(base, override) {
-  if (override === null || override === undefined) return base;
-  if (Array.isArray(override)) return override;
-  if (typeof override !== 'object') return override;
-  const merged = { ...(base || {}) };
-  for (const [key, value] of Object.entries(override)) {
-    merged[key] = merge(base?.[key], value);
-  }
-  return merged;
-}
-
-async function loadConfig() {
-  try {
-    const response = await fetch(CONFIG, { headers: { accept: 'application/json' } });
-    if (!response.ok) return null;
-    return await response.json();
-  } catch {
-    return null;
-  }
-}
-
-function headerProfile(config) {
-  const common = config?.common || {};
-  const narrow = window.matchMedia('(max-width: 800px)').matches;
-  return merge(common, config?.[narrow ? 'mobile' : 'desktop'] || {});
-}
+// The rows when chat-header.json cannot be read: the header keeps its session title.
+const BUILT_IN = { rows: [{ left: [], center: [], right: ['session-title'] }] };
 
 async function control(id) {
   const load = CONTROLS[id];
@@ -64,9 +39,10 @@ async function control(id) {
 const ROW_DEFAULT = { style: 'plain', fill: null, ink: 'inherit' };
 
 /* Mounts the header into the region the chat partial provides (.chat-panel-head). */
-export async function mountChatHeader(host) {
+export async function mountChatHeader(host, profileName = 'desktop', agent = '') {
   if (!host || host.dataset.mounted === 'yes') return host;
-  const profile = headerProfile(await loadConfig());
+  const profile = await loadChatConfig('chat-header.json', { agent, profile: profileName, fallback: BUILT_IN });
+  const paintSurface = (element, surface) => paintWithStyles(element, surface, agentStylesOf(profile));
   const rows = profile.rows || [];
 
   const grid = document.createElement('div');

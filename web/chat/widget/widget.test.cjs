@@ -3,7 +3,13 @@ const tick=()=>new Promise(setImmediate);
 async function moduleAt(file,globals={}){const context=vm.createContext({...globals});const module=new vm.SourceTextModule(fs.readFileSync(path.join(__dirname,file),'utf8'),{context});await module.link(()=>{throw Error('Unexpected dependency')});await module.evaluate();return module.namespace;}
 test('restored and resized widget stays within viewport',async()=>{const {clampGeometry}=await moduleAt('window.js');const r=clampGeometry({x:-900,y:9000,width:9999,height:9999},{},{width:1024,height:768});assert.equal(r.x,8);assert.equal(r.y,8);assert.equal(r.width,1008);assert.equal(r.height,752);});
 test('narrow widget uses available width; profile enforces minimums',async()=>{const {clampGeometry}=await moduleAt('window.js');const narrow=clampGeometry({width:440},{},{width:360,height:640});assert.equal(narrow.width,344);assert.equal(narrow.x,8);const r=clampGeometry({width:10,height:10},{window:{min_width:350,min_height:400}},{width:1000,height:800});assert.equal(r.width,350);assert.equal(r.height,400);});
-test('widget overrides inherit common formatting and replace row arrays',async()=>{const {mergeProfile}=await moduleAt('window.js');const merged=mergeProfile({messages:{font:17,color:'red'},rows:['base']},{messages:{color:'blue'},rows:['widget']});assert.equal(merged.messages.font,17);assert.equal(merged.messages.color,'blue');assert.deepEqual(Array.from(merged.rows),['widget']);});
+test('unset (null) window values keep the defaults: the server sends null for radius, background and sizes it does not set',async()=>{
+ const {applyWindowStyle,clampGeometry}=await moduleAt('window.js',{CSS:{supports:()=>true}});
+ const props=new Map(),shell={style:{borderRadius:'',setProperty:(k,v)=>props.set(k,v),removeProperty:k=>props.delete(k)}};
+ applyWindowStyle(shell,{window:{radius:null,background:null,theme:null}});assert.equal(shell.style.borderRadius,'');assert.equal(props.size,0);
+ applyWindowStyle(shell,{window:{radius:0}});assert.equal(shell.style.borderRadius,'0px','an explicit 0 is a square corner');
+ const r=clampGeometry({},{window:{width:null,height:null,min_width:null,min_height:null}},{width:1024,height:768});assert.equal(r.width,440);assert.equal(r.height,620);
+});
 test('window radius and background style the shell; invalid values keep stylesheet defaults',async()=>{
  const {applyWindowStyle}=await moduleAt('window.js',{CSS:{supports:(property,value)=>property==='color'&&/^#[0-9a-f]{6}$/i.test(value)}});
  const props=new Map(),shell={style:{borderRadius:'',setProperty:(k,v)=>props.set(k,v),removeProperty:k=>props.delete(k)}};

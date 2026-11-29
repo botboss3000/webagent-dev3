@@ -1,11 +1,12 @@
 // Builds the composer grid: three rows of three cells, each cell listing control ids
-// that come from config/web/chat/chat-footer.json. A control the config does not name
+// that come from config/web/chat/chat-footer.json, resolved for the mount's profile and agent
+// (components/chat-config). A control the config does not name
 // is not rendered, and a row with no controls takes no space.
 
-import { paintSurface } from '../../components/appearance/appearance.js';
+import { paintSurface as paintWithStyles } from '../../components/appearance/appearance.js';
+import { agentStylesOf, loadChatConfig } from '../../components/chat-config/chat-config.js';
 import { applyControlBoxes, boxHeight } from '../../components/control-box/control-box.js';
 
-const CONFIG = '/config/web/chat/chat-footer.json';
 
 const CONTROLS = {
   input: () => import('../controls/input/input.js'),
@@ -20,13 +21,11 @@ const CONTROLS = {
 // The layout used when chat-footer.json cannot be read, so the composer never disappears:
 // the field beside its buttons when idle, the field above them when active.
 const BUILT_IN = {
-  common: {
-    idle: { rows: { '1': { left: ['attach'], center: ['input'], right: ['stop', 'mic', 'send'] } } },
-    active: {
-      rows: {
-        '1': { left: [], center: ['input'], right: [] },
-        '2': { left: ['attach'], center: [], right: ['stop', 'mic', 'send'] },
-      },
+  idle: { rows: { '1': { left: ['attach'], center: ['input'], right: ['stop', 'mic', 'send'] } } },
+  active: {
+    rows: {
+      '1': { left: [], center: ['input'], right: [] },
+      '2': { left: ['attach'], center: [], right: ['stop', 'mic', 'send'] },
     },
   },
 };
@@ -45,34 +44,16 @@ const CELLS = ['left', 'center', 'right'];
 // wait on another config fetch, or the bar lags behind the keyboard.
 let mountedProfile = null;
 
-/* Objects merge, arrays replace, null inherits — the rule the config documents. */
-function merge(base, override) {
-  if (override === null || override === undefined) return base;
-  if (Array.isArray(override)) return override;
-  if (typeof override !== 'object') return override;
-  const merged = { ...(base || {}) };
-  for (const [key, value] of Object.entries(override)) {
-    merged[key] = merge(base?.[key], value);
-  }
-  return merged;
+// What the composer mounted for, so a state change reads the same document without a fetch.
+let mountedFor = { agent: '', profile: 'desktop' };
+
+/* The server resolves common, profile and the agent's overlay into one flat document. */
+function loadProfile({ agent, profile }) {
+  return loadChatConfig('chat-footer.json', { agent, profile, fallback: BUILT_IN });
 }
 
-async function loadConfig() {
-  try {
-    const response = await fetch(CONFIG, { headers: { accept: 'application/json' } });
-    if (response.ok) return await response.json();
-    console.warn(`composer: ${CONFIG} answered ${response.status}; using the built-in layout`);
-  } catch (error) {
-    console.warn(`composer: ${CONFIG} unreadable; using the built-in layout`, error);
-  }
-  return BUILT_IN;
-}
-
-function composerProfile(config) {
-  const common = config?.common || {};
-  const narrow = window.matchMedia('(max-width: 800px)').matches;
-  return merge(common, config?.[narrow ? 'mobile' : 'desktop'] || {});
-}
+/* The surface painter: the agent's own style recipes lie over the shared ones. */
+const paintSurface = (element, surface, profile) => paintWithStyles(element, surface, agentStylesOf(profile));
 
 /* Mounts one control with the settings config gives it. A control switched off in config
    is not rendered, so a slot can be retired without editing the rows. */
@@ -142,13 +123,13 @@ async function applySurface(surface, profile) {
   // The gap between the bar and the panel's edges.
   surface.style.margin = pxBox(spec.margin_px);
   // Paint and ink come from the shared resolver: the colour lands synchronously, then the recipe.
-  void paintSurface(surface, spec);
+  void paintSurface(surface, spec, profile);
   // Every rendered control is painted: its own surface block, else the transparent default.
   for (const painted of surface.querySelectorAll('.composer-btn, .composer-input')) {
     const id = painted.classList.contains('composer-input')
       ? 'input'
       : [...painted.classList].find((name) => name.startsWith('composer-btn-'))?.slice('composer-btn-'.length);
-    void paintSurface(painted, profile?.controls?.[id]?.surface || (id === 'input' ? INPUT_DEFAULT : CONTROL_DEFAULT));
+    void paintSurface(painted, profile?.controls?.[id]?.surface || (id === 'input' ? INPUT_DEFAULT : CONTROL_DEFAULT), profile);
   }
 }
 
@@ -289,10 +270,10 @@ function wireComposerState(host) {
 }
 
 /* Mounts the composer into the region the chat partial provides (#composer). */
-export async function mountComposer(host) {
+export async function mountComposer(host, profileName = 'desktop', agent = '') {
   if (!host) return null;
-  const config = await loadConfig();
-  const profile = composerProfile(config);
+  mountedFor = { agent, profile: profileName };
+  const profile = await loadProfile(mountedFor);
   // An untouched composer starts idle: one row, the field beside its buttons. A mount whose
   // config carries no idle shape stays active, because idle would render nothing at all.
   const requested = host.dataset.composerState;
@@ -404,7 +385,7 @@ function glide(host, before, motion) {
    next frame instead of after a config round trip. */
 export async function setComposerState(host, state) {
   if (!host) return null;
-  const profile = mountedProfile || composerProfile(await loadConfig());
+  const profile = mountedProfile || await loadProfile(mountedFor);
   const next = state === 'idle' ? 'idle' : 'active';
   const grid = host.querySelector('.composer-grid');
   const surface = host.querySelector('.composer-surface');

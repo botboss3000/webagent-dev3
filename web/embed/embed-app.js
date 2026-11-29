@@ -4,6 +4,7 @@
 // granted), and the parent website drives the chat through versioned postMessage commands.
 
 import { mountChat } from '../chat/chat.js';
+import { isLightTheme, seedChatConfig, themed } from '../components/chat-config/chat-config.js';
 import { watchAuthorization } from './auth-handoff.js';
 import { openSignInPanel } from '../chat/core/sign-in-panel.js';
 import { createFetchStream } from '../chat/core/fetch-stream.js';
@@ -81,15 +82,22 @@ async function request(path, method = 'GET', body) {
 const descriptor = await publicRequest('/embed/' + encodeURIComponent(agentId) + '/descriptor?origin=' + encodeURIComponent(hostOrigin));
 const access = await publicRequest('/auth/access-mode').catch(() => ({ guest_access: false }));
 
-// chat_widget.window.theme (light/dark) overrides the visitor's stored theme; window.background
-// recolours the panel from its base token.
-const windowStyle = { ...descriptor.chat_ui?.chat_common?.window, ...descriptor.chat_ui?.chat_widget?.window };
+// The descriptor carries chat-widget.json and the chat's files already resolved for this agent and
+// the widget profile (the cookie-less iframe cannot ask the signed-in route): the chat reads them
+// from memory. window.theme (light/dark) overrides the visitor's stored theme; window.background
+// recolours the panel from its base token. A null is unset; a { light, dark } pair or a tone name
+// follows the theme.
+seedChatConfig({ agent: agentId, profile: 'widget', docs: descriptor.web_chat });
+const windowStyle = descriptor.widget?.window || {};
 let theme = ['light', 'dark'].includes(windowStyle.theme) ? windowStyle.theme : null;
 if (!theme) try { theme = localStorage.getItem('v3-theme'); } catch { /* storage blocked */ }
 document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
 document.body.classList.toggle('light-mode', theme === 'light');
-const background = typeof windowStyle.background === 'string' ? windowStyle.background.trim() : '';
-if (background && CSS.supports('color', background)) document.body.style.setProperty('--bg-0', background);
+const TONES = { page: '--bg-0', elev: '--bg-elev', tint: '--bg-tint', tint_2: '--bg-tint-2', tint_strong: '--bg-tint-strong', accent: '--accent', accent_soft: '--accent-soft', danger: '--danger' };
+const chosen = themed(windowStyle.background, isLightTheme());
+const background = typeof chosen === 'string' ? chosen.trim() : '';
+if (TONES[background]) document.body.style.setProperty('--bg-0', `var(${TONES[background]})`);
+else if (background && CSS.supports('color', background)) document.body.style.setProperty('--bg-0', background);
 
 const transport = {
   connect: false,
@@ -100,7 +108,7 @@ const transport = {
   onRuns: (items) => { runs = items; },
   get me() { return identity; },
 };
-await mountChat(root, 'desktop', agentId, transport);
+await mountChat(root, 'widget', agentId, transport);
 // The chat's sample messages are for the app's preview; the widget starts empty.
 root.querySelector('#chat-messages')?.showTranscript?.([]);
 document.title = descriptor.agent.name || 'WebAgent';
