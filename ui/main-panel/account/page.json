@@ -1,6 +1,0 @@
-{
-  "id": "account",
-  "label": "Manage Account",
-  "order": 2,
-  "entry": "account-page.js"
-}

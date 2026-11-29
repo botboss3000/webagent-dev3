@@ -1,6 +1,0 @@
-{
-  "id": "host-admin",
-  "label": "Host Admin",
-  "order": 4,
-  "entry": "host-admin-page.js"
-}

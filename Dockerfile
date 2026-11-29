@@ -23,7 +23,6 @@ COPY v3/build-service ./build-service
 COPY v3/plugins ./plugins
 # Runtime tests load the installed ability catalog and chat configuration.
 COPY v3/abilities ./abilities
-COPY v3/ui ./ui
 # Bound compiler concurrency to three workers on the development host.
 ENV CARGO_BUILD_JOBS=3 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 RUSTFLAGS="-C debuginfo=0 -C link-arg=-fuse-ld=mold"
 # Keep Cargo downloads and artifacts across source changes; publish the tested
@@ -158,7 +157,6 @@ RUN chmod 0755 /opt/v3 /opt/v3/plugins /opt/v3/plugins/gates /opt/v3/plugins/gat
 RUN chmod a+r /opt/v3/*.py
 # Developer docs are live checkout files and stay out of the image.
 COPY --exclude=docs v3 /opt/v3/source-template
-COPY v3/ui /opt/v3/ui
 ENV PATH=/opt/rust/bin:$PATH
 # The checkout is mounted at /code. Stored prompts, history and Files page rows still name
 # /live-checkout, so it stays as a link; tool sandboxes never grant the link itself.

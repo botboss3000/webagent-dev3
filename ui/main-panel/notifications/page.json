@@ -1,6 +1,0 @@
-{
-  "id": "notifications",
-  "label": "Notifications",
-  "order": 3,
-  "entry": "notifications-page.js"
-}

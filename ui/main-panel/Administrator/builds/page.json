@@ -1,6 +1,0 @@
-{
-  "id": "builds",
-  "label": "Builds",
-  "order": 2,
-  "entry": "builds-page.js"
-}
