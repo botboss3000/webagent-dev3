@@ -445,7 +445,7 @@ fn page_scripts_are_pinned() {
     }
     assert_eq!(
         hex::encode(digest.finalize()),
-        "ea5dcb3b74caa9e529719b36b2cca0dd403ede3ea33a40d305764806376a1aa9"
+        "3d74f3cbe05c9831dfe6abee716f87448d538239501e834e2756bd4351180821"
     );
     // The page sees a JavaScript newline escape, not a raw newline in a string literal.
     assert!(scripts::READ.contains("text+=chunk+'\\n';"));

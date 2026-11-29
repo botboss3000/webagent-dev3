@@ -585,7 +585,7 @@ async fn agent_sites(
 
 fn install_url() -> String {
     format!(
-        "{}/ui/shared/browser-extension/install.html",
+        "{}/web/browser-extension/install.html",
         webagent_webapp::pages::public_origin()
     )
 }

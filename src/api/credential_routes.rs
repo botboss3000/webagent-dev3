@@ -63,7 +63,7 @@ const fn public(path: &'static str) -> Route {
     }
 }
 
-/// The chat-widget allowlist comes first: what `ui/embed/` and the chat panel it mounts call
+/// The chat-widget allowlist comes first: what `web/embed/` and the chat panel it mounts call
 /// with the widget's bearer credential, nothing more. Never on it: administrator routes,
 /// settings, permissions, approval settings, account and billing, File Manager, terminal,
 /// Host Admin, builds, feedback (`POST /feedback` is for app sign-ins), session mode, model,

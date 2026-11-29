@@ -10,7 +10,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 
-/// Tool result statuses the chat UI (`ui/chat/core/activity.js`) marks as failed.
+/// Tool result statuses the chat UI's activity rows (`web/chat`) marks as failed.
 const FAILED_STATUSES: [&str; 8] = [
     "error",
     "rejected",

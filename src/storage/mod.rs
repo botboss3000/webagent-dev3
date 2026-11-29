@@ -102,7 +102,7 @@ const PROMPT_SLOT_TOTAL_MAX: usize = 64 * 1024;
 
 /// True when two chat texts share at least `threshold` of their distinct words (Jaccard), so a
 /// final reply that lightly rewords or extends a kept closing message counts as a repeat. A
-/// threshold of 0 or less turns the check off. Mirrors `nearDuplicate` in ui/chat/core/panel.js.
+/// threshold of 0 or less turns the check off. Mirrors `nearDuplicate` in web/chat/transcript/live-slot.js.
 fn near_duplicate(kept: &Value, reply: &Value, threshold: f64) -> bool {
     let words = |text: &Value| -> std::collections::HashSet<String> {
         text.as_str()

@@ -97,16 +97,53 @@ pub fn administrator_file(path: &str) -> bool {
                 .all(|(part, name)| part.eq_ignore_ascii_case(name)))
 }
 
-/// The main pages in `ui/main-panel/`, plus the administrator pages in its `Administrator/`
-/// folder when `administrator` is true; administrator pages carry `"admin": true`.
+/// The page list file in `web/`: every main page, administrator pages flagged `"admin": true`.
+pub const PAGE_CATALOG: &str = "page-catalog.json";
+
+#[derive(Deserialize)]
+struct CatalogEntry {
+    id: String,
+    label: String,
+    #[serde(default)]
+    order: i64,
+    #[serde(default)]
+    admin: bool,
+}
+
+#[derive(Deserialize)]
+struct CatalogFile {
+    pages: Vec<CatalogEntry>,
+}
+
+/// The main pages listed in `web/page-catalog.json`, plus the administrator ones when
+/// `administrator` is true; administrator pages carry `"admin": true`.
 pub fn discover(ui: &Path, administrator: bool) -> Result<Value, String> {
-    let root = ui.join("main-panel");
-    let mut pages = Vec::new();
-    collect_pages(&root, "/ui/main-panel", false, &mut pages)?;
-    let folder = root.join(ADMINISTRATOR_FOLDER);
-    if administrator && folder.is_dir() && !folder.is_symlink() {
-        let base = format!("/ui/main-panel/{ADMINISTRATOR_FOLDER}");
-        collect_pages(&folder, &base, true, &mut pages)?;
+    let file = web_root(ui).join(PAGE_CATALOG);
+    let text = fs::read_to_string(&file).map_err(|e| format!("Cannot read page catalog: {e}"))?;
+    let listed: CatalogFile =
+        serde_json::from_str(&text).map_err(|e| format!("Invalid {}: {e}", file.display()))?;
+    let mut pages: Vec<Value> = Vec::new();
+    for page in listed.pages {
+        if page.label.trim().is_empty()
+            || page.id.is_empty()
+            || !page
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return Err(format!(
+                "Invalid page identity in {PAGE_CATALOG}: {}",
+                page.id
+            ));
+        }
+        if pages.iter().any(|known| known["id"] == page.id.as_str()) {
+            return Err(format!("Duplicate page id in {PAGE_CATALOG}: {}", page.id));
+        }
+        pages.push(json!({"id":page.id,"label":page.label,"order":page.order,
+            "html":null,"css":[],"entry":null,"admin":page.admin}));
+    }
+    if !administrator {
+        pages.retain(|page| page["admin"] == false);
     }
     pages.sort_by(|a, b| {
         a["order"]
@@ -115,66 +152,6 @@ pub fn discover(ui: &Path, administrator: bool) -> Result<Value, String> {
             .then_with(|| a["label"].as_str().cmp(&b["label"].as_str()))
     });
     Ok(json!({"main":pages}))
-}
-
-/// Adds the page described by each `<folder>/page.json` directly under `root`.
-fn collect_pages(
-    root: &Path,
-    base: &str,
-    admin: bool,
-    pages: &mut Vec<Value>,
-) -> Result<(), String> {
-    for item in fs::read_dir(root).map_err(|e| format!("Cannot read main page directory: {e}"))? {
-        let folder = item.map_err(|e| e.to_string())?.path();
-        let name = folder.file_name().unwrap().to_string_lossy();
-        if !folder.is_dir()
-            || folder.is_symlink()
-            || name.starts_with('_')
-            || name.eq_ignore_ascii_case(ADMINISTRATOR_FOLDER)
-        {
-            continue;
-        }
-        let descriptor = folder.join("page.json");
-        if !descriptor.is_file() {
-            continue;
-        }
-        let page: Descriptor =
-            serde_json::from_str(&fs::read_to_string(&descriptor).map_err(|e| e.to_string())?)
-                .map_err(|e| format!("Invalid {}: {e}", descriptor.display()))?;
-        let folder_name = folder.file_name().unwrap().to_string_lossy();
-        if page.id != folder_name
-            || page.label.trim().is_empty()
-            || !page
-                .id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-        {
-            return Err(format!("Invalid page identity: {}", descriptor.display()));
-        }
-        if pages.iter().any(|known| known["id"] == page.id.as_str()) {
-            return Err(format!("Duplicate page id: {}", descriptor.display()));
-        }
-        let base = format!("{base}/{}", page.id);
-        let html = page
-            .html
-            .as_deref()
-            .map(|name| asset(&folder, &base, name))
-            .transpose()?;
-        let css = page
-            .css
-            .unwrap_or_default()
-            .iter()
-            .map(|name| asset(&folder, &base, name))
-            .collect::<Result<Vec<_>, _>>()?;
-        let entry = page
-            .entry
-            .as_deref()
-            .map(|name| asset(&folder, &base, name))
-            .transpose()?;
-        pages.push(json!({"id":page.id,"label":page.label,"order":page.order,
-            "html":html,"css":css,"entry":entry,"admin":admin}));
-    }
-    Ok(())
 }
 
 const SEO_DESCRIPTION: &str =
@@ -202,7 +179,7 @@ pub fn seo_head(origin: &str) -> String {
     let home = format!("{origin}/");
     let structured = json!([
         {"@context": "https://schema.org", "@type": "Organization", "name": "WebAgent", "url": home,
-         "logo": format!("{origin}/ui/app-icon.svg"), "description": SEO_DESCRIPTION,
+         "logo": format!("{origin}/web/app-icon.svg"), "description": SEO_DESCRIPTION,
          "sameAs": ["https://github.com/botboss3000/webagent"]},
         {"@context": "https://schema.org", "@type": "WebSite", "name": "WebAgent", "url": home}
     ])
@@ -210,7 +187,7 @@ pub fn seo_head(origin: &str) -> String {
     .replace("</", "<\\/");
     let (home, image, description) = (
         escape(&home),
-        escape(&format!("{origin}/ui/og-card.png")),
+        escape(&format!("{origin}/web/og-card.png")),
         escape(SEO_DESCRIPTION),
     );
     format!(
@@ -263,11 +240,9 @@ async fn app_shell(index: PathBuf) -> Response {
 }
 
 pub fn routes<S: Clone + Send + Sync + 'static>(ui: &Path) -> Router<S> {
-    // `/app` is the new shell in `web/`; the old app stays readable at `/ui/index.html`.
-    let (index, landing) = (
-        web_root(ui).join("index.html"),
-        ui.join("landing/landing.html"),
-    );
+    // `/app`, the landing page at `/` and the setup page are all files in `web/`.
+    let web = web_root(ui);
+    let (index, landing) = (web.join("index.html"), web.join("landing/landing.html"));
     Router::new()
         .route("/app", get(move || app_shell(index.clone())))
         .route("/", get(move || app_shell(landing.clone())))
@@ -289,7 +264,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>(ui: &Path) -> Router<S> {
                 )
             }),
         )
-        .route_service("/setup.html", ServeFile::new(ui.join("setup.html")))
+        .route_service("/setup.html", ServeFile::new(web.join("setup/setup.html")))
         .route("/config/ui/{*path}", get(config_ui))
         .route("/config/web/{*path}", get(config_web))
         .nest_service("/ui", ui_files(ui))
@@ -565,7 +540,7 @@ mod tests {
         let head = seo_head("https://example.test");
         for tag in [
             r#"<link rel="canonical" href="https://example.test/">"#,
-            r#"<meta property="og:image" content="https://example.test/ui/og-card.png">"#,
+            r#"<meta property="og:image" content="https://example.test/web/og-card.png">"#,
             r#"<meta name="twitter:card" content="summary_large_image">"#,
             r#""@type":"WebSite""#,
         ] {
@@ -584,9 +559,9 @@ mod tests {
             "<head><title>WebAgent</title></head>",
         )
         .unwrap();
-        fs::create_dir(&ui.join("landing")).unwrap();
+        fs::create_dir(root.path().join("web/landing")).unwrap();
         fs::write(
-            &ui.join("landing/landing.html"),
+            root.path().join("web/landing/landing.html"),
             "<head><title>WebAgent</title></head><body>landing</body>",
         )
         .unwrap();
@@ -630,52 +605,49 @@ mod tests {
         }
     }
 
-    #[test]
-    fn discovers_drop_in_pages_in_order() {
+    /// A `ui/` folder beside a `web/` folder holding the page catalog file.
+    fn catalog_root(listed: &str) -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
-        for (name, order) in [("later", 8), ("first", 1)] {
-            let folder = root.path().join("main-panel").join(name);
-            fs::create_dir_all(&folder).unwrap();
-            fs::write(folder.join("page.js"), "export function start() {}").unwrap();
-            fs::write(
-                folder.join("page.json"),
-                format!(r#"{{"id":"{name}","label":"{name}","order":{order},"entry":"page.js"}}"#),
-            )
-            .unwrap();
-        }
-        let pages = discover(root.path(), false).unwrap();
-        assert_eq!(pages["main"][0]["id"], "first");
-        assert_eq!(pages["main"][1]["entry"], "/ui/main-panel/later/page.js");
+        fs::create_dir_all(root.path().join("ui")).unwrap();
+        fs::create_dir_all(root.path().join("web")).unwrap();
+        fs::write(root.path().join("web").join(PAGE_CATALOG), listed).unwrap();
+        root
     }
+
     #[test]
-    fn rejects_asset_escape() {
-        let root = tempfile::tempdir().unwrap();
-        let folder = root.path().join("main-panel/agents");
-        fs::create_dir_all(&folder).unwrap();
-        fs::write(
-            folder.join("page.json"),
-            r#"{"id":"agents","label":"Agents","entry":"../app.js"}"#,
-        )
-        .unwrap();
-        assert!(discover(root.path(), false).is_err());
+    fn discovers_listed_pages_in_order() {
+        let root = catalog_root(
+            r#"{"pages":[{"id":"later","label":"later","order":8},{"id":"first","label":"first","order":1}]}"#,
+        );
+        let pages = discover(&root.path().join("ui"), false).unwrap();
+        assert_eq!(pages["main"][0]["id"], "first");
+        assert_eq!(pages["main"][1]["id"], "later");
+        assert_eq!(pages["main"][1]["admin"], false);
+    }
+
+    #[test]
+    fn rejects_bad_identities_and_duplicates() {
+        for listed in [
+            r#"{"pages":[{"id":"../app","label":"Agents"}]}"#,
+            r#"{"pages":[{"id":"agents","label":" "}]}"#,
+            r#"{"pages":[{"id":"agents","label":"A"},{"id":"agents","label":"B"}]}"#,
+            "not json",
+        ] {
+            let root = catalog_root(listed);
+            assert!(
+                discover(&root.path().join("ui"), false).is_err(),
+                "{listed}"
+            );
+        }
     }
 
     #[test]
     fn administrator_pages_are_listed_only_for_administrators() {
-        let root = tempfile::tempdir().unwrap();
-        for (folder, id) in [
-            ("main-panel/agents", "agents"),
-            ("main-panel/Administrator/builds", "builds"),
-        ] {
-            let folder = root.path().join(folder);
-            fs::create_dir_all(&folder).unwrap();
-            fs::write(folder.join("page.js"), "export function start() {}").unwrap();
-            fs::write(
-                folder.join("page.json"),
-                format!(r#"{{"id":"{id}","label":"{id}","entry":"page.js"}}"#),
-            )
-            .unwrap();
-        }
+        let root = catalog_root(
+            r#"{"pages":[{"id":"agents","label":"agents","order":1},
+                {"id":"builds","label":"builds","order":2,"admin":true}]}"#,
+        );
+        let ui = root.path().join("ui");
         let ids = |pages: Value| -> Vec<String> {
             pages["main"]
                 .as_array()
@@ -684,21 +656,11 @@ mod tests {
                 .map(|page| page["id"].as_str().unwrap().to_owned())
                 .collect()
         };
-        assert_eq!(ids(discover(root.path(), false).unwrap()), ["agents"]);
-        let pages = discover(root.path(), true).unwrap();
+        assert_eq!(ids(discover(&ui, false).unwrap()), ["agents"]);
+        let pages = discover(&ui, true).unwrap();
         assert_eq!(ids(pages.clone()), ["agents", "builds"]);
-        assert_eq!(
-            pages["main"][1]["entry"],
-            "/ui/main-panel/Administrator/builds/page.js"
-        );
         assert_eq!(pages["main"][1]["admin"], true);
         assert_eq!(pages["main"][0]["admin"], false);
-        // An administrator page may not reuse a public page's id.
-        let twin = root.path().join("main-panel/Administrator/agents");
-        fs::create_dir_all(&twin).unwrap();
-        fs::write(twin.join("page.json"), r#"{"id":"agents","label":"Twin"}"#).unwrap();
-        assert!(discover(root.path(), true).is_err());
-        assert!(discover(root.path(), false).is_ok());
     }
 
     #[test]
@@ -739,7 +701,13 @@ mod package_tests {
     #[tokio::test]
     async fn validated_packages_and_asset_limits() {
         let root = tempfile::tempdir().unwrap();
-        fs::create_dir(root.path().join("main-panel")).unwrap();
+        fs::create_dir_all(root.path().join("ui")).unwrap();
+        fs::create_dir_all(root.path().join("web")).unwrap();
+        fs::write(
+            root.path().join("web").join(PAGE_CATALOG),
+            r#"{"pages":[]}"#,
+        )
+        .unwrap();
         let package = tempfile::tempdir().unwrap();
         fs::write(package.path().join("page.js"), "export default {};").unwrap();
         fs::write(
@@ -749,7 +717,7 @@ mod package_tests {
         .unwrap();
         let packages = vec![("demo".into(), package.path().to_path_buf())];
         assert_eq!(
-            catalog(root.path(), false, packages.clone()).unwrap()["main"][0]["entry"],
+            catalog(&root.path().join("ui"), false, packages.clone()).unwrap()["main"][0]["entry"],
             "/api/v3/modules/demo/assets/page.js"
         );
         let response = module_asset(package.path(), "page.js").await;
@@ -764,10 +732,12 @@ mod package_tests {
             r#"{"id":"demo","label":"Demo","entry":"../page.js"}"#,
         )
         .unwrap();
-        assert!(catalog(root.path(), false, packages).unwrap()["main"]
-            .as_array()
-            .unwrap()
-            .is_empty());
+        assert!(
+            catalog(&root.path().join("ui"), false, packages).unwrap()["main"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
         fs::write(package.path().join("page.js"), vec![0; 256 * 1024 + 1]).unwrap();
         assert_eq!(
             module_asset(package.path(), "page.js").await.status(),

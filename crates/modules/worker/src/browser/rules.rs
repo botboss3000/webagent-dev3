@@ -1189,7 +1189,7 @@ mod preview_route_tests {
             "https://other.test/app",
             "/app/../x",
             "/api/v3/sessions?x=1",
-            "/ui//a",
+            "/web//a",
         ] {
             assert!(validate_path(&Value::from(bad), sid, "shared_default", &persona).is_err());
         }
@@ -1220,7 +1220,7 @@ mod preview_route_tests {
     fn source_asset_route_points_to_file_read() {
         let sid = "083cd9bb-7c27-4022-a9de-09e7110a9e92";
         let fault = validate_path(
-            &Value::from("/ui/chat/elements/activity-group/style.css"),
+            &Value::from("/web/chat/elements/activity-group/style.css"),
             sid,
             "shared_default",
             &any_tab(),

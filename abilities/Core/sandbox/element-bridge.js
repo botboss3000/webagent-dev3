@@ -1,6 +1,6 @@
 // The UI element bridge, run first in every element frame. The frame is an opaque origin
 // with no network; this is its only channel to the chat. Each call is a message to the
-// parent page, which checks it (see ui/chat/controls/artifact-element.js) and answers.
+// parent page, which checks it (see the artifact element in web/chat/controls) and answers.
 (() => {
   const data = window.__webagent || {};
   const waiting = new Map();

@@ -502,12 +502,12 @@ mod administrator_pages_tests {
         format!("v3_session={token}")
     }
 
-    /// One UI tree with a public page and an administrator page (script and stylesheet).
+    /// One `ui/` folder (beside a `web/` page catalog) with a public page and an administrator page (script and stylesheet).
     fn ui_tree() -> tempfile::TempDir {
         let ui = tempfile::tempdir().unwrap();
         for (folder, id) in [
-            ("main-panel/wiki", "wiki"),
-            ("main-panel/Administrator/builds", "builds"),
+            ("ui/main-panel/wiki", "wiki"),
+            ("ui/main-panel/Administrator/builds", "builds"),
         ] {
             let folder = ui.path().join(folder);
             std::fs::create_dir_all(&folder).unwrap();
@@ -519,6 +519,12 @@ mod administrator_pages_tests {
             )
             .unwrap();
         }
+        std::fs::create_dir_all(ui.path().join("web")).unwrap();
+        std::fs::write(
+            ui.path().join("web/page-catalog.json"),
+            r#"{"pages":[{"id":"wiki","label":"wiki"},{"id":"builds","label":"builds","admin":true}]}"#,
+        )
+        .unwrap();
         ui
     }
 
@@ -587,7 +593,13 @@ mod administrator_pages_tests {
             session(&app, "admin", webagent_accounts::DIAGNOSTICS_BROWSER_AGENT).await;
         // The free tier's test account, created at start-up: a member like any other.
         let test_cookie = session(&app, "test_free", "Fixture browser").await;
-        let missing = fetch(&app, ui.path(), "/ui/main-panel/wiki/missing.js", &[]).await;
+        let missing = fetch(
+            &app,
+            &ui.path().join("ui"),
+            "/ui/main-panel/wiki/missing.js",
+            &[],
+        )
+        .await;
         assert_eq!(missing.0, StatusCode::NOT_FOUND);
         let callers: [&[(&str, &str)]; 6] = [
             &[],
@@ -607,18 +619,23 @@ mod administrator_pages_tests {
                 "/ui/main-panel/%41dministrator/builds/page.js",
             ] {
                 assert_eq!(
-                    fetch(&app, ui.path(), path, caller).await,
+                    fetch(&app, &ui.path().join("ui"), path, caller).await,
                     missing,
                     "{path} {caller:?}"
                 );
             }
             assert_eq!(
-                fetch(&app, ui.path(), "/ui/main-panel/wiki/page.js", caller)
-                    .await
-                    .0,
+                fetch(
+                    &app,
+                    &ui.path().join("ui"),
+                    "/ui/main-panel/wiki/page.js",
+                    caller
+                )
+                .await
+                .0,
                 StatusCode::OK
             );
-            let ids = catalog_ids(&app, ui.path(), caller).await;
+            let ids = catalog_ids(&app, &ui.path().join("ui"), caller).await;
             assert!(
                 ids.contains(&"wiki".into()) && !ids.contains(&"builds".into()),
                 "{caller:?}"
@@ -641,14 +658,14 @@ mod administrator_pages_tests {
             ),
             ("/ui/main-panel/Administrator/builds/page.css", "main{}"),
         ] {
-            let (status, _, bytes) = fetch(&app, ui.path(), path, &caller).await;
+            let (status, _, bytes) = fetch(&app, &ui.path().join("ui"), path, &caller).await;
             assert_eq!(
                 (status, bytes.as_slice()),
                 (StatusCode::OK, body.as_bytes()),
                 "{path}"
             );
         }
-        let ids = catalog_ids(&app, ui.path(), &caller).await;
+        let ids = catalog_ids(&app, &ui.path().join("ui"), &caller).await;
         assert!(ids.contains(&"wiki".into()) && ids.contains(&"builds".into()));
     }
 }

@@ -1,0 +1,12 @@
+{
+  "pages": [
+    {"id": "app", "label": "App", "order": 0, "admin": true},
+    {"id": "agents", "label": "Agents", "order": 1},
+    {"id": "account", "label": "Manage Account", "order": 2},
+    {"id": "builds", "label": "Builds", "order": 2, "admin": true},
+    {"id": "notifications", "label": "Notifications", "order": 3},
+    {"id": "session-metrics", "label": "Session Metrics", "order": 3},
+    {"id": "host-admin", "label": "Host Admin", "order": 4, "admin": true},
+    {"id": "wiki", "label": "Wiki", "order": 4}
+  ]
+}

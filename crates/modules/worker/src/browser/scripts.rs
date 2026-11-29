@@ -112,7 +112,7 @@ return false;
 /// The app's boot stage: `ready`, `signed_out` or `booting`.
 pub const READY: &str = r#"
 /* V3_BOOT */
-// The app's own boot signals (ui/boot/boot.js): revealed once the app is ready, curtain removed after.
+// The app's own boot signals (web/boot/boot.js): revealed once the app is ready, curtain removed after.
 const shown=n=>n&&n.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
 if (shown(document.querySelector('input[name=password]'))) return 'signed_out';
 if (window.__boot&&window.__boot.revealed&&!document.getElementById('boot-curtain')) return 'ready';
