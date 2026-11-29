@@ -59,6 +59,8 @@ export function createDictationPill() {
   /** Draws the pill around `text`, the dictated part of `input` between `before` and `after`. */
   function show(input, before, text, after) {
     field = input;
+    // The field's placeholder would show behind an empty pill, so it is hidden while the pill is.
+    input.classList.add('is-dictating');
     if (!layer) {
       layer = document.createElement('div');
       layer.className = 'dictation-pill-layer';
@@ -78,6 +80,7 @@ export function createDictationPill() {
   }
 
   function hide() {
+    field?.classList.remove('is-dictating');
     cancelAnimationFrame(frame);
     frame = 0;
     layer?.remove();

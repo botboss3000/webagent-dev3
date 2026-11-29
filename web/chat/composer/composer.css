@@ -125,7 +125,12 @@
 
 /* The glimmer pill over the field while a dictation writes into it (chat/session/dictation-pill.js):
    a click-through layer on the field, a pill per line of dictated text (an empty 16px one before
-   the first words), tinted in the field's own text colour with a light sweeping across it. */
+   the first words), tinted in the field's own text colour with a light sweeping across it and no
+   border. The field's placeholder is hidden while it shows. */
+.composer-input.is-dictating::placeholder {
+  color: transparent;
+}
+
 .dictation-pill-layer {
   position: fixed;
   z-index: calc(var(--z-chat-composer, 5) + 1);
@@ -143,9 +148,8 @@
   border-radius: 999px;
   background:
     linear-gradient(100deg, transparent 30%, color-mix(in srgb, currentColor 26%, transparent) 50%, transparent 70%),
-    color-mix(in srgb, currentColor 9%, transparent);
+    color-mix(in srgb, currentColor 12%, transparent);
   background-size: 300% 100%, auto;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent);
   animation: dictation-glimmer 1.4s linear infinite;
 }
 
