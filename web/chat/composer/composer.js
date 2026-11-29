@@ -359,6 +359,9 @@ function glide(host, before, motion) {
   const easing = motion.easing || 'cubic-bezier(0.22, 1, 0.36, 1)';
   const box = surface.getBoundingClientRect();
   const options = { duration, easing, fill: 'backwards' };
+  // Where each control ends up, before the bar animation moves the rows.
+  const final = new Map([...surface.querySelectorAll('[data-composer-control]')]
+    .filter((element) => !element.hidden).map((element) => [element, element.getBoundingClientRect()]));
   // min-height sets the bar's size (composer.css), so the animation lifts it while it runs.
   const bar = Math.abs(before.height - box.height) > 1
     ? surface.animate([
@@ -373,11 +376,15 @@ function glide(host, before, motion) {
   for (const element of surface.querySelectorAll('[data-composer-control]')) {
     if (element.hidden) continue;
     const was = before.parts.get(element.dataset.composerControl);
+    const rect = element.getBoundingClientRect();
     if (!was) {
+      // A new control fades in where it ends up: held there while the bar grows around it.
+      const end = final.get(element);
+      const hold = `${end.left - rect.left}px ${end.top - rect.top}px`;
+      slides.push(() => element.animate([{ translate: hold }, { translate: '0 0' }], options));
       slides.push(() => element.animate([{ opacity: 0, filter: `blur(${blur}px)` }, { opacity: 1, filter: 'blur(0px)' }], { ...options, delay: duration * 0.25 }));
       continue;
     }
-    const rect = element.getBoundingClientRect();
     const dx = was.x - rect.left;
     const dy = was.y - rect.top;
     if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) slides.push(() => element.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], options));
