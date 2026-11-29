@@ -9,8 +9,10 @@
 .bubble { padding: var(--bubble-pad); border-radius: var(--bubble-radius, calc(0.5lh + var(--bubble-pad)));
   font-size: var(--font-body); line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
 /* User and agent paints come from chat-messages.json through the shared resolver. */
-/* Agent replies are Markdown: block elements space themselves, so pre-wrap is dropped there. */
-.bubble.bubble-md { white-space: normal; }
+/* Agent replies are Markdown: block elements space themselves, so pre-wrap is dropped there.
+   min-width 0 lets the bubble shrink to its row, so a long code or maths line scrolls inside its
+   block instead of widening the bubble past a phone screen (and hiding the code's Copy button). */
+.bubble.bubble-md { white-space: normal; min-width: 0; }
 .bubble-md > :first-child { margin-top: 0; }
 .bubble-md > :last-child { margin-bottom: 0; }
 .bubble-md p, .bubble-md ul, .bubble-md ol, .bubble-md pre, .bubble-md blockquote, .bubble-md table { margin: 0 0 0.6em; }
