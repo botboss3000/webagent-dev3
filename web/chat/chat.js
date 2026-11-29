@@ -63,7 +63,7 @@ async function requestedSession() {
  * a typed /login, and `connect: false` waits for host.attachChat(row) instead of opening the
  * Main Chat at once.
  */
-export async function mountChat(host, mount = 'desktop', agent = '', transport = null) {
+export async function mountChat(host, mount = 'desktop', agent = '', transport = null, opening = null) {
   if (!host) return host;
   const profile = await resolveProfile(mount);
   // A host keeps the identity it was filled for, so a different agent or profile replaces it.
@@ -163,6 +163,12 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
       trigger: event.target,
       actions: host.shareControls,
       request: transport?.request,
+      // The app lists the account's agents; a widget stays bound to the agent it was installed for.
+      agents: transport ? null : () => request('/models/agents'),
+      startAgent: transport ? null : async (chosen, item) => {
+        if (chosen === agentId) { if (item.id !== host.dataset.session) await attach(item); return; }
+        await mountChat(host, mount, chosen, transport, item);
+      },
       select: (item) => { if (item.id !== host.dataset.session) attach(item); },
     }));
   }, { signal });
@@ -170,6 +176,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   host.addEventListener('chat:details-shelf', (event) => {
     void import('./session/details.js').then(({ openDetails }) => openDetails({ details: host.chatDetails, trigger: event.target }));
   }, { signal });
-  if (transport?.connect !== false) void requestedSession().then(attach);
+  if (opening) void attach(opening);
+  else if (transport?.connect !== false) void requestedSession().then(attach);
   return host;
 }

@@ -1,9 +1,11 @@
 // Session shelf: slides in from the right when the header's session title is pressed and lists
 // the agent's active sessions with the same two-line rows as the old session dropdown
 // (web/chat/controls/session-dropdown/row.js). Choosing a row, or New session, hands the
-// session to `select` and closes the shelf.
+// session to `select` and closes the shelf. New session first lists the agents this account can
+// use (the `agents` loader); the chosen agent starts the session through `startAgent`.
 
 import { api } from '../../shell/api.js';
+import { openPopover } from '../../components/popover/popover.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../../components/session-menu/session-menu.js';
 import { icon } from '../../components/icon/icon.js';
 import { createBlock, fillBlock, isLive, setFlagCatalog, tickTimes } from '../controls/session-dropdown/row.js';
@@ -43,9 +45,11 @@ export function closeShelf() {
 
 /**
  * Opens the shelf for `agentId`, marking `current`. `select(item)` receives the chosen session
- * row; `trigger` is the header control, which gets focus back on close.
+ * row; `trigger` is the header control, which gets focus back on close. With `agents`, New
+ * session lists the account's agents and `startAgent(agentId, item)` opens the chosen one's
+ * session on that agent's surface; without it (the embed widget), a session starts for `agentId`.
  */
-export function openShelf({ agentId, current, select, trigger, actions, request = api }) {
+export function openShelf({ agentId, current, select, trigger, actions, request = api, agents = null, startAgent = null }) {
   if (open) return;
   for (const href of STYLES) {
     if (!document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
@@ -96,8 +100,12 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
 
   const timer = setInterval(() => tickTimes(list), 1000);
   const onKey = (event) => { if (event.key === 'Escape') done(); };
+  // The agent picker opened by New session, while it is open.
+  let agentMenu = null;
   function done() {
     open = null;
+    agentMenu?.close();
+    agentMenu = null;
     clearInterval(timer);
     document.removeEventListener('keydown', onKey);
     trigger?.setAttribute('aria-expanded', 'false');
@@ -117,16 +125,73 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     const item = row && sessions.find((entry) => entry.id === row.dataset.id);
     if (item) choose(item);
   });
-  fresh.addEventListener('click', async () => {
+  /** Starts a session for `agent` and closes the shelf; a chosen agent mounts its own surface. */
+  const create = async (agent = agentId) => {
     fresh.disabled = true;
     try {
-      choose(await request('/sessions', 'POST', { agent_id: agentId, client_request_id: crypto.randomUUID(), reuse_draft: true }));
+      const item = await request('/sessions', 'POST', { agent_id: agent, client_request_id: crypto.randomUUID(), reuse_draft: true });
+      if (startAgent) await startAgent(agent, item);
+      else select(item);
+      done();
     } catch (error) {
       fresh.disabled = false;
       status.textContent = 'Could not start a session: ' + error.message;
       list.prepend(status);
     }
-  });
+  };
+  // New session lists the agents this account can start a session with.
+  const agentRow = (agent) => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'chat-shelf-agent';
+    row.setAttribute('role', 'menuitem');
+    row.dataset.agent = agent.id;
+    if (agent.id === agentId) row.setAttribute('aria-current', 'true');
+    const glyph = document.createElement('span');
+    glyph.className = 'chat-shelf-agent-icon';
+    glyph.setAttribute('aria-hidden', 'true');
+    glyph.innerHTML = icon('bot', 16);
+    const text = document.createElement('span');
+    text.className = 'chat-shelf-agent-text';
+    const name = document.createElement('span');
+    name.className = 'chat-shelf-agent-name';
+    name.textContent = agent.name || agent.id;
+    text.append(name);
+    if (agent.description) {
+      const hint = document.createElement('span');
+      hint.className = 'chat-shelf-agent-hint';
+      hint.textContent = agent.description;
+      text.append(hint);
+    }
+    row.append(glyph, text);
+    row.addEventListener('click', () => { agentMenu?.close(); void create(agent.id); });
+    return row;
+  };
+  async function openAgents() {
+    if (agentMenu) { agentMenu.close(); return; }
+    const menu = document.createElement('div');
+    menu.className = 'chat-shelf-agents';
+    const note = document.createElement('p');
+    note.className = 'chat-shelf-agents-note';
+    note.textContent = 'Loading agents…';
+    menu.append(note);
+    const popover = openPopover({ anchor: fresh, content: menu, label: 'Agents', role: 'menu', placement: 'below', align: 'end', width: 280, onClose: () => { if (agentMenu === popover) agentMenu = null; } });
+    agentMenu = popover;
+    let choices = [];
+    try {
+      const body = await agents();
+      choices = (Array.isArray(body) ? body : body.agents || []).filter((agent) => agent && typeof agent.id === 'string');
+    } catch (error) {
+      note.textContent = 'Agents unavailable: ' + error.message;
+      return;
+    }
+    if (agentMenu !== popover) return;
+    if (!choices.length) { note.textContent = 'No agents are available to this account.'; return; }
+    menu.replaceChildren(...choices.map(agentRow));
+    menu.querySelector('button')?.focus({ preventScroll: true });
+  }
+  fresh.addEventListener('click', () => { void (agents ? openAgents() : create()); });
+  if (agents) fresh.setAttribute('aria-haspopup', 'menu');
 
   let sessions = [];
   // Right-click or long-press on a row: the session options, in a popover.

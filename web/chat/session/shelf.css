@@ -115,3 +115,72 @@
 .chat-shelf-actions .chat-share-controls {
   flex-wrap: wrap;
 }
+
+/* New session's agent choice: one row per agent this account can start a session with. */
+.chat-shelf-agents {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chat-shelf-agents-note {
+  margin: var(--space-1) var(--space-2);
+  color: var(--fg-3);
+  font-size: var(--font-body);
+}
+
+.chat-shelf-agent {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.chat-shelf-agent:hover,
+.chat-shelf-agent:focus-visible {
+  background: var(--bg-tint);
+  outline: none;
+}
+
+.chat-shelf-agent[aria-current="true"] {
+  background: var(--accent-soft);
+}
+
+.chat-shelf-agent-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--fg-2);
+}
+
+.chat-shelf-agent-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.chat-shelf-agent-name {
+  font-size: var(--font-body);
+  color: var(--fg-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-shelf-agent-hint {
+  font-size: 12px;
+  color: var(--fg-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
