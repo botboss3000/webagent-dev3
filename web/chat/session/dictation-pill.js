@@ -5,6 +5,8 @@
 // any text arrives the pill is an empty EMPTY_PX-wide placeholder at the insertion point.
 
 const EMPTY_PX = 16;
+// Line pieces this narrow hold only a space wrapped at the end of a line.
+const SPACE_PX = 6;
 // The field's text metrics the hidden copy needs to wrap the same way.
 const COPIED = [
   'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant', 'fontStretch', 'letterSpacing',
@@ -34,9 +36,10 @@ export function createDictationPill() {
     copy.append(before, mark, `${after}​`);
     document.body.append(copy);
     const origin = copy.getBoundingClientRect();
-    const rects = [...mark.getClientRects()].map((r) => ({
-      x: r.left - origin.left, y: r.top - origin.top, w: text ? r.width : EMPTY_PX, h: r.height,
-    }));
+    // A space left at a line break measures as its own sliver of a line; it gets no pill.
+    const rects = [...mark.getClientRects()]
+      .filter((r, i, all) => !text || all.length === 1 || r.width > SPACE_PX)
+      .map((r) => ({ x: r.left - origin.left, y: r.top - origin.top, w: text ? r.width : EMPTY_PX, h: r.height }));
     copy.remove();
     return rects;
   }

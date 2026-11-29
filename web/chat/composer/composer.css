@@ -46,8 +46,12 @@
   transition: background 0.12s ease, color 0.12s ease, transform 0.06s ease;
 }
 
-.composer-btn:hover {
-  background-color: color-mix(in srgb, var(--surface-fill) 88%, var(--surface-ink));
+/* Hover only where a pointer really hovers: a phone keeps :hover on the last tapped button, which
+   would leave it tinted after the tap (the mic would stay grey once dictation stops). */
+@media (hover: hover) {
+  .composer-btn:hover {
+    background-color: color-mix(in srgb, var(--surface-fill) 88%, var(--surface-ink));
+  }
 }
 
 .composer-btn:focus-visible {
