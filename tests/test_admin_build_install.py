@@ -294,6 +294,16 @@ class InstallTests(unittest.TestCase):
         with self.assertRaises(OSError):
             installer.snapshot_context(("v3/ui/shared/css/index.css",))
 
+    def test_snapshot_tolerates_a_retired_ui_folder_and_still_rejects_unknown_missing_roots(self):
+        # ui/ was deleted from the checkout; the fixed context may still name it.
+        (self.v3 / "src").mkdir()
+        (self.v3 / "src/main.rs").write_text("fn main() {}")
+        blob = installer.snapshot_context(("v3/src", "v3/ui", "v3/web"))
+        with installer.tarfile.open(fileobj=installer.io.BytesIO(blob)) as archive:
+            self.assertEqual(["v3/src/main.rs"], [m.name for m in archive.getmembers() if m.isfile()])
+        with self.assertRaises(FileNotFoundError):
+            installer.snapshot_context(("v3/src", "v3/tests"))
+
     def test_snapshot_protocol_checks_peer_before_reading_source(self):
         stopped = threading.Event()
         class Connection:
