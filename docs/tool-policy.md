@@ -228,16 +228,27 @@ asked for this action and which of their messages did
 - **Settings:** the `guard` section of `config/access/policy.json` (defaults: 0.85, 12
   messages, 300 characters each, 120 characters per argument, 5 s per model, 10 s in total).
 
-## 9. Tool guidance in three layers (roadmap)
+## 9. Tool guidance in four layers (roadmap)
 
 Goal: a tool costs the fewest tokens on every request, and an agent still gets the detail
-it needs at the moment it needs it.
+it needs at the moment it needs it. Guidance lives in the cheapest place that still reaches
+the agent in time.
 
 | Layer | Sent | Holds |
 | --- | --- | --- |
 | Schema (`parameters`) | every request, for every tool | Names, types, limits, enums, patterns and `required` only: no `description` on a property. The tool's own one-line `description` stays. |
-| Tool skill (`<tool>.skill.md`) | when the agent loads it (or preloaded by the operator) | Everything an agent needs to use the tool correctly the first time: what each argument means, which arguments each action takes, the workflow and its order. A rare action gets one line. |
+| Tool skill (`<tool>.skill.md`) | when the agent loads it (or preloaded by the operator) | The most common and the critical guidance, kept condensed: what the first-try call looks like (one table of what each action takes), the workflow and its order, and rules whose breach causes no error. A rare action or argument gets one line or nothing. |
 | Argument hints (`hints` in `<tool>.tool.json`) | only inside a rejection | The detail for one argument or one `action` value, so rare arguments and actions do not fill the skill in every session. |
+| Event and result texts (a result's `next`, notices, refusals) | when the event happens | What to do next for that outcome: a job's end, a slow or stalled alert, a refused edit, a claim grant, a board note. The code that produces the event owns the text, so it is always current. |
+
+How to place a piece of guidance, in this order:
+
+1. If an event or a result produces the moment it applies, put it in that event's text.
+2. Else if it is about one argument or action and a wrong call is rejected, put it in `hints`.
+3. Else if it is common or critical, or its breach causes no error, put it in the skill, as
+   short as it can be said.
+4. Keep nothing in two layers. When a hint or event text carries it, remove it from the skill
+   and leave at most a one-sentence pointer to the behaviour.
 
 Rules for the split:
 
@@ -250,9 +261,10 @@ Rules for the split:
   `hints.actions` by value of the `action` argument; release refuses a key that names
   neither, so a rename cannot leave a hint that never shows. Only the hints that match the
   failure are appended, specific first, then the tool-wide `usage_hint`.
-- A schema cannot say "this action needs that argument". Those errors come from the tool
-  itself (the build broker's own messages for `build_work`), after the schema check, and do
-  not carry `hints` yet.
+- A schema cannot say "this action needs that argument". The tool refuses those itself, after
+  the schema check. When it reports them with the error kind `unsupported`,
+  `missing_argument` or `invalid_arguments`, the engine adds the call's `action` hint to the
+  result (`arguments::add_action_hint`); other error kinds get no hint.
 
 Status:
 
@@ -266,7 +278,7 @@ Status:
 - Done for every tool: the call's `action` hint is also added to a failure the tool reports
   itself about arguments (`unsupported`, `missing_argument`, `invalid_arguments`), such as a
   field the schema allows but the action does not take (`arguments::add_action_hint`).
-- Events carry their own next step: job results and notices (`next` in
+- Event and result texts (layer four): job results and notices (`next` in
   `runtime/recovery.rs::next_step`, slow-job alerts, `ownership_conflict` refusals, board
   notes) say what to do, so the skill keeps one sentence per event instead of the procedure.
 - Open: other tools' event texts, and tools in other languages that fail arguments without an

@@ -5,6 +5,15 @@ carries its actions, parameters and limits (load it with `load_skill` by tool
 name when it is not in the prompt). Repository instructions, tool schemas and live policy stay
 authoritative; loading guidance never grants a tool or deployment.
 
+## Where tool guidance goes
+
+Keep a tool's tokens low: the schema holds structure only (no property descriptions); the
+tool's skill holds the most common and critical guidance, condensed; `hints` in its
+`tool.json` hold per-argument and per-action detail that appears only when a call is
+rejected; and the code that raises an event (a job ending, a refused edit, a notice) puts
+the next step in the event's own text. Place each piece in the first of these that reaches
+the agent in time, and keep nothing in two places. Details: `docs/tool-policy.md` section 9.
+
 ## Source and release model
 
 - Source lives in `/code`. Application changes go through one isolated broker
