@@ -157,8 +157,8 @@
    line below. Config knobs and tools sit in ONE unified list, so they read as one
    continuous run of rows — there is no separate boxed/flat `.agents-tool-*`
    styling any more. The only tool-specific rule is the monospace name below; the
-   PERMISSION control is the shared `.ac-tri` (styled in the "3-position toggle"
-   block) and the row / dividers come from the shared `.ac-list` /
+   control is the shared `.ac-state-flag` (styled in the "State flag" block) and the
+   row / dividers come from the shared `.ac-list` /
    `.ac-ability-row` rules above — all theme-safe via design-system tokens. */
 .ac-tool-header {
   /* The semantic name/chip wrapper must not create a second visual row. */
@@ -286,37 +286,20 @@ body.light-mode .ac-group-body > .ac-card.ac-card-compact .ac-int-row:hover {
   background: rgba(var(--brand-rgb), 0.06);
 }
 
-/* ── 3-position toggle (Off · Mixed · On) */
-.ac-tri-knob {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--fg-3);
-  transition: left 0.2s, background 0.2s;
-}
-/* Detent spacing parity with the 2-position switch: a 54px track has a 52px
-   inner width, so the three 14px knobs sit at 2 / 19 / 36px — a 2px gap against
-   the border at BOTH ends, exactly like `.conn-toggle-track`'s own 2px inset.
-   (The old on-detent offset of 38px ran the knob flush into the border.) */
-.ac-tri[data-state="mixed"] .ac-tri-knob { left: 19px; background: var(--warning); }
-.ac-tri[data-state="on"] .ac-tri-knob { left: 36px; background: var(--success); }
-/* ── Tool-row 3-way PERMISSION toggle (Off · Ask · Auto) ──────────────────────
-   The tool row's ONE control, and the `.ac-tri` the row used before — now
-   DISPLAY-ONLY: the choice is made in the panel it opens (dom-utils.js,
-   `_buildToolStateControl`). The KNOBS keep the permission colours above; the
-   BORDER carries the tool's VISIBILITY instead — neutral while the tool has no
-   visibility, GREEN once it is discoverable or visible. The selector carries
-   both classes so it outranks the `[data-state="on"]` rule above. */
-.ac-tri.ac-tool-perm-tri { border-color: var(--codex-gray); }
-.ac-tri.ac-tool-perm-tri[data-vis="on_request"],
-.ac-tri.ac-tool-perm-tri[data-vis="loaded"] { border-color: var(--success); }
-/* Display-only tris only LOOK like toggles: the click belongs to the caller
-   (it opens the panel), so there are no detent zones to hint at. */
-.ac-tri.ac-tri-readonly { cursor: pointer; }
+/* ── State flag: a skill's or tool's setting as a coloured pill (grey Off, orange
+   On request, green Loaded). It is the row's control; pressing it opens the row menu. */
+.ac-state-flag { --flag: var(--fg-3); appearance: none; display: inline-flex; align-items: center;
+  min-height: 24px; padding: 0 10px; border: var(--border-width, 1px) solid color-mix(in oklab, var(--flag) 35%, transparent);
+  border-radius: var(--r-pill); background: color-mix(in oklab, var(--flag) 14%, transparent); color: var(--flag);
+  font: inherit; font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; transition: background-color 0.15s, border-color 0.15s; }
+.ac-state-flag[data-tone="request"] { --flag: #f97316; }
+.ac-state-flag[data-tone="loaded"] { --flag: var(--success); }
+body.light-mode .ac-state-flag[data-tone="request"] { --flag: #ea580c; }
+.ac-state-flag:hover:not(:disabled), .ac-state-flag[aria-expanded="true"] { border-color: var(--flag); }
+.ac-state-flag:active:not(:disabled) { background: color-mix(in oklab, var(--flag) 24%, transparent); }
+.ac-state-flag:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ac-state-flag:disabled { cursor: default; }
 
 /* ── Skeleton loading placeholders (shared) */
 /* Per-agent ability exposure states — mirrors the shared admin ability table. */
@@ -347,8 +330,8 @@ body.light-mode .ac-group-body > .ac-card.ac-card-compact .ac-int-row:hover {
   pointer-events: none;
 }
 /* ── TOOL-STATE-PANEL — the tool row's control + its panel sections ────────────
-   A tool row has NO interactive toggle: its control is the 3-position
-   PERMISSION `.ac-tri` (Off · Ask · Auto — styled above), and clicking it OPENS
+   A tool row has NO interactive toggle: its control is a state flag naming its
+   availability and approval (styled above), and clicking it OPENS
    the row menu in the shared Popover (components/popover) where the whole
    state is chosen — Availability, Approval and the tool's other settings, one
    selection per section. A skill's switch opens the same menu with its

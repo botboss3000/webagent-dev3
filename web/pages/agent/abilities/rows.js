@@ -1,6 +1,6 @@
 'use strict';
 // Ported from v2 agent-ability-table.js skill row and expansion lifecycle.
-import { buildConfigRow } from './ability-row-controls/ability-row-controls.js';
+import { buildConfigRow, buildStateFlag } from './ability-row-controls/ability-row-controls.js';
 import { createRichTextEditor } from '../../../ui-components/shared/rich-text-editor/rich-text-editor.js';
 const chevronSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>';
 export function buildSkillRow(skill, { canEdit, menu, loadContent }) {
@@ -14,16 +14,18 @@ if (skillMode === 'core') {
  skillCtrl.textContent = 'Core';
  skillCtrl.title = 'Core skill — always loaded, cannot be changed.';
 } else {
-skillCtrl = document.createElement('label');
-skillCtrl.className = 'conn-toggle-wrap ac-ability-toggle-wrap';
-skillCtrl.innerHTML = `<input type="checkbox" class="conn-toggle" ${skillMode !== 'off' ? 'checked' : ''} ${canEdit ? '' : 'disabled'}><span class="conn-toggle-track"></span>`;
-const skillToggle = skillCtrl.querySelector('input');
-skillToggle.setAttribute('aria-label', `Skill availability: ${skillMode}. Choose availability.`);
-skillToggle.setAttribute('aria-haspopup', 'menu');
-skillCtrl.append(menu);
+// A flag naming the availability: grey Off, orange On request, green Loaded. It opens the
+// availability menu, which repaints it through _showMode once a choice is saved.
+const flags = { off: ['Off', 'off'], on_request: ['On request', 'request'], loaded: ['Loaded', 'loaded'] };
+skillCtrl = buildStateFlag({ canEdit });
+skillCtrl._showMode = mode => {
+ skillCtrl._show(...(flags[mode] || flags.on_request));
+ skillCtrl.setAttribute('aria-label', `Skill availability: ${(flags[mode] || flags.on_request)[0]}. Choose availability.`);
+};
+skillCtrl._showMode(skillMode);
 menu._floatingMenuOwner = skillCtrl;
-skillToggle.addEventListener('click', event => {
- event.preventDefault(); event.stopPropagation();
+skillCtrl.addEventListener('click', event => {
+ event.stopPropagation();
  menu.click();
 });
 }

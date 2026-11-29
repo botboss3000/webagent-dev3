@@ -294,7 +294,7 @@ export async function renderAbilities(host, request, options) {
       label: modeLabel(mode), checked: trigger._mode === mode,
       disabled: !canManage,
       action: () => save(ability, kind, mode, trigger._floatingMenuOwner || trigger, toolName)
-        .then(() => { trigger._mode = mode; }, () => {}),
+        .then(() => { trigger._mode = mode; trigger._floatingMenuOwner?._showMode?.(mode); }, () => {}),
     })), { title: 'Choose ' + kind + ' availability' });
     trigger._mode = current;
     if (anchorOnly) trigger.classList.add('ac-ability-more-anchor');
@@ -333,16 +333,6 @@ export async function renderAbilities(host, request, options) {
       });
   };
   const toolPolicy = () => data.capability_levels?.levels?.[levelId] || data.permissions;
-  // Read-only mark: the access a manifest declares for this level, applied only once the
-  // ability is switched on (a new ability stays off for existing agents).
-  const markDefault = (row, value) => {
-    if (!value) return;
-    const label = { deny: 'Deny', require_approval: 'Require approval', allow: 'Allow', loaded: modeLabel('loaded'), on_request: modeLabel('on_request'), off: 'Off', on: 'On' }[value] || value;
-    const anchor = row.querySelector('.ac-ability-desc') || row.querySelector('.ac-ability-name');
-    const mark = node('div', 'ac-hint v3-default-mark', 'Default: ' + label);
-    mark.style.whiteSpace = 'nowrap'; // Keep "Default: Auto" on one line on phones.
-    anchor?.after(mark);
-  };
   // An ability's page is pushed onto the group's subpage, which draws its back header.
   const pageShell = () => { const element = node('div', 'ab-config'); return { element, body: element }; };
   const buildAbilityBody = (detail, ability) => {
@@ -372,8 +362,6 @@ export async function renderAbilities(host, request, options) {
           (entry.skill_id === 'core' ? '/skill-content' :
             '/skills/' + encodeURIComponent(entry.skill_id) + '/content')),
       });
-      // A core skill's mode is fixed, so it shows no default.
-      if (entry.mode !== 'core') markDefault(skill.row, entry.default_mode);
       attachTokenFigure(skill.row, 'skill:' + ability.id + ':' + (entry.skill_id || 'core'));
       tools.append(skill.row, skill.body);
     }
@@ -465,10 +453,9 @@ export async function renderAbilities(host, request, options) {
           }
         },
         onPermissionChange: (_, mode) => saveToolPermission(mode),
-        onVisibilityChange: (_, mode) => save(ability, 'tool', mode, toolRow.querySelector('.ac-tri'), tool.name),
+        onVisibilityChange: (_, mode) => save(ability, 'tool', mode, toolRow.querySelector('.ac-state-flag'), tool.name),
       });
       if (tool.supported === false) toolRow.querySelector('.ac-tool-name').style.color = 'var(--danger)';
-      if (tool.locked !== true && tool.mode !== 'core') markDefault(toolRow, effectiveTool.default);
       toolRow.title = [tool.supported ? '' : 'Unavailable in v3', effectiveLabel(effectiveTool)].filter(Boolean).join(' · ');
       attachTokenFigure(toolRow, 'tool:' + ability.id + ':' + tool.name);
       tools.append(toolRow);

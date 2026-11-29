@@ -32,43 +32,22 @@ export function _buildMoreButton(items, opts = {}) {
   return btn;
 }
 
-function _buildPermissionTri(cfg) {
-  const { value = 'allow', canEdit = true } = cfg || {};
-  const ORDER = ['deny', 'require_approval', 'allow'];
-  // Map the permission mode onto the group tri's off/mixed/on detents so the
-  // knob position + colour are shared 1:1: deny→off (left, grey), ask→mixed
-  // (middle, amber), auto→on (right, accent on a filled track).
-  const _toState = m => (m === 'allow' ? 'on' : (m === 'require_approval' ? 'mixed' : 'off'));
-
-  const tri = document.createElement('span');
-  tri.className = 'ac-tri ac-tri-perm';
-  tri.innerHTML = '<span class="ac-tri-knob"></span>';
-  let current = ORDER.includes(value) ? value : 'allow';
-  const _titleFor = m =>
-    'Deny · Require approval · Allow — '
-    + (m === 'deny' ? 'Deny: the agent never sees this tool'
-      : m === 'require_approval' ? 'Require approval before each use'
-      : 'Allow: runs without approval');
-  const paint = () => {
-    tri.dataset.state = _toState(current);
-    tri.title = _titleFor(current);
-    tri.setAttribute('aria-valuetext', current);
-  };
-  paint();
-
-  tri._mode = () => current;
-  // Repaint from a new mode WITHOUT saving — a display-only caller (the tool row)
-  // drives this from the tool's own state, never from clicks on the tri.
-  tri._paint = (m) => { current = ORDER.includes(m) ? m : 'allow'; paint(); };
-
-  // The tri only draws the three detents (Deny · Ask · Auto): the tool's choice is made
-  // in the panel it opens, and the row repaints it from the live permission via _paint().
-  tri.classList.add('ac-tri-readonly');
-  tri.setAttribute('role', 'button');
-  tri.setAttribute('aria-haspopup', 'menu');
-  tri.removeAttribute('aria-valuetext');
-  tri.setAttribute('tabindex', canEdit ? '0' : '-1');
-  return tri;
+/**
+ * A state flag: a pill naming a skill's or tool's current setting, coloured by tone (`off` grey,
+ * `request` orange, `loaded` green). It is the row's only control: pressing it opens the row
+ * menu where the setting is chosen, and the row repaints it with `_show(label, tone)`.
+ */
+export function buildStateFlag({ canEdit = true } = {}) {
+  const flag = document.createElement('button');
+  flag.type = 'button';
+  flag.className = 'ac-state-flag';
+  flag.setAttribute('aria-haspopup', 'menu');
+  flag.disabled = !canEdit;
+  // The label has its own span: the save spinner and check are drawn inside the flag too.
+  const text = document.createElement('span');
+  flag.append(text);
+  flag._show = (label, tone) => { text.textContent = label; flag.dataset.tone = tone; };
+  return flag;
 }
 
 function _refreshLucideIcons(host) {
@@ -277,32 +256,26 @@ function _buildToolStateControl(toolMeta, opts) {
     ? toolMeta.max_supported_concurrency : 1;
   const backgroundReason = 'Background execution is not supported for this tool.';
 
-  // ── The control — the shared 3-position PERMISSION tri (Off · Ask · Auto) ───
-  // The tool's toggle IS the `.ac-tri` its row used before, so it reads as one
-  // component with the ability tables' toggles. It is DISPLAY-ONLY: clicking it
-  // opens the panel holding BOTH sections, and the choice is made there. The
-  // knobs show the permission; the BORDER carries the visibility — neutral when
-  // the tool has no visibility, green once it is discoverable or visible.
-  const tri = _buildPermissionTri({
-    value: perm,
-    canEdit: canEdit && !roleBlocked,
-  });
-  tri.classList.add('ac-tool-perm-tri');
+  // ── The control — a state flag naming availability and approval together
+  // ("Off", "On request/Approval", "Loaded/Allowed" …), coloured by availability like a
+  // skill's flag. Pressing it opens the panel where both are chosen.
+  const flag = buildStateFlag({ canEdit: canEdit && !roleBlocked });
+  flag.classList.add('ac-tool-state-flag');
 
   const _permText = m => (m === 'deny' ? 'Deny' : (m === 'require_approval' ? 'Require approval' : 'Allow'));
   const _visText = m => (m === 'on_request' ? 'Skill on request' : 'Skill loaded');
   const _permSvg = m => (m === 'deny' ? _TOOL_STATE_OFF_SVG : (m === 'require_approval' ? _TOOL_STATE_ASK_SVG : _TOOL_STATE_AUTO_SVG));
 
   function paint() {
-    tri._paint(perm);                                  // knobs = the permission
-    // Border = the tool's VISIBILITY. An Off (deny) tool has none — it is neither
-    // discoverable nor visible — so it reads neutral grey; Ask/Auto read green.
-    tri.dataset.vis = (showVisibility && perm !== 'deny') ? vis : 'none';
+    const approval = perm === 'require_approval' ? 'Approval' : 'Allowed';
+    if (perm === 'deny') flag._show('Off', 'off');
+    else if (!showVisibility) flag._show(approval, perm === 'allow' ? 'loaded' : 'request');
+    else flag._show((vis === 'loaded' ? 'Loaded' : 'On request') + '/' + approval, vis === 'loaded' ? 'loaded' : 'request');
     const tip = 'Approval: ' + _permText(perm)
       + (showVisibility ? ' · Visibility: ' + _visText(vis) : '')
       + ' — click to choose';
-    tri.title = tip;
-    tri.setAttribute('aria-label', tip);
+    flag.title = tip;
+    flag.setAttribute('aria-label', tip);
   }
   paint();
 
@@ -313,7 +286,7 @@ function _buildToolStateControl(toolMeta, opts) {
     if (next === cur) return true;
     if (isPerm) perm = next; else vis = next;
     paint();                                   // optimistic
-    _markSaving(tri);
+    _markSaving(flag);
     let ok = true;
     let failureMessage = '';
     try {
@@ -327,14 +300,14 @@ function _buildToolStateControl(toolMeta, opts) {
       failureMessage = error?.message || 'Not saved';
     }
     if (!ok) { if (isPerm) perm = cur; else vis = cur; paint(); }
-    _flashSaveCheck(tri, ok, failureMessage);
+    _flashSaveCheck(flag, ok, failureMessage);
     return ok;
   }
 
   async function saveExecution(key, next) {
     if (!canEdit || savingExecution) return false;
     if (key === 'max_concurrency' && (!Number.isInteger(next) || next < 1 || next > maxSupportedConcurrency)) {
-      _flashSaveCheck(tri, false, `Concurrency must be an integer from 1 to ${maxSupportedConcurrency}.`);
+      _flashSaveCheck(flag, false, `Concurrency must be an integer from 1 to ${maxSupportedConcurrency}.`);
       return false;
     }
     if (key === 'mode' && next !== 'foreground' && !backgroundCapable) return false;
@@ -342,14 +315,14 @@ function _buildToolStateControl(toolMeta, opts) {
     const before = execution;
     execution = { ...execution, [key]: next };
     savingExecution = true;
-    _markSaving(tri);
+    _markSaving(flag);
     let ok = true;
     let message = '';
     try { ok = (await onExecutionChange(toolMeta.name, { ...execution })) !== false; }
     catch (error) { ok = false; message = error?.message || 'Not saved'; }
     if (!ok) execution = before;
     savingExecution = false;
-    _flashSaveCheck(tri, ok, message);
+    _flashSaveCheck(flag, ok, message);
     return ok;
   }
 
@@ -358,14 +331,14 @@ function _buildToolStateControl(toolMeta, opts) {
     const before = resultDeduplication;
     resultDeduplication = !before;
     savingResultDeduplication = true;
-    _markSaving(tri);
+    _markSaving(flag);
     let ok = true;
     let message = '';
     try { ok = (await onResultDeduplicationChange(toolMeta.name, resultDeduplication)) !== false; }
     catch (error) { ok = false; message = error?.message || 'Not saved'; }
     if (!ok) resultDeduplication = before;
     savingResultDeduplication = false;
-    _flashSaveCheck(tri, ok, message);
+    _flashSaveCheck(flag, ok, message);
     return ok;
   }
 
@@ -474,24 +447,21 @@ function _buildToolStateControl(toolMeta, opts) {
         title: maxSupportedConcurrency === 1 ? 'This tool is restricted to one execution at a time.' : '',
         onSave: async value => {
           await saveExecution('max_concurrency', value.trim() === '' ? NaN : Number(value));
-          if (document.getElementById('files-floating-menu')?._owner === tri) openFloatingMenu(_menuItems, tri);
+          if (document.getElementById('files-floating-menu')?._owner === flag) openFloatingMenu(_menuItems, flag);
         },
       });
     }
     return out;
   };
 
-  tri.addEventListener('keydown', e => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tri.click(); }
-  });
-  tri.addEventListener('click', (e) => {
+  flag.addEventListener('click', (e) => {
     e.stopPropagation();
     if (!canEdit) return;
-    if (document.getElementById('files-floating-menu')?._owner === tri) { closeFloatingMenu(); return; }
-    openFloatingMenu(_menuItems, tri);
+    if (document.getElementById('files-floating-menu')?._owner === flag) { closeFloatingMenu(); return; }
+    openFloatingMenu(_menuItems, flag);
   });
 
-  return tri;
+  return flag;
 }
 
 const _EYE_ON_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
