@@ -81,16 +81,23 @@
    the microphone opens or the transcript finishes. */
 .composer-btn-mic {
   position: relative;
+  isolation: isolate;
 }
 
 .composer-btn-mic > svg {
   position: relative;
+  z-index: 1;
 }
 
-.composer-btn-mic.recording::before {
+/* The shared press effect (components/press/press.css) uses the same ::before as its wash,
+   hidden at opacity 0 once a tap marks the button [data-press]; this rule is more specific so
+   the circle stays visible over it while recording. */
+.composer-btn.composer-btn-mic.recording::before {
   content: '';
   position: absolute;
   inset: 0;
+  z-index: 0;
+  opacity: 1;
   border-radius: 50%;
   background: var(--mic-fill, var(--danger));
   transform: scale(calc(0.62 + var(--mic-level, 0) * 0.38));
