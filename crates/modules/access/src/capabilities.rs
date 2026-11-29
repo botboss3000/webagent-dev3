@@ -398,6 +398,118 @@ impl CapabilityLevels {
         }
         Ok(problems)
     }
+    /// Carries a save of level `saved` down the ladder. A level below that would now get
+    /// more of a tool or more visibility than the level above it follows it down. A level
+    /// that was Off together with the level above it follows that level back on, except
+    /// that a tool's tool.json default for the lower level wins when it differs from the
+    /// upper level's default. `before` is the ladder as saved; each changed level's
+    /// revision moves on.
+    pub fn follow_upper(&mut self, before: &Self, saved: &str) {
+        let Some(start) = self.order.iter().position(|id| id == saved) else {
+            return;
+        };
+        let order = self.order.clone();
+        for at in start + 1..order.len() {
+            let upper = self.levels[&order[at - 1]].clone();
+            let upper_before = before.levels.get(&order[at - 1]);
+            let (upper_rungs, lower_rungs) = (order[at - 1..].to_vec(), order[at..].to_vec());
+            let Some(lower) = self.levels.get_mut(&order[at]) else {
+                continue;
+            };
+            let mut changed = false;
+            let keys: std::collections::BTreeSet<String> = upper
+                .tool_permissions
+                .keys()
+                .chain(
+                    upper_before
+                        .into_iter()
+                        .flat_map(|l| l.tool_permissions.keys()),
+                )
+                .chain(lower.tool_permissions.keys())
+                .cloned()
+                .collect();
+            let none = BTreeMap::new();
+            for key in keys {
+                let high = level_tool_permission(&upper.tool_permissions, &upper_rungs, &key);
+                let high_before = upper_before
+                    .map(|l| level_tool_permission(&l.tool_permissions, &upper_rungs, &key));
+                let low = level_tool_permission(&lower.tool_permissions, &lower_rungs, &key);
+                let low_default = level_tool_permission(&none, &lower_rungs, &key);
+                let target = if low.meet(high) != low {
+                    low.meet(high)
+                } else if high_before == Some(Permission::Deny)
+                    && high != Permission::Deny
+                    && low == Permission::Deny
+                {
+                    if low_default == level_tool_permission(&none, &upper_rungs, &key) {
+                        high
+                    } else {
+                        low_default.meet(high)
+                    }
+                } else {
+                    continue;
+                };
+                // The lower level's tool.json default needs no saved override.
+                if target == low_default {
+                    lower.tool_permissions.remove(&key);
+                } else {
+                    lower.tool_permissions.insert(key, target);
+                }
+                changed |= target != low;
+            }
+            for (low_map, high_map, high_before) in [
+                (
+                    &mut lower.ability_exposure,
+                    &upper.ability_exposure,
+                    upper_before.map(|l| &l.ability_exposure),
+                ),
+                (
+                    &mut lower.tool_exposure,
+                    &upper.tool_exposure,
+                    upper_before.map(|l| &l.tool_exposure),
+                ),
+                (
+                    &mut lower.skill_exposure,
+                    &upper.skill_exposure,
+                    upper_before.map(|l| &l.skill_exposure),
+                ),
+            ] {
+                let keys: std::collections::BTreeSet<String> = high_map
+                    .keys()
+                    .chain(high_before.into_iter().flat_map(BTreeMap::keys))
+                    .chain(low_map.keys())
+                    .cloned()
+                    .collect();
+                for key in keys {
+                    let (high, low) = (exposure(high_map, &key), exposure(low_map, &key));
+                    let target = if low > high {
+                        high
+                    } else if high_before.map(|map| exposure(map, &key)) == Some(Exposure::Off)
+                        && high != Exposure::Off
+                        && low == Exposure::Off
+                    {
+                        high
+                    } else {
+                        continue;
+                    };
+                    let fallback = if key == "*" {
+                        Exposure::Loaded
+                    } else {
+                        exposure(low_map, "*")
+                    };
+                    if target == fallback {
+                        low_map.remove(&key);
+                    } else {
+                        low_map.insert(key, target);
+                    }
+                    changed = true;
+                }
+            }
+            if changed {
+                lower.revision = lower.revision.saturating_add(1);
+            }
+        }
+    }
     /// Saves keep the ladder in order: a save is refused when it adds an out-of-order case
     /// that `before` (the saved ladder) did not have. Cases saved before this rule stay
     /// until an Operator fixes them, which can be done one level at a time.
@@ -549,6 +661,8 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         let before = levels.clone();
         levels.levels.insert(level.id.clone(), level.clone());
+        // Levels below follow this one, so turning something off here is not refused.
+        levels.follow_upper(&before, &level.id);
         levels.check_order(&before)?;
         metadata
             .as_object_mut()
