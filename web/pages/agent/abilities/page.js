@@ -10,7 +10,7 @@ import { buildStaleSettings } from './stale-settings.js';
 import { APP_DEFAULT, APP_DEFAULTS_CSS, buildAbilityDefaultsPanels, buildAppDefaultsBar, buildGroupDefaultsPanel, buildToolDefaultsPanel, createAppDefaults, loadAppDefaults } from './app-defaults.js';
 
 import { _buildMoreButton, _buildToolRow, _buildAbilitySettingsList, closeFloatingMenu } from './ability-row-controls/ability-row-controls.js';
-import { buildSkillRow, makeRowExpandable, rowSection, readOnlyText, parameterList, WRENCH_ICON } from './rows.js';
+import { buildSkillRow, makeRowExpandable, rowSection, readOnlyText, parameterList, rawDefinition, WRENCH_ICON } from './rows.js';
 import { createSubpageLinks, createSubpageList, createSubpage } from '../../../ui-components/shared/subpage-list/subpage-list.js';
 import { _markSaving, _flashSaveCheck } from '../../../ui-components/shared/models/dom-utils.js';
 
@@ -304,7 +304,8 @@ export async function renderAbilities(host, request, options) {
   const toolDetails = (ability, tool) => request(scope + '/abilities/' + encodeURIComponent(ability.id) +
     '/tools/' + encodeURIComponent(tool) + '/skill-content').then(result => [
     rowSection('Tool skill', result.content ? readOnlyText(tool + ' skill', result.content) : node('div', 'ab-row-empty', 'No tool skill.')),
-    rowSection('Parameters', parameterList(result.parameters)),
+    rowSection('Parameters', parameterList(result.definition?.parameters)),
+    ...(result.definition ? [rowSection('Sent to the model', rawDefinition(result.definition))] : []),
   ]);
   const toolPolicy = () => data.capability_levels?.levels?.[levelId] || data.permissions;
   // An ability's page is pushed onto the group's subpage, which draws its back header.

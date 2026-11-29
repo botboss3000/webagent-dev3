@@ -21,18 +21,19 @@
 /* ── Skill, tool and prompt rows (makeRowExpandable in rows.js) ──────────────────
    A note, wrench or prompt icon leads the title line in place of the chevron slot;
    a click anywhere but the control opens a band under the row with the skill text
-   and a tool's parameters. Description and band indent to the name. */
+   and a tool's parameters and definition. Description and band start at the icon's
+   edge, so they use the row's full width. */
 .ac-list .ac-ability-row.ab-expandable::before { display: none; }
 .ab-expandable { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .ab-expandable:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ab-expandable.ac-row-open, .ab-row-band { background: var(--bg-tint); }
 .ac-ability-icon.ab-row-icon { width: 22px; padding-top: 2px; color: var(--fg-3); }
 .ab-expandable > .ac-ability-label > .ac-ability-desc,
-.ab-expandable .ac-tool-description-line { margin-left: 32px; }
+.ab-expandable .ac-tool-description-line { margin-left: 3px; }
 /* A prompt's band holds its whole text, so its preview line stays one line. */
 .ac-ability-row.prompt-item.ac-row-open .ac-ability-desc { -webkit-line-clamp: 1; overflow: hidden; }
 .ac-list > .ab-expandable + .ab-row-band { border-top: 0; }
-.ab-row-band { padding: 0 14px 12px 36px; font-size: 12px; color: var(--fg-3); }
+.ab-row-band { padding: 0 14px 12px 7px; font-size: 12px; color: var(--fg-3); }
 .ab-row-section + .ab-row-section { margin-top: 10px; }
 .ab-row-label { margin: 6px 0 4px; font-size: 10px; letter-spacing: .04em; text-transform: uppercase; color: var(--fg-3); }
 .ab-row-empty { color: var(--fg-3); }
@@ -42,6 +43,9 @@
 .ab-param-list code { font-family: var(--font-mono, monospace); font-size: 12px; }
 .ab-param-type { font-size: 11px; color: var(--fg-3); }
 .ab-param-list dd { margin: 2px 0 0; color: var(--fg-2); line-height: 1.4; overflow-wrap: anywhere; }
+.ab-raw-definition { margin: 0; max-height: 280px; overflow: auto; padding: 8px 10px; border: var(--border-width) solid var(--border);
+  border-radius: 10px; background: var(--bg-0); color: var(--fg-1); font: 11px/1.45 var(--font-mono, monospace);
+  white-space: pre-wrap; overflow-wrap: anywhere; }
 .prompt-badges { display: flex; gap: 6px; align-items: center; margin-left: auto; }
 .prompt-badge { font-size: 11px; font-weight: 600; color: var(--fg-2); border: var(--border-width) solid var(--border); border-radius: 999px; padding: 3px 9px; white-space: nowrap; }
 .ac-ability-icon {

@@ -71,6 +71,14 @@ export function readOnlyText(label, value, maxHeight = 280) {
   return createRichTextEditor({ value, label, readOnly: true, minHeight: 40, maxHeight }).element;
 }
 
+// A tool's definition exactly as the model receives it, as formatted JSON.
+export function rawDefinition(definition) {
+  const block = document.createElement('pre');
+  block.className = 'ab-raw-definition';
+  block.textContent = JSON.stringify(definition, null, 2);
+  return block;
+}
+
 // A tool's parameters from its JSON schema: one line per property with its type,
 // whether it is required and what it is for.
 export function parameterList(parameters) {

@@ -79,7 +79,8 @@ const request = async (url, method = 'GET', body) => {
     if (path.endsWith('/repository-connections')) return {load_failed:true};
     if (path.endsWith('/source-control/sites')) return {load_failed:true};
     if (path.endsWith('/tools/get_weather/skill-content')) return {content:'Use the weather tool for forecasts.',
-      parameters:{type:'object',properties:{city:{type:'string',description:'City name'}},required:['city']}};
+      definition:{type:'function',name:'get_weather',description:'Weather',
+        parameters:{type:'object',properties:{city:{type:'string',description:'City name'}},required:['city']}}};
     throw new Error('Unexpected GET ' + url);
   }
   const visibility = path.match(/\\/abilities\\/([^/]+)\\/visibility$/);
@@ -320,7 +321,7 @@ test('each row carries its token share and the groups add up to the chart', asyn
 
 // The ability page is pushed onto its group's page, and a click on a tool row opens its skill
 // (in the shared editor, read-only) and its parameters under the row.
-test("a tool row opens its skill and parameters under it", async () => {
+test("a tool row opens its skill, parameters and definition under it", async () => {
   const server = await serve();
   let browser;
   try {
@@ -351,6 +352,7 @@ test("a tool row opens its skill and parameters under it", async () => {
       const opened = {bands: document.querySelectorAll('.ab-row-band').length,
         text: band()?.querySelector('.rte-doc')?.innerText || '',
         params: band()?.querySelector('.ab-param-list')?.innerText || '',
+        raw: band()?.querySelector('.ab-raw-definition')?.textContent || '',
         editable: band()?.querySelector('.rte-doc')?.isContentEditable,
         expanded: link.getAttribute('aria-expanded')};
       link.querySelector('.ac-tool-description').click();
@@ -360,6 +362,7 @@ test("a tool row opens its skill and parameters under it", async () => {
     assert.equal(result.bands, 1, 'one editor opens under the clicked tool row: ' + JSON.stringify(result));
     assert.equal(result.text, 'Use the weather tool for forecasts.');
     assert.match(result.params, /city[\s\S]*string · required[\s\S]*City name/);
+    assert.equal(JSON.parse(result.raw).name, 'get_weather', 'the definition sent to the model is shown as JSON');
     assert.equal(result.editable, false, 'a read view: tool skills are edited at the App Default level');
     assert.equal(result.expanded, 'true');
     assert.equal(result.after, 0, 'a second click anywhere on the row closes it');
