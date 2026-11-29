@@ -81,6 +81,8 @@ export function createSettingRow(list, setting, {onSave, agents = [], title = se
     case 'enum': {
       const current = String(value ?? '');
       const options = (setting.enum || []).map(choice => [choice, capital(words(String(choice)))]);
+      // No value of its own yet: the app's default (or the key's default) applies.
+      if (value == null) options.unshift(['', 'Not set (app default)']);
       // A value the catalog does not offer ("custom" for the whole look) still shows, and choosing
       // it again saves nothing.
       if (current && !(setting.enum || []).includes(current)) options.unshift([current, capital(words(current))]);

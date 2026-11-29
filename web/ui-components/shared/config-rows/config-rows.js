@@ -160,10 +160,16 @@ export function createColourRow(list, {title, hint, tip, value, tones = [], disa
   // `kind` is a tone name, 'none' or 'custom' (a light and dark pair).
   let saved = colourShape(value, tones);
   let savedValue = colourValue(saved);
-  const options = [...tones.map(tone => [tone, tone.replace(/_/g, ' ')]), ['none', 'No fill'],
+  const UNSET = ['', 'Not set (app default)'];
+  const options = [...(saved.kind === 'unset' ? [UNSET] : []),
+    ...tones.map(tone => [tone, tone.replace(/_/g, ' ')]), ['none', 'No fill'],
     ['custom', 'Light and dark colours']];
-  const select = createSelect({label: title, options, value: saved.kind, disabled,
-    onChange: next => { saved = {...saved, kind: next}; paint(); if (next !== 'custom') save(); }});
+  const select = createSelect({label: title, options, value: saved.kind === 'unset' ? '' : saved.kind, disabled,
+    onChange: next => {
+      saved = {...saved, kind: next || 'unset'};
+      paint();
+      if (next && next !== 'custom') save();
+    }});
   const light = node('input', 'ac-input cfr-colour-input');
   const dark = node('input', 'ac-input cfr-colour-input');
   for (const [input, label] of [[light, 'light'], [dark, 'dark']]) {
@@ -187,7 +193,13 @@ export function createColourRow(list, {title, hint, tip, value, tones = [], disa
   const revertColour = prior => {
     saved = colourShape(prior, tones);
     savedValue = prior;
-    select.setValue(saved.kind);
+    // A value that was not set before goes back to "not set", which the dropdown only offers then.
+    if (saved.kind === 'unset' && ![...select.element.options].some(option => option.value === '')) {
+      const option = node('option', '', UNSET[1]);
+      option.value = '';
+      select.element.prepend(option);
+    }
+    select.setValue(saved.kind === 'unset' ? '' : saved.kind);
     if (saved.pair) { light.value = saved.pair.light; dark.value = saved.pair.dark; }
     paint();
   };
@@ -201,13 +213,15 @@ export function createColourRow(list, {title, hint, tip, value, tones = [], disa
 /** A colour shape as the value a setting saves: a tone name, "none", or the light/dark pair. */
 function colourValue(shape) {
   if (shape.kind === 'custom') return {light: shape.pair?.light || '#000000', dark: shape.pair?.dark || '#000000'};
+  if (shape.kind === 'unset') return null;
   return shape.kind;
 }
 
-/** A colour value as the row's shape: `{kind: <tone name>}`, `{kind: 'none'}`, or
- *  `{kind: 'custom', pair: {light, dark}}`. A value of `null` (the agent inherits the app's
- *  colour) starts on the first tone; the row's dropdown can pick another. */
+/** A colour value as the row's shape: `{kind: <tone name>}`, `{kind: 'none'}`,
+ *  `{kind: 'custom', pair: {light, dark}}`, or `{kind: 'unset'}` when no value is set (the app
+ *  default or the key's own default paints it), which the dropdown shows as "Not set". */
 function colourShape(value, tones) {
+  if (value == null) return {kind: 'unset'};
   const text = value?.['$none'] === true ? 'none' : value;
   if (typeof text === 'string') {
     if (text === 'none' || text === '') return {kind: 'none'};
@@ -219,7 +233,7 @@ function colourShape(value, tones) {
     const light = text.light, dark = text.dark;
     if (typeof light === 'string' && typeof dark === 'string') return {kind: 'custom', pair: {light, dark}};
   }
-  return {kind: tones[0] || 'tint'};
+  return {kind: 'unset'};
 }
 
 /** A width row: a stepper and a px/% dropdown; the value is {width, unit}. Saves the pair
