@@ -55,6 +55,11 @@ it, naming exactly its tool folders. `<tool>.tool.json` holds:
 - `repeat_guard` (optional): `risk` (`none`, `low`, `high`; a write defaults to high),
   `hint` (what the agent verifies before repeating) and `warning` (what the user is told).
 - `usage_hint` (optional): one line added to argument errors to guide the next call.
+- `hints` (optional): extra text for argument errors, kept out of `parameters` so it is only
+  sent when a call fails. `arguments` maps an argument name to text for when that argument is
+  the one that failed; `actions` maps a value of the `action` argument to text added to any
+  argument error on a call with that action. Each text is 1 to 1000 characters and each key
+  must name a real argument or `action` value. Added most specific first, before `usage_hint`.
 - `retention` (optional): what stored calls keep once the conversation has moved past them
   (behind the compaction fold, or in a session idle for the storage policy's
   `trim_idle_days`). `output` is `disposable` (re-runnable lookups: only the outcome

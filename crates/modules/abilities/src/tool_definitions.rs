@@ -132,6 +132,9 @@ pub struct ToolDefinition {
     /// One line added to argument errors to guide the agent's next call.
     #[serde(default)]
     pub usage_hint: Option<String>,
+    /// Further text for argument errors, by argument and by `action` value.
+    #[serde(default)]
+    pub hints: ArgumentHints,
     /// Example requests and exact keywords that list_skills ranking uses for this tool.
     #[serde(default, rename = "match")]
     pub match_data: Option<ToolMatch>,
@@ -153,6 +156,41 @@ pub struct ToolDefinition {
     /// The critical tool guard's per-tool addition; only a critical tool may have one.
     #[serde(default)]
     pub guard: Option<Guard>,
+}
+
+/// What an argument error adds to the schema's own message. Kept beside `parameters`, never
+/// in it, so the text is not sent to the model with every request: it appears only when a
+/// call fails, for the failing argument and for the call's `action`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ArgumentHints {
+    /// Text for one argument, keyed by its name.
+    #[serde(default)]
+    pub arguments: BTreeMap<String, String>,
+    /// Text for one value of the `action` argument, keyed by that value.
+    #[serde(default)]
+    pub actions: BTreeMap<String, String>,
+}
+
+impl ArgumentHints {
+    /// Every key names a real argument or `action` value, and every text is one to
+    /// 1000 characters, so a renamed argument cannot leave a hint that never shows.
+    fn validate(&self, parameters: &Value, folder: &str) -> Result<()> {
+        let properties = parameters["properties"].as_object();
+        let actions = parameters["properties"]["action"]["enum"].as_array();
+        let usable = |text: &String| !text.trim().is_empty() && text.len() <= 1000;
+        let arguments = self.arguments.iter().all(|(key, text)| {
+            usable(text) && properties.is_some_and(|known| known.contains_key(key))
+        });
+        let values = self.actions.iter().all(|(key, text)| {
+            usable(text)
+                && actions.is_some_and(|values| values.iter().any(|v| v.as_str() == Some(key)))
+        });
+        if !arguments || !values {
+            bail!("hints must name tool arguments or action values, each with 1 to 1000 characters: {folder}");
+        }
+        Ok(())
+    }
 }
 
 /// Discovery hints: short example requests (embedded) and exact words (keyword evidence).
@@ -238,6 +276,7 @@ impl ToolDefinition {
             bail!("Invalid repeat_guard hint/warning or usage_hint: {folder}");
         }
         self.retention.validate(&self.parameters, folder)?;
+        self.hints.validate(&self.parameters, folder)?;
         if (self.duplicate_protection.is_some() || self.critical) && self.is_read() {
             bail!("A read tool cannot use the action ledger: {folder}");
         }
@@ -905,6 +944,33 @@ mod tests {
         let mut roles = body("lookup");
         roles["role_access"] = json!(["operator", "admin"]);
         assert!(ToolDefinition::parse(&serde_json::to_vec(&roles).unwrap(), "lookup").is_err());
+    }
+
+    #[test]
+    fn hints_must_name_real_arguments_and_action_values() {
+        let parse = |hints: Value| {
+            let mut tool = body("lookup");
+            tool["parameters"]["properties"]["action"] =
+                json!({"type":"string","enum":["find","drop"]});
+            tool["hints"] = hints;
+            ToolDefinition::parse(&serde_json::to_vec(&tool).unwrap(), "lookup")
+        };
+        let ok = parse(json!({"arguments":{"q":"A query."},"actions":{"drop":"Drop takes none."}}))
+            .unwrap();
+        assert_eq!(ok.hints.arguments["q"], "A query.");
+        assert_eq!(ok.hints.actions["drop"], "Drop takes none.");
+        for bad in [
+            json!({"arguments":{"missing":"x"}}),
+            json!({"actions":{"unknown":"x"}}),
+            json!({"arguments":{"q":" "}}),
+            json!({"actions":{"drop":"x".repeat(1001)}}),
+            json!({"other":{}}),
+        ] {
+            assert!(parse(bad.clone()).is_err(), "{bad}");
+        }
+        let mut plain = body("lookup");
+        plain["hints"] = json!({"actions":{"find":"x"}});
+        assert!(ToolDefinition::parse(&serde_json::to_vec(&plain).unwrap(), "lookup").is_err());
     }
 
     #[test]

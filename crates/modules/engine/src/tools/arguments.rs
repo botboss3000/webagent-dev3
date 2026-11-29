@@ -10,6 +10,7 @@ use regex::Regex;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
+use webagent_abilities::tool_definitions::ArgumentHints;
 
 /// Reserved arguments the runtime strips before validation and dispatch.
 const RESERVED: [&str; 2] = ["_execution_mode", "_repeat_of"];
@@ -17,6 +18,19 @@ const RESERVED: [&str; 2] = ["_execution_mode", "_repeat_of"];
 /// `Err` holds one message naming the tool, the argument and what was expected, plus the
 /// tool's usage hint when it has one.
 pub fn check(name: &str, schema: &Value, args: &Value, hint: Option<&str>) -> Result<(), String> {
+    check_hinted(name, schema, args, hint, &ArgumentHints::default())
+}
+
+/// [`check`] that also adds the tool's text for the failing argument and for the call's
+/// `action`, most specific first, then the tool-wide `hint`. Nothing is added to a call
+/// that passes, so the text costs nothing until it is needed.
+pub fn check_hinted(
+    name: &str,
+    schema: &Value,
+    args: &Value,
+    hint: Option<&str>,
+    hints: &ArgumentHints,
+) -> Result<(), String> {
     let Some(object) = args.as_object() else {
         return Err(finish(name, "arguments must be a JSON object", hint));
     };
@@ -24,7 +38,62 @@ pub fn check(name: &str, schema: &Value, args: &Value, hint: Option<&str>) -> Re
     for key in RESERVED {
         args.remove(key);
     }
-    value(schema, &Value::Object(args), "").map_err(|problem| finish(name, &problem, hint))
+    value(schema, &Value::Object(args.clone()), "").map_err(|problem| {
+        let mut extra = Vec::new();
+        if let Some(text) =
+            failing_argument(schema, &args).and_then(|key| hints.arguments.get(&key))
+        {
+            extra.push(text.as_str());
+        }
+        if let Some(text) = args
+            .get("action")
+            .and_then(Value::as_str)
+            .and_then(|action| hints.actions.get(action))
+        {
+            extra.push(text.as_str());
+        }
+        extra.extend(hint);
+        let extra = extra.join(" ");
+        finish(
+            name,
+            &problem,
+            Some(extra.as_str()).filter(|text| !text.is_empty()),
+        )
+    })
+}
+
+/// The top-level argument [`value`] reports first: a missing required one, else the first
+/// given one that is unknown or fails its own schema. `None` when the problem is not one
+/// argument's.
+fn failing_argument(schema: &Value, args: &Map<String, Value>) -> Option<String> {
+    let required = |key: &str| {
+        schema["required"]
+            .as_array()
+            .is_some_and(|required| required.iter().any(|item| item == key))
+    };
+    if let Some(key) = schema["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .find(|key| !args.contains_key(*key))
+    {
+        return Some(key.to_owned());
+    }
+    let properties = schema["properties"].as_object();
+    args.iter()
+        .find(
+            |(key, item)| match properties.and_then(|known| known.get(*key)) {
+                Some(_) if item.is_null() && !required(key) => false,
+                Some(property) => value(property, item, key).is_err(),
+                None => match &schema["additionalProperties"] {
+                    Value::Bool(false) => true,
+                    extra @ Value::Object(_) => value(extra, item, key).is_err(),
+                    _ => false,
+                },
+            },
+        )
+        .map(|(key, _)| key.clone())
 }
 
 fn finish(name: &str, problem: &str, hint: Option<&str>) -> String {
@@ -562,6 +631,52 @@ mod tests {
                 "t: argument 'tags' was removed or renamed",
                 "t: argument 'labels' was added",
             ]
+        );
+    }
+
+    #[test]
+    fn hints_follow_the_failing_argument_and_action() {
+        use std::collections::BTreeMap;
+        let schema = json!({"type":"object","required":["action"],"properties":{
+            "action":{"type":"string","enum":["find","drop"]},
+            "limit":{"type":"integer","maximum":5},
+            "reason":{"type":"string","maxLength":3}},"additionalProperties":false});
+        let hints = ArgumentHints {
+            arguments: BTreeMap::from([("limit".into(), "Counts pages.".into())]),
+            actions: BTreeMap::from([("drop".into(), "Drop takes a reason.".into())]),
+        };
+        let run = |args: Value| check_hinted("t", &schema, &args, Some("Tool-wide."), &hints);
+        let err = |text: &str| Err(text.to_owned());
+        assert_eq!(
+            run(json!({"action":"drop","limit":9})),
+            err("t: argument 'limit' must be at most 5. Counts pages. Drop takes a reason. Tool-wide.")
+        );
+        assert_eq!(
+            run(json!({"action":"find","limit":9})),
+            err("t: argument 'limit' must be at most 5. Counts pages. Tool-wide.")
+        );
+        assert_eq!(
+            run(json!({"action":"drop","extra":1})),
+            err("t: unknown argument 'extra'; expected one of action, limit, reason. Drop takes a reason. Tool-wide.")
+        );
+        assert_eq!(
+            run(json!({"limit":1})),
+            err("t: missing required argument 'action'. Tool-wide.")
+        );
+        assert_eq!(
+            run(json!({"action":"find","reason":"toolong"})),
+            err("t: argument 'reason' is longer than 3. Tool-wide.")
+        );
+        assert_eq!(run(json!({"action":"drop","limit":null})), Ok(()));
+        assert_eq!(
+            check_hinted(
+                "t",
+                &schema,
+                &json!({"limit":9}),
+                None,
+                &ArgumentHints::default()
+            ),
+            err("t: missing required argument 'action'")
         );
     }
 

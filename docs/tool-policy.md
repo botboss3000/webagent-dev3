@@ -36,6 +36,8 @@ The session's execution mode adjusts the decision (`for_execution_mode`): Auto r
 that would ask, Plan keeps changes back and requires the agreed plan to leave it. Denied
 calls and invalid arguments return a result to the model without running. Arguments are
 checked against the tool's `parameters` (`crates/modules/engine/src/tools/arguments.rs`).
+A rejection names the argument and the rule it broke, then adds the tool's `hints` text for
+that argument and for the call's `action` value, then its tool-wide `usage_hint` (section 9).
 
 **Saved approvals** ("Remember this approval"; rules in
 `crates/modules/access/src/saved_approvals.rs`, which are pure and tested on both sides).
@@ -225,5 +227,46 @@ asked for this action and which of their messages did
   the agent's ability settings.
 - **Settings:** the `guard` section of `config/access/policy.json` (defaults: 0.85, 12
   messages, 300 characters each, 120 characters per argument, 5 s per model, 10 s in total).
+
+## 9. Tool guidance in three layers (roadmap)
+
+Goal: a tool costs the fewest tokens on every request, and an agent still gets the detail
+it needs at the moment it needs it.
+
+| Layer | Sent | Holds |
+| --- | --- | --- |
+| Schema (`parameters`) | every request, for every tool | Names, types, limits, enums, patterns and `required` only: no `description` on a property. The tool's own one-line `description` stays. |
+| Tool skill (`<tool>.skill.md`) | when the agent loads it (or preloaded by the operator) | Everything an agent needs to use the tool correctly the first time: what each argument means, which arguments each action takes, the workflow and its order. A rare action gets one line. |
+| Argument hints (`hints` in `<tool>.tool.json`) | only inside a rejection | The detail for one argument or one `action` value, so rare arguments and actions do not fill the skill in every session. |
+
+Rules for the split:
+
+- The schema never tells the agent to load the skill; the skill is loaded by the operator's
+  design, and the same sentence in every tool would only cost tokens.
+- Guidance whose absence does not produce an error (the order of checks, "do not poll", "never
+  abandon another writer's task") stays in the skill, because a hint appears only on a
+  rejected call.
+- A hint is one to 1000 characters. `hints.arguments` is keyed by argument name and
+  `hints.actions` by value of the `action` argument; release refuses a key that names
+  neither, so a rename cannot leave a hint that never shows. Only the hints that match the
+  failure are appended, specific first, then the tool-wide `usage_hint`.
+- A schema cannot say "this action needs that argument". Those errors come from the tool
+  itself (the build broker's own messages for `build_work`), after the schema check, and do
+  not carry `hints` yet.
+
+Status:
+
+- Engine support for `hints` (`ToolDefinition.hints`, `arguments::check_hinted`): built with
+  the first release of this section.
+- `build_work`: the first tool converted (bare schema 2026-11-29, hints and a consolidated
+  skill next).
+- Remaining tools: convert one tool at a time, largest schema first, by measuring each tool's
+  description text, moving it into the skill, and moving rare-argument detail into `hints`.
+  Check each with a deliberately bad call and read the real rejection text.
+- Open: carry the matching `action` hint onto errors a tool returns after the schema check
+  (broker `ValueError` text), and the same for tools in other languages.
+
+When the whole toolset is converted, replace this roadmap with the finished description and
+drop the status list.
 
 Index: docs/index.md — update this doc's row there whenever you change it.

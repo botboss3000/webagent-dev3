@@ -88,11 +88,12 @@ impl<
             // Every path (single calls, batches, background) checks arguments here; the
             // run loop also checks before asking for approval.
             if let Some(definition) = webagent_abilities::tool_definitions::get(&name) {
-                if let Err(message) = tools::arguments::check(
+                if let Err(message) = tools::arguments::check_hinted(
                     &name,
                     &definition.parameters,
                     &args,
                     definition.usage_hint.as_deref(),
+                    &definition.hints,
                 ) {
                     return Ok(
                         json!({"status":"rejected","error_kind":"invalid_arguments","output":message}),

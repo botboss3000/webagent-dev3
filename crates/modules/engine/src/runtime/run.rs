@@ -1761,11 +1761,12 @@ impl<
             // Tools with a tool.json are checked from its cached definition; the few still
             // defined in code (the loaders) validate their own arguments.
             if let Some(definition) = webagent_abilities::tool_definitions::get(&name) {
-                if let Err(message) = tools::arguments::check(
+                if let Err(message) = tools::arguments::check_hinted(
                     &name,
                     &definition.parameters,
                     &args,
                     definition.usage_hint.as_deref(),
+                    &definition.hints,
                 ) {
                     app.actions
                         .not_dispatched(app.store.records(), &run, &run["pending"])
