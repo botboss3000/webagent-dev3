@@ -13,6 +13,7 @@ import { installEnvironment } from './environment.js';
 import { installViewport } from './viewport.js';
 import { installPress } from '../components/press/press.js';
 import { loadSharedStyles } from '../components/appearance/appearance.js';
+import { mountAccountPanel } from './account-panel.js';
 
 // The phone header switch shows a chat bubble on the panel and a back chevron on chat.
 const CHAT_ICON =
@@ -22,6 +23,8 @@ const BACK_ICON =
 
 const THEME_KEY = 'webagent.web.theme';
 const COLLAPSE_KEY = 'webagent.web.sidebar';
+
+let accountPanel = null;
 
 const state = {
   me: null,
@@ -42,13 +45,16 @@ function applyTheme() {
   const prefersLight = window.matchMedia('(prefers-color-scheme: light)').matches;
   const light = saved ? saved === 'light' : prefersLight;
   document.body.classList.toggle('light-mode', light);
-  const button = document.getElementById('theme-toggle');
-  if (button) button.setAttribute('aria-pressed', String(light));
 }
 
-function toggleTheme() {
-  const light = !document.body.classList.contains('light-mode');
-  localStorage.setItem(THEME_KEY, light ? 'light' : 'dark');
+// The account section's theme choice: 'light', 'dark', or 'system' (no saved override).
+function savedTheme() {
+  return localStorage.getItem(THEME_KEY) || 'system';
+}
+
+function setTheme(value) {
+  if (value === 'system') localStorage.removeItem(THEME_KEY);
+  else localStorage.setItem(THEME_KEY, value);
   applyTheme();
 }
 
@@ -424,7 +430,6 @@ async function boot() {
     if (!localStorage.getItem(THEME_KEY)) applyTheme();
   });
 
-  document.getElementById('theme-toggle')?.addEventListener('click', toggleTheme);
   document.getElementById('sidebar-toggle')?.addEventListener('click', toggleCollapse);
 
   // The content header's sidebar button asks to open the sidebar; the host owns what that
@@ -439,7 +444,10 @@ async function boot() {
   });
   document.getElementById('sidebar-backdrop')?.addEventListener('click', closeMenu);
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') closeMenu();
+    if (event.key === 'Escape') {
+      closeMenu();
+      accountPanel?.close();
+    }
   });
 
   document.getElementById('sidebar-nav')?.addEventListener('click', (event) => {
@@ -476,11 +484,6 @@ async function boot() {
     if (state.route.startsWith('/chat')) closeChatPage();
   });
 
-  const account = document.getElementById('account-button');
-  account?.addEventListener('click', () => {
-    window.location.hash = '#/account';
-  });
-
   // The Manage account page reports a sign-out (password change, own sign-in revoked);
   // reloading drops every mounted page and shows the signed-out shell.
   window.addEventListener('v3-account-signed-out', async () => {
@@ -496,11 +499,29 @@ async function boot() {
 
   state.me = await loadMe();
   state.agents = await loadAgents();
-  // The sidebar's account row shows who is signed in.
+  // The sidebar's account row shows who is signed in and opens the account section.
+  const name = state.me?.display_name || state.me?.user || (state.me?.is_admin ? 'Administrator' : 'Account');
   const nameHost = document.getElementById('account-name');
-  if (nameHost) nameHost.textContent = state.me?.is_admin ? 'Administrator' : 'Signed out';
+  if (nameHost) nameHost.textContent = name;
   const roleHost = document.getElementById('account-role');
-  if (roleHost) roleHost.textContent = state.me?.is_admin ? 'Manage account' : 'Sign in';
+  if (roleHost) roleHost.textContent = state.me?.user || (state.me?.is_admin ? 'Administrator' : 'Member');
+  const avatarHost = document.querySelector('#account-button .account-avatar');
+  if (avatarHost) avatarHost.textContent = name.slice(0, 1).toUpperCase();
+  const accountHost = document.getElementById('account-panel');
+  const accountButton = document.getElementById('account-button');
+  if (accountHost && accountButton) {
+    accountPanel = mountAccountPanel(accountHost, accountButton, {
+      me: state.me,
+      getTheme: savedTheme,
+      setTheme,
+      // The icon rail has no room for the section, so opening it widens the rail first.
+      beforeOpen: () => {
+        if (document.body.classList.contains('sidebar-collapsed') && window.matchMedia('(min-width: 901px)').matches) {
+          toggleCollapse();
+        }
+      },
+    });
+  }
 
   renderNav();
 

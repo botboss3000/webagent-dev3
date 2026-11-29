@@ -936,7 +936,10 @@ test('chat text stays readable in both themes and across a theme switch', async 
       // fade_top_px / fade_bottom_px mask the scroll's edges.
       const mask = await page.$eval('#chat-panel .chat-messages', (node) => getComputedStyle(node).maskImage || getComputedStyle(node).webkitMaskImage);
       assert.ok(mask.includes('20px') && mask.includes('calc(100% - 60px)'), `the transcript fades at both edges in ${theme}: ${mask}`);
-      await page.click('#theme-toggle');
+      // The theme choice lives in the sidebar's account section.
+      await page.click('#account-button');
+      await page.click(`#account-panel [data-theme="${theme.startsWith('light') ? 'dark' : 'light'}"]`);
+      await page.click('#account-button');
     }
     await page.close();
   });

@@ -657,3 +657,192 @@ body.page-full-bleed .content-body {
     display: block;
   }
 }
+
+/* Account section: the account row opens it in place, above the row, and the nav above
+   gives up the room. A long feedback form scrolls inside it. */
+.account-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  padding-bottom: var(--space-2);
+  margin-bottom: var(--space-2);
+  border-bottom: var(--border-width) solid var(--border-soft);
+}
+
+.account-panel[hidden],
+.account-panel [hidden] {
+  display: none;
+}
+
+.account-panel-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.account-panel-manage {
+  width: 100%;
+  min-height: 38px;
+}
+
+.account-panel-divider {
+  margin: var(--space-1) 0;
+  border-top: var(--border-width) solid var(--border-soft);
+}
+
+.account-panel-label {
+  padding: 0 var(--nav-pad-x) 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-3);
+}
+
+.account-theme {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-pill);
+  background: var(--bg-tint);
+}
+
+.account-theme button {
+  display: inline-flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--r-pill);
+  background: none;
+  color: var(--fg-3);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.account-theme button:hover {
+  border-color: var(--border);
+  color: var(--fg-1);
+}
+
+.account-theme button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.account-theme button[aria-pressed="true"] {
+  background: var(--bg-tint-2);
+  color: var(--fg-1);
+}
+
+.account-panel .account-danger {
+  color: var(--danger);
+}
+
+.account-chev svg {
+  transition: transform 0.15s ease;
+}
+
+.account-button[aria-expanded="true"] .account-chev svg {
+  transform: rotate(-90deg);
+}
+
+.account-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 2px;
+}
+
+.account-feedback h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg-1);
+}
+
+.account-feedback-types {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.account-feedback-types label {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--fg-2);
+  font-size: 13px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.account-feedback-types input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.account-feedback-types label:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--bg-tint);
+  color: var(--fg-1);
+}
+
+.account-feedback-types label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.account-feedback textarea,
+.account-feedback input[type="email"] {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-tint);
+  color: var(--fg-1);
+  font: inherit;
+  font-size: 16px;
+}
+
+.account-feedback textarea {
+  min-height: 110px;
+  resize: vertical;
+}
+
+.account-feedback-hint,
+.account-feedback-status {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-3);
+}
+
+.account-feedback-status[data-kind="error"] {
+  color: var(--danger);
+}
+
+.account-feedback-status[data-kind="success"] {
+  color: var(--success);
+}
+
+.account-feedback-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* The icon rail never shows the section (opening it widens the rail first). */
+@media (min-width: 901px) {
+  body.sidebar-collapsed .account-panel {
+    display: none;
+  }
+}
