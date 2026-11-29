@@ -349,39 +349,35 @@ body.light-mode .ac-group-body > .ac-card.ac-card-compact .ac-int-row:hover {
 /* ── TOOL-STATE-PANEL — the tool row's control + its panel sections ────────────
    A tool row has NO interactive toggle: its control is the 3-position
    PERMISSION `.ac-tri` (Off · Ask · Auto — styled above), and clicking it OPENS
-   the shared body-level floating panel (`#files-floating-menu`) where the whole
-   state is chosen — Permission (Off · Ask · Auto) and Visibility (Discoverable ·
-   Visible) — one selection per section. Shared by BOTH ability tables, so the
-   tool row reads the same everywhere. The panel's shell styling lives with the
-   floating menu (admin-tools/files.css); only its two section labels are
-   defined here. */
-
-/* Section labels inside the panel ("Permission" / "Visibility"). The shared
-   info row sets min-width:248px for prose summaries; a section header must not
-   widen the panel, so it opts out. */
+   the row menu in the shared Popover (components/popover) where the whole
+   state is chosen — Availability, Approval and the tool's other settings, one
+   selection per section. A skill's switch opens the same menu with its
+   availability choices. The popover draws the shell; these rules draw its list. */
+.ac-menu { display: flex; flex-direction: column; gap: 1px; min-width: 180px; }
+.ac-menu-item { appearance: none; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px;
+  padding: 6px 12px; border: 0; border-radius: 12px; background: none; color: var(--fg-1); font: inherit;
+  font-size: 13px; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ac-menu-item:hover:not(:disabled), .ac-menu-item:focus-visible { background: var(--bg-tint); outline: none; }
+.ac-menu-item:disabled { opacity: 0.45; cursor: default; }
+.ac-menu-item.danger { color: var(--danger); }
+/* Inline-SVG or lucide icon. */
+.ac-menu-icon { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; flex: none; }
+.ac-menu-check { margin-left: auto; padding-left: 12px; visibility: hidden; color: var(--accent, var(--fg-1)); }
+.ac-menu-item.checked .ac-menu-check { visibility: visible; }
+.ac-menu-sep { height: 1px; margin: 4px 8px; background: var(--border-soft, var(--border)); }
+.ac-menu-info { padding: 5px 12px 6px; font-size: 12px; line-height: 1.4; color: var(--fg-2); }
+/* Section labels ("Availability" / "Approval"). */
+.ac-menu-info.ac-tool-state-head { padding: 8px 12px 2px; font-size: 10px; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--fg-3); }
 /* Tool menu: the owner's tier blocks this tool; settings still save. */
-.files-tab-menu-info.v3-tier-note {
-  color: var(--danger);
-}
+.ac-menu-info.v3-tier-note { color: var(--danger); }
 /* role_access excludes the viewed level: muted, not an error. */
-.v3-role-note, .files-tab-menu-info.v3-role-note {
-  color: var(--fg-3);
-}
-.files-tab-menu-info.ac-tool-state-head {
-  min-width: 0;
-  padding: 6px 10px 2px;
-  font-size: 10px;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  opacity: 0.65;
-}
-/* Inline-SVG menu icon (used instead of a lucide name so the panel never
-   depends on a lucide pass having run on the page). */
-.files-tab-menu-item .files-tab-menu-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
+.v3-role-note, .ac-menu-info.v3-role-note { color: var(--fg-3); }
+.ac-menu-field { display: flex; flex-direction: column; gap: 4px; padding: 6px 12px 8px; font-size: 12px; color: var(--fg-2); }
+.ac-menu-field input { min-height: 32px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--bg-0); color: var(--fg-1); font: inherit; font-size: 13px; }
+.ac-tool-policies { padding: 6px 12px; color: var(--fg-2); font-size: 12px; }
+.ac-tool-policies summary { cursor: pointer; color: var(--fg-1); }
+.ac-tool-policies summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ac-tool-policies p { margin: 8px 0 0; font-size: 11px; line-height: 1.4; }
+.ac-tool-policies p:last-child { color: var(--fg-3); }

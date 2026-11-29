@@ -24,8 +24,6 @@ skillCtrl.append(menu);
 menu._floatingMenuOwner = skillCtrl;
 skillToggle.addEventListener('click', event => {
  event.preventDefault(); event.stopPropagation();
- const rect = skillToggle.getBoundingClientRect();
- menu._floatingMenuAnchorPoint = { x: event.clientX || rect.right, y: event.clientY || rect.bottom };
  menu.click();
 });
 }

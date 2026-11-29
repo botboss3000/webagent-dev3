@@ -5,6 +5,7 @@
 import { _markSaving, _flashSaveCheck } from '../../../../ui-components/shared/models/dom-utils.js';
 import {requestTouchVibration} from '../../../../ui-components/shared/vibrate/vibrate.js';
 import {pushBackHandler} from '../../../../ui-components/shared/history-back/history-back.js';
+import { openPopover } from '../../../../components/popover/popover.js';
 const _noop = () => {};
 function _moreDotsSvg() {
   return '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
@@ -21,21 +22,12 @@ export function _buildMoreButton(items, opts = {}) {
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
     if (btn.disabled) return;
+    // A hidden proxy button opens the menu under the control it serves (its owner).
     const owner = btn._floatingMenuOwner || btn;
     if (document.getElementById('files-floating-menu')?._owner === owner) { closeFloatingMenu(); return; }
     const list = typeof items === 'function' ? items() : items;
     if (!list || !list.length) return;
-    const point = btn._floatingMenuAnchorPoint;
-    if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) {
-      // A hidden proxy button can forward its caller's pointer position so the
-      // body-level menu still opens beside the control the user clicked.
-      btn._floatingMenuAnchorPoint = null;
-      openFloatingMenu(list, point.y + 8, point.x + 8, owner);
-      return;
-    }
-    const r = btn.getBoundingClientRect();
-    // Anchor the menu's right edge at the button's right edge (menu width 180).
-    openFloatingMenu(list, r.bottom + 4, r.right - 180, owner);
+    openFloatingMenu(list, owner);
   });
   return btn;
 }
@@ -482,10 +474,7 @@ function _buildToolStateControl(toolMeta, opts) {
         title: maxSupportedConcurrency === 1 ? 'This tool is restricted to one execution at a time.' : '',
         onSave: async value => {
           await saveExecution('max_concurrency', value.trim() === '' ? NaN : Number(value));
-          if (document.getElementById('files-floating-menu')?._owner === tri) {
-            const rect = document.getElementById('files-floating-menu').getBoundingClientRect();
-            openFloatingMenu(_menuItems, rect.top, rect.left, tri);
-          }
+          if (document.getElementById('files-floating-menu')?._owner === tri) openFloatingMenu(_menuItems, tri);
         },
       });
     }
@@ -499,12 +488,7 @@ function _buildToolStateControl(toolMeta, opts) {
     e.stopPropagation();
     if (!canEdit) return;
     if (document.getElementById('files-floating-menu')?._owner === tri) { closeFloatingMenu(); return; }
-    const r = tri.getBoundingClientRect();
-    // Anchor the panel just under the toggle, right-edge aligned. 180 is the
-    // width `openFloatingMenu` clamps against, so the two stay consistent, and
-    // the click's own Y keeps the panel beside the detent the user hit.
-    const top = e.clientY ? e.clientY + 8 : r.bottom + 4;
-    openFloatingMenu(_menuItems, top, Math.max(8, r.right - 180), tri);
+    openFloatingMenu(_menuItems, tri);
   });
 
   return tri;
@@ -514,46 +498,78 @@ const _EYE_ON_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none"
 const _EYE_OFF_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>';
 const _DOWNLOAD_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>';
 
-let floatingMenuCleanup = null;
+// The open row menu, { popover, owner }. The shared Popover places it under its owner, closes it
+// on an outside press, Escape or resize, and animates it; this file renders its items.
+let floatingMenu = null;
 let releaseBack = null;
 
-/** Closes the row menu; keepBack leaves the back press claimed when the same menu is only repainted. */
-export function closeFloatingMenu(keepBack = false) {
-  if (!keepBack && releaseBack) { const release = releaseBack; releaseBack = null; release(); }
-  if (floatingMenuCleanup) { floatingMenuCleanup(); floatingMenuCleanup = null; }
-  const m = document.getElementById('files-floating-menu');
-  if (m) m.remove();
+/** Closes the row menu, if one is open. */
+export function closeFloatingMenu() {
+  floatingMenu?.popover.close();
 }
 
-function openFloatingMenu(items, top, left, owner = null) {
-  // A repaint replaces the same menu, so the claim it already holds carries over.
-  const claimed = Boolean(releaseBack);
-  closeFloatingMenu(true);
-  if (!claimed) releaseBack = pushBackHandler(() => { closeFloatingMenu(); return true; });
+/**
+ * Opens `items` (a list, or a factory re-read on every repaint) under `owner`. Opening again for
+ * the owner already showing a menu repaints it in place, so a multi-section panel keeps its spot.
+ */
+function openFloatingMenu(items, owner) {
+  const list = (typeof items === 'function' ? items() : items) || [];
+  if (floatingMenu?.owner === owner) {
+    floatingMenu.popover.element.replaceChildren(renderFloatingMenu(list, items, owner));
+    return;
+  }
+  closeFloatingMenu();
+  // Notes, fields and policies need a set width to wrap in; a plain choice list fits its labels.
+  const wide = list.some(item => item.info || item.field || item.disclosure);
+  const onScroll = event => {
+    // Scrolling the page would leave the panel behind, so it closes. Scrolling inside it, or a
+    // phone keyboard scrolling to its focused field, does not.
+    const element = floatingMenu?.popover.element;
+    const active = document.activeElement;
+    if (!element || element.contains(event.target) || (active?.tagName === 'INPUT' && element.contains(active))) return;
+    closeFloatingMenu();
+  };
+  const popover = openPopover({
+    anchor: owner,
+    content: renderFloatingMenu(list, items, owner),
+    role: 'menu',
+    placement: 'below',
+    align: 'end',
+    width: wide ? 300 : null,
+    onClose: () => {
+      // The panel fades out before it is removed; it must not still count as open meanwhile.
+      popover.element.querySelector('#files-floating-menu')?.removeAttribute('id');
+      if (floatingMenu?.popover === popover) floatingMenu = null;
+      document.removeEventListener('scroll', onScroll, true);
+      const release = releaseBack;
+      releaseBack = null;
+      release?.();
+    },
+  });
+  floatingMenu = { popover, owner };
+  releaseBack = pushBackHandler(() => { closeFloatingMenu(); return true; });
+  document.addEventListener('scroll', onScroll, true);
+}
 
+function renderFloatingMenu(list, items, owner) {
   const menu = document.createElement('div');
-  menu.className = 'files-tab-menu';
+  menu.className = 'ac-menu';
   menu.id = 'files-floating-menu';
   menu._owner = owner;
-
-  // `items` may be a FACTORY rather than a plain array: a multi-section panel
-  // (e.g. the tool Permission + Visibility picker) repaints itself in place
-  // after each selection, so the factory is re-invoked on every open/repaint to
-  // read the live values.
-  const list = (typeof items === 'function' ? items() : items) || [];
+  // A `keepOpen` item belongs to a multi-section panel: the user may still set another section,
+  // so the panel repaints in place (the ✓ marks follow the new selection) instead of closing.
+  const repaint = () => {
+    if (document.getElementById('files-floating-menu')?._owner === owner) openFloatingMenu(items, owner);
+  };
 
   for (const item of list) {
     if (item.separator) {
-      const hr = document.createElement('div');
-      hr.className = 'files-tab-menu-sep';
-      menu.appendChild(hr);
+      menu.appendChild(Object.assign(document.createElement('div'), { className: 'ac-menu-sep' }));
       continue;
     }
     if (item.disclosure) {
-      menu.classList.add('ac-tool-policy-menu');
       const details = document.createElement('details');
       details.className = 'ac-tool-policies';
-      details.addEventListener('toggle', positionMenu);
       const summary = document.createElement('summary');
       summary.textContent = item.label;
       details.appendChild(summary);
@@ -567,9 +583,7 @@ function openFloatingMenu(items, top, left, owner = null) {
     }
     if (item.info) {
       const row = document.createElement('div');
-      // `className` lets a section header opt out of the info row's fixed
-      // min-width (used by the tool-state panel's section labels).
-      row.className = 'files-tab-menu-info' + (item.className ? ' ' + item.className : '');
+      row.className = 'ac-menu-info' + (item.className ? ' ' + item.className : '');
       if (item.id) row.id = item.id;
       row.textContent = item.label || '';
       menu.appendChild(row);
@@ -577,7 +591,7 @@ function openFloatingMenu(items, top, left, owner = null) {
     }
     if (item.field) {
       const wrap = document.createElement('div');
-      wrap.className = 'files-tab-menu-field';
+      wrap.className = 'ac-menu-field';
       if (item.label) {
         const lab = document.createElement('label');
         lab.textContent = item.label;
@@ -596,6 +610,8 @@ function openFloatingMenu(items, top, left, owner = null) {
       inp.spellcheck = false;
       inp.autocomplete = item.fieldType === 'password' ? 'new-password' : 'off';
       if (item.fieldKey) inp.dataset.field = item.fieldKey;
+      // The popover cancels presses inside it to keep focus where it was; a field needs its own.
+      inp.addEventListener('mousedown', (e) => e.stopPropagation());
       inp.addEventListener('click', (e) => e.stopPropagation());
       if (typeof item.onInput === 'function') {
         inp.addEventListener('input', () => item.onInput(inp.value));
@@ -611,57 +627,49 @@ function openFloatingMenu(items, top, left, owner = null) {
       continue;
     }
     const btn = document.createElement('button');
-    btn.className = 'files-tab-menu-item' + (item.danger ? ' danger' : '') + (item.checked ? ' checked' : '');
+    btn.className = 'ac-menu-item' + (item.danger ? ' danger' : '') + (item.checked ? ' checked' : '');
     btn.type = 'button';
     btn.disabled = !!item.disabled;
     if (item.title) btn.title = item.title;
-    if (item.checkbox) btn.style.webkitTapHighlightColor = 'transparent';
-    if (item.radio || item.checkbox) {
-      btn.setAttribute('role', item.checkbox ? 'menuitemcheckbox' : 'menuitemradio');
-      btn.setAttribute('aria-checked', String(!!item.checked));
-    }
-    // An item may ship its own inline SVG (`iconHtml`) instead of a lucide name.
-    // The ability tables' controls use inline SVGs so they never depend on a
-    // lucide pass having run on the page.
+    btn.setAttribute('role', item.checkbox ? 'menuitemcheckbox' : (item.radio || 'checked' in item) ? 'menuitemradio' : 'menuitem');
+    if (item.radio || item.checkbox || 'checked' in item) btn.setAttribute('aria-checked', String(!!item.checked));
+    // An item may ship its own inline SVG (`iconHtml`) instead of a lucide name, so the
+    // ability tables' controls never depend on a lucide pass having run on the page.
     let i;
     if (item.iconHtml) {
       i = document.createElement('span');
-      i.className = 'files-tab-menu-icon';
+      i.className = 'ac-menu-icon';
       i.setAttribute('aria-hidden', 'true');
       i.innerHTML = item.iconHtml;
-    } else {
+    } else if (item.icon) {
       i = document.createElement('i');
-      i.setAttribute('data-lucide', item.icon || 'circle');
-      i.className = 'lucide-icon';
+      i.setAttribute('data-lucide', item.icon);
+      i.className = 'ac-menu-icon';
     }
-    btn.appendChild(i);
+    if (i) btn.appendChild(i);
     const lbl = document.createElement('span');
     lbl.textContent = item.label;
     btn.appendChild(lbl);
     const check = document.createElement('span');
-    check.className = 'files-tab-menu-check';
-    check.textContent = '\u2713';
+    check.className = 'ac-menu-check';
+    check.setAttribute('aria-hidden', 'true');
+    check.textContent = '✓';
     btn.appendChild(check);
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const actionable = !item.disabled && typeof item.action === 'function';
       if (actionable && item.checkbox) requestTouchVibration(e);
-      // A `keepOpen` item belongs to a MULTI-SECTION panel: the user still has
-      // another section to set, so the panel stays up and repaints in place (the
-      // ✓ marks follow the new selection) instead of dismissing on the first pick.
       if (actionable && item.keepOpen) {
         const restoreCheckboxFocus = item.checkbox && document.activeElement === btn;
         const r = item.action();
-        const repaint = () => {
-          // Only repaint if the user hasn't already dismissed the panel.
-          if (document.getElementById('files-floating-menu')?._owner !== owner) return;
-          openFloatingMenu(items, top, left, owner);
+        const settle = () => {
+          repaint();
           if (restoreCheckboxFocus && document.activeElement === document.body) {
             document.querySelector('#files-floating-menu [role="menuitemcheckbox"]:not(:disabled)')?.focus();
           }
         };
-        repaint();                                        // optimistic
-        if (r && typeof r.then === 'function') r.then(repaint, repaint);   // settle/revert
+        settle();                                         // optimistic
+        if (r && typeof r.then === 'function') r.then(settle, settle);   // settle/revert
         return;
       }
       closeFloatingMenu();
@@ -669,73 +677,8 @@ function openFloatingMenu(items, top, left, owner = null) {
     });
     menu.appendChild(btn);
   }
-
-  document.body.appendChild(menu);
-
-  function positionMenu() {
-    // Cap the panel to the viewport so it scrolls inside itself instead of
-    // spilling past an edge; re-run on resize so a narrowed window keeps it whole.
-    menu.style.maxWidth = (window.innerWidth - 16) + 'px';
-    menu.style.maxHeight = (window.innerHeight - 16) + 'px';
-    menu.style.overflowY = 'auto';
-    const rect = menu.getBoundingClientRect();
-    const menuWidth = rect.width || 180;
-    const menuHeight = rect.height || 8;
-    const clampedTop  = Math.max(8, Math.min(window.innerHeight - menuHeight - 8, top));
-    const clampedLeft = Math.max(8, Math.min(window.innerWidth  - menuWidth  - 8, left));
-    menu.style.top  = clampedTop + 'px';
-    menu.style.left = clampedLeft + 'px';
-  }
-  positionMenu();
-
   _refreshLucideIcons(menu);
-
-  // The owning toggle handles repeat clicks; any other outside press dismisses.
-  const outside = event => {
-    const proxy = event.target.closest?.('.ac-row-more');
-    if (menu.contains(event.target) || owner?.contains(event.target) ||
-        (owner && proxy?._floatingMenuOwner === owner)) return;
-    closeFloatingMenu();
-    if (event.type !== 'pointerdown') return;
-    // The dismissing press only closes the panel: its mousedown, touchend and
-    // click never reach the page, so engaging another control takes a second press.
-    // The next pointerdown ends the swallow even if no click followed (a drag).
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    const swallowed = ['mousedown', 'mouseup', 'touchend', 'click'];
-    const release = () => {
-      for (const type of swallowed) document.removeEventListener(type, eat, true);
-      document.removeEventListener('pointerdown', release, true);
-    };
-    const eat = e => {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (e.type === 'click') release();
-    };
-    for (const type of swallowed) document.addEventListener(type, eat, true);
-    document.addEventListener('pointerdown', release, true);
-  };
-  // Scrolling anything but the panel closes it instead of leaving it behind; a
-  // focused field inside it is exempt because a mobile keyboard scrolls the page.
-  const onScroll = event => {
-    const active = document.activeElement;
-    if (menu.contains(event.target) || (active?.tagName === 'INPUT' && menu.contains(active))) return;
-    closeFloatingMenu();
-  };
-  const onKey = event => { if (event.key === 'Escape') closeFloatingMenu(); };
-  const cleanup = () => {
-    document.removeEventListener('pointerdown', outside, true);
-    document.removeEventListener('contextmenu', outside, true);
-    document.removeEventListener('scroll', onScroll, true);
-    document.removeEventListener('keydown', onKey, true);
-    window.removeEventListener('resize', positionMenu);
-  };
-  floatingMenuCleanup = cleanup;
-  document.addEventListener('pointerdown', outside, true);
-  document.addEventListener('contextmenu', outside, true);
-  document.addEventListener('scroll', onScroll, true);
-  document.addEventListener('keydown', onKey, true);
-  window.addEventListener('resize', positionMenu);
+  return menu;
 }
 
 export function _buildAbilitySettingsList() {
