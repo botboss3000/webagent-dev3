@@ -6,6 +6,8 @@ export function downsampleToPcm16(input,inputRate,outputRate=16000){
  const ratio=inputRate/outputRate,out=new Int16Array(Math.max(1,Math.floor(input.length/ratio)));
  for(let i=0;i<out.length;i++){const start=Math.floor(i*ratio),end=Math.min(input.length,Math.max(start+1,Math.floor((i+1)*ratio)));let sum=0;for(let j=start;j<end;j++)sum+=input[j];const sample=Math.max(-1,Math.min(1,sum/(end-start)));out[i]=sample<0?Math.round(sample*32768):Math.round(sample*32767);}return out.buffer;
 }
+/** Purpose: Root-mean-square loudness of one block of float samples (0 for an empty block). */
+export function rms(samples){if(!samples?.length)return 0;let sum=0;for(const v of samples)sum+=v*v;return Math.sqrt(sum/samples.length);}
 /** Purpose: Base64-encode bytes in bounded chunks so large recordings do not exceed spread-argument limits. */
 export function encodeBytes(bytes){let s='';for(let at=0;at<bytes.length;at+=8192)s+=String.fromCharCode(...bytes.subarray(at,at+8192));return btoa(s);}
 /** Frames (0.1 s each) waiting to be sent before the connection counts as lagging, and the backlog it must drain to before lagging clears. */
@@ -26,8 +28,8 @@ let shared=null;
 function audioContext(Context){if(!shared||shared.context.state==='closed'){const context=new Context();shared={context,ready:context.audioWorklet.addModule(WORKLET).catch(e=>{if(shared?.context===context)shared=null;context.close().catch(()=>{});throw e;})};}return shared;}
 /** Purpose: Join recorded frames into one request body. */
 function join(parts){const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let at=0;for(const p of parts){out.set(p,at);at+=p.length;}return out;}
-/** Purpose: Own one dictation's microphone lifecycle and expose start, finish, cancel, and active state. Callbacks report progress, the whole transcript so far, the final transcript, terminal errors, and onLag(true|false) while the upload backlog or reconnect retries mean the connection is not keeping up; generation checks fence stale work after cancellation or session changes. composer-media.js supplies the send hook through client.voiceAudio. */
-export function createAudioCapture({send,onState,onText,onComplete,onError,onLag=()=>{}}){
+/** Purpose: Own one dictation's microphone lifecycle and expose start, finish, cancel, and active state. Callbacks report progress, the whole transcript so far, the final transcript, terminal errors, onLevel(rms) for each recorded block (the loudness the composer mic pulses with), and onLag(true|false) while the upload backlog or reconnect retries mean the connection is not keeping up; generation checks fence stale work after cancellation or session changes. composer-media.js supplies the send hook through client.voiceAudio. */
+export function createAudioCapture({send,onState,onText,onComplete,onError,onLag=()=>{},onLevel=()=>{}}){
  let active=null,generation=0;
   // Purpose: Accept asynchronous work only while this capture still owns the active generation.
  const valid=c=>active===c&&c.generation===generation;
@@ -98,7 +100,7 @@ export function createAudioCapture({send,onState,onText,onComplete,onError,onLag
    if(!valid(c)){stop(c);return false;}
       // Emits downsampled PCM only for the current capture and stops accepting samples after finish has collected the last block.
    c.source=c.context.createMediaStreamSource(c.stream);c.node=new window.AudioWorkletNode(c.context,'dictation-capture');c.sink=c.context.createGain();c.sink.gain.value=0;
-   c.node.port.onmessage=e=>{if(e.data==='flushed')c.flushed?.();else if(valid(c)&&!c.finishing)append(c,new Uint8Array(downsampleToPcm16(e.data,c.context.sampleRate)));};
+   c.node.port.onmessage=e=>{if(e.data==='flushed')c.flushed?.();else if(valid(c)&&!c.finishing){onLevel(rms(e.data));append(c,new Uint8Array(downsampleToPcm16(e.data,c.context.sampleRate)));}};
    c.source.connect(c.node);c.node.connect(c.sink);c.sink.connect(c.context.destination);await resumed;
       // Five minutes until the server's start reply gives its own limit.
    limit(c);if(!c.retrying)onState('listening');return true;

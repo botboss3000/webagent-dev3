@@ -9,6 +9,11 @@ import { createAudioCapture } from '../../../ui/chat/controls/audio-capture.js';
 const LABELS = { requesting_microphone: 'Waiting for microphone permission…', reconnecting: 'Reconnecting…', tidying: 'Tidying dictation…' };
 // Delay between typed characters of new transcript text.
 const TYPE_MS = 18;
+// Voice loudness (dBFS of each recorded block) mapped to the mic's pulse: quiet at the floor,
+// full at the ceiling. The pulse rises with each block and falls back by DECAY per block.
+const FLOOR_DB = -55;
+const CEIL_DB = -15;
+const DECAY = 0.8;
 
 export function mountDictation({ composer, sessionId, client, note }) {
   const field = () => composer.querySelector('.composer-input');
@@ -21,6 +26,15 @@ export function mountDictation({ composer, sessionId, client, note }) {
   let lagging = false;
   let pendingTidy = null;
   let disposed = false;
+  let level = 0;
+
+  // The mic pulses with the voice while recording: --mic-level (0–1) drives its red halo.
+  function pulse(loudness) {
+    const db = 20 * Math.log10(Math.max(loudness, 1e-6));
+    const target = Math.min(1, Math.max(0, (db - FLOOR_DB) / (CEIL_DB - FLOOR_DB)));
+    level = Math.max(target, level * DECAY);
+    mic()?.style.setProperty('--mic-level', level.toFixed(2));
+  }
 
   // A slow connection turns the mic orange (.lagging) until the upload backlog drains.
   function paint() {
@@ -31,6 +45,7 @@ export function mountDictation({ composer, sessionId, client, note }) {
     button.classList.toggle('recording', recording);
     button.classList.toggle('transcribing', busy);
     button.classList.toggle('lagging', lagging);
+    if (!recording) { level = 0; button.style.removeProperty('--mic-level'); }
     button.setAttribute('aria-pressed', String(voiceState !== 'idle'));
     button.title = (recording ? 'Stop dictation' : busy ? LABELS[voiceState] || 'Finishing dictation…' : 'Dictate')
       + (lagging ? ' (slow connection, catching up)' : '');
@@ -121,6 +136,7 @@ export function mountDictation({ composer, sessionId, client, note }) {
     send: (id, body) => client.voiceAudio(id, body),
     onState: state,
     onLag: (on) => { lagging = !!on; paint(); },
+    onLevel: pulse,
     onText: write,
     onComplete: (text) => {
       write(text);

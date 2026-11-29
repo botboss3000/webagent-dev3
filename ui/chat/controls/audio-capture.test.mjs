@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createAudioCapture, LAG_ON_FRAMES, LAG_OFF_FRAMES, BATCH_FRAMES } from './audio-capture.js';
+import { createAudioCapture, rms, LAG_ON_FRAMES, LAG_OFF_FRAMES, BATCH_FRAMES } from './audio-capture.js';
 
 // Minimal Web Audio and microphone stand-ins: a 16 kHz context makes 1600 worklet samples exactly one 3200-byte frame.
 function fakeBrowser(){
@@ -163,4 +163,15 @@ test('a conversation still being created holds the audio, and the next dictation
   assert.deepEqual(done,['done','done']);
   assert.ok(window.AudioContext.made-made<=1,'one audio context for both dictations');
  }finally{capture.cancel();}
+});
+
+test('rms measures block loudness and onLevel reports each recorded block',async()=>{
+ assert.equal(rms(new Float32Array()),0);
+ assert.ok(Math.abs(rms(new Float32Array([0.5,-0.5,0.5,-0.5]))-0.5)<1e-9);
+ const browser=fakeBrowser(),levels=[];
+ const capture=createAudioCapture({send:async(_s,b)=>b.op==='start'?{capture_id:'cap'}:{text:''},onState(){},onText(){},onComplete(){},onError(){},onLevel:v=>levels.push(v)});
+ assert.equal(await capture.start('s1'),true);
+ browser.feed(1);
+ assert.deepEqual(levels,[0]);
+ capture.cancel();
 });
