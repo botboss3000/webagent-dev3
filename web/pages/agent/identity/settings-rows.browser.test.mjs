@@ -44,7 +44,7 @@ try{
    };
    window.remount=async()=>{await renderIdentity(document.querySelector('#host'),request,{agentId:'one'});};await remount();
   },light);
-  const titles=['Profile','Member access','Website chat widget','Shared conversations','Main Chat','Context compaction','Duplicate tool results','Lifetime/budget retention','Chat modes','Review incoming messages','Final response','Voice output','Chat customization'];
+  const titles=['Profile','Member access','Website chat widget','Shared conversations','Main Chat','Context compaction','Duplicate tool results','Lifetime/budget retention','Chat modes','Review incoming messages','Final response','Voice output','Appearance','Server behaviour'];
   const rowFor=title=>page.locator('.spl-row',{hasText:title}).first();
   const openRow=async title=>{
    await rowFor(title).click();

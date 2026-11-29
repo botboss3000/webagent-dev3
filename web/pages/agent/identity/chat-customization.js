@@ -45,7 +45,7 @@ const button = (label, onClick) => {
 };
 
 export function renderChatCustomization(stage, request, {agentId, canManage}) {
-  const {body} = createSubpage(stage, {id: 'chat-customization', title: 'Chat customization'});
+  const {body} = createSubpage(stage, {id: 'chat-customization', title: 'Server behaviour'});
   const page = 'agent:' + agentId;
   body.append(node('p', 'ac-hint', 'How chats with this agent look and behave. Values you change here apply to this '
     + 'agent only; everything else follows the app’s chat settings. Common is the shared default; Desktop, '

@@ -1,0 +1,29 @@
+/* Appearance editor rows (appearance-rows.js): the state badge, the app-value line, the colour
+   pair pickers and the None / Use app value buttons. The row frame itself is config-rows.css. */
+.apr-row .apr-app { font-size: 12px; color: var(--fg-3); }
+.apr-badge { display: inline-block; margin-left: 4px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  border: var(--border-width) solid var(--border); color: var(--fg-3); vertical-align: middle; }
+.apr-badge[data-state="own"] { color: var(--brand); border-color: var(--brand); }
+.apr-badge[data-state="none"] { color: var(--warning); border-style: dashed; border-color: var(--warning); }
+.apr-field { display: flex; flex-direction: column; gap: 8px; position: relative; }
+.apr-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.apr-row[data-state="inherited"] .apr-editor { opacity: .72; }
+.apr-row[data-state="none"] .apr-editor { opacity: .45; }
+.apr-row[data-state="none"] { border-left: 3px dashed var(--warning); }
+.apr-row[data-state="own"] { border-left: 3px solid var(--brand); }
+.apr-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.apr-buttons [hidden], .apr-editor [hidden] { display: none; }
+.apr-pair { display: inline-flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.apr-picker-wrap { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-3); }
+.apr-picker { width: 44px; height: 32px; padding: 0; border: var(--border-width) solid var(--border); border-radius: 6px; background: transparent; cursor: pointer; }
+.apr-whole, .apr-readonly { font-size: 12px; color: var(--fg-3); overflow-wrap: anywhere; }
+.apr-group { max-width: 750px; margin: 14px auto 6px; }
+.apr-banner { max-width: 750px; margin: 8px auto; padding: 10px 12px; border-radius: 8px; border: var(--border-width) solid var(--warning); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.apr-banner[hidden] { display: none; }
+.apr-warnings { max-width: 750px; margin: 8px auto; padding-left: 18px; font-size: 12px; color: var(--warning); }
+.apr-component > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.apr-count { font-size: 12px; color: var(--fg-3); }
+.apr-style-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin: 12px 0 6px; }
+.apr-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.apr-add .ac-input { flex: 1 1 180px; min-width: 0; }
+@media (max-width: 520px) { .apr-buttons .ac-btn { flex: 1 1 auto; } }
