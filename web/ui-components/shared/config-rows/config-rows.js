@@ -157,11 +157,12 @@ export function createNumberRow(list, {title, hint, tip, value = 0, min, max, st
 export function createColourRow(list, {title, hint, tip, value, tones = [], disabled = false, key, form, onSave} = {}) {
   const {row, control, error} = shell(list, {title, hint, tip});
   const commit = saver({key, form, onSave, control, error});
-  const held = colourShape(value, tones);
-  let saved = held;
-  const options = [...tones.map(tone => [tone, tone.replace(/_/g, ' ')]),
-    ...(held.kind === 'tone' && held.tone ? [] : []), ['none', 'No fill'], ['custom', 'Light and dark colours']];
-  const select = createSelect({label: title, options, value: held.kind === 'pair' ? 'custom' : held.kind, disabled,
+  // `kind` is a tone name, 'none' or 'custom' (a light and dark pair).
+  let saved = colourShape(value, tones);
+  let savedValue = colourValue(saved);
+  const options = [...tones.map(tone => [tone, tone.replace(/_/g, ' ')]), ['none', 'No fill'],
+    ['custom', 'Light and dark colours']];
+  const select = createSelect({label: title, options, value: saved.kind, disabled,
     onChange: next => { saved = {...saved, kind: next}; paint(); if (next !== 'custom') save(); }});
   const light = node('input', 'ac-input cfr-colour-input');
   const dark = node('input', 'ac-input cfr-colour-input');
@@ -176,45 +177,49 @@ export function createColourRow(list, {title, hint, tip, value, tones = [], disa
   pair.append(light, dark);
   control.append(select.element, pair);
   const paint = () => { pair.hidden = saved.kind !== 'custom'; };
-  const current = () => saved.kind === 'pair' || saved.kind === 'custom'
-    ? {light: saved.pair?.light || '#000000', dark: saved.pair?.dark || '#000000'}
-    : (saved.kind === 'none' ? 'none' : saved.kind);
   const save = () => {
-    const next = current();
+    const next = colourValue(saved);
     if (JSON.stringify(next) === JSON.stringify(savedValue)) return;
     const previous = savedValue;
     savedValue = next;
-    commit(next, previous, prior => { revertColour(prior); });
+    commit(next, previous, revertColour);
   };
   const revertColour = prior => {
     saved = colourShape(prior, tones);
     savedValue = prior;
-    select.setValue(saved.kind === 'pair' ? 'custom' : saved.kind);
+    select.setValue(saved.kind);
     if (saved.pair) { light.value = saved.pair.light; dark.value = saved.pair.dark; }
     paint();
   };
-  let savedValue = held.kind === 'pair' ? {light: held.pair.light, dark: held.pair.dark}
-    : (held.kind === 'none' ? 'none' : held.tone);
   paint();
   if (form && key) form.set(key, savedValue, true);
   return {row, control: select.input, getValue: () => savedValue,
-    setValue: next => revertColour(next), setDisabled: off => { select.setDisabled(off); light.disabled = off; dark.disabled = off; }};
+    setValue: next => revertColour(next),
+    setDisabled: off => { select.setDisabled(off); light.disabled = off; dark.disabled = off; }};
 }
 
-/** A colour value as the row's three shapes: `{kind: 'tone', tone}`, `{kind: 'none'}` or
- *  `{kind: 'pair', pair: {light, dark}}`. Anything else (a pair already applied) starts as a
- *  custom pair; a value of `null` means the agent inherits the app's colour. */
+/** A colour shape as the value a setting saves: a tone name, "none", or the light/dark pair. */
+function colourValue(shape) {
+  if (shape.kind === 'custom') return {light: shape.pair?.light || '#000000', dark: shape.pair?.dark || '#000000'};
+  return shape.kind;
+}
+
+/** A colour value as the row's shape: `{kind: <tone name>}`, `{kind: 'none'}`, or
+ *  `{kind: 'custom', pair: {light, dark}}`. A value of `null` (the agent inherits the app's
+ *  colour) starts on the first tone; the row's dropdown can pick another. */
 function colourShape(value, tones) {
   const text = value?.['$none'] === true ? 'none' : value;
   if (typeof text === 'string') {
     if (text === 'none' || text === '') return {kind: 'none'};
-    if (tones.includes(text)) return {kind: 'tone', tone: text};
+    if (tones.includes(text)) return {kind: text};
+    // A tone this list does not carry (the app gained one) still shows, unchanged.
+    if (text) return {kind: text};
   }
   if (text && typeof text === 'object') {
     const light = text.light, dark = text.dark;
-    if (typeof light === 'string' && typeof dark === 'string') return {kind: 'pair', pair: {light, dark}};
+    if (typeof light === 'string' && typeof dark === 'string') return {kind: 'custom', pair: {light, dark}};
   }
-  return {kind: 'tone', tone: tones[0] || 'tint'};
+  return {kind: tones[0] || 'tint'};
 }
 
 /** A width row: a stepper and a px/% dropdown; the value is {width, unit}. Saves the pair
