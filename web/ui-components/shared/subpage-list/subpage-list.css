@@ -119,8 +119,10 @@
   color: var(--fg-3);
   white-space: nowrap;
 }
+/* An amount that is in the prompt now reads black and bold, so it stands apart from the grey ones. */
 .spl-figure b {
-  font-weight: 600;
+  color: var(--fg-1);
+  font-weight: 700;
 }
 /* A figure for something that is not in the prompt now reads quieter. */
 .spl-figure .is-off {
