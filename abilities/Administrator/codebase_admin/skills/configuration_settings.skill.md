@@ -17,7 +17,7 @@ in `crates/modules/configuration/src/catalog.rs` fail when a live file or one of
 neither described nor excluded with a reason.
 
 The descriptors also draw the **All Settings** pages (App → All Settings, and an agent's All
-Settings tab; `ui/shared/config-rows/settings-page.js`, fed by `GET /api/v3/config/settings`).
+Settings tab; `web/admin/pages/settings/settings-page.js`, fed by `GET /api/v3/config/settings`).
 Each setting gets one row picked by its `type`: `boolean` a switch, `enum` a dropdown,
 `integer`/`number` a stepper bounded by `min`/`max` with `unit` shown, `length` a number with
 px/%, `string` a text box. The row title comes from the id's last part, so name ids plainly,

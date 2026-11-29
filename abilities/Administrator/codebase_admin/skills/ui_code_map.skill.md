@@ -28,29 +28,31 @@ Comments that mention older app versions or `v2` paths describe history, not fil
 search this checkout instead.
 
 1. Start from what the user sees. Find the element in the page markup
-   (`ui/chat/chat.html` for the chat panel, `ui/index.html` for the shell) and note its
+   (`web/chat/chat.html` for the chat panel, `web/index.html` for the shell) and note its
    `id` or class.
-2. `file_search` that id or class under `ui/` to find the modules that wire it.
+2. `file_search` that id or class under `web/` to find the modules that wire it.
 3. Find files by name with `file_list` and a `pattern` (for example `*composer*`):
    it lists matching paths under the folder recursively.
 4. Tests sit beside their module (`*.test.mjs`, `*.test.cjs`, `*.browser.test.cjs`).
    Read the nearest one before editing and add a case for the fix.
 
-## Chat panel map (`ui/chat/`)
+## Chat panel map (`web/chat/`)
 
 | Area | Files |
 | --- | --- |
-| Panel, session switching, transcript | `core/panel.js`, `core/transcript-window.js`, `core/transcript-anchor.js`, `core/message-view.js` |
+| Panel, session switching, transcript | `panels/panels.js`, `session/session.js`, `core/transcript-window.js`, `core/transcript-anchor.js`, `messages/messages.js`, `messages/bubble.js` |
 | Composer text area `#chat-input` | `core/composer-draft.js`, `core/composer-enter.js`, `controls/composer-media.js` |
-| Composer layout and the rows under it (`#chat-input-row`, `#chat-pill-stats-row`, `#chat-footer-row`) | `controls/chat-config.js`, `controls/chat-pill-config.js`, `controls/usage-stats.js`, `controls/footer-handle.js` |
+| Composer layout and the rows under it (`#chat-input-row`, `#chat-pill-stats-row`, `#chat-footer-row`) | `controls/chat-config.js`, `controls/chat-pill-config.js`, `controls/footer-handle.js` |
 | Scroll and drag gestures on header/footer | `core/footer-gesture-forward.js` |
 | Header chips | `controls/broker-chip.js`, `controls/session-dropdown/`, `elements/main-notes/` |
 | Transport | `core/client.js`, `core/fetch-stream.js` |
-| Styles | `chat.css` plus `panel.css`, `header.css`, `composer.css` (with `composer-footer.css` and `composer-above.css`), `chat-shared.css`, `controls/footer-controls.css`, `core/messages.css`, `core/turns.css`, `core/markdown.css`, `core/zoom-chip.css`, `controls/session-dropdown/menu.css` and `session-list.css`; tokens in `ui/shared/css/design-system.css` |
-| Mobile soft keyboard | `ui/boot/viewport.js` tracks the visual viewport and sets `body.kb-open` (see `ui_design`) |
+| Styles | `chat.css` plus `panels/panels.css`, `header.css`, `composer/composer.css` (with `composer-above.css`), `gutter/gutter.css`, `messages/messages.css`, `core/confirm-panel.css`, `controls/session-dropdown/menu.css` and `session-list.css`; tokens in `web/shared-assets/shared/css/design-system.css` and `web/shell/tokens.css` |
+| Mobile soft keyboard | `web/shell/viewport.js` tracks the visual viewport and sets `body.kb-open` (see `ui_design`) |
 
-Other areas: shell `ui/shell/app.js`, `ui/index.html`; main-panel pages `ui/main-panel/<id>/`, administrator-only pages and sections
-`ui/main-panel/Administrator/` (served only to signed-in administrators)
-(`docs/ui-pages.md`); shared assets `ui/shared/`. Routes for browser checks are in
+Other areas: shell `web/shell/shell.js`, `web/index.html`; pages `web/pages/<id>/`, administrator-only pages
+`web/admin/pages/<id>/` (served only to signed-in administrators)
+(`docs/ui-pages.md`); shared parts `web/components/` and `web/ui-components/shared/`; shared stylesheets
+`web/shared-assets/`; start-up `web/boot/`; the embedded and widget chat `web/embed/`, `web/chat/widget/`;
+third-party libraries `web/vendor/`. Routes for browser checks are in
 `docs/ui-journeys.md`. Design rules (tap highlight, mobile and desktop, theming) are in
 the `ui_design` skill.

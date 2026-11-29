@@ -41,7 +41,7 @@ The platform-wide requirements (who may do what, tool permissions, browsers, sha
 ## Rendering untrusted text in the UI
 
 - **Treat everything that isn't a constant as untrusted.** That covers model output, tool results, file contents, filenames, agent and ability names, error messages and wiki text.
-- **Markdown always goes through DOMPurify.** Use `DOMPurify.sanitize(marked.parse(text), {FORBID_ATTR:['style']})`, as `ui/chat/core/message-view.js` does. Never `marked.parse` straight into `innerHTML`, because marked keeps raw HTML.
+- **Markdown always goes through DOMPurify.** Use `DOMPurify.sanitize(marked.parse(text), {FORBID_ATTR:['style']})`, as `web/chat/messages/rich.js` does. Never `marked.parse` straight into `innerHTML`, because marked keeps raw HTML.
 - **Plain text uses `textContent`.** Error messages included.
 - **Escape helpers used inside attributes must escape `"` and `'`** as well as `& < >`. The `textContent`→`innerHTML` trick does not escape quotes.
 - **The CSP limits the damage, not the bug.** It blocks inline script, but injected HTML can still draw a fake approval card or overlay (`style` is allowed).

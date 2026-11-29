@@ -14,13 +14,11 @@ Frontend guidance for the v3 interface; it grants no tool permissions. Ship UI
 source through the broker task workflow. Before a browser journey, resolve its
 registered route and navigate straight to it.
 
-## Two UI folders: web/ replaces ui/
+## The UI lives in `web/`
 
-`web/` holds the new UI, served at `/web/...`; `ui/` is the current UI, replaced page by
-page and then deleted. New UI work goes in `web/` unless the user asks to change the
-current page in `ui/`. Read `web/README.md` before working there: `web/` never imports
-from `/ui/`, new pages carry their own styles, `web/admin/` is administrator-only, and a
-current page switches over by re-exporting its `web/` page from its `ui/main-panel` entry.
+`web/` holds the UI, served at `/web/...`. Read `web/README.md` before working there: pages
+carry their own styles, `web/admin/` is administrator-only, and a page's files live in
+`web/pages/<id>/` (`web/admin/pages/<id>/` for an administrator page).
 
 ## Mobile and desktop, one layout
 
@@ -80,7 +78,7 @@ These examples do not limit the properties or elements you can investigate.
 ### Optional touch haptics
 
 - On a completed, enabled touch activation, request one brief pulse with
-  `requestTouchVibration(event)` from `ui/shared/vibrate/vibrate.js` where available.
+  `requestTouchVibration(event)` from `web/ui-components/shared/vibrate/vibrate.js` where available.
   Config: `config/ui/vibrate.json` -> `enabled`, `duration_ms` (milliseconds); loaded
   once per page and adopted on reload. Call from the user interaction
   handler before asynchronous work. Treat this as a request, not proof that
@@ -146,17 +144,17 @@ These examples do not limit the properties or elements you can investigate.
 
 ### Current reference implementation
 
-The shared chat rollout applies these defaults through `ui/chat/controls/feedback.js`,
-`ui/chat/widget/window.js`, `ui/chat/chat.css`, and `ui/chat/widget/window.css`,
-using `ui/shared/vibrate/vibrate.js` and the central `config/ui/vibrate.json` configuration.
+The shared chat rollout applies these defaults through `web/chat/widget/window.js`,
+`web/chat/chat.css`, and `web/chat/widget/window.css`,
+using `web/ui-components/shared/vibrate/vibrate.js` and the central `config/ui/vibrate.json` configuration.
 The panel owns dynamic controls and body portals; widget chrome registers its
 own roots. External hosts receive only validated configuration through the
 existing source/origin/channel-bound iframe bridge and request pulses locally.
 Its placement and state-dependent radius are applied by
-`ui/chat/controls/chat-config.js`. The rollout covers chat controls; unrelated application pages retain their own
+`web/chat/controls/chat-config.js`. The rollout covers chat controls; unrelated application pages retain their own
 interaction wiring.
 
-The public `ui/chat/widget/window.js` module must stay dependency-free: the
+The public `web/chat/widget/window.js` module must stay dependency-free: the
 external embed host imports that asset directly. Inject the shared synchronous
 feedback callback into its shell/launcher APIs. Pass only validated UI settings
 through the existing iframe bridge; never forward vibration requests across it.
@@ -182,7 +180,7 @@ notification badges, panels) follows one strategy:
   ID: keep unchanged nodes, replace only changed ones, add new and remove deleted
   ones. Never re-render a container that holds user state (scroll position, focus,
   an open rename or editor, an open menu or panel, search text) to apply data.
-  Reference: `reconcile()` in `ui/chat/controls/session-dropdown/list.js` and
+  Reference: `reconcile()` in `web/chat/controls/session-dropdown/row.js` and
   `_patchRows()` in the Agents → Sessions page.
 - A write that returns the updated record (rename, pin, dismiss) patches that
   record in place; it does not trigger a list reload.
@@ -191,7 +189,7 @@ notification badges, panels) follows one strategy:
 
 ### Theming — one palette drives the whole app (dark AND light)
 
-Every new UI feature in `ui/` **must be tested and visually correct in both dark mode and light mode** before it is considered done. Themes toggle via `body.light-mode`; all theme colours live as CSS variables in **`ui/shared/css/design-system.css`**.
+Every new UI feature in `web/` **must be tested and visually correct in both dark mode and light mode** before it is considered done. Themes toggle via `body.light-mode`; all theme colours live as CSS variables in **`web/shared-assets/shared/css/design-system.css`**.
 
 #### The palette is the single source of truth — re-theming is a one-file edit
 
@@ -213,23 +211,23 @@ pair; there are no preset themes such as Ocean/Amber).
 
 #### Backgrounds are boot-only
 
-Backgrounds live under `ui/boot/background/` (`_engine/` plus `aurora`,
+Backgrounds live under `web/boot/background/` (`_engine/` plus `aurora`,
 `bullet-grid`, `particles`, `stargaze`) and play during boot only; see
-`ui/boot/README.md`. There is no persistent background, no per-theme background
+`web/README.md`. There is no persistent background, no per-theme background
 picker, and no admin Appearance panel in v3. Light/dark/system is chosen by the
 account-menu / mobile-footer theme switch and saved per browser
-(`applyAccountTheme()` in `ui/shell/app.js`); the boot curtain fades into it.
+(`web/components/appearance/appearance.js` and the shell in `web/shell/shell.js`); the boot curtain fades into it.
 
 #### Global border control (one knob for colour · thickness · on-off)
 
 Write every **neutral container / table / divider border** as `var(--border-width) solid var(--border)` (or `-soft` / `-strong`). Then: **recolour** = `--border`/`-soft`/`-strong` in CSS; **thickness** = `--border-width` (default `1px`); **all off** = width `0`. Edit surface: the PALETTE blocks in `design-system.css`. (The v2 Appearance editor and its border JSON settings no longer exist in v3.)
 
-Rules: (1) a neutral border's width is `var(--border-width)`, never a literal px — a hard-coded `1px` opts out of the thickness/off control. (2) Accent/semantic borders (focus rings, hover/active highlights, error/drag outlines, status borders, spinner rings) are deliberately **not** wired to this — leave them. (3) Colour-only exceptions: the floating-glass surfaces in `ui/boot/loading-shell.css` (`#main-panel`, chat pill family, bubbles, `#chat-header`) keep a translucent `color-mix(currentColor)` border *colour* but **do** read `var(--border-width)`.
+Rules: (1) a neutral border's width is `var(--border-width)`, never a literal px — a hard-coded `1px` opts out of the thickness/off control. (2) Accent/semantic borders (focus rings, hover/active highlights, error/drag outlines, status borders, spinner rings) are deliberately **not** wired to this — leave them. (3) Colour-only exceptions: the floating-glass surfaces in `web/boot/boot.css` (`#main-panel`, chat pill family, bubbles, `#chat-header`) keep a translucent `color-mix(currentColor)` border *colour* but **do** read `var(--border-width)`.
 
 #### Known self-contained palette exceptions
 
 Not driven by the global scheme — edit these too in a full re-skin: **boot
-backgrounds** own bespoke values in their CSS under `ui/boot/background/`;
+backgrounds** own bespoke values in their CSS under `web/boot/background/`;
 terminal ANSI colours follow the terminal component, not the palette.
 
 #### Theming summary
@@ -244,17 +242,17 @@ neutral step the same way, never hard-code a neutral hex.
 
 ### Edge fades over a dynamic/themed background — mask, never a colour
 
-When a scrolling strip needs its edges to **fade out**, **fade the content with a CSS alpha mask — never paint a coloured gradient.** Over the app's live, moving backgrounds a guessed gradient colour shows as a mismatched rectangle; a mask paints no colour and always matches. Pattern: (1) **transparent affordances** over the edge (`background: none`, glyph colour from a design-system var); (2) a **`mask-image` linear-gradient on the scroller itself** (`transparent → #000` over the fade width), only on sides that can still scroll. Canonical: `.agent-card-tabs` in `ui/main-panel/agents/agents.css`; the `#main-tabs` block in `design-system.css`.
+When a scrolling strip needs its edges to **fade out**, **fade the content with a CSS alpha mask — never paint a coloured gradient.** Over the app's live, moving backgrounds a guessed gradient colour shows as a mismatched rectangle; a mask paints no colour and always matches. Pattern: (1) **transparent affordances** over the edge (`background: none`, glyph colour from a design-system var); (2) a **`mask-image` linear-gradient on the scroller itself** (`transparent → #000` over the fade width), only on sides that can still scroll. Canonical: `.agent-card-tabs` in `web/pages/agent/agents.css`; the `#main-tabs` block in `design-system.css`.
 
-**Every horizontal row of controls that can overflow uses this pattern — never an invented affordance.** A control row (chat composer rows, toolbars, chip strips, tab strips) gets the tab carousel's treatment, not a bespoke arrow style: the alpha fade on the side that can still scroll, a transparent chevron over that fade (`background: none`, `border: none`, glyph from `--fg-2` → `--fg-1` on hover), and a chevron **sized to the row's height, roughly the height of the chips beside it** — a 28 px row takes a 28 px arrow box and a 24 px glyph, so it reads at chip scale rather than as a small mark; the tabs' 30 px/14 px sizing belongs to their taller strip. Three rules keep it stable and honest: (1) the arrows are **absolutely positioned**, never flex items that consume width — an arrow that changes the scroller's width re-creates overflow, so the end arrow never disappears and one tap never reaches the end; (2) the mask goes on the element that **actually scrolls**, identified by `scrollWidth > clientWidth`, not on every zone in the row, or a fully fitting control fades for no reason; (3) visibility comes from scroll position (`scrollLeft` vs `scrollWidth - clientWidth`) and is recomputed on scroll, resize and rebuild, so an arrow exists only while that direction still has content. Do not reserve empty arrow slots, and do not rely on a native drag as the only affordance: dragging a row below a focused composer is what dismisses the mobile keyboard. Chat reference: `.v3-row-chev` and `.v3-row-scroller` in `ui/chat/chat.css`, driven by `syncRowChevrons()` in `ui/chat/controls/chat-config.js`.
+**Every horizontal row of controls that can overflow uses this pattern — never an invented affordance.** A control row (chat composer rows, toolbars, chip strips, tab strips) gets the tab carousel's treatment, not a bespoke arrow style: the alpha fade on the side that can still scroll, a transparent chevron over that fade (`background: none`, `border: none`, glyph from `--fg-2` → `--fg-1` on hover), and a chevron **sized to the row's height, roughly the height of the chips beside it** — a 28 px row takes a 28 px arrow box and a 24 px glyph, so it reads at chip scale rather than as a small mark; the tabs' 30 px/14 px sizing belongs to their taller strip. Three rules keep it stable and honest: (1) the arrows are **absolutely positioned**, never flex items that consume width — an arrow that changes the scroller's width re-creates overflow, so the end arrow never disappears and one tap never reaches the end; (2) the mask goes on the element that **actually scrolls**, identified by `scrollWidth > clientWidth`, not on every zone in the row, or a fully fitting control fades for no reason; (3) visibility comes from scroll position (`scrollLeft` vs `scrollWidth - clientWidth`) and is recomputed on scroll, resize and rebuild, so an arrow exists only while that direction still has content. Do not reserve empty arrow slots, and do not rely on a native drag as the only affordance: dragging a row below a focused composer is what dismisses the mobile keyboard. Chat reference: `.v3-row-chev` and `.v3-row-scroller` in `web/chat/controls/chat-config.js`, driven by `syncRowChevrons()` in `web/chat/controls/chat-config.js`.
 
 ### Pinned rounded scroll corners — mask, reveal the background
 
-For rounded corners that **stay put while content scrolls**, use **`.rounded-scroll-corners`** in `ui/shared/css/design-system.css`: an alpha mask (`mask-composite: add` union) knocking out only the four outer corners — the scroller stays full-width and the corners reveal the real background. Knobs: **`--rsc-r`** (radius, default `--r-lg`), **`--rsc-side`** (per-side inset to a centred column, default `0`). A `0` radius makes it a no-op, so a shared scroller can carry the class inert until switched on (App Settings feeds a computed `--rsc-side`).
+For rounded corners that **stay put while content scrolls**, use **`.rounded-scroll-corners`** in `web/shared-assets/shared/css/design-system.css`: an alpha mask (`mask-composite: add` union) knocking out only the four outer corners — the scroller stays full-width and the corners reveal the real background. Knobs: **`--rsc-r`** (radius, default `--r-lg`), **`--rsc-side`** (per-side inset to a centred column, default `0`). A `0` radius makes it a no-op, so a shared scroller can carry the class inert until switched on (App Settings feeds a computed `--rsc-side`).
 
 ### Mobile soft keyboard — `body.kb-open`
 
-On mobile-width viewports, when the visual viewport is meaningfully shorter than the layout viewport **and** an editable field holds focus, `index.html`'s viewport tracker sets **`body.kb-open`** (never on desktop). Use it to hide bottom-docked clutter while the keyboard is up — The shell's own `body.kb-open` rules are in `ui/shell/app.css`. Scope any new reaction to the page's own selectors.
+On mobile-width viewports, when the visual viewport is meaningfully shorter than the layout viewport **and** an editable field holds focus, the viewport tracker in `web/shell/viewport.js` sets **`body.kb-open`** (never on desktop). Use it to hide bottom-docked clutter while the keyboard is up — The shell's own `body.kb-open` rules are in `web/shared-assets/shell/app.css`. Scope any new reaction to the page's own selectors.
 
 Design history: the former v2 theming design-history docs were deleted 2026-11-24;
 no v2 appearance guidance applies.
@@ -271,7 +269,7 @@ Whenever a surface shows a category/section heading followed by a vertical list 
 
 #### Canonical implementation — copy this, don't re-invent
 
-The whole component lives in **`ui/shared/option-list/option-list.css`**:
+The whole component lives in **`web/ui-components/shared/option-list/option-list.css`**:
 
 - **`.ac-list`** — the bordered, rounded container; it draws the hairline dividers (`.ac-list > * + *`). `.ac-abilities-compact` is its legacy alias.
 - **`.ac-ability-row`** — one row: `.ac-ability-icon` + `.ac-ability-label` (→ `.ac-ability-name` + `.ac-ability-desc`) + optional `.ac-ability-status`, `.ac-ability-toggle-wrap`, `.ac-row-chevron`.
@@ -280,11 +278,11 @@ The whole component lives in **`ui/shared/option-list/option-list.css`**:
 
 Light-mode overrides (peach tint) sit in the `body.light-mode` rules below.
 
-> **Restyle the toggle-list look in `ui/shared/option-list/option-list.css` only.** Don't fork a per-page copy. The agent card keeps its `.conn-*` class names purely as JS/behaviour hooks.
+> **Restyle the toggle-list look in `web/ui-components/shared/option-list/option-list.css` only.** Don't fork a per-page copy. The agent card keeps its `.conn-*` class names purely as JS/behaviour hooks.
 
-**Build new settings from the shared parts, not by hand.** Controls (switch, dropdown, text field, number stepper, choice cards) come from `ui/shared/controls/controls.js` and are styled only in `controls.css` beside it. A setting row around a control comes from `ui/shared/config-rows/config-rows.js` (`createToggleRow`, `createSelectRow`, `createTextRow`, `createNumberRow`, `createChoiceRow`, `createLongTextRow`, `createReadTextRow`, `createActionRow`, `createConfigForm`), which adds the row frame, the error line and saving; its own styles are in `config-rows.css`. Long text uses `ui/shared/rich-text-editor/`. Restyle a control in `controls.css`, a row addition in `config-rows.css`.
+**Build new settings from the shared parts, not by hand.** Controls (switch, dropdown, text field, number stepper, choice cards) come from `web/ui-components/shared/controls/controls.js` and are styled only in `controls.css` beside it. A setting row around a control comes from `web/ui-components/shared/config-rows/config-rows.js` (`createToggleRow`, `createSelectRow`, `createTextRow`, `createNumberRow`, `createChoiceRow`, `createLongTextRow`, `createReadTextRow`, `createActionRow`, `createConfigForm`), which adds the row frame, the error line and saving; its own styles are in `config-rows.css`. Long text uses `web/ui-components/shared/rich-text-editor/`. Restyle a control in `controls.css`, a row addition in `config-rows.css`.
 
-**Where styles live.** There are no app-wide catch-all stylesheets: `ui/shared/css/` holds only `design-system.css` (the colour and size tokens). Every other rule lives in a stylesheet beside the code that uses it: the page frame and header in `ui/shell/`, the start-up shell in `ui/boot/loading-shell.css`, chat in `ui/chat/`, shared parts in their `ui/shared/<component>/` folder, page rules in the page's folder. Add a new stylesheet beside its component and link it from `index.html` (and `embed/embed.html` when the embed uses it).
+**Where styles live.** There are no app-wide catch-all stylesheets: `web/shared-assets/shared/css/` holds only `design-system.css` (the colour and size tokens). Every other rule lives in a stylesheet beside the code that uses it: the page frame and header in `web/shell/` and `web/shared-assets/shell/`, the start-up shell in `web/boot/boot.css`, chat in `web/chat/`, shared parts in their `web/ui-components/shared/<component>/` folder, page rules in the page's folder. Add a new stylesheet beside its component and link it from `web/index.html` (and `web/embed/embed.html` when the embed uses it).
 
 #### It's not just for simple toggle rows — the row is a flexible shell
 
@@ -314,7 +312,7 @@ The per-area conformance audit is verified against the shared classes in
 4. **JS-built sections ship a build gate.** `.ac-section.is-building` + one `.ac-section-loader` child hide every real child behind a spinner until reveal. Reveal **only after structure AND the first data load**; `init()` owns the whole reveal (never gate it on `load()`); clear the class directly — **no `requestAnimationFrame`**.
 5. **Sticky section navigator (shared, opt-in).** Add class `ac-stickynav` to the page's `<section class="ac-section">` and call `initStickyNav(...)`. Rules: `.ac-stickynav .ac-category-group { display: contents }`; headings are **SQUARE** (`border-radius: 0`); collapsible groups are `<div class="ac-category-group ac-collapsible">` toggled by `.ac-open` — **never `<details>`**.
 
-**Related shared controls.** The on/off switch (`.conn-toggle`) lives in `ui/shared/controls/controls.css`, loaded for every page. The per-agent Abilities row uses **one** 3-position visibility tri (`.ac-tri.ac-tri-vis`: Off · Discoverable · Visible) instead of a switch + eye pair — **agent-only** (the admin table keeps its plain switch + delete button). Destructive actions use the shared two-click delete control (`advanceDeleteBtn` / `resetDeleteBtn` in `ui/shared/models/delete-control.js`, styled by `delete-control.css` beside it) — never native `confirm()`.
+**Related shared controls.** The on/off switch (`.conn-toggle`) lives in `web/ui-components/shared/controls/controls.css`, loaded for every page. The per-agent Abilities row uses **one** 3-position visibility tri (`.ac-tri.ac-tri-vis`: Off · Discoverable · Visible) instead of a switch + eye pair — **agent-only** (the admin table keeps its plain switch + delete button). Destructive actions use the shared two-click delete control (`advanceDeleteBtn` / `resetDeleteBtn` in `web/ui-components/shared/models/delete-control.js`, styled by `delete-control.css` beside it) — never native `confirm()`.
 
 Design history: the former v2 toggle-list design-history doc was deleted 2026-11-24;
 the shared rules above are the operative guidance.
