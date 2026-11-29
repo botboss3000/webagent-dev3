@@ -300,7 +300,11 @@ pub(super) async fn page(
             .to_string_lossy()
             .into_owned()
     });
-    let live = webagent_configuration::paths::checkout().join("ui");
+    let live =
+        webagent_webapp::pages::web_root(&webagent_configuration::paths::checkout().join("ui"));
+    let root = webagent_webapp::pages::web_root(std::path::Path::new(&root))
+        .to_string_lossy()
+        .into_owned();
     let root = if webagent_webapp::configuration::app_settings(std::path::Path::new(
         webagent_webapp::configuration::LIVE_SETTINGS,
     ))

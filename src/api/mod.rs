@@ -647,7 +647,7 @@ pub(super) fn router(app: App) -> Router {
         .layer(middleware::from_fn_with_state(app.clone(), crate::request_limits::per_address))
         .layer(middleware::from_fn(diagnostics::http_errors))
         .layer(middleware::from_fn(|request:Request,next:Next|async move{
-            let public_widget_module=matches!(request.uri().path(),"/ui/chat/widget/window.js");
+            let public_widget_module=matches!(request.uri().path(),"/web/chat/widget/window.js"|"/ui/chat/widget/window.js");
             // Static UI code is the same for every account: let the browser keep it and
             // revalidate each use (a body-less 304 when unchanged), so a page load stops
             // re-downloading every module while a live UI publish still applies at once.
