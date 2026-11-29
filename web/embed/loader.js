@@ -79,8 +79,7 @@
   // 503: the owner's widgets are paused; show the server's polite message.
   if(!response.ok)throw new Error(response.status===503&&(await response.json().catch(()=>({}))).error||'Chat embedding is unavailable for this website.');
   const descriptor=await response.json();
-  const {createFloatingChat,createChatLauncher,createTouchVibration}=await import(origin+'/web/chat/widget/window.js');
-  const {themed}=await import(origin+'/web/components/chat-config/chat-config.js');
+  const {createFloatingChat,createChatLauncher,createTouchVibration,themedProfile}=await import(origin+'/web/chat/widget/window.js');
   if(destroyed)throw new Error('Widget destroyed.');
   // Host chrome uses local user activation and the iframe-loaded central UI configuration.
   const feedback=createTouchVibration(()=>vibrationConfig);
@@ -88,7 +87,7 @@
   // pair (window.background, launcher.accent) takes the visitor's theme, which the iframe reports; a null is unset.
   const resolved=descriptor.widget||{};
   let light=host.dataset.theme?host.dataset.theme==='light':resolved.window?.theme==='light'||(resolved.window?.theme!=='dark'&&matchMedia('(prefers-color-scheme: light)').matches);
-  const profile=themed(resolved,light);
+  const profile=themedProfile(resolved,light);
   shell=createFloatingChat({
    panel:iframe,profile,feedback,container:shadow,embedded:true,storageKey:'webagent.widget.'+origin+'.'+agent+'.geometry',
    onMinimize(){launcher.show('minimized');command('visibility',{visible:false}).catch(()=>{});notify('minimize',{})},
@@ -98,7 +97,7 @@
   launcher=createChatLauncher({profile,feedback,storageKey:'webagent.widget.'+origin+'.'+agent+'.draft',onOpen:()=>api.open(),onPickup:text=>command('setElementContext',{text}),onAction:async type=>{if(type==='close_all'){await api.close();return}await api.open();if(type==='sessions')await command('showSessions');else if(type==='new_session')await api.newSession();else if(type!=='open_all')throw new Error('Unknown launcher action');},onSend:async text=>{await api.open();return command('send',{text})}});
   shadow.append(launcher.element);
   // The visitor's theme can change while the page is open: pairs resolve again, nothing is refetched.
-  onTheme=next=>{light=next==='light';const fresh=themed(resolved,light);shell.setProfile(fresh);launcher.setProfile(fresh)};
+  onTheme=next=>{light=next==='light';const fresh=themedProfile(resolved,light);shell.setProfile(fresh);launcher.setProfile(fresh)};
   return descriptor;
  })();
  initialized.catch(error=>{if(destroyed)return;failed=error;rejectReady(error);clearTimeout(timer);const status=document.createElement('div');status.className='wa-chat-launcher';status.setAttribute('role','status');status.textContent=error.message;shadow.append(status);notify('error',{message:error.message})});

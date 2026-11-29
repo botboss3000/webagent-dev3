@@ -10,6 +10,7 @@ test('unset (null) window values keep the defaults: the server sends null for ra
  applyWindowStyle(shell,{window:{radius:0}});assert.equal(shell.style.borderRadius,'0px','an explicit 0 is a square corner');
  const r=clampGeometry({},{window:{width:null,height:null,min_width:null,min_height:null}},{width:1024,height:768});assert.equal(r.width,440);assert.equal(r.height,620);
 });
+test('the host resolves a {light, dark} pair by the visitor theme without importing anything else',async()=>{const {themedProfile}=await moduleAt('window.js');const doc={window:{background:{light:'#fff',dark:'#123456'},radius:null,width:440},launcher:{accent:{light:'#d00',dark:'#0d0'},shape:{$none:true}},list:[{light:'a',dark:'b'}]};const dark=themedProfile(doc,false);assert.equal(dark.window.background,'#123456');assert.equal(dark.window.radius,null);assert.equal(dark.window.width,440);assert.equal(dark.launcher.accent,'#0d0');assert.equal(dark.launcher.shape,null);assert.equal(dark.list[0],'b');assert.equal(themedProfile(doc,true).window.background,'#fff');assert.deepEqual(doc.window.background,{light:'#fff',dark:'#123456'});});
 test('window radius and background style the shell; invalid values keep stylesheet defaults',async()=>{
  const {applyWindowStyle}=await moduleAt('window.js',{CSS:{supports:(property,value)=>property==='color'&&/^#[0-9a-f]{6}$/i.test(value)}});
  const props=new Map(),shell={style:{borderRadius:'',setProperty:(k,v)=>props.set(k,v),removeProperty:k=>props.delete(k)}};

@@ -160,6 +160,18 @@ function wireLauncherFeatures({element,button,profile,onAction,onPickup,error,st
  return {rebuild,dismiss,beforeOpen(e){if(dragged){dragged=false;return false}if(e.detail!==0&&(e.pointerType==='touch'||lastPointerTouch)&&menu.hidden&&menu.children.length){reveal();return false}sample();return true},decorate(){button.append(dot)},destroy(){disposed=true;clear();clearTimeout(animation);document.removeEventListener('pointerdown',outside);document.removeEventListener('pointermove',magnet);window.removeEventListener('resize',resize)}};
 }
 
+/** Settles the theme in a resolved widget profile: a { light, dark } pair becomes the side for the
+ *  visitor's theme, { "$none": true } becomes null, anything else is kept. The same rule as `themed` in
+ *  components/chat-config, kept here because the host page may load only this file cross-origin. */
+export function themedProfile(value,light){
+ if(Array.isArray(value))return value.map(item=>themedProfile(item,light));
+ if(!value||typeof value!=='object')return value;
+ if(value.$none===true)return null;
+ const keys=Object.keys(value);
+ if(keys.length&&keys.every(key=>key==='light'||key==='dark'))return light?value.light:value.dark;
+ return Object.fromEntries(Object.entries(value).map(([key,item])=>[key,themedProfile(item,light)]));
+}
+
 // Shared optional touch-feedback factories and bounded gesture ownership.
 /** Accepts one stage object; a missing or malformed stage falls back to the legacy single duration. */
 function stageTiming(config, stage) {
