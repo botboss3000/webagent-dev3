@@ -37,19 +37,20 @@ export function mountDictation({ composer, sessionId, client, note }) {
     mic()?.style.setProperty('--mic-level', level.toFixed(2));
   }
 
-  // A slow connection turns the mic orange (.lagging) until the upload backlog drains.
+  // The mic is red (.recording) from the tap that starts a dictation until the tap that stops it,
+  // microphone permission included, and plain again at once after: finishing and tidying the
+  // transcript show only in its label. A slow connection while recording turns the red circle
+  // orange (.lagging) until the upload backlog drains.
   function paint() {
     const button = mic();
     if (!button) return;
-    const recording = ['listening', 'reconnecting'].includes(voiceState);
-    const busy = voiceState !== 'idle' && !recording;
+    const recording = ['requesting_microphone', 'listening', 'reconnecting'].includes(voiceState);
     button.classList.toggle('recording', recording);
-    button.classList.toggle('transcribing', busy);
-    button.classList.toggle('lagging', lagging);
+    button.classList.toggle('lagging', recording && lagging);
     if (!recording) { level = 0; button.style.removeProperty('--mic-level'); }
-    button.setAttribute('aria-pressed', String(voiceState !== 'idle'));
-    button.title = (recording ? 'Stop dictation' : busy ? LABELS[voiceState] || 'Finishing dictation…' : 'Dictate')
-      + (lagging ? ' (slow connection, catching up)' : '');
+    button.setAttribute('aria-pressed', String(recording));
+    const label = voiceState === 'listening' ? 'Stop dictation' : voiceState === 'idle' ? 'Dictate' : LABELS[voiceState] || 'Finishing dictation…';
+    button.title = label + (recording && lagging ? ' (slow connection, catching up)' : '');
     button.setAttribute('aria-label', button.title);
   }
   function state(value) {

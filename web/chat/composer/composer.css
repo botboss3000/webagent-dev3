@@ -77,8 +77,8 @@
 
 /* Dictation states (chat/session/dictation.js). While listening, a solid red circle sits behind
    a white mic: in silence it is --mic-rest-size across, and it grows with the voice (--mic-level,
-   0–1, set per recorded block) up to the button's own edge, never past it. A soft pulse while
-   the microphone opens or the transcript finishes. */
+   0–1, set per recorded block) up to the button's own edge, never past it. Outside a recording
+   the button keeps its own look. */
 .composer-btn-mic {
   /* The recording circle's diameter in silence; it grows from here to the button's edge. */
   --mic-rest-size: 15px;
@@ -114,27 +114,7 @@
   color: #fff;
 }
 
-.composer-btn-mic.transcribing {
-  animation: composer-mic-busy 1.2s ease-in-out infinite;
-}
-
-/* A slow connection: orange and flashing until the upload backlog drains. */
-.composer-btn-mic.lagging {
-  color: var(--warning);
-  animation: composer-mic-busy 1s ease-in-out infinite;
-}
-
-/* Lagging while recording: the circle turns orange and the mic stays white on it. */
+/* A slow connection while recording: the circle turns orange until the upload backlog drains. */
 .composer-btn-mic.recording.lagging {
   --mic-fill: var(--warning);
-  color: #fff;
-}
-
-@keyframes composer-mic-busy {
-  50% { opacity: 0.45; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .composer-btn-mic.transcribing,
-  .composer-btn-mic.lagging { animation: none; }
 }

@@ -1,5 +1,5 @@
 // Dictate: the lucide microphone. The open session's dictation (chat/session/dictation.js)
-// handles its presses and marks it recording or transcribing.
+// handles its presses and marks it recording.
 
 import { icon } from '../../../components/icon/icon.js';
 
