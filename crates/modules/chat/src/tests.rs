@@ -1128,6 +1128,148 @@ mod agent_config {
         );
     }
 
+    fn web_base() -> Value {
+        webagent_webapp::web_config::base_from_files(
+            std::collections::BTreeMap::from([(
+                "chat-messages.json".to_owned(),
+                json!({"components":{"bubble.user":["user"]},
+                    "common":{"user":{"max_width_pct":80,"surface":{"style":"raised","fill":"tint"}}},
+                    "mobile":{}}),
+            )]),
+            json!({"raised":{"elevation":2}}),
+        )
+    }
+
+    #[test]
+    fn web_document_is_known_validated_and_resolved_by_the_webapp_module() {
+        assert!(known_document("web") && known_document("chat") && !known_document("web2"));
+        let base = web_base();
+        let good = json!({"bubble.user":{"common":{"user":{"surface":{
+            "fill":{"light":"#2563eb","dark":"#1c1c1c"},"ink":"auto"}}}}});
+        assert!(validate("web", &base, &good).is_ok());
+        assert!(validate(
+            "web",
+            &base,
+            &json!({"bubble.user":{"common":{"user":{"surface":{
+            "fill":"url(x)"}}}}})
+        )
+        .is_err());
+        assert!(validate("web", &base, &json!({"unknown":{}})).is_err());
+        assert!(validate("web", &base, &json!([])).is_err());
+        // The shared limits still apply: reserved keys and 64 KiB.
+        assert!(validate("web", &base, &json!({"bubble.user":{"__proto__":{}}})).is_err());
+        assert!(validate(
+            "web",
+            &base,
+            &json!({"styles":{"x":{"$comment":"x".repeat(MAX_OVERLAY_BYTES)}}})
+        )
+        .is_err());
+        let view = effective("web", &base, &good);
+        assert_eq!(
+            view["components"]["bubble.user"]["common"]["user"]["surface"]["ink"],
+            "auto"
+        );
+        // A stale overlay reads as the app's own values.
+        assert_eq!(
+            effective("web", &base, &json!({"gone":{}})),
+            effective("web", &base, &json!({}))
+        );
+        assert!(warnings("chat", &base, &good).is_empty());
+        let poor = json!({"bubble.user":{"common":{"user":{"surface":{
+            "fill":{"light":"#ffffff","dark":"#000000"},"ink":{"light":"#fefefe","dark":"#010101"}}}}}});
+        assert!(!warnings("web", &base, &poor).is_empty());
+    }
+
+    #[tokio::test]
+    async fn web_document_saves_with_the_same_revision_fence() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool(dir.path()).await;
+        let base = web_base();
+        let none = json!({"bubble.user":{"common":{"user":{"surface":{"fill":{"$none":true}}}}}});
+        let saved = save(
+            &pool,
+            &TaggedCodec,
+            "one",
+            "web",
+            Change::Patch(&none),
+            0,
+            &base,
+            "admin",
+            3,
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved["revision"], 1);
+        assert_eq!(saved["overlay"], none);
+        assert_eq!(raw(&pool, &key("one", "web")).await[0], b'S');
+        // A second writer holding revision 0 is refused; nothing else changed.
+        assert!(matches!(
+            save(
+                &pool,
+                &TaggedCodec,
+                "one",
+                "web",
+                Change::Patch(&none),
+                0,
+                &base,
+                "admin",
+                4
+            )
+            .await,
+            Err(SaveError::Conflict)
+        ));
+        let bad = json!({"bubble.user":{"common":{"user":{"surface":{"fill":"var(--x)"}}}}});
+        match save(
+            &pool,
+            &TaggedCodec,
+            "one",
+            "web",
+            Change::Patch(&bad),
+            1,
+            &base,
+            "admin",
+            5,
+        )
+        .await
+        {
+            Err(SaveError::Invalid(message)) => assert!(message.contains("var()"), "{message}"),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        let record = crate::agent_config::read(&pool, &TaggedCodec, "one", "web")
+            .await
+            .unwrap();
+        assert_eq!(
+            (record["revision"].clone(), record["overlay"].clone()),
+            (json!(1), none)
+        );
+        // A merge patch null removes the key, so the app's value is inherited again.
+        let removed = json!({"bubble.user":null});
+        let cleared = save(
+            &pool,
+            &TaggedCodec,
+            "one",
+            "web",
+            Change::Patch(&removed),
+            1,
+            &base,
+            "admin",
+            6,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (cleared["overlay"].clone(), cleared["revision"].clone()),
+            (json!({}), json!(2))
+        );
+        // Another agent's document is untouched.
+        assert_eq!(
+            crate::agent_config::read(&pool, &TaggedCodec, "two", "web")
+                .await
+                .unwrap()["revision"],
+            0
+        );
+    }
+
     #[tokio::test]
     async fn revision_fenced_saves_reset_and_agent_isolation() {
         let dir = tempfile::tempdir().unwrap();

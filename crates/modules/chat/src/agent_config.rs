@@ -1,6 +1,7 @@
 //! Per-agent sparse overlays of `config/chat.json` (`chat`), the session dropdown component
-//! JSON (`session_dropdown`) and the model backup policy (`model_backup`, owned by the models
-//! module), stored encrypted in that agent's database. The base JSON stays
+//! JSON (`session_dropdown`), the web chat appearance overlay (`web`, validated and resolved
+//! by the webapp module's `web_config`) and the model backup policy (`model_backup`, owned by
+//! the models module), stored encrypted in that agent's database. The base JSON stays
 //! authoritative: overlays merge over it, attachment limits only tighten, and an overlay that no
 //! longer validates against the current base is ignored at read time instead of failing reads.
 use crate::{configuration::validate_chat_config, RecordCodec};
@@ -8,6 +9,8 @@ use anyhow::anyhow;
 use serde_json::{json, Map, Value};
 use sqlx::SqlitePool;
 
+/// The web chat appearance overlay document.
+pub const WEB_DOCUMENT: &str = "web";
 pub const MAX_OVERLAY_BYTES: usize = 64 * 1024;
 const SURFACES: [&str; 4] = ["common", "desktop", "mobile", "widget"];
 const LIMITS: [&str; 2] = ["max_file_size_mb", "max_per_message"];
@@ -15,7 +18,7 @@ const LIMITS: [&str; 2] = ["max_file_size_mb", "max_per_message"];
 pub fn known_document(document: &str) -> bool {
     matches!(
         document,
-        "chat" | "session_dropdown" | webagent_models::backup_policy::DOCUMENT
+        "chat" | "session_dropdown" | WEB_DOCUMENT | webagent_models::backup_policy::DOCUMENT
     )
 }
 
@@ -112,6 +115,9 @@ pub fn validate(document: &str, base: &Value, overlay: &Value) -> Result<(), Str
                 Err("Session dropdown overlays allow only common, desktop, mobile and widget objects".into())
             }
         }
+        WEB_DOCUMENT => {
+            webagent_webapp::web_config::check(base, overlay).map_err(|error| error.to_string())
+        }
         webagent_models::backup_policy::DOCUMENT => {
             let base = webagent_models::backup_policy::BackupPolicy::from_value(base.clone())
                 .map_err(|_| "Base model backup policy is invalid")?;
@@ -125,6 +131,10 @@ pub fn validate(document: &str, base: &Value, overlay: &Value) -> Result<(), Str
 
 /// The document a client or enforcement point uses; an overlay invalid against the current base is ignored.
 pub fn effective(document: &str, base: &Value, overlay: &Value) -> Value {
+    // The web document ignores an invalid overlay itself and answers the editor's view.
+    if document == WEB_DOCUMENT {
+        return webagent_webapp::web_config::effective(base, overlay);
+    }
     if validate(document, base, overlay).is_err() {
         return base.clone();
     }
@@ -132,6 +142,14 @@ pub fn effective(document: &str, base: &Value, overlay: &Value) -> Value {
         "chat" => merged_chat(base, overlay),
         _ => deep_merge(base, overlay),
     }
+}
+
+/// Contrast warnings for a saved overlay; only the web document has any.
+pub fn warnings(document: &str, base: &Value, overlay: &Value) -> Vec<String> {
+    if document != WEB_DOCUMENT {
+        return Vec::new();
+    }
+    webagent_webapp::web_config::validate(base, overlay).unwrap_or_default()
 }
 
 pub enum Change<'a> {

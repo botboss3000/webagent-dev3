@@ -1,0 +1,1303 @@
+//! Per-agent appearance of the web chat: the component registry, the keyed merge, strict
+//! validation of an agent's overlay and the resolved documents the browser reads.
+//!
+//! Pure: no storage, no authorization, no files read here except in [`load_live`]. The chat
+//! module stores and fences the overlay; the root adapter serves the result. Spec:
+//! `docs/web-chat-config.md`.
+//!
+//! The base the functions take is `{"files": {<name>: <file JSON>}, "styles": {<recipes>}}`,
+//! built by [`base_from_files`]. Each file under `config/web/chat/` may carry a `components`
+//! block (`{"composer": ["surface", "motion"]}`) naming the components it owns and which of its
+//! keys an agent may override. An overlay is `{"styles": {...}, "<component>": {"<layer>":
+//! {<keys>}}}` with layer one of `common`, `desktop`, `mobile`, `widget`.
+//!
+//! Merge order is app base (`common` then profile) then agent (`common` then profile). In an
+//! overlay `{"$none": true}` means "paint nothing" and resolves to JSON null; a stored patch
+//! cannot hold a bare null because a merge patch uses null to delete a key.
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+/// The layers a base file and an overlay entry may use.
+pub const LAYERS: [&str; 4] = ["common", "desktop", "mobile", "widget"];
+/// The mounts a browser asks for.
+pub const PROFILES: [&str; 3] = ["desktop", "mobile", "widget"];
+/// Replace `null` in an overlay with this marker object to paint nothing for a key.
+pub const NONE_KEY: &str = "$none";
+
+const TONES: [&str; 8] = [
+    "page",
+    "elev",
+    "tint",
+    "tint_2",
+    "tint_strong",
+    "accent",
+    "accent_soft",
+    "danger",
+];
+const INK_WORDS: [&str; 3] = ["inherit", "auto", "theme"];
+const BORDERS: [&str; 3] = ["line", "hairline", "strong"];
+const BORDER_TONES: [&str; 4] = ["muted", "accent", "danger", "success"];
+const HIGHLIGHTS: [&str; 2] = ["top", "inner"];
+const SURFACE_KEYS: [&str; 14] = [
+    "style",
+    "fill",
+    "fill_alpha",
+    "border",
+    "border_tone",
+    "elevation",
+    "highlight",
+    "bevel_px",
+    "backdrop",
+    "ink",
+    "radius_px",
+    "padding_px",
+    "height_px",
+    "margin_px",
+];
+/// Non-surface keys whose value is a colour and gets the exact colour grammar.
+const COLOUR_LEAVES: [&str; 2] = ["background", "accent"];
+const MAX_STRING_CHARS: usize = 200;
+const MAX_STYLES: usize = 16;
+const MAX_ARRAY_ITEMS: usize = 64;
+const MAX_PLAIN_NUMBER: f64 = 100_000.0;
+/// WCAG AA for normal text; below this in either theme is warned, never refused.
+const MIN_CONTRAST: f64 = 4.5;
+
+/// A rule an overlay or base broke, worded for the person editing it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invalid(String);
+
+impl Invalid {
+    fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl fmt::Display for Invalid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Invalid {}
+
+type Check<T> = Result<T, Invalid>;
+
+/// One component a base file owns and the keys of its layer blocks an agent may override.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Component {
+    pub file: String,
+    pub keys: Vec<String>,
+}
+
+/// The documents a request resolved from, and a digest of every byte they came from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Loaded {
+    pub base: Value,
+    pub digest: String,
+}
+
+/// One resolved file: the flat document for a profile, and the control ids the overlay named
+/// that the file does not have (dropped, for the caller to log once).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Resolved {
+    pub document: Value,
+    pub dropped: Vec<String>,
+}
+
+/// Build the base value from parsed files (`name` is the file name, e.g. `chat-footer.json`).
+pub fn base_from_files(files: BTreeMap<String, Value>, styles: Value) -> Value {
+    json!({"files": files, "styles": styles})
+}
+
+fn files(base: &Value) -> Option<&Map<String, Value>> {
+    base.get("files").and_then(Value::as_object)
+}
+
+fn shared_styles(base: &Value) -> Option<&Map<String, Value>> {
+    base.get("styles").and_then(Value::as_object)
+}
+
+/// The components each file declares; a name may belong to one file only.
+pub fn registry(base: &Value) -> Check<BTreeMap<String, Component>> {
+    let mut found = BTreeMap::new();
+    for (file, document) in files(base).into_iter().flatten() {
+        let Some(declared) = document.get("components") else {
+            continue;
+        };
+        let declared = declared
+            .as_object()
+            .ok_or_else(|| Invalid::new(format!("{file}: components must be an object")))?;
+        for (name, keys) in declared {
+            let keys = keys
+                .as_array()
+                .and_then(|keys| {
+                    keys.iter()
+                        .map(|key| key.as_str().map(str::to_owned))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .ok_or_else(|| Invalid::new(format!("{file}: component {name} needs key names")))?;
+            let component = Component {
+                file: file.clone(),
+                keys,
+            };
+            if found.insert(name.clone(), component).is_some() {
+                return Err(Invalid::new(format!("Component {name} is declared twice")));
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn is_none(value: &Value) -> bool {
+    value
+        .as_object()
+        .is_some_and(|map| map.len() == 1 && map.get(NONE_KEY) == Some(&Value::Bool(true)))
+}
+
+/// Replace every `$none` marker with null.
+fn clean(value: &Value) -> Value {
+    if is_none(value) {
+        return Value::Null;
+    }
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| (key.clone(), clean(value)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(clean).collect()),
+        other => other.clone(),
+    }
+}
+
+fn item_id(value: &Value) -> Option<&str> {
+    value.get("id").and_then(Value::as_str)
+}
+
+fn keyed(items: &[Value]) -> bool {
+    !items.is_empty() && items.iter().all(|item| item_id(item).is_some())
+}
+
+fn removed(value: &Value) -> bool {
+    value.get("removed") == Some(&Value::Bool(true))
+}
+
+/// Base over base (profile over common): objects merge key by key, a list whose items all carry
+/// an `id` merges item by item, any other list or scalar replaces, null is kept as a value.
+pub fn merge(base: &Value, overlay: &Value) -> Value {
+    merge_layer(base, overlay, false)
+}
+
+fn merge_layer(base: &Value, overlay: &Value, agent: bool) -> Value {
+    if is_none(overlay) {
+        return Value::Null;
+    }
+    match (base, overlay) {
+        (Value::Object(base), Value::Object(overlay)) => {
+            let mut merged = base.clone();
+            for (key, value) in overlay {
+                let next = match base.get(key) {
+                    Some(inherited) => {
+                        let mut next = merge_layer(inherited, value, agent);
+                        // A layout the agent replaced never hides a control the app has.
+                        if agent && key == "rows" {
+                            append_missing(inherited, &mut next);
+                        }
+                        next
+                    }
+                    None => clean(value),
+                };
+                merged.insert(key.clone(), next);
+            }
+            Value::Object(merged)
+        }
+        (Value::Array(base), Value::Array(overlay)) if keyed(base) && keyed(overlay) => {
+            Value::Array(merge_keyed(base, overlay, agent))
+        }
+        _ => clean(overlay),
+    }
+}
+
+fn merge_keyed(base: &[Value], overlay: &[Value], agent: bool) -> Vec<Value> {
+    let mut merged = Vec::with_capacity(base.len() + overlay.len());
+    for item in base {
+        match overlay.iter().find(|next| item_id(next) == item_id(item)) {
+            Some(next) if removed(next) => {}
+            Some(next) => {
+                let mut next = next.clone();
+                if let Some(map) = next.as_object_mut() {
+                    map.remove("removed");
+                }
+                merged.push(merge_layer(item, &next, agent));
+            }
+            None => merged.push(item.clone()),
+        }
+    }
+    for next in overlay {
+        if !removed(next) && !base.iter().any(|item| item_id(item) == item_id(next)) {
+            merged.push(clean(next));
+        }
+    }
+    merged
+}
+
+/// Control ids named anywhere in row cells (`left`, `center`, `right`).
+fn row_ids(rows: &Value, found: &mut BTreeSet<String>) {
+    match rows {
+        Value::Array(items) => items.iter().for_each(|item| row_ids(item, found)),
+        Value::Object(map) => {
+            for (key, value) in map {
+                if matches!(key.as_str(), "left" | "center" | "right") {
+                    found.extend(
+                        value
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|id| id.as_str().map(str::to_owned)),
+                    );
+                } else {
+                    row_ids(value, found);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Add the control ids that `before` laid out and `after` lost to the last row's right cell.
+fn append_missing(before: &Value, after: &mut Value) {
+    let (mut had, mut has) = (BTreeSet::new(), BTreeSet::new());
+    row_ids(before, &mut had);
+    row_ids(after, &mut has);
+    let lost: Vec<Value> = had.difference(&has).map(|id| json!(id)).collect();
+    if lost.is_empty() {
+        return;
+    }
+    let last = match after {
+        Value::Array(rows) => rows.last_mut(),
+        Value::Object(rows) => rows
+            .iter_mut()
+            .max_by_key(|(key, _)| key.parse::<u64>().unwrap_or(0))
+            .map(|(_, row)| row),
+        _ => None,
+    };
+    if let Some(row) = last.and_then(Value::as_object_mut) {
+        let cell = row.entry("right").or_insert_with(|| json!([]));
+        if let Some(cell) = cell.as_array_mut() {
+            cell.extend(lost);
+        }
+    }
+}
+
+/// One layer block of a base file; absent or not an object reads as empty.
+fn layer(document: &Value, name: &str) -> Value {
+    document
+        .get(name)
+        .filter(|block| block.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}))
+}
+
+/// Control ids a base file knows: every `controls` key and every id placed in a row.
+fn known_controls(document: &Value) -> BTreeSet<String> {
+    fn walk(value: &Value, found: &mut BTreeSet<String>) {
+        let Value::Object(map) = value else { return };
+        for (key, value) in map {
+            match key.as_str() {
+                "controls" => found.extend(
+                    value
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .map(|(id, _)| id.clone()),
+                ),
+                "rows" => row_ids(value, found),
+                _ => walk(value, found),
+            }
+        }
+    }
+    let mut found = BTreeSet::new();
+    for name in LAYERS {
+        walk(&layer(document, name), &mut found);
+    }
+    found
+}
+
+fn profile_checked(profile: &str) -> Check<()> {
+    if PROFILES.contains(&profile) {
+        Ok(())
+    } else {
+        Err(Invalid::new("profile must be desktop, mobile or widget"))
+    }
+}
+
+/// Apply one overlay entry's layer to `flat`, restricted to the component's keys.
+fn apply_entry(
+    flat: &mut Value,
+    name: &str,
+    component: &Component,
+    part: &Map<String, Value>,
+    known: &BTreeSet<String>,
+    dropped: &mut Vec<String>,
+) {
+    let mut picked = Map::new();
+    for key in &component.keys {
+        if let Some(value) = part.get(key) {
+            picked.insert(key.clone(), value.clone());
+        }
+    }
+    if let Some(Value::Object(controls)) = picked.get_mut("controls") {
+        controls.retain(|id, _| {
+            let keep = known.contains(id);
+            if !keep {
+                dropped.push(format!("{name}.controls.{id}"));
+            }
+            keep
+        });
+    }
+    *flat = merge_layer(flat, &Value::Object(picked), true);
+}
+
+/// `file` for one profile: base common, then profile, then the agent's entries for the
+/// components that file owns. `None` when the base has no such file.
+pub fn resolve_file(
+    base: &Value,
+    file: &str,
+    profile: &str,
+    overlay: &Value,
+) -> Check<Option<Resolved>> {
+    profile_checked(profile)?;
+    let Some(document) = files(base).and_then(|files| files.get(file)) else {
+        return Ok(None);
+    };
+    let mut flat = merge(&layer(document, "common"), &layer(document, profile));
+    let (known, mut dropped) = (known_controls(document), Vec::new());
+    for (name, component) in registry(base)? {
+        if component.file != file {
+            continue;
+        }
+        let Some(entry) = overlay.get(&name).and_then(Value::as_object) else {
+            continue;
+        };
+        for layer_name in ["common", profile] {
+            if let Some(part) = entry.get(layer_name).and_then(Value::as_object) {
+                apply_entry(&mut flat, &name, &component, part, &known, &mut dropped);
+            }
+        }
+    }
+    if let (Some(styles), Some(map)) = (
+        overlay
+            .get("styles")
+            .filter(|styles| styles.as_object().is_some_and(|map| !map.is_empty())),
+        flat.as_object_mut(),
+    ) {
+        map.insert("styles".into(), clean(styles));
+    }
+    Ok(Some(Resolved {
+        document: flat,
+        dropped,
+    }))
+}
+
+fn pick(document: &Value, keys: &[String]) -> Value {
+    Value::Object(
+        keys.iter()
+            .filter_map(|key| Some((key.clone(), document.get(key)?.clone())))
+            .collect(),
+    )
+}
+
+/// What an editor shows: for each component and layer, the values its keys resolve to, and the
+/// shared recipes with the agent's own on top.
+pub fn effective(base: &Value, overlay: &Value) -> Value {
+    let overlay = if check(base, overlay).is_ok() {
+        overlay.clone()
+    } else {
+        json!({})
+    };
+    let mut components = Map::new();
+    for (name, component) in registry(base).unwrap_or_default() {
+        let mut layers = Map::new();
+        for layer_name in LAYERS {
+            let resolved = if layer_name == "common" {
+                resolve_common(base, &component.file, &overlay, &name)
+            } else {
+                resolve_file(base, &component.file, layer_name, &overlay)
+                    .ok()
+                    .flatten()
+                    .map(|resolved| resolved.document)
+            };
+            layers.insert(
+                layer_name.into(),
+                pick(&resolved.unwrap_or(Value::Null), &component.keys),
+            );
+        }
+        components.insert(name, Value::Object(layers));
+    }
+    let mut styles = shared_styles(base).cloned().unwrap_or_default();
+    for (name, recipe) in overlay
+        .get("styles")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        styles.insert(name.clone(), clean(recipe));
+    }
+    json!({"components": components, "styles": styles})
+}
+
+/// The common layer alone, with the agent's common entries on top.
+fn resolve_common(base: &Value, file: &str, overlay: &Value, name: &str) -> Option<Value> {
+    let document = files(base)?.get(file)?;
+    let mut flat = layer(document, "common");
+    let registry = registry(base).ok()?;
+    let component = registry.get(name)?;
+    if let Some(part) = overlay
+        .get(name)
+        .and_then(|entry| entry.get("common"))
+        .and_then(Value::as_object)
+    {
+        apply_entry(
+            &mut flat,
+            name,
+            component,
+            part,
+            &known_controls(document),
+            &mut Vec::new(),
+        );
+    }
+    Some(flat)
+}
+
+// ---------------------------------------------------------------- validation
+
+struct Context<'a> {
+    base: &'a Value,
+    /// Style names a surface may name: the shared recipes and the overlay's own.
+    styles: BTreeSet<String>,
+}
+
+fn kind(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "true or false",
+        Value::Number(_) => "a number",
+        Value::String(_) => "text",
+        Value::Array(_) => "a list",
+        Value::Object(_) => "an object",
+    }
+}
+
+/// Check an overlay against the current base. `Ok` carries contrast warnings (a poor result in
+/// either theme is reported, never refused).
+pub fn validate(base: &Value, overlay: &Value) -> Check<Vec<String>> {
+    check(base, overlay)?;
+    Ok(contrast_warnings(base, overlay))
+}
+
+/// The refusals of [`validate`] without the contrast warnings.
+pub fn check(base: &Value, overlay: &Value) -> Check<()> {
+    let overlay_map = overlay
+        .as_object()
+        .ok_or_else(|| Invalid::new("Overlay must be an object"))?;
+    let registry = registry(base)?;
+    let mut context = Context {
+        base,
+        styles: shared_styles(base)
+            .into_iter()
+            .flatten()
+            .map(|(name, _)| name.clone())
+            .collect(),
+    };
+    if let Some(styles) = overlay_map.get("styles") {
+        context.styles.extend(check_styles(styles)?);
+    }
+    for (name, entry) in overlay_map {
+        if name == "styles" {
+            continue;
+        }
+        let component = registry
+            .get(name)
+            .ok_or_else(|| Invalid::new(format!("Unknown component {}", shown(name))))?;
+        check_component(&context, name, component, entry)?;
+    }
+    Ok(())
+}
+
+/// A name from untrusted input, bounded and without control characters.
+fn shown(text: &str) -> String {
+    let clipped: String = text.chars().filter(|c| !c.is_control()).take(40).collect();
+    format!("'{clipped}'")
+}
+
+fn check_styles(styles: &Value) -> Check<Vec<String>> {
+    let map = styles
+        .as_object()
+        .ok_or_else(|| Invalid::new("styles must be an object"))?;
+    if map.len() > MAX_STYLES {
+        return Err(Invalid::new(format!("At most {MAX_STYLES} styles")));
+    }
+    let context = Context {
+        base: &Value::Null,
+        styles: BTreeSet::new(),
+    };
+    let mut names = Vec::new();
+    for (name, recipe) in map {
+        let valid_name = name.len() <= 40
+            && name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        if !valid_name {
+            return Err(Invalid::new(format!(
+                "Style name {} must be lowercase letters, digits and underscores",
+                shown(name)
+            )));
+        }
+        let recipe = recipe
+            .as_object()
+            .ok_or_else(|| Invalid::new(format!("styles.{name} must be an object")))?;
+        if recipe.contains_key("style") {
+            return Err(Invalid::new(format!(
+                "styles.{name} cannot name another style"
+            )));
+        }
+        check_surface(&context, &format!("styles.{name}"), recipe)?;
+        names.push(name.clone());
+    }
+    Ok(names)
+}
+
+fn check_component(
+    context: &Context<'_>,
+    name: &str,
+    component: &Component,
+    entry: &Value,
+) -> Check<()> {
+    let entry = entry
+        .as_object()
+        .ok_or_else(|| Invalid::new(format!("{name} must be an object of layers")))?;
+    let document = files(context.base).and_then(|files| files.get(&component.file));
+    let known = document.map(known_controls).unwrap_or_default();
+    for (layer_name, part) in entry {
+        if !LAYERS.contains(&layer_name.as_str()) {
+            return Err(Invalid::new(format!(
+                "{name}: layer must be common, desktop, mobile or widget, not {}",
+                shown(layer_name)
+            )));
+        }
+        let part = part
+            .as_object()
+            .ok_or_else(|| Invalid::new(format!("{name}.{layer_name} must be an object")))?;
+        let inherited = document.map(|document| {
+            if layer_name == "common" {
+                layer(document, "common")
+            } else {
+                merge(&layer(document, "common"), &layer(document, layer_name))
+            }
+        });
+        for (key, value) in part {
+            if !component.keys.contains(key) {
+                return Err(Invalid::new(format!(
+                    "{name} cannot override {}; it may override {}",
+                    shown(key),
+                    component.keys.join(", ")
+                )));
+            }
+            let inherited = inherited.as_ref().and_then(|inherited| inherited.get(key));
+            check_value(
+                context,
+                &format!("{name}.{layer_name}.{key}"),
+                key,
+                inherited,
+                value,
+                &known,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn check_value(
+    context: &Context<'_>,
+    path: &str,
+    key: &str,
+    inherited: Option<&Value>,
+    value: &Value,
+    known: &BTreeSet<String>,
+) -> Check<()> {
+    if key == "surface" {
+        if is_none(value) {
+            return Ok(());
+        }
+        let surface = value
+            .as_object()
+            .ok_or_else(|| Invalid::new(format!("{path} must be an object")))?;
+        return check_surface(context, path, surface);
+    }
+    if value.is_null() {
+        return Err(Invalid::new(format!(
+            "{path}: use {{\"{NONE_KEY}\": true}} to paint nothing"
+        )));
+    }
+    if is_none(value) {
+        return if matches!(inherited, Some(Value::Null)) {
+            Ok(())
+        } else {
+            Err(Invalid::new(format!("{path} cannot be none")))
+        };
+    }
+    if COLOUR_LEAVES.contains(&key) {
+        return check_colour(path, value, false);
+    }
+    let Some(inherited) = inherited else {
+        return Err(Invalid::new(format!(
+            "{path} is not a setting an agent can change"
+        )));
+    };
+    match (inherited, value) {
+        (Value::Object(inherited), Value::Object(value)) => {
+            for (child, next) in value {
+                let known_here = key != "controls" || known.contains(child);
+                // An id the app does not have is dropped when resolved, not refused.
+                if !known_here {
+                    continue;
+                }
+                let inner = if key == "controls" {
+                    Some(&Value::Null)
+                } else {
+                    None
+                };
+                let base_child = inherited.get(child).or(inner);
+                check_value(
+                    context,
+                    &format!("{path}.{child}"),
+                    child,
+                    base_child,
+                    next,
+                    known,
+                )?;
+            }
+            Ok(())
+        }
+        (Value::Null, Value::Object(value)) => {
+            // A control the rows place but `controls` does not describe: only surfaces.
+            for (child, next) in value {
+                check_value(
+                    context,
+                    &format!("{path}.{child}"),
+                    child,
+                    None,
+                    next,
+                    known,
+                )?;
+            }
+            Ok(())
+        }
+        (Value::Array(_), Value::Array(items)) => {
+            if items.len() > MAX_ARRAY_ITEMS {
+                return Err(Invalid::new(format!("{path} has too many items")));
+            }
+            items.iter().try_for_each(|item| check_free(path, "", item))
+        }
+        (Value::String(_), Value::String(text)) => check_text(path, key, text),
+        (Value::Number(_), Value::Number(_)) | (Value::Bool(_), Value::Bool(_)) => {
+            check_free(path, key, value)
+        }
+        (Value::Null, Value::String(_) | Value::Number(_) | Value::Bool(_)) => {
+            check_free(path, key, value)
+        }
+        _ => Err(Invalid::new(format!(
+            "{path} must be {}, not {}",
+            kind(inherited),
+            kind(value)
+        ))),
+    }
+}
+
+/// A scalar or nested value that has no base to compare with: bounded and free of CSS hazards.
+fn check_free(path: &str, key: &str, value: &Value) -> Check<()> {
+    match value {
+        Value::String(text) => check_text(path, key, text),
+        Value::Number(number) => number
+            .as_f64()
+            .filter(|n| n.is_finite() && n.abs() <= MAX_PLAIN_NUMBER)
+            .map(|_| ())
+            .ok_or_else(|| Invalid::new(format!("{path} is out of range"))),
+        Value::Bool(_) => Ok(()),
+        _ => Err(Invalid::new(format!("{path} must be a plain value"))),
+    }
+}
+
+fn check_text(path: &str, key: &str, text: &str) -> Check<()> {
+    let lower = text.to_ascii_lowercase();
+    let hazard = [
+        "url(",
+        "var(",
+        "expression(",
+        "javascript:",
+        "/*",
+        "*/",
+        "{",
+        "}",
+    ]
+    .iter()
+    .any(|bad| lower.contains(bad));
+    if text.chars().count() > MAX_STRING_CHARS || text.chars().any(char::is_control) || hazard {
+        return Err(Invalid::new(format!(
+            "{path} is too long or contains characters that are not allowed"
+        )));
+    }
+    let words: &[&str] = match key {
+        "theme" => &["light", "dark"],
+        "mode" => &["button", "pill"],
+        "shape" => &["circle", "rounded-square", "pill"],
+        "position" => &[
+            "left",
+            "right",
+            "top-left",
+            "top-right",
+            "bottom-left",
+            "bottom-right",
+        ],
+        _ => &[],
+    };
+    if !words.is_empty() && !words.contains(&text) {
+        return Err(Invalid::new(format!(
+            "{path} must be one of {}",
+            words.join(", ")
+        )));
+    }
+    if key == "icon"
+        && !(text.len() <= 40
+            && text
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+    {
+        return Err(Invalid::new(format!("{path} must be a Lucide icon name")));
+    }
+    match key {
+        "enter_behavior" if !["newline", "send", "auto"].contains(&text) => Err(Invalid::new(
+            format!("{path} must be newline, send or auto"),
+        )),
+        "easing" if !easing_ok(&lower) => Err(Invalid::new(format!(
+            "{path} must be a CSS easing keyword or cubic-bezier(numbers)"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+fn easing_ok(text: &str) -> bool {
+    let keyword = !text.is_empty() && text.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+    let bezier = text
+        .strip_prefix("cubic-bezier(")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .is_some_and(|inner| {
+            inner
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | ' ' | '-'))
+        });
+    keyword || bezier
+}
+
+fn number_between(path: &str, value: &Value, low: f64, high: f64) -> Check<f64> {
+    value
+        .as_f64()
+        .filter(|n| n.is_finite() && (low..=high).contains(n))
+        .ok_or_else(|| Invalid::new(format!("{path} must be a number from {low} to {high}")))
+}
+
+fn word_of(path: &str, value: &Value, words: &[&str]) -> Check<()> {
+    match value.as_str() {
+        Some(word) if words.contains(&word) => Ok(()),
+        _ => Err(Invalid::new(format!(
+            "{path} must be one of {}",
+            words.join(", ")
+        ))),
+    }
+}
+
+fn check_surface(context: &Context<'_>, path: &str, surface: &Map<String, Value>) -> Check<()> {
+    for (key, value) in surface {
+        let at = format!("{path}.{key}");
+        if !SURFACE_KEYS.contains(&key.as_str()) {
+            return Err(Invalid::new(format!("{at} is not a surface setting")));
+        }
+        if is_none(value) {
+            continue;
+        }
+        if value.is_null() {
+            return Err(Invalid::new(format!(
+                "{at}: use {{\"{NONE_KEY}\": true}} to paint nothing"
+            )));
+        }
+        match key.as_str() {
+            "style" => {
+                let name = value.as_str().unwrap_or_default();
+                if !context.styles.contains(name) {
+                    return Err(Invalid::new(format!(
+                        "Unknown style {} at {at}",
+                        shown(name)
+                    )));
+                }
+            }
+            "fill" => check_colour(&at, value, false)?,
+            "ink" => check_colour(&at, value, true)?,
+            "border_tone" => match value.as_str() {
+                Some(word) if BORDER_TONES.contains(&word) => {}
+                _ => check_colour(&at, value, false)?,
+            },
+            "fill_alpha" => {
+                number_between(&at, value, 0.0, 1.0)?;
+            }
+            "elevation" => {
+                let level = number_between(&at, value, 0.0, 4.0)?;
+                if level.fract() != 0.0 {
+                    return Err(Invalid::new(format!(
+                        "{at} must be a whole number from 0 to 4"
+                    )));
+                }
+            }
+            "border" => word_of(&at, value, &BORDERS)?,
+            "highlight" => word_of(&at, value, &HIGHLIGHTS)?,
+            "bevel_px" => {
+                number_between(&at, value, 0.0, 16.0)?;
+            }
+            "padding_px" => {
+                number_between(&at, value, 0.0, 64.0)?;
+            }
+            "height_px" => {
+                number_between(&at, value, 0.0, 200.0)?;
+            }
+            "radius_px" => {
+                if value.as_str() != Some("pill") {
+                    number_between(&at, value, 0.0, 64.0)?;
+                }
+            }
+            "margin_px" => match value {
+                Value::Array(items) if items.len() == 4 => {
+                    for item in items {
+                        number_between(&at, item, 0.0, 64.0)?;
+                    }
+                }
+                _ => {
+                    number_between(&at, value, 0.0, 64.0)?;
+                }
+            },
+            "backdrop" => {
+                let backdrop = value
+                    .as_object()
+                    .ok_or_else(|| Invalid::new(format!("{at} must be an object")))?;
+                for (inner, number) in backdrop {
+                    if is_none(number) {
+                        continue;
+                    }
+                    let (low, high) = match inner.as_str() {
+                        "blur_px" => (0.0, 64.0),
+                        "saturate" => (0.0, 4.0),
+                        _ => {
+                            return Err(Invalid::new(format!(
+                                "{at}.{inner} is not a backdrop setting"
+                            )))
+                        }
+                    };
+                    number_between(&format!("{at}.{inner}"), number, low, high)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------- colours
+
+/// A colour as the paint code accepts it: a tone, or a literal inside a `{light, dark}` pair.
+/// A single literal is refused so the author chooses both themes; a tone already has both.
+fn check_colour(path: &str, value: &Value, ink: bool) -> Check<()> {
+    let refused = |reason: &str| Invalid::new(format!("{path}: {reason}"));
+    match value {
+        Value::String(text) => {
+            if tone_or_word(text, ink) {
+                Ok(())
+            } else if parse_literal(text).is_some() {
+                Err(refused(
+                    "give a colour as a {light, dark} pair or a tone name",
+                ))
+            } else {
+                Err(refused(&format!(
+                    "{} is not a valid colour",
+                    describe(text)
+                )))
+            }
+        }
+        Value::Object(pair) => {
+            let exact = pair.len() == 2 && pair.contains_key("light") && pair.contains_key("dark");
+            if !exact {
+                return Err(refused("a colour pair has exactly light and dark"));
+            }
+            for (theme, side) in pair {
+                let ok = side
+                    .as_str()
+                    .is_some_and(|text| tone_or_word(text, false) || parse_literal(text).is_some());
+                if !ok {
+                    let shown = side
+                        .as_str()
+                        .map_or_else(|| kind(side).to_owned(), describe);
+                    return Err(refused(&format!("{theme}: {shown} is not a valid colour")));
+                }
+            }
+            Ok(())
+        }
+        _ => Err(refused("must be a tone name or a {light, dark} pair")),
+    }
+}
+
+fn tone_or_word(text: &str, ink: bool) -> bool {
+    TONES.contains(&text) || (ink && INK_WORDS.contains(&text))
+}
+
+/// A short description of a refused value that never repeats a long or hostile string whole.
+fn describe(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    for (token, label) in [
+        ("url(", "url()"),
+        ("var(", "var()"),
+        ("/*", "a comment"),
+        ("*/", "a comment"),
+        (";", "';'"),
+        ("{", "a brace"),
+        ("}", "a brace"),
+    ] {
+        if lower.contains(token) {
+            return format!("a value containing {label}");
+        }
+    }
+    format!(
+        "'{}'",
+        text.chars()
+            .filter(|c| !c.is_control())
+            .take(24)
+            .collect::<String>()
+    )
+}
+
+type Rgba = [f64; 4];
+
+/// `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb[a](...)` or `hsl[a](...)` with numeric arguments only.
+fn parse_literal(text: &str) -> Option<Rgba> {
+    let text = text.trim();
+    if let Some(hex) = text.strip_prefix('#') {
+        return parse_hex(hex);
+    }
+    let lower = text.to_ascii_lowercase();
+    let (is_hsl, inner) = ["rgba(", "rgb("]
+        .iter()
+        .find_map(|prefix| lower.strip_prefix(prefix).map(|rest| (false, rest)))
+        .or_else(|| {
+            ["hsla(", "hsl("]
+                .iter()
+                .find_map(|prefix| lower.strip_prefix(prefix).map(|rest| (true, rest)))
+        })?;
+    let inner = inner.strip_suffix(')')?;
+    if !inner
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '%' | '/' | ' ' | '-' | '+'))
+    {
+        return None;
+    }
+    let parts: Vec<(f64, bool)> = inner
+        .split([',', ' ', '/'])
+        .filter(|part| !part.is_empty())
+        .map(number_token)
+        .collect::<Option<_>>()?;
+    if !(parts.len() == 3 || parts.len() == 4) {
+        return None;
+    }
+    let alpha = match parts.get(3) {
+        Some(&(value, percent)) => {
+            let value = if percent { value / 100.0 } else { value };
+            (0.0..=1.0).contains(&value).then_some(value)?
+        }
+        None => 1.0,
+    };
+    if is_hsl {
+        let hue = parts[0];
+        let (saturation, lightness) = (parts[1], parts[2]);
+        if hue.1 || !(0.0..=360.0).contains(&hue.0) {
+            return None;
+        }
+        if !(0.0..=100.0).contains(&saturation.0) || !(0.0..=100.0).contains(&lightness.0) {
+            return None;
+        }
+        let [r, g, b] = hsl_to_rgb(hue.0, saturation.0 / 100.0, lightness.0 / 100.0);
+        return Some([r, g, b, alpha]);
+    }
+    let mut rgb = [0.0; 3];
+    for (slot, &(value, percent)) in rgb.iter_mut().zip(&parts) {
+        let value = if percent { value * 2.55 } else { value };
+        if !(0.0..=255.0).contains(&value) {
+            return None;
+        }
+        *slot = value;
+    }
+    Some([rgb[0], rgb[1], rgb[2], alpha])
+}
+
+fn number_token(token: &str) -> Option<(f64, bool)> {
+    let (digits, percent) = match token.strip_suffix('%') {
+        Some(rest) => (rest, true),
+        None => (token, false),
+    };
+    let unsigned = digits.strip_prefix(['+', '-']).unwrap_or(digits);
+    let shaped = !unsigned.is_empty()
+        && unsigned.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && unsigned.matches('.').count() <= 1
+        && unsigned.chars().any(|c| c.is_ascii_digit());
+    if !shaped {
+        return None;
+    }
+    digits.parse::<f64>().ok().map(|value| (value, percent))
+}
+
+fn parse_hex(hex: &str) -> Option<Rgba> {
+    if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let digit = |index: usize, width: usize| -> Option<f64> {
+        let part = hex.get(index..index + width)?;
+        let value = u8::from_str_radix(part, 16).ok()?;
+        Some(if width == 1 {
+            f64::from(value) * 17.0
+        } else {
+            f64::from(value)
+        })
+    };
+    match hex.len() {
+        3 => Some([digit(0, 1)?, digit(1, 1)?, digit(2, 1)?, 1.0]),
+        6 => Some([digit(0, 2)?, digit(2, 2)?, digit(4, 2)?, 1.0]),
+        8 => Some([
+            digit(0, 2)?,
+            digit(2, 2)?,
+            digit(4, 2)?,
+            digit(6, 2)? / 255.0,
+        ]),
+        _ => None,
+    }
+}
+
+fn hsl_to_rgb(hue: f64, saturation: f64, lightness: f64) -> [f64; 3] {
+    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let sector = (hue % 360.0) / 60.0;
+    let second = chroma * (1.0 - (sector % 2.0 - 1.0).abs());
+    let (r, g, b) = match sector as u8 {
+        0 => (chroma, second, 0.0),
+        1 => (second, chroma, 0.0),
+        2 => (0.0, chroma, second),
+        3 => (0.0, second, chroma),
+        4 => (second, 0.0, chroma),
+        _ => (chroma, 0.0, second),
+    };
+    let shift = lightness - chroma / 2.0;
+    [
+        (r + shift) * 255.0,
+        (g + shift) * 255.0,
+        (b + shift) * 255.0,
+    ]
+}
+
+// ------------------------------------------------------------------ contrast
+
+/// What a tone paints in a theme (the values `web/shell/tokens.css` computes); `None` when the
+/// token is a translucent mix this check cannot judge.
+fn tone_rgb(tone: &str, dark: bool) -> Option<[f64; 3]> {
+    let pick = |light: [f64; 3], night: [f64; 3]| Some(if dark { night } else { light });
+    match tone {
+        "page" => pick([245.0, 245.0, 245.0], [13.0, 13.0, 13.0]),
+        "elev" => pick([255.0, 255.0, 255.0], [28.0, 28.0, 28.0]),
+        "tint" => pick([232.0, 232.0, 232.0], [42.0, 42.0, 42.0]),
+        "tint_2" => pick([190.0, 190.0, 190.0], [80.0, 80.0, 80.0]),
+        "tint_strong" => pick([219.0, 219.0, 219.0], [53.0, 53.0, 53.0]),
+        "accent" => pick([0.0, 0.0, 0.0], [255.0, 255.0, 255.0]),
+        "danger" => pick([220.0, 38.0, 38.0], [239.0, 68.0, 68.0]),
+        _ => None,
+    }
+}
+
+fn channel(value: f64) -> f64 {
+    let c = value / 255.0;
+    if c <= 0.03928 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn luminance(rgb: [f64; 3]) -> f64 {
+    0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2])
+}
+
+fn ratio(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// A colour value (tone, literal or pair) as RGBA in one theme; ink words are not colours here.
+fn colour_in(value: &Value, dark: bool) -> Option<Rgba> {
+    let text = match value {
+        Value::String(text) => text.as_str(),
+        Value::Object(pair) => pair.get(if dark { "dark" } else { "light" })?.as_str()?,
+        _ => return None,
+    };
+    match tone_rgb(text, dark) {
+        Some([r, g, b]) => Some([r, g, b, 1.0]),
+        None => parse_literal(text),
+    }
+}
+
+fn ink_in(value: &Value, dark: bool) -> Option<[f64; 3]> {
+    match value.as_str() {
+        Some("theme") => Some(if dark { [255.0; 3] } else { [0.0; 3] }),
+        Some("auto" | "inherit") => None,
+        _ => colour_in(value, dark).map(|[r, g, b, _]| [r, g, b]),
+    }
+}
+
+/// The value of `key` on a surface, falling back to its named recipe.
+fn surface_value<'a>(surface: &'a Value, styles: &'a Value, key: &str) -> Option<&'a Value> {
+    surface.get(key).or_else(|| {
+        let recipe = styles.get(surface.get("style")?.as_str()?)?;
+        recipe.get(key)
+    })
+}
+
+fn contrast_of(surface: &Value, styles: &Value, dark: bool) -> Option<f64> {
+    let fill = colour_in(surface_value(surface, styles, "fill")?, dark)?;
+    let ink = ink_in(surface_value(surface, styles, "ink")?, dark)?;
+    let alpha = surface_value(surface, styles, "fill_alpha")
+        .and_then(Value::as_f64)
+        .unwrap_or(1.0)
+        * fill[3];
+    let page = tone_rgb("page", dark)?;
+    let seen = [0, 1, 2].map(|i| fill[i] * alpha + page[i] * (1.0 - alpha));
+    Some(ratio(seen, ink))
+}
+
+/// Surfaces whose resolved block differs between `after` and `before`, with their paths.
+fn changed_surfaces<'a>(
+    after: &'a Value,
+    before: &Value,
+    path: &str,
+    out: &mut Vec<(String, &'a Value)>,
+) {
+    let Value::Object(map) = after else { return };
+    for (key, value) in map {
+        let at = format!("{path}.{key}");
+        if key == "surface" {
+            if before.get(key) != Some(value) {
+                out.push((at, value));
+            }
+        } else {
+            changed_surfaces(value, before.get(key).unwrap_or(&Value::Null), &at, out);
+        }
+    }
+}
+
+fn contrast_warnings(base: &Value, overlay: &Value) -> Vec<String> {
+    let mut warnings = BTreeSet::new();
+    let none = json!({});
+    let mut styles = Value::Object(shared_styles(base).cloned().unwrap_or_default());
+    if let (Some(extra), Some(map)) = (
+        overlay.get("styles").and_then(Value::as_object),
+        styles.as_object_mut(),
+    ) {
+        map.extend(
+            extra
+                .iter()
+                .map(|(name, recipe)| (name.clone(), clean(recipe))),
+        );
+    }
+    let registry = registry(base).unwrap_or_default();
+    let mut seen_files = BTreeSet::new();
+    for name in overlay
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| name)
+    {
+        if let Some(component) = registry.get(name) {
+            seen_files.insert(component.file.clone());
+        }
+    }
+    for file in seen_files {
+        for profile in PROFILES {
+            let after = resolve_file(base, &file, profile, overlay).ok().flatten();
+            let before = resolve_file(base, &file, profile, &none).ok().flatten();
+            let (Some(after), Some(before)) = (after, before) else {
+                continue;
+            };
+            let mut changed = Vec::new();
+            changed_surfaces(&after.document, &before.document, &file, &mut changed);
+            for (path, surface) in changed {
+                for (theme, dark) in [("light", false), ("dark", true)] {
+                    if let Some(found) = contrast_of(surface, &styles, dark) {
+                        if found < MIN_CONTRAST {
+                            warnings.insert(format!(
+                                "{path} ({profile}): text on this fill has contrast {found:.1}:1 in the {theme} theme, below {MIN_CONTRAST}:1"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    warnings.into_iter().collect()
+}
+
+// -------------------------------------------------------------------- files
+
+const STYLES_FILE: &str = "config/web/styles.json";
+const CHAT_FOLDER: &str = "config/web/chat";
+const FILE_LIMIT: u64 = 1024 * 1024;
+
+fn digest_of(parts: &[(String, Vec<u8>)]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    for (name, bytes) in parts {
+        hasher.update(name.as_bytes());
+        hasher.update([0]);
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
+    }
+    hex::encode(&hasher.finalize()[..16])
+}
+
+/// Read every `config/web/chat/*.json` and the shared recipes through the live-file reader
+/// (checkout first), and digest all their bytes. A file that is not a JSON object is an error.
+pub fn load_live() -> anyhow::Result<Loaded> {
+    use webagent_configuration::live;
+    let mut names = live::list(CHAT_FOLDER)?;
+    names.retain(|name| name.ends_with(".json"));
+    names.sort();
+    let mut parts = Vec::new();
+    let mut parsed = BTreeMap::new();
+    for name in names {
+        let bytes = live::read(&format!("{CHAT_FOLDER}/{name}"), FILE_LIMIT, |_| Ok(()))?;
+        let document: Value = serde_json::from_slice(&bytes)?;
+        anyhow::ensure!(document.is_object(), "{name} must be a JSON object");
+        parsed.insert(name.clone(), document);
+        parts.push((name, bytes));
+    }
+    let bytes = live::read(STYLES_FILE, FILE_LIMIT, |_| Ok(()))?;
+    let styles: Value = serde_json::from_slice(&bytes)?;
+    parts.push(("styles.json".to_owned(), bytes));
+    Ok(Loaded {
+        base: base_from_files(
+            parsed,
+            styles.get("styles").cloned().unwrap_or_else(|| json!({})),
+        ),
+        digest: digest_of(&parts),
+    })
+}

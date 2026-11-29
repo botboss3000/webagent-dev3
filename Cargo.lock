@@ -2530,6 +2530,7 @@ dependencies = [
  "webagent-access",
  "webagent-configuration",
  "webagent-models",
+ "webagent-webapp",
 ]
 
 [[package]]
@@ -3122,8 +3123,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "hex",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "tempfile",
  "tokio",

@@ -4,3 +4,6 @@ pub mod configuration;
 pub mod feedback;
 pub mod pages;
 pub mod preferences;
+pub mod web_config;
+#[cfg(test)]
+mod web_config_tests;

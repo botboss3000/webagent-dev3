@@ -1,0 +1,45 @@
+{
+  "_instructions": "The website embed widget: the floating window around the chat and the launcher button that opens it. window.width/height/min_width/min_height are the window's size in px (the visitor can drag-resize it unless resizable is false, and move it unless movable is false); radius is its corner radius in px (null keeps the stylesheet's 16px, 12px on a phone); background recolours the panel (null keeps the theme's own; give a {light, dark} pair or a tone name, never a single literal, when an agent overrides it); theme forces light or dark for the embedded chat (null follows the visitor). launcher.mode is button (a round button that opens the chat) or pill (a button with a draft field); shape is circle, rounded-square or pill; position is left or right (bottom corners) or top-left / top-right; icon is bot or message-circle; accent is the glow colour; label is the pill text and button tooltip; aria_label names the closed launcher for screen readers; placeholder is the pill's draft hint; draggable false pins the launcher. corner_buttons are the four hover actions on the launcher (type: sessions, new_session, open_all, element_pickup or close_all): enabled turns one or all off, hover_delay_ms is how long a hover waits before they appear, icon is a Lucide icon name and tooltip its hover text. A widget agent may override only window and launcher, listed under components.",
+  "version": 1,
+  "components": { "widget.window": ["window"], "widget.launcher": ["launcher"] },
+  "common": {
+    "window": {
+      "width": 440,
+      "height": 620,
+      "min_width": 300,
+      "min_height": 320,
+      "resizable": true,
+      "movable": true,
+      "radius": null,
+      "background": null,
+      "theme": null
+    },
+    "launcher": {
+      "mode": "button",
+      "shape": "circle",
+      "position": "right",
+      "icon": "bot",
+      "accent": "#4f46e5",
+      "label": "Chat",
+      "aria_label": "Open chat",
+      "placeholder": "Type a message",
+      "draggable": true,
+      "corner_buttons": {
+        "enabled": true,
+        "hover_delay_ms": 200,
+        "top_left": { "enabled": true, "type": "sessions", "icon": "list", "tooltip": "Show sessions" },
+        "top_right": { "enabled": true, "type": "new_session", "icon": "plus", "tooltip": "New session" },
+        "bottom_left": {
+          "enabled": true,
+          "type": "element_pickup",
+          "icon": "crosshair",
+          "tooltip": "Toggle element pickup — agent sees what the dot points at"
+        },
+        "bottom_right": { "enabled": true, "type": "open_all", "icon": "maximize-2", "tooltip": "Open all minimized" }
+      }
+    }
+  },
+  "desktop": {},
+  "mobile": {},
+  "widget": {}
+}

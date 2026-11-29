@@ -5,8 +5,10 @@ recipes, colour declared per component, and per-agent overrides. The machine-rea
 version of this design lives in [`web-chat-config.json`](./web-chat-config.json); this
 page explains it and says what is built and what is not.
 
-Status: the surface layer is implemented and released. Per-agent overrides are specified
-but not built. See [Implementation status](#implementation-status).
+Status: the surface layer is implemented and released. Per-agent overrides are built on the
+server (storage, validation, the resolved serving route, the management API and the agent
+tool); the browser side (shared loader, agent-keyed cache, editor) is not. See
+[Implementation status](#implementation-status).
 
 ## The one idea
 
@@ -30,28 +32,35 @@ configured surface.
 }
 ```
 
-## Colour never lives in a style
+## Colour is the component's, a style is structure
 
-A **style** describes how a surface is built: its outline, depth, blur and corner radius.
+A **style** describes how a surface is built: its outline, depth, blur and bevel.
 A **colour** is declared by the component, in its own file, next to the layout it belongs
 to. That split is deliberate — if a recipe carried colour, editing a shared style would
-silently repaint every agent that referenced it.
+silently repaint every agent that referenced it. The two shared recipes `raised` and
+`floating` do name a default fill tone (`elev`); a component's own `fill`, `null` included,
+always wins over the recipe.
 
-The shared recipes live in `config/web/chat/chat-appearance.json`:
+The shared recipes live in `config/web/styles.json`:
 
 | Style | Structure |
 | --- | --- |
-| `plain` | nothing: no border, no shadow, no blur, no radius |
-| `panel` | elevation 1 — a card floating above the backdrop |
-| `glass` | a line border plus `blur(14px)` backdrop |
-| `chip` | pill radius, no border, no shadow |
+| `flat` | elevation 0 |
+| `raised` | fill `elev`, elevation 2, a top highlight |
+| `floating` | fill `elev`, elevation 3, a hairline border, a top highlight |
+| `glass` | fill alpha 0.5, `blur(8px)` and saturate 1.4, elevation 2, a 4px bevel |
+| `glass_strong` | fill alpha 0.75, `blur(16px)` and saturate 1.2, elevation 2, a 4px bevel |
+
+A surface that names no style, or a name the file does not have, paints from its own keys
+only. An agent may add recipes of its own (see below).
 
 ## How a colour reaches an element
 
 Three levels, and configuration only ever touches the first:
 
-1. **Tone** — the config names a tone (`elev`, `tint`, `accent`, `danger`, `page`, …), a
-   hex, an `rgb()`/`hsl()` literal, or a `{ "light": …, "dark": … }` pair.
+1. **Tone** — the config names a tone (`page`, `elev`, `tint`, `tint_2`, `tint_strong`,
+   `accent`, `accent_soft`, `danger`), a hex, an `rgb()`/`hsl()` literal, or a
+   `{ "light": …, "dark": … }` pair.
 2. **Token** — `web/shell/tokens.css` says what each tone means, once per theme. `tint` is
    `#e8e8e8` in light and `#2a2a2a` in dark.
 3. **Declaration** — the resolver writes a CSS custom property on the element, and one
@@ -59,8 +68,8 @@ Three levels, and configuration only ever touches the first:
 
 So naming a tone is the normal path, and it works in both themes for free. A hex is allowed
 for deliberate brand colour; a `{light, dark}` pair is the right way to say "near-black
-surface" and get a near-white one in light mode. Anything reusable should become a named
-tone in `chat-appearance.json`'s `tones` block rather than repeated as a hex.
+surface" and get a near-white one in light mode. A colour an agent chooses must be a tone or a pair, never a single literal
+(see [Validation](#validation)).
 
 ### Worked example: blue in light, dark grey in dark
 
@@ -95,10 +104,10 @@ send button on an accent fill declares its own `auto` — and nothing else repea
 | Rule | Meaning |
 | --- | --- |
 | objects merge | a profile overlay changes only the keys it names |
-| keyed lists merge by `id` | a list whose items carry an `id` (controls, commands) merges item by item: an overlay changes the items it names, removes one with `{ "id": …, "removed": true }`, and items the app adds later still appear |
-| row lists replace | `active` and `idle` rows are layouts, so an overlay that names them replaces them whole; any control id missing from every row is appended to the last row, so a newly added app control is never silently hidden |
+| keyed lists merge by `id` | a list whose items all carry a string `id` (commands) merges item by item: an overlay changes the items it names, removes one with `{ "id": …, "removed": true }`, and items the app adds later still appear. The app's files hold no such list today: controls are an object keyed by control id, which merges by key |
+| row lists replace | `rows` are layouts, so an agent overlay that names them replaces them whole; any control id the app had laid out and the new rows lose is appended to the last row's right cell, so a newly added app control is never silently hidden. No component lists `rows` yet, so an agent cannot replace them in v1 |
 | other arrays replace | a list with no `id` is replaced whole |
-| `null` | paint nothing for that key — a real value, not "unset" |
+| `null` | paint nothing for that key — a real value, not "unset". In an agent's stored overlay write it as `{"$none": true}`, because the store's merge patch uses a bare `null` to delete a key |
 | omitted key | inherit from the style, then the component default |
 | delete to inherit | an override stops overriding a key by not mentioning it |
 
@@ -109,10 +118,12 @@ through the merge, an omitted key means "take the value from the level below". A
 can only return a key to inherited by deleting it, so the editor must show the two
 differently (an "inherited" label with the value it inherits, versus "none").
 
-## Per-agent overrides (specified, not built)
+## Per-agent overrides (built, server side)
 
-An agent may ship one override document, keyed by **component name**, with an optional
-`styles` block so a custom look can be defined once and referenced by several components:
+An agent may own one override document, keyed by **component name**, with an optional
+`styles` block so a custom look can be defined once and referenced by several components.
+Under a component the next level is a **layer** (`common`, `desktop`, `mobile` or `widget`)
+and below that the component's own keys:
 
 ```json
 {
@@ -121,61 +132,99 @@ An agent may ship one override document, keyed by **component name**, with an op
   },
   "composer": {
     "common": { "surface": { "style": "agent_glass", "fill": { "light": "#2563eb", "dark": "#1c1c1c" }, "ink": "auto" } }
+  },
+  "widget.window": {
+    "common": { "window": { "background": { "light": "#ffffff", "dark": "#101828" }, "radius": 16, "theme": "dark" } }
   }
 }
 ```
 
-Component names, not config file paths, so splitting or renaming a config file during the
-port never orphans saved overrides. Each app config file declares the component names it
-owns (`composer` and `controls` in `chat-footer.json`, `bubble.user` and `bubble.agent` in
-`chat-messages.json`, `header` in `chat-header.json`, `frame` in `chat-shell.json`); the
-serve-time merge maps a name to its file.
+Component names, not config file paths, so splitting or renaming a config file never orphans
+saved overrides. Each app file under `config/web/chat/` declares a `components` block — the
+component names it owns and which of its keys an agent may override:
+
+| File | Components (overridable keys) |
+| --- | --- |
+| `chat-footer.json` | `composer` (`surface`, `motion`), `controls` (`controls`) |
+| `chat-messages.json` | `bubble.user` (`user`), `bubble.agent` (`agent`) |
+| `chat-header.json` | `header` (`controls`) |
+| `chat-shell.json` | `frame` (`surface`) |
+| `chat-widget.json` | `widget.window` (`window`), `widget.launcher` (`launcher`) |
+| `chat-scroll.json`, `chat-session.json` | none: behaviour is not agent-overridable |
+
+Layout structure — rows, control ids, widths, breakpoints, scroll and session behaviour — is
+in no list, so an agent cannot change it. Adding a key later is a config edit, not a schema
+change. A test checks that every listed key exists in its file.
 
 One document, not one column per file: it gives a single revision fence and one atomic save,
 it allows cross-file validation (a bubble naming a style the same document defines), and it
-stays readable on a phone. In the agents table the cell is a summary — files overridden and
-override count — and opening it uses the shared settings register, one row per JSON file,
-showing the inherited value beside each key so an author can see what they are departing
-from.
+stays readable on a phone.
 
-Validation (agent owners need not be administrators, so every value is untrusted input):
+### Validation
+
+Agent owners need not be administrators, so every value is untrusted input:
 
 - colour values are parsed exactly, never by prefix: a tone name, `#rgb`/`#rrggbb`/`#rrggbbaa`,
   or `rgb()`/`rgba()`/`hsl()`/`hsla()` with numeric arguments only. Anything else — `url(…)`,
   `var(…)`, `;`, `{`, `}`, comments, other functions — is rejected, so a value can never add
-  CSS or load an outside resource;
-- numbers are range-checked (`fill_alpha` 0–1, `elevation` 0–4, blur, radius, padding and
-  height within fixed bounds);
-- unknown style, tone or component names are rejected;
-- in an agent overlay a single colour literal is allowed only as a `{ light, dark }` pair or
-  a tone name, so it is chosen for both themes; contrast of every fill/ink pair is computed
-  in **both** themes (and, for `fill_alpha` below 1, over the surface behind it) and a poor
-  result in either is warned rather than blocked;
-- an unknown control id is dropped with one log line rather than thrown;
-- the save returns the resolved document.
+  CSS or load an outside resource. `ink` also accepts `inherit`, `auto` and `theme`;
+- numbers are range-checked: `fill_alpha` 0–1, `elevation` a whole number 0–4,
+  `backdrop.blur_px` 0–64, `backdrop.saturate` 0–4, `radius_px` 0–64 or `pill`, `padding_px`
+  0–64, `height_px` 0–200, `bevel_px` 0–16, `margin_px` 0–64;
+- unknown style, tone, component, layer and surface key names are rejected, and so is a key
+  outside the component's list;
+- every other leaf must have the same JSON type as the app's value (where the app's value is
+  `null`, any plain value is accepted); text is at most 200 characters, may not contain CSS
+  hazards, and known words are checked (`enter_behavior`, `theme`, `mode`, `shape`,
+  `position`, `icon`, `easing`);
+- in an agent overlay a single colour literal is refused: give a `{ light, dark }` pair or a
+  tone name, so the colour is chosen for both themes;
+- contrast of every changed fill/ink pair is computed in **both** themes (over the page when
+  `fill_alpha` is below 1) and a poor result is returned as a warning in the save response,
+  never blocked; `auto` ink is judged where it is painted;
+- an unknown control id under `controls` is dropped when resolved, with one log line, rather
+  than refused;
+- a bare `null` is refused: write `{ "$none": true }` to paint nothing, or patch the key to
+  `null` to inherit the app's value again.
 
-### Storage: the existing per-agent store, schema deferred to the port
+### Storage, management and the tool
 
-Decided: the overlay lives in the **existing revision-fenced per-agent config store**, as one
-document per agent, rather than a new table. That inherits ownership and authorization
-checks, atomic save and conflict detection, and keeps one answer to "what is this agent's
-configuration".
+The overlay lives in the existing revision-fenced per-agent config store as document kind
+`web` (key `agent:<id>:ui_config:web`), beside `chat` and `session_dropdown`: the same
+ownership checks, atomic save and conflict detection, the same 64 KiB limit and reserved-key
+check, and the same merge patch (a patch `null` deletes a key).
 
-Deferred to the `ui/` → `web/` port: the **document schema**. Today that store describes the
-current `ui/` chat configuration — `chat.json` and the session-dropdown overlay — and a
-`web/` appearance overlay is a different shape: file-path keys plus a `styles` block. Writing
-that shape into the live store now would add a schema the port is about to replace, so the
-overlay document kind, its serve-time merge and its validation land with the port:
+| Call | Meaning |
+| --- | --- |
+| `GET /api/v3/agents/{id}/chat-config/web` | `{agent_id, document, overlay, revision, effective, inherited, warnings}` |
+| `PATCH …/web` body `{patch, expected_revision}` | merge patch, same response; `400` with the reason when invalid, `409` when the revision moved |
+| `DELETE …/web` body `{expected_revision}` | reset the overlay |
 
-1. a `web` document kind beside the existing ones, validated against this page's schema;
-2. `GET /config/web/chat/<file>?agent=<id>` merging base → profile → agent, with an `ETag`
-   from both the app base revision (the `config/web/chat/` files) and the agent's config
-   revision, so editing either reaches open browsers;
-3. the editor on the agent's Config tab, one row per JSON file, inherited value beside each
-   key.
+A caller who cannot manage the agent gets `404`. `effective` is `{components: {<name>:
+{common, desktop, mobile, widget}}, styles}` — for each component and layer, the values its
+keys resolve to — and `inherited` is the same without the agent's overlay, so an editor shows
+the app's value beside the agent's. The tool `manage_agent_chat_config` takes `document:
+"web"` and the same actions.
 
-Until then the appearance layer resolves from the app files alone, and an agent's overrides
-simply do not apply — which is the current, honest behaviour.
+### Serving the resolved file
+
+`GET /config/web/chat/<file>?agent=<id>&profile=<desktop|mobile|widget>` returns the flat
+document for that mount, merged app `common` → app profile → the agent's `common` → the
+agent's profile for the components the file owns (without `_instructions`, `version` or
+`components`). When the agent defines `styles`, the document carries them under `styles` to be
+laid over the shared recipes.
+
+- Without `agent` and `profile` the raw file is served exactly as before.
+- `profile` alone resolves the app's own values. `agent` without `profile`, or an unknown
+  profile, is `400`; an unknown file is `404`.
+- The agent's overlay applies only for a signed-in caller admitted to that agent (the
+  session-creation authority). Anyone else — signed out, an expired sign-in, a widget
+  bearer, an unknown agent — gets the app's values, never an error.
+- `ETag` hashes every app base file, the file name, the profile and the agent's `web`
+  revision; the response is `private, no-cache`, and a repeat with `If-None-Match` is `304`.
+  Editing either an app file or the agent's overlay therefore reaches open browsers.
+- An overlay the current app files no longer accept is ignored at read time and the app's
+  values are served.
 
 ## Resolution and swapping between agents
 
@@ -216,34 +265,40 @@ it — so blur is limited to the composer and header by default and never used o
 
 ## Implementation status
 
-Released: the resolver and its schema, `chat-appearance.json`, the composer bar, its
+Released: the resolver and its schema, `config/web/styles.json`, the composer bar, its
 controls, both bubble sides, and the chat panel frame on both mounts — the desktop column and
 the phone page (all read their paint from config; token styles previously hardcoded in
 component CSS are gone). The chat mount also records `(profile, agent)` and replaces itself
 when either changes.
 
-Known gaps in the released layer (to confirm in the browser check before changing code):
+Built (server side): the `web` overlay document kind and its validation, the keyed merge,
+the component registry (`components` blocks in `config/web/chat/*.json` and the new
+`chat-widget.json`), the resolved serving route with ETag and 304, the management API and
+the `manage_agent_chat_config` tool. The code is `crates/modules/webapp/src/web_config.rs`
+(pure), `crates/modules/chat` (storage and fence) and `src/api/optional_auth.rs` (optional
+sign-in for the public route).
+
+Known gaps in the released browser layer (to confirm in the browser check before changing code):
 
 - `auto` ink reads the fill alone, ignoring `fill_alpha` and what is behind it
   (`luminanceOf` in `web/components/appearance/appearance.js` drops the alpha channel);
-- the colour parser accepts any value that starts with `rgb(`/`hsl(`; it must become the
-  exact parser described under [Per-agent overrides](#per-agent-overrides-specified-not-built)
-  before any agent can write values;
-- `{ light, dark }` pairs are resolved once at paint time, so switching theme while the
-  chat is open keeps the old theme's colour until the next repaint.
+- the colour parser accepts any value that starts with `rgb(`/`hsl(`; the server now refuses
+  anything else in an agent overlay, but the browser parser should match;
+- the embed code reads `window.background` and `launcher.accent` as plain colour text; an
+  agent's `{ light, dark }` pair for either must be resolved by theme there, which it does not
+  do yet.
 
 Not built:
 
-- per-agent overrides: storage, the serve-time merge, the component-name mapping and the
-  editor — deferred to the port,
-  see [Storage](#storage-the-existing-per-agent-store-schema-deferred-to-the-port);
-- id-keyed list merging: the merge currently replaces every array, and it exists as four
-  separate copies (`web/chat/messages/messages.js`, `web/chat/composer/composer.js`,
-  `web/chat/header/header.js`, `web/shell/shell.js`); the new rules belong in one shared
-  merge that all four import;
-- agent-keyed caches and the structural hash that chooses repaint over remount; the mount
-  identity itself now exists, so replacing a surface for a different agent is possible;
+- the shared browser loader that fetches the resolved file with `agent` and `profile`, keeps
+  the last few results, and replaces the six per-file merges in `web/` (they exist in
+  `messages.js`, `composer.js`, `header.js`, `shell.js`, `scroll.js` and `session-config.js`,
+  plus `mergeProfile` in `web/chat/widget/window.js`), and the embed descriptor's widget
+  payload;
+- the editor on the agent's page: one row per component with the inherited value beside each
+  key;
+- the agent-keyed caches and the structural hash that chooses repaint over remount;
 - decoration keys beyond `backdrop`: `gradient`, `border.inner`, `texture`.
 
-Nothing in this document has been verified in a browser yet; the evidence so far is the UI
-fixtures and the code.
+Nothing in this document has been verified in a browser yet; the server side is covered by
+unit tests and a live API check.

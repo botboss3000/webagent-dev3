@@ -1,8 +1,9 @@
 //! Per-agent chat configuration overlays: agent-plane storage, effective documents for
 //! enforcement and UI serving, and the agent-manager API. Chat owns the merge rules.
 use crate::{
-    admin_agent_view, bad, conflict, json, now, Api, ApiError, App, Deserialize, Json, Path,
-    PathBuf, Result, State, StatusCode, Store, Value,
+    admin_agent_view, bad, conflict, json, now, Api, ApiError, App, Deserialize, Digest, HeaderMap,
+    HeaderValue, IntoResponse, Json, Path, PathBuf, Query, Response, Result, Sha256, State,
+    StatusCode, Store, Value,
 };
 #[cfg(test)]
 use webagent_accounts_host::AccountsStore;
@@ -62,6 +63,7 @@ fn session_dropdown_base(_state: &std::path::Path) -> Value {
 async fn base(app: &App, document: &str) -> Result<Value> {
     match document {
         "chat" => read_chat_document(&app.chat_ui_config_path).await,
+        overlays::WEB_DOCUMENT => Ok(webagent_webapp::web_config::load_live()?.base),
         webagent_models::backup_policy::DOCUMENT => Ok(serde_json::to_value(
             webagent_models::backup_policy::BackupPolicy::live(),
         )?),
@@ -87,8 +89,117 @@ async fn managed(app: &App, agent: &str, document: &str) -> std::result::Result<
 }
 
 fn response(agent: &str, document: &str, record: &Value, base: &Value) -> Value {
-    json!({"agent_id":agent,"document":document,"overlay":record["overlay"],"revision":record["revision"],
-        "effective":overlays::effective(document, base, &record["overlay"])})
+    let mut view = json!({"agent_id":agent,"document":document,"overlay":record["overlay"],"revision":record["revision"],
+        "effective":overlays::effective(document, base, &record["overlay"])});
+    // The web editor shows each key's inherited value beside the agent's and any contrast warnings.
+    if document == overlays::WEB_DOCUMENT {
+        view["inherited"] = overlays::effective(document, base, &json!({}));
+        view["warnings"] = json!(overlays::warnings(document, base, &record["overlay"]));
+    }
+    view
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ResolvedArgs {
+    agent: Option<String>,
+    profile: Option<String>,
+}
+
+fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get("if-none-match")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|tags| {
+            tags.split(',')
+                .map(|tag| tag.trim().trim_start_matches("W/"))
+                .any(|tag| tag == etag || tag == "*")
+        })
+}
+
+/// `GET /config/web/chat/{file}`: the raw app file as before, or with `profile` (and `agent`) the
+/// flat document base -> profile -> agent resolved for that mount. The agent's overlay applies
+/// only for a signed-in caller admitted to that agent (session-creation authority); anyone else
+/// gets the app's own values, never an error. `caller` is the signed-in App the optional
+/// authentication layer put on the request, if any.
+pub(crate) async fn resolved(
+    extensions: axum::http::Extensions,
+    Path(file): Path<String>,
+    Query(args): Query<ResolvedArgs>,
+    headers: HeaderMap,
+) -> std::result::Result<Response, ApiError> {
+    use webagent_webapp::web_config;
+    let relative = format!("chat/{file}");
+    if args.agent.is_none() && args.profile.is_none() {
+        return Ok(match webagent_webapp::pages::web_config(&relative) {
+            Some(bytes) => ([("content-type", "application/json")], bytes).into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        });
+    }
+    let profile = args
+        .profile
+        .as_deref()
+        .ok_or_else(|| bad("profile is required with agent"))?;
+    if !web_config::PROFILES.contains(&profile) {
+        return Err(bad("profile must be desktop, mobile or widget"));
+    }
+    let loaded = web_config::load_live()?;
+    let (mut overlay, mut revision) = (json!({}), 0);
+    if let (Some(agent), Some(caller)) = (args.agent.as_deref(), extensions.get::<App>()) {
+        let admitted = agent.len() <= 128
+            && caller
+                .store
+                .live_access(caller.store.current_user_id(), agent)
+                .await
+                .is_ok_and(|access| access.admitted());
+        if admitted {
+            let stored = record(&caller.store, agent, overlays::WEB_DOCUMENT).await?;
+            revision = stored["revision"].as_i64().unwrap_or(0);
+            // An overlay the current app files no longer accept is ignored, as in `effective`.
+            if web_config::check(&loaded.base, &stored["overlay"]).is_ok() {
+                overlay = stored["overlay"].clone();
+            }
+        }
+    }
+    let Some(resolved) = web_config::resolve_file(&loaded.base, &file, profile, &overlay)
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+    else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
+    let mut hasher = Sha256::new();
+    for part in [loaded.digest.as_str(), &file, profile] {
+        hasher.update(part.as_bytes());
+        hasher.update([0]);
+    }
+    hasher.update(revision.to_le_bytes());
+    let etag = format!("\"{}\"", hex::encode(&hasher.finalize()[..16]));
+    let tag = HeaderValue::from_str(&etag).map_err(|error| anyhow::anyhow!("{error}"))?;
+    let cache = ("cache-control", "private, no-cache");
+    if etag_matches(&headers, &etag) {
+        return Ok((
+            StatusCode::NOT_MODIFIED,
+            [("etag", tag)],
+            [cache],
+            [("vary", "cookie")],
+        )
+            .into_response());
+    }
+    if !resolved.dropped.is_empty() {
+        tracing::warn!(
+            "Web chat overlay names unknown controls: {}",
+            resolved.dropped.join(", ")
+        );
+    }
+    let body = serde_json::to_vec(&resolved.document).map_err(anyhow::Error::from)?;
+    Ok((
+        [("etag", tag)],
+        [
+            cache,
+            ("vary", "cookie"),
+            ("content-type", "application/json"),
+        ],
+        body,
+    )
+        .into_response())
 }
 
 pub(crate) async fn get(
@@ -320,6 +431,282 @@ mod tests {
                 .await
                 .unwrap_err()
                 .0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    /// A signed-in browser's cookie, as the diagnostics route tests make one.
+    async fn browser_cookie(app: &App) -> String {
+        let token = uuid::Uuid::new_v4().to_string();
+        app.store
+            .put(
+                &format!("auth:{}", crate::digest(&json!(token))),
+                &json!({"csrf":"fixture","expires":crate::now()+3600,"generation":"fixture-generation"}),
+            )
+            .await
+            .unwrap();
+        format!("v3_session={token}")
+    }
+
+    async fn fetch(
+        app: &App,
+        uri: &str,
+        cookie: Option<&str>,
+        tag: Option<&str>,
+    ) -> (StatusCode, Option<String>, Value) {
+        use tower::ServiceExt;
+        let mut request = axum::http::Request::builder().uri(uri);
+        for (name, value) in [("cookie", cookie), ("if-none-match", tag)] {
+            if let Some(value) = value {
+                request = request.header(name, value);
+            }
+        }
+        let response = crate::api::router(app.clone())
+            .oneshot(request.body(axum::body::Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let (status, etag) = (
+            response.status(),
+            response
+                .headers()
+                .get("etag")
+                .map(|v| v.to_str().unwrap().to_owned()),
+        );
+        if status != StatusCode::NOT_MODIFIED {
+            // A 200 that carries an ETag is revalidated and never stored for another caller.
+            let cache = response
+                .headers()
+                .get("cache-control")
+                .map(|value| value.to_str().unwrap().to_owned());
+            let expected = if etag.is_some() {
+                "private, no-cache"
+            } else {
+                "no-store"
+            };
+            assert_eq!(cache.as_deref(), Some(expected));
+        }
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (
+            status,
+            etag,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    #[tokio::test]
+    async fn resolved_route_serves_base_then_the_admitted_callers_overlay_with_etag_and_304() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let cookie = browser_cookie(&app).await;
+        let messages = "/config/web/chat/chat-messages.json";
+        // Without agent or profile the raw file is served exactly as before (no ETag, no merge).
+        let (status, etag, raw) = fetch(&app, messages, None, None).await;
+        assert_eq!((status, etag), (StatusCode::OK, None));
+        assert!(raw["common"]["user"].is_object() && raw.get("components").is_some());
+        // Precedence: the plain public route still serves every other file, and a deeper path is not ours.
+        assert_eq!(
+            fetch(&app, "/config/web/styles.json", None, None).await.0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            fetch(&app, "/config/web/chat/nested/x.json", None, None)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        // A profile alone resolves the app's own files, flat, for everyone.
+        let (status, base_tag, desktop) =
+            fetch(&app, &format!("{messages}?profile=desktop"), None, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            (
+                desktop["user"]["max_width_pct"].clone(),
+                desktop.get("common")
+            ),
+            (json!(80), None)
+        );
+        let (_, _, mobile) = fetch(&app, &format!("{messages}?profile=mobile"), None, None).await;
+        assert_eq!(mobile["padding_top_px"], 56);
+        for (uri, expected) in [
+            (
+                format!("{messages}?profile=tablet"),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                format!("{messages}?agent=shared_default"),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                "/config/web/chat/chat-nope.json?profile=mobile".to_owned(),
+                StatusCode::NOT_FOUND,
+            ),
+        ] {
+            assert_eq!(fetch(&app, &uri, None, None).await.0, expected, "{uri}");
+        }
+        // The administrator saves an overlay for an agent they manage.
+        let path = || Path(("shared_default".to_owned(), "web".to_owned()));
+        let body = |patch: Value, revision: i64| {
+            Json(PatchBody {
+                patch,
+                expected_revision: revision,
+            })
+        };
+        let saved = patch(
+            State(app.clone()),
+            path(),
+            body(
+                json!({"bubble.user":{"common":{"user":{"max_width_pct":60}}}}),
+                0,
+            ),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(saved["revision"], 1);
+        assert_eq!(
+            saved["effective"]["components"]["bubble.user"]["desktop"]["user"]["max_width_pct"],
+            60
+        );
+        assert_eq!(
+            saved["inherited"]["components"]["bubble.user"]["desktop"]["user"]["max_width_pct"],
+            80
+        );
+        let uri = format!("{messages}?agent=shared_default&profile=desktop");
+        let (status, tag, agent_view) = fetch(&app, &uri, Some(&cookie), None).await;
+        assert_eq!(
+            (status, agent_view["user"]["max_width_pct"].clone()),
+            (StatusCode::OK, json!(60))
+        );
+        let tag = tag.expect("an ETag");
+        assert_ne!(Some(tag.clone()), base_tag);
+        // Repeat with the tag: 304, no body. A different tag: the document again.
+        assert_eq!(
+            fetch(&app, &uri, Some(&cookie), Some(&tag)).await.0,
+            StatusCode::NOT_MODIFIED
+        );
+        assert_eq!(
+            fetch(&app, &uri, Some(&cookie), Some("\"other\"")).await.0,
+            StatusCode::OK
+        );
+        // Another profile of the same agent has its own tag.
+        let (_, mobile_tag, _) = fetch(
+            &app,
+            &format!("{messages}?agent=shared_default&profile=mobile"),
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_ne!(mobile_tag, Some(tag.clone()));
+        // A caller who is not signed in gets the app's values and the app's tag, never an error.
+        let (status, anonymous_tag, anonymous) = fetch(&app, &uri, None, None).await;
+        assert_eq!(
+            (status, anonymous["user"]["max_width_pct"].clone()),
+            (StatusCode::OK, json!(80))
+        );
+        assert_eq!(anonymous_tag, base_tag);
+        // An unknown agent id, and a stale cookie, are the same: base only.
+        let (status, unknown_tag, unknown) = fetch(
+            &app,
+            &format!("{messages}?agent=nobody&profile=desktop"),
+            Some(&cookie),
+            None,
+        )
+        .await;
+        assert_eq!(
+            (
+                status,
+                unknown["user"]["max_width_pct"].clone(),
+                unknown_tag
+            ),
+            (StatusCode::OK, json!(80), base_tag.clone())
+        );
+        let (status, _, _) = fetch(&app, &uri, Some("v3_session=expired"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        // Saving again moves the tag even when the document text is the same shape.
+        patch(
+            State(app.clone()),
+            path(),
+            body(
+                json!({"bubble.user":{"mobile":{"user":{"max_width_pct":70}}}}),
+                1,
+            ),
+        )
+        .await
+        .unwrap();
+        let (_, newer, _) = fetch(&app, &uri, Some(&cookie), Some(&tag)).await;
+        assert_ne!(newer, Some(tag));
+        // A colour that could load or inject anything is refused with a reason, and nothing is stored.
+        let refused = patch(
+            State(app.clone()),
+            path(),
+            body(json!({"composer":{"common":{"surface":{"fill":{"light":"url(https://x.test/a.png)","dark":"tint"}}}}}), 2),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.0, StatusCode::BAD_REQUEST);
+        assert!(refused.1.contains("url()"), "{}", refused.1);
+        // A stale revision is a conflict.
+        let stale = patch(
+            State(app.clone()),
+            path(),
+            body(json!({"bubble.user":null}), 1),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(stale.0, StatusCode::CONFLICT);
+        // Reset returns the app's values.
+        let cleared = reset(
+            State(app.clone()),
+            path(),
+            Json(ResetBody {
+                expected_revision: 2,
+            }),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(cleared["overlay"], json!({}));
+        let (_, _, after) = fetch(&app, &uri, Some(&cookie), None).await;
+        assert_eq!(after["user"]["max_width_pct"], 80);
+    }
+
+    #[tokio::test]
+    async fn web_document_management_is_not_found_for_callers_who_cannot_manage_the_agent() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let guest = app.store.create_guest_account().await.unwrap();
+        let mut outsider = app.clone();
+        outsider.store = app
+            .store
+            .for_user(guest["user_id"].as_str().unwrap())
+            .await
+            .unwrap();
+        let path = || Path(("shared_default".to_owned(), "web".to_owned()));
+        assert_eq!(
+            get(State(outsider.clone()), path()).await.unwrap_err().0,
+            StatusCode::NOT_FOUND
+        );
+        let body = Json(PatchBody {
+            patch: json!({}),
+            expected_revision: 0,
+        });
+        assert_eq!(
+            patch(State(outsider.clone()), path(), body)
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            reset(
+                State(outsider),
+                path(),
+                Json(ResetBody {
+                    expected_revision: 0
+                })
+            )
+            .await
+            .unwrap_err()
+            .0,
             StatusCode::NOT_FOUND
         );
     }

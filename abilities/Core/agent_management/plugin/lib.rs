@@ -185,7 +185,7 @@ async fn skills<H: Host + Sync>(host: &H, args: &Arguments<'_>) -> Result<Value,
 
 async fn chat_config<H: Host + Sync>(host: &H, args: &Arguments<'_>) -> Result<Value, String> {
     let document = match args.text("document") {
-        Some(document @ ("chat" | "session_dropdown")) => document,
+        Some(document @ ("chat" | "session_dropdown" | "web")) => document,
         _ => return Err("Unknown chat configuration document".into()),
     };
     let params = json!({"agent_id": args.id("agent_id")?, "document": document});
@@ -490,6 +490,7 @@ mod tests {
         )
         .is_err());
         run(&host, "manage_agent_chat_config", json!({"agent_id":"a","document":"chat","action":"patch","patch":{"x":1},"expected_revision":4})).unwrap();
+        run(&host, "manage_agent_chat_config", json!({"agent_id":"a","document":"web","action":"patch","patch":{"composer":{"common":{}}},"expected_revision":0})).unwrap();
         let seen = host.seen();
         assert_eq!(
             seen[0],
@@ -500,6 +501,7 @@ mod tests {
             )
         );
         assert_eq!(seen[1].2, json!({"patch":{"x":1},"expected_revision":4}));
+        assert_eq!(seen[2].1, json!({"agent_id":"a","document":"web"}));
     }
 
     /// This ability's folder, or its copy under `V3_ABILITIES_ROOT` when that is set.

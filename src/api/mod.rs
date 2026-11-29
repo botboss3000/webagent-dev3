@@ -10,6 +10,7 @@ pub(crate) mod chat_sessions;
 pub(crate) mod conversation_history;
 pub(crate) mod credential_routes;
 pub(crate) mod embed;
+mod optional_auth;
 pub(crate) mod sessions;
 pub(crate) use conversation_history::*;
 mod ability_admin;
@@ -589,6 +590,8 @@ pub(super) fn router(app: App) -> Router {
     let web = webagent_webapp::pages::release_web_root();
     Router::new().merge(event_aliases).route("/api/v3/pages/catalog",get(ui_pages::catalog))
         .route("/embed/{id}",get(embed::page))
+        // The app's chat files, resolved for a profile and the signed-in caller's agent; before the plain `/config/web/{*path}` route below.
+        .route("/config/web/chat/{file}",get(crate::chat_config::resolved).layer(middleware::from_fn_with_state(app.clone(),optional_auth::optional)))
         .route("/wiki",get(wiki::public_index))
         .route("/wiki/{slug}",get(wiki::public_article))
         .route("/api/v3/embed/{id}/descriptor",get(embed::descriptor))

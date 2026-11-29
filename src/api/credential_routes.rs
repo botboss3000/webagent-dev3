@@ -453,6 +453,7 @@ pub(crate) const ROUTES: &[Route] = &[
     // Always 404: the new shell is served only at /app.
     public("/web/index.html"),
     public("/config/ui/{*path}"),
+    public("/config/web/chat/{file}"),
     public("/config/web/{*path}"),
     public("/embed/{id}"),
     public("/"),
