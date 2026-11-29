@@ -1244,7 +1244,7 @@ mod tests {
 
     /// Worker tools that check no argument allowlist: they read only the names they use,
     /// and the engine check refuses any name their tool.json does not declare.
-    const NO_ALLOWLIST: [&str; 13] = [
+    const NO_ALLOWLIST: [&str; 14] = [
         "decision_candidates",
         "file_list",
         "file_read",
@@ -1258,6 +1258,7 @@ mod tests {
         "sandbox_python",
         "sandbox_file",
         "sandbox_element",
+        "sandbox_blob",
     ];
     /// Requests the app sends itself, with no tool.json.
     const INTERNAL: [&str; 4] = [

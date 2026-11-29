@@ -17,6 +17,6 @@
     "administrator"
   ],
   "config": {},
-  "skill_summary": "Manage the user's own Cloudflare account with a vault token: inspect accounts, Pages projects and deployments, and embed snippets in sandbox site files.",
-  "migration_note": "First executable phase: vault binding, account reads, Pages reads and the sandbox embed helper. Deploy, Workers, storage and DNS follow in later releases."
+  "skill_summary": "Manage the user's own Cloudflare account with a vault token: Pages projects, deploys, rollbacks, domains and environment variables, plus sandbox embed snippets.",
+  "migration_note": "Pages is executable: reads, create, deploy (preview and production), rollback, domains, environment variables and delete. Workers, storage and DNS follow in later releases."
 }

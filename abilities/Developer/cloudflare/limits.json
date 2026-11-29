@@ -5,7 +5,7 @@
   "snippet_max_bytes": 65536,
   "pages_max_files": 20000,
   "pages_max_file_mib": 25,
-  "upload_batch_bytes": 52428800,
+  "upload_batch_bytes": 6291456,
   "deploy_poll_seconds": 120,
   "kv_inline_bytes": 262144,
   "d1_max_rows": 1000,

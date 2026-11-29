@@ -8,6 +8,8 @@
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 
+pub mod pages;
+
 /// The ability id and tool folder group.
 pub const ABILITY: &str = "cloudflare";
 /// The vault name used when a call names no credential.
@@ -27,6 +29,17 @@ pub const TOOLS: &[&str] = &[
     "cf_pages_get",
     "cf_pages_deployments",
     "cf_embed_snippet",
+    "cf_pages_create",
+    "cf_pages_deploy",
+    "cf_pages_rollback",
+    "cf_pages_delete_deployment",
+    "cf_pages_domains",
+    "cf_pages_domain_add",
+    "cf_pages_domain_remove",
+    "cf_pages_env",
+    "cf_pages_env_set",
+    "cf_pages_env_unset",
+    "cf_pages_delete",
 ];
 
 /// The longest API error text kept; longer text is cut and marked.

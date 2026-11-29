@@ -5,22 +5,25 @@
 //! [`crate::runner`]), and their file operations never follow a symlink. The app sends the
 //! limits as trusted fields; a request without them is refused, and each is clamped to a
 //! ceiling no configuration can raise.
+use base64::Engine as _;
+
 use crate::files::{self, Roots};
 use rustix::fs::{AtFlags, Mode, OFlags, ResolveFlags};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 /// The tools this module runs.
-pub const TOOLS: [&str; 4] = [
+pub const TOOLS: [&str; 5] = [
     "sandbox_shell",
     "sandbox_python",
     "sandbox_file",
     "sandbox_element",
+    "sandbox_blob",
 ];
 const MIB: u64 = 1024 * 1024;
 /// Folder entries a size count walks before it calls the folder full.
@@ -181,6 +184,14 @@ pub async fn call(roots: &Roots, runner: &[String], request: &Value) -> Value {
         })
         .await
         .unwrap_or_else(|_| json!({"status":"failed","output":"Sandbox file operation failed"}))
+    } else if name == "sandbox_blob" {
+        let scratch = scratch.clone();
+        tokio::task::spawn_blocking(move || {
+            blob(&scratch, &args, &limits)
+                .unwrap_or_else(|output| json!({"status":"failed","output":output}))
+        })
+        .await
+        .unwrap_or_else(|_| json!({"status":"failed","output":"Sandbox blob operation failed"}))
     } else {
         command(runner, &scratch, &name, &args, &limits, used).await
     };
@@ -401,6 +412,68 @@ async fn command(
     )
     .await
     .unwrap_or_else(|error| json!({"status":"failed","output":error.to_string()}))
+}
+
+/// The app's own binary sandbox access (`sandbox_blob`): `stat` one file or read a bounded
+/// chunk as base64. Trusted tools such as Cloudflare deploy use it; the model has no such
+/// tool. Paths resolve beneath the scratch folder without following any symlink.
+fn blob(scratch: &Path, args: &Value, limits: &Limits) -> Result<Value, String> {
+    let action = args["action"].as_str().unwrap_or_default();
+    let path = args["path"].as_str().unwrap_or_default();
+    let root = rustix::fs::open(
+        scratch,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|_| "The sandbox folder is empty".to_owned())?;
+    match action {
+        "stat" => {
+            let fd = beneath(&root, checked(path)?, OFlags::RDONLY)
+                .map_err(|_| format!("Not found: {path}"))?;
+            let meta = rustix::fs::fstat(&fd).map_err(|error| error.to_string())?;
+            if rustix::fs::FileType::from_raw_mode(meta.st_mode)
+                != rustix::fs::FileType::RegularFile
+            {
+                return Err(format!("{path} is not a file"));
+            }
+            Ok(json!({"status":"success","output":{"bytes":meta.st_size,"kind":"file"}}))
+        }
+        "read" => {
+            let fd = beneath(&root, checked(path)?, OFlags::RDONLY)
+                .map_err(|_| format!("Not found: {path}"))?;
+            let mut file = std::fs::File::from(fd);
+            let meta = file.metadata().map_err(|error| error.to_string())?;
+            if !meta.is_file() {
+                return Err(format!("{path} is not a file"));
+            }
+            let offset = args["offset"].as_u64().unwrap_or(0);
+            let limit = args["limit"]
+                .as_u64()
+                .unwrap_or(limits.read_kb * 1024)
+                .clamp(1, MIB);
+            if offset > meta.len() {
+                return Ok(json!({"status":"success","output":
+                    {"data":"","offset":offset,"bytes":0,"eof":true}}));
+            }
+            file.seek(SeekFrom::Start(offset))
+                .map_err(|error| error.to_string())?;
+            let mut data = Vec::new();
+            (&mut file)
+                .take(limit + 1)
+                .read_to_end(&mut data)
+                .map_err(|error| error.to_string())?;
+            let more = data.len() as u64 > limit;
+            data.truncate(limit as usize);
+            let bytes = data.len();
+            Ok(json!({"status":"success","output":{
+                "data":base64::engine::general_purpose::STANDARD.encode(&data),
+                "offset":offset,
+                "bytes":bytes,
+                "eof":!more
+            }}))
+        }
+        _ => Err("action must be read or stat".into()),
+    }
 }
 
 fn full_message(used: u64, cap: u64) -> String {

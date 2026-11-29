@@ -1,0 +1,53 @@
+{
+  "name": "cf_pages_domain_remove",
+  "description": "Remove a custom domain from a Cloudflare Pages project.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "project": {
+        "type": "string",
+        "maxLength": 63
+      },
+      "domain": {
+        "type": "string",
+        "maxLength": 253
+      },
+      "confirm_name": {
+        "type": "string",
+        "maxLength": 253
+      }
+    },
+    "required": [
+      "project",
+      "domain",
+      "confirm_name"
+    ],
+    "additionalProperties": false
+  },
+  "critical": true,
+  "match": {
+    "examples": [
+      "remove the domain from my site"
+    ],
+    "keywords": [
+      "cloudflare",
+      "pages",
+      "domain",
+      "remove"
+    ]
+  }
+}

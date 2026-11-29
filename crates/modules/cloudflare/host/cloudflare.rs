@@ -6,6 +6,7 @@
 //! into the main binary and never places the token in a result, an error or a log.
 
 use anyhow::{anyhow, bail, Context, Result};
+use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
@@ -25,6 +26,17 @@ pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = 
     webagent_abilities::argument_type!("cf_pages_get", GetArgs),
     webagent_abilities::argument_type!("cf_pages_deployments", DeploymentsArgs),
     webagent_abilities::argument_type!("cf_embed_snippet", EmbedArgs),
+    webagent_abilities::argument_type!("cf_pages_create", CreateArgs),
+    webagent_abilities::argument_type!("cf_pages_deploy", DeployArgs),
+    webagent_abilities::argument_type!("cf_pages_rollback", RollbackArgs),
+    webagent_abilities::argument_type!("cf_pages_delete_deployment", DeleteDeploymentArgs),
+    webagent_abilities::argument_type!("cf_pages_domains", DomainsArgs),
+    webagent_abilities::argument_type!("cf_pages_domain_add", DomainAddArgs),
+    webagent_abilities::argument_type!("cf_pages_domain_remove", DomainRemoveArgs),
+    webagent_abilities::argument_type!("cf_pages_env", EnvListArgs),
+    webagent_abilities::argument_type!("cf_pages_env_set", EnvSetArgs),
+    webagent_abilities::argument_type!("cf_pages_env_unset", EnvUnsetArgs),
+    webagent_abilities::argument_type!("cf_pages_delete", DeleteProjectArgs),
 ];
 
 const USER_AGENT: &str = "WebAgent-v3/1.0 (+https://webagent.live)";
@@ -52,6 +64,10 @@ fn limits() -> Result<Value> {
         "embed_max_files",
         "embed_max_depth",
         "embed_max_diff_bytes",
+        "pages_max_files",
+        "pages_max_file_mib",
+        "upload_batch_bytes",
+        "deploy_poll_seconds",
     ] {
         if limits[key].as_u64().is_none() {
             bail!("Cloudflare limit {key} must be a whole number");
@@ -113,6 +129,141 @@ struct DeploymentsArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CreateArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    name: String,
+    #[serde(default)]
+    production_branch: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeployArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    project: String,
+    folder: String,
+    #[serde(default)]
+    branch: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    force: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RollbackArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    project: String,
+    deployment_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteDeploymentArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    project: String,
+    deployment_id: String,
+    confirm_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DomainsArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    project: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DomainAddArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    project: String,
+    domain: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DomainRemoveArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    project: String,
+    domain: String,
+    confirm_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnvListArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    project: String,
+    #[serde(default)]
+    environment: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnvSetArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    project: String,
+    #[serde(default)]
+    environment: Option<String>,
+    name: String,
+    value: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnvUnsetArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    project: String,
+    #[serde(default)]
+    environment: Option<String>,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteProjectArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    project: String,
+    confirm_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EmbedArgs {
     folder: String,
     snippet: String,
@@ -144,6 +295,17 @@ pub async fn execute(
         "cf_pages_get" => pages_get(host, args).await,
         "cf_pages_deployments" => pages_deployments(host, args).await,
         "cf_embed_snippet" => embed(host, call, &run, args, cancel).await,
+        "cf_pages_create" => pages_create(host, args).await,
+        "cf_pages_deploy" => pages_deploy(host, call, &run, args, cancel).await,
+        "cf_pages_rollback" => pages_rollback(host, args).await,
+        "cf_pages_delete_deployment" => pages_delete_deployment(host, args).await,
+        "cf_pages_domains" => pages_domains(host, args).await,
+        "cf_pages_domain_add" => pages_domain_add(host, args).await,
+        "cf_pages_domain_remove" => pages_domain_remove(host, args).await,
+        "cf_pages_env" => pages_env(host, args).await,
+        "cf_pages_env_set" => pages_env_set(host, args).await,
+        "cf_pages_env_unset" => pages_env_unset(host, args).await,
+        "cf_pages_delete" => pages_delete(host, args).await,
         _ => Err(anyhow!("Unknown Cloudflare tool")),
     }
 }
@@ -267,29 +429,33 @@ impl Api {
         }
     }
 
-    /// Make one request and return the whole validated envelope.
-    async fn call(
+    /// Make one request with `token` and return the whole validated envelope.
+    async fn send(
         &self,
+        token: &str,
         method: reqwest::Method,
         path: &str,
         query: &str,
-        body: Option<&Value>,
+        json: Option<&Value>,
+        raw: Option<(&str, Vec<u8>)>,
     ) -> Result<Value> {
         let url = format!("{}{}{path}{query}", rules::API_ORIGIN, rules::API_PREFIX);
         let mut request = client()?
             .request(method, url)
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {}", self.token),
-            )
+            .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
             .header(reqwest::header::ACCEPT, "application/json");
-        if let Some(body) = body {
+        if let Some(body) = json {
             request = request.json(body);
+        }
+        if let Some((content_type, bytes)) = raw {
+            request = request
+                .header(reqwest::header::CONTENT_TYPE, content_type)
+                .body(bytes);
         }
         let response = request.send().await.map_err(|error| {
             anyhow!(
                 "Cloudflare request failed: {}",
-                rules::redact(&error.to_string(), &self.token)
+                rules::redact(&error.to_string(), token)
             )
         })?;
         let status = response.status();
@@ -302,13 +468,13 @@ impl Api {
         let bytes = response.bytes().await.map_err(|error| {
             anyhow!(
                 "Cloudflare response failed: {}",
-                rules::redact(&error.to_string(), &self.token)
+                rules::redact(&error.to_string(), token)
             )
         })?;
         if bytes.len() > MAX_BODY {
             bail!("Cloudflare response is larger than {MAX_BODY} bytes");
         }
-        rules::envelope_object(&bytes, &self.token).map_err(|failure| {
+        rules::envelope_object(&bytes, token).map_err(|failure| {
             let message = failure.message.clone();
             if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
                 anyhow!("rate_limited: Cloudflare asked to slow down; retry later ({message})")
@@ -322,6 +488,44 @@ impl Api {
                 anyhow!("Cloudflare API error {}: {message}", failure.code)
             }
         })
+    }
+
+    /// One account-token JSON call.
+    async fn call(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        query: &str,
+        body: Option<&Value>,
+    ) -> Result<Value> {
+        self.send(&self.token, method, path, query, body, None)
+            .await
+    }
+
+    /// One call with a raw body, such as the multipart deployment form.
+    async fn send_raw(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        query: &str,
+        content_type: &str,
+        body: Vec<u8>,
+    ) -> Result<Value> {
+        self.send(
+            &self.token,
+            method,
+            path,
+            query,
+            None,
+            Some((content_type, body)),
+        )
+        .await
+    }
+
+    /// One Pages asset call with the short-lived upload JWT.
+    async fn jwt(&self, jwt: &str, path: &str, body: &Value) -> Result<Value> {
+        self.send(jwt, reqwest::Method::POST, path, "", Some(body), None)
+            .await
     }
 
     async fn get(&self, path: &str, query: &str) -> Result<Value> {
@@ -701,7 +905,7 @@ fn join_path(folder: &str, name: &str) -> String {
     }
 }
 
-/// Every file beneath `folder` as (path relative to the folder, sandbox path).
+/// Every file beneath `folder` as (path relative to the folder, sandbox path, bytes).
 async fn walk(
     host: &dyn NativeHost,
     call: Call<'_>,
@@ -710,7 +914,7 @@ async fn walk(
     folder: &str,
     max_depth: usize,
     max_files: usize,
-) -> Result<Vec<(String, String)>> {
+) -> Result<Vec<(String, String, u64)>> {
     let mut files = Vec::new();
     let mut stack = vec![(folder.to_owned(), String::new(), 0usize)];
     while let Some((path, prefix, depth)) = stack.pop() {
@@ -754,7 +958,8 @@ async fn walk(
                             "More than {max_files} files under this folder; narrow the pages glob"
                         );
                     }
-                    files.push((relative, child));
+                    let bytes = entry["bytes"].as_u64().unwrap_or(0);
+                    files.push((relative, child, bytes));
                 }
                 _ => {}
             }
@@ -803,16 +1008,16 @@ async fn embed(
         }));
     }
     let files = walk(host, call, run, &cancel, &folder, max_depth, max_files).await?;
-    let matched: Vec<(String, String)> = files
+    let matched: Vec<(String, String, u64)> = files
         .into_iter()
-        .filter(|(relative, _)| rules::glob_match(pattern, relative))
+        .filter(|(relative, _, _)| rules::glob_match(pattern, relative))
         .collect();
     let mut changed = Vec::new();
     let mut skipped = Vec::new();
     let mut unchanged = 0usize;
     let mut diff = String::new();
     let mut diff_cut = false;
-    for (relative, path) in matched {
+    for (relative, path, _) in matched {
         let request = json!({"action": "read", "path": path});
         let response = host
             .worker("sandbox_file", &request, call.sid, run, cancel.clone())
@@ -869,5 +1074,808 @@ async fn embed(
             "diff": diff,
             "diff_truncated": diff_cut
         }
+    }))
+}
+
+const MIB: u64 = 1024 * 1024;
+/// The most bytes one `sandbox_blob` read returns.
+const BLOB_CHUNK: u64 = MIB;
+/// The largest manifest written back into the sandbox; a bigger site deploys without one.
+const MANIFEST_WRITE_MAX: usize = 480 * 1024;
+
+fn valid_deployment_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+}
+
+fn valid_domain(domain: &str) -> bool {
+    let domain = domain.trim().to_ascii_lowercase();
+    !domain.is_empty()
+        && domain.len() <= 253
+        && domain.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+        })
+}
+
+fn valid_env_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+async fn blob_read(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    cancel: &CancellationToken,
+    path: &str,
+    offset: u64,
+    limit: u64,
+) -> Result<(Vec<u8>, bool)> {
+    let request = json!({"action": "read", "path": path, "offset": offset, "limit": limit});
+    let response = host
+        .worker("sandbox_blob", &request, call.sid, run, cancel.clone())
+        .await?;
+    if response["status"] != "success" {
+        bail!(
+            "{}",
+            response["output"]
+                .as_str()
+                .unwrap_or("The sandbox file could not be read")
+        );
+    }
+    let data = response["output"]["data"].as_str().unwrap_or_default();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .context("Sandbox returned invalid bytes")?;
+    Ok((bytes, response["output"]["eof"] == true))
+}
+
+async fn read_file(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    cancel: &CancellationToken,
+    path: &str,
+    size: u64,
+) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut offset = 0u64;
+    loop {
+        let (chunk, eof) = blob_read(host, call, run, cancel, path, offset, BLOB_CHUNK).await?;
+        if chunk.is_empty() {
+            break;
+        }
+        offset += chunk.len() as u64;
+        bytes.extend_from_slice(&chunk);
+        if eof {
+            break;
+        }
+    }
+    if bytes.len() as u64 != size {
+        bail!("{path} changed while it was read; list the folder again");
+    }
+    Ok(bytes)
+}
+
+async fn read_text_opt(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    cancel: &CancellationToken,
+    path: &str,
+) -> Result<Option<String>> {
+    let request = json!({"action": "read", "path": path});
+    let response = host
+        .worker("sandbox_file", &request, call.sid, run, cancel.clone())
+        .await?;
+    if response["status"] == "success" {
+        if response["truncated"] == true {
+            bail!("{path} is larger than one sandbox read");
+        }
+        return Ok(Some(
+            response["output"].as_str().unwrap_or_default().to_owned(),
+        ));
+    }
+    let output = response["output"].as_str().unwrap_or_default();
+    if output.starts_with("Not found") {
+        return Ok(None);
+    }
+    bail!("{output}")
+}
+
+async fn write_text(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    cancel: &CancellationToken,
+    path: &str,
+    content: &str,
+) -> Result<()> {
+    let request = json!({"action": "write", "path": path, "content": content});
+    let response = host
+        .worker("sandbox_file", &request, call.sid, run, cancel.clone())
+        .await?;
+    if response["status"] != "success" {
+        bail!(
+            "{}",
+            response["output"]
+                .as_str()
+                .unwrap_or("The sandbox file could not be written")
+        );
+    }
+    Ok(())
+}
+
+async fn fetch_project(api: &Api, account: &rules::Account, project: &str) -> Result<Value> {
+    let path = rules::pages_project_path(&account.id, project)?;
+    Ok(api.get(&path, "").await?["result"].clone())
+}
+
+fn current_production(project: &Value) -> String {
+    project["canonical_deployment"]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn asset(path: String, bytes: Vec<u8>) -> rules::pages::Asset {
+    let key = rules::pages::asset_key(&bytes, &path);
+    rules::pages::Asset { path, bytes, key }
+}
+
+fn boundary(project: &str, total: usize) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(project.as_bytes());
+    hasher.update(now().to_string().as_bytes());
+    hasher.update(total.to_string().as_bytes());
+    format!("----WebAgent{}", hex::encode(hasher.finalize()))
+}
+
+async fn pages_create(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: CreateArgs = webagent_abilities::tool_arguments::read("cf_pages_create", args)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let name = args.name.trim().to_owned();
+    if !rules::valid_project(&name) {
+        bail!(
+            "name must be lowercase letters, digits and hyphens, beginning with a letter or digit"
+        );
+    }
+    let branch = args
+        .production_branch
+        .as_deref()
+        .unwrap_or("main")
+        .trim()
+        .to_owned();
+    if branch.is_empty()
+        || branch.len() > 256
+        || branch.chars().any(|character| character.is_control())
+    {
+        bail!("production_branch must be 1 to 256 characters of text");
+    }
+    let path = rules::pages_projects_path(&account.id)?;
+    let body = json!({"name": name, "production_branch": branch});
+    let project = api
+        .call(reqwest::Method::POST, &path, "", Some(&body))
+        .await?["result"]
+        .clone();
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "account": {"id": account.id, "name": account.name},
+            "project": compact_project(&project),
+            "next": "Deploy a sandbox folder with cf_pages_deploy; it defaults to the production branch."
+        }
+    }))
+}
+
+async fn pages_deploy(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    let args: DeployArgs = webagent_abilities::tool_arguments::read("cf_pages_deploy", args)?;
+    let folder = sandbox_folder(&args.folder)?;
+    if host
+        .dependency(call.sid, run, "sandbox_file")
+        .await
+        .is_err()
+    {
+        return Ok(json!({
+            "status": "denied",
+            "output": "cf_pages_deploy reads this conversation's sandbox through sandbox_file, which this agent cannot use now"
+        }));
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let limits = limits()?;
+    let max_files = limits["pages_max_files"].as_u64().unwrap_or(20000) as usize;
+    let max_file = limits["pages_max_file_mib"].as_u64().unwrap_or(25) * MIB;
+    let batch_bytes = limits["upload_batch_bytes"].as_u64().unwrap_or(6 * MIB);
+    let poll_seconds = limits["deploy_poll_seconds"].as_u64().unwrap_or(120);
+    let project = fetch_project(&api, &account, &args.project).await?;
+    if project["source"].is_object() {
+        return Ok(json!({
+            "status": "error",
+            "error_kind": "git_project",
+            "output": "This Pages project is built by Cloudflare from its repository; a direct upload would be overwritten by the next Git build. Use a direct-upload project instead, or ask the user how the repository should be changed."
+        }));
+    }
+    let production = project["production_branch"]
+        .as_str()
+        .unwrap_or("main")
+        .to_owned();
+    let branch = args
+        .branch
+        .as_deref()
+        .unwrap_or(&production)
+        .trim()
+        .to_owned();
+    if branch.is_empty()
+        || branch.len() > 256
+        || branch.chars().any(|character| character.is_control())
+    {
+        bail!("branch must be 1 to 256 characters of text");
+    }
+    let is_production = branch == production;
+    let previous = current_production(&project);
+    let manifest_path = join_path(&folder, rules::pages::MANIFEST_FILE);
+    let manifest = match read_text_opt(host, call, run, &cancel, &manifest_path).await? {
+        Some(text) => {
+            let manifest = rules::pages::Manifest::read(text.as_bytes())?;
+            if manifest.project != args.project {
+                bail!(
+                    ".cf-manifest.json records project {}, not {}",
+                    manifest.project,
+                    args.project
+                );
+            }
+            Some(manifest)
+        }
+        None => None,
+    };
+    let listed = walk(
+        host,
+        call,
+        run,
+        &cancel,
+        &folder,
+        limits["embed_max_depth"].as_u64().unwrap_or(12) as usize,
+        max_files,
+    )
+    .await?;
+    let mut assets = Vec::new();
+    let mut specials: Vec<(String, Vec<u8>)> = Vec::new();
+    for (relative, path, size) in listed {
+        if !rules::pages::deployable(&relative) {
+            continue;
+        }
+        if size > max_file {
+            bail!(
+                "{relative} is larger than {} MB; Pages refuses it",
+                max_file / MIB
+            );
+        }
+        let bytes = read_file(host, call, run, &cancel, &path, size).await?;
+        if rules::pages::SPECIAL_FILES.contains(&relative.as_str()) {
+            specials.push((relative, bytes));
+        } else {
+            assets.push(asset(relative, bytes));
+        }
+    }
+    if assets.is_empty() && !specials.iter().any(|(name, _)| name == "_worker.js") {
+        bail!("{folder} has no deployable files");
+    }
+    if assets.len() > max_files {
+        bail!("More than {max_files} files; split the site");
+    }
+    let diff = rules::pages::diff(manifest.as_ref(), &assets);
+    if is_production && args.force != Some(true) {
+        if let Some(manifest) = &manifest {
+            if manifest.stale(&previous) {
+                return Ok(json!({
+                    "status": "error",
+                    "error_kind": "stale_base",
+                    "output": format!(
+                        "Production moved since .cf-manifest.json was written (deployment {} is current, the folder records {}). A deploy would overwrite the newer deployment. Ask the user; only then call again with force: true.",
+                        previous, manifest.deployment_id
+                    ),
+                    "current_deployment_id": previous,
+                    "manifest_deployment_id": manifest.deployment_id
+                }));
+            }
+        }
+    }
+    let upload = api
+        .get(
+            &format!(
+                "{}/upload-token",
+                rules::pages_project_path(&account.id, &args.project)?
+            ),
+            "",
+        )
+        .await?["result"]["jwt"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow!("Cloudflare did not return an upload token"))?;
+    let all_hashes: Vec<Value> = assets.iter().map(|asset| json!(asset.key)).collect();
+    let missing: std::collections::HashSet<String> = api
+        .jwt(
+            &upload,
+            "/pages/assets/check-missing",
+            &json!({"hashes": all_hashes}),
+        )
+        .await?["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    let mut uploaded = 0usize;
+    let mut waiting: Vec<&rules::pages::Asset> = assets
+        .iter()
+        .filter(|asset| missing.contains(&asset.key))
+        .collect();
+    waiting.sort_by_key(|asset| std::cmp::Reverse(asset.bytes.len()));
+    let mut batches: Vec<Vec<Value>> = Vec::new();
+    let mut batch: Vec<Value> = Vec::new();
+    let mut batch_size = 0u64;
+    for asset in waiting {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&asset.bytes);
+        let part = json!({
+            "key": asset.key,
+            "value": encoded,
+            "metadata": {"contentType": rules::pages::content_type(&asset.path)},
+            "base64": true
+        });
+        let encoded_len = asset.bytes.len() as u64 * 4 / 3 + 1;
+        if !batch.is_empty() && (batch_size + encoded_len > batch_bytes || batch.len() >= 100) {
+            batches.push(std::mem::take(&mut batch));
+            batch_size = 0;
+        }
+        batch_size += encoded_len;
+        batch.push(part);
+    }
+    if !batch.is_empty() {
+        batches.push(batch);
+    }
+    for batch in batches {
+        let count = batch.len();
+        api.jwt(&upload, "/pages/assets/upload", &json!(batch))
+            .await?;
+        uploaded += count;
+    }
+    api.jwt(
+        &upload,
+        "/pages/assets/upsert-hashes",
+        &json!({"hashes": all_hashes}),
+    )
+    .await?;
+    let manifest_map: serde_json::Map<String, Value> = assets
+        .iter()
+        .map(|asset| (format!("/{}", asset.path), json!(asset.key)))
+        .collect();
+    let manifest_text = serde_json::to_string(&manifest_map)?;
+    let message = args
+        .message
+        .as_deref()
+        .unwrap_or("Deploy from WebAgent")
+        .trim()
+        .to_owned();
+    if message.is_empty() || message.len() > 500 || message.chars().any(char::is_control) {
+        bail!("message must be 1 to 500 characters of text");
+    }
+    let boundary = boundary(&args.project, assets.len());
+    let fields = [
+        ("branch", branch.as_str()),
+        ("commit_message", message.as_str()),
+        ("commit_dirty", "true"),
+        ("manifest", manifest_text.as_str()),
+    ];
+    let files: Vec<rules::pages::FormFile<'_>> = specials
+        .iter()
+        .map(|(name, bytes)| rules::pages::FormFile {
+            name,
+            filename: Some(name),
+            content_type: Some("text/plain"),
+            bytes,
+        })
+        .collect();
+    let form = rules::pages::multipart(&boundary, &fields, &files);
+    let deployments = rules::pages_deployments_path(&account.id, &args.project)?;
+    let created = api
+        .send_raw(
+            reqwest::Method::POST,
+            &deployments,
+            "",
+            &format!("multipart/form-data; boundary={boundary}"),
+            form,
+        )
+        .await?["result"]
+        .clone();
+    let id = created["id"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow!("Cloudflare did not return a deployment ID"))?;
+    let deployment = poll_deployment(&api, &deployments, &id, poll_seconds, &cancel).await?;
+    let url = deployment["url"].as_str().unwrap_or_default().to_owned();
+    let next_manifest = rules::pages::Manifest {
+        version: rules::pages::MANIFEST_VERSION,
+        project: args.project.clone(),
+        account_id: account.id.clone(),
+        deployment_id: id.clone(),
+        deployment_url: url.clone(),
+        branch: branch.clone(),
+        created_at: now(),
+        files: assets
+            .iter()
+            .map(|asset| {
+                (
+                    asset.path.clone(),
+                    rules::pages::FileEntry {
+                        hash: asset.key.clone(),
+                        bytes: asset.bytes.len() as u64,
+                    },
+                )
+            })
+            .collect(),
+    };
+    let manifest_bytes = next_manifest.to_bytes()?;
+    let manifest_written = manifest_bytes.len() <= MANIFEST_WRITE_MAX;
+    if manifest_written {
+        write_text(
+            host,
+            call,
+            run,
+            &cancel,
+            &manifest_path,
+            &String::from_utf8_lossy(&manifest_bytes),
+        )
+        .await?;
+    }
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "account": {"id": account.id, "name": account.name},
+            "project": args.project,
+            "deployment_id": id,
+            "url": url,
+            "environment": deployment["environment"],
+            "branch": branch,
+            "previous_production": if previous.is_empty() { Value::Null } else { json!(previous) },
+            "files": {"total": assets.len(), "uploaded": uploaded, "reused": assets.len() - uploaded},
+            "diff": diff.summary(20),
+            "manifest_written": manifest_written,
+            "forced": args.force == Some(true),
+            "next": "Open the URL, then roll back with cf_pages_rollback if it is wrong."
+        }
+    }))
+}
+
+async fn poll_deployment(
+    api: &Api,
+    deployments: &str,
+    id: &str,
+    seconds: u64,
+    cancel: &CancellationToken,
+) -> Result<Value> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    loop {
+        let deployment = api.get(&format!("{deployments}/{id}"), "").await?["result"].clone();
+        let stage = deployment["latest_stage"]["status"]
+            .as_str()
+            .unwrap_or_default();
+        if stage == "success" {
+            return Ok(deployment);
+        }
+        if matches!(stage, "failure" | "canceled") {
+            bail!("Deployment {id} ended {stage}; check cf_pages_deployments for the stage log");
+        }
+        if std::time::Instant::now() >= deadline {
+            bail!("Deployment {id} is still building; check cf_pages_deployments before retrying");
+        }
+        tokio::select! {
+            () = cancel.cancelled() => bail!("Deployment {id} check cancelled; it may still be building"),
+            () = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+        }
+    }
+}
+
+async fn pages_rollback(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: RollbackArgs = webagent_abilities::tool_arguments::read("cf_pages_rollback", args)?;
+    if !valid_deployment_id(&args.deployment_id) {
+        bail!("deployment_id must be a deployment ID from cf_pages_deployments");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let project = fetch_project(&api, &account, &args.project).await?;
+    let previous = current_production(&project);
+    let path = format!(
+        "{}/deployments/{}/rollback",
+        rules::pages_project_path(&account.id, &args.project)?,
+        args.deployment_id
+    );
+    let deployment = api.call(reqwest::Method::POST, &path, "", None).await?["result"].clone();
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "project": args.project,
+            "previous_production": if previous.is_empty() { Value::Null } else { json!(previous) },
+            "deployment": compact_deployment(&deployment)
+        }
+    }))
+}
+
+async fn pages_delete_deployment(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: DeleteDeploymentArgs =
+        webagent_abilities::tool_arguments::read("cf_pages_delete_deployment", args)?;
+    if !valid_deployment_id(&args.deployment_id) {
+        bail!("deployment_id must be a deployment ID from cf_pages_deployments");
+    }
+    if args.confirm_name != args.deployment_id {
+        bail!("confirm_name must equal the deployment ID");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let project = fetch_project(&api, &account, &args.project).await?;
+    if current_production(&project) == args.deployment_id {
+        bail!("That is the current production deployment; roll back to another one instead");
+    }
+    let path = format!(
+        "{}/deployments/{}",
+        rules::pages_project_path(&account.id, &args.project)?,
+        args.deployment_id
+    );
+    api.call(reqwest::Method::DELETE, &path, "", None).await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"project": args.project, "deleted_deployment": args.deployment_id}
+    }))
+}
+
+async fn pages_domains(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: DomainsArgs = webagent_abilities::tool_arguments::read("cf_pages_domains", args)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let path = rules::pages_project_path(&account.id, &args.project)?;
+    let envelope = api.get(&format!("{path}/domains"), "").await?;
+    let domains: Vec<Value> = envelope["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|domain| {
+            json!({
+                "name": domain["name"],
+                "status": domain["status"],
+                "verification_data": domain["verification_data"]
+            })
+        })
+        .collect();
+    Ok(json!({
+        "status": "success",
+        "output": {"project": args.project, "domains": domains}
+    }))
+}
+
+fn domain_argument(domain: &str) -> Result<String> {
+    if !valid_domain(domain) {
+        bail!("domain must be a hostname such as www.example.com");
+    }
+    Ok(domain.trim().to_ascii_lowercase())
+}
+
+async fn pages_domain_add(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: DomainAddArgs =
+        webagent_abilities::tool_arguments::read("cf_pages_domain_add", args)?;
+    let domain = domain_argument(&args.domain)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let path = rules::pages_project_path(&account.id, &args.project)?;
+    let added = api
+        .call(
+            reqwest::Method::POST,
+            &format!("{path}/domains"),
+            "",
+            Some(&json!({"name": domain})),
+        )
+        .await?["result"]
+        .clone();
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "project": args.project,
+            "domain": domain,
+            "status_detail": added["status"],
+            "next": "The domain needs a DNS record and its certificate issued; check cf_pages_domains."
+        }
+    }))
+}
+
+async fn pages_domain_remove(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: DomainRemoveArgs =
+        webagent_abilities::tool_arguments::read("cf_pages_domain_remove", args)?;
+    let domain = domain_argument(&args.domain)?;
+    if args.confirm_name != domain {
+        bail!("confirm_name must equal the domain being removed");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let path = rules::pages_project_path(&account.id, &args.project)?;
+    api.call(
+        reqwest::Method::DELETE,
+        &format!("{path}/domains/{domain}"),
+        "",
+        None,
+    )
+    .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"project": args.project, "removed_domain": domain}
+    }))
+}
+
+fn environment(value: Option<&str>) -> Result<&str> {
+    let environment = value.unwrap_or("production");
+    if matches!(environment, "production" | "preview") {
+        Ok(environment)
+    } else {
+        bail!("environment must be production or preview")
+    }
+}
+
+async fn pages_env(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: EnvListArgs = webagent_abilities::tool_arguments::read("cf_pages_env", args)?;
+    let environment = environment(args.environment.as_deref())?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let path = rules::pages_project_path(&account.id, &args.project)?;
+    let project = api.get(&path, "").await?["result"].clone();
+    let variables = &project["deployment_configs"][environment]["env_vars"];
+    let listed: Vec<Value> = variables
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, variable)| {
+            if variable["type"].as_str() == Some("secret_text") {
+                json!({"name": name, "secret": true})
+            } else {
+                json!({"name": name, "value": variable["value"], "secret": false})
+            }
+        })
+        .collect();
+    Ok(json!({
+        "status": "success",
+        "output": {"project": args.project, "environment": environment, "variables": listed}
+    }))
+}
+
+async fn env_write(
+    host: &dyn NativeHost,
+    credential: Option<&str>,
+    account_id: Option<&str>,
+    project: &str,
+    environment: &str,
+    name: &str,
+    variable: Value,
+) -> Result<Value> {
+    let (_credential, api, account) = match pages_scope(host, credential, account_id).await? {
+        Ok(scope) => scope,
+        Err(reply) => return Ok(reply),
+    };
+    let path = rules::pages_project_path(&account.id, project)?;
+    let body = json!({"deployment_configs": {(environment): {"env_vars": {(name): variable}}}});
+    api.call(reqwest::Method::PATCH, &path, "", Some(&body))
+        .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "project": project,
+            "environment": environment,
+            "name": name,
+            "next": "Secret values belong in cf_secret_set, not here."
+        }
+    }))
+}
+
+async fn pages_env_set(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: EnvSetArgs = webagent_abilities::tool_arguments::read("cf_pages_env_set", args)?;
+    let environment = environment(args.environment.as_deref())?;
+    if !valid_env_name(args.name.trim()) {
+        bail!("name must be an environment variable name such as API_URL");
+    }
+    if args.value.contains('\0') || args.value.len() > 4096 {
+        bail!("value must be 1 to 4096 bytes of text");
+    }
+    let variable = json!({"value": args.value, "type": "plain_text"});
+    env_write(
+        host,
+        args.credential.as_deref(),
+        args.account_id.as_deref(),
+        &args.project,
+        environment,
+        args.name.trim(),
+        variable,
+    )
+    .await
+}
+
+async fn pages_env_unset(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: EnvUnsetArgs = webagent_abilities::tool_arguments::read("cf_pages_env_unset", args)?;
+    let environment = environment(args.environment.as_deref())?;
+    if !valid_env_name(args.name.trim()) {
+        bail!("name must be an environment variable name such as API_URL");
+    }
+    env_write(
+        host,
+        args.credential.as_deref(),
+        args.account_id.as_deref(),
+        &args.project,
+        environment,
+        args.name.trim(),
+        Value::Null,
+    )
+    .await
+}
+
+async fn pages_delete(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: DeleteProjectArgs =
+        webagent_abilities::tool_arguments::read("cf_pages_delete", args)?;
+    if args.confirm_name != args.project {
+        bail!("confirm_name must equal the project name");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let path = rules::pages_project_path(&account.id, &args.project)?;
+    api.call(reqwest::Method::DELETE, &path, "", None).await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"account": {"id": account.id, "name": account.name}, "deleted_project": args.project}
     }))
 }

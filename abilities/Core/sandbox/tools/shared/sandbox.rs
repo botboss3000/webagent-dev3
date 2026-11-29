@@ -59,7 +59,10 @@ pub const ELEMENT_SYNC: &str = "sandbox_element";
 /// Whether the root must send the Sandbox limits with worker request `name`.
 #[must_use]
 pub fn limited(name: &str) -> bool {
-    matches!(name, "sandbox_shell" | "sandbox_python" | "sandbox_file")
+    matches!(
+        name,
+        "sandbox_shell" | "sandbox_python" | "sandbox_file" | "sandbox_blob"
+    )
 }
 
 /// Whether this module executes tool `name`.

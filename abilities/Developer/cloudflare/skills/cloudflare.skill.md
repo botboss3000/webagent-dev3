@@ -39,25 +39,50 @@ ask the user which account they mean.
   `per_page` at most 50).
 
 A Git-connected project is built by Cloudflare from its repository. Direct upload would be
-overwritten by the next Git build, so explain that instead of forcing a deploy. Do not
-promise a change to such a project.
+overwritten by the next Git build, so explain that instead of forcing a deploy.
 
-## Editing site files in the sandbox
+## The site is the sandbox folder
 
-The sandbox is the workshop. Site code lives in a folder there (for example `sites/<name>/`)
-and is edited with the sandbox tools. `cf_embed_snippet` is the exception for embed code:
+Site code comes from the user, an import or earlier work in this conversation. It lives in a
+folder in the sandbox (for example `sites/<name>/`) and is edited with the sandbox tools.
+Cloudflare cannot hand back a deployment's files, so that folder is the only copy the agent
+can change: keep it current, and tell the user to keep their own copy of anything important.
 
-- `folder` is relative to this conversation's sandbox; `..` and `saved/` are refused.
-- `snippet` is the exact HTML to insert. `placement` is `body_end` (default), `head_end` or
-  `marker:<id>`, which keeps one region between `<!-- webagent:<id> -->` and
-  `<!-- /webagent:<id> -->` markers and creates them on first use.
-- `pages` is a glob relative to `folder`; the default `**/*.html` covers the whole tree.
-  `*` stays in one folder and `**` crosses folders.
-- It is idempotent: the same snippet is never inserted twice. The result lists changed,
-  unchanged and skipped files and a unified diff.
+`cf_embed_snippet` inserts embed HTML once, at `body_end` (default), `head_end` or
+`marker:<id>`, matching files with a glob. Show the user the snippet's origin and domains
+before deploying it.
 
-Show the user where a snippet came from (origin and domains) before any deploy. Inserting
-it does not run it; it only changes the file.
+## Deploying a Pages site
+
+1. `cf_pages_create` for a new direct-upload project, or reuse an existing direct-upload one.
+2. Preview: `cf_pages_deploy` with a `branch` other than the production branch. Show the user
+   the preview URL and the changed-file summary; promote only after they agree.
+3. Production: `cf_pages_deploy` to the production branch (default), then report the URL and
+   the deployment ID.
+4. If the result is wrong, `cf_pages_rollback` with the previous deployment ID.
+5. `.cf-manifest.json` records what was deployed from the folder. If production moved since,
+   the deploy refuses with `stale_base` so another person's change is not silently
+   overwritten. Never use `force` without the user accepting that.
+
+A failed deploy whose outcome is unclear (timeout, connection reset) must be checked with
+`cf_pages_deployments` before any retry: the deployment may already exist.
+
+## Domains and environment variables
+
+- `cf_pages_domains` reads custom domains and their validation status;
+  `cf_pages_domain_add` and `cf_pages_domain_remove` change them. The user must control the
+  DNS; the agent cannot change a registrar.
+- `cf_pages_env` lists plain variables and secret names for `production` or `preview`;
+  `cf_pages_env_set` and `cf_pages_env_unset` change plain values only. Secret values go
+  through the vault (`cf_secret_set`), never through these tools, a file or chat.
+- Changes apply to the next deployment, not to one already live.
+
+## Destructive actions
+
+Rollback, deleting a deployment, removing a domain and deleting a project are critical:
+each asks the user, is recorded, and cannot be saved as an always-allow. Deletions need
+`confirm_name` equal to the exact object. Read the current state first and offer the least
+destructive option (rollback before delete, remove a domain before deleting a project).
 
 ## Untrusted content
 

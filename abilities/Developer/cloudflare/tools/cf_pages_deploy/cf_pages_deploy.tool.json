@@ -1,0 +1,76 @@
+{
+  "name": "cf_pages_deploy",
+  "description": "Upload a sandbox folder as a new Cloudflare Pages deployment and wait for its URL.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "project": {
+        "type": "string",
+        "maxLength": 63
+      },
+      "folder": {
+        "type": "string",
+        "maxLength": 512
+      },
+      "branch": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "message": {
+        "type": "string",
+        "maxLength": 500
+      },
+      "force": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "project",
+      "folder"
+    ],
+    "additionalProperties": false
+  },
+  "critical": true,
+  "guard": {
+    "check": "The user asked to publish this site folder as a deployment of this Cloudflare Pages project",
+    "show": [
+      "project",
+      "folder",
+      "branch"
+    ]
+  },
+  "hints": {
+    "arguments": {
+      "folder": "A folder relative to this conversation's sandbox, for example sites/my-site.",
+      "branch": "Defaults to the project's production branch. Another branch makes a preview deployment.",
+      "force": "Only after the user accepts that production moved since .cf-manifest.json was written."
+    },
+    "actions": {}
+  },
+  "match": {
+    "examples": [
+      "deploy my site to Cloudflare pages",
+      "publish the widget page"
+    ],
+    "keywords": [
+      "cloudflare",
+      "pages",
+      "deploy",
+      "publish"
+    ]
+  }
+}
