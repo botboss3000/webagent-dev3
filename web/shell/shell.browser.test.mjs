@@ -731,8 +731,27 @@ test('a pull refreshes, and a longer pull runs the hard refresh', async () => {
     await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
     await page.waitForSelector('#sidebar-nav .nav-item', { state: 'attached' });
 
+    // Only the top 25px arms the pull; lower down a drag stays an ordinary scroll.
+    assert.deepEqual(
+      await page.evaluate(() => {
+        const at = (y) => [new Touch({ identifier: 2, target: document.body, clientX: 180, clientY: y })];
+        document.dispatchEvent(new TouchEvent('touchstart', { touches: at(40), bubbles: true }));
+        document.dispatchEvent(new TouchEvent('touchmove', { touches: at(300), cancelable: true, bubbles: true }));
+        document.dispatchEvent(new TouchEvent('touchend', { touches: [], bubbles: true }));
+        return document.getElementById('ptr-indicator').hidden;
+      }),
+      true,
+    );
+
+    // While armed the pull owns each move: a page listener that scrolls by hand never sees it.
+    await page.evaluate(() => {
+      window.__pageMoves = 0;
+      document.addEventListener('touchmove', () => window.__pageMoves++);
+    });
+
     // A short pull shows the indicator, half a screen arms the refresh, most of one the hard refresh.
     assert.deepEqual(await pull(0.3), { hidden: false, hint: 'PULL TO REFRESH' });
+    assert.equal(await page.evaluate(() => window.__pageMoves), 0);
     assert.deepEqual(await pull(0.6), { hidden: false, hint: 'RELEASE TO REFRESH' });
     assert.deepEqual(await pull(0.9), { hidden: false, hint: 'HARD REFRESH' });
 

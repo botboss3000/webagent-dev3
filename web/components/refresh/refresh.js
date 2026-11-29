@@ -142,6 +142,9 @@ export function installPullToRefresh({ startZone = 25 } = {}) {
     }
     hint.classList.add('show');
     if (event.cancelable) event.preventDefault();
+    // The pull owns this move: page scripts that scroll by hand (the chat's header
+    // and footer gesture forwarding) never see it.
+    event.stopPropagation();
   };
 
   const onEnd = () => {
@@ -169,14 +172,15 @@ export function installPullToRefresh({ startZone = 25 } = {}) {
   };
 
   document.addEventListener('touchstart', onStart, { passive: true });
-  document.addEventListener('touchmove', onMove, { passive: false });
+  // Capture on the window runs before any page listener, so the pull can claim a move.
+  window.addEventListener('touchmove', onMove, { capture: true, passive: false });
   document.addEventListener('touchend', onEnd, { passive: true });
   document.addEventListener('touchcancel', onCancel, { passive: true });
   document.addEventListener('scroll', onScroll, { capture: true, passive: true });
 
   return () => {
     document.removeEventListener('touchstart', onStart);
-    document.removeEventListener('touchmove', onMove);
+    window.removeEventListener('touchmove', onMove, { capture: true });
     document.removeEventListener('touchend', onEnd);
     document.removeEventListener('touchcancel', onCancel);
     document.removeEventListener('scroll', onScroll, { capture: true });
