@@ -82,7 +82,8 @@ export function parameterList(parameters) {
     return none;
   }
   const required = new Set((parameters && parameters.required) || []);
-  const typeOf = spec => Array.isArray(spec.enum) ? 'one of ' + spec.enum.join(', ')
+  // A null choice is named, so an optional list does not end in a bare comma.
+  const typeOf = spec => Array.isArray(spec.enum) ? 'one of ' + spec.enum.map(String).join(', ')
     : spec.type === 'array' && spec.items?.type ? spec.items.type + ' list'
     : [].concat(spec.type || 'any').join(' or ');
   const list = document.createElement('dl');
