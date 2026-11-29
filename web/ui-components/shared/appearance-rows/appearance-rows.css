@@ -21,7 +21,11 @@
 .apr-banner { max-width: 750px; margin: 8px auto; padding: 10px 12px; border-radius: 8px; border: var(--border-width) solid var(--warning); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .apr-banner[hidden] { display: none; }
 .apr-warnings { max-width: 750px; margin: 8px auto; padding-left: 18px; font-size: 12px; color: var(--warning); }
-.apr-component > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.apr-component > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; list-style: none;
+  font-size: 14px; font-weight: 600; color: var(--fg-1); padding: 6px 0; -webkit-tap-highlight-color: transparent; }
+.apr-component > summary::-webkit-details-marker { display: none; }
+.apr-component > summary::before { content: '›'; display: inline-block; width: 12px; transition: transform .15s; }
+.apr-component[open] > summary::before { transform: rotate(90deg); }
 .apr-count { font-size: 12px; color: var(--fg-3); }
 .apr-style-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin: 12px 0 6px; }
 .apr-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
