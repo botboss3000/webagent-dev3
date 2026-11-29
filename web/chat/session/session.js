@@ -52,6 +52,13 @@ async function findMainChat(request, agentId) {
   return sessions.find((item) => item.main_chat === true && item.agent_id === agentId) || null;
 }
 
+/** Focuses the composer field when `allowed` and focus is still where opening began (or nowhere). */
+function focusComposer(composer, source, allowed) {
+  const active = document.activeElement;
+  if (!allowed || (active !== source && active !== document.body && active !== null)) return;
+  composer.querySelector('.composer-input')?.focus({ preventScroll: true });
+}
+
 /**
  * Attaches `surface` (a mounted chat: .chat-messages with showTranscript/addMessage, and
  * #composer) to `chosen`, a session row, or else the agent's Main Chat. Signed-out visitors and
@@ -60,6 +67,8 @@ async function findMainChat(request, agentId) {
  */
 export async function connectSession(surface, agentId = 'shared_default', chosen = null, transport = {}) {
   const request = transport.request || api;
+  // Focus at the start of opening: the composer takes focus afterwards only if it has not moved.
+  const focusSource = document.activeElement;
   const transcript = surface.querySelector('#chat-messages');
   const composer = surface.querySelector('#composer');
   if (!transcript?.showTranscript || !composer) return () => {};
@@ -72,6 +81,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     if (transport.request || !surface.attachChat) return () => {};
     delete surface.dataset.session;
     transcript.showTranscript([]);
+    focusComposer(composer, focusSource, (await loadSessionConfig(surface.dataset.profile || 'desktop')).composer_focus?.new_session !== false);
     return armNewSession({ surface, composer, agentId, request, attach: (item) => surface.attachChat(item), note: (message) => console.warn('chat:', message) });
   }
 
@@ -182,10 +192,12 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   };
   // Which part of opening is running; a stall past OPEN_WAIT_MS names it in the transcript.
   let opening = 'starting';
+  let empty = true;
   const openClient = () => client.open(
     session.id,
     (data) => {
       history.adopt(data);
+      empty = !(data.messages || []).length;
       transcript.setRepeatSimilarity(data.repeat_similarity);
       transcript.showTranscript(data.messages || []);
       seen(data);
@@ -221,6 +233,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const sessionConfig = await loadSessionConfig(surface.dataset.profile || 'desktop');
   const idle = mountIdlePause({ config: sessionConfig, client, progress, reopen: openClient, note });
   if (!transport.request && sessionConfig.browser_link?.enabled !== false) linkBrowserExtension(request);
+  // An embedded chat never takes focus from the page around it.
+  if (!transport.request) focusComposer(composer, focusSource, sessionConfig.composer_focus?.[empty ? 'new_session' : 'existing_session'] !== false);
   surface.dispatchEvent(new CustomEvent('chat:session', { bubbles: true, detail: { session } }));
 
   async function send() {

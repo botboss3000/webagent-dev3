@@ -42,3 +42,15 @@
 .chat-messages-inner::after { content: ''; flex: none; height: var(--v3-anchor-extra, 0px); }
 /* Zoom scales each row of the transcript (transcript/zoom.js). */
 .chat-messages-inner > * { zoom: var(--v3-chat-zoom, 1); }
+
+/* Rich Markdown (rich.js): code blocks with a Copy button, syntax colours and maths. */
+.bubble-md .md-code-block { position: relative; margin: 0 0 0.6em; }
+.bubble-md .md-code-block > pre { margin: 0; padding-right: 40px; }
+.bubble-md .md-code-block > .turn-gutter-btn { position: absolute; top: 2px; right: 2px; }
+.bubble-md .md-math-block { margin: 0 0 0.6em; overflow-x: auto; overflow-y: hidden; }
+.bubble-md .hljs-keyword, .bubble-md .hljs-selector-tag, .bubble-md .hljs-built_in, .bubble-md .hljs-type { color: color-mix(in srgb, var(--accent, var(--brand)) 85%, var(--fg-1)); }
+.bubble-md .hljs-string, .bubble-md .hljs-regexp, .bubble-md .hljs-addition, .bubble-md .hljs-attr { color: var(--success); }
+.bubble-md .hljs-number, .bubble-md .hljs-literal, .bubble-md .hljs-symbol, .bubble-md .hljs-variable, .bubble-md .hljs-template-variable { color: var(--warning); }
+.bubble-md .hljs-comment, .bubble-md .hljs-quote, .bubble-md .hljs-meta { color: var(--fg-2); font-style: italic; }
+.bubble-md .hljs-title, .bubble-md .hljs-section, .bubble-md .hljs-name, .bubble-md .hljs-function .hljs-title { color: var(--fg-1); font-weight: 600; }
+.bubble-md .hljs-deletion { color: var(--danger); }

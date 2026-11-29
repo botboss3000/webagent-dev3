@@ -1,0 +1,94 @@
+// Rich parts of agent Markdown: LaTeX maths ($…$, $$…$$, \(…\), \[…\]), and a Copy button and syntax
+// colours on each code block. The Markdown is parsed with its own
+// marked instance (the shared window.marked stays untouched); the libraries load from web/vendor/
+// (the page CSP allows only this origin's scripts) the first time a reply needs each one, and until
+// then, or when one fails, the reader sees the source text.
+import { copyWithLabel } from '../gutter/actions/basic.js';
+import { iconButton } from '../gutter/controls.js';
+
+const VENDOR = '/web/vendor/';
+const loads = new Map();
+
+/** Loads a script or stylesheet once; resolves true when it arrived. */
+function load(url) {
+  if (!loads.has(url)) {
+    loads.set(url, new Promise((resolve) => {
+      const node = url.endsWith('.css')
+        ? Object.assign(document.createElement('link'), { rel: 'stylesheet', href: url })
+        : Object.assign(document.createElement('script'), { src: url });
+      node.onload = () => resolve(true);
+      node.onerror = () => resolve(false);
+      document.head.append(node);
+    }));
+  }
+  return loads.get(url);
+}
+
+const escape = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+// Inline $…$ needs text hard against both dollars and no digit after the closing one, so prices
+// ("$5 and $10", "$5-$10") stay text.
+const INLINE = [/^\\\(([\s\S]+?)\\\)/, /^\$\$([^$\n]+?)\$\$/, /^\$(?![\s$])((?:\\.|[^\\$\n])+?)(?<!\s)\$(?!\d)/];
+const BLOCK = /^(?:\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\])[ \t]*(?:\n|$)/;
+const math = (tex, display) => `<${display ? 'div' : 'span'} class="md-math${display ? ' md-math-block' : ''}" data-tex="${escape(tex)}"${display ? ' data-display="true"' : ''}>${escape(display ? `$$${tex}$$` : `$${tex}$`)}</${display ? 'div' : 'span'}>`;
+const EXTENSIONS = [
+  {
+    name: 'mathBlock', level: 'block',
+    start: (src) => { const at = src.search(/\$\$|\\\[/); return at < 0 ? undefined : at; },
+    tokenizer(src) { const m = BLOCK.exec(src); if (m) return { type: 'mathBlock', raw: m[0], tex: (m[1] ?? m[2]).trim() }; },
+    renderer: (token) => `${math(token.tex, true)}\n`,
+  },
+  {
+    name: 'mathInline', level: 'inline',
+    start: (src) => { const at = src.search(/\$|\\\(/); return at < 0 ? undefined : at; },
+    tokenizer(src) {
+      for (const pattern of INLINE) {
+        const m = pattern.exec(src);
+        if (m) return { type: 'mathInline', raw: m[0], tex: m[1].trim(), display: m[0].startsWith('$$') };
+      }
+    },
+    renderer: (token) => math(token.tex, token.display),
+  },
+];
+
+let parser = null;
+/** Agent Markdown to HTML (not yet sanitized), with the maths extensions when marked has instances. */
+export function parseMarkdown(text) {
+  const options = { gfm: true, breaks: true };
+  if (!parser && window.marked?.Marked) parser = new window.marked.Marked(options, { extensions: EXTENSIONS });
+  return parser ? parser.parse(String(text)) : window.marked.parse(String(text), options);
+}
+
+/** Adds the rich parts to a bubble just filled with sanitized Markdown. Safe to call again after a refill. */
+export function enrichMarkdown(bubble) {
+  for (const pre of bubble.querySelectorAll('pre')) {
+    if (pre.parentElement?.classList.contains('md-code-block')) continue;
+    const code = pre.querySelector('code');
+    const language = /(?:^|\s)language-([\w+#.-]+)/.exec(code?.className || '')?.[1]?.toLowerCase() || '';
+    const wrap = document.createElement('div');
+    wrap.className = 'md-code-block';
+    pre.replaceWith(wrap);
+    wrap.append(pre, iconButton('Copy code', 'copy', (button) => copyWithLabel(button, pre.textContent)));
+    if (language && code) void highlight(bubble, code, language);
+  }
+  const maths = [...bubble.querySelectorAll('.md-math[data-tex]')];
+  if (maths.length) void typeset(bubble, maths);
+}
+
+async function highlight(bubble, code, language) {
+  if (!await load(`${VENDOR}highlight/highlight.min.js`) || !bubble.contains(code)) return;
+  const hljs = window.hljs;
+  if (!hljs?.getLanguage(language)) return;
+  hljs.configure({ ignoreUnescapedHTML: true });
+  hljs.highlightElement(code);
+}
+
+async function typeset(bubble, nodes) {
+  const [script] = await Promise.all([load(`${VENDOR}katex/katex.min.js`), load(`${VENDOR}katex/katex.min.css`)]);
+  if (!script || !window.katex) return;
+  for (const node of nodes) {
+    if (!bubble.contains(node)) continue;
+    // trust stays off (KaTeX's default): no \href, \url or \includegraphics output.
+    try { window.katex.render(node.dataset.tex, node, { displayMode: node.dataset.display === 'true', throwOnError: false, output: 'htmlAndMathml' }); } catch { /* The source stays. */ }
+  }
+}
