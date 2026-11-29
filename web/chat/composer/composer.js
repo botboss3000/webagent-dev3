@@ -330,8 +330,8 @@ function fitField(host, animate = false) {
   field.style.height = `${wanted}px`;
 }
 
-/* Where the bar and each shown control sit, relative to the bar's own top left, so a state
-   change can slide every control from its old place to its new one. */
+/* Where the bar and each shown control sit on screen, so a state change can slide every
+   control from its old place to its new one. */
 function measure(host) {
   const surface = host.querySelector('.composer-surface');
   if (!surface) return null;
@@ -340,15 +340,18 @@ function measure(host) {
   for (const element of surface.querySelectorAll('[data-composer-control]')) {
     if (element.hidden) continue;
     const rect = element.getBoundingClientRect();
-    parts.set(element.dataset.composerControl, { x: rect.left - box.left, y: rect.top - box.top });
+    parts.set(element.dataset.composerControl, { x: rect.left, y: rect.top });
   }
   return { height: box.height, parts };
 }
 
 /* Glides the new layout in from the old one with the Web Animations API: the bar's height
-   grows or shrinks, controls that were shown before slide to their new cells, and new ones fade
+   grows or shrinks, controls that were shown before slide to their new places, and new ones fade
    in out of a blur. Timing comes from the motion block of chat-footer.json (duration_ms 0
-   switches it off); the page's reduced-motion setting always does. */
+   switches it off); the page's reduced-motion setting always does.
+   The bar's height animation also moves its rows on screen. Each control's slide is measured
+   against where that animation puts it at its first frame, so on screen a control travels only
+   from its old place to its new one, and one whose place is unchanged does not move at all. */
 function glide(host, before, motion) {
   const duration = typeof motion?.duration_ms === 'number' ? motion.duration_ms : 0;
   const surface = host.querySelector('.composer-surface');
@@ -356,22 +359,31 @@ function glide(host, before, motion) {
   const easing = motion.easing || 'cubic-bezier(0.22, 1, 0.36, 1)';
   const box = surface.getBoundingClientRect();
   const options = { duration, easing, fill: 'backwards' };
-  if (Math.abs(before.height - box.height) > 1) {
-    surface.animate([{ height: `${before.height}px`, overflow: 'hidden' }, { height: `${box.height}px`, overflow: 'hidden' }], options);
-  }
+  // min-height sets the bar's size (composer.css), so the animation lifts it while it runs.
+  const bar = Math.abs(before.height - box.height) > 1
+    ? surface.animate([
+      { height: `${before.height}px`, minHeight: '0px', overflow: 'hidden' },
+      { height: `${box.height}px`, minHeight: '0px', overflow: 'hidden' },
+    ], options)
+    : null;
+  // Held at its first frame while the controls are measured there.
+  bar?.pause();
   const blur = typeof motion.reveal_blur_px === 'number' ? motion.reveal_blur_px : 0;
+  const slides = [];
   for (const element of surface.querySelectorAll('[data-composer-control]')) {
     if (element.hidden) continue;
     const was = before.parts.get(element.dataset.composerControl);
-    const rect = element.getBoundingClientRect();
-    if (was) {
-      const dx = was.x - (rect.left - box.left);
-      const dy = was.y - (rect.top - box.top);
-      if (dx || dy) element.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], options);
-    } else {
-      element.animate([{ opacity: 0, filter: `blur(${blur}px)` }, { opacity: 1, filter: 'blur(0px)' }], { ...options, delay: duration * 0.25 });
+    if (!was) {
+      slides.push(() => element.animate([{ opacity: 0, filter: `blur(${blur}px)` }, { opacity: 1, filter: 'blur(0px)' }], { ...options, delay: duration * 0.25 }));
+      continue;
     }
+    const rect = element.getBoundingClientRect();
+    const dx = was.x - rect.left;
+    const dy = was.y - rect.top;
+    if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) slides.push(() => element.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], options));
   }
+  for (const start of slides) start();
+  bar?.play();
 }
 
 /* Switches between the active and idle geometry from the same config, moving the one set of
