@@ -44,9 +44,25 @@ pub const ADMINISTRATOR_FOLDER: &str = "Administrator";
 /// The folder under `web/` whose files only signed-in administrators get.
 pub const WEB_ADMINISTRATOR_FOLDER: &str = "admin";
 
-/// The new UI's folder, `web/`, kept beside the `ui/` folder it replaces page by page.
-pub fn web_root(ui: &Path) -> PathBuf {
-    ui.with_file_name("web")
+/// The released UI folder: `V3_UI_ROOT`, else `ui/` in the app root.
+pub fn release_ui_root() -> PathBuf {
+    std::env::var_os("V3_UI_ROOT").map_or_else(
+        || webagent_configuration::paths::app().join("ui"),
+        PathBuf::from,
+    )
+}
+
+/// The released `web/` folder: `V3_WEB_ROOT`, else beside the released UI root, so an
+/// installation that sets only `V3_UI_ROOT` keeps working. The path is only computed, never
+/// read from `ui/`, so `web/` serves with no `ui/` folder on disk.
+pub fn release_web_root() -> PathBuf {
+    std::env::var_os("V3_WEB_ROOT")
+        .map_or_else(|| release_ui_root().with_file_name("web"), PathBuf::from)
+}
+
+/// The source checkout's own `web/` folder, served while live UI editing is on.
+pub fn checkout_web_root() -> PathBuf {
+    webagent_configuration::paths::checkout().join("web")
 }
 
 /// Decodes `%XX` escapes as the file server does; malformed escapes stay as written.
@@ -117,8 +133,8 @@ struct CatalogFile {
 
 /// The main pages listed in `web/page-catalog.json`, plus the administrator ones when
 /// `administrator` is true; administrator pages carry `"admin": true`.
-pub fn discover(ui: &Path, administrator: bool) -> Result<Value, String> {
-    let file = web_root(ui).join(PAGE_CATALOG);
+pub fn discover(web: &Path, administrator: bool) -> Result<Value, String> {
+    let file = web.join(PAGE_CATALOG);
     let text = fs::read_to_string(&file).map_err(|e| format!("Cannot read page catalog: {e}"))?;
     let listed: CatalogFile =
         serde_json::from_str(&text).map_err(|e| format!("Invalid {}: {e}", file.display()))?;
@@ -239,9 +255,8 @@ async fn app_shell(index: PathBuf) -> Response {
     }
 }
 
-pub fn routes<S: Clone + Send + Sync + 'static>(ui: &Path) -> Router<S> {
+pub fn routes<S: Clone + Send + Sync + 'static>(ui: &Path, web: &Path) -> Router<S> {
     // `/app`, the landing page at `/` and the setup page are all files in `web/`.
-    let web = web_root(ui);
     let (index, landing) = (web.join("index.html"), web.join("landing/landing.html"));
     Router::new()
         .route("/app", get(move || app_shell(index.clone())))
@@ -270,7 +285,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>(ui: &Path) -> Router<S> {
         .nest_service("/ui", ui_files(ui))
         // The new shell is served only at `/app`: its file is not a second address for it.
         .route("/web/index.html", get(|| async { StatusCode::NOT_FOUND }))
-        .nest_service("/web", web_files(&web_root(ui)))
+        .nest_service("/web", web_files(web))
 }
 
 /// UI settings files live in `config/ui/` (read live, checkout first), served at
@@ -351,11 +366,11 @@ fn web_files(web: &Path) -> tower::util::MapRequest<ServeDir, Strip> {
 
 /// Package availability is supplied by Extensions; Webapp validates descriptors and assets.
 pub fn catalog(
-    ui: &Path,
+    web: &Path,
     administrator: bool,
     packages: impl IntoIterator<Item = (String, std::path::PathBuf)>,
 ) -> Result<Value, String> {
-    let mut catalog = discover(ui, administrator)?;
+    let mut catalog = discover(web, administrator)?;
     // Package-owned assets disappear with their package; the shell has no module engine imports.
     for (id, folder) in packages {
         let descriptor = folder.join("page.json");
@@ -457,7 +472,7 @@ mod tests {
         assert_eq!(config["admin_database_encryption"]["enabled"], false);
         for text in ["first edit", "saved edit"] {
             fs::write(root.path().join("web/index.html"), text).unwrap();
-            let response = routes::<()>(&ui)
+            let response = routes::<()>(&ui, &ui.with_file_name("web"))
                 .oneshot(
                     Request::builder()
                         .uri("/app")
@@ -494,7 +509,7 @@ mod tests {
             ("/ui/vibrate/vibrate.js", StatusCode::OK),
         ] {
             for encoding in ["identity", "gzip, br"] {
-                let response = routes::<()>(ui.path())
+                let response = routes::<()>(ui.path(), &ui.path().with_file_name("web"))
                     .oneshot(
                         Request::builder()
                             .uri(path)
@@ -509,6 +524,53 @@ mod tests {
         }
     }
 
+    /// `web/` serves the landing page, shell, setup page, files and page catalog by itself:
+    /// the `ui/` folder named in the router does not exist on disk.
+    #[tokio::test]
+    async fn web_serves_with_no_ui_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let web = root.path().join("elsewhere");
+        for (file, body) in [
+            ("index.html", "<head><title>WebAgent</title></head>shell"),
+            (
+                "landing/landing.html",
+                "<head><title>WebAgent</title></head>landing",
+            ),
+            ("setup/setup.html", "setup"),
+            ("chat/a.js", "chat"),
+            (PAGE_CATALOG, r#"{"pages":[{"id":"wiki","label":"Wiki"}]}"#),
+        ] {
+            fs::create_dir_all(web.join(file).parent().unwrap()).unwrap();
+            fs::write(web.join(file), body).unwrap();
+        }
+        let ui = root.path().join("ui");
+        assert!(!ui.exists());
+        for (uri, status, needle) in [
+            ("/", StatusCode::OK, "landing"),
+            ("/app", StatusCode::OK, "shell"),
+            ("/setup.html", StatusCode::OK, "setup"),
+            ("/web/chat/a.js", StatusCode::OK, "chat"),
+            ("/web/index.html", StatusCode::NOT_FOUND, ""),
+            ("/ui/chat/a.js", StatusCode::NOT_FOUND, ""),
+        ] {
+            let response = routes::<()>(&ui, &web)
+                .oneshot(
+                    Request::builder()
+                        .uri(uri)
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status, "{uri}");
+            let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+                .await
+                .unwrap();
+            assert!(String::from_utf8_lossy(&body).contains(needle), "{uri}");
+        }
+        assert_eq!(discover(&web, false).unwrap()["main"][0]["id"], "wiki");
+    }
+
     #[tokio::test]
     async fn web_files_are_served_from_the_folder_beside_ui() {
         let root = tempfile::tempdir().unwrap();
@@ -518,7 +580,7 @@ mod tests {
         fs::write(ui.join("chat/a.js"), "old").unwrap();
         fs::write(root.path().join("web/chat/a.js"), "new").unwrap();
         for (path, body) in [("/ui/chat/a.js", "old"), ("/web/chat/a.js", "new")] {
-            let response = routes::<()>(&ui)
+            let response = routes::<()>(&ui, &ui.with_file_name("web"))
                 .oneshot(
                     Request::builder()
                         .uri(path)
@@ -566,7 +628,7 @@ mod tests {
         )
         .unwrap();
         for uri in ["/web/index.html", "/web/"] {
-            let response = routes::<()>(&ui)
+            let response = routes::<()>(&ui, &ui.with_file_name("web"))
                 .oneshot(
                     Request::builder()
                         .uri(uri)
@@ -578,7 +640,7 @@ mod tests {
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
         }
         for uri in ["/", "/app", "/robots.txt", "/sitemap.xml"] {
-            let response = routes::<()>(&ui)
+            let response = routes::<()>(&ui, &ui.with_file_name("web"))
                 .oneshot(
                     Request::builder()
                         .uri(uri)
@@ -619,7 +681,7 @@ mod tests {
         let root = catalog_root(
             r#"{"pages":[{"id":"later","label":"later","order":8},{"id":"first","label":"first","order":1}]}"#,
         );
-        let pages = discover(&root.path().join("ui"), false).unwrap();
+        let pages = discover(&root.path().join("web"), false).unwrap();
         assert_eq!(pages["main"][0]["id"], "first");
         assert_eq!(pages["main"][1]["id"], "later");
         assert_eq!(pages["main"][1]["admin"], false);
@@ -635,7 +697,7 @@ mod tests {
         ] {
             let root = catalog_root(listed);
             assert!(
-                discover(&root.path().join("ui"), false).is_err(),
+                discover(&root.path().join("web"), false).is_err(),
                 "{listed}"
             );
         }
@@ -647,7 +709,7 @@ mod tests {
             r#"{"pages":[{"id":"agents","label":"agents","order":1},
                 {"id":"builds","label":"builds","order":2,"admin":true}]}"#,
         );
-        let ui = root.path().join("ui");
+        let ui = root.path().join("web");
         let ids = |pages: Value| -> Vec<String> {
             pages["main"]
                 .as_array()
@@ -717,7 +779,7 @@ mod package_tests {
         .unwrap();
         let packages = vec![("demo".into(), package.path().to_path_buf())];
         assert_eq!(
-            catalog(&root.path().join("ui"), false, packages.clone()).unwrap()["main"][0]["entry"],
+            catalog(&root.path().join("web"), false, packages.clone()).unwrap()["main"][0]["entry"],
             "/api/v3/modules/demo/assets/page.js"
         );
         let response = module_asset(package.path(), "page.js").await;
@@ -733,7 +795,7 @@ mod package_tests {
         )
         .unwrap();
         assert!(
-            catalog(&root.path().join("ui"), false, packages).unwrap()["main"]
+            catalog(&root.path().join("web"), false, packages).unwrap()["main"]
                 .as_array()
                 .unwrap()
                 .is_empty()

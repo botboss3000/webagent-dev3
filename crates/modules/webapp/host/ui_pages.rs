@@ -73,11 +73,20 @@ pub(super) async fn live_ui(
         || path.starts_with("/ui/")
         || path.starts_with("/web/")
     {
-        if let Some(ui) = webagent_webapp::configuration::live_root(
-            Path::new(webagent_webapp::configuration::LIVE_SETTINGS),
+        let settings = Path::new(webagent_webapp::configuration::LIVE_SETTINGS);
+        let live_ui = webagent_webapp::configuration::live_root(
+            settings,
             &webagent_configuration::paths::checkout().join("ui"),
-        ) {
-            return webagent_webapp::pages::routes(&ui)
+        );
+        let live_web = webagent_webapp::configuration::live_root(
+            settings,
+            &webagent_webapp::pages::checkout_web_root(),
+        );
+        // `web/` is live on its own: it needs no live `ui/` folder beside it.
+        if live_ui.is_some() || live_web.is_some() {
+            let ui = live_ui.unwrap_or_else(webagent_webapp::pages::release_ui_root);
+            let web = live_web.unwrap_or_else(webagent_webapp::pages::release_web_root);
+            return webagent_webapp::pages::routes(&ui, &web)
                 .oneshot(request)
                 .await
                 .expect("infallible UI router");
@@ -89,32 +98,25 @@ pub async fn catalog(
     State(app): State<crate::App>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    let ui = webagent_webapp::configuration::live_root(
+    let web = webagent_webapp::configuration::live_root(
         Path::new(webagent_webapp::configuration::LIVE_SETTINGS),
-        &webagent_configuration::paths::checkout().join("ui"),
+        &webagent_webapp::pages::checkout_web_root(),
     )
-    .unwrap_or_else(|| {
-        std::path::PathBuf::from(std::env::var("V3_UI_ROOT").unwrap_or_else(|_| {
-            webagent_configuration::paths::app()
-                .join("ui")
-                .to_string_lossy()
-                .into_owned()
-        }))
-    });
-    catalog_at(&app, &headers, &ui).await
+    .unwrap_or_else(webagent_webapp::pages::release_web_root);
+    catalog_at(&app, &headers, &web).await
 }
-/// The main page catalog under `ui`; administrator pages only for a signed-in administrator.
+/// The main page catalog in `web`; administrator pages only for a signed-in administrator.
 async fn catalog_at(
     app: &crate::App,
     headers: &HeaderMap,
-    ui: &Path,
+    web: &Path,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let administrator = administrator_browser(app, headers).await;
     let packages = crate::modules::package_ids()
         .into_iter()
         .filter(|id| crate::modules::available(id))
         .filter_map(|id| crate::modules::package_root(&id).map(|root| (id.to_owned(), root)));
-    webagent_webapp::pages::catalog(ui, administrator, packages)
+    webagent_webapp::pages::catalog(web, administrator, packages)
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
@@ -186,14 +188,11 @@ mod preview {
     /// Symlinks are never followed.
     pub(super) fn variant_file(root: &Path, request_path: &str) -> Option<PathBuf> {
         let (mut file, relative) = match request_path {
-            "/app" => (webagent_webapp::pages::web_root(root), "index.html"),
+            "/app" => (root.with_file_name("web"), "index.html"),
             "/web/index.html" => return None,
             path => match path.strip_prefix("/ui/") {
                 Some(relative) => (root.to_path_buf(), relative),
-                None => (
-                    webagent_webapp::pages::web_root(root),
-                    path.strip_prefix("/web/")?,
-                ),
+                None => (root.with_file_name("web"), path.strip_prefix("/web/")?),
             },
         };
         for part in relative.split('/') {
@@ -539,7 +538,7 @@ mod administrator_pages_tests {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        let response = webagent_webapp::pages::routes::<crate::App>(ui)
+        let response = webagent_webapp::pages::routes::<crate::App>(ui, &ui.with_file_name("web"))
             .layer(axum::middleware::from_fn_with_state(app.clone(), live_ui))
             .with_state(app.clone())
             .oneshot(request.body(Body::empty()).unwrap())
@@ -562,7 +561,9 @@ mod administrator_pages_tests {
                 value.parse().unwrap(),
             );
         }
-        let Json(catalog) = catalog_at(app, &map, ui).await.unwrap();
+        let Json(catalog) = catalog_at(app, &map, &ui.with_file_name("web"))
+            .await
+            .unwrap();
         catalog["main"]
             .as_array()
             .unwrap()

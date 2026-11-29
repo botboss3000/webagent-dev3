@@ -294,17 +294,10 @@ pub(super) async fn page(
     let origin = args.get("origin").map(String::as_str).unwrap_or("");
     allowed(&app, &id, origin).await?;
     widget_serves(&app, &id).await?;
-    let root = std::env::var("V3_UI_ROOT").unwrap_or_else(|_| {
-        webagent_configuration::paths::app()
-            .join("ui")
-            .to_string_lossy()
-            .into_owned()
-    });
-    let live =
-        webagent_webapp::pages::web_root(&webagent_configuration::paths::checkout().join("ui"));
-    let root = webagent_webapp::pages::web_root(std::path::Path::new(&root))
+    let root = webagent_webapp::pages::release_web_root()
         .to_string_lossy()
         .into_owned();
+    let live = webagent_webapp::pages::checkout_web_root();
     let root = if webagent_webapp::configuration::app_settings(std::path::Path::new(
         webagent_webapp::configuration::LIVE_SETTINGS,
     ))

@@ -586,12 +586,8 @@ pub(super) fn router(app: App) -> Router {
         // Dependency scan card: administrators only, 404 to everyone else.
         .merge(supply_chain::router(&app))
         .route_layer(middleware::from_fn_with_state(app.clone(), auth));
-    let ui = std::env::var("V3_UI_ROOT").unwrap_or_else(|_| {
-        webagent_configuration::paths::app()
-            .join("ui")
-            .to_string_lossy()
-            .into_owned()
-    });
+    let ui = webagent_webapp::pages::release_ui_root();
+    let web = webagent_webapp::pages::release_web_root();
     Router::new().merge(event_aliases).route("/api/v3/pages/catalog",get(ui_pages::catalog))
         .route("/embed/{id}",get(embed::page))
         .route("/wiki",get(wiki::public_index))
@@ -639,7 +635,7 @@ pub(super) fn router(app: App) -> Router {
                 };
             (if healthy{StatusCode::OK}else{StatusCode::SERVICE_UNAVAILABLE},Json(json!({"ready":healthy,"catalog_version":app.abilities.version()})))
         }))
-        .merge(webagent_webapp::pages::routes(std::path::Path::new(&ui)))
+        .merge(webagent_webapp::pages::routes(&ui, &web))
         .layer(middleware::from_fn_with_state(app.clone(), ui_pages::live_ui))
         .layer(DefaultBodyLimit::max(2*1024*1024))
         // A body that sends nothing for 30 s ends (each received frame restarts the timer).
