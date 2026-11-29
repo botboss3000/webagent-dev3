@@ -28,7 +28,7 @@ export function mountDictation({ composer, sessionId, client, note }) {
   let disposed = false;
   let level = 0;
 
-  // The mic pulses with the voice while recording: --mic-level (0–1) drives its red halo.
+  // The mic pulses with the voice while recording: --mic-level (0–1) sizes its red circle.
   function pulse(loudness) {
     const db = 20 * Math.log10(Math.max(loudness, 1e-6));
     const target = Math.min(1, Math.max(0, (db - FLOOR_DB) / (CEIL_DB - FLOOR_DB)));

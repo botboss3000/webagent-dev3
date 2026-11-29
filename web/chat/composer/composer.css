@@ -75,14 +75,30 @@
   max-width: none;
 }
 
-/* Dictation states (chat/session/dictation.js): red while listening, with a red halo that
-   pulses with the voice (--mic-level, 0–1, set per recorded block); a soft pulse while the
-   microphone opens or the transcript finishes. */
+/* Dictation states (chat/session/dictation.js). While listening, a solid red circle sits behind
+   a white mic: in silence it just covers the icon, and it grows with the voice (--mic-level,
+   0–1, set per recorded block) up to the button's own edge, never past it. A soft pulse while
+   the microphone opens or the transcript finishes. */
+.composer-btn-mic {
+  position: relative;
+}
+
+.composer-btn-mic > svg {
+  position: relative;
+}
+
+.composer-btn-mic.recording::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--mic-fill, var(--danger));
+  transform: scale(calc(0.62 + var(--mic-level, 0) * 0.38));
+  transition: transform 0.08s linear;
+}
+
 .composer-btn-mic.recording {
-  color: var(--danger);
-  box-shadow: 0 0 0 calc(2px + var(--mic-level, 0) * 8px)
-    rgba(var(--danger-rgb), calc(0.14 + var(--mic-level, 0) * 0.26));
-  transition: box-shadow 0.08s linear, color 0.12s ease;
+  color: #fff;
 }
 
 .composer-btn-mic.transcribing {
@@ -93,6 +109,12 @@
 .composer-btn-mic.lagging {
   color: var(--warning);
   animation: composer-mic-busy 1s ease-in-out infinite;
+}
+
+/* Lagging while recording: the circle turns orange and the mic stays white on it. */
+.composer-btn-mic.recording.lagging {
+  --mic-fill: var(--warning);
+  color: #fff;
 }
 
 @keyframes composer-mic-busy {
