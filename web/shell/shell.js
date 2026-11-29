@@ -245,7 +245,7 @@ function renderNav() {
 function markActive() {
   for (const item of document.querySelectorAll('.nav-item')) {
     const href = item.dataset.href || '';
-    const active = href.startsWith('#') ? href === state.route : false;
+    const active = href.startsWith('#') && href.slice(1) === state.route;
     item.classList.toggle('active', active);
     if (active) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');

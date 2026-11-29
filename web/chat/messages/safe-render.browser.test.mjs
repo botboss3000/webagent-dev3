@@ -69,6 +69,7 @@ function render(page, role, text, libs = true) {
         text: node.textContent, html: node.innerHTML, children: node.childElementCount, pwned: window.__pwned,
         scripts: node.querySelectorAll('script').length,
         active: node.querySelectorAll('script,iframe,object,embed,base,meta,link,style').length,
+        styled: node.querySelectorAll('[style]').length,
         handlers, badUrls: urls.filter((u) => /^\s*(javascript|vbscript|data):/i.test(u)),
       };
     }
@@ -126,6 +127,15 @@ test('assistant Markdown: onerror, onclick, onload and similar attributes are st
       '![x](x" onerror="window.__pwned=1)',
       '<math><mtext><img src=x onerror="window.__pwned=1"></mtext></math>',
     ]) clean(await render(page, 'agent', text));
+  });
+});
+
+test('assistant Markdown: style attributes are stripped (no layout overlay)', async () => {
+  await withPage(async (page) => {
+    for (const text of ['<div style="position:fixed;inset:0">cover</div>', 'a <span style="position:fixed;inset:0">x</span>', '<a href="https://example.test" style="position:fixed;inset:0">x</a>']) {
+      const r = await render(page, 'agent', text);
+      assert.equal(r.styled, 0, `no style attribute: ${r.html}`);
+    }
   });
 });
 

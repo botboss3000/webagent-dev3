@@ -90,11 +90,8 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
   });
 }
 
-// Known gap, reported to the ui-retire orchestrator: web/shell/shell.js markActive() compares an entry's
-// '#/agents/alpha' href with state.route, which carries no '#', so no sidebar entry is ever marked
-// current. Marked todo so it stays visible without failing the run; drop the todo flag once markActive
-// compares like with like.
-test('the sidebar marks the open agent as the current page', { todo: 'web/shell/shell.js markActive never matches (href has # and the route does not)' }, async () => {
+// markActive() compares an entry's '#/agents/alpha' href with state.route (no '#'): the open page's entry is current.
+test('the sidebar marks the open agent as the current page', async () => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(5000);
   await page.goto(`http://127.0.0.1:${server.address().port}/web/index.html#/agents/beta`);

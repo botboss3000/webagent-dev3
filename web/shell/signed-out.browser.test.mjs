@@ -13,7 +13,7 @@ import path from 'node:path';
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
-const GATE_CALLS = new Set(['/api/v3/auth/setup-status', '/api/v3/auth/me']);
+const GATE_CALLS = new Set(['/api/v3/auth/setup-status', '/api/v3/auth/me', '/api/v3/auth/passkeys/login/options']);
 const apiCalls = [];
 
 const server = createServer(async (request, response) => {

@@ -273,11 +273,8 @@ test('scrolling past a mini transcript end continues in the transcript behind it
  assert.equal(end.panel,0,'the panel stays at its own start');
 });
 
-// Known gap, reported to the ui-retire orchestrator: the old chat message view sanitized Markdown with
-// FORBID_ATTR:['style']; web/chat/messages/text.js calls DOMPurify.sanitize with its defaults, so a hostile
-// reply can keep style="..." (layout overlay) on its elements. Marked todo so the gap stays visible
-// without failing the run; remove the todo flag once text.js forbids the style attribute again.
-test('chat bubbles strip style attributes from agent Markdown',{todo:'web/chat/messages/text.js sanitizes without FORBID_ATTR style'},async t=>{
+// A hostile reply must not keep style="..." (a layout overlay) on its elements: text.js forbids the attribute.
+test('chat bubbles strip style attributes from agent Markdown',async t=>{
  const p=await fixture(t);
  await p.addScriptTag({url:'/web/vendor/marked.min.js'});
  await p.addScriptTag({url:'/web/vendor/purify.min.js'});
