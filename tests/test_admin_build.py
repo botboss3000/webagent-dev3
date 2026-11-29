@@ -1077,10 +1077,10 @@ class BuildTests(unittest.TestCase):
         for ui_only in (False, True):
             with self.subTest(ui_only=ui_only):
                 self.runner.hot_assets=ui_only
-                self.runner.blob=context(extra={"v3/ui/index.html":"<main>baseline</main>"})
+                self.runner.blob=context(extra={"v3/web/index.html":"<main>baseline</main>"})
                 task_id="staging-gate-"+str(ui_only)
                 task=self.call("v3_build_work",dict(action="begin",task_id=task_id,summary="gate",mode="isolated"))
-                path=Path(task["workspace_path"])/("ui/index.html" if ui_only else "README.md")
+                path=Path(task["workspace_path"])/("web/index.html" if ui_only else "README.md")
                 path.write_text("<main>edited</main>" if ui_only else "runtime edit")
                 digest=self.call("v3_build_work",dict(action="status",task_id=task_id))["own"][0]["workspace_inputs_sha256"]
                 self.runner.calls.clear()
@@ -1093,7 +1093,7 @@ class BuildTests(unittest.TestCase):
 
     def test_stable_asset_mount_and_atomic_pointer(self):
         root = self.state / "asset-fixture"
-        blob = context(extra={"v3/ui/index.html": "<main>ready</main>",
+        blob = context(extra={"v3/web/index.html": "<main>ready</main>",
                               "v3/ui/app.js": "export {}",
                               "ui/shared/css/app1.css": "body {}"})
         first = str(uuid.uuid4())
@@ -1601,7 +1601,7 @@ class BuildTests(unittest.TestCase):
 
     def test_full_release_freezes_assets_once_after_concurrent_rebase(self):
         """Concurrent asset publication must survive one final immutable freeze."""
-        self.runner.blob=context(extra={"v3/ui/index.html":"<html>fixture</html>"})
+        self.runner.blob=context(extra={"v3/web/index.html":"<html>fixture</html>"})
         bootstrap = self.call("v3_build_work", {"action": "begin", "task_id": "bootstrap-ui",
             "summary": "Migrate asset mount", "mode": "isolated"})
         first_file = Path(bootstrap["workspace_path"], "src/bootstrap.rs")

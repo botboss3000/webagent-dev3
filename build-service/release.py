@@ -777,7 +777,7 @@ def stage_assets(root, job_id, blob, validate):
     """Freeze the tested source, including served UI and workspace templates."""
     uuid.UUID(job_id)
     files = entries(blob, validate)
-    if "v3/ui/index.html" not in files:
+    if "v3/web/index.html" not in files:
         raise ValueError("UI release has no application entrypoint")
     if root.is_symlink():
         raise ValueError("asset root symlink forbidden")

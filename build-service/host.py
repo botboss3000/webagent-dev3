@@ -221,6 +221,8 @@ HOT_OPERATIONS={"ui_deploy","index_deploy","plugin_deploy"}
 # Limit no-compile publication to UI assets and ability metadata paths.
 def hot_source_path(path):return path.startswith(UI_SOURCE_PREFIXES)or ability_asset_path(path) or (path.startswith("v3/config/") and path.endswith(".json")) or path=="v3/src/engine/tools/administrator-schemas.json" or path=="v3/tests/test_codebase_plugin.py"
 
+# Rust tests read these files from the source tree. fixtures_tests.rs still reads ui/chat/chat_ui.json; stream W4
+# of the ui/ retirement moves it and then replaces this entry with the new path.
 RUST_UI_FIXTURES = {"v3/ui/chat/chat_ui.json"}
 ASSET_ROOT = STATE / "ui-assets"
 TARGETS = (CONFIG["api_container"], CONFIG["loop_container"])
@@ -2067,7 +2069,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         except (OSError, ValueError, KeyError, TypeError):
             enabled = False
         if enabled:
-            self.promote_checkout(before, after, [p for p in changed if p.startswith(UI_SOURCE_PREFIX)], base)
+            self.promote_checkout(before, after, [p for p in changed if p.startswith(UI_SOURCE_PREFIXES)], base)
         return enabled
 
     def checkout_matches(self, blob, changed):

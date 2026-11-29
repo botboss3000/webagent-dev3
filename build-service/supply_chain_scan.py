@@ -2,7 +2,7 @@
 """Report known vulnerabilities and package lists (SBOM) for the deployed v3 release.
 
 Scans the running v3 images, the release's Cargo.lock and its copied UI libraries
-(ui/vendor/package-lock.json, checked against each file's own version header) with a digest-pinned Trivy
+(web/vendor/package-lock.json, checked against each file's own version header) with a digest-pinned Trivy
 whenever the deployed images change, and at least weekly against a fresh advisory
 database. Report-only: it never blocks, rebuilds or restarts anything.
 Reports: /home/ar/webagent-dev3/supply-chain/reports/<time>/, newest summary at latest.json.
@@ -30,20 +30,24 @@ KEEP = 20
 SKIP_DIRS = "opt/optimization-cargo"
 # UI libraries copied into the repository (no package manager): their versions are recorded in
 # an npm-format lockfile so Trivy matches npm advisories; each file's licence header must agree.
-UI_LOCK = "ui/vendor/package-lock.json"
-UI_FILES = {"marked": "ui/vendor/marked.min.js", "dompurify": "ui/vendor/purify.min.js",
-            "lucide": "ui/vendor/lucide/lucide.min.js"}
+# The libraries live in web/vendor.
+UI_TREES = ("web/vendor",)
+UI_FILES = {"marked": "marked.min.js", "dompurify": "purify.min.js", "lucide": "lucide/lucide.min.js"}
 
 
 def ui_versions(release):
-    """Recorded versions against the versions in the files' headers; mismatches are reported."""
-    lock = Path(release) / UI_LOCK
-    if not lock.is_file():
-        return None, {"missing": UI_LOCK}
+    """Recorded versions against the versions in the files' headers; mismatches are reported.
+
+    Returns (lock path, check) where check names the vendor folder it read as "folder"."""
+    folder = next((t for t in UI_TREES if (Path(release) / t / "package-lock.json").is_file()), None)
+    if folder is None:
+        return None, {"missing": UI_TREES[0] + "/package-lock.json"}
+    lock = Path(release) / folder / "package-lock.json"
     recorded = {name.removeprefix("node_modules/"): entry.get("version")
                 for name, entry in json.loads(lock.read_text()).get("packages", {}).items() if name}
-    check = {"recorded": recorded, "mismatch": []}
-    for name, path in UI_FILES.items():
+    check = {"recorded": recorded, "mismatch": [], "folder": folder}
+    for name, relative in UI_FILES.items():
+        path = f"{folder}/{relative}"
         file = Path(release) / path
         head = file.read_bytes()[:400].decode("utf-8", "replace") if file.is_file() else ""
         found = re.search(rf"(?i)\b{name}\s+v?(\d+\.\d+\.\d+)", head)
@@ -139,7 +143,7 @@ def main():
               [(cargo_lock, "/src/Cargo.lock")])
         if ui_lock:
             trivy(["fs", "--skip-db-update", "--scanners", "vuln", "--format", "json", "/src"], folder / "ui.json",
-                  [(ui_lock, f"/src/{UI_LOCK}")])
+                  [(ui_lock, f"/src/{ui_check['folder']}/package-lock.json")])
         scanned = {}
         for role, image in images.items():
             if role in OPTIONAL_CONTAINERS and image in scanned:

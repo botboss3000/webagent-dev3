@@ -40,7 +40,7 @@ def main():
  argv=["docker","run","-d","--name",name,"--restart","unless-stopped","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges:true","--pids-limit",str(c["api_pids_limit"]),"--memory","2g","--cpus","2"]
  if role=="api":
   argv+=["--cap-add","CHOWN","--cap-add","FOWNER","--cap-add","SETUID","--cap-add","SETGID","--cap-add","KILL","--publish",c["bind_address"]+":"+str(c["port"])+":8080"]
-  mounts += [(root,"/code",False),(root/"ui","/opt/v3/ui",True)]
+  mounts += [(root,"/code",False)]+([(root/"ui","/opt/v3/ui",True)] if (root/"ui").is_dir() else [])
  else:
   gate=Path(live["/runtime/gate"]);gate.mkdir(exist_ok=True);mounts += [(gate,"/runtime/gate",False),(root/"plugins","/code/plugins",True)]+([(root/"abilities","/code/abilities",True)] if (root/"abilities").is_dir() else [])
  for source,target,ro in mounts:argv+=["--mount","type=bind,src="+str(source)+",dst="+target+(",readonly" if ro else "")]

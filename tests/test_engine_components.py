@@ -261,7 +261,7 @@ class EngineTests(unittest.TestCase):
         release=importlib.util.module_from_spec(spec);spec.loader.exec_module(release)
         with tempfile.TemporaryDirectory()as temporary:
             root=Path(temporary);job=str(uuid.uuid4());manifest=engine.ROOT+engine.ID+"/component.json"
-            files={"v3/ui/index.html":(0o644,b"fixture"),manifest:(0o644,json.dumps(self.descriptor()).encode())};blob=release.archive(files,lambda _:None)
+            files={"v3/web/index.html":(0o644,b"fixture"),manifest:(0o644,json.dumps(self.descriptor()).encode())};blob=release.archive(files,lambda _:None)
             generation=release.stage_assets(root,job,blob,lambda _:None);artifact=root/"artifacts/key";artifact.mkdir(parents=True);binary=artifact/engine.BINARY;binary.write_bytes(b"fixture")
             output={"package":engine.ID,"build_key":"key","artifact_sha256":hashlib.sha256(binary.read_bytes()).hexdigest()};engine.seal(generation,[output],root)
             self.assertEqual(release.stage_assets(root,job,blob,lambda _:None),generation)

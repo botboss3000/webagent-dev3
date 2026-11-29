@@ -15,7 +15,7 @@ import test_admin_build as fixtures
 class PreparedRunner(fixtures.FakeRunner):
     def __init__(self,assets):
         super().__init__();self.assets=assets;self.hot_assets=True
-        self.blob=fixtures.context(extra={"v3/ui/index.html":"<main>fixture</main>\n","v3/plugins/engine/fixture/component.json":json.dumps({"artifact_sha256":"1"*64}),"v3/src/main.rs":"fn main() {}\n","v3/ui/probe/a.css":"body {}\n","v3/ui/probe/b.css":"main {}\n"})
+        self.blob=fixtures.context(extra={"v3/web/index.html":"<main>fixture</main>\n","v3/plugins/engine/fixture/component.json":json.dumps({"artifact_sha256":"1"*64}),"v3/src/main.rs":"fn main() {}\n","v3/ui/probe/a.css":"body {}\n","v3/ui/probe/b.css":"main {}\n"})
         self.seal_descriptors=False;self.after_activation=None;self.barrier=None;self.prepared=[];self.once=set();self.guard=threading.Lock()
         self.asset_id=str(uuid.uuid4())
         self._stage(self.blob,self.asset_id,self.assets)

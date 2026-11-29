@@ -615,8 +615,8 @@ class PluginStagingRebaseTests(unittest.TestCase):
   with tempfile.TemporaryDirectory()as temporary:
    root=Path(temporary);runner=fixtures.FakeRunner();runner.hot_assets=True
    broker=fixtures.host.Broker(root/"jobs",runner);broker.scheduler.mode="enforce"
-   original=fixtures.context(extra={"v3/ui/index.html":"entry","v3/abilities/Developer/probe/probe.skill.md":"beta"})
-   rebased=fixtures.context(extra={"v3/ui/index.html":"entry","v3/abilities/Developer/probe/probe.skill.md":"beta","v3/abilities/Developer/other/other.skill.md":"alpha"})
+   original=fixtures.context(extra={"v3/web/index.html":"entry","v3/abilities/Developer/probe/probe.skill.md":"beta"})
+   rebased=fixtures.context(extra={"v3/web/index.html":"entry","v3/abilities/Developer/probe/probe.skill.md":"beta","v3/abilities/Developer/other/other.skill.md":"alpha"})
    job={"job_id":str(uuid.uuid4()),"operation":"plugin_deploy","status":"queued",
         "lease_until":time.time()+120,"created_at":time.time(),"release_root":str(root/"frozen"),"inputs_sha256":fixtures.host.context_digest(original)[0]}
    broker.jobs[job["job_id"]]=job;compile_roots=[]
