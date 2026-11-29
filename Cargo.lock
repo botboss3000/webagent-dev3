@@ -2534,6 +2534,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-cloudflare"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+]
+
+[[package]]
 name = "webagent-configuration"
 version = "0.1.0"
 dependencies = [
@@ -3079,6 +3087,7 @@ dependencies = [
  "webagent-capability-context",
  "webagent-capability-contracts",
  "webagent-chat",
+ "webagent-cloudflare",
  "webagent-configuration",
  "webagent-context-assembly",
  "webagent-context-assets",

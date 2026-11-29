@@ -116,6 +116,8 @@ use webagent_files::attachments;
 mod account_catalog;
 #[path = "../crates/modules/browser/host/browser.rs"]
 mod browser;
+#[path = "../crates/modules/cloudflare/host/cloudflare.rs"]
+mod cloudflare;
 #[path = "engine/context/assembly.rs"]
 mod context_assembly;
 #[path = "engine/context/assets.rs"]

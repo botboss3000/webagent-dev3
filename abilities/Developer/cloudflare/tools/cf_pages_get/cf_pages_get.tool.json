@@ -1,0 +1,46 @@
+{
+  "name": "cf_pages_get",
+  "description": "Read one Cloudflare Pages project's settings and its ten latest deployments.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "project": {
+        "type": "string",
+        "maxLength": 63
+      }
+    },
+    "required": [
+      "project"
+    ],
+    "additionalProperties": false
+  },
+  "retention": {
+    "output": "disposable"
+  },
+  "match": {
+    "examples": [
+      "show my pages project",
+      "when was my site last deployed"
+    ],
+    "keywords": [
+      "cloudflare",
+      "pages",
+      "project",
+      "deployment"
+    ]
+  }
+}

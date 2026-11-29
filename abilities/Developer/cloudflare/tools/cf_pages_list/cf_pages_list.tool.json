@@ -1,0 +1,40 @@
+{
+  "name": "cf_pages_list",
+  "description": "List Cloudflare Pages projects with subdomains, domains, branch, source type and latest deployment.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "retention": {
+    "output": "disposable"
+  },
+  "match": {
+    "examples": [
+      "list my Cloudflare pages sites",
+      "which pages projects do I have"
+    ],
+    "keywords": [
+      "cloudflare",
+      "pages",
+      "sites",
+      "projects"
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "embed_max_files": 2000,
+  "embed_max_depth": 12,
+  "embed_max_diff_bytes": 32768,
+  "snippet_max_bytes": 65536,
+  "pages_max_files": 20000,
+  "pages_max_file_mib": 25,
+  "upload_batch_bytes": 52428800,
+  "deploy_poll_seconds": 120,
+  "kv_inline_bytes": 262144,
+  "d1_max_rows": 1000,
+  "d1_max_mib": 1,
+  "tail_seconds": 60,
+  "tail_events": 200,
+  "requests_per_5m": 1000
+}

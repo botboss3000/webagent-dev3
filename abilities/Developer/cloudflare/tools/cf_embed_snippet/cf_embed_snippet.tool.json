@@ -1,0 +1,59 @@
+{
+  "name": "cf_embed_snippet",
+  "description": "Insert an HTML snippet into sandbox site files once, at the head, body end or a marked region.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "folder": {
+        "type": "string",
+        "maxLength": 512
+      },
+      "snippet": {
+        "type": "string",
+        "maxLength": 65536
+      },
+      "placement": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "pages": {
+        "type": "string",
+        "maxLength": 200
+      }
+    },
+    "required": [
+      "folder",
+      "snippet"
+    ],
+    "additionalProperties": false
+  },
+  "retention": {
+    "output": "log",
+    "tail_lines": 60,
+    "drop_input_fields": [
+      "snippet"
+    ]
+  },
+  "repeat_guard": {
+    "risk": "low"
+  },
+  "match": {
+    "examples": [
+      "add this widget snippet to my site",
+      "put the chat embed on every page"
+    ],
+    "keywords": [
+      "cloudflare",
+      "embed",
+      "snippet",
+      "widget",
+      "html"
+    ]
+  }
+}

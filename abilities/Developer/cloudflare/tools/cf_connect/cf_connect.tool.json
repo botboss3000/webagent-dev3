@@ -1,0 +1,37 @@
+{
+  "name": "cf_connect",
+  "description": "Verify the Cloudflare API token in the vault, list its accounts and cache them for account tools.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "retention": {
+    "output": "disposable"
+  },
+  "match": {
+    "examples": [
+      "connect to Cloudflare",
+      "check my Cloudflare token",
+      "which Cloudflare accounts do I have"
+    ],
+    "keywords": [
+      "cloudflare",
+      "connect",
+      "token",
+      "account"
+    ]
+  }
+}
