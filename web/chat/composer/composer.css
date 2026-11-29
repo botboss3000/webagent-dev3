@@ -76,10 +76,12 @@
 }
 
 /* Dictation states (chat/session/dictation.js). While listening, a solid red circle sits behind
-   a white mic: in silence it just covers the icon, and it grows with the voice (--mic-level,
+   a white mic: in silence it is --mic-rest-size across, and it grows with the voice (--mic-level,
    0–1, set per recorded block) up to the button's own edge, never past it. A soft pulse while
    the microphone opens or the transcript finishes. */
 .composer-btn-mic {
+  /* The recording circle's diameter in silence; it grows from here to the button's edge. */
+  --mic-rest-size: 15px;
   position: relative;
   isolation: isolate;
 }
@@ -95,13 +97,17 @@
 .composer-btn.composer-btn-mic.recording::before {
   content: '';
   position: absolute;
-  inset: 0;
+  inset: auto;
+  top: 50%;
+  left: 50%;
+  width: calc(var(--mic-rest-size) + var(--mic-level, 0) * (100% - var(--mic-rest-size)));
+  aspect-ratio: 1;
   z-index: 0;
   opacity: 1;
   border-radius: 50%;
   background: var(--mic-fill, var(--danger));
-  transform: scale(calc(0.62 + var(--mic-level, 0) * 0.38));
-  transition: transform 0.08s linear;
+  transform: translate(-50%, -50%);
+  transition: width 0.08s linear;
 }
 
 .composer-btn-mic.recording {
