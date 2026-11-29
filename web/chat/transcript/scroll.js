@@ -2,10 +2,10 @@
 // near the top and the view then follows the newest text until you scroll yourself (anchor), a
 // long conversation draws only a window of its messages and remembers your place (window), and a
 // drag that starts over the header or composer scrolls the transcript too (gesture forward).
-// The three are the old chat's modules (ui/chat/core), given this chat's rows and settings.
-import { mountTranscriptAnchor } from '../../../ui/chat/core/transcript-anchor.js';
-import { mountTranscriptWindow } from '../../../ui/chat/core/transcript-window.js';
-import { forwardFooterGestures } from '../../../ui/chat/core/footer-gesture-forward.js';
+// The three are the old chat's modules (web/chat/core), given this chat's rows and settings.
+import { mountTranscriptAnchor } from '../core/transcript-anchor.js';
+import { mountTranscriptWindow } from '../core/transcript-window.js';
+import { forwardFooterGestures } from '../core/footer-gesture-forward.js';
 
 const CONFIG = '/config/web/chat/chat-scroll.json';
 let loaded;

@@ -1,8 +1,8 @@
 // An agent with no open session yet (no Main Chat): the first send creates one. The typed text
 // is kept as the new session's draft, the chat attaches to the session, and the draft is sent.
-import { createChatClient } from '../../../ui/chat/core/client.js';
-import { enterSubmits } from '../../../ui/chat/core/composer-enter.js';
-import { saveDraft } from '../../../ui/chat/core/composer-draft.js';
+import { createChatClient } from '../core/client.js';
+import { enterSubmits } from '../core/composer-enter.js';
+import { saveDraft } from '../core/composer-draft.js';
 
 /** Arms `surface` to create a session on first send; returns the disarm function. */
 export function armNewSession({ surface, composer, agentId, request, attach, note }) {

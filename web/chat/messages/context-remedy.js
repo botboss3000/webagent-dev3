@@ -1,7 +1,7 @@
 // A run that stopped because the context filled up can carry a fix an agent operator may approve:
 // raise this agent's compaction trigger. Operators approve or deny it on the card; anyone else is
 // told an operator was notified. Returns null for a notice without that fix.
-import { createChatAction } from '../../../ui/chat/core/chat-action-panel.js';
+import { createChatAction } from '../core/chat-action-panel.js';
 
 const count = (value) => Number(value || 0).toLocaleString('en-US');
 

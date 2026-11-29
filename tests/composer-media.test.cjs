@@ -6,8 +6,8 @@ class Element{
 }
 async function modules(extra={}){
  const context=vm.createContext({AbortController,Uint8Array,Int16Array,Float32Array,ArrayBuffer,Blob,setTimeout,clearTimeout,btoa:s=>Buffer.from(s,'binary').toString('base64'),crypto:require('node:crypto').webcrypto,...extra});
- const audio=new vm.SourceTextModule(fs.readFileSync(path.join(__dirname,'../ui/chat/controls/audio-capture.js'),'utf8'),{context});
- const media=new vm.SourceTextModule(fs.readFileSync(path.join(__dirname,'../ui/chat/controls/composer-media.js'),'utf8'),{context});
+ const audio=new vm.SourceTextModule(fs.readFileSync(path.join(__dirname,'../web/chat/controls/audio-capture.js'),'utf8'),{context});
+ const media=new vm.SourceTextModule(fs.readFileSync(path.join(__dirname,'../web/chat/controls/composer-media.js'),'utf8'),{context});
  await audio.link(()=>{});await audio.evaluate();await media.link(()=>audio);await media.evaluate();return{audio:audio.namespace,media:media.namespace};
 }
 test('PCM capture clamps samples, streams 0.2 s frames until finish, and cancels delayed microphone acquisition',async()=>{

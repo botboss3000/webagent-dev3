@@ -17,7 +17,7 @@ export function noticeRow(message, how, host = null) {
   const kind = kindOf(message);
   if (kind === 'background_update') {
     // The same row the legacy chat built: data-subagent-notices and data-notice-kinds are what
-    // the activity group (ui/chat/elements) looks for to fold these under its "N tool calls" summary
+    // the activity group (web/chat/elements) looks for to fold these under its "N tool calls" summary
     // and to count them as builds, background calls and sub-agents.
     const notices = message.platform_notice.notices.slice(0, how.max_rows || 20);
     const article = document.createElement('article');

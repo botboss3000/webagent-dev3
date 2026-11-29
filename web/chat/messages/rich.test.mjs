@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-globalThis.window = { marked: require('../../../ui/vendor/marked.min.js') };
+globalThis.window = { marked: require('../../vendor/marked.min.js') };
 const { parseMarkdown } = await import('./rich.js');
 
 const tex = (html) => [...html.matchAll(/data-tex="([^"]*)"/g)].map((m) => m[1]);

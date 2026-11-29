@@ -1,8 +1,8 @@
 // Shared-conversation controls (Share, Request help, Agent active), ported from
-// ui/chat/controls/shared-chat.js. The old copy placed its buttons through the old header config;
+// web/chat/controls/shared-chat.js. The old copy placed its buttons through the old header config;
 // this one returns them as `controls` and takes `statusHost`, the visible line its status text
 // goes in, so the new chat header and band place them.
-import {idlePaused} from '../../../ui/chat/core/idle-pause.js';
+import {idlePaused} from '../core/idle-pause.js';
 /** Mounts invitation, participation, and help controls from server state; button placement never grants permission. Mutations are guarded and use client request IDs, generation checks discard stale refreshes, and a visible-session timer refreshes every three seconds. panel.js drives open/refresh/disconnect/destroy. */
 export function mountSharedChat({root,statusHost,client,guard,note,issues,ensureSession,onState=()=>{}}){
   let session='',generation=0,state=null,busy=false,loading=null,destroyed=false;

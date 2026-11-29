@@ -7,7 +7,7 @@ import { mountComposer } from './composer/composer.js';
 import { mountMessages } from './messages/messages.js';
 import { connectSession } from './session/session.js';
 import { api } from '../shell/api.js';
-import { isLive, setFlagCatalog } from '../../ui/chat/controls/session-dropdown/row.js';
+import { isLive, setFlagCatalog } from './controls/session-dropdown/row.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../components/session-menu/session-menu.js';
 
 const PARTIAL = new URL(`./chat.html?v=${WEB_ASSET_VERSION}`, import.meta.url);

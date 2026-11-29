@@ -1,16 +1,16 @@
 // Session shelf: slides in from the right when the header's session title is pressed and lists
 // the agent's active sessions with the same two-line rows as the old session dropdown
-// (ui/chat/controls/session-dropdown/row.js). Choosing a row, or New session, hands the
+// (web/chat/controls/session-dropdown/row.js). Choosing a row, or New session, hands the
 // session to `select` and closes the shelf.
 
 import { api } from '../../shell/api.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../../components/session-menu/session-menu.js';
 import { icon } from '../../components/icon/icon.js';
-import { createBlock, fillBlock, isLive, setFlagCatalog, tickTimes } from '../../../ui/chat/controls/session-dropdown/row.js';
+import { createBlock, fillBlock, isLive, setFlagCatalog, tickTimes } from '../controls/session-dropdown/row.js';
 
 // The agent avatar and its Main Chat and live-run treatments come from the session list styles.
-const STYLES = ['session-list.css', 'menu.css'].map((name) => `/ui/chat/controls/session-dropdown/${name}`)
-  .concat('/ui/chat/main-chat-avatar/main-chat-avatar.css');
+const STYLES = ['session-list.css', 'menu.css'].map((name) => `/web/chat/controls/session-dropdown/${name}`)
+  .concat('/web/chat/main-chat-avatar/main-chat-avatar.css');
 
 let open = null;
 

@@ -1,15 +1,15 @@
 // Connects a mounted chat surface to a session (the agent's Main Chat unless one is chosen): the transcript shows the
 // session's messages and follows its live stream, the composer sends to it and Stop cancels
-// its running turn. The transport is the existing chat client (ui/chat/core/client.js), the one
+// its running turn. The transport is the existing chat client (web/chat/core/client.js), the one
 // part of the old chat used as is until the chat engine moves to web/ (see web/README.md).
 
 import { api } from '../../shell/api.js';
-import { createChatClient } from '../../../ui/chat/core/client.js';
+import { createChatClient } from '../core/client.js';
 import { mountProgress } from './progress.js';
 import { mountPanels } from '../panels/panels.js';
 import { mountAttachments } from './attachments.js';
-import { enterSubmits } from '../../../ui/chat/core/composer-enter.js';
-import { readDraft, saveDraft } from '../../../ui/chat/core/composer-draft.js';
+import { enterSubmits } from '../core/composer-enter.js';
+import { readDraft, saveDraft } from '../core/composer-draft.js';
 import { mountDictation } from './dictation.js';
 import { createHistorySync } from '../transcript/history-sync.js';
 import { createKeys } from './keys.js';
@@ -25,11 +25,11 @@ import { mountIdlePause } from './idle.js';
 import { linkBrowserExtension } from './browser-link.js';
 import { loadSessionConfig } from './session-config.js';
 import { mountSharedChat } from '../sharing/sharing.js';
-import { mountScreenAwake } from '../../../ui/chat/screen-awake/screen-awake.js';
+import { mountScreenAwake } from '../screen-awake/screen-awake.js';
 import { mountDetails } from './details.js';
 
-// Markdown for agent replies; the libraries stay in ui/vendor/ until ui/ is retired.
-const LIBRARIES = ['/ui/vendor/marked.min.js', '/ui/vendor/purify.min.js'];
+// Markdown for agent replies; the libraries come from web/vendor/.
+const LIBRARIES = ['/web/vendor/marked.min.js', '/web/vendor/purify.min.js'];
 // Run states that a Stop press can still cancel.
 const ACTIVE = new Set(['queued', 'running', 'waiting_approval', 'waiting_gate', 'waiting_external', 'finalizing']);
 

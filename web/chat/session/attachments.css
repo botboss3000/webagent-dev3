@@ -1,4 +1,4 @@
-/* Staged attachments above the composer, with the old #chat-preview-bar rules (ui/chat/chat.css). */
+/* Staged attachments above the composer, with the old #chat-preview-bar rules (web/chat/chat.css). */
 .chat-staged-files { --chat-att-thumb: 56px; --chat-attachment-frame: var(--border); --chat-att-radius: var(--r-sm); width: 100%; }
 .chat-staged-files {pointer-events:auto;gap:6px;flex-wrap:nowrap;align-items:flex-start;padding:6px 4px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:thin;scroll-snap-type:x proximity;}
 .chat-staged-files:not([style*="display: none"]):not([style*="display:none"]) {display:flex;}

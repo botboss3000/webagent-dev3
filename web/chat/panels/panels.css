@@ -1,4 +1,4 @@
-/* Approval, recovery and agent-presented panels: the old chat's card rules (ui/chat/chat.css,
+/* Approval, recovery and agent-presented panels: the old chat's card rules (web/chat/chat.css,
    .chat-action and .v3-reply rules), with the old #chat-panel #chat-input-area prefixes dropped.
    Every panel is drawn on the same .chat-action card (chat/panels/panels.js). */
 #chat-above-pill:not(.visible):not(:has(.chat-action:not([hidden]))):not(:has(#chat-allowance-hint:not([hidden]))):not(:has(#chat-privacy-notice:not([hidden]))){display:none}

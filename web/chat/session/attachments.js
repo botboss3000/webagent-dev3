@@ -1,10 +1,10 @@
-// Attachments for the open session, ported from ui/chat/controls/composer-media.js: files picked
+// Attachments for the open session, ported from web/chat/controls/composer-media.js: files picked
 // with the composer's + button (a chat:attach-files event) upload at once and wait as chips above
 // the composer, with the old preview-bar look; Send carries their ids and retires them.
 
-import { encodeBytes } from '../../../ui/chat/controls/audio-capture.js';
-import { allowedFile, inferMedia } from '../../../ui/chat/controls/composer-media.js';
-import { openChatImageGallery } from '../../../ui/chat/core/image-preview.js';
+import { encodeBytes } from '../controls/audio-capture.js';
+import { allowedFile, inferMedia } from '../controls/composer-media.js';
+import { openChatImageGallery } from '../core/image-preview.js';
 
 const CSS = new URL('./attachments.css', import.meta.url).href;
 

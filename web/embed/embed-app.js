@@ -1,13 +1,13 @@
-// The embeddable widget on the new chat, moved from ui/embed/embed-app.js. The page is
-// ui/embed/embed.html, served by /embed/{agent} inside a website's iframe. No cookie reaches
+// The embeddable widget on the new chat, moved from web/embed/embed-app.js. The page is
+// web/embed/embed.html, served by /embed/{agent} inside a website's iframe. No cookie reaches
 // it: requests carry a short-lived bearer credential (a guest's, or one a sign-in popup
 // granted), and the parent website drives the chat through versioned postMessage commands.
 
 import { mountChat } from '../chat/chat.js';
-import { watchAuthorization } from '../../ui/embed/auth-handoff.js';
-import { openSignInPanel } from '../../ui/chat/core/sign-in-panel.js';
-import { createFetchStream } from '../../ui/chat/core/fetch-stream.js';
-import { createWikiReader } from '../../ui/embed/wiki-reader.js';
+import { watchAuthorization } from './auth-handoff.js';
+import { openSignInPanel } from '../chat/core/sign-in-panel.js';
+import { createFetchStream } from '../chat/core/fetch-stream.js';
+import { createWikiReader } from './wiki-reader.js';
 import { vibrationConfigReady, getVibrationConfig } from '../ui-components/shared/vibrate/vibrate.js';
 
 const params = new URL(location.href).searchParams;

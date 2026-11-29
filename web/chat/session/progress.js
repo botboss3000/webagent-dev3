@@ -1,11 +1,11 @@
 // Run progress, ported as is from the old chat: the progress bar above the composer
-// (ui/chat/core/composer-progress.js, with this run's tool calls under it) and the activity
-// groups and typing ellipsis in the transcript (ui/chat/elements). Both stay in ui/chat/ until
-// the chat engine moves to web/; this file gives them the markup and run lists they expect.
+// (web/chat/core/composer-progress.js, with this run's tool calls under it) and the activity
+// groups and typing ellipsis in the transcript (web/chat/elements). Both keep their old markup;
+// this file gives them the markup and run lists they expect.
 
-import { mountComposerProgress } from '../../../ui/chat/core/composer-progress.js';
-import { createChatElements } from '../../../ui/chat/elements/index.js';
-import { idlePaused } from '../../../ui/chat/core/idle-pause.js';
+import { mountComposerProgress } from '../core/composer-progress.js';
+import { createChatElements } from '../elements/index.js';
+import { idlePaused } from '../core/idle-pause.js';
 
 // Run states as the activity view names them (the old panel's paintActivity mapping).
 const STATE = { completed: 'completed', failed: 'failed', stopped: 'cancelled', waiting_approval: 'running', waiting_gate: 'finalizing' };

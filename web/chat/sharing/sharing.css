@@ -1,4 +1,4 @@
-/* Shared-conversation controls, from ui/chat/chat.css. A control the server does not allow for the
+/* Shared-conversation controls, from web/chat/chat.css. A control the server does not allow for the
    open session is hidden instead of shown disabled (the old header config placed none). */
 .chat-share-controls { display: inline-flex; align-items: center; gap: 4px; }
 .chat-shared-control { white-space: nowrap; font-size: 12px; padding: 5px 9px; border-radius: var(--r-pill);

@@ -1,9 +1,9 @@
 // Requests an agent can make of the app itself, carried by the snapshot's `app_view` (only the
 // authenticated snapshot can ask; tool text cannot): a private credential form in the chat, the
 // registration dialog, or opening another app page. The checks and routes are the old chat's
-// (ui/chat/core/app-control.js). A page navigation never discards a draft in the composer.
-import { createAppViewDispatcher, appViewUrl, credentialRequest } from '../../../ui/chat/core/app-control.js';
-import { openRegistrationDialog } from '../../../ui/chat/core/registration.js';
+// (web/chat/core/app-control.js). A page navigation never discards a draft in the composer.
+import { createAppViewDispatcher, appViewUrl, credentialRequest } from '../core/app-control.js';
+import { openRegistrationDialog } from '../core/registration.js';
 
 export function createAppView({ me, sessionId, panels, composer, request, note, navigate = true }) {
   const dispatch = createAppViewDispatcher();

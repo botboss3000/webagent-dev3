@@ -1,4 +1,4 @@
-/* Delivery state under a queued message (ui/chat/chat.css rules, on the web rows). */
+/* Delivery state under a queued message (web/chat/chat.css rules, on the web rows). */
 .bubble-row:has(.followup-delivery) { flex-wrap: wrap; }
 .bubble-row .followup-delivery { flex: 0 0 100%; font-size: 12px; margin-top: 4px; color: var(--fg-2); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; justify-content: flex-end; padding-inline-end: var(--bubble-edge-user, var(--bubble-pad)); }
 .followup-delivery p { margin: 0; overflow-wrap: anywhere; }

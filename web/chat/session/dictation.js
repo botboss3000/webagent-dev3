@@ -1,11 +1,11 @@
-// Dictation, ported from ui/chat/controls/composer-media.js: the composer's mic streams audio
-// through the old capture module (ui/chat/controls/audio-capture.js) to the session's voice
+// Dictation, ported from web/chat/controls/composer-media.js: the composer's mic streams audio
+// through the old capture module (web/chat/controls/audio-capture.js) to the session's voice
 // endpoint, and the transcript is typed at the cursor, letter by letter. The field stays
 // editable (a read-only field drops a phone's keyboard); typing into it hands it back and ends
 // the dictation. A dictation of three or more words gets the server's tidy pass, applied only if
 // the field is unchanged. The microphone opens when the press goes down, not when it lifts.
 
-import { createAudioCapture } from '../../../ui/chat/controls/audio-capture.js';
+import { createAudioCapture } from '../controls/audio-capture.js';
 import { createDictationPill } from './dictation-pill.js';
 
 const LABELS = { requesting_microphone: 'Waiting for microphone permission…', reconnecting: 'Reconnecting…', tidying: 'Tidying dictation…' };

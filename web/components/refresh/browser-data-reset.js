@@ -1,5 +1,5 @@
 // Full browser-data reset for the refresh component, ported from the app's
-// ui/browser-data-reset.js. The header button and the long pull both keep the
+// the old shell's browser-data-reset module. The header button and the long pull both keep the
 // HttpOnly session cookie, so the user stays signed in.
 //
 // Removes service workers, Cache Storage, IndexedDB databases, web storage and

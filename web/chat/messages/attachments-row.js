@@ -1,4 +1,4 @@
-import { openChatImagePreview } from '../../../ui/chat/core/image-preview.js';
+import { openChatImagePreview } from '../core/image-preview.js';
 
 /* A message's files, as the old message view drew them: images as tiles that open full size,
    other files as named download links. Content is read with the session cookie. */

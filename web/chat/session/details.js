@@ -1,29 +1,29 @@
 // Session details: what the open session has beyond its messages (its sub-agent sessions, task
 // list, broker builds, artifacts, recorded actions and Main Notes), each a section of a shelf
 // that slides in from the right when the header's More button is pressed. A section's contents
-// are the old chat's header panel for it (ui/chat/controls/*-chip.js and
-// ui/chat/elements/main-notes), drawn into the section instead of a popup.
+// are the old chat's header panel for it (web/chat/controls/*-chip.js and
+// web/chat/elements/main-notes), drawn into the section instead of a popup.
 //
 //   mountDetails(...)   per attached session: keeps every section's data current
 //   openDetails(...)    the shelf itself, opened from the More button
 
 import { icon } from '../../components/icon/icon.js';
-import { createExpandList } from '../../../ui/components/expand-list/expand-list.js';
-import { createTasksChip } from '../../../ui/chat/controls/tasks-chip.js';
-import { createBrokerChip } from '../../../ui/chat/controls/broker-chip.js';
-import { createArtifactsChip } from '../../../ui/chat/controls/artifacts-chip.js';
-import { createActionsChip } from '../../../ui/chat/controls/actions-chip.js';
-import { createMainNotes } from '../../../ui/chat/elements/main-notes/index.js';
+import { createExpandList } from '../../ui-components/components/expand-list/expand-list.js';
+import { createTasksChip } from '../controls/tasks-chip.js';
+import { createBrokerChip } from '../controls/broker-chip.js';
+import { createArtifactsChip } from '../controls/artifacts-chip.js';
+import { createActionsChip } from '../controls/actions-chip.js';
+import { createMainNotes } from '../elements/main-notes/index.js';
 
 // The old chat's panel skins; details.css lays them flat inside the shelf.
 const STYLES = [
-  '/ui/chat/header.css',
-  '/ui/components/expand-list/expand-list.css',
-  '/ui/chat/controls/broker-chip.css',
-  '/ui/chat/controls/artifacts-chip.css',
-  '/ui/chat/controls/tasks-chip.css',
-  '/ui/chat/controls/actions-chip.css',
-  '/ui/shared/actions/actions-list.css',
+  '/web/chat/header.css',
+  '/web/ui-components/components/expand-list/expand-list.css',
+  '/web/chat/controls/broker-chip.css',
+  '/web/chat/controls/artifacts-chip.css',
+  '/web/chat/controls/tasks-chip.css',
+  '/web/chat/controls/actions-chip.css',
+  '/web/ui-components/shared/actions/actions-list.css',
   new URL('./shelf.css', import.meta.url).href,
   new URL('./details.css', import.meta.url).href,
 ];

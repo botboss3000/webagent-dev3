@@ -1,20 +1,20 @@
-// Panels in the chat, ported from the old panel (ui/chat/core/panel.js runs() and
+// Panels in the chat, ported from the old panel (its runs() and
 // renderComponent()). Approvals and recovery use the old card module as is
-// (ui/chat/core/chat-action-panel.js, in the band above the composer); the panels an agent
+// (web/chat/core/chat-action-panel.js, in the band above the composer); the panels an agent
 // presents (choice and form replies, status, to-do lists) are drawn in the transcript on the same
 // .chat-action card, so every panel shares one look.
 
-import { mountChatActionPanel, createChatAction } from '../../../ui/chat/core/chat-action-panel.js';
+import { mountChatActionPanel, createChatAction } from '../core/chat-action-panel.js';
 import { api } from '../../shell/api.js';
-import { buildReplyForm } from '../../../ui/chat/core/reply-panel.js';
+import { buildReplyForm } from '../core/reply-panel.js';
 import { answeredRuns } from '../transcript/answers.js';
-import { createRecoveryDetails } from '../../../ui/chat/core/recovery-details.js';
+import { createRecoveryDetails } from '../core/recovery-details.js';
 
 const CSS = new URL('./panels.css', import.meta.url).href;
 const ID = /^[-A-Za-z0-9_]{1,64}$/;
 
 function ensureStyles() {
-  for (const href of [CSS, new URL('../../../ui/chat/core/recovery-details.css', import.meta.url).href]) {
+  for (const href of [CSS, new URL('../core/recovery-details.css', import.meta.url).href]) {
     if (document.querySelector(`link[href="${href}"]`)) continue;
     const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href });
     document.head.append(link);

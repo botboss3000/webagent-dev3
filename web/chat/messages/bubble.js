@@ -21,7 +21,7 @@ export function createBubbleRow(message, { spec, how, paintSurface, host }) {
   const side = (role === 'user' ? spec.user : spec.agent) || {};
   const row = document.createElement('div');
   row.className = `bubble-row bubble-row-${role}`;
-  // publicId is the key the ported activity groups anchor to (ui/chat/elements).
+  // publicId is the key the ported activity groups anchor to (web/chat/elements).
   if (message.id) row.dataset.messageId = row.dataset.publicId = message.id;
   // Presented panels (chat/panels) follow the last row of the run that made them.
   if (message.run_id || message.turn_id) row.dataset.runId = message.run_id || message.turn_id;

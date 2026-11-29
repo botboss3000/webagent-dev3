@@ -9,7 +9,7 @@
 // opens it on right-click, or a long press (touch and pen), on any row under `container`.
 
 import { openPopover } from '../popover/popover.js';
-import { flagToggle } from '../../../ui/chat/controls/session-dropdown/row.js';
+import { flagToggle } from '../../chat/controls/session-dropdown/row.js';
 
 const CSS = new URL('./session-menu.css', import.meta.url).href;
 const HOLD_MS = 500;

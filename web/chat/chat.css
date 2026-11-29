@@ -1,6 +1,6 @@
 /* Chat surface: the three regions that fill the docked panel (#chat-panel in the
    shell). Edgeless — no border, radius, shadow or divider line, exactly as in the
-   current app (ui/boot/loading-shell.css strips the card look).
+   current app (the boot loading-shell stylesheet strips the card look).
 
    The regions are empty until their components are ported. */
 
@@ -93,7 +93,7 @@
   pointer-events: none;
 }
 
-/* Files on a message (images as tiles, other files as named links), from ui/chat/chat.css. */
+/* Files on a message (images as tiles, other files as named links), from web/chat/chat.css. */
 .chat-attachments {display:flex;flex-wrap:nowrap;align-items:flex-start;gap:6px;max-width:100%;min-width:0;margin-top:8px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:thin;scroll-snap-type:x proximity;}
 .chat-attachments a {display:block;flex:0 0 auto;box-sizing:border-box;width:var(--chat-att-thumb,56px);height:var(--chat-att-thumb,56px);margin:0;padding:0;border:var(--border-width) solid var(--chat-attachment-frame,var(--border));border-radius:var(--chat-att-radius,var(--r-sm));overflow:hidden;color:inherit;scroll-snap-align:start;}
 .chat-attachments a.chat-attachment-file {display:inline-flex;width:auto;height:auto;max-width:100%;align-items:center;gap:6px;padding:4px 8px;border-radius:var(--chat-att-radius,var(--r-sm));}

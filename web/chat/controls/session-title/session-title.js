@@ -1,15 +1,15 @@
 // Session title: the header control that names the open session. It draws the session the way
-// the session list does (ui/chat/controls/session-dropdown/row.js): the agent avatar with its
+// the session list does (web/chat/controls/session-dropdown/row.js): the agent avatar with its
 // Main Chat or pinned ring, the title and flag above, the notification and time below, then a
 // list icon. A press opens the session shelf (chat/session/shelf.js); the chat fills it through
 // `showSession(item)` when a session attaches and as its runs change.
 
 import { icon } from '../../../components/icon/icon.js';
-import { createBlock, fillBlock, isLive, tickTimes } from '../../../../ui/chat/controls/session-dropdown/row.js';
+import { createBlock, fillBlock, isLive, tickTimes } from '../session-dropdown/row.js';
 
 // The avatar ring and the two-line block come from the session list styles.
-const STYLES = ['row.css', 'session-list.css'].map((name) => `/ui/chat/controls/session-dropdown/${name}`)
-  .concat('/ui/chat/main-chat-avatar/main-chat-avatar.css');
+const STYLES = ['row.css', 'session-list.css'].map((name) => `/web/chat/controls/session-dropdown/${name}`)
+  .concat('/web/chat/main-chat-avatar/main-chat-avatar.css');
 
 export function create() {
   for (const href of STYLES) {
