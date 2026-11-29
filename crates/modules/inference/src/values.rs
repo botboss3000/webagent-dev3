@@ -447,8 +447,23 @@ pub fn evidence(
     if read(text, setting, words, agents, styles) == Reading::Nothing {
         return 0;
     }
+    // A colour word names a value for every colour setting, so it only reads as this setting's
+    // own when the request also says which colour it means ("fill", "text", "accent").
     if setting.kind == "colour" {
-        return 2;
+        let (t, _) = quantities(text);
+        let head = setting.id.rsplit('.').next().unwrap_or_default();
+        let head = head.rsplit('_').next().unwrap_or_default();
+        let synonyms: &[&str] = match head {
+            "fill" => &["fill", "background", "backdrop"],
+            "ink" => &["ink", "text", "writing"],
+            "accent" => &["accent"],
+            _ => &[],
+        };
+        let named = std::iter::once(head)
+            .chain(synonyms.iter().copied())
+            .any(|word| has_word(&t, word))
+            || phrases(words).any(|(phrase, _)| t.contains(phrase));
+        return if named { 2 } else { 1 };
     }
     let (t, numbers) = quantities(text);
     let own = phrases(words).any(|(phrase, _)| t.contains(phrase))
