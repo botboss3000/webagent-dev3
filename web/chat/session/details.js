@@ -79,7 +79,7 @@ function createSubagents({ request, sessionId, agentId, host, onChange, openSess
   function draw() {
     const box = make('div', 'sub-chip-menu family-spawn-menu spawn-panel');
     box.setAttribute('aria-label', 'Sub-agent sessions');
-    if (!members.length) { host.replaceChildren(make('p', 'chat-details-empty', 'No sub-agent sessions.')); return; }
+    if (!members.length) { host.replaceChildren(make('p', 'spawn-prompt-status', 'No sub-agent sessions.')); return; }
     const main = items.find((item) => item.id === rootId) || { id: rootId };
     const people = [[main, 'Main session', -1], ...members.map((member, index) => [member, `Sub-agent ${index + 1}`, index])];
     // Opening a row loads that session's first message (a sub-agent's starting prompt); pressing it opens the session.
@@ -134,19 +134,19 @@ export function mountDetails({ sessionId, agentId, request, sendText, openSessio
   const artifacts = createArtifactsChip({ session: () => sessionId, send: sendText, host: hosts.artifacts, onChange });
   const actions = createActionsChip({ session: () => sessionId, request, canResolve: canControl, host: hosts.actions, onChange });
   const notes = createMainNotes({ request, agentId, host: hosts.notes, onChange });
-  // blank: an empty section says so instead of drawing an empty panel.
-  const section = (id, title, provider, blank) => ({ id, title, blank, host: hosts[id], panel: () => provider.panel(), summary: () => provider.summary() });
+  // has: whether the section has items; the shelf shows only the sections that do.
+  const section = (id, title, provider, has = () => !!provider.summary()) => ({ id, title, has, host: hosts[id], panel: () => provider.panel(), summary: () => provider.summary() });
   builds.open(sessionId);
   actions.open();
   void subagents.load();
   return {
     sections: [
-      section('subagents', 'Sub-agents', subagents, false),
-      section('tasks', 'Tasks', tasks, false),
-      section('builds', 'Builds', builds, true),
-      section('artifacts', 'Artifacts', artifacts, true),
-      section('actions', 'Actions', actions, true),
-      section('notes', 'Main Notes', notes, false),
+      section('subagents', 'Sub-agents', subagents),
+      section('tasks', 'Tasks', tasks, () => tasks.has()),
+      section('builds', 'Builds', builds),
+      section('artifacts', 'Artifacts', artifacts),
+      section('actions', 'Actions', actions),
+      section('notes', 'Main Notes', notes, () => notes.shown()),
     ],
     update(data) {
       artifacts.set(data.artifacts);
@@ -203,7 +203,9 @@ export function openDetails({ details, trigger }) {
   head.append(make('h2', '', 'Session details'), close);
   const list = make('div', 'chat-shelf-list');
   const expanded = readOpen();
-  const metas = new Map();
+  // Each section's heading row and how to draw it; a section with no items is hidden.
+  const rows = new Map();
+  const nothing = make('p', 'chat-shelf-status', 'Nothing for this session yet.');
   for (const section of details.sections) {
     const wrap = make('section', 'chat-details-section');
     const toggle = make('button', 'chat-details-head');
@@ -211,16 +213,11 @@ export function openDetails({ details, trigger }) {
     toggle.innerHTML = `<span class="chat-details-chevron">${icon('caret', 16)}</span>`;
     const meta = make('span', 'chat-details-meta');
     toggle.append(make('span', 'chat-details-title', section.title), meta);
-    metas.set(section, meta);
     const body = section.host;
     const show = (isOpen) => {
       toggle.setAttribute('aria-expanded', String(isOpen));
       body.hidden = !isOpen;
-      if (!isOpen) return;
-      const empty = () => body.replaceChildren(make('p', 'chat-details-empty', 'None yet.'));
-      if (section.blank && !section.summary()) { empty(); return; }
-      // A panel with nothing to show (Main Notes without access, say) draws nothing at all.
-      void Promise.resolve(section.panel()).then(() => { if (!body.childElementCount) empty(); });
+      if (isOpen) void section.panel();
     };
     toggle.addEventListener('click', () => {
       const isOpen = toggle.getAttribute('aria-expanded') !== 'true';
@@ -229,10 +226,24 @@ export function openDetails({ details, trigger }) {
       show(isOpen);
     });
     wrap.append(toggle, body);
+    wrap.hidden = true;
     list.append(wrap);
-    show(expanded.has(section.id));
+    rows.set(section, { wrap, meta, show });
   }
-  const paint = () => { for (const [section, meta] of metas) meta.textContent = section.summary() || ''; };
+  list.append(nothing);
+  // Shows the sections with items (drawing an expanded one as it appears), hides the rest.
+  const paint = () => {
+    let any = false;
+    for (const [section, { wrap, meta, show }] of rows) {
+      const has = section.has();
+      any ||= has;
+      meta.textContent = has ? section.summary() || '' : '';
+      if (has === !wrap.hidden) continue;
+      wrap.hidden = !has;
+      if (has) show(expanded.has(section.id));
+    }
+    nothing.hidden = any;
+  };
   paint();
   details.watch(paint);
   shelf.append(head, list);

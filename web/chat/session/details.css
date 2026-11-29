@@ -78,12 +78,6 @@
   z-index: auto !important;
 }
 
-.chat-details-empty {
-  margin: 0 var(--space-2) var(--space-2) calc(var(--space-2) + 24px);
-  color: var(--fg-3);
-  font-size: 13px;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .chat-details-chevron { transition: none; }
 }

@@ -192,6 +192,11 @@ export function createTasksChip({session = () => '', request, note = () => {}, c
     disconnect() { state = null; close(); render(); },
     /** Draws the task list into `host`. */
     panel() { view = 'tasks'; open(); },
+    /** Whether there is anything to list: sections, or requests unfiled or set aside. */
+    has() {
+      const {unfiled, setAside} = requestStates(state?.list, state?.requests);
+      return !!(state?.list?.sections?.length || unfiled.length || setAside.length);
+    },
     /** The count a heading shows: steps done of all steps. */
     summary() {
       if (!state?.list?.sections?.length) return '';
