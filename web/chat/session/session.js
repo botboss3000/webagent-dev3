@@ -26,6 +26,7 @@ import { linkBrowserExtension } from './browser-link.js';
 import { loadSessionConfig } from './session-config.js';
 import { mountSharedChat } from '../sharing/sharing.js';
 import { mountScreenAwake } from '../../../ui/chat/screen-awake/screen-awake.js';
+import { mountDetails } from './details.js';
 
 // Markdown for agent replies; the libraries stay in ui/vendor/ until ui/ is retired.
 const LIBRARIES = ['/ui/vendor/marked.min.js', '/ui/vendor/purify.min.js'];
@@ -129,7 +130,20 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     list: transcript.querySelector('#chat-messages-inner') || transcript, client, getSession: () => session.id,
     canWrite: () => access.canManageQueue(), guard, note, keys, onSnapshot: (data) => onSnapshot(data),
   });
+  // The More button's shelf: sub-agents, tasks, builds, artifacts, actions and Main Notes.
+  const details = mountDetails({
+    sessionId: session.id,
+    agentId: session.agent_id || agentId,
+    request,
+    note,
+    canEdit: () => access.canSend(),
+    canControl: () => access.canControl(),
+    sendText: (text) => client.send(session.id, { text, attachment_ids: [], client_message_id: crypto.randomUUID() }),
+    openSession: async (id) => { const data = await request(`/sessions/${encodeURIComponent(id)}`); await surface.attachChat({ ...(data.session || {}), id }); },
+  });
+  surface.chatDetails = details;
   applyExtras = (data) => {
+    details.update(data);
     // The header title follows the open session's run state (chat.js).
     surface.dispatchEvent(new CustomEvent('chat:runs', { bubbles: true, detail: { runs: data.runs || [] } }));
     access.update(data);
@@ -177,7 +191,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       seen(data);
       followups.paint();
     },
-    (item) => { transcript.addMessage(item); followups.paint(); progress.paint(); return true; },
+    (item) => { transcript.addMessage(item); followups.paint(); progress.paint(); details.published(item); return true; },
     (summary) => history.changed(summary),
     onSnapshot,
     (name) => { opening = name; },
@@ -291,6 +305,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       draftField().dispatchEvent(new Event('input', { bubbles: true }));
     }
     surface.chatAttachments = null;
+    details.destroy();
+    if (surface.chatDetails === details) surface.chatDetails = null;
+    void import('./details.js').then(({ closeDetails }) => closeDetails());
     surface.chatHistory = surface.chatRuns = surface.chatRefreshMessage = null;
     idle.destroy();
     history.destroy();

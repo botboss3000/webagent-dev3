@@ -1,0 +1,23 @@
+/* More: a round header control the size of the others (control-box.css sets its box). */
+.chat-more-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-size);
+  height: var(--control-size);
+  min-width: var(--control-size);
+  border: none;
+  border-radius: var(--r-pill);
+  color: var(--fg-2);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.chat-more-button:hover {
+  color: var(--fg-1);
+}
+
+.chat-more-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

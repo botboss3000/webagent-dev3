@@ -166,6 +166,10 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
       select: (item) => { if (item.id !== host.dataset.session) attach(item); },
     }));
   }, { signal });
+  // The More button: the open session's details (session/details.js), kept by session.js.
+  host.addEventListener('chat:details-shelf', (event) => {
+    void import('./session/details.js').then(({ openDetails }) => openDetails({ details: host.chatDetails, trigger: event.target }));
+  }, { signal });
   if (transport?.connect !== false) void requestedSession().then(attach);
   return host;
 }

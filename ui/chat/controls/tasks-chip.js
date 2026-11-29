@@ -45,7 +45,8 @@ export function taskCounts(list) {
  * `note(text)` reports an error; `canEdit()` says whether the caller may send in the chat
  * (others see the list read-only).
  */
-export function createTasksChip({session = () => '', request, note = () => {}, canEdit = () => true} = {}) {
+// `host` and `onChange`: as in artifacts-chip.js, for the new chat's details shelf.
+export function createTasksChip({session = () => '', request, note = () => {}, canEdit = () => true, host = null, onChange = () => {}} = {}) {
   const tabs = document.getElementById('chat-sub-header');
   const chip = el('button', 'sub-chip chip-tasks'); chip.type = 'button'; chip.id = 'chat-tasks-chip';
   chip.setAttribute('aria-haspopup', 'dialog'); chip.setAttribute('aria-expanded', 'false');
@@ -55,12 +56,13 @@ export function createTasksChip({session = () => '', request, note = () => {}, c
   function close() { popup?.remove(); popup = null; chip.setAttribute('aria-expanded', 'false'); }
   /** Places a body-mounted popup under the chip; phone widths get a full-width panel (CSS). */
   function show(node) {
+    if (host) { popup = node; host.replaceChildren(node); return; }
     popup?.remove(); popup = node; document.body.append(node); chip.setAttribute('aria-expanded', 'true');
     const r = chip.getBoundingClientRect();
     node.style.top = (r.bottom + 4) + 'px';
     if (!matchMedia('(max-width: 600px)').matches) node.style.left = Math.max(4, Math.min(r.left, innerWidth - node.offsetWidth - 8)) + 'px';
   }
-  document.addEventListener('pointerdown', e => { if (popup && !popup.contains(e.target) && !chip.contains(e.target)) close(); }, true);
+  document.addEventListener('pointerdown', e => { if (!host && popup && !popup.contains(e.target) && !chip.contains(e.target)) close(); }, true);
 
   const fromRead = fresh => ({revision: fresh.revision, list: fresh.list || {sections: []}, requests: fresh.requests || []});
   /** Sends one edit (a section's steps, or `restore` of set-aside requests); a stale revision reloads the list. */
@@ -162,6 +164,7 @@ export function createTasksChip({session = () => '', request, note = () => {}, c
     show(box);
   }
   function render() {
+    onChange();
     const sections = state?.list?.sections || [];
     const {unfiled, setAside} = requestStates(state?.list, state?.requests);
     if (!sections.length && !unfiled.length && !setAside.length) { chip.remove(); close(); return; }
@@ -186,6 +189,14 @@ export function createTasksChip({session = () => '', request, note = () => {}, c
       state = next; render();
       if (changed && popup && !busy) open();
     },
-    disconnect() { state = null; close(); render(); }
+    disconnect() { state = null; close(); render(); },
+    /** Draws the task list into `host`. */
+    panel() { view = 'tasks'; open(); },
+    /** The count a heading shows: steps done of all steps. */
+    summary() {
+      if (!state?.list?.sections?.length) return '';
+      const {done, total} = taskCounts(state.list);
+      return done + '/' + total;
+    }
   };
 }

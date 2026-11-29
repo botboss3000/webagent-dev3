@@ -8,7 +8,8 @@ import {renderActions} from '../../shared/actions/actions-list.js';
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 
 /** Mounts the chip into the header session-tabs row and returns its session lifecycle. */
-export function createActionsChip({session = () => '', request, canResolve = () => true} = {}) {
+// `host` and `onChange`: as in artifacts-chip.js, for the new chat's details shelf.
+export function createActionsChip({session = () => '', request, canResolve = () => true, host = null, onChange = () => {}} = {}) {
   const tabs = document.getElementById('chat-sub-header');
   const chip = el('button', 'sub-chip chip-actions'); chip.type = 'button'; chip.id = 'chat-actions-chip';
   chip.setAttribute('aria-haspopup', 'dialog'); chip.setAttribute('aria-expanded', 'false');
@@ -16,17 +17,19 @@ export function createActionsChip({session = () => '', request, canResolve = () 
   const path = () => '/sessions/' + encodeURIComponent(session()) + '/actions';
 
   function close() { popup?.remove(); popup = null; chip.setAttribute('aria-expanded', 'false'); }
-  document.addEventListener('pointerdown', e => { if (popup && !popup.contains(e.target) && !chip.contains(e.target)) close(); }, true);
+  document.addEventListener('pointerdown', e => { if (!host && popup && !popup.contains(e.target) && !chip.contains(e.target)) close(); }, true);
   function open() {
     const box = el('div', 'sub-chip-menu actions-panel wa-scroll-gutter'); box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Session actions');
     renderActions(box, actions, {changed: refresh,
       resolve: canResolve() ? (id, state) => request(path() + '/' + encodeURIComponent(id) + '/resolve', 'POST', {state}) : null});
+    if (host) { popup = box; host.replaceChildren(box); return; }
     popup?.remove(); popup = box; document.body.append(box); chip.setAttribute('aria-expanded', 'true');
     const r = chip.getBoundingClientRect();
     box.style.top = (r.bottom + 4) + 'px';
     if (!matchMedia('(max-width: 600px)').matches) box.style.left = Math.max(4, Math.min(r.left, innerWidth - box.offsetWidth - 8)) + 'px';
   }
   function render() {
+    onChange();
     if (!actions.length) { chip.remove(); close(); return; }
     const wrap = tabs?.querySelector('#chat-sub-scroll-wrap');
     if (wrap && chip.parentNode !== wrap) wrap.append(chip);
@@ -53,6 +56,13 @@ export function createActionsChip({session = () => '', request, canResolve = () 
     open() { actions = []; render(); void refresh(); },
     /** Reloads after the agent replies: a finished call may have recorded or settled one. */
     refresh,
-    disconnect() { loading++; actions = []; close(); render(); }
+    disconnect() { loading++; actions = []; close(); render(); },
+    /** Draws the list into `host`. */
+    panel: open,
+    /** The count a heading shows: recorded actions, or how many are uncertain. */
+    summary() {
+      const uncertain = actions.filter(a => a.state === 'uncertain').length;
+      return uncertain ? uncertain + ' uncertain' : actions.length ? String(actions.length) : '';
+    }
   };
 }

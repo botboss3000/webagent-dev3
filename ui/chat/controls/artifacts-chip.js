@@ -44,7 +44,9 @@ export function artifactCard(row, frame = null, {inline = false} = {}) {
  * `session()` names the open chat and `send(text)` sends the user's message, for UI
  * element cards.
  */
-export function createArtifactsChip({session = () => '', send = async () => {}} = {}) {
+// `host`, when given (the new chat's details shelf, web/chat/session/details.js), receives the
+// panel in place of the body-mounted popup; `onChange` hears every change of what it would show.
+export function createArtifactsChip({session = () => '', send = async () => {}, host = null, onChange = () => {}} = {}) {
   const tabs = document.getElementById('chat-sub-header');
   const chip = el('button', 'sub-chip chip-artifacts'); chip.type = 'button'; chip.id = 'chat-artifacts-chip';
   chip.setAttribute('aria-haspopup', 'dialog'); chip.setAttribute('aria-expanded', 'false');
@@ -53,6 +55,7 @@ export function createArtifactsChip({session = () => '', send = async () => {}} 
   function close() { popup?.remove(); popup = null; chip.setAttribute('aria-expanded', 'false'); }
   /** Places a body-mounted popup under the chip; phone widths get a full-width panel (CSS). */
   function show(node) {
+    if (host) { popup = node; host.replaceChildren(node); return; }
     close(); popup = node; document.body.append(node); chip.setAttribute('aria-expanded', 'true');
     const r = chip.getBoundingClientRect();
     node.style.top = (r.bottom + 4) + 'px';
@@ -74,6 +77,7 @@ export function createArtifactsChip({session = () => '', send = async () => {}} 
     box.append(list.element);
   }
   function render() {
+    onChange();
     tabs?.toggleAttribute('data-artifacts', rows.length > 0);
     if (!rows.length) { chip.remove(); close(); return; }
     const wrap = tabs?.querySelector('#chat-sub-scroll-wrap');
@@ -95,8 +99,12 @@ export function createArtifactsChip({session = () => '', send = async () => {}} 
       const next = artifactRows(items);
       const changed = JSON.stringify(next.map(row => [row.id, row.revision])) !== JSON.stringify(rows.map(row => [row.id, row.revision]));
       rows = next; render();
-      if (changed && popup) close();
+      if (changed && popup) { if (host) openList(); else close(); }
     },
-    disconnect() { rows = []; close(); render(); }
+    disconnect() { rows = []; close(); render(); },
+    /** Draws the list into `host`. */
+    panel: openList,
+    /** The count a heading shows: the number of artifacts. */
+    summary: () => rows.length ? String(rows.length) : ''
   };
 }

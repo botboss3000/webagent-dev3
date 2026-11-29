@@ -209,7 +209,9 @@ export function renderCard(task, detail, hold = () => {}, {pageLink = false, inl
 }
 
 /** Mounts the chip into the header session-tabs row and returns its session lifecycle. */
-export function createBrokerChip({request, note = () => {}, family = () => []}) {
+// `host` and `onChange`: as in artifacts-chip.js, for the new chat's details shelf. There a
+// task's menu floats over the list instead of replacing it.
+export function createBrokerChip({request, note = () => {}, family = () => [], host = null, onChange = () => {}}) {
   const tabs = document.getElementById('chat-sub-header');
   const chip = document.createElement('button');
   chip.type = 'button'; chip.id = 'chat-broker-chip'; chip.className = 'sub-chip chip-broker';
@@ -227,6 +229,7 @@ export function createBrokerChip({request, note = () => {}, family = () => []}) 
   }
   /** Places a body-mounted popup under the chip; phone widths get a full-width panel (CSS). */
   function show(node) {
+    if (host) { close(); popup = node; host.replaceChildren(node); draw(); return; }
     close(); popup = node; document.body.append(node); chip.setAttribute('aria-expanded', 'true');
     const r = chip.getBoundingClientRect();
     node.style.top = (r.bottom + 4) + 'px';
@@ -238,6 +241,7 @@ export function createBrokerChip({request, note = () => {}, family = () => []}) 
 
 
   function renderChip() {
+    onChange();
     tabs?.toggleAttribute('data-broker', tasks.length > 0);
     if (!tasks.length) { chip.remove(); close(); return; }
     const wrap = tabs?.querySelector('#chat-sub-scroll-wrap');
@@ -276,11 +280,21 @@ export function createBrokerChip({request, note = () => {}, family = () => []}) 
         // Hard-to-undo actions ask once more on the same row.
         if (confirm && !armed) { armed = true; text.textContent = confirm; row.classList.add('broker-confirm'); return; }
         row.disabled = true;
-        try { await run(); } catch (error) { note(error.message); } finally { close(); }
+        try { await run(); } catch (error) { note(error.message); } finally { if (host) box.remove(); else close(); }
       };
       box.append(row);
     }
-    show(box);
+    if (host) float(box); else show(box);
+  }
+
+  /** A menu over the host's list, at its top right; any press outside it closes it. */
+  function float(box) {
+    document.body.append(box);
+    const r = host.getBoundingClientRect();
+    box.style.top = (r.top + 8) + 'px';
+    box.style.left = Math.max(4, r.right - box.offsetWidth - 8) + 'px';
+    const outside = e => { if (box.contains(e.target)) return; document.removeEventListener('pointerdown', outside, true); box.remove(); };
+    document.addEventListener('pointerdown', outside, true);
   }
 
   async function taskMenu(task) {
@@ -362,7 +376,8 @@ export function createBrokerChip({request, note = () => {}, family = () => []}) 
         stopCard(row.id); delete slot.dataset.loaded; slot.replaceChildren();
       }
     });
-    shown = Math.min(tasks.length, PAGE);
+    // A host scrolls as a whole, so it lists every task at once.
+    shown = host ? tasks.length : Math.min(tasks.length, PAGE);
     const list = plan;
     box.append(plan.element);
     plan.update(tasks.slice(0, shown).map(planRow));
@@ -380,6 +395,10 @@ export function createBrokerChip({request, note = () => {}, family = () => []}) 
      * reply (a task begun or reserved since shows from then on). */
     published(item) { if (sid && (item?.role === 'assistant' || /build_work|:build:/.test(JSON.stringify(item)))) soon(); },
     refresh,
-    disconnect() { close(); sid = ''; tasks = []; ++epoch; clearTimeout(pending); renderChip(); }
+    disconnect() { close(); sid = ''; tasks = []; ++epoch; clearTimeout(pending); renderChip(); },
+    /** Draws the task list into `host`. */
+    panel: openList,
+    /** The count a heading shows: the number of broker tasks. */
+    summary: () => tasks.length ? String(tasks.length) : ''
   };
 }

@@ -1,0 +1,89 @@
+/* Session details shelf (details.js): the session shelf's frame (shelf.css) holding stacked,
+   expandable sections. Each section's body is an old chat header panel, laid flat here:
+   no popup position, size cap, border or shadow of its own. */
+.chat-details-section {
+  border-bottom: var(--border-width, 1px) solid var(--border-soft, var(--border));
+}
+
+.chat-details-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-2);
+  border: var(--border-width, 1px) solid transparent;
+  border-radius: var(--r-md, 10px);
+  background: none;
+  color: var(--fg-1);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.chat-details-head:hover,
+.chat-details-head:focus-visible {
+  border-color: var(--border);
+  outline: none;
+}
+
+.chat-details-head:active {
+  background: var(--bg-tint);
+}
+
+.chat-details-chevron {
+  display: inline-flex;
+  color: var(--fg-3);
+  transform: rotate(-90deg);
+  transition: transform 0.15s ease;
+}
+
+.chat-details-head[aria-expanded="true"] .chat-details-chevron {
+  transform: none;
+}
+
+.chat-details-chevron svg {
+  display: block;
+}
+
+.chat-details-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.chat-details-meta {
+  flex: none;
+  color: var(--fg-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.chat-details-body {
+  padding: 0 0 var(--space-2);
+}
+
+.chat-details-body > .sub-chip-menu {
+  position: static !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  max-height: none !important;
+  overflow: visible !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+  z-index: auto !important;
+}
+
+.chat-details-empty {
+  margin: 0 var(--space-2) var(--space-2) calc(var(--space-2) + 24px);
+  color: var(--fg-3);
+  font-size: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-details-chevron { transition: none; }
+}

@@ -3,8 +3,9 @@ import {createExpandList} from '../../../components/expand-list/expand-list.js';
 const states=['open','waiting','blocked','scheduled','in_progress','done','cancelled'];
 /** Build text-only DOM content so note text cannot become executable markup. */
 const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.className=cls;if(text!==undefined)n.textContent=text;return n;};
-/** Own the private Notes chip, body-mounted card, authenticated refresh stream and teardown boundary. */
-export function createMainNotes({request,agentId=null,EventSourceClass=EventSource,enabled=()=>true}) {
+/** Own the private Notes chip, body-mounted card, authenticated refresh stream and teardown boundary.
+ * `host` and `onChange`: as in controls/artifacts-chip.js, for the new chat's details shelf. */
+export function createMainNotes({request,agentId=null,EventSourceClass=EventSource,enabled=()=>true,host=null,onChange=()=>{}}) {
   const styleId='chat-element-style-main-notes';if(!document.getElementById(styleId)){const link=node('link');link.id=styleId;link.rel='stylesheet';link.href=new URL('./style.css',import.meta.url).href;document.head.append(link);}
   // The chip joins the session-tabs row beside Spawns and Broker; its panel is a body-mounted
   // card that reuses the shared chip-menu/broker-card skins instead of a header disclosure row.
@@ -25,12 +26,12 @@ export function createMainNotes({request,agentId=null,EventSourceClass=EventSour
   /** Dismisses the card without discarding unsaved panel content. */
   function close(){if(!opened)return;opened=false;document.removeEventListener('pointerdown',outside,true);const inside=card.contains(document.activeElement);card.remove();element.setAttribute('aria-expanded','false');if(inside)element.focus({preventScroll:true});}
   /** Opens the card under the chip; phone widths get the full-width chip-menu panel. */
-  function open(){if(opened||element.hidden)return;opened=true;document.body.append(card);element.setAttribute('aria-expanded','true');
+  function open(){if(host){if(element.hidden)return;opened=true;host.replaceChildren(card);window.lucide?.createIcons();return;}if(opened||element.hidden)return;opened=true;document.body.append(card);element.setAttribute('aria-expanded','true');
     const box=element.getBoundingClientRect();card.style.top=(box.bottom+4)+'px';
     if(!matchMedia('(max-width: 600px)').matches)card.style.left=Math.max(4,Math.min(box.left,innerWidth-card.offsetWidth-8))+'px';
     document.addEventListener('pointerdown',outside,true);card.focus({preventScroll:true});window.lucide?.createIcons();}
   /** Applies agent, access and configured visibility; keeps the tab row visible with the chip. */
-  function sync(){const show=shown&&!!agentId&&enabled()!==false;element.hidden=!show;tabs()?.toggleAttribute('data-notes',show);
+  function sync(){const show=shown&&!!agentId&&enabled()!==false;element.hidden=!show;onChange();tabs()?.toggleAttribute('data-notes',show);
     if(!show)return close();
     const scroll=tabs()?.querySelector('#chat-sub-scroll-wrap');if(scroll&&element.parentNode!==scroll)scroll.append(element);window.lucide?.createIcons();}
   /** Bind a non-submitting action using the shared chat control style. */
@@ -90,5 +91,8 @@ export function createMainNotes({request,agentId=null,EventSourceClass=EventSour
   // The chat's idle pause (chat/core/idle-pause.js) closes this stream with its own; resume catches up.
   function pause(){paused=true;closeStream();}
   function resume(){if(!paused)return;paused=false;void refresh();}
-  return {element,refresh,setAgent,pause,resume,destroy(){disposed=true;epoch++;abort.abort();closeStream();receipts.clear();close();body.replaceChildren();element.remove();card.remove();tabs()?.removeAttribute('data-notes');}};
+  return {element,refresh,setAgent,pause,resume,
+    /** Draws the notes card into `host`; the heading's count is the topic count. */
+    panel:open,summary:()=>meta.textContent,shown:()=>!element.hidden,
+    destroy(){disposed=true;epoch++;abort.abort();closeStream();receipts.clear();close();body.replaceChildren();element.remove();card.remove();tabs()?.removeAttribute('data-notes');}};
 }
