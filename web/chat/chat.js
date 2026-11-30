@@ -202,10 +202,11 @@ async function requestedSession() {
  */
 export async function mountChat(host, mount = 'desktop', agent = '', transport = null, opening = null, agentMeta = null) {
   if (!host) return host;
-  const configAgent = agent || DEFAULT_AGENT;
+  const mountAgent = opening?.agent_id || agent || '';
+  const configAgent = mountAgent || DEFAULT_AGENT;
   const profile = await resolveProfile(mount, configAgent);
   // A host keeps the identity it was filled for, so a different agent or profile replaces it.
-  const identity = `${profile}|${agent}`;
+  const identity = `${profile}|${mountAgent}`;
   if (host.dataset.chatMount === identity) return host;
   // First paint is this agent's look: its resolved files are revalidated before anything is drawn.
   await refreshMount(configAgent, profile);
@@ -218,7 +219,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   host.dataset.mounted = 'yes';
   host.dataset.profile = profile;
   host.dataset.chatMount = identity;
-  host.dataset.chatAgent = agent;
+  host.dataset.chatAgent = mountAgent;
   // The frame paints from the shell's surface block (the agent's own look included); width caps
   // per profile (chat-shell.json widths): transcript column, header and composer.
   const config = await loadChatConfig('chat-shell.json', { agent: configAgent, profile });
@@ -239,7 +240,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   await mountComposer(host.querySelector('#composer'), profile, configAgent);
   // The surface draws first; the session attaches when it answers: the agent's Main Chat, until
   // the session shelf chooses another.
-  const agentId = agent || 'shared_default';
+  const agentId = mountAgent || 'shared_default';
   const request = transport?.request || api;
   const meta = agentMeta || await agentIdentity(request, agentId);
   const attach = (chosen) => {
