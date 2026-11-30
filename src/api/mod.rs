@@ -30,6 +30,7 @@ mod app_pages;
 mod app_settings;
 #[cfg(feature = "administrator")]
 mod build_dashboard;
+pub(crate) mod git_hosts;
 /// Without the Administrator tier its route groups are empty and the Builds view reports
 /// the broker unavailable.
 #[cfg(not(feature = "administrator"))]
@@ -526,6 +527,15 @@ pub(super) fn router(app: App) -> Router {
             post(tools::core_vault::save)
                 .layer(DefaultBodyLimit::max(16384))
                 .delete(tools::core_vault::dismiss),
+        )
+        .route(
+            "/git-hosts/grants",
+            get(git_hosts::read).post(git_hosts::create),
+        )
+        .route("/git-hosts/grants/dismiss", post(git_hosts::dismiss))
+        .route(
+            "/git-hosts/grants/{id}",
+            axum::routing::delete(git_hosts::remove),
         )
         .route(
             "/core/webhooks/{id}/setup",

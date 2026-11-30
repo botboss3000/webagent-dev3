@@ -234,6 +234,116 @@ export function mountChatActionPanel({root,guard,request,note}) {
     const heading=node.querySelector('.chat-action-heading');heading.insertBefore(shield,heading.children[0]);
     credentialSlot.replaceChildren(node);
   }
+  // The user's access-grant panel: the agent proposes a reach, the user decides. It is session
+  // state like the credential form, so it follows the session across devices and polls.
+  const accessSlot=document.createElement('div');host.insertBefore(accessSlot,credentialSlot);let accessKey='',accessSaved=false;
+  function clearAccess(){accessSlot.replaceChildren();accessKey='';accessSaved=false;}
+  function showAccess(detail,session){
+    if(!detail){if(!accessSaved)clearAccess();return;}
+    const key=session+':'+detail.requestId;if(key===accessKey)return;
+    accessKey=key;accessSaved=false;
+    const endpoint='/git-hosts/grants';
+    const provider=detail.provider==='gitlab'?'GitLab':'GitHub';
+    const title=detail.mode==='revoke'?provider+' access — remove':provider+' access';
+    const body=document.createElement('form');body.className='chat-action-access';
+    const status=document.createElement('p');status.className='chat-action-message';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+    const split=value=>value.split(/[\s,]+/).map(item=>item.trim()).filter(Boolean).slice(0,32);
+    if(detail.mode==='revoke'){
+      const where=document.createElement('p');where.className='chat-action-message';
+      where.textContent='Remove this access: '+(detail.reach||'the chosen reach')+'. The agent loses it at once and must ask again.';
+      body.append(where,status);
+      const confirm=async()=>{
+        status.textContent='Removing…';
+        try{await request(endpoint+'/'+encodeURIComponent(detail.grantId),'DELETE');}
+        catch(error){status.textContent=error.message;return;}
+        accessSaved=true;
+        accessSlot.replaceChildren(card({title:provider+' access removed',message:'Tell the agent the access was removed.',actions:[{label:'Dismiss',kind:'neutral',run:clearAccess}]}));
+      };
+      body.onsubmit=guard(async event=>{event.preventDefault();await confirm();});
+      const node=card({title,body,actions:[
+        {label:'Remove access',kind:'deny',run:confirm},
+        {label:'Cancel',kind:'neutral',run:async()=>{await request(endpoint+'/dismiss','POST',{session,request_id:detail.requestId}).catch(()=>{});clearAccess();}},
+      ]});
+      accessSlot.replaceChildren(node);
+      return;
+    }
+    const reason=document.createElement('p');reason.className='chat-action-message';
+    reason.textContent='The agent asks: “'+(detail.reason||'access to your repositories')+'”';
+    const group=(labelText)=>{
+      const field=document.createElement('fieldset');field.className='chat-action-access-group';
+      const legend=document.createElement('legend');legend.textContent=labelText;field.append(legend);return field;
+    };
+    const choice=(name,value,text,checked)=>{
+      const label=document.createElement('label');label.className='chat-action-access-choice';
+      const input=document.createElement('input');input.type='radio';input.name=name;input.value=value;input.checked=checked;
+      const span=document.createElement('span');span.textContent=text;label.append(input,span);return label;
+    };
+    const reach=group('Reach');
+    reach.append(choice('reach','account','All repositories this token can reach',detail.proposal.scopeKind==='account'),
+      choice('reach','repos','Only these repositories',detail.proposal.scopeKind==='repos'),
+      choice('reach','branch','Only these branches of one repository',detail.proposal.scopeKind==='branch'));
+    const repos=document.createElement('input');repos.type='text';repos.maxLength=2000;repos.value=detail.proposal.repos.join(', ');repos.placeholder='owner/repo, owner/other';
+    repos.setAttribute('aria-label','Repositories');
+    const repo=document.createElement('input');repo.type='text';repo.maxLength=201;repo.value=detail.proposal.repo;repo.placeholder='owner/repo';
+    repo.setAttribute('aria-label','Repository');
+    const branches=document.createElement('input');branches.type='text';branches.maxLength=1000;branches.value=detail.proposal.branches.join(', ');branches.placeholder='main, agent/*';
+    branches.setAttribute('aria-label','Branches');
+    const reposRow=document.createElement('div');reposRow.className='chat-action-access-row';reposRow.append(repos);
+    const repoRow=document.createElement('div');repoRow.className='chat-action-access-row';repoRow.append(repo,branches);
+    reach.append(reposRow,repoRow);
+    const access=group('Access');
+    access.append(choice('access','read','Read only',detail.proposal.access==='read'),
+      choice('access','read_write','Read and write',detail.proposal.access==='read_write'));
+    const extras=group('Extra permissions');
+    const extra=name=>{const label=document.createElement('label');label.className='chat-action-access-choice';const input=document.createElement('input');input.type='checkbox';input.name=name;const span=document.createElement('span');span.textContent=name;label.append(input,span);return label;};
+    const merge=extra('merge'),forcePush=extra('force_push'),deleteBranch=extra('delete_branch'),createRepo=extra('create_repo');
+    merge.lastChild.textContent='Merge pull requests';
+    forcePush.lastChild.textContent='Force push a branch';
+    deleteBranch.lastChild.textContent='Delete branches';
+    createRepo.lastChild.textContent='Create repositories';
+    extras.append(merge,forcePush,deleteBranch,createRepo);
+    const which=document.createElement('select');which.setAttribute('aria-label','Which agents');
+    for(const [value,text] of [['this','Only this agent'],['all','All my agents']]){const option=document.createElement('option');option.value=value;option.textContent=text;which.append(option);}
+    const expiry=document.createElement('select');expiry.setAttribute('aria-label','Expires');
+    for(const [value,text] of [['0','Never'],['1','In 1 day'],['7','In 7 days'],['30','In 30 days']]){const option=document.createElement('option');option.value=value;option.textContent=text;expiry.append(option);}
+    const options=group('Agents and expiry');options.append(which,expiry);
+    const sync=()=>{
+      const scope=body.querySelector('input[name=reach]:checked')?.value||'account';
+      reposRow.hidden=scope!=='repos';repoRow.hidden=scope!=='branch';createRepo.disabled=scope!=='account';
+      if(createRepo.disabled)createRepo.firstChild.checked=false;
+    };
+    for(const input of body.querySelectorAll('input[name=reach]'))input.addEventListener('change',sync);
+    body.append(reason,reach,access,extras,options,status);
+    sync();
+    const grant=async()=>{
+      const scopeKind=body.querySelector('input[name=reach]:checked')?.value||'account';
+      const chosenRepos=scopeKind==='repos'?split(repos.value):[];
+      const chosenRepo=scopeKind==='branch'?repo.value.trim():'';
+      const chosenBranches=scopeKind==='branch'?split(branches.value):[];
+      if(scopeKind==='repos'&&!chosenRepos.length){status.textContent='Enter at least one repository.';return repos.focus();}
+      if(scopeKind==='branch'&&(!chosenRepo||!chosenBranches.length)){status.textContent='Enter the repository and at least one branch.';return (chosenRepo?branches:repo).focus();}
+      status.textContent='Saving…';
+      let saved;
+      try{
+        saved=await request(endpoint,'POST',{session,request_id:detail.requestId,expected_revision:detail.grantsRevision,
+          scope_kind:scopeKind,repos:chosenRepos,repo:chosenRepo,branches:chosenBranches,
+          access:body.querySelector('input[name=access]:checked')?.value||'read',
+          allow:{merge:merge.firstChild.checked,force_push:forcePush.firstChild.checked,delete_branch:deleteBranch.firstChild.checked,create_repo:createRepo.firstChild.checked},
+          agents:which.value,expires_days:Number(expiry.value)});
+      }catch(error){status.textContent=error.message;return;}
+      accessSaved=true;
+      accessSlot.replaceChildren(card({title:provider+' access granted',message:(saved.reach||'Access')+' · '+((saved.access==='read')?'Read only':'Read and write')+'. Tell the agent to continue.',actions:[{label:'Dismiss',kind:'neutral',run:clearAccess}]}));
+    };
+    body.onsubmit=guard(async event=>{event.preventDefault();await grant();});
+    const node=card({title,body,actions:[
+      {label:'Grant',kind:'approve',run:grant},
+      // Cancel clears the request server-side, so the card disappears on every device.
+      {label:'Cancel',kind:'neutral',run:async()=>{await request(endpoint+'/dismiss','POST',{session,request_id:detail.requestId}).catch(()=>{});clearAccess();}},
+    ]});
+    const shield=document.createElement('span');shield.className='chat-action-secure';shield.setAttribute('role','img');shield.setAttribute('aria-label','Access this agent may use');
+    node.querySelector('.chat-action-heading').insertBefore(shield,node.querySelector('.chat-action-heading').children[0]);
+    accessSlot.replaceChildren(node);
+  }
   // Run status, observer approval and uncertain-outcome controls share the approval card UI.
   function showRun({run,active,canControl=false,expanded,renderRecovery,cancel,recover}) {
     if(run.status==='completed'||(!run.uncertain&&['queued','running','waiting_gate','waiting_external','failed','paused','stopped','cancelled'].includes(run.status)))return;
@@ -381,5 +491,5 @@ export function mountChatActionPanel({root,guard,request,note}) {
   function clearTools(){toolSlot.replaceChildren();toolCards.clear();pendingApprovals=false;updateRoutesVisibility();}
   // Cancel pending confirmation and remove both slots from the supplied composer host.
   function destroy(){cycle=null;roomObserver?.disconnect();globalThis.visualViewport?.removeEventListener?.('resize',fitRoom);messagingRoutes.destroy();cancelMode();clearRuns();clearSendError();clearCredential();host.replaceChildren();}
-  return {confirmMode,cancelMode,showTool,clearTools,showRun,clearRuns,beginRuns,endRuns,showSendError,clearSendError,showCredential,clearCredential,messagingRoutes,destroy};
+  return {confirmMode,cancelMode,showTool,clearTools,showRun,clearRuns,beginRuns,endRuns,showSendError,clearSendError,showCredential,clearCredential,showAccess,clearAccess,messagingRoutes,destroy};
 }

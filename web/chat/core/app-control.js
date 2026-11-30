@@ -38,6 +38,38 @@ export function credentialRequest(snapshot,identity,now=Date.now()){
   return detail;
 }
 
+// The access panel is session state too: it stays open across polls until granted, dismissed or replaced.
+export function accessRequest(snapshot,identity){
+  const request=snapshot?.request;
+  if(!request||request.destination!=='access_grant'||request.actor_id!==identity?.user_id)return null;
+  if(typeof request.request_id!=='string'||!/^[a-f0-9]{64}$/.test(request.request_id))return null;
+  if(typeof request.session_id!=='string'||!/^[-a-f0-9]{36}$/i.test(request.session_id))return null;
+  if(!Number.isSafeInteger(request.grants_revision)||request.grants_revision<0)return null;
+  if(typeof request.provider!=='string'||!['github','gitlab'].includes(request.provider))return null;
+  const name=request.credential;
+  if(typeof name!=='string'||!/^[-A-Za-z0-9_]{1,64}$/.test(name))return null;
+  const proposal=request.proposal||{};
+  const strings=value=>Array.isArray(value)?value.filter(item=>typeof item==='string'):[];
+  return {
+    requestId:request.request_id,
+    mode:request.mode==='revoke'?'revoke':'request',
+    provider:request.provider,
+    credential:name,
+    account:typeof request.account==='string'?request.account.slice(0,100):'',
+    reason:typeof request.reason==='string'?request.reason.slice(0,300):'',
+    grantsRevision:request.grants_revision,
+    grantId:typeof request.grant_id==='string'&&/^[a-f0-9]{32}$/.test(request.grant_id)?request.grant_id:'',
+    reach:typeof request.reach==='string'?request.reach.slice(0,300):'',
+    proposal:{
+      scopeKind:['account','repos','branch'].includes(proposal.scope_kind)?proposal.scope_kind:'account',
+      repos:strings(proposal.repos).slice(0,32),
+      repo:typeof proposal.repo==='string'?proposal.repo:'',
+      branches:strings(proposal.branches).slice(0,32),
+      access:proposal.access==='read_write'?'read_write':'read',
+    },
+  };
+}
+
 export function createAppViewDispatcher(){
   const revisions=new Map();
   return (snapshot,identity,dispatch,now=Date.now())=>{

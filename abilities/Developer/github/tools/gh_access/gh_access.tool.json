@@ -1,0 +1,56 @@
+{
+  "name": "gh_access",
+  "description": "Check the user's GitHub token and list the access grants the agent may use.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "retention": {
+    "output": "disposable"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "connect",
+          "list"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Send action, plus credential only when the user has a second GitHub credential.",
+  "hints": {
+    "arguments": {
+      "credential": "credential is the vault name: letters, digits, _ or -, default github. A second account uses a name like github-work and that name on every call."
+    },
+    "actions": {
+      "connect": "connect verifies the token, stores only metadata and reports the account, token kind and grants. Call it first in every GitHub task.",
+      "list": "list returns the caller's grants with grant_id, reach, access and flags; it never returns a token."
+    }
+  },
+  "match": {
+    "examples": [
+      "connect my github account",
+      "what github access does the agent have",
+      "list my github access grants"
+    ],
+    "keywords": [
+      "github",
+      "access",
+      "token",
+      "grant"
+    ]
+  }
+}

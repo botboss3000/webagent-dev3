@@ -126,6 +126,8 @@ mod context_assets;
 mod context_input;
 #[path = "gates/protocol.rs"]
 mod gate_protocol;
+#[path = "../crates/modules/git_hosts/host/git_hosts.rs"]
+mod git_hosts;
 #[path = "../crates/modules/models/host/harness_bridge.rs"]
 mod harness_bridge;
 #[path = "engine/context/memory.rs"]

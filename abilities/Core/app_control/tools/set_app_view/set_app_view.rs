@@ -100,11 +100,15 @@ pub async fn projection(host: &dyn NativeHost, sid: &str) -> Result<Value> {
     {
         return Ok(json!({"revision":saved["revision"],"request":null}));
     }
-    // Navigation requests expire; a credential form stays until saved, dismissed or replaced.
+    // Navigation requests expire; a credential or access form stays until saved, dismissed
+    // or replaced.
     let state = &saved["state"];
+    let durable = matches!(
+        state["destination"].as_str(),
+        Some("credential" | "access_grant")
+    );
     if state["actor_id"] != host.actor()
-        || (state["destination"] != "credential"
-            && state["expires_at"].as_u64().unwrap_or(0) < now())
+        || (!durable && state["expires_at"].as_u64().unwrap_or(0) < now())
     {
         return Ok(Value::Null);
     }

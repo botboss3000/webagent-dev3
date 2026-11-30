@@ -108,6 +108,16 @@ impl
                     cancel,
                 ))
                 .await
+            } else if crate::git_hosts::owns(&name) {
+                // Boxed so this branch does not grow the shared dispatch future's stack frame.
+                Box::pin(crate::git_hosts::execute(
+                    &tools::native_host::Host(&app),
+                    native_call,
+                    &name,
+                    &args,
+                    cancel,
+                ))
+                .await
             } else if tools::native::vault::owns(&name) {
                 tools::native::vault::execute(
                     &tools::native_host::Host(&app),

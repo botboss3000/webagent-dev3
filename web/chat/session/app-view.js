@@ -2,7 +2,7 @@
 // authenticated snapshot can ask; tool text cannot): a private credential form in the chat, the
 // registration dialog, or opening another app page. The checks and routes are the old chat's
 // (web/chat/core/app-control.js). A page navigation never discards a draft in the composer.
-import { createAppViewDispatcher, appViewUrl, credentialRequest } from '../core/app-control.js';
+import { createAppViewDispatcher, appViewUrl, credentialRequest, accessRequest } from '../core/app-control.js';
 import { openRegistrationDialog } from '../core/registration.js';
 
 export function createAppView({ me, sessionId, panels, composer, request, note, navigate = true }) {
@@ -12,6 +12,7 @@ export function createAppView({ me, sessionId, panels, composer, request, note, 
       if (!view) return;
       // A credential form is session state: it shows, keeps what is typed, or clears with the snapshot.
       panels.credential(credentialRequest(view, me), sessionId);
+      panels.access(accessRequest(view, me), sessionId);
       if (!navigate) return;
       dispatch(view, me, (detail) => {
         if (detail.destination === 'credential' || detail.destination === 'chat') return;

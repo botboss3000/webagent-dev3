@@ -2546,6 +2546,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-git-hosts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "webagent-configuration"
 version = "0.1.0"
 dependencies = [
@@ -3101,6 +3112,7 @@ dependencies = [
  "webagent-extensions",
  "webagent-files",
  "webagent-gate",
+ "webagent-git-hosts",
  "webagent-host-core",
  "webagent-inference",
  "webagent-manager",

@@ -1,17 +1,22 @@
 {
   "display_name": "GitHub",
-  "kind": "placeholder",
-  "description": "Repos, issues, and pull requests.",
-  "tools": [],
+  "kind": "ability",
+  "description": "Read the user's GitHub repositories with a vault token, under access grants the user chooses in a panel.",
   "icon": "github",
   "color": "#7aa2f7",
   "order": 1,
-  "placeholder": true,
-  "readiness": "placeholder",
-  "config": {},
-  "migration_note": "Placeholder only; no executable implementation.",
+  "placeholder": false,
+  "readiness": "ready",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
   "owner_tier": [
     "plus",
     "administrator"
-  ]
+  ],
+  "config": {},
+  "skill_summary": "Work with the user's own GitHub account: a vault token, user-chosen access grants, and repository reads limited to those grants.",
+  "migration_note": "Phase 1: access grants and repository reads. Pull, commit, pull requests, issues, releases and repository creation follow."
 }

@@ -1,0 +1,18 @@
+[package]
+name = "webagent-git-hosts"
+version = "0.1.0"
+edition = "2021"
+
+# GitHub/GitLab ability rules shared by the root adapter: grant shapes, scope checks,
+# branch patterns, credential and origin policy, result texts and redaction. Nothing here
+# reaches the network; the adapter in `host/git_hosts.rs` compiles into the main binary.
+
+[dependencies]
+anyhow = "1"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[lints]
+workspace = true

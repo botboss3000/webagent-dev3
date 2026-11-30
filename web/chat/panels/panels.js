@@ -160,5 +160,7 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
 
   /* The agent's private credential form, or null to clear it. */
   function credential(detail, session) { actions.showCredential(detail, session); }
-  return { runs, components, credential, destroy() { actions.destroy(); host.remove(); } };
+  /* The provider access panel, or null to clear it. */
+  function access(detail, session) { actions.showAccess(detail, session); }
+  return { runs, components, credential, access, destroy() { actions.destroy(); host.remove(); } };
 }

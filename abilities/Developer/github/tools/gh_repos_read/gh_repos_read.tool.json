@@ -1,0 +1,103 @@
+{
+  "name": "gh_repos_read",
+  "description": "Read granted GitHub repositories: list, details, tree, a file, code search or branches.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "retention": {
+    "output": "disposable"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "list",
+          "get",
+          "tree",
+          "file",
+          "search",
+          "branches"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "repo": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "ref": {
+        "type": "string",
+        "maxLength": 250
+      },
+      "path": {
+        "type": "string",
+        "maxLength": 1024
+      },
+      "query": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "pattern": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000
+      },
+      "max_bytes": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1048576
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Send action plus only its arguments: repo, plus path or query or ref where the action needs one.",
+  "hints": {
+    "arguments": {
+      "repo": "repo is owner/name exactly as the user's account shows it, for example octo-user/site.",
+      "ref": "ref is a branch name, tag or commit SHA; without it the repository's default branch is used.",
+      "path": "path is relative to the repository root for tree and file; no leading slash and no .. segments.",
+      "query": "query is the code search text; words and GitHub qualifiers are passed through.",
+      "pattern": "pattern filters branch names; * matches any run of characters, for example release/*.",
+      "limit": "limit is 1 to 100 for list, search and branches, and 1 to 1000 for tree.",
+      "max_bytes": "max_bytes caps one file read, default and maximum 1048576; a larger file is refused with its size."
+    },
+    "actions": {
+      "list": "list needs no repo; it returns only repositories a grant covers.",
+      "get": "get needs repo and returns the default branch, visibility, protection summary and numeric id.",
+      "tree": "tree needs repo; optional ref, path prefix and limit (up to 1000) list one level at a time.",
+      "file": "file needs repo and path; optional ref and max_bytes. Binary content is reported, not returned.",
+      "search": "search needs query; optional repo narrows it, otherwise granted repositories are searched.",
+      "branches": "branches needs repo; optional pattern and limit filter the names."
+    }
+  },
+  "match": {
+    "examples": [
+      "list my github repositories",
+      "show the files in my github repo",
+      "read a file from my github repository",
+      "search my github code",
+      "list branches in my github repo"
+    ],
+    "keywords": [
+      "github",
+      "repository",
+      "files",
+      "branches",
+      "code search"
+    ]
+  }
+}

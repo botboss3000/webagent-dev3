@@ -1,0 +1,117 @@
+{
+  "name": "gh_access_write",
+  "description": "Ask the user to grant or revoke the agent's GitHub access in the access panel.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "critical": true,
+  "guard": {
+    "check": "The user asked to change which GitHub repositories or branches the agent may use",
+    "show": [
+      "action",
+      "scope_kind",
+      "repos",
+      "repo",
+      "branches",
+      "access",
+      "grant_id"
+    ]
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "request",
+          "revoke"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "scope_kind": {
+        "type": "string",
+        "enum": [
+          "account",
+          "repos",
+          "branch"
+        ]
+      },
+      "repos": {
+        "type": "array",
+        "maxItems": 32,
+        "items": {
+          "type": "string",
+          "maxLength": 201
+        }
+      },
+      "repo": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "branches": {
+        "type": "array",
+        "maxItems": 32,
+        "items": {
+          "type": "string",
+          "maxLength": 120
+        }
+      },
+      "access": {
+        "type": "string",
+        "enum": [
+          "read",
+          "read_write"
+        ]
+      },
+      "reason": {
+        "type": "string",
+        "maxLength": 300
+      },
+      "grant_id": {
+        "type": "string",
+        "maxLength": 32
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Send only the arguments your action needs; the user chooses the final reach, expiry and agents in the panel.",
+  "hints": {
+    "arguments": {
+      "scope_kind": "scope_kind is account (every repository the token reaches), repos (a listed set) or branch (one repository, listed branches or patterns like agent/*).",
+      "repos": "repos is 1 to 32 owner/name repositories; send it only with scope_kind repos.",
+      "repo": "repo is the single owner/name repository a branch grant covers; send it only with scope_kind branch.",
+      "branches": "branches is 1 to 32 branch names or patterns for a branch grant; reads cover the whole repository and writes only matching branches.",
+      "access": "access is read (look only) or read_write (pull requests, commits and other changes); ask for read_write only when the task needs a change.",
+      "reason": "reason is one sentence, up to 300 characters, telling the user what the access is for. The panel shows it as your request.",
+      "grant_id": "grant_id is the id gh_access action list returned; revoke only removes after the user confirms.",
+      "credential": "credential is the vault name, default github; use the same name as the grant's credential."
+    },
+    "actions": {
+      "request": "request needs scope_kind, access and reason, plus repos or repo and branches for those scopes. It opens the access panel; the user may widen, narrow or decline, and you cannot press Grant.",
+      "revoke": "revoke needs grant_id from gh_access action list. It opens the panel in revoke mode; the user confirms."
+    }
+  },
+  "match": {
+    "examples": [
+      "give the agent access to my github repo",
+      "ask for github write access",
+      "revoke the agent's github access"
+    ],
+    "keywords": [
+      "github",
+      "access",
+      "grant",
+      "revoke",
+      "permission"
+    ]
+  }
+}
