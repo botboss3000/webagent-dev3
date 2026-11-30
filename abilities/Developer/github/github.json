@@ -1,7 +1,7 @@
 {
   "display_name": "GitHub",
   "kind": "ability",
-  "description": "Read the user's GitHub repositories with a vault token, under access grants the user chooses in a panel.",
+  "description": "Read and edit the user's GitHub repositories with a vault token, under access grants the user chooses in a panel.",
   "icon": "github",
   "color": "#7aa2f7",
   "order": 1,
@@ -18,5 +18,5 @@
   ],
   "config": {},
   "skill_summary": "Work with the user's own GitHub account: a vault token, user-chosen access grants, and repository reads limited to those grants.",
-  "migration_note": "Phase 1: access grants and repository reads. Pull, commit, pull requests, issues, releases and repository creation follow."
+  "migration_note": "Executable across access grants, repository reads, sandbox pull and commit, branches, pull requests, issues, checks, releases and repository creation. Job log tails and the GitHub Enterprise origin remain pending."
 }

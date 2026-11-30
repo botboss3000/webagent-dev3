@@ -1,0 +1,91 @@
+{
+  "name": "gh_issues_write",
+  "description": "Create a GitHub issue, comment on one, or close it.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "create",
+          "comment",
+          "close"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "repo": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "number": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000000
+      },
+      "title": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "body": {
+        "type": "string",
+        "maxLength": 8000
+      },
+      "labels": {
+        "type": "array",
+        "maxItems": 20,
+        "items": {
+          "type": "string",
+          "maxLength": 50
+        }
+      },
+      "reason": {
+        "type": "string",
+        "enum": [
+          "completed",
+          "not_planned"
+        ]
+      }
+    },
+    "required": [
+      "action",
+      "repo"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Send action, repo, and the action's arguments.",
+  "hints": {
+    "arguments": {
+      "number": "number is the issue number for comment and close.",
+      "title": "title is the new issue title for create.",
+      "body": "body is the issue text or the comment text, up to 8000 characters.",
+      "labels": "labels is an optional list of label names for create.",
+      "reason": "reason is completed or not_planned for close."
+    },
+    "actions": {
+      "create": "create needs repo and title.",
+      "comment": "comment needs repo, number and body.",
+      "close": "close needs repo and number."
+    }
+  },
+  "match": {
+    "examples": [
+      "open an issue",
+      "comment on the issue",
+      "close the issue"
+    ],
+    "keywords": [
+      "github",
+      "issue",
+      "comment"
+    ]
+  }
+}

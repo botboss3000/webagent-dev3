@@ -1,0 +1,83 @@
+{
+  "name": "gh_releases_write",
+  "description": "Create a GitHub release and its tag.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "repo": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "tag": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "target": {
+        "type": "string",
+        "maxLength": 250
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "body": {
+        "type": "string",
+        "maxLength": 8000
+      },
+      "draft": {
+        "type": "boolean"
+      },
+      "prerelease": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "repo",
+      "tag"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Send repo and tag, plus target or name when needed.",
+  "hints": {
+    "arguments": {
+      "tag": "tag is the release tag created if absent, 1 to 200 characters without spaces.",
+      "target": "target is the commitish the tag points at; the default branch is used when omitted.",
+      "name": "name is the release title.",
+      "body": "body is the release notes.",
+      "draft": "draft true keeps the release unpublished.",
+      "prerelease": "prerelease true marks it as a pre-release."
+    }
+  },
+  "critical": true,
+  "guard": {
+    "check": "The user asked to publish this release tag",
+    "show": [
+      "repo",
+      "tag",
+      "target",
+      "draft",
+      "prerelease"
+    ]
+  },
+  "match": {
+    "examples": [
+      "create release v1.2.0",
+      "publish a draft release"
+    ],
+    "keywords": [
+      "github",
+      "release",
+      "tag"
+    ]
+  }
+}

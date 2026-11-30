@@ -1,0 +1,67 @@
+{
+  "name": "gh_repo_create",
+  "description": "Create a GitHub repository under the account or an organisation, with create-repository permission.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 100
+      },
+      "description": {
+        "type": "string",
+        "maxLength": 350
+      },
+      "private": {
+        "type": "boolean"
+      },
+      "org": {
+        "type": "string",
+        "maxLength": 100
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Send name; requires a whole-account grant with create repositories ticked.",
+  "hints": {
+    "arguments": {
+      "name": "name is 1 to 100 letters, digits, hyphen, underscore or dot.",
+      "description": "description is optional repository text.",
+      "private": "private true creates a private repository.",
+      "org": "org creates the repository in that organisation instead of the user account."
+    }
+  },
+  "critical": true,
+  "guard": {
+    "check": "The user asked to create this GitHub repository",
+    "show": [
+      "name",
+      "org",
+      "private"
+    ]
+  },
+  "match": {
+    "examples": [
+      "create a github repo",
+      "make a new private repository"
+    ],
+    "keywords": [
+      "github",
+      "repository",
+      "create"
+    ]
+  }
+}

@@ -9,9 +9,31 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod manifest;
+pub mod secret;
+pub mod sha1;
+pub mod textdiff;
+
 /// The tools this ability serves. A tool folder alone never enables one; the adapter's
 /// handler list is the other half, and the catalog marks a folder without a handler.
-pub const TOOLS: &[&str] = &["gh_access", "gh_access_write", "gh_repos_read"];
+pub const TOOLS: &[&str] = &[
+    "gh_access",
+    "gh_access_write",
+    "gh_repos_read",
+    "gh_checks_read",
+    "gh_pr_read",
+    "gh_issues_read",
+    "gh_releases_read",
+    "gh_pull",
+    "gh_commit",
+    "gh_branch_delete",
+    "gh_pr_write",
+    "gh_pr_create",
+    "gh_pr_merge",
+    "gh_issues_write",
+    "gh_releases_write",
+    "gh_repo_create",
+];
 
 /// The GitHub API origin; a GitHub credential is valid only for it.
 pub const GITHUB_ORIGIN: &str = "https://api.github.com";
@@ -24,6 +46,48 @@ pub const MAX_GRANTS: usize = 32;
 pub const MAX_BRANCH_PATTERN: usize = 120;
 /// The longest grant reason shown in the access panel.
 pub const MAX_REASON: usize = 300;
+/// The most files one pull writes into the sandbox.
+pub const MAX_PULL_FILES: usize = 500;
+/// The largest file one pull writes (one sandbox write).
+pub const MAX_PULL_FILE_BYTES: u64 = 512 * 1024;
+/// The most bytes one pull writes in total.
+pub const MAX_PULL_TOTAL_BYTES: u64 = 8 * 1024 * 1024;
+/// The most files one commit changes.
+pub const MAX_COMMIT_FILES: usize = 500;
+/// The largest file one commit accepts.
+pub const MAX_COMMIT_FILE_BYTES: u64 = 10 * 1024 * 1024;
+/// The most bytes one commit changes in total.
+pub const MAX_COMMIT_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
+
+/// Whether `path` is a plain repository-relative file path.
+#[must_use]
+pub fn valid_repo_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 1024
+        && !path.starts_with('/')
+        && !path.ends_with('/')
+        && !path.contains('\\')
+        && !path
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+        && !path.chars().any(char::is_control)
+}
+
+/// Whether `path` is a branch name Git accepts.
+#[must_use]
+pub fn valid_branch_name(branch: &str) -> bool {
+    !branch.is_empty()
+        && branch.len() <= 250
+        && !branch.starts_with('/')
+        && !branch.ends_with('/')
+        && !branch.contains("..")
+        && !branch.contains("//")
+        && !branch.chars().any(|c| {
+            c.is_control()
+                || c.is_whitespace()
+                || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+        })
+}
 
 /// A provider's fixed origin for the default credential.
 #[must_use]
@@ -301,16 +365,19 @@ fn evaluate<'a>(grant: &'a Grant, check: &Check<'_>) -> std::result::Result<&'a 
     match grant.scope {
         Scope::Account | Scope::Repos { .. } => {}
         Scope::Branch { .. } => {
+            // A branch grant limits ref writes; repository-level writes such as comments,
+            // issue updates and releases need only read_write on the repository.
             if check.operation.changes() {
-                let branch = check.branch.ok_or(Deny::BranchOutside)?;
-                let Scope::Branch { branches, .. } = &grant.scope else {
-                    unreachable!("match arm")
-                };
-                if !branches
-                    .iter()
-                    .any(|pattern| branch_matches(pattern, branch))
-                {
-                    return Err(Deny::BranchOutside);
+                if let Some(branch) = check.branch {
+                    let Scope::Branch { branches, .. } = &grant.scope else {
+                        unreachable!("match arm")
+                    };
+                    if !branches
+                        .iter()
+                        .any(|pattern| branch_matches(pattern, branch))
+                    {
+                        return Err(Deny::BranchOutside);
+                    }
                 }
             }
         }
@@ -691,6 +758,22 @@ mod tests {
         assert_eq!(
             authorize(&grants, &call("octo-user/other", None, Operation::Read)),
             Err(Deny::NoGrant)
+        );
+    }
+
+    #[test]
+    fn a_branch_grant_still_allows_repository_level_writes() {
+        let grants = [branch_scope(&["agent/*"], Access::ReadWrite)];
+        assert!(
+            authorize(&grants, &call("octo-user/site", None, Operation::Write)).is_ok(),
+            "a comment or issue update names no branch"
+        );
+        assert_eq!(
+            authorize(
+                &grants,
+                &call("octo-user/site", Some("main"), Operation::Write)
+            ),
+            Err(Deny::BranchOutside)
         );
     }
 

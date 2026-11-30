@@ -1,0 +1,77 @@
+{
+  "name": "gh_pr_write",
+  "description": "Comment on a GitHub pull request or submit a review verdict.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "comment",
+          "review"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "repo": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "number": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000000
+      },
+      "body": {
+        "type": "string",
+        "maxLength": 8000
+      },
+      "verdict": {
+        "type": "string",
+        "enum": [
+          "approve",
+          "request_changes",
+          "comment"
+        ]
+      }
+    },
+    "required": [
+      "action",
+      "repo",
+      "number"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Send action, repo and number.",
+  "hints": {
+    "arguments": {
+      "number": "number is the pull request number.",
+      "body": "body is the comment or review text, up to 8000 characters.",
+      "verdict": "verdict is approve, request_changes or comment; request_changes needs a body."
+    },
+    "actions": {
+      "comment": "comment needs repo, number and body.",
+      "review": "review needs repo, number and verdict."
+    }
+  },
+  "match": {
+    "examples": [
+      "comment on the pull request",
+      "approve the pull request"
+    ],
+    "keywords": [
+      "github",
+      "pull request",
+      "comment",
+      "review"
+    ]
+  }
+}

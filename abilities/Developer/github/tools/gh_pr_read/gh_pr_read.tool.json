@@ -1,0 +1,90 @@
+{
+  "name": "gh_pr_read",
+  "description": "List GitHub pull requests or read one with its diff summary, mergeability and checks.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "list",
+          "get"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "repo": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "open",
+          "closed",
+          "merged",
+          "all"
+        ]
+      },
+      "head": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "base": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "number": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000000
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "retention": {
+    "output": "disposable"
+  },
+  "usage_hint": "Send action, repo and number for get.",
+  "hints": {
+    "arguments": {
+      "state": "state is open, closed, merged or all; merged means closed pulls that were merged.",
+      "head": "head is a branch name or owner:branch filter for list.",
+      "base": "base filters list by the target branch.",
+      "number": "number is the pull request number for get.",
+      "limit": "limit is 1 to 100."
+    },
+    "actions": {
+      "list": "list needs repo; filters are optional.",
+      "get": "get needs repo and number; the result includes additions, deletions, changed files, mergeable and body."
+    }
+  },
+  "match": {
+    "examples": [
+      "list my open pull requests",
+      "show pull request 12"
+    ],
+    "keywords": [
+      "github",
+      "pull request",
+      "pr",
+      "merge"
+    ]
+  }
+}

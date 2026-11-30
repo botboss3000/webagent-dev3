@@ -1,0 +1,77 @@
+{
+  "name": "gh_checks_read",
+  "description": "Read GitHub check runs or workflow jobs for a commit; job logs are not fetched.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "status",
+          "jobs",
+          "log"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "repo": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "ref": {
+        "type": "string",
+        "maxLength": 250
+      },
+      "run_id": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000000000
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "retention": {
+    "output": "disposable"
+  },
+  "usage_hint": "Send action, repo and either ref (status) or run_id (jobs).",
+  "hints": {
+    "arguments": {
+      "ref": "ref is a branch, tag or SHA; status defaults to the repository's HEAD when it is omitted.",
+      "run_id": "run_id is the workflow run id from the checks list or the repository's Actions page.",
+      "limit": "limit is 1 to 100 results."
+    },
+    "actions": {
+      "status": "status needs repo and optionally ref; it returns check runs with status and conclusion.",
+      "jobs": "jobs needs repo and run_id.",
+      "log": "log is unsupported: GitHub serves job logs from another origin through a redirect this ability never follows with the token."
+    }
+  },
+  "match": {
+    "examples": [
+      "show check runs on my commit",
+      "list workflow jobs for a run"
+    ],
+    "keywords": [
+      "github",
+      "checks",
+      "actions",
+      "workflow"
+    ]
+  }
+}
