@@ -1,0 +1,35 @@
+{
+  "name": "cf_queues_read",
+  "description": "List Cloudflare queues in the account.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "list my queues"
+    ],
+    "keywords": [
+      "cloudflare",
+      "queues",
+      "list"
+    ]
+  }
+}

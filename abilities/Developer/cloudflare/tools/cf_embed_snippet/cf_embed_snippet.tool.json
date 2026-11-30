@@ -33,27 +33,15 @@
     ],
     "additionalProperties": false
   },
-  "retention": {
-    "output": "log",
-    "tail_lines": 60,
-    "drop_input_fields": [
-      "snippet"
-    ]
-  },
-  "repeat_guard": {
-    "risk": "low"
-  },
   "match": {
     "examples": [
-      "add this widget snippet to my site",
-      "put the chat embed on every page"
+      "add this widget snippet to my site"
     ],
     "keywords": [
       "cloudflare",
       "embed",
       "snippet",
-      "widget",
-      "html"
+      "widget"
     ]
   }
 }

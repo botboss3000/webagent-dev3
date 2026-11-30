@@ -1,6 +1,6 @@
 {
   "name": "cf_pages_deploy",
-  "description": "Upload a sandbox folder as a new Cloudflare Pages deployment and wait for its URL.",
+  "description": "Deploy a sandbox folder to Cloudflare Pages, or roll production back to an earlier deployment.",
   "effect": "write",
   "default_policy": {
     "operator": "require_approval",
@@ -10,6 +10,13 @@
   "parameters": {
     "type": "object",
     "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "deploy",
+          "rollback"
+        ]
+      },
       "credential": {
         "type": "string",
         "maxLength": 64
@@ -36,41 +43,42 @@
       },
       "force": {
         "type": "boolean"
+      },
+      "deployment_id": {
+        "type": "string",
+        "maxLength": 64
       }
     },
     "required": [
-      "project",
-      "folder"
+      "action"
     ],
     "additionalProperties": false
   },
   "critical": true,
   "guard": {
-    "check": "The user asked to publish this site folder as a deployment of this Cloudflare Pages project",
+    "check": "The user asked to publish or roll back this Cloudflare Pages project",
     "show": [
+      "action",
       "project",
-      "folder",
-      "branch"
+      "folder"
     ]
   },
   "hints": {
-    "arguments": {
-      "folder": "A folder relative to this conversation's sandbox, for example sites/my-site.",
-      "branch": "Defaults to the project's production branch. Another branch makes a preview deployment.",
-      "force": "Only after the user accepts that production moved since .cf-manifest.json was written."
-    },
-    "actions": {}
+    "actions": {
+      "deploy": "Another branch makes a preview; force only after the user accepts overwriting a newer production deployment.",
+      "rollback": "The result names the previous production deployment."
+    }
   },
   "match": {
     "examples": [
-      "deploy my site to Cloudflare pages",
-      "publish the widget page"
+      "deploy my site to pages",
+      "roll back my pages deployment"
     ],
     "keywords": [
       "cloudflare",
       "pages",
       "deploy",
-      "publish"
+      "rollback"
     ]
   }
 }

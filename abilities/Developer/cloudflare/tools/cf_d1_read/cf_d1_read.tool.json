@@ -1,0 +1,79 @@
+{
+  "name": "cf_d1_read",
+  "description": "List D1 databases or run one read-only SQL statement.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "databases",
+          "query"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "database_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "sql": {
+        "type": "string",
+        "maxLength": 100000
+      },
+      "params": {
+        "type": "array",
+        "items": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maxItems": 100
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "hints": {
+    "actions": {
+      "query": "Only SELECT, WITH ... SELECT, read PRAGMA or EXPLAIN runs; results are capped at 1,000 rows."
+    }
+  },
+  "match": {
+    "examples": [
+      "query my d1 database",
+      "list d1 databases"
+    ],
+    "keywords": [
+      "cloudflare",
+      "d1",
+      "query",
+      "select"
+    ]
+  }
+}

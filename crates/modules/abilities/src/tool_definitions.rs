@@ -17,7 +17,6 @@ use webagent_access::Permission;
 /// Built-in roles a definition may give default access for, highest first.
 pub const ROLES: [&str; 3] = ["operator", "member", "visitor"];
 const MAX_DEFINITION_BYTES: u64 = 64 * 1024;
-const MAX_TOOLS_PER_ABILITY: usize = 64;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -427,9 +426,6 @@ pub fn read_folder(ability: &Path) -> Result<Option<Vec<FolderTool>>> {
             "Ability mixes tool folders and flat tool files: {}",
             ability.display()
         );
-    }
-    if folders.len() > MAX_TOOLS_PER_ABILITY {
-        bail!("Too many tools: {}", ability.display());
     }
     folders.sort();
     folders

@@ -20,68 +20,30 @@ pub const TOOLS: &[&str] = rules::TOOLS;
 
 /// Argument types of this family's tools, checked against their tool.json by the crate test.
 pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = &[
-    webagent_abilities::argument_type!("cf_connect", ConnectArgs),
-    webagent_abilities::argument_type!("cf_account_summary", SummaryArgs),
-    webagent_abilities::argument_type!("cf_pages_list", ListArgs),
-    webagent_abilities::argument_type!("cf_pages_get", GetArgs),
-    webagent_abilities::argument_type!("cf_pages_deployments", DeploymentsArgs),
-    webagent_abilities::argument_type!("cf_embed_snippet", EmbedArgs),
-    webagent_abilities::argument_type!("cf_pages_create", CreateArgs),
-    webagent_abilities::argument_type!("cf_pages_deploy", DeployArgs),
-    webagent_abilities::argument_type!("cf_pages_rollback", RollbackArgs),
-    webagent_abilities::argument_type!("cf_pages_delete_deployment", DeleteDeploymentArgs),
-    webagent_abilities::argument_type!("cf_pages_domains", DomainsArgs),
-    webagent_abilities::argument_type!("cf_pages_domain_add", DomainAddArgs),
-    webagent_abilities::argument_type!("cf_pages_domain_remove", DomainRemoveArgs),
-    webagent_abilities::argument_type!("cf_pages_env", EnvListArgs),
-    webagent_abilities::argument_type!("cf_pages_env_set", EnvSetArgs),
-    webagent_abilities::argument_type!("cf_pages_env_unset", EnvUnsetArgs),
-    webagent_abilities::argument_type!("cf_pages_delete", DeleteProjectArgs),
-    webagent_abilities::argument_type!("cf_workers_list", WorkerListArgs),
-    webagent_abilities::argument_type!("cf_workers_get", WorkerGetArgs),
+    webagent_abilities::argument_type!("cf_account", AccountArgs),
+    webagent_abilities::argument_type!("cf_pages_read", PagesReadArgs),
+    webagent_abilities::argument_type!("cf_workers_read", WorkersReadArgs),
+    webagent_abilities::argument_type!("cf_zone_read", ZoneReadArgs),
+    webagent_abilities::argument_type!("cf_kv_read", KvReadArgs),
+    webagent_abilities::argument_type!("cf_d1_read", D1ReadArgs),
+    webagent_abilities::argument_type!("cf_queues_read", QueueListArgs),
+    webagent_abilities::argument_type!("cf_r2_read", R2ListArgs),
+    webagent_abilities::argument_type!("cf_pages_write", PagesWriteArgs),
+    webagent_abilities::argument_type!("cf_workers_write", WorkersWriteArgs),
     webagent_abilities::argument_type!("cf_workers_pull", WorkerPullArgs),
-    webagent_abilities::argument_type!("cf_workers_create", WorkerCreateArgs),
-    webagent_abilities::argument_type!("cf_workers_deploy", WorkerDeployArgs),
-    webagent_abilities::argument_type!("cf_workers_versions", WorkerVersionsArgs),
-    webagent_abilities::argument_type!("cf_workers_rollback", WorkerRollbackArgs),
-    webagent_abilities::argument_type!("cf_workers_routes", WorkerRoutesArgs),
-    webagent_abilities::argument_type!("cf_workers_route_add", WorkerRouteAddArgs),
-    webagent_abilities::argument_type!("cf_workers_route_remove", WorkerRouteRemoveArgs),
-    webagent_abilities::argument_type!("cf_workers_domains", WorkerDomainsArgs),
-    webagent_abilities::argument_type!("cf_workers_domain_add", WorkerDomainAddArgs),
-    webagent_abilities::argument_type!("cf_workers_domain_remove", WorkerDomainRemoveArgs),
-    webagent_abilities::argument_type!("cf_workers_subdomain", WorkerSubdomainArgs),
-    webagent_abilities::argument_type!("cf_workers_cron", WorkerCronArgs),
-    webagent_abilities::argument_type!("cf_workers_cron_set", WorkerCronSetArgs),
-    webagent_abilities::argument_type!("cf_workers_delete", WorkerDeleteArgs),
-    webagent_abilities::argument_type!("cf_secret_set", SecretSetArgs),
-    webagent_abilities::argument_type!("cf_secret_list", SecretListArgs),
-    webagent_abilities::argument_type!("cf_secret_delete", SecretDeleteArgs),
-    webagent_abilities::argument_type!("cf_zones_list", ZoneListArgs),
-    webagent_abilities::argument_type!("cf_dns_list", DnsListArgs),
-    webagent_abilities::argument_type!("cf_dns_upsert", DnsUpsertArgs),
-    webagent_abilities::argument_type!("cf_dns_delete", DnsDeleteArgs),
-    webagent_abilities::argument_type!("cf_cache_purge_urls", CacheUrlsArgs),
+    webagent_abilities::argument_type!("cf_kv_write", KvWriteArgs),
+    webagent_abilities::argument_type!("cf_d1_write", D1WriteArgs),
+    webagent_abilities::argument_type!("cf_queue_write", QueueWriteArgs),
+    webagent_abilities::argument_type!("cf_r2_write", R2CreateArgs),
+    webagent_abilities::argument_type!("cf_cache_purge", CacheUrlsArgs),
+    webagent_abilities::argument_type!("cf_embed_snippet", EmbedArgs),
+    webagent_abilities::argument_type!("cf_pages_deploy", PagesDeployArgs),
+    webagent_abilities::argument_type!("cf_workers_release", WorkersReleaseArgs),
+    webagent_abilities::argument_type!("cf_dns_write", DnsWriteArgs),
     webagent_abilities::argument_type!("cf_cache_purge_all", CacheAllArgs),
-    webagent_abilities::argument_type!("cf_kv_namespaces", KvListArgs),
-    webagent_abilities::argument_type!("cf_kv_create_namespace", KvCreateArgs),
-    webagent_abilities::argument_type!("cf_kv_delete_namespace", KvDeleteNamespaceArgs),
-    webagent_abilities::argument_type!("cf_kv_keys", KvKeysArgs),
-    webagent_abilities::argument_type!("cf_kv_get", KvGetArgs),
-    webagent_abilities::argument_type!("cf_kv_put", KvPutArgs),
-    webagent_abilities::argument_type!("cf_kv_delete", KvDeleteArgs),
-    webagent_abilities::argument_type!("cf_d1_databases", D1ListArgs),
-    webagent_abilities::argument_type!("cf_d1_create", D1CreateArgs),
-    webagent_abilities::argument_type!("cf_d1_delete", D1DeleteArgs),
-    webagent_abilities::argument_type!("cf_d1_query", D1SqlArgs),
-    webagent_abilities::argument_type!("cf_d1_execute", D1SqlArgs),
-    webagent_abilities::argument_type!("cf_queues", QueueListArgs),
-    webagent_abilities::argument_type!("cf_queue_create", QueueCreateArgs),
-    webagent_abilities::argument_type!("cf_queue_delete", QueueDeleteArgs),
-    webagent_abilities::argument_type!("cf_queue_send", QueueSendArgs),
-    webagent_abilities::argument_type!("cf_r2_buckets", R2ListArgs),
-    webagent_abilities::argument_type!("cf_r2_create_bucket", R2CreateArgs),
-    webagent_abilities::argument_type!("cf_r2_delete_bucket", R2DeleteArgs),
+    webagent_abilities::argument_type!("cf_pages_delete", PagesDeleteArgs),
+    webagent_abilities::argument_type!("cf_workers_delete", WorkersDeleteArgs),
+    webagent_abilities::argument_type!("cf_storage_delete", StorageDeleteArgs),
 ];
 
 const USER_AGENT: &str = "WebAgent-v3/1.0 (+https://webagent.live)";
@@ -326,6 +288,588 @@ pub fn owns(name: &str) -> bool {
     TOOLS.contains(&name)
 }
 
+/// One argument set across the actions of a merged tool.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccountArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PagesReadArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    deploy_env: Option<String>,
+    #[serde(default)]
+    environment: Option<String>,
+    #[serde(default)]
+    page: Option<u64>,
+    #[serde(default)]
+    per_page: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkersReadArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    zone: Option<String>,
+    #[serde(default)]
+    script: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ZoneReadArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    zone: Option<String>,
+    #[serde(default, rename = "type")]
+    record_type: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KvReadArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    namespace_id: Option<String>,
+    #[serde(default)]
+    prefix: Option<String>,
+    #[serde(default)]
+    limit: Option<u64>,
+    #[serde(default)]
+    key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct D1ReadArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    database_id: Option<String>,
+    #[serde(default)]
+    sql: Option<String>,
+    #[serde(default)]
+    params: Option<Vec<Value>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PagesWriteArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    production_branch: Option<String>,
+    #[serde(default)]
+    domain: Option<String>,
+    #[serde(default)]
+    environment: Option<String>,
+    #[serde(default)]
+    env_name: Option<String>,
+    #[serde(default)]
+    value: Option<String>,
+    #[serde(default)]
+    secret_name: Option<String>,
+    #[serde(default)]
+    vault_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkersWriteArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    folder: Option<String>,
+    #[serde(default)]
+    template: Option<String>,
+    #[serde(default)]
+    compatibility_date: Option<String>,
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    zone: Option<String>,
+    #[serde(default)]
+    pattern: Option<String>,
+    #[serde(default)]
+    script: Option<String>,
+    #[serde(default)]
+    zone_id: Option<String>,
+    #[serde(default)]
+    hostname: Option<String>,
+    #[serde(default)]
+    crons: Option<Vec<String>>,
+    #[serde(default)]
+    secret_name: Option<String>,
+    #[serde(default)]
+    vault_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KvWriteArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    namespace_id: Option<String>,
+    #[serde(default)]
+    key: Option<String>,
+    #[serde(default)]
+    value: Option<String>,
+    #[serde(default)]
+    expiration_ttl: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct D1WriteArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    database_id: Option<String>,
+    #[serde(default)]
+    sql: Option<String>,
+    #[serde(default)]
+    params: Option<Vec<Value>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueueWriteArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    queue_id: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PagesDeployArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    folder: Option<String>,
+    #[serde(default)]
+    branch: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    force: Option<bool>,
+    #[serde(default)]
+    deployment_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkersReleaseArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    folder: Option<String>,
+    #[serde(default)]
+    rollout_percent: Option<u64>,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    version_id: Option<String>,
+    #[serde(default)]
+    percentage: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DnsWriteArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    zone: Option<String>,
+    #[serde(default, rename = "type")]
+    record_type: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default)]
+    ttl: Option<u64>,
+    #[serde(default)]
+    proxied: Option<bool>,
+    #[serde(default)]
+    priority: Option<u64>,
+    #[serde(default)]
+    record_id: Option<String>,
+    #[serde(default)]
+    confirm_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PagesDeleteArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    domain: Option<String>,
+    #[serde(default)]
+    deployment_id: Option<String>,
+    #[serde(default)]
+    confirm_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkersDeleteArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    zone: Option<String>,
+    #[serde(default)]
+    route_id: Option<String>,
+    #[serde(default)]
+    domain_id: Option<String>,
+    #[serde(default)]
+    secret_name: Option<String>,
+    #[serde(default)]
+    confirm_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StorageDeleteArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    #[serde(default)]
+    namespace_id: Option<String>,
+    #[serde(default)]
+    key: Option<String>,
+    #[serde(default)]
+    database_id: Option<String>,
+    #[serde(default)]
+    queue_id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    confirm_name: Option<String>,
+}
+
+/// The arguments one action's implementation accepts, copied from the merged call.
+fn picked(args: &Value, keys: &[&str]) -> Value {
+    let mut object = serde_json::Map::new();
+    if let Some(source) = args.as_object() {
+        for key in keys {
+            if let Some(value) = source.get(*key) {
+                object.insert((*key).to_owned(), value.clone());
+            }
+        }
+    }
+    Value::Object(object)
+}
+
+/// `value` with `key` set to `text`.
+fn with_text(mut value: Value, key: &str, text: &str) -> Value {
+    if let Some(object) = value.as_object_mut() {
+        object.insert(key.to_owned(), json!(text));
+    }
+    value
+}
+
+/// The actions each merged tool accepts.
+const ACTIONS: &[(&str, &[&str])] = &[
+    ("cf_account", &["connect", "summary"]),
+    (
+        "cf_pages_read",
+        &["projects", "project", "deployments", "domains", "env"],
+    ),
+    (
+        "cf_workers_read",
+        &[
+            "list", "get", "versions", "routes", "domains", "cron", "secrets",
+        ],
+    ),
+    ("cf_zone_read", &["zones", "records"]),
+    ("cf_kv_read", &["namespaces", "keys", "get"]),
+    ("cf_d1_read", &["databases", "query"]),
+    (
+        "cf_pages_write",
+        &["create", "domain_add", "env_set", "env_unset", "secret_set"],
+    ),
+    (
+        "cf_workers_write",
+        &[
+            "create",
+            "subdomain",
+            "route_add",
+            "domain_add",
+            "cron_set",
+            "secret_set",
+        ],
+    ),
+    ("cf_kv_write", &["create_namespace", "put"]),
+    ("cf_d1_write", &["create", "execute"]),
+    ("cf_queue_write", &["create", "send"]),
+    ("cf_pages_deploy", &["deploy", "rollback"]),
+    ("cf_workers_release", &["deploy", "rollback"]),
+    ("cf_dns_write", &["upsert", "delete"]),
+    ("cf_pages_delete", &["project", "domain", "deployment"]),
+    (
+        "cf_workers_delete",
+        &["worker", "route", "domain", "secret"],
+    ),
+    (
+        "cf_storage_delete",
+        &[
+            "kv_namespace",
+            "kv_key",
+            "d1_database",
+            "queue",
+            "r2_bucket",
+        ],
+    ),
+];
+
+/// The fields each action needs beyond the schema's `action`.
+const REQUIRED: &[(&str, &str, &[&str])] = &[
+    ("cf_pages_read", "project", &["project"]),
+    ("cf_pages_read", "deployments", &["project"]),
+    ("cf_pages_read", "domains", &["project"]),
+    ("cf_pages_read", "env", &["project"]),
+    ("cf_workers_read", "get", &["name"]),
+    ("cf_workers_read", "versions", &["name"]),
+    ("cf_workers_read", "routes", &["zone"]),
+    ("cf_workers_read", "cron", &["name"]),
+    ("cf_workers_read", "secrets", &["name"]),
+    ("cf_zone_read", "records", &["zone"]),
+    ("cf_kv_read", "keys", &["namespace_id"]),
+    ("cf_kv_read", "get", &["namespace_id", "key"]),
+    ("cf_d1_read", "query", &["database_id", "sql"]),
+    ("cf_pages_write", "create", &["name"]),
+    ("cf_pages_write", "domain_add", &["project", "domain"]),
+    (
+        "cf_pages_write",
+        "env_set",
+        &["project", "env_name", "value"],
+    ),
+    ("cf_pages_write", "env_unset", &["project", "env_name"]),
+    (
+        "cf_pages_write",
+        "secret_set",
+        &["project", "secret_name", "vault_key"],
+    ),
+    ("cf_workers_write", "create", &["name"]),
+    ("cf_workers_write", "subdomain", &["name", "enabled"]),
+    (
+        "cf_workers_write",
+        "route_add",
+        &["zone", "pattern", "script"],
+    ),
+    (
+        "cf_workers_write",
+        "domain_add",
+        &["zone_id", "hostname", "script"],
+    ),
+    ("cf_workers_write", "cron_set", &["name", "crons"]),
+    (
+        "cf_workers_write",
+        "secret_set",
+        &["name", "secret_name", "vault_key"],
+    ),
+    ("cf_kv_write", "create_namespace", &["title"]),
+    ("cf_kv_write", "put", &["namespace_id", "key", "value"]),
+    ("cf_d1_write", "create", &["name"]),
+    ("cf_d1_write", "execute", &["database_id", "sql"]),
+    ("cf_queue_write", "create", &["name"]),
+    ("cf_queue_write", "send", &["queue_id", "body"]),
+    ("cf_pages_deploy", "deploy", &["project", "folder"]),
+    ("cf_pages_deploy", "rollback", &["project", "deployment_id"]),
+    ("cf_workers_release", "deploy", &["name", "folder"]),
+    ("cf_workers_release", "rollback", &["name", "version_id"]),
+    (
+        "cf_dns_write",
+        "upsert",
+        &["zone", "type", "name", "content"],
+    ),
+    (
+        "cf_dns_write",
+        "delete",
+        &["zone", "record_id", "confirm_name"],
+    ),
+    ("cf_pages_delete", "project", &["project", "confirm_name"]),
+    (
+        "cf_pages_delete",
+        "domain",
+        &["project", "domain", "confirm_name"],
+    ),
+    (
+        "cf_pages_delete",
+        "deployment",
+        &["project", "deployment_id", "confirm_name"],
+    ),
+    ("cf_workers_delete", "worker", &["name", "confirm_name"]),
+    (
+        "cf_workers_delete",
+        "route",
+        &["zone", "route_id", "confirm_name"],
+    ),
+    (
+        "cf_workers_delete",
+        "domain",
+        &["domain_id", "confirm_name"],
+    ),
+    (
+        "cf_workers_delete",
+        "secret",
+        &["name", "secret_name", "confirm_name"],
+    ),
+    (
+        "cf_storage_delete",
+        "kv_namespace",
+        &["namespace_id", "confirm_name"],
+    ),
+    (
+        "cf_storage_delete",
+        "kv_key",
+        &["namespace_id", "key", "confirm_name"],
+    ),
+    (
+        "cf_storage_delete",
+        "d1_database",
+        &["database_id", "confirm_name"],
+    ),
+    ("cf_storage_delete", "queue", &["queue_id", "confirm_name"]),
+    ("cf_storage_delete", "r2_bucket", &["name", "confirm_name"]),
+];
+
+/// The structured refusal for a missing field, so the engine adds the action hint.
+fn missing(fields: &[&str]) -> Value {
+    json!({
+        "status": "error",
+        "error_kind": "missing_argument",
+        "output": format!("This action needs {}.", fields.join(" and "))
+    })
+}
+
+/// A refusal the engine can attach this call's `action` hint to.
+fn action_problem(tool: &str, args: &Value) -> Option<Value> {
+    let Some((_, allowed)) = ACTIONS.iter().find(|(name, _)| *name == tool) else {
+        return None;
+    };
+    let Some(action) = args["action"].as_str() else {
+        return Some(json!({
+            "status": "error",
+            "error_kind": "missing_argument",
+            "output": "This tool needs action."
+        }));
+    };
+    if !allowed.contains(&action) {
+        return Some(json!({
+            "status": "error",
+            "error_kind": "unsupported",
+            "output": format!("action must be {}, not {action}", allowed.join(", "))
+        }));
+    }
+    let Some((_, _, fields)) = REQUIRED
+        .iter()
+        .find(|(name, value, _)| *name == tool && *value == action)
+    else {
+        return None;
+    };
+    let absent: Vec<&str> = fields
+        .iter()
+        .copied()
+        .filter(|key| {
+            args.get(*key).is_none_or(|field| {
+                field.is_null() || field.as_str().is_some_and(|text| text.trim().is_empty())
+            })
+        })
+        .collect();
+    (!absent.is_empty()).then(|| missing(&absent))
+}
+
 /// Run one Cloudflare tool under fresh run authority at `call`'s position.
 pub async fn execute(
     host: &dyn NativeHost,
@@ -335,70 +879,679 @@ pub async fn execute(
     cancel: CancellationToken,
 ) -> Result<Value> {
     let run = host.authorize(call, name, args, &cancel).await?;
+    if let Some(reply) = action_problem(name, args) {
+        return Ok(reply);
+    }
     match name {
-        "cf_connect" => connect(host, args).await,
-        "cf_account_summary" => summary(host, args).await,
-        "cf_pages_list" => pages_list(host, args).await,
-        "cf_pages_get" => pages_get(host, args).await,
-        "cf_pages_deployments" => pages_deployments(host, args).await,
-        "cf_embed_snippet" => embed(host, call, &run, args, cancel).await,
-        "cf_pages_create" => pages_create(host, args).await,
-        "cf_pages_deploy" => pages_deploy(host, call, &run, args, cancel).await,
-        "cf_pages_rollback" => pages_rollback(host, args).await,
-        "cf_pages_delete_deployment" => pages_delete_deployment(host, args).await,
-        "cf_pages_domains" => pages_domains(host, args).await,
-        "cf_pages_domain_add" => pages_domain_add(host, args).await,
-        "cf_pages_domain_remove" => pages_domain_remove(host, args).await,
-        "cf_pages_env" => pages_env(host, args).await,
-        "cf_pages_env_set" => pages_env_set(host, args).await,
-        "cf_pages_env_unset" => pages_env_unset(host, args).await,
-        "cf_pages_delete" => pages_delete(host, args).await,
-        "cf_workers_list" => workers_list(host, args).await,
-        "cf_workers_get" => workers_get(host, args).await,
+        "cf_account" => account_tool(host, args).await,
+        "cf_pages_read" => pages_read_tool(host, args).await,
+        "cf_workers_read" => workers_read_tool(host, args).await,
+        "cf_zone_read" => zone_read_tool(host, args).await,
+        "cf_kv_read" => kv_read_tool(host, args).await,
+        "cf_d1_read" => d1_read_tool(host, args).await,
+        "cf_queues_read" => queues(host, &picked(args, &["credential", "account_id"])).await,
+        "cf_r2_read" => r2_buckets(host, &picked(args, &["credential", "account_id"])).await,
+        "cf_pages_write" => pages_write_tool(host, args).await,
+        "cf_workers_write" => workers_write_tool(host, call, &run, args, cancel).await,
         "cf_workers_pull" => workers_pull(host, call, &run, args, cancel).await,
-        "cf_workers_create" => workers_create(host, call, &run, args, cancel).await,
-        "cf_workers_deploy" => workers_deploy(host, call, &run, args, cancel).await,
-        "cf_workers_versions" => workers_versions(host, args).await,
-        "cf_workers_rollback" => workers_rollback(host, args).await,
-        "cf_workers_routes" => workers_routes(host, args).await,
-        "cf_workers_route_add" => worker_route_add(host, args).await,
-        "cf_workers_route_remove" => worker_route_remove(host, args).await,
-        "cf_workers_domains" => workers_domains(host, args).await,
-        "cf_workers_domain_add" => worker_domain_add(host, args).await,
-        "cf_workers_domain_remove" => worker_domain_remove(host, args).await,
-        "cf_workers_subdomain" => workers_subdomain(host, args).await,
-        "cf_workers_cron" => workers_cron(host, args).await,
-        "cf_workers_cron_set" => workers_cron_set(host, args).await,
-        "cf_workers_delete" => workers_delete(host, args).await,
-        "cf_secret_set" => secret_set(host, args).await,
-        "cf_secret_list" => secret_list(host, args).await,
-        "cf_secret_delete" => secret_delete(host, args).await,
-        "cf_zones_list" => zones_list(host, args).await,
-        "cf_dns_list" => dns_list(host, args).await,
-        "cf_dns_upsert" => dns_upsert(host, args).await,
-        "cf_dns_delete" => dns_delete(host, args).await,
-        "cf_cache_purge_urls" => cache_purge_urls(host, args).await,
-        "cf_cache_purge_all" => cache_purge_all(host, args).await,
-        "cf_kv_namespaces" => kv_namespaces(host, args).await,
-        "cf_kv_create_namespace" => kv_create_namespace(host, args).await,
-        "cf_kv_delete_namespace" => kv_delete_namespace(host, args).await,
-        "cf_kv_keys" => kv_keys(host, args).await,
-        "cf_kv_get" => kv_get(host, args).await,
-        "cf_kv_put" => kv_put(host, args).await,
-        "cf_kv_delete" => kv_delete(host, args).await,
-        "cf_d1_databases" => d1_databases(host, args).await,
-        "cf_d1_create" => d1_create(host, args).await,
-        "cf_d1_delete" => d1_delete(host, args).await,
-        "cf_d1_query" => d1_query(host, args).await,
-        "cf_d1_execute" => d1_execute(host, args).await,
-        "cf_queues" => queues(host, args).await,
-        "cf_queue_create" => queue_create(host, args).await,
-        "cf_queue_delete" => queue_delete(host, args).await,
-        "cf_queue_send" => queue_send(host, args).await,
-        "cf_r2_buckets" => r2_buckets(host, args).await,
-        "cf_r2_create_bucket" => r2_create_bucket(host, args).await,
-        "cf_r2_delete_bucket" => r2_delete_bucket(host, args).await,
+        "cf_kv_write" => kv_write_tool(host, args).await,
+        "cf_d1_write" => d1_write_tool(host, args).await,
+        "cf_queue_write" => queue_write_tool(host, args).await,
+        "cf_r2_write" => {
+            r2_create_bucket(host, &picked(args, &["credential", "account_id", "name"])).await
+        }
+        "cf_cache_purge" => {
+            cache_purge_urls(
+                host,
+                &picked(args, &["credential", "account_id", "zone", "urls"]),
+            )
+            .await
+        }
+        "cf_embed_snippet" => embed(host, call, &run, args, cancel).await,
+        "cf_pages_deploy" => pages_deploy_tool(host, call, &run, args, cancel).await,
+        "cf_workers_release" => workers_release_tool(host, call, &run, args, cancel).await,
+        "cf_dns_write" => dns_write_tool(host, args).await,
+        "cf_cache_purge_all" => {
+            cache_purge_all(
+                host,
+                &picked(args, &["credential", "account_id", "zone", "confirm_name"]),
+            )
+            .await
+        }
+        "cf_pages_delete" => pages_delete_tool(host, args).await,
+        "cf_workers_delete" => workers_delete_tool(host, args).await,
+        "cf_storage_delete" => storage_delete_tool(host, args).await,
         _ => Err(anyhow!("Unknown Cloudflare tool")),
+    }
+}
+
+async fn account_tool(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let q: AccountArgs = webagent_abilities::tool_arguments::read("cf_account", args)?;
+    match q.action.as_str() {
+        "connect" => connect(host, &picked(args, &["credential"])).await,
+        "summary" => summary(host, &picked(args, &["credential", "account_id"])).await,
+        other => bail!("action must be connect or summary, not {other}"),
+    }
+}
+
+async fn pages_read_tool(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let q: PagesReadArgs = webagent_abilities::tool_arguments::read("cf_pages_read", args)?;
+    match q.action.as_str() {
+        "projects" => pages_list(host, &picked(args, &["credential", "account_id"])).await,
+        "project" => {
+            pages_get(
+                host,
+                &picked(args, &["credential", "account_id", "project"]),
+            )
+            .await
+        }
+        "deployments" => {
+            let value = picked(
+                args,
+                &["credential", "account_id", "project", "page", "per_page"],
+            );
+            let value = match args.get("deploy_env") {
+                Some(env) => with_text(value, "env", env.as_str().unwrap_or_default()),
+                None => value,
+            };
+            pages_deployments(host, &value).await
+        }
+        "domains" => {
+            pages_domains(
+                host,
+                &picked(args, &["credential", "account_id", "project"]),
+            )
+            .await
+        }
+        "env" => {
+            pages_env(
+                host,
+                &picked(
+                    args,
+                    &["credential", "account_id", "project", "environment"],
+                ),
+            )
+            .await
+        }
+        other => {
+            bail!("action must be projects, project, deployments, domains or env, not {other}")
+        }
+    }
+}
+
+async fn workers_read_tool(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let q: WorkersReadArgs = webagent_abilities::tool_arguments::read("cf_workers_read", args)?;
+    match q.action.as_str() {
+        "list" => workers_list(host, &picked(args, &["credential", "account_id"])).await,
+        "get" => workers_get(host, &picked(args, &["credential", "account_id", "name"])).await,
+        "versions" => {
+            workers_versions(host, &picked(args, &["credential", "account_id", "name"])).await
+        }
+        "routes" => {
+            workers_routes(
+                host,
+                &picked(args, &["credential", "account_id", "zone", "script"]),
+            )
+            .await
+        }
+        "domains" => {
+            workers_domains(host, &picked(args, &["credential", "account_id", "script"])).await
+        }
+        "cron" => workers_cron(host, &picked(args, &["credential", "account_id", "name"])).await,
+        "secrets" => {
+            let value = picked(args, &["credential", "account_id", "name"]);
+            secret_list(host, &with_text(value, "target", "worker")).await
+        }
+        other => bail!(
+            "action must be list, get, versions, routes, domains, cron or secrets, not {other}"
+        ),
+    }
+}
+
+async fn zone_read_tool(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let q: ZoneReadArgs = webagent_abilities::tool_arguments::read("cf_zone_read", args)?;
+    match q.action.as_str() {
+        "zones" => zones_list(host, &picked(args, &["credential", "account_id"])).await,
+        "records" => {
+            dns_list(
+                host,
+                &picked(args, &["credential", "account_id", "zone", "type", "name"]),
+            )
+            .await
+        }
+        other => bail!("action must be zones or records, not {other}"),
+    }
+}
+
+async fn kv_read_tool(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let q: KvReadArgs = webagent_abilities::tool_arguments::read("cf_kv_read", args)?;
+    match q.action.as_str() {
+        "namespaces" => kv_namespaces(host, &picked(args, &["credential", "account_id"])).await,
+        "keys" => {
+            kv_keys(
+                host,
+                &picked(
+                    args,
+                    &[
+                        "credential",
+                        "account_id",
+                        "namespace_id",
+                        "prefix",
+                        "limit",
+                    ],
+                ),
+            )
+            .await
+        }
+        "get" => {
+            kv_get(
+                host,
+                &picked(args, &["credential", "account_id", "namespace_id", "key"]),
+            )
+            .await
+        }
+        other => bail!("action must be namespaces, keys or get, not {other}"),
+    }
+}
+
+async fn d1_read_tool(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let q: D1ReadArgs = webagent_abilities::tool_arguments::read("cf_d1_read", args)?;
+    match q.action.as_str() {
+        "databases" => d1_databases(host, &picked(args, &["credential", "account_id"])).await,
+        "query" => {
+            d1_query(
+                host,
+                &picked(
+                    args,
+                    &["credential", "account_id", "database_id", "sql", "params"],
+                ),
+            )
+            .await
+        }
+        other => bail!("action must be databases or query, not {other}"),
+    }
+}
+
+async fn pages_write_tool(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let q: PagesWriteArgs = webagent_abilities::tool_arguments::read("cf_pages_write", args)?;
+    match q.action.as_str() {
+        "create" => {
+            pages_create(
+                host,
+                &picked(
+                    args,
+                    &["credential", "account_id", "name", "production_branch"],
+                ),
+            )
+            .await
+        }
+        "domain_add" => {
+            pages_domain_add(
+                host,
+                &picked(args, &["credential", "account_id", "project", "domain"]),
+            )
+            .await
+        }
+        "env_set" => {
+            let mut value = picked(
+                args,
+                &[
+                    "credential",
+                    "account_id",
+                    "project",
+                    "environment",
+                    "value",
+                ],
+            );
+            if let Some(name) = args.get("env_name") {
+                value = with_text(value, "name", name.as_str().unwrap_or_default());
+            }
+            pages_env_set(host, &value).await
+        }
+        "env_unset" => {
+            let mut value = picked(
+                args,
+                &["credential", "account_id", "project", "environment"],
+            );
+            if let Some(name) = args.get("env_name") {
+                value = with_text(value, "name", name.as_str().unwrap_or_default());
+            }
+            pages_env_unset(host, &value).await
+        }
+        "secret_set" => {
+            let mut value = picked(
+                args,
+                &[
+                    "credential",
+                    "account_id",
+                    "project",
+                    "secret_name",
+                    "vault_key",
+                ],
+            );
+            value = with_text(value, "target", "pages");
+            if let Some(project) = args.get("project") {
+                value = with_text(value, "name", project.as_str().unwrap_or_default());
+            }
+            secret_set(host, &value).await
+        }
+        other => bail!(
+            "action must be create, domain_add, env_set, env_unset or secret_set, not {other}"
+        ),
+    }
+}
+
+async fn workers_write_tool(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    let q: WorkersWriteArgs = webagent_abilities::tool_arguments::read("cf_workers_write", args)?;
+    match q.action.as_str() {
+        "create" => {
+            workers_create(
+                host,
+                call,
+                run,
+                &picked(
+                    args,
+                    &["credential", "account_id", "name", "folder", "template", "compatibility_date"],
+                ),
+                cancel,
+            )
+            .await
+        }
+        "subdomain" => workers_subdomain(
+            host,
+            &picked(args, &["credential", "account_id", "name", "enabled"]),
+        )
+        .await,
+        "route_add" => worker_route_add(
+            host,
+            &picked(args, &["credential", "account_id", "zone", "pattern", "script"]),
+        )
+        .await,
+        "domain_add" => worker_domain_add(
+            host,
+            &picked(args, &["credential", "account_id", "zone_id", "hostname", "script"]),
+        )
+        .await,
+        "cron_set" => workers_cron_set(
+            host,
+            &picked(args, &["credential", "account_id", "name", "crons"]),
+        )
+        .await,
+        "secret_set" => {
+            let mut value = picked(args, &["credential", "account_id", "name", "secret_name", "vault_key"]);
+            value = with_text(value, "target", "worker");
+            secret_set(host, &value).await
+        }
+        other => bail!(
+            "action must be create, subdomain, route_add, domain_add, cron_set or secret_set, not {other}"
+        ),
+    }
+}
+
+async fn kv_write_tool(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let q: KvWriteArgs = webagent_abilities::tool_arguments::read("cf_kv_write", args)?;
+    match q.action.as_str() {
+        "create_namespace" => {
+            kv_create_namespace(host, &picked(args, &["credential", "account_id", "title"])).await
+        }
+        "put" => {
+            kv_put(
+                host,
+                &picked(
+                    args,
+                    &[
+                        "credential",
+                        "account_id",
+                        "namespace_id",
+                        "key",
+                        "value",
+                        "expiration_ttl",
+                    ],
+                ),
+            )
+            .await
+        }
+        other => bail!("action must be create_namespace or put, not {other}"),
+    }
+}
+
+async fn d1_write_tool(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let q: D1WriteArgs = webagent_abilities::tool_arguments::read("cf_d1_write", args)?;
+    match q.action.as_str() {
+        "create" => d1_create(host, &picked(args, &["credential", "account_id", "name"])).await,
+        "execute" => {
+            d1_execute(
+                host,
+                &picked(
+                    args,
+                    &["credential", "account_id", "database_id", "sql", "params"],
+                ),
+            )
+            .await
+        }
+        other => bail!("action must be create or execute, not {other}"),
+    }
+}
+
+async fn queue_write_tool(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let q: QueueWriteArgs = webagent_abilities::tool_arguments::read("cf_queue_write", args)?;
+    match q.action.as_str() {
+        "create" => queue_create(host, &picked(args, &["credential", "account_id", "name"])).await,
+        "send" => {
+            queue_send(
+                host,
+                &picked(args, &["credential", "account_id", "queue_id", "body"]),
+            )
+            .await
+        }
+        other => bail!("action must be create or send, not {other}"),
+    }
+}
+
+async fn pages_deploy_tool(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    let q: PagesDeployArgs = webagent_abilities::tool_arguments::read("cf_pages_deploy", args)?;
+    match q.action.as_str() {
+        "deploy" => {
+            pages_deploy(
+                host,
+                call,
+                run,
+                &picked(
+                    args,
+                    &[
+                        "credential",
+                        "account_id",
+                        "project",
+                        "folder",
+                        "branch",
+                        "message",
+                        "force",
+                    ],
+                ),
+                cancel,
+            )
+            .await
+        }
+        "rollback" => {
+            pages_rollback(
+                host,
+                &picked(
+                    args,
+                    &["credential", "account_id", "project", "deployment_id"],
+                ),
+            )
+            .await
+        }
+        other => bail!("action must be deploy or rollback, not {other}"),
+    }
+}
+
+async fn workers_release_tool(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    let q: WorkersReleaseArgs =
+        webagent_abilities::tool_arguments::read("cf_workers_release", args)?;
+    match q.action.as_str() {
+        "deploy" => {
+            workers_deploy(
+                host,
+                call,
+                run,
+                &picked(
+                    args,
+                    &[
+                        "credential",
+                        "account_id",
+                        "name",
+                        "folder",
+                        "rollout_percent",
+                        "message",
+                    ],
+                ),
+                cancel,
+            )
+            .await
+        }
+        "rollback" => {
+            workers_rollback(
+                host,
+                &picked(
+                    args,
+                    &[
+                        "credential",
+                        "account_id",
+                        "name",
+                        "version_id",
+                        "percentage",
+                    ],
+                ),
+            )
+            .await
+        }
+        other => bail!("action must be deploy or rollback, not {other}"),
+    }
+}
+
+async fn dns_write_tool(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let q: DnsWriteArgs = webagent_abilities::tool_arguments::read("cf_dns_write", args)?;
+    match q.action.as_str() {
+        "upsert" => {
+            dns_upsert(
+                host,
+                &picked(
+                    args,
+                    &[
+                        "credential",
+                        "account_id",
+                        "zone",
+                        "type",
+                        "name",
+                        "content",
+                        "ttl",
+                        "proxied",
+                        "priority",
+                    ],
+                ),
+            )
+            .await
+        }
+        "delete" => {
+            dns_delete(
+                host,
+                &picked(
+                    args,
+                    &[
+                        "credential",
+                        "account_id",
+                        "zone",
+                        "record_id",
+                        "confirm_name",
+                    ],
+                ),
+            )
+            .await
+        }
+        other => bail!("action must be upsert or delete, not {other}"),
+    }
+}
+
+async fn pages_delete_tool(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let q: PagesDeleteArgs = webagent_abilities::tool_arguments::read("cf_pages_delete", args)?;
+    match q.action.as_str() {
+        "project" => {
+            pages_delete(
+                host,
+                &picked(
+                    args,
+                    &["credential", "account_id", "project", "confirm_name"],
+                ),
+            )
+            .await
+        }
+        "domain" => {
+            pages_domain_remove(
+                host,
+                &picked(
+                    args,
+                    &[
+                        "credential",
+                        "account_id",
+                        "project",
+                        "domain",
+                        "confirm_name",
+                    ],
+                ),
+            )
+            .await
+        }
+        "deployment" => {
+            pages_delete_deployment(
+                host,
+                &picked(
+                    args,
+                    &[
+                        "credential",
+                        "account_id",
+                        "project",
+                        "deployment_id",
+                        "confirm_name",
+                    ],
+                ),
+            )
+            .await
+        }
+        other => bail!("action must be project, domain or deployment, not {other}"),
+    }
+}
+
+async fn workers_delete_tool(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let q: WorkersDeleteArgs = webagent_abilities::tool_arguments::read("cf_workers_delete", args)?;
+    match q.action.as_str() {
+        "worker" => {
+            workers_delete(
+                host,
+                &picked(args, &["credential", "account_id", "name", "confirm_name"]),
+            )
+            .await
+        }
+        "route" => {
+            worker_route_remove(
+                host,
+                &picked(
+                    args,
+                    &[
+                        "credential",
+                        "account_id",
+                        "zone",
+                        "route_id",
+                        "confirm_name",
+                    ],
+                ),
+            )
+            .await
+        }
+        "domain" => {
+            worker_domain_remove(
+                host,
+                &picked(
+                    args,
+                    &["credential", "account_id", "domain_id", "confirm_name"],
+                ),
+            )
+            .await
+        }
+        "secret" => {
+            let value = picked(
+                args,
+                &[
+                    "credential",
+                    "account_id",
+                    "name",
+                    "secret_name",
+                    "confirm_name",
+                ],
+            );
+            secret_delete(host, &with_text(value, "target", "worker")).await
+        }
+        other => bail!("action must be worker, route, domain or secret, not {other}"),
+    }
+}
+
+async fn storage_delete_tool(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let q: StorageDeleteArgs = webagent_abilities::tool_arguments::read("cf_storage_delete", args)?;
+    match q.action.as_str() {
+        "kv_namespace" => {
+            kv_delete_namespace(
+                host,
+                &picked(
+                    args,
+                    &["credential", "account_id", "namespace_id", "confirm_name"],
+                ),
+            )
+            .await
+        }
+        "kv_key" => {
+            kv_delete(
+                host,
+                &picked(
+                    args,
+                    &[
+                        "credential",
+                        "account_id",
+                        "namespace_id",
+                        "key",
+                        "confirm_name",
+                    ],
+                ),
+            )
+            .await
+        }
+        "d1_database" => {
+            d1_delete(
+                host,
+                &picked(
+                    args,
+                    &["credential", "account_id", "database_id", "confirm_name"],
+                ),
+            )
+            .await
+        }
+        "queue" => {
+            queue_delete(
+                host,
+                &picked(
+                    args,
+                    &["credential", "account_id", "queue_id", "confirm_name"],
+                ),
+            )
+            .await
+        }
+        "r2_bucket" => {
+            r2_delete_bucket(
+                host,
+                &picked(args, &["credential", "account_id", "name", "confirm_name"]),
+            )
+            .await
+        }
+        other => bail!(
+            "action must be kv_namespace, kv_key, d1_database, queue or r2_bucket, not {other}"
+        ),
     }
 }
 

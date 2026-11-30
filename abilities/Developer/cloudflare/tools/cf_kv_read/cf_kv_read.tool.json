@@ -1,0 +1,69 @@
+{
+  "name": "cf_kv_read",
+  "description": "Read KV namespaces, list keys or read one KV value.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "namespaces",
+          "keys",
+          "get"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "namespace_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "prefix": {
+        "type": "string",
+        "maxLength": 512
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000
+      },
+      "key": {
+        "type": "string",
+        "maxLength": 512
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "hints": {
+    "actions": {
+      "get": "Binary values return base64 with encoding: base64."
+    }
+  },
+  "match": {
+    "examples": [
+      "list kv namespaces",
+      "read a kv value"
+    ],
+    "keywords": [
+      "cloudflare",
+      "kv",
+      "keys",
+      "get"
+    ]
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "name": "cf_pages_read",
+  "description": "Read Cloudflare Pages projects, one project's deployments, custom domains or environment variables.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "projects",
+          "project",
+          "deployments",
+          "domains",
+          "env"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "project": {
+        "type": "string",
+        "maxLength": 63
+      },
+      "deploy_env": {
+        "type": "string",
+        "enum": [
+          "production",
+          "preview"
+        ]
+      },
+      "environment": {
+        "type": "string",
+        "enum": [
+          "production",
+          "preview"
+        ]
+      },
+      "page": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000
+      },
+      "per_page": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "hints": {
+    "actions": {
+      "deployments": "deploy_env is production or preview; per_page is at most 50.",
+      "env": "environment defaults to production."
+    }
+  },
+  "match": {
+    "examples": [
+      "list my pages projects",
+      "show my site's deployments",
+      "what env vars does my site have"
+    ],
+    "keywords": [
+      "cloudflare",
+      "pages",
+      "projects",
+      "deployments"
+    ]
+  }
+}

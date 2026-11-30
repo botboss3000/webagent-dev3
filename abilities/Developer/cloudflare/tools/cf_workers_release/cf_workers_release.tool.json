@@ -1,0 +1,87 @@
+{
+  "name": "cf_workers_release",
+  "description": "Deploy a Worker folder as a new version, or move traffic back to an earlier version.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "deploy",
+          "rollback"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 63
+      },
+      "folder": {
+        "type": "string",
+        "maxLength": 512
+      },
+      "rollout_percent": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "message": {
+        "type": "string",
+        "maxLength": 300
+      },
+      "version_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "percentage": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "critical": true,
+  "guard": {
+    "check": "The user asked to deploy or roll back this Cloudflare Worker",
+    "show": [
+      "action",
+      "name",
+      "folder"
+    ]
+  },
+  "hints": {
+    "actions": {
+      "deploy": "rollout_percent 100 replaces the deployment; less is a gradual rollout.",
+      "rollback": "percentage defaults to 100."
+    }
+  },
+  "match": {
+    "examples": [
+      "deploy my worker",
+      "roll back the worker"
+    ],
+    "keywords": [
+      "cloudflare",
+      "workers",
+      "deploy",
+      "rollback"
+    ]
+  }
+}

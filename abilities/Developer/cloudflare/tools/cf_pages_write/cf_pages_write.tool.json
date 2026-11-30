@@ -1,0 +1,98 @@
+{
+  "name": "cf_pages_write",
+  "description": "Create a Pages project, or add a domain, environment variable or secret to it.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "create",
+          "domain_add",
+          "env_set",
+          "env_unset",
+          "secret_set"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "project": {
+        "type": "string",
+        "maxLength": 63
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 63
+      },
+      "production_branch": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "domain": {
+        "type": "string",
+        "maxLength": 253
+      },
+      "environment": {
+        "type": "string",
+        "enum": [
+          "production",
+          "preview"
+        ]
+      },
+      "env_name": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "value": {
+        "type": "string",
+        "maxLength": 4096
+      },
+      "secret_name": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "vault_key": {
+        "type": "string",
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "hints": {
+    "actions": {
+      "create": "production_branch defaults to main.",
+      "env_set": "Plain text only; use secret_set for a secret.",
+      "secret_set": "The value stays in the vault and is never shown."
+    }
+  },
+  "match": {
+    "examples": [
+      "create a pages site",
+      "add a domain to my site",
+      "set a pages secret"
+    ],
+    "keywords": [
+      "cloudflare",
+      "pages",
+      "create",
+      "domain",
+      "environment",
+      "secret"
+    ]
+  }
+}

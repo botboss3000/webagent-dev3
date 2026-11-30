@@ -1,0 +1,70 @@
+{
+  "name": "cf_workers_read",
+  "description": "Read Worker scripts, settings, versions, routes, custom domains, cron triggers or secret names.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "list",
+          "get",
+          "versions",
+          "routes",
+          "domains",
+          "cron",
+          "secrets"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 63
+      },
+      "zone": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "script": {
+        "type": "string",
+        "maxLength": 63
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "hints": {
+    "actions": {
+      "routes": "zone is a zone ID, not a domain name.",
+      "domains": "Optional script filters to one Worker."
+    }
+  },
+  "match": {
+    "examples": [
+      "list my workers",
+      "show worker versions",
+      "list worker routes"
+    ],
+    "keywords": [
+      "cloudflare",
+      "workers",
+      "versions",
+      "routes"
+    ]
+  }
+}

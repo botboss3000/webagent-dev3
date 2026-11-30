@@ -1,0 +1,46 @@
+{
+  "name": "cf_account",
+  "description": "Verify the Cloudflare token or summarize the account's Pages, Workers, zones and storage counts.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "connect",
+          "summary"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "connect to my cloudflare account",
+      "what is in my cloudflare account"
+    ],
+    "keywords": [
+      "cloudflare",
+      "account",
+      "token",
+      "summary"
+    ]
+  }
+}

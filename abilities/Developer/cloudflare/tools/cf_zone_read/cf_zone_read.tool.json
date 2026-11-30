@@ -1,0 +1,76 @@
+{
+  "name": "cf_zone_read",
+  "description": "List zones or DNS records in a zone.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "zones",
+          "records"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "zone": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "type": {
+        "type": "string",
+        "enum": [
+          "A",
+          "AAAA",
+          "CNAME",
+          "MX",
+          "TXT",
+          "SRV",
+          "NS",
+          "CAA",
+          "PTR",
+          "SPF",
+          "DNSKEY",
+          "DS"
+        ]
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 253
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "hints": {
+    "actions": {
+      "records": "name may be a label, @ or a full name; type filters the result."
+    }
+  },
+  "match": {
+    "examples": [
+      "list my dns zones",
+      "show dns records"
+    ],
+    "keywords": [
+      "cloudflare",
+      "zones",
+      "dns",
+      "records"
+    ]
+  }
+}

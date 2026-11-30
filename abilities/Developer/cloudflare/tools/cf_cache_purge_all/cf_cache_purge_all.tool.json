@@ -1,6 +1,6 @@
 {
   "name": "cf_cache_purge_all",
-  "description": "Purge the whole Cloudflare cache for a zone.",
+  "description": "Purge the whole Cloudflare cache for a zone after matching its name.",
   "effect": "write",
   "default_policy": {
     "operator": "require_approval",
@@ -42,8 +42,7 @@
   },
   "match": {
     "examples": [
-      "purge everything",
-      "clear the whole cache"
+      "purge everything"
     ],
     "keywords": [
       "cloudflare",

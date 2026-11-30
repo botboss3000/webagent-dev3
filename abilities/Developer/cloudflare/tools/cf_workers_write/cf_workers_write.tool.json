@@ -1,0 +1,121 @@
+{
+  "name": "cf_workers_write",
+  "description": "Create a Worker, or change its workers.dev URL, routes, domains, cron triggers or secrets.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "create",
+          "subdomain",
+          "route_add",
+          "domain_add",
+          "cron_set",
+          "secret_set"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 63
+      },
+      "folder": {
+        "type": "string",
+        "maxLength": 512
+      },
+      "template": {
+        "type": "string",
+        "enum": [
+          "hello",
+          "json-api",
+          "static-redirect",
+          "kv-cache"
+        ]
+      },
+      "compatibility_date": {
+        "type": "string",
+        "maxLength": 10
+      },
+      "enabled": {
+        "type": "boolean"
+      },
+      "zone": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "pattern": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "script": {
+        "type": "string",
+        "maxLength": 63
+      },
+      "zone_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "hostname": {
+        "type": "string",
+        "maxLength": 253
+      },
+      "crons": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "maxItems": 8
+      },
+      "secret_name": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "vault_key": {
+        "type": "string",
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "hints": {
+    "actions": {
+      "create": "folder defaults to workers/<name>; a template writes starter files first.",
+      "subdomain": "Turning it on makes the Worker public.",
+      "cron_set": "Up to eight triggers, in UTC.",
+      "secret_set": "The value stays in the vault and is never shown."
+    }
+  },
+  "match": {
+    "examples": [
+      "create a worker from a template",
+      "route example.com to my worker",
+      "set a worker secret"
+    ],
+    "keywords": [
+      "cloudflare",
+      "workers",
+      "create",
+      "route",
+      "cron",
+      "secret"
+    ]
+  }
+}

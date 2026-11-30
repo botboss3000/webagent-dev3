@@ -1,0 +1,63 @@
+{
+  "name": "cf_queue_write",
+  "description": "Create a Cloudflare queue or send one text message to it.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "create",
+          "send"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 63
+      },
+      "queue_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "body": {
+        "type": "string",
+        "maxLength": 102400
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "hints": {
+    "actions": {
+      "send": "Delivery is asynchronous."
+    }
+  },
+  "match": {
+    "examples": [
+      "create a queue",
+      "send a test message"
+    ],
+    "keywords": [
+      "cloudflare",
+      "queues",
+      "create",
+      "send"
+    ]
+  }
+}

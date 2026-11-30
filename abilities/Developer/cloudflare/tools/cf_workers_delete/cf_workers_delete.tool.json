@@ -1,6 +1,6 @@
 {
   "name": "cf_workers_delete",
-  "description": "Delete a Worker script and its deployments.",
+  "description": "Delete a Worker, or remove one of its routes, custom domains or secrets.",
   "effect": "write",
   "default_policy": {
     "operator": "require_approval",
@@ -10,6 +10,15 @@
   "parameters": {
     "type": "object",
     "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "worker",
+          "route",
+          "domain",
+          "secret"
+        ]
+      },
       "credential": {
         "type": "string",
         "maxLength": 64
@@ -22,28 +31,54 @@
         "type": "string",
         "maxLength": 63
       },
+      "zone": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "route_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "domain_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "secret_name": {
+        "type": "string",
+        "maxLength": 64
+      },
       "confirm_name": {
         "type": "string",
         "maxLength": 64
       }
     },
     "required": [
-      "name",
-      "confirm_name"
+      "action"
     ],
     "additionalProperties": false
   },
   "critical": true,
   "guard": {
-    "check": "The user asked to delete this Cloudflare Worker",
+    "check": "The user asked to delete this Cloudflare Worker object",
     "show": [
-      "name"
+      "action",
+      "name",
+      "route_id",
+      "domain_id",
+      "secret_name"
     ]
+  },
+  "hints": {
+    "actions": {
+      "worker": "Routes and custom domains stop working; offer removing them first.",
+      "route": "The Worker keeps running on other routes.",
+      "secret": "The next deploy fails until the secret is set again."
+    }
   },
   "match": {
     "examples": [
       "delete my worker",
-      "remove the worker script"
+      "remove a worker route"
     ],
     "keywords": [
       "cloudflare",

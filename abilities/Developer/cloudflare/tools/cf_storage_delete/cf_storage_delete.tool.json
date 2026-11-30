@@ -1,0 +1,93 @@
+{
+  "name": "cf_storage_delete",
+  "description": "Delete a KV namespace or key, D1 database, queue or empty R2 bucket after matching its name.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "kv_namespace",
+          "kv_key",
+          "d1_database",
+          "queue",
+          "r2_bucket"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "namespace_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "key": {
+        "type": "string",
+        "maxLength": 512
+      },
+      "database_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "queue_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 63
+      },
+      "confirm_name": {
+        "type": "string",
+        "maxLength": 512
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "critical": true,
+  "guard": {
+    "check": "The user asked to delete this Cloudflare storage resource",
+    "show": [
+      "action",
+      "namespace_id",
+      "key",
+      "database_id",
+      "queue_id",
+      "name"
+    ]
+  },
+  "hints": {
+    "actions": {
+      "kv_namespace": "Deletes every key in the namespace.",
+      "d1_database": "Data cannot be recovered; offer an export first.",
+      "queue": "Undelivered messages are lost.",
+      "r2_bucket": "Cloudflare refuses a non-empty bucket."
+    }
+  },
+  "match": {
+    "examples": [
+      "delete a kv namespace",
+      "delete a d1 database",
+      "delete a queue"
+    ],
+    "keywords": [
+      "cloudflare",
+      "storage",
+      "delete"
+    ]
+  }
+}

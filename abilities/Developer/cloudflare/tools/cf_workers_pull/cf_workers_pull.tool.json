@@ -1,11 +1,11 @@
 {
   "name": "cf_workers_pull",
   "description": "Download a Worker's text modules and settings into a sandbox folder.",
-  "effect": "read",
+  "effect": "write",
   "default_policy": {
     "operator": "allow",
     "member": "allow",
-    "visitor": "allow"
+    "visitor": "deny"
   },
   "parameters": {
     "type": "object",
@@ -33,15 +33,9 @@
     ],
     "additionalProperties": false
   },
-  "hints": {
-    "arguments": {
-      "folder": "A folder relative to this conversation's sandbox, for example workers/my-worker."
-    }
-  },
   "match": {
     "examples": [
-      "download my worker code",
-      "pull the worker into the sandbox"
+      "download my worker code"
     ],
     "keywords": [
       "cloudflare",

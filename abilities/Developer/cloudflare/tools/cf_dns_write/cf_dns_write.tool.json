@@ -1,0 +1,112 @@
+{
+  "name": "cf_dns_write",
+  "description": "Create or update one DNS record, or delete one after matching its exact name.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "upsert",
+          "delete"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "zone": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "type": {
+        "type": "string",
+        "enum": [
+          "A",
+          "AAAA",
+          "CNAME",
+          "MX",
+          "TXT",
+          "SRV",
+          "NS",
+          "CAA",
+          "PTR",
+          "SPF",
+          "DNSKEY",
+          "DS"
+        ]
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 253
+      },
+      "content": {
+        "type": "string",
+        "maxLength": 2048
+      },
+      "ttl": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 86400
+      },
+      "proxied": {
+        "type": "boolean"
+      },
+      "priority": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 65535
+      },
+      "record_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "confirm_name": {
+        "type": "string",
+        "maxLength": 253
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "critical": true,
+  "guard": {
+    "check": "The user asked to change this DNS record in their Cloudflare zone",
+    "show": [
+      "action",
+      "zone",
+      "type",
+      "name"
+    ]
+  },
+  "hints": {
+    "actions": {
+      "upsert": "ttl 1 is automatic; proxied applies to A, AAAA and CNAME.",
+      "delete": "confirm_name must equal the full record name."
+    }
+  },
+  "match": {
+    "examples": [
+      "point www at my server",
+      "delete a dns record"
+    ],
+    "keywords": [
+      "cloudflare",
+      "dns",
+      "upsert",
+      "delete"
+    ]
+  }
+}
