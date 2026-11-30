@@ -163,19 +163,25 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     if (!!active !== live) { live = !!active; void fetchRow(row.id); }
   }, { signal });
   host.addEventListener('chat:session-shelf', (event) => {
+    // The app lists every agent's sessions, so choosing another agent's row mounts that agent's
+    // chat; a widget stays bound to the agent it was installed for and only has its own rows.
+    const startAgent = transport ? null : async (chosen, item) => {
+      if (chosen === agentId) { if (item.id !== host.dataset.session) await attach(item); return; }
+      await mountChat(host, mount, chosen, transport, item);
+    };
     void import('./session/shelf.js').then(({ openShelf }) => openShelf({
       agentId,
       current: host.dataset.session,
       trigger: event.target,
       actions: host.shareControls,
       request: transport?.request,
-      // The app lists the account's agents; a widget stays bound to the agent it was installed for.
       agents: transport ? null : () => request('/models/agents'),
-      startAgent: transport ? null : async (chosen, item) => {
-        if (chosen === agentId) { if (item.id !== host.dataset.session) await attach(item); return; }
-        await mountChat(host, mount, chosen, transport, item);
+      startAgent,
+      select: (item) => {
+        if (item.id === host.dataset.session) return;
+        if (startAgent && item.agent_id && item.agent_id !== agentId) { void startAgent(item.agent_id, item); return; }
+        attach(item);
       },
-      select: (item) => { if (item.id !== host.dataset.session) attach(item); },
     }));
   }, { signal });
   // The More button: the open session's details (session/details.js), kept by session.js.

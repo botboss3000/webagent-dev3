@@ -46,7 +46,10 @@ try {
       window.selected = null;
       window.request = async (url, method = 'GET', body) => {
         calls.push({ url, method, body });
-        if (url === '/sessions?status=active') return { sessions: [{ id: 's1', agent_id: 'shared_default', title: 'First session', last_active_at: 20 }], flags: [] };
+        if (url === '/sessions?status=active') return { sessions: [
+          { id: 's1', agent_id: 'shared_default', title: 'First session', last_active_at: 20 },
+          { id: 's2', agent_id: 'agent-b', title: 'Beta session', last_active_at: 10 },
+        ], flags: [] };
         if (url === '/sessions') return { id: 'new-' + body.agent_id, agent_id: body.agent_id, title: 'New chat' };
         throw Error('Unscoped route ' + url);
       };
@@ -62,6 +65,28 @@ try {
       });
       window.openIt();
     }, light);
+    // The heading is the agent filter: All agents first, then every agent this account can use.
+    const filter = page.getByRole('button', { name: 'All agent sessions' });
+    await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 2);
+    await filter.click();
+    await page.waitForSelector('.popover .chat-shelf-filter-option');
+    assert.equal(await page.locator('.chat-shelf-filter-option').count(), 3, 'All agents and every usable agent are listed');
+    assert.equal(await page.locator('.chat-shelf-filter-option').first().innerText(), 'All agents', 'All agents is first');
+    assert.equal(await page.locator('.chat-shelf-filter-option[aria-checked="true"]').innerText(), 'All agents', 'All agents is the default');
+    assert.equal(await page.locator('.chat-shelf-row').count(), 2, 'every agent session is listed under All agents');
+    // Choosing an agent narrows the list and marks the heading as filtered.
+    await page.locator('.chat-shelf-filter-option', { hasText: 'Beta' }).click();
+    await page.waitForSelector('.popover', { state: 'detached' });
+    await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 1);
+    assert.match(await page.locator('.chat-shelf-row').innerText(), /Beta session/);
+    assert.equal(await filter.evaluate((el) => el.classList.contains('is-filtered')), true, 'the heading shows an applied filter');
+    // Returning to All agents restores every agent's sessions.
+    await filter.click();
+    await page.waitForSelector('.chat-shelf-filter-option');
+    await page.locator('.chat-shelf-filter-option', { hasText: 'All agents' }).click();
+    await page.waitForSelector('.popover', { state: 'detached' });
+    await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 2);
+    assert.equal(await filter.evaluate((el) => el.classList.contains('is-filtered')), false, 'All agents clears the filter mark');
     const newButton = () => page.getByRole('button', { name: 'New session', exact: true });
     await newButton().click();
     await page.waitForSelector('.popover .chat-shelf-agent');
@@ -96,7 +121,7 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
-  console.log('PASS session shelf agent picker: lists every usable agent, marks the open one, Escape closes the list only, the chosen agent starts its own session, a fixed agent still starts directly, no overflow');
+  console.log('PASS session shelf: All agent sessions by default, the heading filters to All agents or one agent, the New session list marks the open agent, Escape closes the list only, the chosen agent starts its own session, a fixed agent still starts directly, no overflow');
 } finally {
   await browser?.close();
   server.close();

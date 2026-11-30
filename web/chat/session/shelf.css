@@ -37,9 +37,57 @@
 }
 
 .chat-shelf-head h2 {
+  display: flex;
+  align-items: center;
   flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
   font-size: 16px;
+}
+
+/* The heading is the agent filter: "All agent sessions" with a funnel, opening below. */
+.chat-shelf-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  margin-left: calc(-1 * var(--space-1));
+  padding: var(--space-1);
+  border: var(--border-width, 1px) solid transparent;
+  border-radius: var(--r-pill);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.chat-shelf-filter:hover,
+.chat-shelf-filter:focus-visible,
+.chat-shelf-filter[aria-expanded="true"] {
+  border-color: var(--border);
+}
+
+.chat-shelf-filter:active {
+  background: var(--bg-tint);
+}
+
+.chat-shelf-filter-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-shelf-filter-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--fg-3);
+}
+
+.chat-shelf-filter.is-filtered .chat-shelf-filter-icon {
+  color: var(--accent);
 }
 
 .chat-shelf-btn {
@@ -152,8 +200,22 @@
   outline: none;
 }
 
-.chat-shelf-agent[aria-current="true"] {
+.chat-shelf-agent[aria-current="true"],
+.chat-shelf-filter-option[aria-checked="true"] {
   background: var(--accent-soft);
+}
+
+/* The filter menu's check: visible only on the chosen agent, on the row's trailing edge. */
+.chat-shelf-filter-check {
+  display: inline-flex;
+  flex: none;
+  margin-left: auto;
+  color: var(--accent);
+  visibility: hidden;
+}
+
+.chat-shelf-filter-option[aria-checked="true"] .chat-shelf-filter-check {
+  visibility: visible;
 }
 
 .chat-shelf-agent-icon {

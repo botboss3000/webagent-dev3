@@ -1,8 +1,10 @@
 // Session shelf: slides in from the right when the header's session title is pressed and lists
-// the agent's active sessions with the same two-line rows as the old session dropdown
-// (web/chat/controls/session-dropdown/row.js). Choosing a row, or New session, hands the
-// session to `select` and closes the shelf. New session first lists the agents this account can
-// use (the `agents` loader); the chosen agent starts the session through `startAgent`.
+// the active sessions with the same two-line rows as the old session dropdown
+// (web/chat/controls/session-dropdown/row.js). The heading is a filter: it starts at All agent
+// sessions, and its popover offers All agents and this account's agents (the same `agents`
+// loader the sidebar uses) to narrow the list. Choosing a row, or New session, hands the session
+// to `select` and closes the shelf. New session first lists the agents this account can start a
+// session with; the chosen agent starts the session through `startAgent`.
 
 import { api } from '../../shell/api.js';
 import { openPopover } from '../../components/popover/popover.js';
@@ -45,26 +47,47 @@ export function closeShelf() {
 
 /**
  * Opens the shelf for `agentId`, marking `current`. `select(item)` receives the chosen session
- * row; `trigger` is the header control, which gets focus back on close. With `agents`, New
- * session lists the account's agents and `startAgent(agentId, item)` opens the chosen one's
- * session on that agent's surface; without it (the embed widget), a session starts for `agentId`.
+ * row; `trigger` is the header control, which gets focus back on close. With `agents`, the shelf
+ * starts on All agent sessions, its heading filters by agent, and New session lists the account's
+ * agents; `startAgent(agentId, item)` opens the chosen one's session on that agent's surface.
+ * Without it (the embed widget), the shelf lists `agentId`'s sessions and a session starts for
+ * that agent directly.
  */
 export function openShelf({ agentId, current, select, trigger, actions, request = api, agents = null, startAgent = null }) {
   if (open) return;
   for (const href of STYLES) {
     if (!document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
   }
+  const supportsFilter = typeof agents === 'function';
+  // null lists every agent's sessions; an agent id narrows the list. A single-agent host has no
+  // filter and keeps showing only its own sessions.
+  let agentFilter = supportsFilter ? null : agentId;
+  let agentChoices = null;
   const backdrop = document.createElement('div');
   backdrop.className = 'chat-shelf-backdrop';
   const shelf = document.createElement('aside');
   shelf.className = 'chat-shelf';
   shelf.setAttribute('role', 'dialog');
-  shelf.setAttribute('aria-label', 'Sessions');
+  shelf.setAttribute('aria-label', supportsFilter ? 'All agent sessions' : 'Sessions');
 
   const head = document.createElement('div');
   head.className = 'chat-shelf-head';
   const title = document.createElement('h2');
-  title.textContent = 'Sessions';
+  title.className = 'chat-shelf-title';
+  let filterButton = null;
+  if (supportsFilter) {
+    filterButton = document.createElement('button');
+    filterButton.type = 'button';
+    filterButton.className = 'chat-shelf-filter';
+    filterButton.title = 'Filter sessions by agent';
+    filterButton.setAttribute('aria-haspopup', 'menu');
+    filterButton.setAttribute('aria-expanded', 'false');
+    filterButton.innerHTML = '<span class="chat-shelf-filter-label">All agent sessions</span><span class="chat-shelf-filter-icon">' + icon('filter', 16) + '</span>';
+    filterButton.addEventListener('click', () => { void openFilter(); });
+    title.append(filterButton);
+  } else {
+    title.textContent = 'Sessions';
+  }
   const fresh = document.createElement('button');
   fresh.type = 'button';
   fresh.className = 'chat-shelf-btn';
@@ -100,12 +123,15 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
 
   const timer = setInterval(() => tickTimes(list), 1000);
   const onKey = (event) => { if (event.key === 'Escape') done(); };
-  // The agent picker opened by New session, while it is open.
+  // The agent picker opened by New session and the heading's agent filter, while they are open.
   let agentMenu = null;
+  let filterMenu = null;
   function done() {
     open = null;
     agentMenu?.close();
     agentMenu = null;
+    filterMenu?.close();
+    filterMenu = null;
     clearInterval(timer);
     document.removeEventListener('keydown', onKey);
     trigger?.setAttribute('aria-expanded', 'false');
@@ -193,6 +219,70 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   fresh.addEventListener('click', () => { void (agents ? openAgents() : create()); });
   if (agents) fresh.setAttribute('aria-haspopup', 'menu');
 
+  // The heading's agent filter: one row for All agents, then each agent this account can use.
+  function filterRow(id, label, glyph) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'chat-shelf-agent chat-shelf-filter-option';
+    row.setAttribute('role', 'menuitemradio');
+    row.setAttribute('aria-checked', String(agentFilter === id));
+    if (id !== null) row.dataset.agent = id;
+    const glyphEl = document.createElement('span');
+    glyphEl.className = 'chat-shelf-agent-icon';
+    glyphEl.setAttribute('aria-hidden', 'true');
+    glyphEl.innerHTML = icon(glyph, 16);
+    const text = document.createElement('span');
+    text.className = 'chat-shelf-agent-text';
+    const name = document.createElement('span');
+    name.className = 'chat-shelf-agent-name';
+    name.textContent = label;
+    text.append(name);
+    const check = document.createElement('span');
+    check.className = 'chat-shelf-filter-check';
+    check.setAttribute('aria-hidden', 'true');
+    check.innerHTML = icon('check', 16);
+    row.append(glyphEl, text, check);
+    row.addEventListener('click', () => {
+      agentFilter = id;
+      filterMenu?.close();
+      syncFilter();
+      void load();
+    });
+    return row;
+  }
+  /** Marks the heading when a filter is applied, so the narrowed list is never unexplained. */
+  function syncFilter() {
+    if (!filterButton) return;
+    filterButton.classList.toggle('is-filtered', agentFilter !== null);
+    const name = agentChoices?.find((agent) => agent.id === agentFilter)?.name;
+    filterButton.title = agentFilter === null ? 'Filter sessions by agent' : 'Filter sessions: ' + (name || agentFilter);
+  }
+  async function openFilter() {
+    if (filterMenu) { filterMenu.close(); return; }
+    const menu = document.createElement('div');
+    menu.className = 'chat-shelf-agents';
+    const note = document.createElement('p');
+    note.className = 'chat-shelf-agents-note';
+    note.textContent = 'Loading agents…';
+    menu.append(note);
+    const popover = openPopover({ anchor: filterButton, content: menu, label: 'Filter sessions by agent', role: 'menu', placement: 'below', align: 'start', width: 280, onClose: () => { if (filterMenu === popover) filterMenu = null; } });
+    filterMenu = popover;
+    if (!agentChoices) {
+      try {
+        const body = await agents();
+        agentChoices = (Array.isArray(body) ? body : body.agents || []).filter((agent) => agent && typeof agent.id === 'string');
+      } catch (error) {
+        note.textContent = 'Agents unavailable: ' + error.message;
+        return;
+      }
+    }
+    if (filterMenu !== popover) return;
+    menu.replaceChildren(filterRow(null, 'All agents', 'users'),
+      ...agentChoices.map((agent) => filterRow(agent.id, agent.name || agent.id, 'bot')));
+    syncFilter();
+    menu.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
+  }
+
   let sessions = [];
   // Right-click or long-press on a row: the session options, in a popover.
   const mutate = async (item, action, fields = {}) => {
@@ -219,8 +309,12 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     return request('/sessions?status=active').then((listing) => {
     setFlagCatalog(listing.flags);
     sessions = (Array.isArray(listing) ? listing : listing.sessions || [])
-      .filter((item) => item.agent_id === agentId).sort(order);
-    if (!sessions.length) { list.replaceChildren(status); status.textContent = 'No sessions yet.'; return; }
+      .filter((item) => agentFilter === null || item.agent_id === agentFilter).sort(order);
+    if (!sessions.length) {
+      list.replaceChildren(status);
+      status.textContent = agentFilter === null ? 'No sessions yet.' : 'No sessions for this agent yet.';
+      return;
+    }
     list.replaceChildren(...sessions.map((item) => rowFor(item, current)));
     list.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
     }).catch((error) => { status.textContent = 'Sessions unavailable: ' + error.message; });

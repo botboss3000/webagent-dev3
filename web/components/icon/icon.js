@@ -36,6 +36,8 @@ const PATHS = {
   gauge: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+  filter: '<path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/>',
+  check: '<path d="M20 6L9 17l-5-5"/>',
   book: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5V21"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   // A panel with its sidebar: rounded outline, divider a third of the way in. Opens the sidebar.
