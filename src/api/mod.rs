@@ -535,8 +535,14 @@ pub(super) fn router(app: App) -> Router {
         .route("/git-hosts/grants/dismiss", post(git_hosts::dismiss))
         .route(
             "/git-hosts/grants/{id}",
-            axum::routing::delete(git_hosts::remove),
+            axum::routing::delete(git_hosts::remove).patch(git_hosts::update),
         )
+        .route("/git-hosts/access", post(git_hosts::create_page))
+        .route(
+            "/git-hosts/credentials/{name}/check",
+            post(git_hosts::check_token),
+        )
+        .route("/git-hosts/credentials/{name}", post(git_hosts::save_token))
         .route(
             "/core/webhooks/{id}/setup",
             get(tools::core_webhooks::setup),

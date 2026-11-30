@@ -647,6 +647,28 @@ async fn connect(host: &dyn NativeHost, requested: Option<&str>) -> Result<Value
         Ok(credential) => credential,
         Err(refusal) => return Ok(refusal),
     };
+    let meta = verify(&credential).await?;
+    save_meta(host.store(), &credential.name, &meta).await?;
+    let grants = load_grants(host.store()).await?;
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "credential": credential.name,
+            "account": meta["login"],
+            "token_kind": meta["token_kind"],
+            "scopes": meta["scopes"],
+            "expires_at": meta["expires_at"],
+            "expires_soon": meta["expires_soon"],
+            "grants": grant_rows(&grants, now()),
+            "warning": if meta["token_kind"] == "classic" {
+                json!("A classic token can reach every repository the user can; prefer a fine-grained token.")
+            } else { Value::Null },
+        },
+    }))
+}
+
+/// Verify a stored token with GitHub and return fresh metadata (never the value).
+async fn verify(credential: &Credential) -> Result<Value> {
     let (user, headers) = send(
         &credential.value,
         reqwest::Method::GET,
@@ -678,32 +700,28 @@ async fn connect(host: &dyn NativeHost, requested: Option<&str>) -> Result<Value
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
     let expires_at = expiry.as_deref().and_then(unix_from_rfc3339);
-    let meta = json!({
+    Ok(json!({
+        "credential": credential.name,
+        "provider": "github",
         "login": login,
         "token_kind": token_kind,
         "scopes": scopes,
-        "expires_at": expiry.clone(),
+        "expires_at": expiry,
         "expires_at_unix": expires_at,
+        "expires_soon": expires_at.is_some_and(|at| at < now() + 7 * 86_400),
         "checked_at": now(),
         "credential_revision": credential.revision,
-    });
-    save_meta(host.store(), &credential.name, &meta).await?;
-    let grants = load_grants(host.store()).await?;
-    Ok(json!({
-        "status": "success",
-        "output": {
-            "credential": credential.name,
-            "account": login,
-            "token_kind": token_kind,
-            "scopes": meta["scopes"],
-            "expires_at": expiry.clone(),
-            "expires_soon": expires_at.is_some_and(|at| at < now() + 7 * 86_400),
-            "grants": grant_rows(&grants, now()),
-            "warning": if token_kind == "classic" {
-                json!("A classic token can reach every repository the user can; prefer a fine-grained token.")
-            } else { Value::Null },
-        },
     }))
+}
+
+/// Check one saved token now and refresh its stored metadata; used by the Abilities page.
+pub(crate) async fn check_credential(store: &StoreCore, name: &str) -> Result<Value> {
+    let Some(credential) = read_credential(store, name).await? else {
+        bail!("credential_missing: no GitHub credential named \"{name}\" is stored");
+    };
+    let meta = verify(&credential).await?;
+    save_meta(store, name, &meta).await?;
+    Ok(meta)
 }
 
 async fn list_access(store: &StoreCore, _agent: &str) -> Result<Value> {
@@ -849,17 +867,26 @@ pub(crate) async fn resolve_repos(
 /// The account's credentials and grants for the Abilities page and `gh_access` action list.
 pub(crate) async fn access_view(store: &StoreCore) -> Result<Value> {
     let grants = load_grants(store).await?;
-    let mut credentials = Vec::new();
-    for name in grants
-        .iter()
-        .map(|grant| grant.credential.clone())
-        .collect::<std::collections::BTreeSet<_>>()
-    {
-        credentials.push(json!({
-            "credential": name,
-            "metadata": stored_meta(store, &name).await?,
-        }));
+    let mut credentials = std::collections::BTreeMap::new();
+    for grant in &grants {
+        credentials
+            .entry(grant.credential.clone())
+            .or_insert(Value::Null);
     }
+    // A connected token with no grant yet still belongs in the page's credential card.
+    for row in store
+        .list("module_state:git_hosts:credential:")
+        .await
+        .unwrap_or_default()
+    {
+        if let Some(name) = row["state"]["credential"].as_str() {
+            credentials.insert(name.to_owned(), row["state"].clone());
+        }
+    }
+    let credentials: Vec<Value> = credentials
+        .into_iter()
+        .map(|(name, metadata)| json!({"credential": name, "metadata": metadata}))
+        .collect();
     Ok(json!({
         "grants": grant_rows(&grants, now()),
         "credentials": credentials,

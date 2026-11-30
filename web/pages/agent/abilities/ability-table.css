@@ -369,3 +369,32 @@ body.light-mode .ac-state-flag[data-tone="request"] { --flag: #ea580c; }
 .ac-tool-policies summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ac-tool-policies p { margin: 8px 0 0; font-size: 11px; line-height: 1.4; }
 .ac-tool-policies p:last-child { color: var(--fg-3); }
+
+/* Authorized access: the caller's own credentials and grants, above the ability's tools. */
+.authorized-access { border-top: var(--border-width) solid var(--border-soft); margin-top: 2px; padding-top: 10px; }
+.authorized-access-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 6px; }
+.authorized-access-title { font-size: 13px; }
+.authorized-access-list { display: flex; flex-direction: column; gap: 10px; }
+.authorized-access-card { padding: 10px; border: var(--border-width) solid var(--border); border-radius: 12px; background: var(--bg-0); }
+.authorized-access-credential { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.authorized-access-identity { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.authorized-access-sub { color: var(--fg-3); font-size: 12px; overflow-wrap: anywhere; }
+.authorized-access-chip { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; background: var(--bg-tint); color: var(--fg-2); font-size: 11px; white-space: nowrap; }
+.authorized-access-chip.is-warn { color: var(--danger); background: rgba(220, 38, 38, 0.12); }
+.authorized-access-credential-actions, .authorized-access-grant-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.authorized-access-grant { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: var(--border-width) solid var(--border-soft); }
+.authorized-access-grant-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.authorized-access-reach { overflow-wrap: anywhere; }
+.authorized-access-chips { display: flex; gap: 5px; flex-wrap: wrap; }
+.authorized-access-editor { margin: 6px 0; padding: 8px 10px; border: var(--border-width) solid var(--border); border-radius: 12px; background: var(--bg-0); }
+.authorized-access-editor-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 6px; }
+.authorized-access-token { display: flex; flex-direction: column; gap: 6px; }
+.authorized-access-token input { box-sizing: border-box; width: 100%; padding: 8px 10px; border: var(--border-width) solid var(--border); border-radius: 12px; background: var(--bg-1); color: var(--fg-1); font: inherit; }
+.authorized-access-token input:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+.authorized-access-confirm { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.authorized-access-danger { color: var(--danger); }
+.authorized-access .ac-btn { -webkit-tap-highlight-color: transparent; }
+@media (max-width: 700px) {
+  .authorized-access-credential, .authorized-access-grant { flex-direction: column; align-items: stretch; }
+  .authorized-access-credential-actions .ac-btn, .authorized-access-grant-actions .ac-btn { flex: 1 1 100%; }
+}

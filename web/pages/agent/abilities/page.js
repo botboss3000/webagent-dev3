@@ -1,4 +1,5 @@
 import { buildSourceControlControls } from "./source-control.js";
+import { buildAuthorizedAccess } from "./authorized-access.js";
 // V3 data adapter for the v2 Abilities composition, prompts group, and ability rows.
 import { buildAbilitiesOverview } from './overview.js';
 import { buildAdministratorControls } from './administrator.js';
@@ -376,6 +377,9 @@ export async function renderAbilities(host, request, options) {
       });
       attachTokenFigure(skill, 'skill:' + ability.id + ':' + (entry.skill_id || 'core'));
       tools.append(skill);
+    }
+    if (canManage && ability.id === 'github') {
+      tools.append(buildAuthorizedAccess({ provider: 'github', agentId, request }));
     }
     if (ability.id === "git_control" && canManage) tools.append(buildSourceControlControls({ data: sourceSites, request, scope, enabled: levelId === "operator", status, rerender }));
     const administrator = buildAdministratorControls({ ability, data, repository, request, scope,

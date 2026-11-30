@@ -292,3 +292,315 @@ pub async fn remove(
         .map_err(|error| conflict(&format!("{error}")))?;
     Ok(Json(json!({"removed": true, "grant_id": id})))
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccessRequest {
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    credential: Option<String>,
+    scope_kind: String,
+    #[serde(default)]
+    repos: Vec<String>,
+    #[serde(default)]
+    repo: Option<String>,
+    #[serde(default)]
+    branches: Vec<String>,
+    access: String,
+    #[serde(default)]
+    allow: rules::Allow,
+    #[serde(default)]
+    agents: Option<String>,
+    #[serde(default)]
+    expires_days: Option<u64>,
+    #[serde(default)]
+    note: Option<String>,
+    /// The agent whose abilities page made the request, for "only this agent".
+    #[serde(default)]
+    agent_id: Option<String>,
+}
+
+/// The Abilities page's own Add access form: the signed-in user is the decision, so there
+/// is no panel nonce to check.
+pub async fn create_page(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Json(body): Json<AccessRequest>,
+) -> Api {
+    let actor = caller(&identity)?;
+    let store = app.store.for_user(&actor).await?;
+    let provider = body.provider.as_deref().unwrap_or("github");
+    if provider != "github" {
+        return Err(bad("That provider is not available yet"));
+    }
+    let credential = body
+        .credential
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| rules::valid_credential(name))
+        .ok_or_else(|| bad("Choose a saved credential"))?
+        .to_owned();
+    let grants = crate::git_hosts::load_grants(&store)
+        .await
+        .map_err(|error| bad(&format!("Access grants unavailable: {error}")))?;
+    let grant = build_grant(&store, provider, &credential, &body, None, &grants, &actor).await?;
+    let mut next = grants;
+    next.push(grant.clone());
+    let revision = crate::git_hosts::grants_revision(&store)
+        .await
+        .map_err(|error| bad(&format!("Access grants unavailable: {error}")))?;
+    crate::git_hosts::save_grants(&store, revision, &next)
+        .await
+        .map_err(|error| conflict(&format!("{error}")))?;
+    Ok(Json(json!({"grant": grant_row(&grant)})))
+}
+
+/// Edit one of the caller's grants from the Abilities page.
+pub async fn update(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Json(body): Json<AccessRequest>,
+) -> Api {
+    let actor = caller(&identity)?;
+    if !rules::valid_grant_id(&id) {
+        return Err(bad("Invalid grant id"));
+    }
+    let store = app.store.for_user(&actor).await?;
+    let grants = crate::git_hosts::load_grants(&store)
+        .await
+        .map_err(|error| bad(&format!("Access grants unavailable: {error}")))?;
+    let Some(existing) = grants.iter().find(|grant| grant.grant_id == id).cloned() else {
+        return Err(ApiError(StatusCode::NOT_FOUND, "No such grant".into()));
+    };
+    if existing.provider != "github" {
+        return Err(bad("That provider is not available yet"));
+    }
+    let grant = build_grant(
+        &store,
+        "github",
+        &existing.credential,
+        &body,
+        Some(&existing),
+        &grants,
+        &actor,
+    )
+    .await?;
+    let mut next = grants;
+    if let Some(row) = next.iter_mut().find(|grant| grant.grant_id == id) {
+        *row = grant.clone();
+    }
+    let revision = crate::git_hosts::grants_revision(&store)
+        .await
+        .map_err(|error| bad(&format!("Access grants unavailable: {error}")))?;
+    crate::git_hosts::save_grants(&store, revision, &next)
+        .await
+        .map_err(|error| conflict(&format!("{error}")))?;
+    Ok(Json(json!({"grant": grant_row(&grant)})))
+}
+
+async fn build_grant(
+    store: &webagent_host_core::StoreCore,
+    provider: &str,
+    credential: &str,
+    body: &AccessRequest,
+    existing: Option<&rules::Grant>,
+    grants: &[rules::Grant],
+    actor: &str,
+) -> std::result::Result<rules::Grant, ApiError> {
+    let reason = if existing.is_some() {
+        "Edited from the Abilities page"
+    } else {
+        "Granted from the Abilities page"
+    };
+    let proposal = rules::proposal(
+        &body.scope_kind,
+        &body.repos,
+        body.repo.as_deref(),
+        &body.branches,
+        &body.access,
+        reason,
+    )
+    .map_err(bad)?;
+    let scope = resolve_scope(store, credential, proposal.scope).await?;
+    let account = match existing.map(|grant| grant.account.clone()) {
+        Some(account) if !account.is_empty() => account,
+        _ => crate::git_hosts::account_login(store, credential)
+            .await
+            .map_err(|error| bad(&format!("GitHub account unavailable: {error}")))?,
+    };
+    let agent_id = body.agent_id.as_deref().filter(|agent| valid_agent(agent));
+    let agents = match body.agents.as_deref() {
+        Some("all") => vec!["*".to_owned()],
+        Some("this") => vec![agent_id
+            .map(str::to_owned)
+            .or_else(|| {
+                existing.and_then(|grant| {
+                    grant
+                        .agents
+                        .iter()
+                        .find(|agent| agent.as_str() != "*")
+                        .cloned()
+                })
+            })
+            .ok_or_else(|| bad("Choose which agent the access is for"))?],
+        Some(other) => return Err(bad(&format!("agents must be this or all, not {other}"))),
+        None => existing
+            .map(|grant| grant.agents.clone())
+            .unwrap_or_else(|| vec!["*".to_owned()]),
+    };
+    let expires_at = match body.expires_days {
+        None => existing.and_then(|grant| grant.expires_at),
+        Some(0) => None,
+        Some(days @ (1 | 7 | 30)) => Some(webagent_host_core::now() + days * 86_400),
+        Some(_) => return Err(bad("expires_days is 0 (never), 1, 7 or 30")),
+    };
+    let note = body
+        .note
+        .as_deref()
+        .unwrap_or_default()
+        .chars()
+        .take(120)
+        .collect::<String>();
+    let created_at = existing.map_or_else(webagent_host_core::now, |grant| grant.created_at);
+    let mut grant = rules::Grant {
+        grant_id: existing
+            .map(|grant| grant.grant_id.clone())
+            .unwrap_or_default(),
+        provider: provider.to_owned(),
+        credential: credential.to_owned(),
+        origin: rules::GITHUB_ORIGIN.to_owned(),
+        account,
+        scope,
+        access: proposal.access,
+        allow: body.allow,
+        agents,
+        created_by: existing
+            .map(|grant| grant.created_by.clone())
+            .unwrap_or_else(|| format!("user:{actor}")),
+        created_at,
+        expires_at,
+        note,
+    };
+    if grant.grant_id.is_empty() {
+        let mut seed = json!([actor, credential, body.scope_kind, now_millis()]);
+        for attempt in 0..8 {
+            let id = rules::grant_id(&seed);
+            if !grants.iter().any(|held| held.grant_id == id) {
+                grant.grant_id = id;
+                break;
+            }
+            seed["attempt"] = json!(attempt);
+        }
+        if grant.grant_id.is_empty() {
+            return Err(conflict("Could not allocate a grant id; retry"));
+        }
+    }
+    Ok(grant)
+}
+
+fn valid_agent(agent: &str) -> bool {
+    !agent.is_empty()
+        && agent.len() <= 128
+        && agent
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or_default()
+}
+
+fn grant_row(grant: &rules::Grant) -> Value {
+    json!({
+        "grant_id": grant.grant_id,
+        "provider": grant.provider,
+        "credential": grant.credential,
+        "account": grant.account,
+        "reach": rules::scope_words(&grant.scope),
+        "scope": grant.scope,
+        "access": grant.access,
+        "allow": grant.allow,
+        "agents": grant.agents,
+        "created_at": grant.created_at,
+        "expires_at": grant.expires_at,
+        "status": if rules::is_active(grant, webagent_host_core::now()) { "ok" } else { "expired" },
+    })
+}
+
+/// Check one saved token now and refresh its metadata for the page's card.
+pub async fn check_token(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Api {
+    let actor = caller(&identity)?;
+    if !rules::valid_credential(&name) {
+        return Err(bad("Invalid credential name"));
+    }
+    let store = app.store.for_user(&actor).await?;
+    let meta = crate::git_hosts::check_credential(&store, &name)
+        .await
+        .map_err(|error| bad(&format!("GitHub token check failed: {error}")))?;
+    Ok(Json(json!({"metadata": meta})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TokenForm {
+    value: String,
+}
+
+/// Replace the user's GitHub token from the Abilities page. The signed-in user is the
+/// author; the value goes straight into their vault and is never returned or logged.
+pub async fn save_token(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+    Json(form): Json<TokenForm>,
+) -> Api {
+    let actor = caller(&identity)?;
+    if !rules::valid_credential(&name) {
+        return Err(bad("Invalid credential name"));
+    }
+    if form.value.is_empty() || form.value.len() > 8192 || form.value.contains('\0') {
+        return Err(bad("Paste the token value"));
+    }
+    let store = app.store.for_user(&actor).await?;
+    let key = format!("core_vault:{name}");
+    let prior = store.get(&key).await?.unwrap_or(Value::Null);
+    if prior.is_null()
+        && store
+            .count("core_vault:")
+            .await
+            .map_err(|error| bad(&format!("Vault unavailable: {error}")))?
+            >= 100
+    {
+        return Err(bad("The vault holds too many credentials"));
+    }
+    let revision = prior["revision"]
+        .as_u64()
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or_else(|| bad("Credential revision exhausted"))?;
+    let record = json!({
+        "name": name,
+        "revision": revision,
+        "origin": rules::GITHUB_ORIGIN,
+        "value": form.value,
+    });
+    store
+        .put(&key, &record)
+        .await
+        .map_err(|error| bad(&format!("Credential not saved: {error}")))?;
+    Ok(Json(json!({
+        "saved": true,
+        "name": name,
+        "revision": revision,
+        "secret_returned": false,
+    })))
+}
