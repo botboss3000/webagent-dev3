@@ -957,6 +957,10 @@ fn check_kind(setting: &Setting, value: &Value) -> Result<(), ApiError> {
     };
     if ok {
         Ok(())
+    } else if setting.kind == "colour" {
+        Err(bad(
+            "A colour is a tone name, a {light, dark} pair of hex values or colour names, or \"none\"",
+        ))
     } else {
         Err(bad("Value doesn't fit this setting"))
     }

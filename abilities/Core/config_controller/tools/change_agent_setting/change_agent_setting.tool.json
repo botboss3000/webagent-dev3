@@ -17,25 +17,19 @@
       "agent": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 128,
-        "description": "Agent id; omit for this conversation's agent."
+        "maxLength": 128
       },
       "setting": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 128,
-        "description": "A setting id from find_setting."
+        "maxLength": 128
       },
-      "value": {
-        "description": "The complete new value: a number, true/false, one of the setting's choices, text, {\"width\": N, \"unit\": \"px\"|\"%\"} for widths, a colour tone name or {\"light\": c, \"dark\": c} pair for colours, \"none\" for no fill, or a look id for the whole look. Null resets a chat appearance value to the app's."
-      },
+      "value": {},
       "params": {
-        "type": "object",
-        "description": "Setting parameters, for example {\"tier\": \"basic\"}."
+        "type": "object"
       },
       "revision": {
-        "type": "object",
-        "description": "review.revision from find_setting, unchanged."
+        "type": "object"
       }
     },
     "required": [
@@ -56,5 +50,16 @@
       "agent appearance"
     ]
   },
-  "critical": true
+  "critical": true,
+  "usage_hint": "One setting per call, with the revision find_setting returned. A conflict means it changed: look it up again and show the new value. A save may answer warnings (contrast) and effective; the save stands, so relay them and do not retry or undo it.",
+  "hints": {
+    "arguments": {
+      "agent": "The agent whose setting this is; omit for this conversation's agent. The caller must manage it.",
+      "setting": "A setting id from find_setting's card or choices, unchanged.",
+      "value": "The complete new value for the setting find_setting named: a number, true or false, one of its choices, or text. A width is {\"width\": 40, \"unit\": \"%\"}. A colour is a tone name (tint, accent, elev, …), a {\"light\": …, \"dark\": …} pair whose sides are hex values or common colour names, or \"none\" for no fill; one colour alone is not a value. A whole look (web.look) takes one of its choice ids. Value null removes an agent override so the app's value applies; never an empty string.",
+      "params": "Echo exactly the params the card or choice carried (for example {\"tier\": \"free\"} or {\"layer\": \"common\"}); do not re-derive them. A missing or different layer saves on Common silently.",
+      "revision": "Send back exactly the revision find_setting returned: a card's review.revision or the chosen candidate's revision in a pick's choices. If no lookup gave you one, look again; never send {} or a made-up revision."
+    },
+    "actions": {}
+  }
 }

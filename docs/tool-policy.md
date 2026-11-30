@@ -272,6 +272,9 @@ Status:
   the first release of this section.
 - `build_work`: the first tool converted (bare schema 2026-11-29, hints and a consolidated
   skill next).
+- `config_controller` (`find_setting`, `change_user_setting`, `change_agent_setting`,
+  `change_app_setting`): bare schemas, `usage_hint` with argument hints, consolidated skills,
+  and the colour refusal texts carry the next step (2026-11-29).
 - Remaining tools: convert one tool at a time, largest schema first, by measuring each tool's
   description text, moving it into the skill, and moving rare-argument detail into `hints`.
   Check each with a deliberately bad call and read the real rejection text.

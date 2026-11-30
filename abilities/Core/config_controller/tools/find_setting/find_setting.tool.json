@@ -16,22 +16,19 @@
       "request": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 500,
-        "description": "The user's request in their own words."
+        "maxLength": 500
       },
       "layer": {
         "enum": [
           "user",
           "agent",
           "app"
-        ],
-        "description": "user: the caller's own settings; agent: this conversation's agent or `agent`; app: the whole app (administrators)."
+        ]
       },
       "agent": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 128,
-        "description": "Agent id for the agent layer; omit for this conversation's agent."
+        "maxLength": 128
       }
     },
     "required": [
@@ -53,5 +50,14 @@
       "preference",
       "appearance"
     ]
+  },
+  "usage_hint": "Answers are cards (with review.revision) or picks (with choices carrying revision and params). Save with the tool for the layer; never invent a revision.",
+  "hints": {
+    "arguments": {
+      "request": "The user's words, not a setting id. Name what to change and any value they gave; a setting id alone finds nothing useful because there is no value in it.",
+      "layer": "user for the caller's own settings, agent for this conversation's agent (or the one in agent), app for the whole app (administrators only). The answer's cards only save on the layer they were found on.",
+      "agent": "Only with the agent layer, and only to name a different agent the caller manages; omit it for this conversation's agent."
+    },
+    "actions": {}
   }
 }

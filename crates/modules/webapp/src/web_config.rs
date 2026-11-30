@@ -915,11 +915,11 @@ fn check_colour(path: &str, value: &Value, ink: bool) -> Check<()> {
                 Ok(())
             } else if parse_literal(text).is_some() {
                 Err(refused(
-                    "give a colour as a {light, dark} pair or a tone name",
+                    "give the colour for both themes: a {light, dark} pair or a tone name",
                 ))
             } else {
                 Err(refused(&format!(
-                    "{} is not a valid colour",
+                    "{} is not a valid colour; give a tone name or the colour's hex value (for example #ffc0cb)",
                     describe(text)
                 )))
             }
@@ -937,7 +937,9 @@ fn check_colour(path: &str, value: &Value, ink: bool) -> Check<()> {
                     let shown = side
                         .as_str()
                         .map_or_else(|| kind(side).to_owned(), describe);
-                    return Err(refused(&format!("{theme}: {shown} is not a valid colour")));
+                    return Err(refused(&format!(
+                        "{theme}: {shown} is not a valid colour; give a tone name or a hex value (for example #ffc0cb)"
+                    )));
                 }
             }
             Ok(())
