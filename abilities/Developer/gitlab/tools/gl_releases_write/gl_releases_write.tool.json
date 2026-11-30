@@ -1,0 +1,79 @@
+{
+  "name": "gl_releases_write",
+  "description": "Create a GitLab release and its tag.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "repo": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "tag": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "target": {
+        "type": "string",
+        "maxLength": 250
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "body": {
+        "type": "string",
+        "maxLength": 8000
+      },
+      "draft": {
+        "type": "boolean"
+      },
+      "prerelease": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "repo",
+      "tag"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Send repo and tag.",
+  "hints": {
+    "arguments": {
+      "tag": "tag is the release tag.",
+      "target": "target is the ref the tag points at.",
+      "name": "name is the release title.",
+      "body": "body is the release notes.",
+      "draft": "draft and prerelease are accepted but GitLab releases have no draft or prerelease flag."
+    }
+  },
+  "critical": true,
+  "guard": {
+    "check": "The user asked to publish this release tag",
+    "show": [
+      "repo",
+      "tag",
+      "target"
+    ]
+  },
+  "match": {
+    "examples": [
+      "create a gitlab release"
+    ],
+    "keywords": [
+      "gitlab",
+      "release",
+      "tag"
+    ]
+  }
+}

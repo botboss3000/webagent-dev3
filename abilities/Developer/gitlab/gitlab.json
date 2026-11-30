@@ -1,17 +1,22 @@
 {
   "display_name": "GitLab",
-  "kind": "placeholder",
-  "description": "Repos, issues, and pipelines.",
-  "tools": [],
+  "kind": "ability",
+  "description": "Read and edit the user's GitLab projects with a vault token, under access grants the user chooses in a panel.",
   "icon": "git-branch",
-  "color": "#7aa2f7",
+  "color": "#fc6d26",
   "order": 2,
-  "placeholder": true,
-  "readiness": "placeholder",
-  "config": {},
-  "migration_note": "Placeholder only; no executable implementation.",
+  "placeholder": false,
+  "readiness": "ready",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
   "owner_tier": [
     "plus",
     "administrator"
-  ]
+  ],
+  "config": {},
+  "skill_summary": "Work with the user's own GitLab account or self-hosted instance: a vault token, user-chosen access grants, repository reads, sandbox pull and commit, merge requests, issues, pipelines and releases.",
+  "migration_note": "Executable against GitLab.com and self-hosted https origins across access grants, reads, pull and commit, branches, merge requests, issues, pipelines, releases and project creation."
 }

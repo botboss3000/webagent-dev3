@@ -1,0 +1,75 @@
+{
+  "name": "gl_mr_write",
+  "description": "Comment on a GitLab merge request or approve it.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "comment",
+          "review"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "repo": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "number": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000000
+      },
+      "body": {
+        "type": "string",
+        "maxLength": 8000
+      },
+      "verdict": {
+        "type": "string",
+        "enum": [
+          "approve",
+          "comment"
+        ]
+      }
+    },
+    "required": [
+      "action",
+      "repo",
+      "number"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Send action, repo and number.",
+  "hints": {
+    "arguments": {
+      "number": "number is the merge request iid.",
+      "body": "body is the note text.",
+      "verdict": "verdict is approve or comment; GitLab has no request-changes review."
+    },
+    "actions": {
+      "comment": "comment needs body.",
+      "review": "review needs verdict; approve is the user's voice."
+    }
+  },
+  "match": {
+    "examples": [
+      "comment on the merge request",
+      "approve the merge request"
+    ],
+    "keywords": [
+      "gitlab",
+      "merge request",
+      "comment"
+    ]
+  }
+}

@@ -33,6 +33,23 @@ pub const TOOLS: &[&str] = &[
     "gh_issues_write",
     "gh_releases_write",
     "gh_repo_create",
+    "gl_access",
+    "gl_access_write",
+    "gl_repos_read",
+    "gl_pipeline_read",
+    "gl_pipeline_write",
+    "gl_mr_read",
+    "gl_issues_read",
+    "gl_releases_read",
+    "gl_pull",
+    "gl_commit",
+    "gl_branch_delete",
+    "gl_mr_write",
+    "gl_mr_create",
+    "gl_mr_merge",
+    "gl_issues_write",
+    "gl_releases_write",
+    "gl_repo_create",
 ];
 
 /// The GitHub API origin; a GitHub credential is valid only for it.

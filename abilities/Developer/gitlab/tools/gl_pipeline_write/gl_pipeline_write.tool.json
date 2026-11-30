@@ -1,0 +1,63 @@
+{
+  "name": "gl_pipeline_write",
+  "description": "Retry a GitLab pipeline or one of its jobs.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "retry"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "repo": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "pipeline_id": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000000000
+      },
+      "job_id": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000000000
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Send action, repo and exactly one id.",
+  "hints": {
+    "arguments": {
+      "pipeline_id": "Send exactly one of pipeline_id or job_id.",
+      "job_id": "Send exactly one of pipeline_id or job_id."
+    },
+    "actions": {
+      "retry": "retry re-runs the pipeline or job; it needs read-write access."
+    }
+  },
+  "match": {
+    "examples": [
+      "retry the failed pipeline"
+    ],
+    "keywords": [
+      "gitlab",
+      "pipeline",
+      "retry"
+    ]
+  }
+}

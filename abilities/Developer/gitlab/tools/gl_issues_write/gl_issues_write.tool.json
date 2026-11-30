@@ -1,0 +1,89 @@
+{
+  "name": "gl_issues_write",
+  "description": "Create a GitLab issue, comment on one, or close it.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "create",
+          "comment",
+          "close"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "repo": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "number": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000000
+      },
+      "title": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "body": {
+        "type": "string",
+        "maxLength": 8000
+      },
+      "labels": {
+        "type": "array",
+        "maxItems": 20,
+        "items": {
+          "type": "string",
+          "maxLength": 50
+        }
+      },
+      "reason": {
+        "type": "string",
+        "enum": [
+          "completed",
+          "not_planned"
+        ]
+      }
+    },
+    "required": [
+      "action",
+      "repo"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Send action, repo and the action's arguments.",
+  "hints": {
+    "arguments": {
+      "number": "number is the issue iid for comment and close.",
+      "title": "title is the new issue title.",
+      "body": "body is the issue or comment text.",
+      "labels": "labels is an optional list.",
+      "reason": "reason is accepted but GitLab close has no reason field."
+    },
+    "actions": {
+      "create": "create needs title.",
+      "comment": "comment needs number and body.",
+      "close": "close needs number."
+    }
+  },
+  "match": {
+    "examples": [
+      "open a gitlab issue",
+      "close the issue"
+    ],
+    "keywords": [
+      "gitlab",
+      "issue"
+    ]
+  }
+}

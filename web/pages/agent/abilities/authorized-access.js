@@ -123,7 +123,7 @@ function grantEditor({ grant, credential, credentials, provider, agentId, reques
 
 // The inline token replacement form for one credential; the value is posted once and
 // never stored in the page or shown again.
-function tokenForm({ credentialName, request, onSaved, onCancel }) {
+function tokenForm({ credentialName, provider, request, onSaved, onCancel }) {
   const form = node('form', 'authorized-access-token');
   const input = document.createElement('input');
   input.type = 'password';
@@ -141,7 +141,7 @@ function tokenForm({ credentialName, request, onSaved, onCancel }) {
     if (!input.value) return input.focus();
     state.textContent = 'Saving…';
     try {
-      await request('/git-hosts/credentials/' + encodeURIComponent(credentialName), 'POST', { value: input.value });
+      await request('/git-hosts/credentials/' + encodeURIComponent(credentialName), 'POST', { value: input.value, provider });
     } catch (error) {
       input.value = '';
       state.textContent = error?.message || 'Token not saved';
@@ -223,7 +223,8 @@ export function buildAuthorizedAccess({ provider = 'github', agentId, request })
     }
     const wrap = node('div', 'authorized-access-token-wrap');
     wrap.append(tokenForm({
-      credentialName: 'github',
+      credentialName: provider,
+      provider,
       request,
       onSaved: async () => {
         setStatus('Token saved. Check it now to show the account and expiry.');
@@ -244,6 +245,7 @@ export function buildAuthorizedAccess({ provider = 'github', agentId, request })
     const wrap = node('div', 'authorized-access-token-wrap');
     wrap.append(tokenForm({
       credentialName,
+      provider,
       request,
       onSaved: async () => {
         setStatus('Token saved. Check it now to refresh the account line.');

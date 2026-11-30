@@ -1,0 +1,113 @@
+{
+  "name": "gl_access_write",
+  "description": "Ask the user to grant or revoke the agent's GitLab access in the access panel.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "request",
+          "revoke"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "scope_kind": {
+        "type": "string",
+        "enum": [
+          "account",
+          "repos",
+          "branch"
+        ]
+      },
+      "repos": {
+        "type": "array",
+        "maxItems": 32,
+        "items": {
+          "type": "string",
+          "maxLength": 201
+        }
+      },
+      "repo": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "branches": {
+        "type": "array",
+        "maxItems": 32,
+        "items": {
+          "type": "string",
+          "maxLength": 120
+        }
+      },
+      "access": {
+        "type": "string",
+        "enum": [
+          "read",
+          "read_write"
+        ]
+      },
+      "reason": {
+        "type": "string",
+        "maxLength": 300
+      },
+      "grant_id": {
+        "type": "string",
+        "maxLength": 32
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Send only the arguments your action needs; the user chooses the final reach.",
+  "hints": {
+    "arguments": {
+      "scope_kind": "scope_kind is account, repos or branch.",
+      "repos": "repos is 1 to 32 project paths for a repos grant.",
+      "repo": "repo is the one project path a branch grant covers.",
+      "branches": "branches is 1 to 32 branch names or patterns.",
+      "access": "access is read or read_write.",
+      "reason": "reason is one sentence for the user.",
+      "grant_id": "grant_id comes from gl_access action list."
+    },
+    "actions": {
+      "request": "request opens the panel; the user decides the final reach and cannot be replaced by an approval.",
+      "revoke": "revoke proposes removal; the user confirms."
+    }
+  },
+  "critical": true,
+  "guard": {
+    "check": "The user asked to change which GitLab projects or branches the agent may use",
+    "show": [
+      "action",
+      "scope_kind",
+      "repos",
+      "repo",
+      "branches",
+      "access",
+      "grant_id"
+    ]
+  },
+  "match": {
+    "examples": [
+      "give the agent access to my gitlab project"
+    ],
+    "keywords": [
+      "gitlab",
+      "access",
+      "grant",
+      "revoke"
+    ]
+  }
+}

@@ -37,6 +37,23 @@ pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = 
     webagent_abilities::argument_type!("gh_issues_write", IssuesWriteArgs),
     webagent_abilities::argument_type!("gh_releases_write", ReleasesWriteArgs),
     webagent_abilities::argument_type!("gh_repo_create", RepoCreateArgs),
+    webagent_abilities::argument_type!("gl_access", GlAccessArgs),
+    webagent_abilities::argument_type!("gl_access_write", AccessWriteArgs),
+    webagent_abilities::argument_type!("gl_repos_read", ReposReadArgs),
+    webagent_abilities::argument_type!("gl_pipeline_read", GlPipelineReadArgs),
+    webagent_abilities::argument_type!("gl_pipeline_write", GlPipelineWriteArgs),
+    webagent_abilities::argument_type!("gl_mr_read", PrReadArgs),
+    webagent_abilities::argument_type!("gl_issues_read", IssuesReadArgs),
+    webagent_abilities::argument_type!("gl_releases_read", ReleasesReadArgs),
+    webagent_abilities::argument_type!("gl_pull", PullArgs),
+    webagent_abilities::argument_type!("gl_commit", CommitArgs),
+    webagent_abilities::argument_type!("gl_branch_delete", BranchDeleteArgs),
+    webagent_abilities::argument_type!("gl_mr_write", PrWriteArgs),
+    webagent_abilities::argument_type!("gl_mr_create", PrCreateArgs),
+    webagent_abilities::argument_type!("gl_mr_merge", PrMergeArgs),
+    webagent_abilities::argument_type!("gl_issues_write", IssuesWriteArgs),
+    webagent_abilities::argument_type!("gl_releases_write", ReleasesWriteArgs),
+    webagent_abilities::argument_type!("gl_repo_create", GlRepoCreateArgs),
 ];
 
 const USER_AGENT: &str = "WebAgent-v3/1.0 (+https://webagent.live)";
@@ -142,7 +159,24 @@ pub async fn execute(
         "gh_issues_write" => issues_write_tool(host, &run, args).await,
         "gh_releases_write" => releases_write_tool(host, &run, args).await,
         "gh_repo_create" => repo_create_tool(host, &run, args).await,
-        _ => Err(anyhow!("Unknown GitHub tool")),
+        "gl_access" => gl_access_tool(host, &run, args).await,
+        "gl_access_write" => gl_access_write_tool(host, call, &run, args, cancel).await,
+        "gl_repos_read" => gl_repos_read_tool(host, &run, args).await,
+        "gl_pipeline_read" => gl_pipeline_read_tool(host, &run, args).await,
+        "gl_pipeline_write" => gl_pipeline_write_tool(host, &run, args).await,
+        "gl_mr_read" => gl_mr_read_tool(host, &run, args).await,
+        "gl_issues_read" => gl_issues_read_tool(host, &run, args).await,
+        "gl_releases_read" => gl_releases_read_tool(host, &run, args).await,
+        "gl_pull" => gl_pull_tool(host, call, &run, args, cancel).await,
+        "gl_commit" => gl_commit_tool(host, call, &run, args, cancel).await,
+        "gl_branch_delete" => gl_branch_delete_tool(host, &run, args).await,
+        "gl_mr_write" => gl_mr_write_tool(host, &run, args).await,
+        "gl_mr_create" => gl_mr_create_tool(host, &run, args).await,
+        "gl_mr_merge" => gl_mr_merge_tool(host, &run, args).await,
+        "gl_issues_write" => gl_issues_write_tool(host, &run, args).await,
+        "gl_releases_write" => gl_releases_write_tool(host, &run, args).await,
+        "gl_repo_create" => gl_repo_create_tool(host, &run, args).await,
+        _ => Err(anyhow!("Unknown GitHub or GitLab tool")),
     }?;
     Ok(expiry_note(host, args, result).await)
 }
@@ -436,6 +470,23 @@ struct Credential {
     name: String,
     value: String,
     revision: u64,
+    origin: String,
+}
+
+/// What a GitLab tool returns when the credential is missing or unusable.
+fn gl_credential_refusal(kind: &str, name: &str, origin: &str, detail: &str) -> Value {
+    json!({
+        "status": "error",
+        "error_kind": kind,
+        "output": format!(
+            "{detail} Store a GitLab token as credential \"{name}\": call request_credential \
+             with name \"{name}\", origin \"{origin}\", label \"GitLab token\" and create_url \
+             \"{origin}/-/user_settings/personal_access_tokens\". Grant it the api scope, or \
+             read_api with read_repository and write_repository."
+        ),
+        "credential": name,
+        "next": "request_credential"
+    })
 }
 
 /// What a tool returns when the credential is missing or unusable.
@@ -482,6 +533,15 @@ async fn credential(
 
 /// The stored bearer token, or `None` when the vault entry is missing or for another origin.
 async fn read_credential(store: &StoreCore, name: &str) -> Result<Option<Credential>> {
+    read_credential_at(store, name, rules::GITHUB_ORIGIN).await
+}
+
+/// The stored token for `origin`; a token saved for another origin is refused, never sent.
+async fn read_credential_at(
+    store: &StoreCore,
+    name: &str,
+    origin: &str,
+) -> Result<Option<Credential>> {
     if !rules::valid_credential(name) {
         bail!("credential must be 1 to 64 letters, digits, \"_\" or \"-\"");
     }
@@ -493,18 +553,18 @@ async fn read_credential(store: &StoreCore, name: &str) -> Result<Option<Credent
     if value.is_empty() {
         return Ok(None);
     }
-    let origin = record["origin"].as_str().unwrap_or_default();
-    if origin != rules::GITHUB_ORIGIN {
+    let saved = record["origin"].as_str().unwrap_or_default();
+    if saved != origin {
         bail!(
-            "credential_rejected: credential \"{name}\" was saved for another origin; save a \
-             GitHub token with origin {}",
-            rules::GITHUB_ORIGIN
+            "credential_rejected: credential \"{name}\" was saved for another origin \
+             ({saved}); save a token for {origin}"
         );
     }
     Ok(Some(Credential {
         name: name.to_owned(),
         value: value.to_owned(),
         revision: record["revision"].as_u64().unwrap_or(0),
+        origin: origin.to_owned(),
     }))
 }
 
@@ -821,9 +881,26 @@ async fn authorize(
     branch: Option<&str>,
     operation: rules::Operation,
 ) -> Result<std::result::Result<(), Value>> {
+    authorize_for(
+        "github", store, credential, agent, repo, repo_id, branch, operation,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn authorize_for(
+    provider: &str,
+    store: &StoreCore,
+    credential: &Credential,
+    agent: &str,
+    repo: &str,
+    repo_id: Option<u64>,
+    branch: Option<&str>,
+    operation: rules::Operation,
+) -> Result<std::result::Result<(), Value>> {
     let grants = load_grants(store).await?;
     let check = rules::Check {
-        provider: "github",
+        provider,
         credential: Some(&credential.name),
         repo: Some(repo),
         repo_id,
@@ -834,12 +911,21 @@ async fn authorize(
     };
     match rules::authorize(&grants, &check) {
         Ok(_) => Ok(Ok(())),
-        Err(deny) => Ok(Err(denied(deny, repo, branch))),
+        Err(deny) => Ok(Err(denied_for(provider, deny, repo, branch))),
     }
 }
 
 /// The refusal result with the step that asks the user for access.
 fn denied(deny: rules::Deny, repo: &str, branch: Option<&str>) -> Value {
+    denied_for("github", deny, repo, branch)
+}
+
+fn denied_for(provider: &str, deny: rules::Deny, repo: &str, branch: Option<&str>) -> Value {
+    let label = if provider == "gitlab" {
+        "GitLab"
+    } else {
+        "GitHub"
+    };
     let suggestion = match branch {
         Some(branch) => json!({
             "scope_kind": "branch",
@@ -853,11 +939,12 @@ fn denied(deny: rules::Deny, repo: &str, branch: Option<&str>) -> Value {
         "status": "error",
         "error_kind": "not_authorized",
         "output": format!(
-            "{} No request reached GitHub. Call gh_access_write with action request, the \
-             suggested scope and the reason this call needs it; the user decides in the panel.",
-            deny.message()
+            "{} No request reached {label}. Call {} with action request, the suggested scope \
+             and the reason this call needs it; the user decides in the panel.",
+            deny.message(),
+            rules::request_tool(provider),
         ),
-        "next": deny.next("github"),
+        "next": deny.next(provider),
         "suggested": suggestion,
     })
 }
@@ -913,7 +1000,7 @@ pub(crate) async fn access_view(store: &StoreCore) -> Result<Value> {
         .iter()
         .map(|grant| grant.credential.clone())
         .collect();
-    // A saved GitHub token belongs on the page even before its first check or grant.
+    // A saved provider token belongs on the page even before its first check or grant.
     for row in store.list("core_vault:").await.unwrap_or_default() {
         let Some(name) = row["name"]
             .as_str()
@@ -921,7 +1008,8 @@ pub(crate) async fn access_view(store: &StoreCore) -> Result<Value> {
         else {
             continue;
         };
-        if row["origin"] == rules::GITHUB_ORIGIN {
+        let origin = row["origin"].as_str().unwrap_or_default();
+        if origin == rules::GITHUB_ORIGIN || origin == rules::GITLAB_ORIGIN {
             names.insert(name.to_owned());
         }
     }
@@ -937,6 +1025,110 @@ pub(crate) async fn access_view(store: &StoreCore) -> Result<Value> {
         "credentials": credentials,
         "revision": grants_revision(store).await?,
     }))
+}
+
+/// Resolve GitLab project paths to refs with their numeric project IDs, for a grant.
+pub(crate) async fn resolve_gl_repos(
+    store: &StoreCore,
+    credential_name: &str,
+    names: &[String],
+) -> Result<Vec<rules::RepoRef>> {
+    let meta = stored_meta(store, credential_name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let Some(credential) = read_credential_at(store, credential_name, &origin).await? else {
+        bail!("credential_missing: no GitLab credential named \"{credential_name}\" is stored");
+    };
+    let mut refs = Vec::with_capacity(names.len());
+    for name in names {
+        let name = name.trim();
+        if !rules::valid_repo_name(name) {
+            bail!("repo must be a group/project path");
+        }
+        let project = gl_project(&credential, name).await?;
+        refs.push(rules::RepoRef {
+            name: project["path_with_namespace"]
+                .as_str()
+                .unwrap_or(name)
+                .to_owned(),
+            id: project["id"].as_u64(),
+        });
+    }
+    Ok(refs)
+}
+
+/// The GitLab login for `credential_name`, verified now.
+pub(crate) async fn gl_account_login(store: &StoreCore, credential_name: &str) -> Result<String> {
+    let meta = stored_meta(store, credential_name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let Some(credential) = read_credential_at(store, credential_name, &origin).await? else {
+        bail!("credential_missing: no GitLab credential named \"{credential_name}\" is stored");
+    };
+    let user = gl(&credential, reqwest::Method::GET, "/user", "", None).await?;
+    Ok(user["username"].as_str().unwrap_or_default().to_owned())
+}
+
+/// Check one saved GitLab token now and refresh its metadata.
+pub(crate) async fn gl_check_credential(store: &StoreCore, name: &str) -> Result<Value> {
+    let prior = stored_meta(store, name).await?;
+    let origin = prior["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let Some(credential) = read_credential_at(store, name, &origin).await? else {
+        bail!("credential_missing: no GitLab credential named \"{name}\" is stored");
+    };
+    let user = gl(&credential, reqwest::Method::GET, "/user", "", None).await?;
+    let expires = gl(
+        &credential,
+        reqwest::Method::GET,
+        "/personal_access_tokens/self",
+        "",
+        None,
+    )
+    .await
+    .ok();
+    let expires_at = expires
+        .as_ref()
+        .and_then(|value| value["expires_at"].as_str())
+        .map(str::to_owned);
+    let expires_at_unix = expires_at.as_deref().and_then(unix_from_rfc3339);
+    let scopes = expires
+        .as_ref()
+        .map(|value| value["scopes"].clone())
+        .unwrap_or_else(|| json!(["api"]));
+    let meta = json!({
+        "credential": name,
+        "provider": "gitlab",
+        "origin": origin,
+        "login": user["username"],
+        "token_kind": "personal_access_token",
+        "scopes": scopes,
+        "expires_at": expires_at,
+        "expires_at_unix": expires_at_unix,
+        "expires_soon": expires_at_unix.is_some_and(|at| at < now() + 7 * 86_400),
+        "checked_at": now(),
+        "credential_revision": credential.revision,
+    });
+    save_meta(store, name, &meta).await?;
+    Ok(meta)
+}
+
+/// The origin stored with a credential's metadata, or `None` before its first check.
+pub(crate) async fn credential_origin(store: &StoreCore, name: &str) -> Result<Option<String>> {
+    let meta = stored_meta(store, name).await?;
+    Ok(meta["origin"].as_str().map(str::to_owned))
+}
+
+/// The provider a stored credential's metadata names, or `None` when it is not checked.
+pub(crate) async fn credential_provider(store: &StoreCore, name: &str) -> Result<Option<String>> {
+    let meta = stored_meta(store, name).await?;
+    Ok(meta["provider"].as_str().map(str::to_owned))
 }
 
 pub(crate) async fn account_login(store: &StoreCore, credential_name: &str) -> Result<String> {
@@ -3152,4 +3344,2185 @@ async fn repo_create_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> R
             "private":value["private"],
         },
     }))
+}
+
+// ── GitLab ───────────────────────────────────────────────────────────────────────
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GlAccessArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    origin: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GlPipelineReadArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    repo: Option<String>,
+    #[serde(default, rename = "ref")]
+    reference: Option<String>,
+    #[serde(default)]
+    pipeline_id: Option<u64>,
+    #[serde(default)]
+    job_id: Option<u64>,
+    #[serde(default)]
+    limit: Option<u64>,
+    #[serde(default)]
+    tail_lines: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GlPipelineWriteArgs {
+    action: String,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    repo: Option<String>,
+    #[serde(default)]
+    pipeline_id: Option<u64>,
+    #[serde(default)]
+    job_id: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GlRepoCreateArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    name: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    visibility: Option<String>,
+    #[serde(default)]
+    group: Option<String>,
+}
+
+fn gl_origin(requested: Option<&str>) -> Result<String> {
+    match requested.map(str::trim).filter(|origin| !origin.is_empty()) {
+        Some(origin) => rules::gitlab_origin(origin),
+        None => Ok(rules::GITLAB_ORIGIN.to_owned()),
+    }
+}
+
+async fn gl_credential(
+    host: &dyn NativeHost,
+    requested: Option<&str>,
+    origin: &str,
+) -> Result<std::result::Result<Credential, Value>> {
+    let name = credential_name(requested);
+    if !rules::valid_credential(&name) {
+        bail!("credential must be 1 to 64 letters, digits, \"_\" or \"-\"");
+    }
+    if host.actor() != host.store().current_user_id() {
+        bail!("Use an owner-private conversation for your GitLab credential");
+    }
+    match read_credential_at(host.store(), &name, origin).await? {
+        Some(credential) => Ok(Ok(credential)),
+        None => Ok(Err(gl_credential_refusal(
+            "credential_missing",
+            &name,
+            origin,
+            &format!("No credential named \"{name}\" is stored."),
+        ))),
+    }
+}
+
+async fn gl_send(
+    credential: &Credential,
+    method: reqwest::Method,
+    path: &str,
+    query: &str,
+    body: Option<&Value>,
+) -> Result<(reqwest::StatusCode, Value)> {
+    let url = format!("{}/api/v4{path}{query}", credential.origin);
+    let mut request = client()?
+        .request(method, url)
+        .header("PRIVATE-TOKEN", &credential.value)
+        .header(reqwest::header::ACCEPT, "application/json");
+    if let Some(body) = body {
+        request = request.json(body);
+    }
+    let response = request.send().await.map_err(|error| {
+        anyhow!(
+            "GitLab request failed: {}",
+            rules::redact(&error.to_string(), &credential.value)
+        )
+    })?;
+    let status = response.status();
+    if response
+        .content_length()
+        .is_some_and(|length| length as usize > MAX_BODY)
+    {
+        bail!("GitLab response is larger than {MAX_BODY} bytes");
+    }
+    let bytes = response.bytes().await?;
+    if bytes.len() > MAX_BODY {
+        bail!("GitLab response is larger than {MAX_BODY} bytes");
+    }
+    let json: Value = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| json!({"message": String::from_utf8_lossy(&bytes).to_string()}))
+    };
+    if !status.is_success() {
+        let message = rules::redact(
+            json["message"].as_str().unwrap_or("request failed"),
+            &credential.value,
+        );
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            bail!("credential_rejected: GitLab rejected the token ({message})");
+        }
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            bail!("rate_limited: GitLab asked to slow down; retry later ({message})");
+        }
+        if status == reqwest::StatusCode::NOT_FOUND {
+            bail!("not_found: GitLab has no such resource ({message})");
+        }
+        bail!("GitLab API error {status}: {message}");
+    }
+    Ok((status, json))
+}
+
+async fn gl(
+    credential: &Credential,
+    method: reqwest::Method,
+    path: &str,
+    query: &str,
+    body: Option<&Value>,
+) -> Result<Value> {
+    Ok(gl_send(credential, method, path, query, body).await?.1)
+}
+
+async fn gl_text(credential: &Credential, path: &str, query: &str) -> Result<String> {
+    let url = format!("{}/api/v4{path}{query}", credential.origin);
+    let response = client()?
+        .request(reqwest::Method::GET, url)
+        .header("PRIVATE-TOKEN", &credential.value)
+        .send()
+        .await?;
+    let status = response.status();
+    let bytes = response.bytes().await?;
+    if !status.is_success() {
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        bail!(
+            "GitLab API error {status}: {}",
+            rules::redact(&text, &credential.value)
+        );
+    }
+    if bytes.len() > MAX_BODY {
+        bail!("GitLab response is larger than {MAX_BODY} bytes");
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+async fn gl_project(credential: &Credential, repo: &str) -> Result<Value> {
+    gl(
+        credential,
+        reqwest::Method::GET,
+        &format!("/projects/{}", urlencode(repo)),
+        "",
+        None,
+    )
+    .await
+}
+
+async fn gl_authorize(
+    store: &StoreCore,
+    credential: &Credential,
+    agent: &str,
+    repo: &str,
+    branch: Option<&str>,
+    operation: rules::Operation,
+) -> Result<std::result::Result<u64, Value>> {
+    let project = match gl_project(credential, repo).await {
+        Ok(project) => project,
+        Err(error) if error.to_string().starts_with("not_found") => {
+            return Ok(Err(json!({
+                "status": "error",
+                "error_kind": "not_found",
+                "output": "GitLab has no such project, or the token cannot see it.",
+            })));
+        }
+        Err(error) => return Err(error),
+    };
+    let id = project["id"].as_u64().unwrap_or(0);
+    match authorize_for(
+        "gitlab",
+        store,
+        credential,
+        agent,
+        repo,
+        Some(id),
+        branch,
+        operation,
+    )
+    .await?
+    {
+        Ok(()) => Ok(Ok(id)),
+        Err(deny) => Ok(Err(deny)),
+    }
+}
+
+fn gl_row(value: &Value) -> Value {
+    json!({
+        "number": value["iid"],
+        "title": value["title"],
+        "state": value["state"],
+        "source_branch": value["source_branch"],
+        "target_branch": value["target_branch"],
+        "author": value["author"]["username"],
+        "url": value["web_url"],
+        "merge_status": value["detailed_merge_status"],
+        "draft": value["draft"],
+        "body": value["description"],
+    })
+}
+
+async fn gl_access_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Result<Value> {
+    let q: GlAccessArgs = webagent_abilities::tool_arguments::read("gl_access", args)?;
+    let store = host.store();
+    let agent = run["agent_id"].as_str().unwrap_or_default();
+    match q.action.as_str() {
+        "connect" => {
+            let origin = gl_origin(q.origin.as_deref())?;
+            let credential = match gl_credential(host, q.credential.as_deref(), &origin).await? {
+                Ok(credential) => credential,
+                Err(refusal) => return Ok(refusal),
+            };
+            let user = gl(&credential, reqwest::Method::GET, "/user", "", None).await?;
+            let login = user["username"].as_str().unwrap_or_default().to_owned();
+            let expires = gl(
+                &credential,
+                reqwest::Method::GET,
+                "/personal_access_tokens/self",
+                "",
+                None,
+            )
+            .await
+            .ok();
+            let scopes = expires
+                .as_ref()
+                .map(|value| value["scopes"].clone())
+                .unwrap_or_else(|| json!(["api"]));
+            let expires_at = expires
+                .as_ref()
+                .and_then(|value| value["expires_at"].as_str())
+                .map(str::to_owned);
+            let expires_at_unix = expires_at.as_deref().and_then(unix_from_rfc3339);
+            let meta = json!({
+                "credential": credential.name,
+                "provider": "gitlab",
+                "origin": origin,
+                "login": login,
+                "token_kind": "personal_access_token",
+                "scopes": scopes,
+                "expires_at": expires_at,
+                "expires_at_unix": expires_at_unix,
+                "expires_soon": expires_at_unix.is_some_and(|at| at < now() + 7 * 86_400),
+                "checked_at": now(),
+                "credential_revision": credential.revision,
+            });
+            save_meta(store, &credential.name, &meta).await?;
+            let grants = load_grants(store).await?;
+            let grants: Vec<rules::Grant> = grants
+                .into_iter()
+                .filter(|grant| grant.provider == "gitlab")
+                .collect();
+            Ok(json!({
+                "status": "success",
+                "output": {
+                    "credential": credential.name,
+                    "origin": origin,
+                    "account": login,
+                    "token_kind": "personal_access_token",
+                    "scopes": meta["scopes"],
+                    "expires_at": meta["expires_at"],
+                    "expires_soon": meta["expires_soon"],
+                    "grants": grant_rows(&grants, now()),
+                },
+            }))
+        }
+        "list" => {
+            let grants: Vec<rules::Grant> = load_grants(store)
+                .await?
+                .into_iter()
+                .filter(|grant| grant.provider == "gitlab")
+                .filter(|grant| rules::allows_agent(grant, agent))
+                .collect();
+            Ok(json!({
+                "status": "success",
+                "output": {
+                    "grants": grant_rows(&grants, now()),
+                    "note": "Grants are the WebAgent reach control; the token's own permissions remain a second wall.",
+                },
+            }))
+        }
+        other => bail!("action must be connect or list, not {other}"),
+    }
+}
+
+async fn gl_access_write_tool(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    let q: AccessWriteArgs = webagent_abilities::tool_arguments::read("gl_access_write", args)?;
+    match q.action.as_str() {
+        "request" => {
+            let scope_kind = q
+                .scope_kind
+                .as_deref()
+                .ok_or_else(|| anyhow!("missing_argument: scope_kind is required for request"))?;
+            let access = q
+                .access
+                .as_deref()
+                .ok_or_else(|| anyhow!("missing_argument: access is required for request"))?;
+            let reason = q
+                .reason
+                .as_deref()
+                .ok_or_else(|| anyhow!("missing_argument: reason is required for request"))?;
+            let proposal = rules::proposal(
+                scope_kind,
+                q.repos.as_deref().unwrap_or_default(),
+                q.repo.as_deref(),
+                q.branches.as_deref().unwrap_or_default(),
+                access,
+                reason,
+            )
+            .map_err(|message| anyhow!("invalid_arguments: {message}"))?;
+            let name = credential_name(q.credential.as_deref());
+            let meta = stored_meta(host.store(), &name).await?;
+            let origin = meta["origin"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+            if let Err(refusal) = gl_credential(host, Some(&name), &origin).await? {
+                return Ok(refusal);
+            }
+            let panel = json!({
+                "provider": "gitlab",
+                "origin": origin,
+                "credential": name,
+                "account": meta["login"],
+                "token_kind": meta["token_kind"],
+                "token_expires_at": meta["expires_at"],
+                "reason": proposal.reason,
+                "proposal": {
+                    "scope_kind": scope_kind,
+                    "repos": q.repos.clone().unwrap_or_default(),
+                    "repo": q.repo.clone(),
+                    "branches": q.branches.clone().unwrap_or_default(),
+                    "access": access,
+                },
+                "mode": "request",
+            });
+            let request = open_panel(host, call, run, "access_grant", panel, cancel).await?;
+            Ok(json!({
+                "status": "success",
+                "output": {
+                    "requested": true,
+                    "panel": "access_grant",
+                    "request_id": request,
+                    "message": format!(
+                        "The access panel for GitLab credential \"{name}\" is open. The user \
+                         chooses the final reach and clicks Grant. Wait, then call gl_access \
+                         action list; never widen it yourself."
+                    ),
+                },
+            }))
+        }
+        "revoke" => {
+            let grant_id = q
+                .grant_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| rules::valid_grant_id(id))
+                .ok_or_else(|| {
+                    anyhow!("missing_argument: grant_id is a grant id from gl_access")
+                })?;
+            let grants = load_grants(host.store()).await?;
+            let Some(grant) = grants
+                .iter()
+                .find(|grant| grant.grant_id == grant_id && grant.provider == "gitlab")
+            else {
+                bail!("invalid_arguments: no GitLab grant with that id belongs to you");
+            };
+            let panel = json!({
+                "provider": "gitlab",
+                "credential": grant.credential,
+                "account": grant.account,
+                "grant_id": grant.grant_id,
+                "scope": grant.scope,
+                "reach": rules::scope_words(&grant.scope),
+                "mode": "revoke",
+            });
+            let request = open_panel(host, call, run, "access_grant", panel, cancel).await?;
+            Ok(json!({
+                "status": "success",
+                "output": {
+                    "requested": true,
+                    "panel": "access_grant",
+                    "request_id": request,
+                    "message": format!("The revoke panel for grant {grant_id} is open; the user confirms."),
+                },
+            }))
+        }
+        other => bail!("action must be request or revoke, not {other}"),
+    }
+}
+
+async fn gl_repos_read_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Result<Value> {
+    let q: ReposReadArgs = webagent_abilities::tool_arguments::read("gl_repos_read", args)?;
+    let name = credential_name(q.credential.as_deref());
+    let meta = stored_meta(host.store(), &name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let credential = match gl_credential(host, Some(&name), &origin).await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
+    let agent = run["agent_id"].as_str().unwrap_or_default();
+    let store = host.store();
+    match q.action.as_str() {
+        "list" => {
+            let limit = q.limit.unwrap_or(50).clamp(1, 100);
+            let projects = gl(
+                &credential,
+                reqwest::Method::GET,
+                "/projects",
+                &format!("?membership=true&simple=true&per_page={limit}&order_by=last_activity_at"),
+                None,
+            )
+            .await?;
+            let grants = load_grants(store).await?;
+            let mut rows = Vec::new();
+            for project in projects.as_array().into_iter().flatten() {
+                let path = project["path_with_namespace"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let id = project["id"].as_u64();
+                let check = rules::Check {
+                    provider: "gitlab",
+                    credential: Some(&credential.name),
+                    repo: Some(&path),
+                    repo_id: id,
+                    branch: None,
+                    operation: rules::Operation::Read,
+                    agent,
+                    now: now(),
+                };
+                if rules::authorize(&grants, &check).is_ok() {
+                    rows.push(json!({
+                        "repo": path,
+                        "id": id,
+                        "default_branch": project["default_branch"],
+                        "visibility": project["visibility"],
+                        "description": project["description"],
+                    }));
+                }
+            }
+            Ok(json!({"status":"success","output":{"repos":rows}}))
+        }
+        "get" => {
+            let Some(repo) = q
+                .repo
+                .as_deref()
+                .map(str::trim)
+                .filter(|repo| !repo.is_empty())
+            else {
+                bail!("missing_argument: repo is required for get");
+            };
+            let id = match gl_authorize(
+                store,
+                &credential,
+                agent,
+                repo,
+                None,
+                rules::Operation::Read,
+            )
+            .await?
+            {
+                Ok(id) => id,
+                Err(deny) => return Ok(deny),
+            };
+            let project = gl(
+                &credential,
+                reqwest::Method::GET,
+                &format!("/projects/{id}"),
+                "",
+                None,
+            )
+            .await?;
+            Ok(json!({
+                "status":"success",
+                "output":{
+                    "repo":project["path_with_namespace"],
+                    "id":project["id"],
+                    "default_branch":project["default_branch"],
+                    "visibility":project["visibility"],
+                    "description":project["description"],
+                    "url":project["web_url"],
+                },
+            }))
+        }
+        "tree" => {
+            let Some(repo) = q
+                .repo
+                .as_deref()
+                .map(str::trim)
+                .filter(|repo| !repo.is_empty())
+            else {
+                bail!("missing_argument: repo is required for tree");
+            };
+            let id = match gl_authorize(
+                store,
+                &credential,
+                agent,
+                repo,
+                None,
+                rules::Operation::Read,
+            )
+            .await?
+            {
+                Ok(id) => id,
+                Err(deny) => return Ok(deny),
+            };
+            let limit = q.limit.unwrap_or(200).clamp(1, 1000) as usize;
+            let mut query = String::from("?recursive=false&per_page=100");
+            if let Some(reference) = q
+                .reference
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
+            {
+                query.push_str(&format!("&ref={}", urlencode(reference)));
+            }
+            if let Some(path) = q
+                .path
+                .as_deref()
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+            {
+                query.push_str(&format!("&path={}", urlencode(path)));
+            }
+            let entries = gl(
+                &credential,
+                reqwest::Method::GET,
+                &format!("/projects/{id}/repository/tree"),
+                &query,
+                None,
+            )
+            .await?;
+            let entries: Vec<Value> = entries
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(limit)
+                .map(|entry| json!({"path":entry["path"],"type":entry["type"],"id":entry["id"]}))
+                .collect();
+            Ok(json!({"status":"success","output":{"repo":repo,"entries":entries}}))
+        }
+        "file" => {
+            let Some(repo) = q
+                .repo
+                .as_deref()
+                .map(str::trim)
+                .filter(|repo| !repo.is_empty())
+            else {
+                bail!("missing_argument: repo is required for file");
+            };
+            let Some(path) = q
+                .path
+                .as_deref()
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+            else {
+                bail!("missing_argument: path is required for file");
+            };
+            let id = match gl_authorize(
+                store,
+                &credential,
+                agent,
+                repo,
+                None,
+                rules::Operation::Read,
+            )
+            .await?
+            {
+                Ok(id) => id,
+                Err(deny) => return Ok(deny),
+            };
+            let max = q.max_bytes.unwrap_or(1_048_576).min(1_048_576);
+            let encoded = urlencode(path);
+            let mut query = String::new();
+            if let Some(reference) = q
+                .reference
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
+            {
+                query = format!("?ref={}", urlencode(reference));
+            }
+            let file = gl(
+                &credential,
+                reqwest::Method::GET,
+                &format!("/projects/{id}/repository/files/{encoded}"),
+                &query,
+                None,
+            )
+            .await?;
+            let size = file["size"].as_u64().unwrap_or(0);
+            if size > max {
+                bail!("invalid_arguments: file is {size} bytes, larger than max_bytes {max}");
+            }
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(file["content"].as_str().unwrap_or_default())?;
+            match String::from_utf8(bytes) {
+                Ok(text) => Ok(
+                    json!({"status":"success","output":{"repo":repo,"path":path,"size":size,"text":text}}),
+                ),
+                Err(_) => Ok(
+                    json!({"status":"success","output":{"repo":repo,"path":path,"size":size,"binary":true}}),
+                ),
+            }
+        }
+        "search" => {
+            let Some(repo) = q
+                .repo
+                .as_deref()
+                .map(str::trim)
+                .filter(|repo| !repo.is_empty())
+            else {
+                bail!("missing_argument: repo is required for GitLab code search");
+            };
+            let Some(query) = q
+                .query
+                .as_deref()
+                .map(str::trim)
+                .filter(|query| !query.is_empty())
+            else {
+                bail!("missing_argument: query is required for search");
+            };
+            let id = match gl_authorize(
+                store,
+                &credential,
+                agent,
+                repo,
+                None,
+                rules::Operation::Read,
+            )
+            .await?
+            {
+                Ok(id) => id,
+                Err(deny) => return Ok(deny),
+            };
+            let value = gl(
+                &credential,
+                reqwest::Method::GET,
+                &format!("/projects/{id}/search"),
+                &format!("?scope=blobs&search={}", urlencode(query)),
+                None,
+            )
+            .await?;
+            let items: Vec<Value> = value
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(q.limit.unwrap_or(30).clamp(1, 100) as usize)
+                .map(|item| json!({"path":item["path"],"data":item["data"],"ref":item["ref"]}))
+                .collect();
+            Ok(json!({"status":"success","output":{"repo":repo,"items":items}}))
+        }
+        "branches" => {
+            let Some(repo) = q
+                .repo
+                .as_deref()
+                .map(str::trim)
+                .filter(|repo| !repo.is_empty())
+            else {
+                bail!("missing_argument: repo is required for branches");
+            };
+            let id = match gl_authorize(
+                store,
+                &credential,
+                agent,
+                repo,
+                None,
+                rules::Operation::Read,
+            )
+            .await?
+            {
+                Ok(id) => id,
+                Err(deny) => return Ok(deny),
+            };
+            let value = gl(
+                &credential,
+                reqwest::Method::GET,
+                &format!("/projects/{id}/repository/branches"),
+                "?per_page=100",
+                None,
+            )
+            .await?;
+            let mut rows = Vec::new();
+            for branch in value.as_array().into_iter().flatten() {
+                let Some(name) = branch["name"].as_str() else {
+                    continue;
+                };
+                if q.pattern
+                    .as_deref()
+                    .is_some_and(|pattern| !rules::branch_matches(pattern, name))
+                {
+                    continue;
+                }
+                rows.push(json!({"name":name,"protected":branch["protected"],"default":branch["default"]}));
+            }
+            Ok(json!({"status":"success","output":{"repo":repo,"branches":rows}}))
+        }
+        other => bail!("action must be list, get, tree, file, search or branches, not {other}"),
+    }
+}
+
+async fn gl_pipeline_read_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Result<Value> {
+    let q: GlPipelineReadArgs = webagent_abilities::tool_arguments::read("gl_pipeline_read", args)?;
+    let name = credential_name(q.credential.as_deref());
+    let meta = stored_meta(host.store(), &name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let credential = match gl_credential(host, Some(&name), &origin).await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
+    let agent = run["agent_id"].as_str().unwrap_or_default();
+    let store = host.store();
+    let limit = q.limit.unwrap_or(20).clamp(1, 100);
+    match q.action.as_str() {
+        "status" => {
+            let Some(repo) = q
+                .repo
+                .as_deref()
+                .map(str::trim)
+                .filter(|repo| !repo.is_empty())
+            else {
+                bail!("missing_argument: repo is required for status");
+            };
+            let id = match gl_authorize(
+                store,
+                &credential,
+                agent,
+                repo,
+                None,
+                rules::Operation::Read,
+            )
+            .await?
+            {
+                Ok(id) => id,
+                Err(deny) => return Ok(deny),
+            };
+            let value = match q.pipeline_id {
+                Some(pipeline) => {
+                    gl(
+                        &credential,
+                        reqwest::Method::GET,
+                        &format!("/projects/{id}/pipelines/{pipeline}"),
+                        "",
+                        None,
+                    )
+                    .await?
+                }
+                None => {
+                    let mut query = format!("?per_page={limit}");
+                    if let Some(reference) = q
+                        .reference
+                        .as_deref()
+                        .filter(|value| !value.trim().is_empty())
+                    {
+                        query.push_str(&format!("&ref={}", urlencode(reference)));
+                    }
+                    gl(
+                        &credential,
+                        reqwest::Method::GET,
+                        &format!("/projects/{id}/pipelines"),
+                        &query,
+                        None,
+                    )
+                    .await?
+                }
+            };
+            Ok(json!({"status":"success","output":{"repo":repo,"pipelines":value}}))
+        }
+        "jobs" => {
+            let Some(repo) = q
+                .repo
+                .as_deref()
+                .map(str::trim)
+                .filter(|repo| !repo.is_empty())
+            else {
+                bail!("missing_argument: repo is required for jobs");
+            };
+            let Some(pipeline) = q.pipeline_id else {
+                bail!("missing_argument: pipeline_id is required for jobs");
+            };
+            let id = match gl_authorize(
+                store,
+                &credential,
+                agent,
+                repo,
+                None,
+                rules::Operation::Read,
+            )
+            .await?
+            {
+                Ok(id) => id,
+                Err(deny) => return Ok(deny),
+            };
+            let value = gl(
+                &credential,
+                reqwest::Method::GET,
+                &format!("/projects/{id}/pipelines/{pipeline}/jobs"),
+                &format!("?per_page={limit}"),
+                None,
+            )
+            .await?;
+            let jobs: Vec<Value> = value.as_array().into_iter().flatten().map(|job| json!({
+                "id":job["id"],"name":job["name"],"status":job["status"],"stage":job["stage"],"url":job["web_url"],
+            })).collect();
+            Ok(
+                json!({"status":"success","output":{"repo":repo,"pipeline_id":pipeline,"jobs":jobs}}),
+            )
+        }
+        "log" => {
+            let Some(repo) = q
+                .repo
+                .as_deref()
+                .map(str::trim)
+                .filter(|repo| !repo.is_empty())
+            else {
+                bail!("missing_argument: repo is required for log");
+            };
+            let Some(job) = q.job_id else {
+                bail!("missing_argument: job_id is required for log");
+            };
+            let id = match gl_authorize(
+                store,
+                &credential,
+                agent,
+                repo,
+                None,
+                rules::Operation::Read,
+            )
+            .await?
+            {
+                Ok(id) => id,
+                Err(deny) => return Ok(deny),
+            };
+            let trace =
+                gl_text(&credential, &format!("/projects/{id}/jobs/{job}/trace"), "").await?;
+            let tail = q.tail_lines.unwrap_or(200).clamp(1, 500) as usize;
+            let lines: Vec<&str> = trace.lines().collect();
+            let start = lines.len().saturating_sub(tail);
+            Ok(
+                json!({"status":"success","output":{"repo":repo,"job_id":job,"lines":lines[start..]}}),
+            )
+        }
+        other => bail!("action must be status, jobs or log, not {other}"),
+    }
+}
+
+async fn gl_pipeline_write_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Result<Value> {
+    let q: GlPipelineWriteArgs =
+        webagent_abilities::tool_arguments::read("gl_pipeline_write", args)?;
+    if q.action != "retry" {
+        bail!("action must be retry");
+    }
+    let Some(repo) = q
+        .repo
+        .as_deref()
+        .map(str::trim)
+        .filter(|repo| !repo.is_empty())
+    else {
+        bail!("missing_argument: repo is required for retry");
+    };
+    let name = credential_name(q.credential.as_deref());
+    let meta = stored_meta(host.store(), &name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let credential = match gl_credential(host, Some(&name), &origin).await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
+    let agent = run["agent_id"].as_str().unwrap_or_default();
+    let id = match gl_authorize(
+        host.store(),
+        &credential,
+        agent,
+        repo,
+        None,
+        rules::Operation::Write,
+    )
+    .await?
+    {
+        Ok(id) => id,
+        Err(deny) => return Ok(deny),
+    };
+    let (path, what) = match (q.pipeline_id, q.job_id) {
+        (Some(pipeline), None) => (
+            format!("/projects/{id}/pipelines/{pipeline}/retry"),
+            "pipeline",
+        ),
+        (None, Some(job)) => (format!("/projects/{id}/jobs/{job}/retry"), "job"),
+        _ => bail!("invalid_arguments: send exactly one of pipeline_id or job_id"),
+    };
+    let value = gl(&credential, reqwest::Method::POST, &path, "", None).await?;
+    Ok(json!({"status":"success","output":{"retried":what,"status":value["status"]}}))
+}
+
+async fn gl_mr_read_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Result<Value> {
+    let q: PrReadArgs = webagent_abilities::tool_arguments::read("gl_mr_read", args)?;
+    let Some(repo) = q
+        .repo
+        .as_deref()
+        .map(str::trim)
+        .filter(|repo| !repo.is_empty())
+    else {
+        bail!("missing_argument: repo is required");
+    };
+    let name = credential_name(q.credential.as_deref());
+    let meta = stored_meta(host.store(), &name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let credential = match gl_credential(host, Some(&name), &origin).await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
+    let agent = run["agent_id"].as_str().unwrap_or_default();
+    let id = match gl_authorize(
+        host.store(),
+        &credential,
+        agent,
+        repo,
+        None,
+        rules::Operation::Read,
+    )
+    .await?
+    {
+        Ok(id) => id,
+        Err(deny) => return Ok(deny),
+    };
+    match q.action.as_str() {
+        "list" => {
+            let state = match q.state.as_deref() {
+                Some("open") | None => "opened",
+                Some("closed") => "closed",
+                Some("merged") => "merged",
+                Some("all") => "all",
+                Some(other) => {
+                    bail!("invalid_arguments: state is open, closed, merged or all, not {other}")
+                }
+            };
+            let limit = q.limit.unwrap_or(20).clamp(1, 100);
+            let value = gl(
+                &credential,
+                reqwest::Method::GET,
+                &format!("/projects/{id}/merge_requests"),
+                &format!("?state={state}&per_page={limit}"),
+                None,
+            )
+            .await?;
+            let rows: Vec<Value> = value.as_array().into_iter().flatten().map(gl_row).collect();
+            Ok(json!({"status":"success","output":{"repo":repo,"pulls":rows}}))
+        }
+        "get" => {
+            let Some(iid) = q.number else {
+                bail!("missing_argument: number is required for get");
+            };
+            let value = gl(
+                &credential,
+                reqwest::Method::GET,
+                &format!("/projects/{id}/merge_requests/{iid}"),
+                "",
+                None,
+            )
+            .await?;
+            Ok(json!({"status":"success","output":gl_row(&value)}))
+        }
+        other => bail!("action must be list or get, not {other}"),
+    }
+}
+
+async fn gl_mr_write_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Result<Value> {
+    let q: PrWriteArgs = webagent_abilities::tool_arguments::read("gl_mr_write", args)?;
+    let name = credential_name(q.credential.as_deref());
+    let meta = stored_meta(host.store(), &name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let credential = match gl_credential(host, Some(&name), &origin).await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
+    let agent = run["agent_id"].as_str().unwrap_or_default();
+    let id = match gl_authorize(
+        host.store(),
+        &credential,
+        agent,
+        &q.repo,
+        None,
+        rules::Operation::Write,
+    )
+    .await?
+    {
+        Ok(id) => id,
+        Err(deny) => return Ok(deny),
+    };
+    match q.action.as_str() {
+        "comment" => {
+            let Some(body) = q.body.as_deref().filter(|text| !text.trim().is_empty()) else {
+                bail!("missing_argument: body is required for comment");
+            };
+            gl(
+                &credential,
+                reqwest::Method::POST,
+                &format!("/projects/{id}/merge_requests/{}/notes", q.number),
+                "",
+                Some(&json!({"body": body})),
+            )
+            .await?;
+            Ok(json!({"status":"success","output":{"commented":true}}))
+        }
+        "review" => match q.verdict.as_deref().unwrap_or("comment") {
+            "approve" => {
+                gl(
+                    &credential,
+                    reqwest::Method::POST,
+                    &format!("/projects/{id}/merge_requests/{}/approve", q.number),
+                    "",
+                    None,
+                )
+                .await?;
+                Ok(json!({"status":"success","output":{"approved":true}}))
+            }
+            "comment" => {
+                let Some(body) = q.body.as_deref().filter(|text| !text.trim().is_empty()) else {
+                    bail!("missing_argument: body is required for a comment verdict");
+                };
+                gl(
+                    &credential,
+                    reqwest::Method::POST,
+                    &format!("/projects/{id}/merge_requests/{}/notes", q.number),
+                    "",
+                    Some(&json!({"body": body})),
+                )
+                .await?;
+                Ok(json!({"status":"success","output":{"commented":true}}))
+            }
+            _ => Ok(json!({
+                "status": "error",
+                "error_kind": "unsupported",
+                "output": "GitLab has no request-changes review; approve or leave a comment instead.",
+            })),
+        },
+        other => bail!("action must be comment or review, not {other}"),
+    }
+}
+
+async fn gl_mr_create_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Result<Value> {
+    let q: PrCreateArgs = webagent_abilities::tool_arguments::read("gl_mr_create", args)?;
+    let name = credential_name(q.credential.as_deref());
+    let meta = stored_meta(host.store(), &name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let credential = match gl_credential(host, Some(&name), &origin).await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
+    let agent = run["agent_id"].as_str().unwrap_or_default();
+    let id = match gl_authorize(
+        host.store(),
+        &credential,
+        agent,
+        &q.repo,
+        Some(&q.head),
+        rules::Operation::Write,
+    )
+    .await?
+    {
+        Ok(id) => id,
+        Err(deny) => return Ok(deny),
+    };
+    let mut body = json!({"source_branch": q.head, "target_branch": q.base, "title": q.title});
+    if let Some(text) = q.body.as_deref() {
+        body["description"] = json!(text);
+    }
+    let value = gl(
+        &credential,
+        reqwest::Method::POST,
+        &format!("/projects/{id}/merge_requests"),
+        "",
+        Some(&body),
+    )
+    .await?;
+    Ok(json!({
+        "status":"success",
+        "output":{"number":value["iid"],"url":value["web_url"],"state":value["state"]},
+    }))
+}
+
+async fn gl_mr_merge_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Result<Value> {
+    let q: PrMergeArgs = webagent_abilities::tool_arguments::read("gl_mr_merge", args)?;
+    let name = credential_name(q.credential.as_deref());
+    let meta = stored_meta(host.store(), &name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let credential = match gl_credential(host, Some(&name), &origin).await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
+    let agent = run["agent_id"].as_str().unwrap_or_default();
+    let project = gl_project(&credential, &q.repo).await?;
+    let id = project["id"].as_u64().unwrap_or(0);
+    let mr = gl(
+        &credential,
+        reqwest::Method::GET,
+        &format!("/projects/{id}/merge_requests/{}", q.number),
+        "",
+        None,
+    )
+    .await?;
+    let target = mr["target_branch"].as_str().unwrap_or_default().to_owned();
+    let source = mr["source_branch"].as_str().unwrap_or_default().to_owned();
+    match authorize_for(
+        "gitlab",
+        host.store(),
+        &credential,
+        agent,
+        &q.repo,
+        Some(id),
+        Some(&target),
+        rules::Operation::Merge,
+    )
+    .await?
+    {
+        Ok(()) => {}
+        Err(deny) => return Ok(deny),
+    }
+    if q.delete_branch == Some(true) {
+        match authorize_for(
+            "gitlab",
+            host.store(),
+            &credential,
+            agent,
+            &q.repo,
+            Some(id),
+            Some(&source),
+            rules::Operation::DeleteBranch,
+        )
+        .await?
+        {
+            Ok(()) => {}
+            Err(deny) => return Ok(deny),
+        }
+    }
+    let body = json!({
+        "squash": q.method == "squash",
+        "should_remove_source_branch": q.delete_branch == Some(true),
+    });
+    let value = gl(
+        &credential,
+        reqwest::Method::PUT,
+        &format!("/projects/{id}/merge_requests/{}/merge", q.number),
+        "",
+        Some(&body),
+    )
+    .await?;
+    Ok(json!({
+        "status":"success",
+        "output":{"merged":value["state"] == "merged","sha":value["merge_commit_sha"],"branch_deleted":q.delete_branch == Some(true)},
+    }))
+}
+
+async fn gl_issues_read_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Result<Value> {
+    let q: IssuesReadArgs = webagent_abilities::tool_arguments::read("gl_issues_read", args)?;
+    let Some(repo) = q
+        .repo
+        .as_deref()
+        .map(str::trim)
+        .filter(|repo| !repo.is_empty())
+    else {
+        bail!("missing_argument: repo is required");
+    };
+    let name = credential_name(q.credential.as_deref());
+    let meta = stored_meta(host.store(), &name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let credential = match gl_credential(host, Some(&name), &origin).await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
+    let agent = run["agent_id"].as_str().unwrap_or_default();
+    let id = match gl_authorize(
+        host.store(),
+        &credential,
+        agent,
+        repo,
+        None,
+        rules::Operation::Read,
+    )
+    .await?
+    {
+        Ok(id) => id,
+        Err(deny) => return Ok(deny),
+    };
+    match q.action.as_str() {
+        "list" => {
+            let state = match q.state.as_deref() {
+                Some("open") | None => "opened",
+                Some("closed") => "closed",
+                Some("all") => "all",
+                Some(other) => {
+                    bail!("invalid_arguments: state is open, closed or all, not {other}")
+                }
+            };
+            let limit = q.limit.unwrap_or(20).clamp(1, 100);
+            let mut query = format!("?state={state}&per_page={limit}");
+            if let Some(labels) = q.labels.as_deref().filter(|value| !value.trim().is_empty()) {
+                query.push_str(&format!("&labels={}", urlencode(labels)));
+            }
+            let value = gl(
+                &credential,
+                reqwest::Method::GET,
+                &format!("/projects/{id}/issues"),
+                &query,
+                None,
+            )
+            .await?;
+            let rows: Vec<Value> = value
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|issue| {
+                    q.query.as_deref().map(str::trim).filter(|needle| !needle.is_empty()).is_none_or(|needle| {
+                        issue["title"].as_str().is_some_and(|title| title.to_ascii_lowercase().contains(&needle.to_ascii_lowercase()))
+                    })
+                })
+                .map(|issue| json!({
+                    "number":issue["iid"],"title":issue["title"],"state":issue["state"],
+                    "author":issue["author"]["username"],"labels":issue["labels"],"url":issue["web_url"],"body":issue["description"],
+                }))
+                .collect();
+            Ok(json!({"status":"success","output":{"repo":repo,"issues":rows}}))
+        }
+        "get" => {
+            let Some(iid) = q.number else {
+                bail!("missing_argument: number is required for get");
+            };
+            let issue = gl(
+                &credential,
+                reqwest::Method::GET,
+                &format!("/projects/{id}/issues/{iid}"),
+                "",
+                None,
+            )
+            .await?;
+            Ok(json!({"status":"success","output":json!({
+                "number":issue["iid"],"title":issue["title"],"state":issue["state"],
+                "author":issue["author"]["username"],"labels":issue["labels"],"url":issue["web_url"],"body":issue["description"],
+            })}))
+        }
+        other => bail!("action must be list or get, not {other}"),
+    }
+}
+
+async fn gl_issues_write_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Result<Value> {
+    let q: IssuesWriteArgs = webagent_abilities::tool_arguments::read("gl_issues_write", args)?;
+    let name = credential_name(q.credential.as_deref());
+    let meta = stored_meta(host.store(), &name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let credential = match gl_credential(host, Some(&name), &origin).await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
+    let agent = run["agent_id"].as_str().unwrap_or_default();
+    let id = match gl_authorize(
+        host.store(),
+        &credential,
+        agent,
+        &q.repo,
+        None,
+        rules::Operation::Write,
+    )
+    .await?
+    {
+        Ok(id) => id,
+        Err(deny) => return Ok(deny),
+    };
+    match q.action.as_str() {
+        "create" => {
+            let Some(title) = q
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+            else {
+                bail!("missing_argument: title is required for create");
+            };
+            let mut body = json!({"title": title});
+            if let Some(text) = q.body.as_deref() {
+                body["description"] = json!(text);
+            }
+            if let Some(labels) = q.labels.as_ref().filter(|labels| !labels.is_empty()) {
+                body["labels"] = json!(labels.join(","));
+            }
+            let value = gl(
+                &credential,
+                reqwest::Method::POST,
+                &format!("/projects/{id}/issues"),
+                "",
+                Some(&body),
+            )
+            .await?;
+            Ok(json!({"status":"success","output":{"number":value["iid"],"url":value["web_url"]}}))
+        }
+        "comment" => {
+            let Some(body) = q.body.as_deref().filter(|text| !text.trim().is_empty()) else {
+                bail!("missing_argument: body is required for comment");
+            };
+            let Some(number) = q.number else {
+                bail!("missing_argument: number is required for comment");
+            };
+            gl(
+                &credential,
+                reqwest::Method::POST,
+                &format!("/projects/{id}/issues/{number}/notes"),
+                "",
+                Some(&json!({"body": body})),
+            )
+            .await?;
+            Ok(json!({"status":"success","output":{"commented":true}}))
+        }
+        "close" => {
+            let Some(number) = q.number else {
+                bail!("missing_argument: number is required for close");
+            };
+            let value = gl(
+                &credential,
+                reqwest::Method::PUT,
+                &format!("/projects/{id}/issues/{number}"),
+                "",
+                Some(&json!({"state_event": "close"})),
+            )
+            .await?;
+            Ok(
+                json!({"status":"success","output":{"closed":value["state"] == "closed","number":number}}),
+            )
+        }
+        other => bail!("action must be create, comment or close, not {other}"),
+    }
+}
+
+async fn gl_releases_read_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Result<Value> {
+    let q: ReleasesReadArgs = webagent_abilities::tool_arguments::read("gl_releases_read", args)?;
+    let Some(repo) = q
+        .repo
+        .as_deref()
+        .map(str::trim)
+        .filter(|repo| !repo.is_empty())
+    else {
+        bail!("missing_argument: repo is required");
+    };
+    let name = credential_name(q.credential.as_deref());
+    let meta = stored_meta(host.store(), &name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let credential = match gl_credential(host, Some(&name), &origin).await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
+    let agent = run["agent_id"].as_str().unwrap_or_default();
+    let id = match gl_authorize(
+        host.store(),
+        &credential,
+        agent,
+        repo,
+        None,
+        rules::Operation::Read,
+    )
+    .await?
+    {
+        Ok(id) => id,
+        Err(deny) => return Ok(deny),
+    };
+    let map = |value: &Value| {
+        json!({
+            "tag": value["tag_name"], "name": value["name"], "description": value["description"],
+            "url": value["_links"]["self"], "released_at": value["released_at"],
+        })
+    };
+    match q.action.as_str() {
+        "list" => {
+            let value = gl(
+                &credential,
+                reqwest::Method::GET,
+                &format!("/projects/{id}/releases"),
+                &format!("?per_page={}", q.limit.unwrap_or(20).clamp(1, 100)),
+                None,
+            )
+            .await?;
+            let rows: Vec<Value> = value.as_array().into_iter().flatten().map(&map).collect();
+            Ok(json!({"status":"success","output":{"repo":repo,"releases":rows}}))
+        }
+        "get" => {
+            let Some(tag) = q
+                .tag
+                .as_deref()
+                .map(str::trim)
+                .filter(|tag| !tag.is_empty())
+            else {
+                bail!("missing_argument: tag is required for get");
+            };
+            let value = gl(
+                &credential,
+                reqwest::Method::GET,
+                &format!("/projects/{id}/releases/{}", urlencode(tag)),
+                "",
+                None,
+            )
+            .await?;
+            Ok(json!({"status":"success","output":map(&value)}))
+        }
+        other => bail!("action must be list or get, not {other}"),
+    }
+}
+
+async fn gl_releases_write_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Result<Value> {
+    let q: ReleasesWriteArgs = webagent_abilities::tool_arguments::read("gl_releases_write", args)?;
+    let name = credential_name(q.credential.as_deref());
+    let meta = stored_meta(host.store(), &name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let credential = match gl_credential(host, Some(&name), &origin).await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
+    let agent = run["agent_id"].as_str().unwrap_or_default();
+    let id = match gl_authorize(
+        host.store(),
+        &credential,
+        agent,
+        &q.repo,
+        None,
+        rules::Operation::Write,
+    )
+    .await?
+    {
+        Ok(id) => id,
+        Err(deny) => return Ok(deny),
+    };
+    let mut body = json!({"tag_name": q.tag});
+    if let Some(name) = q.name.as_deref() {
+        body["name"] = json!(name);
+    }
+    if let Some(text) = q.body.as_deref() {
+        body["description"] = json!(text);
+    }
+    if let Some(target) = q.target.as_deref().filter(|value| !value.trim().is_empty()) {
+        body["ref"] = json!(target);
+    }
+    let value = gl(
+        &credential,
+        reqwest::Method::POST,
+        &format!("/projects/{id}/releases"),
+        "",
+        Some(&body),
+    )
+    .await?;
+    Ok(json!({"status":"success","output":{"tag":value["tag_name"],"url":value["_links"]["self"]}}))
+}
+
+async fn gl_repo_create_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Result<Value> {
+    let q: GlRepoCreateArgs = webagent_abilities::tool_arguments::read("gl_repo_create", args)?;
+    let name = q.name.trim();
+    if name.is_empty() || name.len() > 100 {
+        bail!("invalid_arguments: name is 1 to 100 characters");
+    }
+    let name = credential_name(q.credential.as_deref());
+    let meta = stored_meta(host.store(), &name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let credential = match gl_credential(host, Some(&name), &origin).await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
+    let agent = run["agent_id"].as_str().unwrap_or_default();
+    let grants = load_grants(host.store()).await?;
+    let check = rules::Check {
+        provider: "gitlab",
+        credential: Some(&credential.name),
+        repo: None,
+        repo_id: None,
+        branch: None,
+        operation: rules::Operation::CreateRepo,
+        agent,
+        now: now(),
+    };
+    if let Err(deny) = rules::authorize(&grants, &check) {
+        return Ok(json!({
+            "status": "error",
+            "error_kind": "not_authorized",
+            "output": format!(
+                "{} Creating a project needs a whole-account grant with create repositories \
+                 ticked. Ask the user with gl_access_write action request.",
+                deny.message()
+            ),
+            "next": "gl_access_write",
+            "suggested": {"scope_kind": "account", "access": "read_write"},
+        }));
+    }
+    let mut body = json!({
+        "name": name,
+        "path": name,
+        "visibility": q.visibility.as_deref().unwrap_or("private"),
+    });
+    if let Some(description) = q.description.as_deref() {
+        body["description"] = json!(description);
+    }
+    let path = match q
+        .group
+        .as_deref()
+        .map(str::trim)
+        .filter(|group| !group.is_empty())
+    {
+        Some(group) => format!("/groups/{}/projects", urlencode(group)),
+        None => "/projects".to_owned(),
+    };
+    let value = gl(&credential, reqwest::Method::POST, &path, "", Some(&body)).await?;
+    Ok(json!({
+        "status":"success",
+        "output":{"repo":value["path_with_namespace"],"url":value["web_url"],"visibility":value["visibility"]},
+    }))
+}
+
+async fn gl_file_json(
+    credential: &Credential,
+    project: u64,
+    path: &str,
+    reference: &str,
+) -> Result<Value> {
+    gl(
+        credential,
+        reqwest::Method::GET,
+        &format!("/projects/{project}/repository/files/{}", urlencode(path)),
+        &format!("?ref={}", urlencode(reference)),
+        None,
+    )
+    .await
+}
+
+async fn gl_branch_head(
+    credential: &Credential,
+    project: u64,
+    branch: &str,
+) -> Result<Option<String>> {
+    match gl(
+        credential,
+        reqwest::Method::GET,
+        &format!(
+            "/projects/{project}/repository/branches/{}",
+            urlencode(branch)
+        ),
+        "",
+        None,
+    )
+    .await
+    {
+        Ok(value) => Ok(value["commit"]["id"].as_str().map(str::to_owned)),
+        Err(error) if error.to_string().starts_with("not_found") => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+async fn gl_compare_paths(
+    credential: &Credential,
+    project: u64,
+    base: &str,
+    head: &str,
+) -> Result<Vec<String>> {
+    let value = gl(
+        credential,
+        reqwest::Method::GET,
+        &format!("/projects/{project}/repository/compare"),
+        &format!("?from={base}&to={head}"),
+        None,
+    )
+    .await?;
+    Ok(value["diffs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|diff| {
+            [diff["old_path"].as_str(), diff["new_path"].as_str()]
+                .into_iter()
+                .flatten()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect())
+}
+
+async fn gl_pull_tool(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    let q: PullArgs = webagent_abilities::tool_arguments::read("gl_pull", args)?;
+    let repo = q.repo.trim().to_owned();
+    if !rules::valid_repo_name(&repo) {
+        bail!("invalid_arguments: repo is a group/project path");
+    }
+    let name = credential_name(q.credential.as_deref());
+    let meta = stored_meta(host.store(), &name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let credential = match gl_credential(host, Some(&name), &origin).await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
+    let agent = run["agent_id"].as_str().unwrap_or_default();
+    let project_id = match gl_authorize(
+        host.store(),
+        &credential,
+        agent,
+        &repo,
+        None,
+        rules::Operation::Read,
+    )
+    .await?
+    {
+        Ok(id) => id,
+        Err(deny) => return Ok(deny),
+    };
+    let project = gl(
+        &credential,
+        reqwest::Method::GET,
+        &format!("/projects/{project_id}"),
+        "",
+        None,
+    )
+    .await?;
+    let reference = match q
+        .reference
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(value) => value.to_owned(),
+        None => project["default_branch"]
+            .as_str()
+            .unwrap_or("main")
+            .to_owned(),
+    };
+    let commit = gl(
+        &credential,
+        reqwest::Method::GET,
+        &format!(
+            "/projects/{project_id}/repository/commits/{}",
+            urlencode(&reference)
+        ),
+        "",
+        None,
+    )
+    .await?;
+    let Some(base_commit) = commit["id"].as_str().map(str::to_owned) else {
+        bail!("GitLab returned no commit for {reference}");
+    };
+    let folder = match q.path.as_deref().map(sandbox_folder).transpose()? {
+        Some(folder) if !folder.is_empty() => folder,
+        _ => rules::manifest::default_folder("gitlab", &repo, &reference),
+    };
+    if q.overwrite != Some(true) {
+        if let Ok(entries) = sb_list(host, call, run, &cancel, &folder).await {
+            if !entries.is_empty() {
+                return Ok(json!({
+                    "status": "error",
+                    "error_kind": "folder_exists",
+                    "output": format!("Sandbox folder {folder} already has files; pass overwrite true only when the user accepts losing local edits."),
+                    "folder": folder,
+                }));
+            }
+        }
+    }
+    let mut manifest = rules::manifest::RepoManifest {
+        provider: "gitlab".to_owned(),
+        origin: origin.clone(),
+        repo: repo.clone(),
+        branch: reference.clone(),
+        base_commit: base_commit.clone(),
+        files: Vec::new(),
+        pulled_at: now(),
+    };
+    let mut skipped = Vec::new();
+    let mut total = 0u64;
+    'pages: for page in 1..=20u64 {
+        let entries = gl(
+            &credential,
+            reqwest::Method::GET,
+            &format!("/projects/{project_id}/repository/tree"),
+            &format!(
+                "?ref={}&recursive=true&per_page=100&page={page}",
+                urlencode(&base_commit)
+            ),
+            None,
+        )
+        .await?;
+        let Some(items) = entries.as_array() else {
+            break;
+        };
+        if items.is_empty() {
+            break;
+        }
+        for entry in items {
+            if entry["type"] != "blob" {
+                continue;
+            }
+            let Some(path) = entry["path"].as_str() else {
+                continue;
+            };
+            if !rules::valid_repo_path(path) {
+                skipped.push(json!({"path": path, "reason": "not a plain file path"}));
+                continue;
+            }
+            let file = match gl_file_json(&credential, project_id, path, &base_commit).await {
+                Ok(file) => file,
+                Err(error) => {
+                    skipped.push(json!({"path": path, "reason": format!("read failed: {error}")}));
+                    continue;
+                }
+            };
+            let size = file["size"].as_u64().unwrap_or(0);
+            if size > rules::MAX_PULL_FILE_BYTES {
+                skipped.push(json!({"path": path, "reason": "larger than 512 KB"}));
+                continue;
+            }
+            if manifest.files.len() >= rules::MAX_PULL_FILES
+                || total + size > rules::MAX_PULL_TOTAL_BYTES
+            {
+                skipped.push(json!({"path": path, "reason": "pull limit reached"}));
+                if manifest.files.len() >= rules::MAX_PULL_FILES {
+                    break 'pages;
+                }
+                continue;
+            }
+            let Ok(bytes) = base64::engine::general_purpose::STANDARD
+                .decode(file["content"].as_str().unwrap_or_default())
+            else {
+                skipped.push(json!({"path": path, "reason": "binary file"}));
+                continue;
+            };
+            let Ok(text) = std::str::from_utf8(&bytes) else {
+                skipped.push(json!({"path": path, "reason": "binary file"}));
+                continue;
+            };
+            let sandbox_path = if folder.is_empty() {
+                path.to_owned()
+            } else {
+                format!("{folder}/{path}")
+            };
+            if let Err(error) = sb_write(host, call, run, &cancel, &sandbox_path, text).await {
+                skipped.push(
+                    json!({"path": path, "reason": format!("sandbox write failed: {error}")}),
+                );
+                continue;
+            }
+            let sha = entry["id"].as_str().unwrap_or_default().to_owned();
+            total += size;
+            manifest.files.push(rules::manifest::ManifestFile {
+                path: path.to_owned(),
+                sha,
+                size,
+            });
+        }
+    }
+    write_manifest(host, call, run, &cancel, &folder, &manifest).await?;
+    skipped.truncate(20);
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "folder": folder,
+            "repo": repo,
+            "ref": reference,
+            "base_commit": base_commit,
+            "pulled_files": manifest.files.len(),
+            "pulled_bytes": total,
+            "skipped": skipped,
+        },
+    }))
+}
+
+async fn gl_commit_tool(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    run: &Value,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    let q: CommitArgs = webagent_abilities::tool_arguments::read("gl_commit", args)?;
+    if !rules::valid_branch_name(&q.branch) {
+        bail!("invalid_arguments: branch is a Git branch name without spaces or ..");
+    }
+    let folder = sandbox_folder(&q.path)?;
+    let message = q.message.trim();
+    if message.is_empty() || message.len() > 2000 {
+        bail!("invalid_arguments: message is 1 to 2000 characters");
+    }
+    let manifest = read_manifest(host, call, run, &cancel, &folder).await?;
+    if manifest.provider != "gitlab" {
+        bail!("invalid_arguments: this pull belongs to another provider");
+    }
+    let name = credential_name(q.credential.as_deref());
+    let meta = stored_meta(host.store(), &name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let credential = match gl_credential(host, Some(&name), &origin).await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
+    let agent = run["agent_id"].as_str().unwrap_or_default();
+    let project_id = match gl_authorize(
+        host.store(),
+        &credential,
+        agent,
+        &manifest.repo,
+        Some(&q.branch),
+        rules::Operation::Write,
+    )
+    .await?
+    {
+        Ok(id) => id,
+        Err(deny) => return Ok(deny),
+    };
+    let subset: Option<std::collections::BTreeSet<String>> = match &q.files {
+        None => None,
+        Some(files) => {
+            let mut set = std::collections::BTreeSet::new();
+            for file in files {
+                if !rules::valid_repo_path(file) {
+                    bail!("invalid_arguments: files are repository-relative paths");
+                }
+                set.insert(file.clone());
+            }
+            Some(set)
+        }
+    };
+    let walked = walk_repo(host, call, run, &cancel, &folder).await?;
+    let mut present = std::collections::BTreeSet::new();
+    let mut changed: Vec<ChangedFile> = Vec::new();
+    let mut total = 0u64;
+    for (relative, sandbox_path, size) in walked {
+        if relative == rules::manifest::MANIFEST_FILE {
+            continue;
+        }
+        if let Some(subset) = &subset {
+            if !subset.contains(&relative) {
+                continue;
+            }
+        }
+        present.insert(relative.clone());
+        let Some(text) = sb_read(host, call, run, &cancel, &sandbox_path).await? else {
+            bail!("{relative} disappeared while it was read; list the folder again");
+        };
+        let bytes = text.into_bytes();
+        let sha = rules::sha1::git_blob_sha(&bytes);
+        let old = manifest.files.iter().find(|file| file.path == relative);
+        if old.is_some_and(|file| file.sha == sha) {
+            continue;
+        }
+        if size > rules::MAX_COMMIT_FILE_BYTES {
+            bail!("invalid_arguments: {relative} is larger than 10 MB");
+        }
+        total += size;
+        if total > rules::MAX_COMMIT_TOTAL_BYTES {
+            bail!("invalid_arguments: the change is larger than 50 MB");
+        }
+        changed.push(ChangedFile {
+            path: relative,
+            sha,
+            bytes,
+            before: old.map(|file| file.sha.clone()),
+        });
+    }
+    let deleted: Vec<rules::manifest::ManifestFile> = manifest
+        .files
+        .iter()
+        .filter(|file| {
+            subset
+                .as_ref()
+                .is_none_or(|subset| subset.contains(&file.path))
+                && !present.contains(&file.path)
+        })
+        .cloned()
+        .collect();
+    if changed.len() + deleted.len() > rules::MAX_COMMIT_FILES {
+        bail!(
+            "invalid_arguments: more than {} files change",
+            rules::MAX_COMMIT_FILES
+        );
+    }
+    if changed.is_empty() && deleted.is_empty() {
+        return Ok(
+            json!({"status":"success","output":{"committed":false,"output":"Nothing changed since the pull."}}),
+        );
+    }
+    let mut preview = String::new();
+    let mut secrets = Vec::new();
+    for file in &mut changed {
+        let before = match &file.before {
+            Some(_) => {
+                let value =
+                    gl_file_json(&credential, project_id, &file.path, &manifest.base_commit)
+                        .await?;
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(value["content"].as_str().unwrap_or_default())
+                    .unwrap_or_default();
+                String::from_utf8_lossy(&bytes).into_owned()
+            }
+            None => String::new(),
+        };
+        let after = String::from_utf8_lossy(&file.bytes).into_owned();
+        let hits = if file.before.is_some() {
+            rules::secret::scan_added(&before, &after)
+        } else {
+            rules::secret::scan(&after)
+        };
+        if !hits.is_empty() {
+            secrets.push(json!({"path": file.path, "lines": hits}));
+        }
+        if preview.len() < rules::textdiff::MAX_PREVIEW_BYTES {
+            preview.push_str(&rules::textdiff::preview(&file.path, &before, &after));
+        }
+    }
+    for file in &deleted {
+        let value =
+            gl_file_json(&credential, project_id, &file.path, &manifest.base_commit).await?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(value["content"].as_str().unwrap_or_default())
+            .unwrap_or_default();
+        if preview.len() < rules::textdiff::MAX_PREVIEW_BYTES {
+            preview.push_str(&rules::textdiff::preview(
+                &file.path,
+                &String::from_utf8_lossy(&bytes),
+                "",
+            ));
+        }
+    }
+    if !secrets.is_empty() {
+        return Ok(json!({
+            "status": "error",
+            "error_kind": "secrets_detected",
+            "output": "The change adds what looks like a credential. Remove it from the listed lines and commit again; values are never echoed.",
+            "paths": secrets,
+        }));
+    }
+    let head = gl_branch_head(&credential, project_id, &q.branch).await?;
+    let mut rebased = false;
+    let mut start_sha = head.clone();
+    if let Some(head_commit) = head.as_deref() {
+        if head_commit != manifest.base_commit {
+            let overlap =
+                gl_compare_paths(&credential, project_id, &manifest.base_commit, head_commit)
+                    .await?;
+            let ours: std::collections::BTreeSet<&str> = changed
+                .iter()
+                .map(|file| file.path.as_str())
+                .chain(deleted.iter().map(|file| file.path.as_str()))
+                .collect();
+            if overlap.iter().any(|path| ours.contains(path.as_str())) {
+                return Ok(json!({
+                    "status": "error",
+                    "error_kind": "stale_base",
+                    "output": format!("The branch {} moved and its changes overlap this commit. Pull the branch again and redo the edit on the new base.", q.branch),
+                    "overlap": overlap,
+                    "next": "gl_pull",
+                }));
+            }
+            rebased = true;
+            start_sha = Some(head_commit.to_owned());
+        }
+    }
+    let mut actions = Vec::new();
+    for file in &changed {
+        actions.push(json!({
+            "action": if file.before.is_some() { "update" } else { "create" },
+            "file_path": file.path,
+            "content": String::from_utf8_lossy(&file.bytes),
+        }));
+    }
+    for file in &deleted {
+        actions.push(json!({"action": "delete", "file_path": file.path}));
+    }
+    let mut body = json!({
+        "branch": q.branch,
+        "commit_message": if message.contains("WebAgent-Session:") { message.to_owned() } else { format!("{message}\n\nWebAgent-Session: {}", call.sid) },
+        "actions": actions,
+    });
+    match (&start_sha, q.create_branch_from.as_deref()) {
+        (Some(sha), _) => body["start_sha"] = json!(sha),
+        (None, Some(from)) if !from.trim().is_empty() => body["start_branch"] = json!(from.trim()),
+        (None, _) => bail!("invalid_arguments: the branch does not exist; send create_branch_from"),
+    }
+    let value = match gl(
+        &credential,
+        reqwest::Method::POST,
+        &format!("/projects/{project_id}/repository/commits"),
+        "",
+        Some(&body),
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            let text = error.to_string();
+            if text.contains("protected") || text.contains("not allowed") {
+                return Ok(json!({
+                    "status": "error",
+                    "error_kind": "branch_protected",
+                    "output": format!("GitLab refused the update of {} ({text}). Commit to a new branch and open a merge request instead.", q.branch),
+                    "next": "gl_mr_create",
+                }));
+            }
+            if text.contains("stale") || text.contains("changed") {
+                return Ok(json!({
+                    "status": "error",
+                    "error_kind": "stale_base",
+                    "output": "The branch moved while this commit was prepared; pull again.",
+                    "next": "gl_pull",
+                }));
+            }
+            return Err(error);
+        }
+    };
+    let Some(commit) = value["id"].as_str().map(str::to_owned) else {
+        bail!("GitLab returned no commit id");
+    };
+    let mut next_files: Vec<rules::manifest::ManifestFile> = manifest
+        .files
+        .iter()
+        .filter(|old| !deleted.iter().any(|gone| gone.path == old.path))
+        .filter(|old| !changed.iter().any(|new| new.path == old.path))
+        .cloned()
+        .collect();
+    for file in &changed {
+        next_files.push(rules::manifest::ManifestFile {
+            path: file.path.clone(),
+            sha: file.sha.clone(),
+            size: file.bytes.len() as u64,
+        });
+    }
+    next_files.sort_by(|a, b| a.path.cmp(&b.path));
+    let repo_full = manifest.repo.clone();
+    let next_manifest = rules::manifest::RepoManifest {
+        base_commit: commit.clone(),
+        branch: q.branch.clone(),
+        files: next_files,
+        pulled_at: now(),
+        ..manifest
+    };
+    write_manifest(host, call, run, &cancel, &folder, &next_manifest).await?;
+    let changed_paths: Vec<String> = changed.iter().map(|file| file.path.clone()).collect();
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "committed": true,
+            "commit": commit,
+            "branch": q.branch,
+            "url": format!("{}/{repo_full}/-/commit/{commit}", credential.origin),
+            "changed": changed_paths,
+            "deleted": deleted.iter().map(|file| file.path.clone()).collect::<Vec<_>>(),
+            "rebased": rebased,
+            "ci_warning": ci_warning(&changed_paths),
+            "preview": preview,
+        },
+    }))
+}
+
+async fn gl_branch_delete_tool(host: &dyn NativeHost, run: &Value, args: &Value) -> Result<Value> {
+    let q: BranchDeleteArgs = webagent_abilities::tool_arguments::read("gl_branch_delete", args)?;
+    if !rules::valid_branch_name(&q.branch) || q.confirm != q.branch {
+        bail!("invalid_arguments: confirm must equal the branch name");
+    }
+    let name = credential_name(q.credential.as_deref());
+    let meta = stored_meta(host.store(), &name).await?;
+    let origin = meta["origin"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| rules::GITLAB_ORIGIN.to_owned());
+    let credential = match gl_credential(host, Some(&name), &origin).await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
+    let agent = run["agent_id"].as_str().unwrap_or_default();
+    let id = match gl_authorize(
+        host.store(),
+        &credential,
+        agent,
+        &q.repo,
+        Some(&q.branch),
+        rules::Operation::DeleteBranch,
+    )
+    .await?
+    {
+        Ok(id) => id,
+        Err(deny) => return Ok(deny),
+    };
+    gl(
+        &credential,
+        reqwest::Method::DELETE,
+        &format!(
+            "/projects/{id}/repository/branches/{}",
+            urlencode(&q.branch)
+        ),
+        "",
+        None,
+    )
+    .await?;
+    Ok(json!({"status":"success","output":{"removed":true,"repo":q.repo,"branch":q.branch}}))
 }

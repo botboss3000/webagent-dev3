@@ -1,0 +1,100 @@
+{
+  "name": "gl_repos_read",
+  "description": "Read granted GitLab projects: list, details, tree, a file, code search or branches.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "list",
+          "get",
+          "tree",
+          "file",
+          "search",
+          "branches"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "repo": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "ref": {
+        "type": "string",
+        "maxLength": 250
+      },
+      "path": {
+        "type": "string",
+        "maxLength": 1024
+      },
+      "query": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "pattern": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000
+      },
+      "max_bytes": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1048576
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "retention": {
+    "output": "disposable"
+  },
+  "usage_hint": "Send action plus its arguments.",
+  "hints": {
+    "arguments": {
+      "repo": "repo is the project path, for example group/project.",
+      "ref": "ref is a branch, tag or SHA; the default branch is used without it.",
+      "path": "path is project-relative for tree and file.",
+      "query": "query is the search text; GitLab search here needs repo.",
+      "pattern": "pattern filters branch names; * matches any run.",
+      "limit": "limit is 1 to 100 for list/search/branches and 1 to 1000 for tree.",
+      "max_bytes": "max_bytes caps one file read at 1 MB."
+    },
+    "actions": {
+      "list": "list needs no repo; only projects a grant covers are returned.",
+      "get": "get needs repo.",
+      "tree": "tree needs repo; optional ref, path and limit.",
+      "file": "file needs repo and path.",
+      "search": "search needs repo and query.",
+      "branches": "branches needs repo; optional pattern."
+    }
+  },
+  "match": {
+    "examples": [
+      "list my gitlab projects",
+      "read a file from my gitlab project",
+      "list branches"
+    ],
+    "keywords": [
+      "gitlab",
+      "project",
+      "files",
+      "branches"
+    ]
+  }
+}

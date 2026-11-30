@@ -1,0 +1,59 @@
+{
+  "name": "gl_access",
+  "description": "Check the user's GitLab token and list the access grants the agent may use.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "connect",
+          "list"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "origin": {
+        "type": "string",
+        "maxLength": 200
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "retention": {
+    "output": "disposable"
+  },
+  "usage_hint": "Send action, plus origin only for a self-hosted instance.",
+  "hints": {
+    "arguments": {
+      "origin": "origin is the https instance origin for self-hosted GitLab, for example https://git.example.com; leave it out for GitLab.com.",
+      "credential": "credential is the vault name, default gitlab."
+    },
+    "actions": {
+      "connect": "connect verifies the token, stores its metadata and reports the account and grants.",
+      "list": "list returns the caller's GitLab grants; it never returns a token."
+    }
+  },
+  "match": {
+    "examples": [
+      "connect my gitlab account",
+      "what gitlab access does the agent have"
+    ],
+    "keywords": [
+      "gitlab",
+      "access",
+      "token"
+    ]
+  }
+}

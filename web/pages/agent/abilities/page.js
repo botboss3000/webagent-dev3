@@ -378,8 +378,8 @@ export async function renderAbilities(host, request, options) {
       attachTokenFigure(skill, 'skill:' + ability.id + ':' + (entry.skill_id || 'core'));
       tools.append(skill);
     }
-    if (canManage && ability.id === 'github') {
-      tools.append(buildAuthorizedAccess({ provider: 'github', agentId, request }));
+    if (canManage && (ability.id === 'github' || ability.id === 'gitlab')) {
+      tools.append(buildAuthorizedAccess({ provider: ability.id, agentId, request }));
     }
     if (ability.id === "git_control" && canManage) tools.append(buildSourceControlControls({ data: sourceSites, request, scope, enabled: levelId === "operator", status, rerender }));
     const administrator = buildAdministratorControls({ ability, data, repository, request, scope,

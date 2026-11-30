@@ -1,0 +1,79 @@
+{
+  "name": "gl_mr_read",
+  "description": "List GitLab merge requests or read one with its branches and merge status.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "list",
+          "get"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "repo": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "open",
+          "closed",
+          "merged",
+          "all"
+        ]
+      },
+      "number": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000000
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "retention": {
+    "output": "disposable"
+  },
+  "usage_hint": "Send action and repo; number for get.",
+  "hints": {
+    "arguments": {
+      "state": "state is open, closed, merged or all.",
+      "number": "number is the merge request iid.",
+      "limit": "limit is 1 to 100."
+    },
+    "actions": {
+      "list": "list needs repo.",
+      "get": "get needs repo and number."
+    }
+  },
+  "match": {
+    "examples": [
+      "list merge requests",
+      "show merge request 4"
+    ],
+    "keywords": [
+      "gitlab",
+      "merge request",
+      "mr"
+    ]
+  }
+}

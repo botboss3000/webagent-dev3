@@ -104,9 +104,6 @@ pub async fn create(
         .filter(|provider| rules::valid_provider(provider))
         .ok_or_else(|| bad("Access request has no provider"))?
         .to_owned();
-    if provider != "github" {
-        return Err(bad("That provider is not available yet"));
-    }
     let reason = state["reason"].as_str().unwrap_or_default();
     let proposal = rules::proposal(
         &body.scope_kind,
@@ -117,7 +114,19 @@ pub async fn create(
         reason,
     )
     .map_err(|message| bad(message))?;
-    let scope = resolve_scope(&store, &credential, proposal.scope).await?;
+    let origin = match state["origin"].as_str() {
+        Some(origin) => origin.to_owned(),
+        None => crate::git_hosts::credential_origin(&store, &credential)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| {
+                rules::provider_origin(&provider)
+                    .unwrap_or(rules::GITHUB_ORIGIN)
+                    .to_owned()
+            }),
+    };
+    let scope = resolve_scope(&store, &provider, &credential, proposal.scope).await?;
     let account = match state["account"].as_str().filter(|login| !login.is_empty()) {
         Some(login) => login.to_owned(),
         None => crate::git_hosts::account_login(&store, &credential)
@@ -149,7 +158,7 @@ pub async fn create(
         grant_id: rules::grant_id(&json!([actor, body.request_id])),
         provider,
         credential,
-        origin: rules::GITHUB_ORIGIN.to_owned(),
+        origin: origin.to_owned(),
         account,
         scope,
         access: proposal.access,
@@ -192,26 +201,43 @@ pub async fn create(
 
 async fn resolve_scope(
     store: &webagent_host_core::StoreCore,
+    provider: &str,
     credential: &str,
     scope: rules::Scope,
 ) -> std::result::Result<rules::Scope, ApiError> {
+    let label = if provider == "gitlab" {
+        "GitLab"
+    } else {
+        "GitHub"
+    };
+    let names = |scope: &rules::Scope| -> Vec<String> {
+        match scope {
+            rules::Scope::Repos { repos } => repos.iter().map(|repo| repo.name.clone()).collect(),
+            rules::Scope::Branch { repo, .. } => vec![repo.name.clone()],
+            rules::Scope::Account => Vec::new(),
+        }
+    };
+    let requested = names(&scope);
+    let resolve = |names: Vec<String>| async move {
+        if provider == "gitlab" {
+            crate::git_hosts::resolve_gl_repos(store, credential, &names).await
+        } else {
+            crate::git_hosts::resolve_repos(store, credential, &names).await
+        }
+    };
     Ok(match scope {
         rules::Scope::Account => rules::Scope::Account,
-        rules::Scope::Repos { repos } => {
-            let names: Vec<String> = repos.iter().map(|repo| repo.name.clone()).collect();
-            let resolved = crate::git_hosts::resolve_repos(store, credential, &names)
+        rules::Scope::Repos { .. } => {
+            let resolved = resolve(requested)
                 .await
-                .map_err(|error| bad(&format!("GitHub repository lookup failed: {error}")))?;
+                .map_err(|error| bad(&format!("{label} repository lookup failed: {error}")))?;
             rules::Scope::Repos { repos: resolved }
         }
-        rules::Scope::Branch { repo, branches } => {
-            let names = vec![repo.name];
-            let mut resolved = crate::git_hosts::resolve_repos(store, credential, &names)
+        rules::Scope::Branch { branches, .. } => {
+            let mut resolved = resolve(requested)
                 .await
-                .map_err(|error| bad(&format!("GitHub repository lookup failed: {error}")))?;
-            let repo = resolved
-                .pop()
-                .ok_or_else(|| bad("GitHub repository not found"))?;
+                .map_err(|error| bad(&format!("{label} repository lookup failed: {error}")))?;
+            let repo = resolved.pop().ok_or_else(|| bad("Repository not found"))?;
             rules::Scope::Branch { repo, branches }
         }
     })
@@ -330,10 +356,6 @@ pub async fn create_page(
 ) -> Api {
     let actor = caller(&identity)?;
     let store = app.store.for_user(&actor).await?;
-    let provider = body.provider.as_deref().unwrap_or("github");
-    if provider != "github" {
-        return Err(bad("That provider is not available yet"));
-    }
     let credential = body
         .credential
         .as_deref()
@@ -341,10 +363,43 @@ pub async fn create_page(
         .filter(|name| rules::valid_credential(name))
         .ok_or_else(|| bad("Choose a saved credential"))?
         .to_owned();
+    let provider = match body
+        .provider
+        .as_deref()
+        .filter(|value| rules::valid_provider(value))
+    {
+        Some(provider) => provider.to_owned(),
+        None => crate::git_hosts::credential_provider(&store, &credential)
+            .await
+            .ok()
+            .flatten()
+            .filter(|provider| rules::valid_provider(provider))
+            .unwrap_or_else(|| "github".to_owned()),
+    };
+    let origin = match crate::git_hosts::credential_origin(&store, &credential)
+        .await
+        .ok()
+        .flatten()
+    {
+        Some(origin) => origin,
+        None => rules::provider_origin(&provider)
+            .unwrap_or(rules::GITHUB_ORIGIN)
+            .to_owned(),
+    };
     let grants = crate::git_hosts::load_grants(&store)
         .await
         .map_err(|error| bad(&format!("Access grants unavailable: {error}")))?;
-    let grant = build_grant(&store, provider, &credential, &body, None, &grants, &actor).await?;
+    let grant = build_grant(
+        &store,
+        &provider,
+        &origin,
+        &credential,
+        &body,
+        None,
+        &grants,
+        &actor,
+    )
+    .await?;
     let mut next = grants;
     next.push(grant.clone());
     let revision = crate::git_hosts::grants_revision(&store)
@@ -374,12 +429,10 @@ pub async fn update(
     let Some(existing) = grants.iter().find(|grant| grant.grant_id == id).cloned() else {
         return Err(ApiError(StatusCode::NOT_FOUND, "No such grant".into()));
     };
-    if existing.provider != "github" {
-        return Err(bad("That provider is not available yet"));
-    }
     let grant = build_grant(
         &store,
-        "github",
+        &existing.provider,
+        &existing.origin,
         &existing.credential,
         &body,
         Some(&existing),
@@ -400,9 +453,11 @@ pub async fn update(
     Ok(Json(json!({"grant": grant_row(&grant)})))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn build_grant(
     store: &webagent_host_core::StoreCore,
     provider: &str,
+    origin: &str,
     credential: &str,
     body: &AccessRequest,
     existing: Option<&rules::Grant>,
@@ -423,9 +478,12 @@ async fn build_grant(
         reason,
     )
     .map_err(bad)?;
-    let scope = resolve_scope(store, credential, proposal.scope).await?;
+    let scope = resolve_scope(store, provider, credential, proposal.scope).await?;
     let account = match existing.map(|grant| grant.account.clone()) {
         Some(account) if !account.is_empty() => account,
+        _ if provider == "gitlab" => crate::git_hosts::gl_account_login(store, credential)
+            .await
+            .map_err(|error| bad(&format!("GitLab account unavailable: {error}")))?,
         _ => crate::git_hosts::account_login(store, credential)
             .await
             .map_err(|error| bad(&format!("GitHub account unavailable: {error}")))?,
@@ -470,7 +528,7 @@ async fn build_grant(
             .unwrap_or_default(),
         provider: provider.to_owned(),
         credential: credential.to_owned(),
-        origin: rules::GITHUB_ORIGIN.to_owned(),
+        origin: origin.to_owned(),
         account,
         scope,
         access: proposal.access,
@@ -543,9 +601,17 @@ pub async fn check_token(
         return Err(bad("Invalid credential name"));
     }
     let store = app.store.for_user(&actor).await?;
-    let meta = crate::git_hosts::check_credential(&store, &name)
+    let provider = crate::git_hosts::credential_provider(&store, &name)
         .await
-        .map_err(|error| bad(&format!("GitHub token check failed: {error}")))?;
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "github".to_owned());
+    let meta = if provider == "gitlab" {
+        crate::git_hosts::gl_check_credential(&store, &name).await
+    } else {
+        crate::git_hosts::check_credential(&store, &name).await
+    }
+    .map_err(|error| bad(&format!("Token check failed: {error}")))?;
     Ok(Json(json!({"metadata": meta})))
 }
 
@@ -553,6 +619,8 @@ pub async fn check_token(
 #[serde(deny_unknown_fields)]
 pub struct TokenForm {
     value: String,
+    #[serde(default)]
+    provider: Option<String>,
 }
 
 /// Replace the user's GitHub token from the Abilities page. The signed-in user is the
@@ -570,6 +638,12 @@ pub async fn save_token(
     if form.value.is_empty() || form.value.len() > 8192 || form.value.contains('\0') {
         return Err(bad("Paste the token value"));
     }
+    let provider = form
+        .provider
+        .as_deref()
+        .filter(|provider| rules::valid_provider(provider))
+        .unwrap_or("github");
+    let origin = rules::provider_origin(provider).unwrap_or(rules::GITHUB_ORIGIN);
     let store = app.store.for_user(&actor).await?;
     let key = format!("core_vault:{name}");
     let prior = store.get(&key).await?.unwrap_or(Value::Null);
@@ -590,7 +664,7 @@ pub async fn save_token(
     let record = json!({
         "name": name,
         "revision": revision,
-        "origin": rules::GITHUB_ORIGIN,
+        "origin": origin,
         "value": form.value,
     });
     store

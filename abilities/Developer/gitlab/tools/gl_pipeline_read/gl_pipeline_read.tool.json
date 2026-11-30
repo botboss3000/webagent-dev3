@@ -1,0 +1,88 @@
+{
+  "name": "gl_pipeline_read",
+  "description": "Read GitLab pipeline status, jobs, or a job's log tail.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "status",
+          "jobs",
+          "log"
+        ]
+      },
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "repo": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "ref": {
+        "type": "string",
+        "maxLength": 250
+      },
+      "pipeline_id": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000000000
+      },
+      "job_id": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000000000
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "tail_lines": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 500
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "retention": {
+    "output": "disposable"
+  },
+  "usage_hint": "Send action, repo and the id the action needs.",
+  "hints": {
+    "arguments": {
+      "pipeline_id": "pipeline_id reads that pipeline instead of the list.",
+      "job_id": "job_id is required for log.",
+      "tail_lines": "tail_lines is 1 to 500 for log.",
+      "limit": "limit is 1 to 100."
+    },
+    "actions": {
+      "status": "status needs repo; optional ref or pipeline_id.",
+      "jobs": "jobs needs repo and pipeline_id.",
+      "log": "log needs repo, job_id and optional tail_lines."
+    }
+  },
+  "match": {
+    "examples": [
+      "show pipeline status",
+      "read the job log"
+    ],
+    "keywords": [
+      "gitlab",
+      "pipeline",
+      "ci",
+      "job"
+    ]
+  }
+}

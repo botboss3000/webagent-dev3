@@ -1,0 +1,77 @@
+{
+  "name": "gl_mr_merge",
+  "description": "Merge one GitLab merge request after the grant allows merging the target branch.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "repo": {
+        "type": "string",
+        "maxLength": 201
+      },
+      "number": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000000
+      },
+      "method": {
+        "type": "string",
+        "enum": [
+          "merge",
+          "squash"
+        ]
+      },
+      "delete_branch": {
+        "type": "boolean"
+      },
+      "commit_title": {
+        "type": "string",
+        "maxLength": 200
+      }
+    },
+    "required": [
+      "repo",
+      "number",
+      "method"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Send repo, number and method.",
+  "hints": {
+    "arguments": {
+      "method": "method is merge or squash.",
+      "delete_branch": "delete_branch needs the delete-branch permission.",
+      "number": "number is the merge request iid.",
+      "commit_title": "commit_title is accepted for compatibility; GitLab's merge settings decide the message."
+    }
+  },
+  "critical": true,
+  "guard": {
+    "check": "The user asked to merge this merge request into its target branch",
+    "show": [
+      "repo",
+      "number",
+      "method",
+      "delete_branch"
+    ]
+  },
+  "match": {
+    "examples": [
+      "merge the merge request"
+    ],
+    "keywords": [
+      "gitlab",
+      "merge",
+      "merge request"
+    ]
+  }
+}
