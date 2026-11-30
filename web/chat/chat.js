@@ -334,7 +334,13 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   }, { signal });
   if (!transport) watchConfig(host, { mount, agent, configAgent, profile, signal, transport, current: () => row || (host.dataset.session ? { id: host.dataset.session } : null) });
   if (opening) void attach(opening);
-  else if (transport?.connect !== false) void requestedSession().then(attach);
+  else if (transport?.connect !== false) void requestedSession().then((session) => {
+    if (session?.agent_id && session.agent_id !== agentId) {
+      void mountChat(host, mount, session.agent_id, transport, session, agentMeta);
+    } else {
+      attach(session);
+    }
+  });
   return host;
 }
 
