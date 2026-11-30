@@ -85,7 +85,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       if (session?.id) url.searchParams.set('session_id', session.id);
       else url.searchParams.delete('session_id');
       history.replaceState(history.state, '', url.pathname + url.search + url.hash);
-    } catch {}
+      (window.__dbg = window.__dbg || []).push('after replaceState url=' + location.href);
+    } catch (e) { (window.__dbg = window.__dbg || []).push('replaceState err=' + e.message); }
   }
   if (!session) {
     // Nothing to attach to yet: the first send creates a session and attaches to it.
