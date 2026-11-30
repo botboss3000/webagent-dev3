@@ -7,7 +7,7 @@ const userBase = {user: {max_width_pct: 80, surface: {fill: 'tint_strong', style
 const leaf = (leaves, id) => leaves.find(item => item.id === id);
 
 test('every component the page lists has a title and a hint', () => {
-  assert.deepEqual(COMPONENTS.map(c => c.id), ['composer', 'controls', 'bubble.user', 'bubble.agent', 'header', 'frame',
+  assert.deepEqual(COMPONENTS.map(c => c.id), ['theme', 'composer', 'controls', 'bubble.user', 'bubble.agent', 'header', 'frame',
     'widget.window', 'widget.launcher']);
   assert.ok(COMPONENTS.every(c => c.title && c.hint));
 });

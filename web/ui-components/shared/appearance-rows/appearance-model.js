@@ -21,6 +21,7 @@ export const LAYERS = [['common', 'Common'], ['desktop', 'Desktop'], ['mobile', 
 
 /** The agent-overridable components, in the order the page lists them. */
 export const COMPONENTS = [
+  {id: 'theme', title: 'Theme', hint: 'Whole-chat colour and font.'},
   {id: 'composer', title: 'Message box', hint: 'The bar you type in: its surface and how it opens.'},
   {id: 'controls', title: 'Message box controls', hint: 'The text field and the buttons inside the message box.'},
   {id: 'bubble.user', title: 'Your messages', hint: 'The bubble around what the person types.'},
@@ -87,6 +88,10 @@ export function specFor(path, inherited, own) {
   const parent = path.at(-2);
   if (parent === 'surface' && SURFACE_KEYS[key]) return SURFACE_KEYS[key];
   if (parent === 'backdrop' && BACKDROP_KEYS[key]) return BACKDROP_KEYS[key];
+  if (parent === 'theme' && (key === 'colour' || key === 'ink' || key === 'brand')) return {kind: 'colour', words: []};
+  if (parent === 'theme' && key === 'scale') return num(0.8, 1.4, 0.1);
+  if (parent === 'strength') return num(0, 60, 1, '%');
+  if (parent === 'font' && (key === 'family' || key === 'mono')) return pick('system', 'inter', 'serif', 'rounded', 'mono');
   if (WORD_KEYS[key]) return WORD_KEYS[key];
   const sample = inherited ?? (isNone(own) ? undefined : own);
   if (typeof sample === 'boolean') return {kind: 'toggle'};
