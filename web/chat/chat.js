@@ -250,6 +250,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   const request = transport?.request || api;
   const meta = agentMeta || await agentIdentity(request, agentId);
   const attach = (chosen) => {
+    (window.__dbg = window.__dbg || []).push('attach chosen=' + (chosen?.id || 'null') + ' hash=' + location.hash);
     // Keep the open session in the address bar, as the legacy app did, so a reload restores it.
     if (window.self === window.top) try {
       const url = new URL(location.href);

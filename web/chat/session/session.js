@@ -76,6 +76,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   try { me = transport.me || await request('/auth/me'); } catch { transcript.showStatus('Sign in to open this chat.'); return () => {}; }
   await Promise.all(LIBRARIES.map(loadScript));
   const session = chosen || await findMainChat(request, agentId);
+  (window.__dbg = window.__dbg || []).push('connectSession chosen=' + (chosen?.id || 'null') + ' resolved=' + (session?.id || 'null') + ' top=' + (window.self === window.top));
   // Keep the open session in the address bar in the signed-in browser, as the legacy app did,
   // so a reload restores the same conversation. The embed widget has no address bar of its own.
   if (window.self === window.top) {
