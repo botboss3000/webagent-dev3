@@ -108,7 +108,7 @@ const transport = {
   onRuns: (items) => { runs = items; },
   get me() { return identity; },
 };
-await mountChat(root, 'widget', agentId, transport);
+await mountChat(root, 'widget', agentId, transport, null, descriptor.agent);
 // The chat's sample messages are for the app's preview; the widget starts empty.
 root.querySelector('#chat-messages')?.showTranscript?.([]);
 document.title = descriptor.agent.name || 'WebAgent';

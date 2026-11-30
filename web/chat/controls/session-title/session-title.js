@@ -5,6 +5,7 @@
 // `showSession(item)` when a session attaches and as its runs change.
 
 import { icon } from '../../../components/icon/icon.js';
+import { agentAvatarElement } from '../../../components/agent-avatar/agent-avatar.js';
 import { createBlock, fillBlock, isLive, tickTimes } from '../session-dropdown/row.js';
 
 // The avatar ring and the two-line block come from the session list styles.
@@ -32,8 +33,13 @@ export function create() {
   list.setAttribute('aria-hidden', 'true');
   list.innerHTML = icon('list', 18);
   button.append(avatar, block, list);
-  button.showSession = (item) => {
+  button.showSession = (item, agent = null) => {
     avatar.className = 'session-row-agent-icon' + (item.main_chat === true ? ' session-row-agent-main' : item.pinned ? ' sess-title-agent-warning' : '') + (isLive(item) ? ' session-row-agent-running' : '');
+    // The mounted agent's stored identity wins; a row without a match still gets its letter.
+    const mark = agent?.name ? agent : item.agent_name || item.agent_id
+      ? { name: item.agent_name || item.agent_id, avatar_color: item.agent_avatar || item.avatar_color }
+      : null;
+    if (mark) avatar.replaceChildren(agentAvatarElement(mark, 18));
     fillBlock(block, item, item.main_chat ? 'Main Chat' : item.title || 'New Session');
   };
   button.showSession({ main_chat: true });

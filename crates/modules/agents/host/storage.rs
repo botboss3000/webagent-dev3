@@ -1,51 +1,85 @@
 //! Additive split of nondefault agent records from the original shared agent DB.
 //! The default agent keeps its existing path and all legacy rows remain for rollback.
-use webagent_accounts_host::AccountsStore;
-use crate::{access, store::{open_pool, Store}};
+use crate::{
+    access,
+    store::{open_pool, Store},
+};
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{Row, SqlitePool};
 use std::path::Path;
+use webagent_accounts_host::AccountsStore;
 
 const MARKER: &str = "storage:agent_split_v1";
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 struct AgentRow {
-    id:String, name:String, description:String, provider:String, model:String,
-    status:String, metadata:Vec<u8>, revision:i64, created_at:i64, updated_at:i64,
+    id: String,
+    name: String,
+    description: String,
+    provider: String,
+    model: String,
+    status: String,
+    metadata: Vec<u8>,
+    revision: i64,
+    created_at: i64,
+    updated_at: i64,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 struct ConnectionRow {
-    id:String, agent_id:String, connection_type:String, section:String,
-    enabled:i64, config:Vec<u8>, revision:i64, created_at:i64, updated_at:i64,
+    id: String,
+    agent_id: String,
+    connection_type: String,
+    section: String,
+    enabled: i64,
+    config: Vec<u8>,
+    revision: i64,
+    created_at: i64,
+    updated_at: i64,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 struct PromptRow {
-    id:String, agent_id:String, slot_name:String, order_index:i64, lock:i64,
-    merge_mode:String, content:Vec<u8>, revision:i64, updated_at:i64,
+    id: String,
+    agent_id: String,
+    slot_name: String,
+    order_index: i64,
+    lock: i64,
+    merge_mode: String,
+    content: Vec<u8>,
+    revision: i64,
+    updated_at: i64,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-struct DocRow { key:String, value:Vec<u8> }
+struct DocRow {
+    key: String,
+    value: Vec<u8>,
+}
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 struct Snapshot {
-    agent:AgentRow,
-    connections:Vec<ConnectionRow>,
-    prompts:Vec<PromptRow>,
-    docs:Vec<DocRow>,
+    agent: AgentRow,
+    connections: Vec<ConnectionRow>,
+    prompts: Vec<PromptRow>,
+    docs: Vec<DocRow>,
 }
 
-pub(crate) async fn open_agent_pool(root:&Path, agent_id:&str) -> Result<SqlitePool> {
-    if !access::valid_agent_id(agent_id) { bail!("Invalid agent identity"); }
-    let path = root.join("agent_data").join(agent_id).join(format!("{agent_id}.db"));
-    let pool = open_pool(&path,false,false).await?;
+pub(crate) async fn open_agent_pool(root: &Path, agent_id: &str) -> Result<SqlitePool> {
+    if !access::valid_agent_id(agent_id) {
+        bail!("Invalid agent identity");
+    }
+    let path = root
+        .join("agent_data")
+        .join(agent_id)
+        .join(format!("{agent_id}.db"));
+    let pool = open_pool(&path, false, false).await?;
     sqlx::raw_sql("CREATE TABLE IF NOT EXISTS agent_memberships(user_id TEXT NOT NULL,agent_id TEXT NOT NULL,value BLOB NOT NULL,PRIMARY KEY(user_id,agent_id));
         CREATE TABLE IF NOT EXISTS agents(
         id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL,
         provider TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL,
         metadata BLOB NOT NULL, revision INTEGER NOT NULL,
-        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+        avatar_color TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS agent_connections(
         id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id),
         connection_type TEXT NOT NULL, section TEXT NOT NULL,
@@ -64,18 +98,25 @@ pub(crate) async fn open_agent_pool(root:&Path, agent_id:&str) -> Result<SqliteP
         UPDATE agents SET status=replace(status,'deleted','archived') WHERE status IN ('deleted','deleted_disabled');")
         .execute(&pool).await?;
     webagent_storage::revisions::install_agent(&pool).await?;
+    webagent_agents::avatar::install(&pool).await?;
     Ok(pool)
 }
 
-async fn snapshot(pool:&SqlitePool,id:&str) -> Result<Option<Snapshot>> {
+async fn snapshot(pool: &SqlitePool, id: &str) -> Result<Option<Snapshot>> {
     let row = sqlx::query("SELECT id,name,description,provider,model,status,metadata,revision,created_at,updated_at FROM agents WHERE id=?")
         .bind(id).fetch_optional(pool).await?;
-    let Some(row)=row else {return Ok(None)};
-    let agent=AgentRow {
-        id:row.get("id"),name:row.get("name"),description:row.get("description"),
-        provider:row.get("provider"),model:row.get("model"),status:row.get("status"),
-        metadata:row.get("metadata"),revision:row.get("revision"),
-        created_at:row.get("created_at"),updated_at:row.get("updated_at"),
+    let Some(row) = row else { return Ok(None) };
+    let agent = AgentRow {
+        id: row.get("id"),
+        name: row.get("name"),
+        description: row.get("description"),
+        provider: row.get("provider"),
+        model: row.get("model"),
+        status: row.get("status"),
+        metadata: row.get("metadata"),
+        revision: row.get("revision"),
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
     };
     let connections=sqlx::query("SELECT id,agent_id,connection_type,section,enabled,config,revision,created_at,updated_at FROM agent_connections WHERE agent_id=? ORDER BY id")
         .bind(id).fetch_all(pool).await?.into_iter().map(|row| ConnectionRow {
@@ -89,22 +130,39 @@ async fn snapshot(pool:&SqlitePool,id:&str) -> Result<Option<Snapshot>> {
             order_index:row.get("order_index"),lock:row.get("lock"),merge_mode:row.get("merge_mode"),
             content:row.get("content"),revision:row.get("revision"),updated_at:row.get("updated_at")
         }).collect();
-    let prefix=format!("agent:{id}:");
-    let root_key=format!("agent:{id}");
-    let ability_key=format!("agent_abilities:{id}");
-    let docs=sqlx::query("SELECT key,value FROM docs WHERE substr(key,1,?)=? OR key=? OR key=? ORDER BY key")
-        .bind(prefix.len() as i64).bind(prefix).bind(root_key).bind(ability_key)
-        .fetch_all(pool).await?
-        .into_iter().map(|row| DocRow {key:row.get("key"),value:row.get("value")}).collect();
-    Ok(Some(Snapshot {agent,connections,prompts,docs}))
+    let prefix = format!("agent:{id}:");
+    let root_key = format!("agent:{id}");
+    let ability_key = format!("agent_abilities:{id}");
+    let docs = sqlx::query(
+        "SELECT key,value FROM docs WHERE substr(key,1,?)=? OR key=? OR key=? ORDER BY key",
+    )
+    .bind(prefix.len() as i64)
+    .bind(prefix)
+    .bind(root_key)
+    .bind(ability_key)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|row| DocRow {
+        key: row.get("key"),
+        value: row.get("value"),
+    })
+    .collect();
+    Ok(Some(Snapshot {
+        agent,
+        connections,
+        prompts,
+        docs,
+    }))
 }
 
-async fn copy_snapshot(pool:&SqlitePool,source:&Snapshot) -> Result<()> {
-    let mut tx=pool.begin().await?;
-    let a=&source.agent;
-    sqlx::query("INSERT OR IGNORE INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+async fn copy_snapshot(pool: &SqlitePool, source: &Snapshot) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    let a = &source.agent;
+    sqlx::query("INSERT OR IGNORE INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at,avatar_color) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
         .bind(&a.id).bind(&a.name).bind(&a.description).bind(&a.provider).bind(&a.model)
         .bind(&a.status).bind(&a.metadata).bind(a.revision).bind(a.created_at).bind(a.updated_at)
+        .bind(webagent_agents::avatar::color_for(&a.id))
         .execute(&mut *tx).await?;
     for c in &source.connections {
         sqlx::query("INSERT OR IGNORE INTO agent_connections(id,agent_id,connection_type,section,enabled,config,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)")
@@ -120,33 +178,66 @@ async fn copy_snapshot(pool:&SqlitePool,source:&Snapshot) -> Result<()> {
     }
     for d in &source.docs {
         sqlx::query("INSERT OR IGNORE INTO docs(key,value) VALUES(?,?)")
-            .bind(&d.key).bind(&d.value).execute(&mut *tx).await?;
+            .bind(&d.key)
+            .bind(&d.value)
+            .execute(&mut *tx)
+            .await?;
     }
     tx.commit().await?;
-    let destination=snapshot(pool,&a.id).await?
-        .ok_or_else(||anyhow!("Agent copy missing after commit"))?;
-    if destination!=*source {bail!("Agent destination conflicts with source");}
-    let other:Option<String>=sqlx::query_scalar("SELECT id FROM agents WHERE id<>? LIMIT 1")
-        .bind(&a.id).fetch_optional(pool).await?;
-    if other.is_some() {bail!("Agent destination contains another agent");}
-    let keys=sqlx::query("SELECT key FROM docs ORDER BY key").fetch_all(pool).await?
-        .into_iter().map(|row|row.get::<String,_>("key"))
+    let destination = snapshot(pool, &a.id)
+        .await?
+        .ok_or_else(|| anyhow!("Agent copy missing after commit"))?;
+    if destination != *source {
+        bail!("Agent destination conflicts with source");
+    }
+    let other: Option<String> = sqlx::query_scalar("SELECT id FROM agents WHERE id<>? LIMIT 1")
+        .bind(&a.id)
+        .fetch_optional(pool)
+        .await?;
+    if other.is_some() {
+        bail!("Agent destination contains another agent");
+    }
+    let keys = sqlx::query("SELECT key FROM docs ORDER BY key")
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(|row| row.get::<String, _>("key"))
         .collect::<Vec<_>>();
-    let expected=source.docs.iter().map(|doc|doc.key.clone()).collect::<Vec<_>>();
-    if keys!=expected {bail!("Agent destination contains unexpected documents");}
+    let expected = source
+        .docs
+        .iter()
+        .map(|doc| doc.key.clone())
+        .collect::<Vec<_>>();
+    if keys != expected {
+        bail!("Agent destination contains unexpected documents");
+    }
     Ok(())
 }
 
-async fn validate_destination(store:&Store,pool:&SqlitePool,id:&str,owner:&str) -> Result<()> {
-    let value=snapshot(pool,id).await?
-        .ok_or_else(||anyhow!("Migrated agent database is missing its agent"))?;
-    let metadata:Value=store.unseal(&value.agent.metadata)?;
-    if metadata["owner_id"].as_str()!=Some(owner) {
+async fn validate_destination(
+    store: &Store,
+    pool: &SqlitePool,
+    id: &str,
+    owner: &str,
+) -> Result<()> {
+    let value = snapshot(pool, id)
+        .await?
+        .ok_or_else(|| anyhow!("Migrated agent database is missing its agent"))?;
+    let metadata: Value = store.unseal(&value.agent.metadata)?;
+    if metadata["owner_id"].as_str() != Some(owner) {
         bail!("Agent owner conflicts with directory");
     }
-    if value.agent.revision<0 || !metadata.is_object()
-        || value.connections.iter().any(|row|row.agent_id!=id || row.revision<1)
-        || value.prompts.iter().any(|row|row.agent_id!=id || row.revision<1) {
+    if value.agent.revision < 0
+        || !metadata.is_object()
+        || value
+            .connections
+            .iter()
+            .any(|row| row.agent_id != id || row.revision < 1)
+        || value
+            .prompts
+            .iter()
+            .any(|row| row.agent_id != id || row.revision < 1)
+    {
         bail!("Invalid agent record");
     }
     for row in &value.connections {
@@ -155,11 +246,11 @@ async fn validate_destination(store:&Store,pool:&SqlitePool,id:&str,owner:&str) 
     for row in &value.prompts {
         store.unseal(&row.content)?;
     }
-    let prefix=format!("agent:{id}:");
-    let root_key=format!("agent:{id}");
-    let ability_key=format!("agent_abilities:{id}");
+    let prefix = format!("agent:{id}:");
+    let root_key = format!("agent:{id}");
+    let ability_key = format!("agent_abilities:{id}");
     for row in &value.docs {
-        if !row.key.starts_with(&prefix) && row.key!=root_key && row.key!=ability_key {
+        if !row.key.starts_with(&prefix) && row.key != root_key && row.key != ability_key {
             bail!("Foreign agent document");
         }
         store.unseal(&row.value)?;
@@ -169,18 +260,27 @@ async fn validate_destination(store:&Store,pool:&SqlitePool,id:&str,owner:&str) 
     let legacy_audits=sqlx::query("SELECT key,value FROM docs WHERE key LIKE 'capability_audit:%' OR key LIKE 'ability_policy_audit:%' OR key LIKE 'ability_visibility_audit:%'")
         .fetch_all(pool).await?;
     for row in &legacy_audits {
-        let key:String=row.get("key");
-        let (kind,suffix)=key.split_once(':').ok_or_else(||anyhow!("Invalid agent audit key"))?;
-        if !matches!(kind,"capability_audit"|"ability_policy_audit"|"ability_visibility_audit")
-            || suffix.is_empty() || !suffix.bytes().all(|b|b.is_ascii_digit()) {
+        let key: String = row.get("key");
+        let (kind, suffix) = key
+            .split_once(':')
+            .ok_or_else(|| anyhow!("Invalid agent audit key"))?;
+        if !matches!(
+            kind,
+            "capability_audit" | "ability_policy_audit" | "ability_visibility_audit"
+        ) || suffix.is_empty()
+            || !suffix.bytes().all(|b| b.is_ascii_digit())
+        {
             bail!("Invalid agent audit key");
         }
-        let revision:u64=suffix.parse()?;
-        let receipt=store.unseal(&row.get::<Vec<u8>,_>("value"))?;
-        if revision==0 || receipt["revision"].as_u64()!=Some(revision)
-            || receipt["agent_id"].as_str()!=Some(id)
+        let revision: u64 = suffix.parse()?;
+        let receipt = store.unseal(&row.get::<Vec<u8>, _>("value"))?;
+        if revision == 0
+            || receipt["revision"].as_u64() != Some(revision)
+            || receipt["agent_id"].as_str() != Some(id)
             || !receipt["actor_id"].as_str().is_some_and(access::valid_id)
-            || (kind=="capability_audit" && !receipt["level_id"].as_str().is_some_and(access::valid_id)) {
+            || (kind == "capability_audit"
+                && !receipt["level_id"].as_str().is_some_and(access::valid_id))
+        {
             bail!("Foreign or invalid agent audit receipt");
         }
     }
@@ -188,26 +288,37 @@ async fn validate_destination(store:&Store,pool:&SqlitePool,id:&str,owner:&str) 
     let notes=sqlx::query("SELECT key,value FROM docs WHERE key IN ('main_chat','main_chat_pending','main_notes_emitted')")
         .fetch_all(pool).await?;
     for row in &notes {
-        let key:String=row.get("key");
-        let value=store.unseal(&row.get::<Vec<u8>,_>("value"))?;
-        let valid=match key.as_str() {
-            "main_notes_emitted"=>value.as_u64().is_some(),
-            "main_chat"=>value.is_object() && value["agent_id"].as_str()==Some(id),
-            "main_chat_pending"=>value.is_object() && value["state"]["agent_id"].as_str()==Some(id),
-            _=>false,
+        let key: String = row.get("key");
+        let value = store.unseal(&row.get::<Vec<u8>, _>("value"))?;
+        let valid = match key.as_str() {
+            "main_notes_emitted" => value.as_u64().is_some(),
+            "main_chat" => value.is_object() && value["agent_id"].as_str() == Some(id),
+            "main_chat_pending" => {
+                value.is_object() && value["state"]["agent_id"].as_str() == Some(id)
+            }
+            _ => false,
         };
-        if !valid {bail!("Foreign or invalid agent Notes record");}
+        if !valid {
+            bail!("Foreign or invalid agent Notes record");
+        }
     }
-    let agent_count:i64=sqlx::query_scalar("SELECT count(*) FROM agents")
-        .fetch_one(pool).await?;
-    let conn_count:i64=sqlx::query_scalar("SELECT count(*) FROM agent_connections")
-        .fetch_one(pool).await?;
-    let prompt_count:i64=sqlx::query_scalar("SELECT count(*) FROM agent_prompts")
-        .fetch_one(pool).await?;
-    let doc_count:i64=sqlx::query_scalar("SELECT count(*) FROM docs")
-        .fetch_one(pool).await?;
-    if agent_count!=1 || conn_count!=value.connections.len() as i64
-        || prompt_count!=value.prompts.len() as i64 || doc_count!=(value.docs.len()+legacy_audits.len()+notes.len()) as i64 {
+    let agent_count: i64 = sqlx::query_scalar("SELECT count(*) FROM agents")
+        .fetch_one(pool)
+        .await?;
+    let conn_count: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_connections")
+        .fetch_one(pool)
+        .await?;
+    let prompt_count: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_prompts")
+        .fetch_one(pool)
+        .await?;
+    let doc_count: i64 = sqlx::query_scalar("SELECT count(*) FROM docs")
+        .fetch_one(pool)
+        .await?;
+    if agent_count != 1
+        || conn_count != value.connections.len() as i64
+        || prompt_count != value.prompts.len() as i64
+        || doc_count != (value.docs.len() + legacy_audits.len() + notes.len()) as i64
+    {
         bail!("Agent database contains foreign rows");
     }
     Ok(())
@@ -215,133 +326,199 @@ async fn validate_destination(store:&Store,pool:&SqlitePool,id:&str,owner:&str) 
 
 impl Store {
     pub async fn ensure_default_agent_directory(&self) -> Result<()> {
-        sqlx::query("CREATE TABLE IF NOT EXISTS agent_directory(
-            id TEXT PRIMARY KEY, owner_id TEXT NOT NULL)")
-            .execute(&self.app_pool).await?;
-        let owner:Option<String>=sqlx::query_scalar(
-            "SELECT owner_id FROM agent_directory WHERE id='shared_default'")
-            .fetch_optional(&self.app_pool).await?;
-        if owner.as_deref().is_some_and(|owner| owner!="admin") {
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS agent_directory(
+            id TEXT PRIMARY KEY, owner_id TEXT NOT NULL)",
+        )
+        .execute(&self.app_pool)
+        .await?;
+        let owner: Option<String> =
+            sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id='shared_default'")
+                .fetch_optional(&self.app_pool)
+                .await?;
+        if owner.as_deref().is_some_and(|owner| owner != "admin") {
             bail!("Default agent directory conflicts");
         }
-        sqlx::query("INSERT OR IGNORE INTO agent_directory(id,owner_id) VALUES('shared_default','admin')")
-            .execute(&self.app_pool).await?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO agent_directory(id,owner_id) VALUES('shared_default','admin')",
+        )
+        .execute(&self.app_pool)
+        .await?;
         Ok(())
     }
 
-    pub async fn migrate_agent_storage(&self,root:&Path) -> Result<()> {
+    pub async fn migrate_agent_storage(&self, root: &Path) -> Result<()> {
         self.ensure_default_agent_directory().await?;
-        let rows=sqlx::query("SELECT id FROM agents WHERE id<>'shared_default' ORDER BY id")
-            .fetch_all(&self.agent_pool).await?;
-        let mut sources=Vec::new();
+        let rows = sqlx::query("SELECT id FROM agents WHERE id<>'shared_default' ORDER BY id")
+            .fetch_all(&self.agent_pool)
+            .await?;
+        let mut sources = Vec::new();
         for row in rows {
-            let id:String=row.get("id");
-            if !access::valid_agent_id(&id) {bail!("Invalid legacy agent identity");}
-            sources.push(snapshot(&self.agent_pool,&id).await?
-                .ok_or_else(||anyhow!("Legacy agent disappeared"))?);
+            let id: String = row.get("id");
+            if !access::valid_agent_id(&id) {
+                bail!("Invalid legacy agent identity");
+            }
+            sources.push(
+                snapshot(&self.agent_pool, &id)
+                    .await?
+                    .ok_or_else(|| anyhow!("Legacy agent disappeared"))?,
+            );
         }
-        let digest=hex::encode(Sha256::digest(serde_json::to_vec(&sources)?));
-        let marker=self.get(MARKER).await?;
-        if let Some(marker)=&marker {
-            if marker["version"]!=1 || marker["source_sha256"].as_str()!=Some(digest.as_str()) {
+        let digest = hex::encode(Sha256::digest(serde_json::to_vec(&sources)?));
+        let marker = self.get(MARKER).await?;
+        if let Some(marker) = &marker {
+            if marker["version"] != 1 || marker["source_sha256"].as_str() != Some(digest.as_str()) {
                 bail!("Agent migration marker or legacy source changed");
             }
         }
         for source in &sources {
-            let id=&source.agent.id;
-            let metadata:Value=self.unseal(&source.agent.metadata)?;
-            let owner=metadata["owner_id"].as_str()
-                .ok_or_else(||anyhow!("Legacy agent owner is missing"))?;
-            if !access::valid_id(owner) {bail!("Invalid legacy agent owner");}
-            let pool=open_agent_pool(root,id).await?;
-            let result=async {
-                if marker.is_none() { copy_snapshot(&pool,source).await?; }
+            let id = &source.agent.id;
+            let metadata: Value = self.unseal(&source.agent.metadata)?;
+            let owner = metadata["owner_id"]
+                .as_str()
+                .ok_or_else(|| anyhow!("Legacy agent owner is missing"))?;
+            if !access::valid_id(owner) {
+                bail!("Invalid legacy agent owner");
+            }
+            let pool = open_agent_pool(root, id).await?;
+            let result = async {
+                if marker.is_none() {
+                    copy_snapshot(&pool, source).await?;
+                }
                 if marker.is_some() {
-                    let scoped=self.for_agent(id).await?;
-                    validate_destination(&scoped,&pool,id,owner).await
-                }else{validate_destination(self,&pool,id,owner).await}
-            }.await;
+                    let scoped = self.for_agent(id).await?;
+                    validate_destination(&scoped, &pool, id, owner).await
+                } else {
+                    validate_destination(self, &pool, id, owner).await
+                }
+            }
+            .await;
             pool.close().await;
             result?;
-            let existing:Option<String>=sqlx::query_scalar(
-                "SELECT owner_id FROM agent_directory WHERE id=?")
-                .bind(id).fetch_optional(&self.app_pool).await?;
-            if existing.as_deref().is_some_and(|current| current!=owner) {
+            let existing: Option<String> =
+                sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+                    .bind(id)
+                    .fetch_optional(&self.app_pool)
+                    .await?;
+            if existing.as_deref().is_some_and(|current| current != owner) {
                 bail!("Agent directory conflicts with legacy owner");
             }
             sqlx::query("INSERT OR IGNORE INTO agent_directory(id,owner_id) VALUES(?,?)")
-                .bind(id).bind(owner).execute(&self.app_pool).await?;
+                .bind(id)
+                .bind(owner)
+                .execute(&self.app_pool)
+                .await?;
         }
-        let index_rows=sqlx::query("SELECT id FROM agent_directory ORDER BY id")
-            .fetch_all(&self.app_pool).await?;
-        let expected=std::iter::once("shared_default".to_owned())
-            .chain(sources.iter().map(|s|s.agent.id.clone()))
+        let index_rows = sqlx::query("SELECT id FROM agent_directory ORDER BY id")
+            .fetch_all(&self.app_pool)
+            .await?;
+        let expected = std::iter::once("shared_default".to_owned())
+            .chain(sources.iter().map(|s| s.agent.id.clone()))
             .collect::<std::collections::BTreeSet<_>>();
-        let actual=index_rows.into_iter().map(|row|row.get::<String,_>("id"))
+        let actual = index_rows
+            .into_iter()
+            .map(|row| row.get::<String, _>("id"))
             .collect::<std::collections::BTreeSet<_>>();
         // New agents exist only in their own DB after migration and are not in
         // the legacy source. Their directory entries must remain intact.
-        if !expected.is_subset(&actual) {bail!("Agent directory is incomplete");}
+        if !expected.is_subset(&actual) {
+            bail!("Agent directory is incomplete");
+        }
         for id in actual {
-            if id=="shared_default" {continue;}
-            let owner:String=sqlx::query_scalar(
-                "SELECT owner_id FROM agent_directory WHERE id=?")
-                .bind(&id).fetch_one(&self.app_pool).await?;
-            let pool=open_agent_pool(root,&id).await?;
-            let scoped=self.for_agent(&id).await?;
-            let result=validate_destination(&scoped,&pool,&id,&owner).await;
+            if id == "shared_default" {
+                continue;
+            }
+            let owner: String =
+                sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+                    .bind(&id)
+                    .fetch_one(&self.app_pool)
+                    .await?;
+            let pool = open_agent_pool(root, &id).await?;
+            let scoped = self.for_agent(&id).await?;
+            let result = validate_destination(&scoped, &pool, &id, &owner).await;
             pool.close().await;
             result?;
         }
         if marker.is_none() {
-            self.put(MARKER,&json!({"version":1,"source_sha256":digest})).await?;
+            self.put(MARKER, &json!({"version":1,"source_sha256":digest}))
+                .await?;
         }
         Ok(())
     }
 
     pub async fn agent_ids(&self) -> Result<Vec<String>> {
-        let rows=sqlx::query("SELECT id FROM agent_directory ORDER BY id")
-            .fetch_all(&self.app_pool).await?;
-        Ok(rows.into_iter().map(|row|row.get("id")).collect())
+        let rows = sqlx::query("SELECT id FROM agent_directory ORDER BY id")
+            .fetch_all(&self.app_pool)
+            .await?;
+        Ok(rows.into_iter().map(|row| row.get("id")).collect())
     }
 
-    pub async fn register_agent(&self,id:&str,owner:&str) -> Result<()> {
-        if id=="shared_default" || !access::valid_agent_id(id) || !access::valid_id(owner) {
+    pub async fn register_agent(&self, id: &str, owner: &str) -> Result<()> {
+        if id == "shared_default" || !access::valid_agent_id(id) || !access::valid_id(owner) {
             bail!("Invalid agent registration");
         }
-        let pool=open_agent_pool(&self.root,id).await?;
-        let registered:Option<String>=sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?").bind(id).fetch_optional(&self.app_pool).await?;
-        if registered.as_deref().is_some_and(|value|value!=owner) {bail!("Agent owner conflict");}
-        let scoped=if registered.is_some(){Some(self.for_agent(id).await?)}else{None};
-        let verified=validate_destination(scoped.as_ref().unwrap_or(self),&pool,id,owner).await;
+        let pool = open_agent_pool(&self.root, id).await?;
+        let registered: Option<String> =
+            sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+                .bind(id)
+                .fetch_optional(&self.app_pool)
+                .await?;
+        if registered.as_deref().is_some_and(|value| value != owner) {
+            bail!("Agent owner conflict");
+        }
+        let scoped = if registered.is_some() {
+            Some(self.for_agent(id).await?)
+        } else {
+            None
+        };
+        let verified =
+            validate_destination(scoped.as_ref().unwrap_or(self), &pool, id, owner).await;
         pool.close().await;
         verified?;
         if self.account_by_id(owner).await?.is_none() {
             bail!("Agent owner account not found");
         }
-        let existing:Option<String>=sqlx::query_scalar(
-            "SELECT owner_id FROM agent_directory WHERE id=?")
-            .bind(id).fetch_optional(&self.app_pool).await?;
-        if existing.as_deref().is_some_and(|current|current!=owner) {
+        let existing: Option<String> =
+            sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+                .bind(id)
+                .fetch_optional(&self.app_pool)
+                .await?;
+        if existing.as_deref().is_some_and(|current| current != owner) {
             bail!("Agent owner conflict");
         }
         sqlx::query("INSERT OR IGNORE INTO agent_directory(id,owner_id) VALUES(?,?)")
-            .bind(id).bind(owner).execute(&self.app_pool).await?;
+            .bind(id)
+            .bind(owner)
+            .execute(&self.app_pool)
+            .await?;
         Ok(())
     }
 
     /// Drop the registration first so no late caller reopens and recreates the files.
-    pub async fn unregister_agent(&self,id:&str) -> Result<()> {
-        if id=="shared_default" || !access::valid_agent_id(id) {bail!("Invalid agent identity");}
-        let mut tx=self.app_pool.begin().await?;
-        sqlx::query("DELETE FROM agent_directory WHERE id=?").bind(id).execute(&mut *tx).await?;
-        sqlx::query("DELETE FROM agent_memberships WHERE agent_id=?").bind(id).execute(&mut *tx).await?;
+    pub async fn unregister_agent(&self, id: &str) -> Result<()> {
+        if id == "shared_default" || !access::valid_agent_id(id) {
+            bail!("Invalid agent identity");
+        }
+        let mut tx = self.app_pool.begin().await?;
+        sqlx::query("DELETE FROM agent_directory WHERE id=?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM agent_memberships WHERE agent_id=?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
-        let pool=self.agent_states.write().await.remove(id);
-        if let Some(pool)=pool {pool.close().await;}
-        self.agent_keys.write().map_err(|_|anyhow!("Agent key registry unavailable"))?.remove(id);
+        let pool = self.agent_states.write().await.remove(id);
+        if let Some(pool) = pool {
+            pool.close().await;
+        }
+        self.agent_keys
+            .write()
+            .map_err(|_| anyhow!("Agent key registry unavailable"))?
+            .remove(id);
         match std::fs::remove_dir_all(self.root.join("agent_data").join(id)) {
-            Err(error) if error.kind()!=std::io::ErrorKind::NotFound => Err(error.into()),
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
         }
     }
@@ -352,68 +529,126 @@ mod tests {
     use super::*;
     #[tokio::test]
     async fn split_preserves_source_and_reopens_with_matching_records() {
-        let dir=tempfile::tempdir().unwrap();
-        let store=Store::open(dir.path()).await.unwrap();
-        let metadata=store.seal(&json!({"owner_id":"admin","ability_revision":0})).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        let metadata = store
+            .seal(&json!({"owner_id":"admin","ability_revision":0}))
+            .unwrap();
         sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES('agent_1','Second','','openai_subscription','gpt-6-luna','active',?,1,1,1)")
             .bind(metadata).execute(&store.agent_pool).await.unwrap();
-        let source=snapshot(&store.agent_pool,"agent_1").await.unwrap().unwrap();
+        let source = snapshot(&store.agent_pool, "agent_1")
+            .await
+            .unwrap()
+            .unwrap();
         store.migrate_agent_storage(dir.path()).await.unwrap();
-        let destination=open_agent_pool(dir.path(),"agent_1").await.unwrap();
-        let migrated=snapshot(&destination,"agent_1").await.unwrap().unwrap();
-        let scoped=store.for_agent("agent_1").await.unwrap();
-        assert_eq!(scoped.unseal_agent(&migrated.agent.metadata).unwrap(),store.unseal(&source.agent.metadata).unwrap());
-        assert_eq!(migrated.agent.model,source.agent.model);
-        assert_eq!(migrated.agent.revision,source.agent.revision);
-        assert_eq!(migrated.connections,source.connections);assert_eq!(migrated.prompts,source.prompts);
-        assert_eq!(snapshot(&store.agent_pool,"agent_1").await.unwrap().unwrap(),source);
+        let destination = open_agent_pool(dir.path(), "agent_1").await.unwrap();
+        let migrated = snapshot(&destination, "agent_1").await.unwrap().unwrap();
+        let color: String =
+            sqlx::query_scalar("SELECT avatar_color FROM agents WHERE id='agent_1'")
+                .fetch_one(&destination)
+                .await
+                .unwrap();
+        assert!(
+            color.starts_with('#') && color.len() == 7,
+            "migrated agent keeps a stored avatar colour"
+        );
+        let scoped = store.for_agent("agent_1").await.unwrap();
+        assert_eq!(
+            scoped.unseal_agent(&migrated.agent.metadata).unwrap(),
+            store.unseal(&source.agent.metadata).unwrap()
+        );
+        assert_eq!(migrated.agent.model, source.agent.model);
+        assert_eq!(migrated.agent.revision, source.agent.revision);
+        assert_eq!(migrated.connections, source.connections);
+        assert_eq!(migrated.prompts, source.prompts);
+        assert_eq!(
+            snapshot(&store.agent_pool, "agent_1")
+                .await
+                .unwrap()
+                .unwrap(),
+            source
+        );
         sqlx::query("UPDATE agents SET model='gpt-6-sol',revision=revision+1 WHERE id='agent_1'")
-            .execute(&destination).await.unwrap();
+            .execute(&destination)
+            .await
+            .unwrap();
         destination.close().await;
         store.migrate_agent_storage(dir.path()).await.unwrap();
-        assert!(snapshot(&store.agent_pool,"agent_1").await.unwrap().is_some());
+        assert!(snapshot(&store.agent_pool, "agent_1")
+            .await
+            .unwrap()
+            .is_some());
     }
     #[tokio::test]
     async fn agent_views_isolate_config_and_preserve_legacy_source() {
-        let dir=tempfile::tempdir().unwrap();
-        let store=Store::open(dir.path()).await.unwrap();
-        store.create_admin_account("root","fixture-hash","generation").await.unwrap();
-        let metadata=store.seal(&json!({"owner_id":"admin","ability_revision":0})).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        store
+            .create_admin_account("root", "fixture-hash", "generation")
+            .await
+            .unwrap();
+        let metadata = store
+            .seal(&json!({"owner_id":"admin","ability_revision":0}))
+            .unwrap();
         sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES('agent_4','Fourth','','openai_subscription','model-old','active',?,1,1,1)")
             .bind(metadata).execute(&store.agent_pool).await.unwrap();
         store.migrate_agent_storage(dir.path()).await.unwrap();
-        let agent=store.for_agent("agent_4").await.unwrap();
-        assert_eq!(agent.current_agent_id(),"agent_4");
-        assert_eq!(agent.agent_model().await.unwrap()["model"],"model-old");
+        let agent = store.for_agent("agent_4").await.unwrap();
+        assert_eq!(agent.current_agent_id(), "agent_4");
+        assert_eq!(agent.agent_model().await.unwrap()["model"], "model-old");
         assert!(store.agent_abilities_for("agent_4").await.is_err());
-        agent.save_agent_model(&json!({"provider":"openai_subscription",
-            "model":"model-new"})).await.unwrap();
-        assert_eq!(agent.agent_model().await.unwrap()["model"],"model-new");
-        assert_ne!(store.agent_model().await.unwrap()["model"],"model-new");
-        let source=snapshot(&store.agent_pool,"agent_4").await.unwrap().unwrap();
-        assert_eq!(source.agent.model,"model-old");
+        agent
+            .save_agent_model(&json!({"provider":"openai_subscription",
+            "model":"model-new"}))
+            .await
+            .unwrap();
+        assert_eq!(agent.agent_model().await.unwrap()["model"], "model-new");
+        assert_ne!(store.agent_model().await.unwrap()["model"], "model-new");
+        let source = snapshot(&store.agent_pool, "agent_4")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(source.agent.model, "model-old");
         store.migrate_agent_storage(dir.path()).await.unwrap();
     }
     #[tokio::test]
     async fn audit_receipts_reopen_and_foreign_receipts_remain_rejected() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).await.unwrap();
-        store.create_admin_account("admin", "fixture-hash", "generation").await.unwrap();
-        let metadata = store.seal(&json!({"owner_id":"admin","ability_revision":0})).unwrap();
+        store
+            .create_admin_account("admin", "fixture-hash", "generation")
+            .await
+            .unwrap();
+        let metadata = store
+            .seal(&json!({"owner_id":"admin","ability_revision":0}))
+            .unwrap();
         sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES('audit_agent','Audit','','openai_subscription','fixture','active',?,1,1,1)")
             .bind(metadata).execute(&store.agent_pool).await.unwrap();
         store.migrate_agent_storage(dir.path()).await.unwrap();
         let agent = store.for_agent("audit_agent").await.unwrap();
         let levels = store.capability_levels("audit_agent").await.unwrap();
-        store.save_capability_level("audit_agent", levels.levels["member"].clone(), 0).await.unwrap();
-        let revision: i64 = sqlx::query_scalar("SELECT revision FROM agents WHERE id='audit_agent'")
-            .fetch_one(&agent.agent_pool).await.unwrap();
-        store.set_agent_permissions("audit_agent", revision as u64, json!({}), json!({})).await.unwrap();
+        store
+            .save_capability_level("audit_agent", levels.levels["member"].clone(), 0)
+            .await
+            .unwrap();
+        let revision: i64 =
+            sqlx::query_scalar("SELECT revision FROM agents WHERE id='audit_agent'")
+                .fetch_one(&agent.agent_pool)
+                .await
+                .unwrap();
+        store
+            .set_agent_permissions("audit_agent", revision as u64, json!({}), json!({}))
+            .await
+            .unwrap();
         let mut visibility = agent.agent_abilities().await.unwrap();
         visibility["revision"] = json!(1);
         agent.save_agent_abilities(&visibility, 0).await.unwrap();
         // Compatibility preserves already-deployed unnamespaced encrypted receipts.
-        for key in ["capability_audit:97", "ability_policy_audit:97", "ability_visibility_audit:97"] {
+        for key in [
+            "capability_audit:97",
+            "ability_policy_audit:97",
+            "ability_visibility_audit:97",
+        ] {
             sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
                 .bind(key).bind(store.seal(&json!({"agent_id":"audit_agent","actor_id":"admin","level_id":"member","revision":97})).unwrap())
                 .execute(&agent.agent_pool).await.unwrap();
@@ -422,88 +657,137 @@ mod tests {
         let reopened = Store::open(dir.path()).await.unwrap();
         reopened.migrate_agent_storage(dir.path()).await.unwrap();
         for (key, receipt) in [
-            ("capability_audit:98", json!({"agent_id":"other_agent","actor_id":"admin","level_id":"member","revision":98})),
-            ("ability_policy_audit:0", json!({"agent_id":"audit_agent","actor_id":"admin","revision":0})),
-            ("ability_visibility_audit:98", json!({"agent_id":"audit_agent","actor_id":"admin","revision":99})),
-            ("foreign:document", json!({"agent_id":"audit_agent","actor_id":"admin","revision":98})),
+            (
+                "capability_audit:98",
+                json!({"agent_id":"other_agent","actor_id":"admin","level_id":"member","revision":98}),
+            ),
+            (
+                "ability_policy_audit:0",
+                json!({"agent_id":"audit_agent","actor_id":"admin","revision":0}),
+            ),
+            (
+                "ability_visibility_audit:98",
+                json!({"agent_id":"audit_agent","actor_id":"admin","revision":99}),
+            ),
+            (
+                "foreign:document",
+                json!({"agent_id":"audit_agent","actor_id":"admin","revision":98}),
+            ),
         ] {
             sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
-                .bind(key).bind(store.seal(&receipt).unwrap()).execute(&agent.agent_pool).await.unwrap();
+                .bind(key)
+                .bind(store.seal(&receipt).unwrap())
+                .execute(&agent.agent_pool)
+                .await
+                .unwrap();
             assert!(store.migrate_agent_storage(dir.path()).await.is_err());
-            sqlx::query("DELETE FROM docs WHERE key=?").bind(key).execute(&agent.agent_pool).await.unwrap();
+            sqlx::query("DELETE FROM docs WHERE key=?")
+                .bind(key)
+                .execute(&agent.agent_pool)
+                .await
+                .unwrap();
         }
     }
 
     #[tokio::test]
     async fn notes_reopen_preserves_records_and_rejects_foreign_documents() {
-        let dir=tempfile::tempdir().unwrap();
-        let store=Store::open(dir.path()).await.unwrap();
-        store.create_admin_account("admin","fixture-hash","generation").await.unwrap();
-        let metadata=store.seal(&json!({"owner_id":"admin","ability_revision":0})).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        store
+            .create_admin_account("admin", "fixture-hash", "generation")
+            .await
+            .unwrap();
+        let metadata = store
+            .seal(&json!({"owner_id":"admin","ability_revision":0}))
+            .unwrap();
         sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES('notes_agent','Notes','','openai_subscription','fixture','active',?,1,1,1)")
             .bind(metadata).execute(&store.agent_pool).await.unwrap();
         store.migrate_agent_storage(dir.path()).await.unwrap();
-        let agent=store.for_agent("notes_agent").await.unwrap();
-        agent.main_chat_change(0,"notes-startup","fixture",vec![],|state| {
-            state["notes_version"]=json!(1);Ok(Value::Null)
-        }).await.unwrap();
-        let mut state=crate::main_chat::empty();state["agent_id"]=json!("notes_agent");
-        let pending=json!({"request":"pending-startup","state":state,"extra":[],"previous_session":null,"expected_session_revision":null});
+        let agent = store.for_agent("notes_agent").await.unwrap();
+        agent
+            .main_chat_change(0, "notes-startup", "fixture", vec![], |state| {
+                state["notes_version"] = json!(1);
+                Ok(Value::Null)
+            })
+            .await
+            .unwrap();
+        let mut state = crate::main_chat::empty();
+        state["agent_id"] = json!("notes_agent");
+        let pending = json!({"request":"pending-startup","state":state,"extra":[],"previous_session":null,"expected_session_revision":null});
         sqlx::query("INSERT INTO docs(key,value) VALUES('main_chat_pending',?)")
-            .bind(agent.seal(&pending).unwrap()).execute(&agent.agent_pool).await.unwrap();
+            .bind(agent.seal(&pending).unwrap())
+            .execute(&agent.agent_pool)
+            .await
+            .unwrap();
         let before=sqlx::query("SELECT key,value FROM docs WHERE key IN ('main_chat','main_chat_pending','main_notes_emitted') ORDER BY key").fetch_all(&agent.agent_pool).await.unwrap()
             .into_iter().map(|r|(r.get::<String,_>("key"),r.get::<Vec<u8>,_>("value"))).collect::<Vec<_>>();
-        let reopened=Store::open(dir.path()).await.unwrap();
+        let reopened = Store::open(dir.path()).await.unwrap();
         reopened.migrate_agent_storage(dir.path()).await.unwrap();
         let after=sqlx::query("SELECT key,value FROM docs WHERE key IN ('main_chat','main_chat_pending','main_notes_emitted') ORDER BY key").fetch_all(&agent.agent_pool).await.unwrap()
             .into_iter().map(|r|(r.get::<String,_>("key"),r.get::<Vec<u8>,_>("value"))).collect::<Vec<_>>();
-        assert_eq!(before,after);
-        for (key,value) in [
-            ("main_chat",json!({"agent_id":"other_agent"})),
-            ("main_chat_pending",json!({"state":{"agent_id":"other_agent"}})),
-            ("main_notes_emitted",json!("invalid")),
-            ("foreign_notes",json!({})),
+        assert_eq!(before, after);
+        for (key, value) in [
+            ("main_chat", json!({"agent_id":"other_agent"})),
+            (
+                "main_chat_pending",
+                json!({"state":{"agent_id":"other_agent"}}),
+            ),
+            ("main_notes_emitted", json!("invalid")),
+            ("foreign_notes", json!({})),
         ] {
             sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
                 .bind(key).bind(agent.seal(&value).unwrap()).execute(&agent.agent_pool).await.unwrap();
             assert!(store.migrate_agent_storage(dir.path()).await.is_err());
-            sqlx::query("DELETE FROM docs WHERE key=?").bind(key).execute(&agent.agent_pool).await.unwrap();
-            if let Some((_,bytes))=before.iter().find(|(k,_)|k==key) {
-                sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)").bind(key).bind(bytes).execute(&agent.agent_pool).await.unwrap();
+            sqlx::query("DELETE FROM docs WHERE key=?")
+                .bind(key)
+                .execute(&agent.agent_pool)
+                .await
+                .unwrap();
+            if let Some((_, bytes)) = before.iter().find(|(k, _)| k == key) {
+                sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
+                    .bind(key)
+                    .bind(bytes)
+                    .execute(&agent.agent_pool)
+                    .await
+                    .unwrap();
             }
         }
         store.migrate_agent_storage(dir.path()).await.unwrap();
     }
     #[tokio::test]
     async fn reopen_rejects_malformed_destination_after_marker() {
-        let dir=tempfile::tempdir().unwrap();
-        let store=Store::open(dir.path()).await.unwrap();
-        let metadata=store.seal(&json!({"owner_id":"admin"})).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        let metadata = store.seal(&json!({"owner_id":"admin"})).unwrap();
         sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES('agent_3','Third','','openai_subscription','gpt-6-luna','active',?,1,1,1)")
             .bind(metadata).execute(&store.agent_pool).await.unwrap();
         store.migrate_agent_storage(dir.path()).await.unwrap();
-        let destination=open_agent_pool(dir.path(),"agent_3").await.unwrap();
+        let destination = open_agent_pool(dir.path(), "agent_3").await.unwrap();
         sqlx::query("UPDATE agents SET metadata=x'00' WHERE id='agent_3'")
-            .execute(&destination).await.unwrap();
+            .execute(&destination)
+            .await
+            .unwrap();
         destination.close().await;
         assert!(store.migrate_agent_storage(dir.path()).await.is_err());
     }
     #[tokio::test]
     async fn split_rejects_conflicting_destination_without_marker() {
-        let dir=tempfile::tempdir().unwrap();
-        let store=Store::open(dir.path()).await.unwrap();
-        let metadata=store.seal(&json!({"owner_id":"admin"})).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        let metadata = store.seal(&json!({"owner_id":"admin"})).unwrap();
         sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES('agent_2','Source','','openai_subscription','gpt-6-luna','active',?,1,1,1)")
             .bind(&metadata).execute(&store.agent_pool).await.unwrap();
-        let destination=open_agent_pool(dir.path(),"agent_2").await.unwrap();
+        let destination = open_agent_pool(dir.path(), "agent_2").await.unwrap();
         sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES('agent_2','Conflicting','','openai_subscription','gpt-6-luna','active',?,1,1,1)")
             .bind(metadata).execute(&destination).await.unwrap();
         destination.close().await;
         assert!(store.migrate_agent_storage(dir.path()).await.is_err());
         assert!(store.get(MARKER).await.unwrap().is_none());
-        let retry=open_agent_pool(dir.path(),"agent_2").await.unwrap();
+        let retry = open_agent_pool(dir.path(), "agent_2").await.unwrap();
         sqlx::query("DELETE FROM agents WHERE id='agent_2'")
-            .execute(&retry).await.unwrap();
+            .execute(&retry)
+            .await
+            .unwrap();
         retry.close().await;
         store.migrate_agent_storage(dir.path()).await.unwrap();
         assert!(store.get(MARKER).await.unwrap().is_some());

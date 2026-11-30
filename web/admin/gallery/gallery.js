@@ -5,12 +5,19 @@
 // the frame primitives; a ported component adds its specimen when it lands.
 
 import { components } from '../../components/components.js';
+import { agentAvatarHtml } from '../../components/agent-avatar/agent-avatar.js';
 import { icon } from '../../components/icon/icon.js';
 import { installPress } from '../../components/press/press.js';
 
 // One specimen per component id. A component without a specimen is still listed,
 // with a note saying so, so the gallery can never quietly skip a component.
 const SPECIMENS = {
+  'agent-avatar': `
+    <div class="g-row">
+      ${agentAvatarHtml({ name: 'WebAgent', avatar_color: '#1D4ED8' }, 24)}
+      ${agentAvatarHtml({ name: 'Builds', avatar_color: '#15803D' }, 24)}
+      ${agentAvatarHtml({ name: 'Notes', avatar_color: '#B91C1C' }, 24)}
+    </div>`,
   appearance: `
     <div class="g-row">
       <span class="badge" style="background: var(--bg-elev)">elev</span>

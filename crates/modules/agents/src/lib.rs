@@ -1,5 +1,6 @@
 //! Agent lifecycle, identity and named execution modes, independent of root App/Store.
 //! Configuration stays in existing encrypted agent metadata; no agents.json is introduced.
+pub mod avatar;
 pub mod modes;
 pub mod repository;
 pub mod service;

@@ -27,6 +27,18 @@ async function resolveProfile(mount, agent) {
   return config.narrow_follows_mobile === true ? 'mobile' : mount;
 }
 
+/** The roster's stored name and placeholder colour for one agent, or null when unavailable. */
+async function agentIdentity(request, agent) {
+  try {
+    const body = await request('/models/agents');
+    const found = (Array.isArray(body) ? body : body.agents || []).find((item) => item.id === agent);
+    if (found) return { name: found.name || agent, avatar_color: found.avatar_color || '' };
+  } catch {
+    /* the title falls back to the session row */
+  }
+  return null;
+}
+
 /* Revalidates the mount's files with the server (an unchanged file is a 304): the four an agent may
    restyle for this agent, the two that are the app's alone for every agent. True when any changed. */
 async function refreshMount(agent, profile) {
@@ -64,7 +76,7 @@ async function requestedSession() {
  * a typed /login, and `connect: false` waits for host.attachChat(row) instead of opening the
  * Main Chat at once.
  */
-export async function mountChat(host, mount = 'desktop', agent = '', transport = null, opening = null) {
+export async function mountChat(host, mount = 'desktop', agent = '', transport = null, opening = null, agentMeta = null) {
   if (!host) return host;
   const configAgent = agent || DEFAULT_AGENT;
   const profile = await resolveProfile(mount, configAgent);
@@ -99,6 +111,8 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   // The surface draws first; the session attaches when it answers: the agent's Main Chat, until
   // the session shelf chooses another.
   const agentId = agent || 'shared_default';
+  const request = transport?.request || api;
+  const meta = agentMeta || await agentIdentity(request, agentId);
   const attach = (chosen) => {
     host.disconnectChat?.();
     host.disconnectChat = null;
@@ -118,7 +132,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   // and whenever a run starts or settles (a new flag and notification), the live run between.
   let row = null;
   let live = false;
-  const showRow = () => host.querySelector('.chat-session-title')?.showSession?.(row);
+  const showRow = () => host.querySelector('.chat-session-title')?.showSession?.(row, meta);
   const fetchRow = (id) => (transport?.request || api)('/sessions?status=active').then((listing) => {
     setFlagCatalog(listing.flags);
     const found = (listing.sessions || []).find((item) => item.id === id);
@@ -132,7 +146,6 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     void fetchRow(session.id);
   }, { signal });
   // Right-click or long-press on the title: the session list's options for the open session.
-  const request = transport?.request || api;
   const mutate = async (item, action, fields = {}) => {
     await mutateSession(request, item, action, fields);
     await fetchRow(item.id);
@@ -177,6 +190,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
       request: transport?.request,
       agents: transport ? null : () => request('/models/agents'),
       startAgent,
+      agentMeta: meta,
       select: (item) => {
         if (item.id === host.dataset.session) return;
         if (startAgent && item.agent_id && item.agent_id !== agentId) { void startAgent(item.agent_id, item); return; }

@@ -24,27 +24,33 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         self.agent
     }
     pub async fn summary(&self) -> Result<Value> {
-        let row = sqlx::query("SELECT name,description,status,revision FROM agents WHERE id=?")
-            .bind(self.agent)
-            .fetch_one(self.pool)
-            .await?;
+        let row = sqlx::query(
+            "SELECT name,description,status,revision,avatar_color FROM agents WHERE id=?",
+        )
+        .bind(self.agent)
+        .fetch_one(self.pool)
+        .await?;
         Ok(json!({"id":self.agent,"name":row.get::<String,_>("name"),
             "description":row.get::<String,_>("description"),"status":row.get::<String,_>("status"),
-            "revision":row.get::<i64,_>("revision")}))
+            "revision":row.get::<i64,_>("revision"),
+            "avatar_color":row.get::<String,_>("avatar_color")}))
     }
     pub async fn identity(&self) -> Result<Value> {
-        let row =
-            sqlx::query("SELECT name,description,status,revision,metadata FROM agents WHERE id=?")
-                .bind(self.agent)
-                .fetch_one(self.pool)
-                .await?;
+        let row = sqlx::query(
+            "SELECT name,description,status,revision,metadata,avatar_color FROM agents WHERE id=?",
+        )
+        .bind(self.agent)
+        .fetch_one(self.pool)
+        .await?;
         let metadata = self
             .codec
             .unseal_agent_for(self.agent, &row.get::<Vec<u8>, _>("metadata"))?;
         let modes = crate::modes::config(&metadata)?;
         Ok(json!({"id":self.agent,"name":row.get::<String,_>("name"),
             "description":row.get::<String,_>("description"),"status":row.get::<String,_>("status"),
-            "revision":row.get::<i64,_>("revision"),"execution_modes":modes["execution_modes"],
+            "revision":row.get::<i64,_>("revision"),
+            "avatar_color":row.get::<String,_>("avatar_color"),
+            "execution_modes":modes["execution_modes"],
             "default_execution_mode":modes["default_execution_mode"]}))
     }
     pub async fn update(&self, update: &IdentityUpdate, now: i64) -> Result<()> {
@@ -209,8 +215,8 @@ pub async fn create_record<C: RecordCodec>(
         "skill_modes":{},"tool_modes":NEW_AGENT_TOOL_MODES.iter().map(|tool|(tool.to_string(),json!("off"))).collect::<serde_json::Map<_,_>>(),"ability_revision":0,
         "member_access":{"visitor_access":false,"app_login_members":true,"conversation_privacy":"operator_reviewable"},
         "creation_digest":digest}))?;
-    sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES(?,?,?,'openai_subscription','','active',?,1,?,?)")
+    sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at,avatar_color) VALUES(?,?,?,'openai_subscription','','active',?,1,?,?,?)")
         .bind(agent).bind(request.name.trim()).bind(request.description.as_deref().unwrap_or(""))
-        .bind(metadata).bind(now).bind(now).execute(pool).await?;
+        .bind(metadata).bind(now).bind(now).bind(crate::avatar::color_for(agent)).execute(pool).await?;
     Ok(())
 }

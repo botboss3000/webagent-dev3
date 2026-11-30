@@ -38,7 +38,7 @@ mod tests {
         let pool = crate::agent_storage::open_agent_pool(&store.root, "agent-a")
             .await
             .unwrap();
-        sqlx::query("INSERT OR IGNORE INTO agents VALUES('agent-a','Agent','','openai_subscription','','active',?,1,1,1)")
+        sqlx::query("INSERT OR IGNORE INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES('agent-a','Agent','','openai_subscription','','active',?,1,1,1)")
             .bind(store.seal(&json!({"owner_id":owner})).unwrap()).execute(&pool).await.unwrap();
         sqlx::query("INSERT OR IGNORE INTO agent_directory VALUES('agent-a',?)")
             .bind(owner)

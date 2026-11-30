@@ -6,6 +6,7 @@
 // ported back one at a time, so nothing mounts into #page-body by itself.
 
 import { icon } from '../components/icon/icon.js';
+import { agentColor, agentInitial } from '../components/agent-avatar/agent-avatar.js';
 import { installPullToRefresh, wireRefreshButton } from '../components/refresh/refresh.js';
 import { consumeBack } from './history-back.js';
 import { legacyRoute } from './legacy-url.js';
@@ -101,6 +102,7 @@ async function loadAgents() {
         return list.map((agent) => ({
           id: String(agent.id ?? agent.agent_id ?? agent.name),
           name: String(agent.name ?? 'Agent'),
+          avatarColor: agentColor(agent.avatar_color),
           owned: Boolean(agent.owned ?? agent.is_owner),
           // The agent pages show operator pages to managers and owner pages to owners.
           canManage: agent.can_manage === true,
@@ -118,7 +120,7 @@ async function loadAgents() {
 }
 
 /* ── Sidebar markup ── */
-function navItem({ iconName, label, href, count, avatar, active }) {
+function navItem({ iconName, label, href, count, avatar, avatarColor, active }) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'nav-item' + (active ? ' active' : '');
@@ -128,6 +130,10 @@ function navItem({ iconName, label, href, count, avatar, active }) {
     badge.className = 'nav-avatar';
     badge.setAttribute('aria-hidden', 'true');
     badge.textContent = avatar;
+    if (avatarColor) {
+      badge.style.background = avatarColor;
+      badge.style.color = '#fff';
+    }
     button.append(badge);
   } else {
     button.insertAdjacentHTML('beforeend', icon(iconName, 16));
@@ -228,7 +234,8 @@ function renderNav() {
 
   const agentItems = state.agents.map((agent) => ({
     iconName: 'bot',
-    avatar: agent.name.slice(0, 1).toUpperCase(),
+    avatar: agentInitial(agent.name),
+    avatarColor: agent.avatarColor,
     label: agent.name,
     href: `#/agents/${encodeURIComponent(agent.id)}`,
   }));
@@ -499,6 +506,10 @@ async function boot() {
 
   state.me = await loadMe();
   state.agents = await loadAgents();
+  // The chat column is part of the signed-in frame: mounting it here, after the gate, keeps a
+  // signed-out visitor from making any protected roster request.
+  const shellConfig = await loadChatShellConfig();
+  await mountChatColumn(shellConfig);
   // The sidebar's account row shows who is signed in and opens the account section.
   const name = state.me?.display_name || state.me?.user || (state.me?.is_admin ? 'Administrator' : 'Account');
   const nameHost = document.getElementById('account-name');
@@ -605,12 +616,13 @@ async function mountChatColumn(config) {
   const { paintSurface } = await import('../components/appearance/appearance.js');
   await paintSurface(host, profile.surface || { style: 'plain' });
   const { mountChat } = await import('../chat/chat.js');
-  await mountChat(host, 'desktop');
+  const agent = state.agents.find((entry) => entry.id === 'shared_default') || state.agents[0] || null;
+  await mountChat(host, 'desktop', '', null, null,
+    agent ? { name: agent.name, avatar_color: agent.avatarColor } : null);
   wireChatDivider(profile);
 }
 
-/* Drag or arrow-key the divider to set the column width, clamped to the config. */
-function wireChatDivider(profile) {
+/* Drag or arrow-key the divider to set the column width, clamped to the config. */function wireChatDivider(profile) {
   const divider = document.getElementById('chat-divider');
   const stage = document.querySelector('.shell-body');
   if (!divider || !stage) return;
@@ -665,8 +677,3 @@ function wireChatDivider(profile) {
     event.preventDefault();
   });
 }
-
-void (async () => {
-  const config = await loadChatShellConfig();
-  await mountChatColumn(config);
-})();

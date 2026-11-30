@@ -10,6 +10,7 @@ import { api } from '../../shell/api.js';
 import { openPopover } from '../../components/popover/popover.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../../components/session-menu/session-menu.js';
 import { icon } from '../../components/icon/icon.js';
+import { agentAvatarElement } from '../../components/agent-avatar/agent-avatar.js';
 import { createBlock, fillBlock, isLive, setFlagCatalog, tickTimes } from '../controls/session-dropdown/row.js';
 
 // The agent avatar and its Main Chat and live-run treatments come from the session list styles.
@@ -25,7 +26,7 @@ function order(a, b) {
     || (b.last_active_at || 0) - (a.last_active_at || 0);
 }
 
-function rowFor(item, current) {
+function rowFor(item, current, agent) {
   const row = document.createElement('button');
   row.type = 'button';
   row.className = 'chat-shelf-row';
@@ -35,7 +36,7 @@ function rowFor(item, current) {
   const avatar = document.createElement('span');
   avatar.className = 'session-row-agent-icon' + (item.main_chat === true ? ' session-row-agent-main' : item.pinned ? ' sess-title-agent-warning' : '') + (isLive(item) ? ' session-row-agent-running' : '');
   avatar.setAttribute('aria-hidden', 'true');
-  avatar.innerHTML = '<i data-lucide="bot" style="width:18px;height:18px"></i>';
+  avatar.append(agentAvatarElement(agent, 18));
   row.append(avatar, fillBlock(createBlock(), item, item.main_chat ? 'Main Chat' : item.title || 'New Session'));
   return row;
 }
@@ -53,7 +54,7 @@ export function closeShelf() {
  * Without it (the embed widget), the shelf lists `agentId`'s sessions and a session starts for
  * that agent directly.
  */
-export function openShelf({ agentId, current, select, trigger, actions, request = api, agents = null, startAgent = null }) {
+export function openShelf({ agentId, current, select, trigger, actions, request = api, agents = null, startAgent = null, agentMeta = null }) {
   if (open) return;
   for (const href of STYLES) {
     if (!document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
@@ -63,6 +64,21 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   // filter and keeps showing only its own sessions.
   let agentFilter = supportsFilter ? null : agentId;
   let agentChoices = null;
+  let choicesPromise = null;
+  const agentList = (body) => (Array.isArray(body) ? body : body.agents || [])
+    .filter((agent) => agent && typeof agent.id === 'string');
+  // The roster supplies every row's stored colour, so it is loaded once for the shelf rather
+  // than only when the picker or filter opens.
+  function loadChoices() {
+    if (agentChoices) return Promise.resolve(agentChoices);
+    if (!choicesPromise) {
+      choicesPromise = Promise.resolve().then(agents)
+        .then((body) => (agentChoices = agentList(body)))
+        .catch((error) => { choicesPromise = null; throw error; });
+    }
+    return choicesPromise;
+  }
+  if (supportsFilter) void loadChoices().catch(() => {});
   const backdrop = document.createElement('div');
   backdrop.className = 'chat-shelf-backdrop';
   const shelf = document.createElement('aside');
@@ -176,7 +192,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     const glyph = document.createElement('span');
     glyph.className = 'chat-shelf-agent-icon';
     glyph.setAttribute('aria-hidden', 'true');
-    glyph.innerHTML = icon('bot', 16);
+    glyph.append(agentAvatarElement(agent, 16));
     const text = document.createElement('span');
     text.className = 'chat-shelf-agent-text';
     const name = document.createElement('span');
@@ -205,8 +221,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     agentMenu = popover;
     let choices = [];
     try {
-      const body = await agents();
-      choices = (Array.isArray(body) ? body : body.agents || []).filter((agent) => agent && typeof agent.id === 'string');
+      choices = await loadChoices();
     } catch (error) {
       note.textContent = 'Agents unavailable: ' + error.message;
       return;
@@ -220,7 +235,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   if (agents) fresh.setAttribute('aria-haspopup', 'menu');
 
   // The heading's agent filter: one row for All agents, then each agent this account can use.
-  function filterRow(id, label, glyph) {
+  function filterRow(id, label, agent = null) {
     const row = document.createElement('button');
     row.type = 'button';
     row.className = 'chat-shelf-agent chat-shelf-filter-option';
@@ -230,7 +245,8 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     const glyphEl = document.createElement('span');
     glyphEl.className = 'chat-shelf-agent-icon';
     glyphEl.setAttribute('aria-hidden', 'true');
-    glyphEl.innerHTML = icon(glyph, 16);
+    if (agent) glyphEl.append(agentAvatarElement(agent, 16));
+    else glyphEl.innerHTML = icon('users', 16);
     const text = document.createElement('span');
     text.className = 'chat-shelf-agent-text';
     const name = document.createElement('span');
@@ -269,16 +285,15 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     filterMenu = popover;
     if (!agentChoices) {
       try {
-        const body = await agents();
-        agentChoices = (Array.isArray(body) ? body : body.agents || []).filter((agent) => agent && typeof agent.id === 'string');
+        agentChoices = await loadChoices();
       } catch (error) {
         note.textContent = 'Agents unavailable: ' + error.message;
         return;
       }
     }
     if (filterMenu !== popover) return;
-    menu.replaceChildren(filterRow(null, 'All agents', 'users'),
-      ...agentChoices.map((agent) => filterRow(agent.id, agent.name || agent.id, 'bot')));
+    menu.replaceChildren(filterRow(null, 'All agents'),
+      ...agentChoices.map((agent) => filterRow(agent.id, agent.name || agent.id, agent)));
     syncFilter();
     menu.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
   }
@@ -306,7 +321,9 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     onError: (error) => { status.textContent = error.message; list.prepend(status); },
   });
   function load() {
-    return request('/sessions?status=active').then((listing) => {
+    const choices = supportsFilter ? loadChoices().catch(() => []) : Promise.resolve([]);
+    return Promise.all([request('/sessions?status=active'), choices]).then(([listing, choices]) => {
+    const byId = new Map(choices.map((agent) => [agent.id, agent]));
     setFlagCatalog(listing.flags);
     sessions = (Array.isArray(listing) ? listing : listing.sessions || [])
       .filter((item) => agentFilter === null || item.agent_id === agentFilter).sort(order);
@@ -315,7 +332,10 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
       status.textContent = agentFilter === null ? 'No sessions yet.' : 'No sessions for this agent yet.';
       return;
     }
-    list.replaceChildren(...sessions.map((item) => rowFor(item, current)));
+    list.replaceChildren(...sessions.map((item) => rowFor(item, current,
+      byId.get(item.agent_id)
+        || (item.agent_id === agentId ? agentMeta : null)
+        || { name: item.agent_name || item.agent_id || agentId })));
     list.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
     }).catch((error) => { status.textContent = 'Sessions unavailable: ' + error.message; });
   }

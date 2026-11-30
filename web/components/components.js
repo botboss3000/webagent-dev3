@@ -6,6 +6,12 @@
 
 export const components = [
   {
+    id: 'agent-avatar',
+    title: 'Agent avatar',
+    summary: 'The default identity mark: the first letter of an agent name on the colour stored with that agent.',
+    js: 'agent-avatar/agent-avatar.js',
+  },
+  {
     id: 'appearance',
     title: 'Appearance',
     summary: 'Resolves a surface block into paint: fill, border, elevation, blur and ink.',

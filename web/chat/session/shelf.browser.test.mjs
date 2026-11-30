@@ -53,13 +53,17 @@ try {
         if (url === '/sessions') return { id: 'new-' + body.agent_id, agent_id: body.agent_id, title: 'New chat' };
         throw Error('Unscoped route ' + url);
       };
-      window.agents = async () => ({ agents: [{ id: 'shared_default', name: 'WebAgent', description: 'Default agent' }, { id: 'agent-b', name: 'Beta' }] });
+      window.agents = async () => ({ agents: [
+        { id: 'shared_default', name: 'WebAgent', description: 'Default agent', avatar_color: '#1D4ED8' },
+        { id: 'agent-b', name: 'Beta', avatar_color: '#15803D' },
+      ] });
       window.openIt = (withAgents = true) => openShelf({
         agentId: 'shared_default',
         current: 's1',
         trigger: document.getElementById('trigger'),
         request: window.request,
         agents: withAgents ? window.agents : null,
+        agentMeta: { name: 'WebAgent', avatar_color: '#1D4ED8' },
         startAgent: withAgents ? async (agent, item) => { window.started = { agent, item }; } : null,
         select: (item) => { window.selected = item; },
       });
@@ -68,11 +72,21 @@ try {
     // The heading is the agent filter: All agents first, then every agent this account can use.
     const filter = page.getByRole('button', { name: 'All agent sessions' });
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 2);
+    // Every row carries the stored agent colour and the agent name's first letter.
+    const firstAvatar = page.locator('.chat-shelf-row[data-id="s1"] .agent-placeholder-avatar');
+    const betaAvatar = page.locator('.chat-shelf-row[data-id="s2"] .agent-placeholder-avatar');
+    assert.equal(await firstAvatar.innerText(), 'W');
+    assert.equal(await firstAvatar.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(29, 78, 216)', 'the row uses the stored agent colour');
+    assert.equal(await betaAvatar.innerText(), 'B');
+    assert.equal(await betaAvatar.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(21, 128, 61)');
     await filter.click();
     await page.waitForSelector('.popover .chat-shelf-filter-option');
     assert.equal(await page.locator('.chat-shelf-filter-option').count(), 3, 'All agents and every usable agent are listed');
     assert.equal(await page.locator('.chat-shelf-filter-option').first().innerText(), 'All agents', 'All agents is first');
     assert.equal(await page.locator('.chat-shelf-filter-option[aria-checked="true"]').innerText(), 'All agents', 'All agents is the default');
+    // The filter's agent rows carry the same stored placeholder.
+    assert.equal(await page.locator('.chat-shelf-filter-option[data-agent="agent-b"] .agent-placeholder-avatar').innerText(), 'B');
+    assert.equal(await page.locator('.chat-shelf-filter-option[data-agent="agent-b"] .agent-placeholder-avatar').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(21, 128, 61)');
     assert.equal(await page.locator('.chat-shelf-row').count(), 2, 'every agent session is listed under All agents');
     // Choosing an agent narrows the list and marks the heading as filtered.
     await page.locator('.chat-shelf-filter-option', { hasText: 'Beta' }).click();
@@ -93,7 +107,9 @@ try {
     assert.equal(await page.locator('.chat-shelf-agent').count(), 2, 'every agent this account can use is listed');
     assert.equal(await newButton().evaluate((el) => getComputedStyle(el).webkitTapHighlightColor), 'rgba(0, 0, 0, 0)', 'the button carries no tap highlight');
     assert.equal(await page.locator('.chat-shelf-agent[aria-current="true"] .chat-shelf-agent-name').innerText(), 'WebAgent', 'the open agent is marked');
-    assert.equal(await page.locator('.chat-shelf-agent').nth(1).innerText(), 'Beta', 'an agent without a description keeps one line');
+    assert.equal(await page.locator('.chat-shelf-agent[data-agent="shared_default"] .agent-placeholder-avatar').innerText(), 'W');
+    assert.equal(await page.locator('.chat-shelf-agent[data-agent="shared_default"] .agent-placeholder-avatar').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(29, 78, 216)');
+    assert.equal(await page.locator('.chat-shelf-agent').nth(1).locator('.chat-shelf-agent-name').innerText(), 'Beta', 'an agent without a description keeps one line');
     // The popover stays inside the viewport at phone width.
     const box = await page.locator('.popover').boundingBox();
     assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= (touch ? 390 : 1280) + 1 && box.y + box.height <= (touch ? 844 : 900) + 1, 'the agent popover stays on screen ' + JSON.stringify(box));
@@ -113,6 +129,10 @@ try {
     await page.waitForSelector('.popover', { state: 'detached' });
     // A fixed-agent host (the widget) still starts a session directly.
     await page.evaluate(() => window.openIt(false));
+    await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 1);
+    // Without the roster, the host-supplied agent metadata still draws the open agent's mark.
+    assert.equal(await page.locator('.chat-shelf-row[data-id="s1"] .agent-placeholder-avatar').innerText(), 'W');
+    assert.equal(await page.locator('.chat-shelf-row[data-id="s1"] .agent-placeholder-avatar').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(29, 78, 216)');
     await newButton().click();
     await page.waitForFunction(() => window.selected !== null);
     assert.deepEqual(await page.evaluate(() => window.selected), { id: 'new-shared_default', agent_id: 'shared_default', title: 'New chat' });

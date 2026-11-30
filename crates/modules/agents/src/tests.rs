@@ -192,7 +192,7 @@ impl Fixture {
                 )
                 .await
                 .unwrap();
-            sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,metadata BLOB NOT NULL,revision INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
+            sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,metadata BLOB NOT NULL,revision INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,avatar_color TEXT NOT NULL DEFAULT '');
                 CREATE TABLE retained_work(id TEXT PRIMARY KEY,agent_id TEXT NOT NULL);").execute(&pool).await.unwrap();
             pools.insert(id, pool);
         }
@@ -213,11 +213,12 @@ impl Fixture {
         for id in ["shared_default", "foreign"] {
             let metadata = json!({"owner_id":if id=="foreign"{"other"}else{"owner"},"ability_revision":8,"member_access":{"visitor_access":false},"tool_output_policy":{"keep":"neighbor"}});
             sqlx::query(
-                "INSERT INTO agents VALUES(?,?,'','openai_subscription','','active',?,1,1,1)",
+                "INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at,avatar_color) VALUES(?,?,'','openai_subscription','','active',?,1,1,1,?)",
             )
             .bind(id)
             .bind(id)
             .bind(f.seal_agent_for(id, &metadata).unwrap())
+            .bind(crate::avatar::color_for(id))
             .execute(&f.pools[id])
             .await
             .unwrap();
@@ -477,6 +478,9 @@ async fn listing_filters_foreign_agents_and_projects_no_private_metadata() {
     assert_eq!(listed["agents"][0]["id"], "shared_default");
     assert!(listed["agents"][0].get("owner_id").is_none());
     assert!(listed["agents"][0].get("execution_modes").is_none());
+    assert!(listed["agents"][0]["avatar_color"]
+        .as_str()
+        .is_some_and(|color| color.starts_with('#') && color.len() == 7));
 }
 #[tokio::test]
 async fn metadata_reload_is_immediate_and_outer_transaction_rollback_is_preserved() {

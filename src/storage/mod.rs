@@ -472,7 +472,8 @@ impl Store {
             id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL,
             provider TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL,
             metadata BLOB NOT NULL, revision INTEGER NOT NULL,
-            created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+            created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+            avatar_color TEXT NOT NULL DEFAULT '');
             CREATE TABLE IF NOT EXISTS agent_connections(
             id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id),
             connection_type TEXT NOT NULL, section TEXT NOT NULL,
@@ -546,6 +547,7 @@ impl Store {
                 .execute(&mut *tx).await?;
         }
         tx.commit().await?;
+        webagent_agents::avatar::install(&self.agent_pool).await?;
         Ok(())
     }
     /// Abilities seeds absent connections without overriding saved choices.

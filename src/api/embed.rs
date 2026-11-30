@@ -310,17 +310,20 @@ pub(super) async fn descriptor(
         return Err(denied());
     }
     widget_serves(&app, &id).await?;
-    let name: Option<String> = sqlx::query_scalar("SELECT name FROM agents WHERE id=?")
-        .bind(&id)
-        .fetch_optional(&admin_agent_view(&app, &id).await?.store.agent_pool)
-        .await
-        .map_err(anyhow::Error::from)?;
+    let agent: Option<(String, String)> =
+        sqlx::query_as("SELECT name,avatar_color FROM agents WHERE id=?")
+            .bind(&id)
+            .fetch_optional(&admin_agent_view(&app, &id).await?.store.agent_pool)
+            .await
+            .map_err(anyhow::Error::from)?;
+    let name = agent.as_ref().map(|(name, _)| name.clone());
+    let avatar_color = agent.map(|(_, color)| color).unwrap_or_default();
     // The public descriptor deliberately exposes only what the widget draws: its own profile of
     // chat-widget.json and of each chat file, resolved for this agent. No chat_common, so server
     // behaviour such as the execution mode never reaches an anonymous visitor.
     let (widget, web_chat) = widget_files(&app, &id).await?;
     let mut response = Json(json!({
-        "agent": {"id": id, "name": name},
+        "agent": {"id": id, "name": name, "avatar_color": avatar_color},
         "config": config["config"],
         "widget": widget,
         "web_chat": web_chat,
@@ -1723,6 +1726,9 @@ mod tests {
             );
         }
         assert_eq!(body["agent"]["id"], "shared_default");
+        assert!(body["agent"]["avatar_color"]
+            .as_str()
+            .is_some_and(|color| color.starts_with('#') && color.len() == 7));
         assert!(body["widget"]["window"].is_object() && body["widget"]["launcher"].is_object());
         assert!(body["web_chat"]["chat-footer.json"].is_object());
         assert!(body["web_chat"].get("chat-widget.json").is_none());

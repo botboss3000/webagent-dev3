@@ -11,6 +11,7 @@ import { renderToolOutputPolicy } from './tool-output-policy.js';
 import { renderChatCustomization } from './chat-customization.js';
 import { renderAppearance } from './appearance.js';
 import { createConfigList, createLongTextRow, createSelectRow, createTextRow } from '../../../ui-components/shared/config-rows/config-rows.js';
+import { agentColor, agentInitial } from '../../../components/agent-avatar/agent-avatar.js';
 
 const ICONS = {
   profile: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
@@ -91,7 +92,15 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   const card = document.createElement('div');
   card.className = 'identity-profile';
   card.innerHTML = '<span class="identity-avatar" aria-hidden="true"></span><span class="identity-profile-text"><span class="identity-profile-name"></span><span class="identity-profile-sub"></span></span>';
-  card.querySelector('.identity-avatar').textContent = (agent.name || 'Agent').trim().split(/\s+/).map(word => word[0]).join('').slice(0, 2).toUpperCase();
+  // The same stored placeholder the sidebar and session lists use.
+  const paintIdentity = () => {
+    const avatar = card.querySelector('.identity-avatar');
+    const color = agentColor(agent.avatar_color);
+    avatar.textContent = agentInitial(agent.name);
+    avatar.style.background = color || '';
+    avatar.style.color = color ? '#fff' : '';
+  };
+  paintIdentity();
   const profileName = card.querySelector('.identity-profile-name');
   profileName.textContent = agent.name || 'Unnamed agent';
   card.querySelector('.identity-profile-sub').textContent = 'Agent · ' + agentId;
@@ -104,6 +113,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
       await saveField('name', name);
       if(nameRow.getValue().trim() === name) nameRow.setValue(agent.name);
       profileName.textContent = agent.name || 'Unnamed agent';
+      paintIdentity();
     }});
   nameRow.control.dataset.field = 'name';
   const descriptionRow = createLongTextRow(profileList, {title:'Description', value:agent.description||'', placeholder:'Describe what this agent is for…',

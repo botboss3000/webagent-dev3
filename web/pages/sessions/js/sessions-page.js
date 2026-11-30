@@ -20,6 +20,7 @@ import { _esc,_escAttr,_fmtTime,_formatRelativeTime,positionKebabPopup,icon,clau
 import { advanceDeleteBtn,resetDeleteBtn } from './delete-control.js';
 import { openStoragePanel,usedPercent } from './storage-panel.js';
 import { bindSessionMenu,openSessionMenu } from '../../../components/session-menu/session-menu.js';
+import { agentAvatarHtml } from '../../../components/agent-avatar/agent-avatar.js';
 import { loadViewerConfig,getColumns,getGutterConfig,getDataSources,getBreakpointRules,getHiddenColumns,getStickyTotalWidth,respHideClass } from './column-config.js';
 
 export function mountSessions(host, options) {
@@ -1064,7 +1065,10 @@ function _renderAgentCell(row, isSession, isAuto) {
   const agentLabel = isSession ? (row.agent_name || row.agent_id || '—') : (row._agentName || row._agentId || '—');
   let deviceBadge = '';
   if (isSession && row.device_label) deviceBadge = '<span class="sess-device-badge" title="Ran on device: ' + _esc(row.device_label) + '"><i data-lucide="monitor" style="width:11px;height:11px;"></i>' + _esc(row.device_label) + '</span>';
-  return '<td class="col-agent"><span class="sess-agent-badge">' + _agentIconHtml(iconName, engine, '12px') + _esc(agentLabel) + '</span>' + deviceBadge + '</td>';
+  const avatar = isSession
+    ? agentAvatarHtml({ name: row.agent_name || row.agent_id, avatar_color: row.agent_avatar }, 12)
+    : _agentIconHtml(iconName, engine, '12px');
+  return '<td class="col-agent"><span class="sess-agent-badge">' + avatar + _esc(agentLabel) + '</span>' + deviceBadge + '</td>';
 }
 
 function _renderTitleCell(row, colId, depth, isSession, isAuto, childrenOf) {
@@ -1083,11 +1087,12 @@ function _renderTitleCell(row, colId, depth, isSession, isAuto, childrenOf) {
     const kids = childrenOf ? (childrenOf.get(row.session_id) || []) : [];
     const childCount = kids.length;
     const avatarClasses = 'session-row-agent-icon sess-title-agent-slot' + (row.main_chat === true ? ' session-row-agent-main' : row.pinned ? ' sess-title-agent-warning' : '') + (isLive(row) ? ' session-row-agent-running' : '');
+    const avatarMark = agentAvatarHtml({ name: row.agent_name || row.agent_id, avatar_color: row.agent_avatar }, 18);
     if (childCount > 0 && !row._cross) {
       const open = _expandedGroups.has(row.session_id);
-      inner = '<button type="button" class="' + avatarClasses + ' sess-title-agent-toggle" data-session-id="' + _esc(row.session_id) + '" title="' + (open ? 'Collapse' : 'Expand') + ' ' + childCount + ' subagent' + (childCount === 1 ? '' : 's') + '" aria-label="' + (open ? 'Collapse' : 'Expand') + ' ' + childCount + ' subagent' + (childCount === 1 ? '' : 's') + '" aria-expanded="' + (open ? 'true' : 'false') + '">' + _agentIconHtml(row.agent_icon, row.agent_engine, '12px') + '</button>' + inner;
+      inner = '<button type="button" class="' + avatarClasses + ' sess-title-agent-toggle" data-session-id="' + _esc(row.session_id) + '" title="' + (open ? 'Collapse' : 'Expand') + ' ' + childCount + ' subagent' + (childCount === 1 ? '' : 's') + '" aria-label="' + (open ? 'Collapse' : 'Expand') + ' ' + childCount + ' subagent' + (childCount === 1 ? '' : 's') + '" aria-expanded="' + (open ? 'true' : 'false') + '">' + avatarMark + '</button>' + inner;
     } else {
-      inner = '<span class="' + avatarClasses + '">' + _agentIconHtml(row.agent_icon, row.agent_engine, '12px') + '</span>' + inner;
+      inner = '<span class="' + avatarClasses + '">' + avatarMark + '</span>' + inner;
     }
   }
   if (depth > 0 && isSession) {

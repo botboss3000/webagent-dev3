@@ -21,11 +21,16 @@ let browser;try{
    throw Error('Unexpected '+url);
   };
   const {mountSessions}=await import('/web/pages/sessions/js/sessions-page.js');
-  window.fixture={host,rows,writes,opens,calls,setFailB:v=>{failB=v;},controller:mountSessions(host,{request,userId:'fixture',roster:[{id:'one',name:'Agent One'},{id:'two',name:'Agent Two'}],getSessionId:()=>null,open:id=>opens.push(id),changed:()=>{}})};
+  window.fixture={host,rows,writes,opens,calls,setFailB:v=>{failB=v;},controller:mountSessions(host,{request,userId:'fixture',roster:[{id:'one',name:'Agent One',avatar_color:'#B91C1C'},{id:'two',name:'Agent Two',avatar_color:'#15803D'}],getSessionId:()=>null,open:id=>opens.push(id),changed:()=>{}})};
   await new Promise(r=>setTimeout(r,300));
   return {titles:[...host.querySelectorAll('.session-row-title-label')].map(n=>n.textContent),display:getComputedStyle(host).display};
  });
  assert.deepEqual(result.titles,['Alpha','Beta']);assert.equal(result.display,'flex');
+ // The session's title and agent cells draw the same stored placeholder.
+ const titleAvatar=page.locator('tr[data-session-id="a"] .session-row-agent-icon .agent-placeholder-avatar');
+ assert.equal(await titleAvatar.innerText(),'A');
+ assert.equal(await titleAvatar.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(185, 28, 28)');
+ assert.equal(await page.locator('tr[data-session-id="b"] .session-row-agent-icon .agent-placeholder-avatar').innerText(),'A');
  assert.equal(await page.locator('td.col-tokens_in').first().innerText(),'0');assert.equal(await page.locator('td.col-cost').first().innerText(),'$0.000000');
  if(await page.locator('[data-sessions-footer-gutter]').getAttribute('aria-pressed')!=='true')await page.locator('[data-sessions-footer-gutter]').click();
  // Keyboard select must not open a chat or write a read cursor.

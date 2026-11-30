@@ -55,7 +55,7 @@ function startServer(admin, missing = []) {
       return send(200, JSON.stringify({ is_admin: admin, user_id: 'fixture', csrf_token: 'fixture' }));
     }
     if (url.pathname === '/api/v3/models/agents') {
-      return send(200, JSON.stringify({ agents: [{ id: 'fixture-agent', name: 'Fixture Agent', owned: true }] }));
+      return send(200, JSON.stringify({ agents: [{ id: 'fixture-agent', name: 'Fixture Agent', avatar_color: '#4338CA', owned: true }] }));
     }
     // The shell reads its geometry from here; the fixture serves it so the measured
     // values come from config, not from CSS fallbacks.
@@ -248,6 +248,10 @@ for (const viewport of VIEWPORTS) {
         const agentLabels = await page.$$eval('.nav-item .nav-label', (nodes) => nodes.map((node) => node.textContent));
         assert.ok(agentLabels.includes('Fixture Agent'), 'agent from /api/v3/models/agents is listed');
         assert.ok(agentLabels.includes('New agent'), 'New agent entry is listed');
+        // The sidebar's agent mark is the letter on the colour stored with that agent.
+        const fixtureNav = page.locator('.nav-item').filter({ hasText: 'Fixture Agent' });
+        assert.equal(await fixtureNav.locator('.nav-avatar').innerText(), 'F');
+        assert.equal(await fixtureNav.locator('.nav-avatar').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(67, 56, 202)', 'the sidebar uses the stored agent colour');
 
         // The shell is header, empty body and footer: three regions, nothing else.
         assert.equal(await page.locator('.content-head').count(), 1, 'one content header');

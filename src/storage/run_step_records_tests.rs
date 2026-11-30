@@ -292,7 +292,7 @@ async fn a_store_scoped_to_an_agent_is_reused_only_for_that_agent() {
     let pool = crate::agent_storage::open_agent_pool(&store.root, id)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO agents VALUES(?,?,'','openai_subscription','','active',?,1,1,1)")
+    sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES(?,?,'','openai_subscription','','active',?,1,1,1)")
         .bind(id)
         .bind(id)
         .bind(store.seal(&json!({"owner_id":"admin"})).unwrap())
