@@ -76,6 +76,16 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   try { me = transport.me || await request('/auth/me'); } catch { transcript.showStatus('Sign in to open this chat.'); return () => {}; }
   await Promise.all(LIBRARIES.map(loadScript));
   const session = chosen || await findMainChat(request, agentId);
+  // Keep the open session in the address bar in the signed-in browser, as the legacy app did,
+  // so a reload restores the same conversation. The embed widget has no address bar of its own.
+  if (!transport?.request) {
+    try {
+      const url = new URL(location.href);
+      if (session?.id) url.searchParams.set('session_id', session.id);
+      else url.searchParams.delete('session_id');
+      history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+    } catch {}
+  }
   if (!session) {
     // Nothing to attach to yet: the first send creates a session and attaches to it.
     if (transport.request || !surface.attachChat) return () => {};

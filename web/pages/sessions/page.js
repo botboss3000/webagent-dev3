@@ -26,7 +26,7 @@ export async function start(mount) {
     roster: Array.isArray(agents) ? agents : agents.agents || [],
     getSessionId: () => null,
     isCurrent: () => true,
-    open: (id) => { window.location.href = '/app?session_id=' + encodeURIComponent(id); },
+    open: (id) => { window.location.href = '/app?session_id=' + encodeURIComponent(id) + '#/sessions'; },
     changed: () => window.dispatchEvent(new Event('v3:sessions-changed')),
   });
 }

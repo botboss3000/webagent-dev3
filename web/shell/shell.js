@@ -418,12 +418,20 @@ async function boot() {
     window.__boot?.reveal();
     return;
   }
-  // An old /app link becomes this shell's route; its session or invitation waits for the chat.
+  // An old /app link (or a deep link) becomes this shell's route; its session or invitation waits for
+  // the chat. The session id and any invitation stay in the address bar so a reload restores them.
   const legacy = legacyRoute(window.location.href);
   if (legacy) {
     if (legacy.sessionId) window.__webagentOpenSession = legacy.sessionId;
     if (legacy.invite) window.__webagentInvite = legacy.invite;
-    history.replaceState(history.state, '', window.location.pathname + (legacy.hash || window.location.hash));
+    const url = new URL(window.location.href);
+    if (legacy.sessionId) url.searchParams.set('session_id', legacy.sessionId);
+    if (legacy.invite) url.searchParams.set('chat_invite', legacy.invite);
+    const hash = legacy.hash || window.location.hash || '#/sessions';
+    history.replaceState(history.state, '', url.pathname + url.search + hash);
+  } else if (!window.location.hash) {
+    // A bare /app keeps its default page in the address bar so the route survives a reload.
+    history.replaceState(history.state, '', window.location.pathname + window.location.search + '#/sessions');
   }
   drawLucideIcons();
   void installPress();

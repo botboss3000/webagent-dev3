@@ -182,6 +182,12 @@ async function requestedSession() {
   try {
     if (invite) {
       const redeemed = await api('/chat-invitations/redeem', 'POST', { token: invite, client_request_id: crypto.randomUUID() });
+      try {
+        const url = new URL(location.href);
+        url.searchParams.delete('chat_invite');
+        url.searchParams.set('session_id', redeemed.session_id);
+        history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+      } catch {}
       return { id: redeemed.session_id };
     }
     if (id) {
@@ -244,6 +250,13 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   const request = transport?.request || api;
   const meta = agentMeta || await agentIdentity(request, agentId);
   const attach = (chosen) => {
+    // Keep the open session in the address bar, as the legacy app did, so a reload restores it.
+    try {
+      const url = new URL(location.href);
+      if (chosen?.id) url.searchParams.set('session_id', chosen.id);
+      else url.searchParams.delete('session_id');
+      history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+    } catch {}
     host.disconnectChat?.();
     host.disconnectChat = null;
     return connectSession(host, agentId, chosen, transport || {})
