@@ -1024,7 +1024,7 @@
     },
     {
       "id": "web.frame.fill",
-      "description": "Colour of the chat panel frame behind the messages.",
+      "description": "Colour of the empty frame behind the chat content only. Use web.theme.colour to repaint the whole chat panel.",
       "type": "colour",
       "pointer": "/components/frame/{layer}/surface/fill",
       "overlay_pointer": "/frame/{layer}/surface/fill",
@@ -1625,6 +1625,309 @@
         "look"
       ],
       "bounds": "validator"
+    },
+    {
+      "id": "web.theme.colour",
+      "description": "Colour theme of the whole chat panel: background, message bubbles, message box, header buttons and activity rows all follow it. Use this when the user asks to change the chat colour or background without naming one part.",
+      "type": "colour",
+      "pointer": "/components/theme/{layer}/theme/colour",
+      "overlay_pointer": "/theme/{layer}/theme/colour",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make the chat green",
+        "change the chat background to pink in light mode and violet in dark",
+        "theme the chat navy"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.theme.ink",
+      "description": "Text colour base for the whole chat panel (ink). Default auto picks black or white by contrast.",
+      "type": "colour",
+      "pointer": "/components/theme/{layer}/theme/ink",
+      "overlay_pointer": "/theme/{layer}/theme/ink",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make chat text dark",
+        "use white text on the themed chat"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.theme.brand",
+      "description": "Accent/brand colour base for the whole chat panel. Default derives from ink.",
+      "type": "colour",
+      "pointer": "/components/theme/{layer}/theme/brand",
+      "overlay_pointer": "/theme/{layer}/theme/brand",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make accents follow the theme"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.theme.font",
+      "description": "Font family for all text in the chat panel.",
+      "type": "enum",
+      "pointer": "/components/theme/{layer}/theme/font/family",
+      "overlay_pointer": "/theme/{layer}/theme/font/family",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "use a serif font",
+        "make the chat use Inter"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator",
+      "enum": [
+        "system",
+        "inter",
+        "serif",
+        "rounded",
+        "mono"
+      ]
+    },
+    {
+      "id": "web.theme.font_mono",
+      "description": "Monospace font for code in the chat panel.",
+      "type": "enum",
+      "pointer": "/components/theme/{layer}/theme/font/mono",
+      "overlay_pointer": "/theme/{layer}/theme/font/mono",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "use JetBrains Mono for code"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator",
+      "enum": [
+        "system",
+        "inter",
+        "serif",
+        "rounded",
+        "mono"
+      ]
+    },
+    {
+      "id": "web.theme.font_scale",
+      "description": "Font size scale for all text in the chat panel (0.8 to 1.4).",
+      "type": "number",
+      "pointer": "/components/theme/{layer}/theme/font/scale",
+      "overlay_pointer": "/theme/{layer}/theme/font/scale",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make chat text larger",
+        "scale chat font to 1.2"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator",
+      "min": 0.8,
+      "max": 1.4
+    },
+    {
+      "id": "web.theme.strength_lift",
+      "description": "Strength of the lift mix in the chat theme (0 to 60 percent).",
+      "type": "integer",
+      "pointer": "/components/theme/{layer}/theme/strength/lift",
+      "overlay_pointer": "/theme/{layer}/theme/strength/lift",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make panels subtler (lift)"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator",
+      "min": 0,
+      "max": 60,
+      "unit": "%"
+    },
+    {
+      "id": "web.theme.strength_tint",
+      "description": "Strength of the tint mix in the chat theme (0 to 60 percent).",
+      "type": "integer",
+      "pointer": "/components/theme/{layer}/theme/strength/tint",
+      "overlay_pointer": "/theme/{layer}/theme/strength/tint",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make panels subtler (tint)"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator",
+      "min": 0,
+      "max": 60,
+      "unit": "%"
+    },
+    {
+      "id": "web.theme.strength_border",
+      "description": "Strength of the border mix in the chat theme (0 to 60 percent).",
+      "type": "integer",
+      "pointer": "/components/theme/{layer}/theme/strength/border",
+      "overlay_pointer": "/theme/{layer}/theme/strength/border",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make panels subtler (border)"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator",
+      "min": 0,
+      "max": 60,
+      "unit": "%"
+    },
+    {
+      "id": "web.theme.strength_muted",
+      "description": "Strength of the muted mix in the chat theme (0 to 60 percent).",
+      "type": "integer",
+      "pointer": "/components/theme/{layer}/theme/strength/muted",
+      "overlay_pointer": "/theme/{layer}/theme/strength/muted",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make panels subtler (muted)"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator",
+      "min": 0,
+      "max": 60,
+      "unit": "%"
     }
   ]
 }

@@ -13,6 +13,130 @@ import { paintSurface } from '../components/appearance/appearance.js';
 import { AGENT_FILES, SHARED_FILES, agentStylesOf, loadChatConfig, refreshChatConfig } from '../components/chat-config/chat-config.js';
 import { lookAction } from './core/look-update.js';
 
+const FONT_STACKS = {
+  system: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
+  inter: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+  serif: "Georgia, 'Times New Roman', Times, serif",
+  rounded: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+  mono: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+};
+const TONES = { page:'--bg-0', elev:'--bg-elev', tint:'--bg-tint', tint_2:'--bg-tint-2', tint_strong:'--bg-tint-strong', accent:'--accent', accent_soft:'--accent-soft', danger:'--danger' };
+
+function luminanceOfHex(hex) {
+  try {
+    const c = hex.trim();
+    let r,g,b;
+    if (/^#([0-9a-f]{3})$/i.test(c)) { r=parseInt(c[1]+c[1],16); g=parseInt(c[2]+c[2],16); b=parseInt(c[3]+c[3],16); }
+    else if (/^#([0-9a-f]{6})$/i.test(c)) { r=parseInt(c.slice(1,3),16); g=parseInt(c.slice(3,5),16); b=parseInt(c.slice(5,7),16); }
+    else return null;
+    const ch = (v) => { const x=v/255; return x<=0.03928? x/12.92 : Math.pow((x+0.055)/1.055,2.4); };
+    return 0.2126*ch(r)+0.7152*ch(g)+0.0722*ch(b);
+  } catch { return null; }
+}
+
+function resolveThemeColour(value, dark) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string') {
+    if (TONES[value]) return null; // tone: leave as token? handle separately
+    // named colour? try as css colour
+    return value;
+  }
+  if (value && typeof value === 'object') {
+    return dark ? value.dark : value.light;
+  }
+  return null;
+}
+
+function applyChatTheme(host, theme) {
+  if (!host) return;
+  const t = theme || {};
+  // remove previous
+  const props = ['--bg-0','--fg-1','--brand','--palette-lift','--palette-tint','--palette-border','--palette-muted','--font-sans','--font-mono','--font-scale'];
+  // determine dark mode
+  const dark = !document.body.classList.contains('light-mode');
+  const colour = t.colour;
+  let bg0 = null;
+  let isTone = false;
+  if (colour !== null && colour !== undefined) {
+    if (typeof colour === 'string') {
+      if (TONES[colour]) { isTone = true; bg0 = null; }
+      else { bg0 = colour; }
+    } else if (colour && typeof colour === 'object') {
+      bg0 = dark ? colour.dark : colour.light;
+    }
+  }
+  if (bg0 === null && !isTone && (colour === null || colour === undefined)) {
+    // no theme colour: remove scope
+    host.removeAttribute('data-palette');
+    for (const p of props) host.style.removeProperty(p);
+    // font still may apply? If colour null but font set, apply font only without palette
+  }
+  // Apply palette if colour present
+  const hasColour = (colour !== null && colour !== undefined);
+  if (hasColour) {
+    host.setAttribute('data-palette', '');
+    if (isTone) {
+      // map tone to outer token
+      host.style.setProperty('--bg-0', `var(${TONES[colour]})`);
+    } else if (bg0) {
+      host.style.setProperty('--bg-0', bg0);
+    }
+    // ink
+    let ink = t.ink;
+    if (ink === null || ink === undefined || ink === 'auto' || ink === 'inherit') {
+      const lum = bg0 ? luminanceOfHex(bg0) : null;
+      const auto = (lum === null) ? (dark ? '#ffffff' : '#000000') : (lum < 0.5 ? '#ffffff' : '#000000');
+      // only set if auto/inherit/null; if inherit leave unset
+      if (ink === null || ink === undefined || ink === 'auto') host.style.setProperty('--fg-1', auto);
+      else host.style.removeProperty('--fg-1');
+    } else if (ink === 'theme') {
+      host.style.setProperty('--fg-1', dark ? '#ffffff' : '#000000');
+    } else {
+      const v = (typeof ink === 'object') ? (dark ? ink.dark : ink.light) : ink;
+      if (v) host.style.setProperty('--fg-1', v);
+    }
+    // brand
+    let brand = t.brand;
+    if (brand === null || brand === undefined) {
+      // derive from ink
+      const inkVal = host.style.getPropertyValue('--fg-1').trim() || (dark ? '#ffffff' : '#000000');
+      host.style.setProperty('--brand', inkVal);
+    } else {
+      const v = (typeof brand === 'object') ? (dark ? brand.dark : brand.light) : brand;
+      if (v) host.style.setProperty('--brand', v);
+    }
+    // strength
+    const st = t.strength || {};
+    const map = { lift:'--palette-lift', tint:'--palette-tint', border:'--palette-border', muted:'--palette-muted' };
+    for (const [k, css] of Object.entries(map)) {
+      const v = st[k];
+      if (typeof v === 'number') host.style.setProperty(css, v + '%');
+      else host.style.removeProperty(css);
+    }
+  } else {
+    // no colour: still maybe remove palette; but if font only, keep font
+    // Remove palette props that were set
+    if (!hasColour) {
+      // keep data-palette? remove
+      host.removeAttribute('data-palette');
+      host.style.removeProperty('--bg-0');
+      host.style.removeProperty('--fg-1');
+      host.style.removeProperty('--brand');
+      for (const css of ['--palette-lift','--palette-tint','--palette-border','--palette-muted']) host.style.removeProperty(css);
+    }
+  }
+  host._chatTheme = t;
+  // font
+  const f = t.font || {};
+  if (f.family && FONT_STACKS[f.family]) host.style.setProperty('--font-sans', FONT_STACKS[f.family]);
+  else host.style.removeProperty('--font-sans');
+  if (f.mono && FONT_STACKS[f.mono]) host.style.setProperty('--font-mono', FONT_STACKS[f.mono]);
+  else host.style.removeProperty('--font-mono');
+  if (typeof f.scale === 'number') host.style.setProperty('--font-scale', String(f.scale));
+  else host.style.removeProperty('--font-scale');
+  // reapply on theme toggle
+}
+
 const PARTIAL = new URL(`./chat.html?v=${WEB_ASSET_VERSION}`, import.meta.url);
 // The agent whose look the default (agent-less) mount shows.
 const DEFAULT_AGENT = 'shared_default';
@@ -99,6 +223,11 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   // per profile (chat-shell.json widths): transcript column, header and composer.
   const config = await loadChatConfig('chat-shell.json', { agent: configAgent, profile });
   await paintSurface(host, config.surface || { style: 'plain' }, agentStylesOf(config));
+  applyChatTheme(host, config.theme);
+  if (!host._chatThemeObserver) {
+    host._chatThemeObserver = new MutationObserver(() => applyChatTheme(host, host._chatTheme));
+    host._chatThemeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  }
   const widths = config.widths || {};
   for (const [key, name] of [['content_max_width', '--chat-content-max-width'],
     ['header_max_width', '--chat-header-max-width'], ['footer_max_width', '--chat-footer-max-width']]) {

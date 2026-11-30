@@ -48,6 +48,8 @@ const SURFACE_KEYS: [&str; 14] = [
 ];
 /// Non-surface keys whose value is a colour and gets the exact colour grammar.
 const COLOUR_LEAVES: [&str; 2] = ["background", "accent"];
+/// Font keys the chat theme may name; must match `config/web/fonts.json`.
+const FONT_KEYS: [&str; 5] = ["system", "inter", "serif", "rounded", "mono"];
 const MAX_STRING_CHARS: usize = 200;
 const MAX_STYLES: usize = 16;
 const MAX_ARRAY_ITEMS: usize = 64;
@@ -598,6 +600,10 @@ fn check_component(
                 )));
             }
             let inherited = inherited.as_ref().and_then(|inherited| inherited.get(key));
+            if name == "theme" && key == "theme" {
+                check_theme(&format!("{name}.{layer_name}.{key}"), value)?;
+                continue;
+            }
             check_value(
                 context,
                 &format!("{name}.{layer_name}.{key}"),
@@ -606,6 +612,85 @@ fn check_component(
                 value,
                 &known,
             )?;
+        }
+    }
+    Ok(())
+}
+
+/// Validate the `theme` component block (colour/ink/brand/strength/font).
+fn check_theme(path: &str, value: &Value) -> Check<()> {
+    if value.is_null() {
+        return Ok(());
+    }
+    let obj = value
+        .as_object()
+        .ok_or_else(|| Invalid::new(format!("{path} must be an object")))?;
+    for (key, val) in obj {
+        let at = format!("{path}.{key}");
+        match key.as_str() {
+            "colour" | "ink" | "brand" => {
+                if val.is_null() {
+                    continue;
+                }
+                check_colour(&at, val, key == "ink")?;
+            }
+            "strength" => {
+                if val.is_null() {
+                    continue;
+                }
+                let so = val
+                    .as_object()
+                    .ok_or_else(|| Invalid::new(format!("{at} must be an object")))?;
+                for (sk, sv) in so {
+                    let sat = format!("{at}.{sk}");
+                    match sk.as_str() {
+                        "lift" | "tint" | "border" | "muted" => {
+                            if sv.is_null() {
+                                continue;
+                            }
+                            number_between(&sat, sv, 0.0, 60.0)?;
+                        }
+                        _ => return Err(Invalid::new(format!("{sat} is not a strength setting"))),
+                    }
+                }
+            }
+            "font" => {
+                if val.is_null() {
+                    continue;
+                }
+                let fo = val
+                    .as_object()
+                    .ok_or_else(|| Invalid::new(format!("{at} must be an object")))?;
+                for (fk, fv) in fo {
+                    let fat = format!("{at}.{fk}");
+                    match fk.as_str() {
+                        "family" | "mono" => {
+                            if fv.is_null() {
+                                continue;
+                            }
+                            let text = fv
+                                .as_str()
+                                .ok_or_else(|| Invalid::new(format!("{fat} must be a string")))?;
+                            if !FONT_KEYS.contains(&text) {
+                                return Err(Invalid::new(format!(
+                                    "{fat} must be one of {}",
+                                    FONT_KEYS.join(", ")
+                                )));
+                            }
+                        }
+                        "scale" => {
+                            if fv.is_null() {
+                                continue;
+                            }
+                            number_between(&fat, fv, 0.8, 1.4)?;
+                        }
+                        _ => return Err(Invalid::new(format!("{fat} is not a font setting"))),
+                    }
+                }
+            }
+            _ => {
+                return Err(Invalid::new(format!("{at} is not a theme setting")));
+            }
         }
     }
     Ok(())
@@ -1117,6 +1202,71 @@ fn tone_rgb(tone: &str, dark: bool) -> Option<[f64; 3]> {
         "danger" => pick([220.0, 38.0, 38.0], [239.0, 68.0, 68.0]),
         _ => None,
     }
+}
+
+/// Mix two sRGB colours in Oklab space: `b_weight` (0..=1) is the share of `b`.
+pub fn oklab_mix(a: [f64; 3], b: [f64; 3], b_weight: f64) -> [f64; 3] {
+    let w = b_weight.clamp(0.0, 1.0);
+    let la = srgb_to_oklab(a);
+    let lb = srgb_to_oklab(b);
+    let mixed = [
+        la[0] * (1.0 - w) + lb[0] * w,
+        la[1] * (1.0 - w) + lb[1] * w,
+        la[2] * (1.0 - w) + lb[2] * w,
+    ];
+    oklab_to_srgb(mixed)
+}
+
+fn srgb_to_oklab(rgb: [f64; 3]) -> [f64; 3] {
+    // sRGB -> linear
+    let lin = |v: f64| {
+        let c = v / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let r = lin(rgb[0]);
+    let g = lin(rgb[1]);
+    let b = lin(rgb[2]);
+    // linear sRGB -> LMS
+    let l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b;
+    let m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b;
+    let s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b;
+    // cube root
+    let l_ = l.cbrt();
+    let m_ = m.cbrt();
+    let s_ = s.cbrt();
+    // LMS -> Oklab
+    [
+        0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
+        1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+        0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_,
+    ]
+}
+
+fn oklab_to_srgb(lab: [f64; 3]) -> [f64; 3] {
+    let l_ = lab[0] + 0.3963377774 * lab[1] + 0.2158037573 * lab[2];
+    let m_ = lab[0] - 0.1055613458 * lab[1] - 0.0638541728 * lab[2];
+    let s_ = lab[0] - 0.0894841775 * lab[1] - 1.2914855480 * lab[2];
+    let l = l_ * l_ * l_;
+    let m = m_ * m_ * m_;
+    let s = s_ * s_ * s_;
+    // LMS -> linear sRGB
+    let r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+    let g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+    let b = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+    let enc = |v: f64| {
+        let c = v.clamp(0.0, 1.0);
+        let out = if c <= 0.0031308 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        };
+        (out * 255.0).round()
+    };
+    [enc(r), enc(g), enc(b)]
 }
 
 fn channel(value: f64) -> f64 {

@@ -1,9 +1,16 @@
 {
   "_instructions": "Chat shell: how each mount shows the chat. chat_is: column (docked beside the page), page (its own route) or embed. narrow_follows_mobile: a narrow window hands this mount over to the mobile profile. column sets the docked width (default, minimum, flex basis) and whether the divider drags; divider sizes its hit area and grip; breakpoints.mobile_px is where the phone layout starts and column_clamp_px where the column stops shrinking. A surface block (appearance keys) paints the chat column; without one it is plain. widths caps the chat's regions, as the old chat did: content_max_width (the transcript column), header_max_width and footer_max_width (the composer), each a CSS length; mobile sets them to 100%.",
   "version": 1,
-  "components": { "frame": ["surface"] },
+  "components": { "frame": ["surface"], "theme": ["theme"] },
   "common": {
     "surface": { "style": "plain" },
+    "theme": {
+      "colour": null,
+      "ink": null,
+      "brand": null,
+      "strength": { "lift": null, "tint": null, "border": null, "muted": null },
+      "font": { "family": null, "mono": null, "scale": 1 }
+    },
     "column": {
       "default_width_px": 380,
       "min_width_px": 250,

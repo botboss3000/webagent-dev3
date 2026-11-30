@@ -86,6 +86,7 @@
   /* Typography — system stacks, no vendored font files */
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  --font-scale: 1;
 
   /* Page spacing: the main content's inset from its edges, and the sidebar's inset with the
      inner padding of its rows. The chat panel takes its own spacing from its config instead. */
@@ -256,8 +257,8 @@ button {
    step up in type. Only the touch minimum moves a lot: type steps by one pixel, because 44px
    is a hit-target rule, not a typography scale. */
 :root {
-  --font-body: 14px;
-  --font-small: 12px;
+  --font-body: calc(14px * var(--font-scale, 1));
+  --font-small: calc(12px * var(--font-scale, 1));
   --chip-height: 28px;
   --chip-pad-x: 10px;
   --chip-pad-y: 4px;
@@ -266,8 +267,8 @@ button {
 }
 
 [data-pointer="coarse"] {
-  --font-body: 15px;
-  --font-small: 13px;
+  --font-body: calc(15px * var(--font-scale, 1));
+  --font-small: calc(13px * var(--font-scale, 1));
   --chip-height: 32px;
   --chip-pad-x: 12px;
   --chip-pad-y: 6px;
