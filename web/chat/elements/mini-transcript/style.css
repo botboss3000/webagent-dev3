@@ -17,7 +17,7 @@
   border: var(--border-width) solid var(--border);
   background: color-mix(in srgb, var(--bg-2) 78%, transparent);
 }
-.v2-activity-body .v2-mini-content { font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.v2-activity-body .v2-mini-content { font-size: calc(12px * var(--font-scale, 1)); line-height: 1.45; overflow-wrap: anywhere; }
 .v2-activity-body .v2-mini-content > :first-child { margin-top: 0; }
 .v2-activity-body .v2-mini-content > :last-child { margin-bottom: 0; }
 .v2-activity-body .v2-mini-content[hidden],
@@ -30,7 +30,7 @@
 }
 .v2-activity-body .turn-gutter-btn:hover { color: var(--accent); background: var(--bg-tint); }
 .v2-activity-body button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.v2-activity-body .v2-mini-time { font-size: 10px; color: var(--fg-3); margin-right: auto; }
+.v2-activity-body .v2-mini-time { font-size: calc(10px * var(--font-scale, 1)); color: var(--fg-3); margin-right: auto; }
 .v2-activity-body summary { cursor: pointer; padding: 6px 0; overflow-wrap: anywhere; }
 .v2-activity-body .v2-mini-tool { padding: 4px 14px; background: var(--bg-tint); }
 /* A build or background notice joins a cluster's transcript as a compact row. */
@@ -41,9 +41,9 @@
 .v2-activity-body .v2-mini-section-head { display: flex; align-items: center; justify-content: space-between; color: var(--fg-3); }
 .v2-activity-body pre {
   white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono);
-  font-size: 11px; margin: 6px 0 12px; max-width: 100%;
+  font-size: calc(11px * var(--font-scale, 1)); margin: 6px 0 12px; max-width: 100%;
 }
-.v2-activity-body .v2-mini-diagnostics { color: var(--fg-3); font-size: 10px; }
+.v2-activity-body .v2-mini-diagnostics { color: var(--fg-3); font-size: calc(10px * var(--font-scale, 1)); }
 .v2-activity-body .v2-mini-nav {
   position: sticky; top: 6px; z-index: 3; display: flex; justify-content: flex-end;
   gap: 2px; height: 0; padding-right: 6px; pointer-events: none;

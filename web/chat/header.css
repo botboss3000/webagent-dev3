@@ -10,7 +10,7 @@
   border-bottom: var(--border-width) solid var(--border);
   flex-shrink: 0;
   min-height: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   position: relative;
   width: 100%;
   z-index: 999;
@@ -130,7 +130,7 @@
   z-index: 2000;
   min-width: 150px;
   padding: 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 body.light-mode .sub-chip-menu {
   background: var(--bg-0);
@@ -151,13 +151,13 @@ body.light-mode .sub-chip-menu {
 .spawn-prompt {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   width: 100%; min-height: 32px; margin: 0 0 4px; padding: 4px 8px; border: var(--border-width) solid transparent;
-  border-radius: 8px; background: none; color: var(--fg-1); font: inherit; font-size: 13px; text-align: left;
+  border-radius: 8px; background: none; color: var(--fg-1); font: inherit; font-size: calc(13px * var(--font-scale, 1)); text-align: left;
   overflow-wrap: anywhere; cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
 .spawn-prompt:hover { border-color: var(--border); text-decoration: underline; }
 .spawn-prompt:active { background: color-mix(in oklab, var(--fg-1) 10%, transparent); }
 .spawn-prompt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.spawn-prompt-status { margin: 4px 8px; color: var(--fg-2); font-size: 12px; }
+.spawn-prompt-status { margin: 4px 8px; color: var(--fg-2); font-size: calc(12px * var(--font-scale, 1)); }
 /* The grouped-elements trigger mirrors the Spawns trigger: accent icon, and its
    status icon never spins — a group of chat elements has no running state. */
 .family-menu-item {
@@ -173,7 +173,7 @@ body.light-mode .sub-chip-menu {
   color: var(--fg-2);
   cursor: pointer;
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   font-weight: 600;
   text-align: left;
 }
@@ -183,7 +183,7 @@ body.light-mode .sub-chip-menu {
 .family-menu-root .chip-status { color: var(--brand); }
 .family-menu-text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; gap: 1px; }
 .family-menu-text > span, .family-menu-text > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.family-menu-text > small { color: var(--fg-3); font-size: 10px; font-weight: 500; }
+.family-menu-text > small { color: var(--fg-3); font-size: calc(10px * var(--font-scale, 1)); font-weight: 500; }
 .sub-chip.chip-spawn-menu .chip-status svg { animation: none; }
 body.light-mode #chat-sub-header { border-bottom-color: var(--border); }
 

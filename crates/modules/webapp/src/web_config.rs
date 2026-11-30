@@ -1188,6 +1188,18 @@ fn hsl_to_rgb(hue: f64, saturation: f64, lightness: f64) -> [f64; 3] {
 
 // ------------------------------------------------------------------ contrast
 
+/// A theme's resolved palette (base colours + mix strengths) used to compute tone RGBs.
+#[derive(Debug, Clone)]
+pub struct ThemePalette {
+    pub page: [f64; 3],
+    pub fg: [f64; 3],
+    pub brand: [f64; 3],
+    pub lift: f64,
+    pub tint: f64,
+    pub border: f64,
+    pub muted: f64,
+}
+
 /// What a tone paints in a theme (the values `web/shell/tokens.css` computes); `None` when the
 /// token is a translucent mix this check cannot judge.
 fn tone_rgb(tone: &str, dark: bool) -> Option<[f64; 3]> {
@@ -1201,6 +1213,108 @@ fn tone_rgb(tone: &str, dark: bool) -> Option<[f64; 3]> {
         "accent" => pick([0.0, 0.0, 0.0], [255.0, 255.0, 255.0]),
         "danger" => pick([220.0, 38.0, 38.0], [239.0, 68.0, 68.0]),
         _ => None,
+    }
+}
+
+/// Resolve a theme's palette from the base + overlay for one side of light/dark. Returns `None`
+/// when no `theme.colour` is set, so callers fall back to the app's default tones.
+pub fn resolve_theme_palette(base: &Value, overlay: &Value, dark: bool) -> Option<ThemePalette> {
+    let theme = resolved_theme_value(base, overlay)?;
+    let colour = theme.get("colour")?;
+    if colour.is_null() {
+        return None;
+    }
+    let text = if let Some(obj) = colour.as_object() {
+        obj.get(if dark { "dark" } else { "light" })?.as_str()?
+    } else {
+        colour.as_str()?
+    };
+    let page = if let Some(rgb) = tone_rgb(text, dark) {
+        rgb
+    } else {
+        parse_literal(text).map(|[r, g, b, _]| [r, g, b])?
+    };
+    let ink_default = if dark { [255.0; 3] } else { [0.0; 3] };
+    let ink = match theme.get("ink") {
+        Some(Value::Null) | None => ink_default,
+        Some(Value::String(s)) if s == "auto" || s == "inherit" => ink_default,
+        Some(Value::String(s)) if s == "theme" => ink_default,
+        Some(Value::String(s)) => tone_rgb(s, dark).unwrap_or(ink_default),
+        Some(Value::Object(pair)) => {
+            let t = if dark { "dark" } else { "light" };
+            pair.get(t)
+                .and_then(Value::as_str)
+                .and_then(|s| tone_rgb(s, dark).or_else(|| parse_literal(s).map(|[r,g,b,_]|[r,g,b])))
+                .unwrap_or(ink_default)
+        }
+        _ => ink_default,
+    };
+    let brand = match theme.get("brand") {
+        Some(Value::Null) | None => ink,
+        Some(Value::String(s)) => tone_rgb(s, dark).unwrap_or(ink),
+        Some(Value::Object(pair)) => {
+            let t = if dark { "dark" } else { "light" };
+            pair.get(t)
+                .and_then(Value::as_str)
+                .and_then(|s| tone_rgb(s, dark).or_else(|| parse_literal(s).map(|[r,g,b,_]|[r,g,b])))
+                .unwrap_or(ink)
+        }
+        _ => ink,
+    };
+    let strength = theme.get("strength").and_then(Value::as_object);
+    let get = |key: &str, default: f64| {
+        strength
+            .and_then(|s| s.get(key))
+            .and_then(Value::as_f64)
+            .unwrap_or(default)
+    };
+    let (lift_d, tint_d, border_d, muted_d) = if dark {
+        (8.0, 15.0, 19.0, 34.0)
+    } else {
+        (80.0, 4.0, 13.0, 53.0)
+    };
+    Some(ThemePalette {
+        page,
+        fg: ink,
+        brand,
+        lift: get("lift", lift_d),
+        tint: get("tint", tint_d),
+        border: get("border", border_d),
+        muted: get("muted", muted_d),
+    })
+}
+
+fn resolved_theme_value(base: &Value, overlay: &Value) -> Option<Value> {
+    // Resolve chat-shell.json theme block from base + overlay.
+    let resolved = resolve_file(base, "chat-shell.json", "desktop", overlay)
+        .ok()
+        .flatten()?;
+    resolved.document.get("theme").cloned()
+}
+
+/// Compute a tone's RGB for a themed palette; falls back to `tone_rgb` when no palette.
+pub fn themed_tone_rgb(tone: &str, dark: bool, palette: Option<&ThemePalette>) -> Option<[f64; 3]> {
+    let Some(p) = palette else {
+        return tone_rgb(tone, dark);
+    };
+    let white = [255.0, 255.0, 255.0];
+    let black = [0.0, 0.0, 0.0];
+    match tone {
+        "page" => Some(p.page),
+        "elev" => Some(oklab_mix(p.page, white, p.lift / 100.0)),
+        "tint" => Some(oklab_mix(p.page, p.fg, p.tint / 100.0)),
+        "tint_2" => {
+            let tint = oklab_mix(p.page, p.fg, p.tint / 100.0);
+            Some(oklab_mix(tint, p.fg, 0.18))
+        }
+        "tint_strong" => {
+            let tint = oklab_mix(p.page, p.fg, p.tint / 100.0);
+            let tint_2 = oklab_mix(tint, p.fg, 0.18);
+            Some(oklab_mix(tint, tint_2, 0.30))
+        }
+        "accent" => Some(p.brand),
+        "danger" => tone_rgb("danger", dark),
+        _ => tone_rgb(tone, dark),
     }
 }
 
@@ -1288,23 +1402,23 @@ fn ratio(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 /// A colour value (tone, literal or pair) as RGBA in one theme; ink words are not colours here.
-fn colour_in(value: &Value, dark: bool) -> Option<Rgba> {
+fn colour_in(value: &Value, dark: bool, palette: Option<&ThemePalette>) -> Option<Rgba> {
     let text = match value {
         Value::String(text) => text.as_str(),
         Value::Object(pair) => pair.get(if dark { "dark" } else { "light" })?.as_str()?,
         _ => return None,
     };
-    match tone_rgb(text, dark) {
+    match themed_tone_rgb(text, dark, palette) {
         Some([r, g, b]) => Some([r, g, b, 1.0]),
         None => parse_literal(text),
     }
 }
 
-fn ink_in(value: &Value, dark: bool) -> Option<[f64; 3]> {
+fn ink_in(value: &Value, dark: bool, palette: Option<&ThemePalette>) -> Option<[f64; 3]> {
     match value.as_str() {
         Some("theme") => Some(if dark { [255.0; 3] } else { [0.0; 3] }),
         Some("auto" | "inherit") => None,
-        _ => colour_in(value, dark).map(|[r, g, b, _]| [r, g, b]),
+        _ => colour_in(value, dark, palette).map(|[r, g, b, _]| [r, g, b]),
     }
 }
 
@@ -1316,14 +1430,14 @@ fn surface_value<'a>(surface: &'a Value, styles: &'a Value, key: &str) -> Option
     })
 }
 
-fn contrast_of(surface: &Value, styles: &Value, dark: bool) -> Option<f64> {
-    let fill = colour_in(surface_value(surface, styles, "fill")?, dark)?;
-    let ink = ink_in(surface_value(surface, styles, "ink")?, dark)?;
+fn contrast_of(surface: &Value, styles: &Value, dark: bool, palette: Option<&ThemePalette>) -> Option<f64> {
+    let fill = colour_in(surface_value(surface, styles, "fill")?, dark, palette)?;
+    let ink = ink_in(surface_value(surface, styles, "ink")?, dark, palette)?;
     let alpha = surface_value(surface, styles, "fill_alpha")
         .and_then(Value::as_f64)
         .unwrap_or(1.0)
         * fill[3];
-    let page = tone_rgb("page", dark)?;
+    let page = themed_tone_rgb("page", dark, palette)?;
     let seen = [0, 1, 2].map(|i| fill[i] * alpha + page[i] * (1.0 - alpha));
     Some(ratio(seen, ink))
 }
@@ -1385,7 +1499,8 @@ fn contrast_warnings(base: &Value, overlay: &Value) -> Vec<String> {
             changed_surfaces(&after.document, &before.document, &file, &mut changed);
             for (path, surface) in changed {
                 for (theme, dark) in [("light", false), ("dark", true)] {
-                    if let Some(found) = contrast_of(surface, &styles, dark) {
+                    let palette = resolve_theme_palette(base, overlay, dark);
+                    if let Some(found) = contrast_of(surface, &styles, dark, palette.as_ref()) {
                         if found < MIN_CONTRAST {
                             warnings.insert(format!(
                                 "{path} ({profile}): text on this fill has contrast {found:.1}:1 in the {theme} theme, below {MIN_CONTRAST}:1"

@@ -4,7 +4,7 @@
   width: 100%;
   margin: 0;
   color: var(--fg-3);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .v2-activity-group > summary {
   cursor: pointer;
