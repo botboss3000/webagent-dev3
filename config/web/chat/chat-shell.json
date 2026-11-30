@@ -3,7 +3,7 @@
   "version": 1,
   "components": { "frame": ["surface"], "theme": ["theme"] },
   "common": {
-    "surface": { "style": "plain" },
+    "surface": { "style": "plain", "fill": "page" },
     "theme": {
       "colour": null,
       "ink": null,
