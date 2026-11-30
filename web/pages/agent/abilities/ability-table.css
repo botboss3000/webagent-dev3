@@ -398,3 +398,4 @@ body.light-mode .ac-state-flag[data-tone="request"] { --flag: #ea580c; }
   .authorized-access-credential, .authorized-access-grant { flex-direction: column; align-items: stretch; }
   .authorized-access-credential-actions .ac-btn, .authorized-access-grant-actions .ac-btn { flex: 1 1 100%; }
 }
+.authorized-access .ac-btn:disabled { opacity: 0.45; cursor: default; }

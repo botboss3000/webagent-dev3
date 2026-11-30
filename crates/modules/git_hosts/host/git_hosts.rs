@@ -867,26 +867,29 @@ pub(crate) async fn resolve_repos(
 /// The account's credentials and grants for the Abilities page and `gh_access` action list.
 pub(crate) async fn access_view(store: &StoreCore) -> Result<Value> {
     let grants = load_grants(store).await?;
-    let mut credentials = std::collections::BTreeMap::new();
-    for grant in &grants {
-        credentials
-            .entry(grant.credential.clone())
-            .or_insert(Value::Null);
-    }
-    // A connected token with no grant yet still belongs in the page's credential card.
-    for row in store
-        .list("module_state:git_hosts:credential:")
-        .await
-        .unwrap_or_default()
-    {
-        if let Some(name) = row["state"]["credential"].as_str() {
-            credentials.insert(name.to_owned(), row["state"].clone());
+    let mut names: std::collections::BTreeSet<String> = grants
+        .iter()
+        .map(|grant| grant.credential.clone())
+        .collect();
+    // A saved GitHub token belongs on the page even before its first check or grant.
+    for row in store.list("core_vault:").await.unwrap_or_default() {
+        let Some(name) = row["name"]
+            .as_str()
+            .filter(|name| rules::valid_credential(name))
+        else {
+            continue;
+        };
+        if row["origin"] == rules::GITHUB_ORIGIN {
+            names.insert(name.to_owned());
         }
     }
-    let credentials: Vec<Value> = credentials
-        .into_iter()
-        .map(|(name, metadata)| json!({"credential": name, "metadata": metadata}))
-        .collect();
+    let mut credentials = Vec::new();
+    for name in names {
+        credentials.push(json!({
+            "credential": name,
+            "metadata": stored_meta(store, &name).await?,
+        }));
+    }
     Ok(json!({
         "grants": grant_rows(&grants, now()),
         "credentials": credentials,

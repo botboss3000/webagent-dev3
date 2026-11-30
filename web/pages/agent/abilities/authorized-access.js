@@ -62,9 +62,9 @@ function grantEditor({ grant, credential, credentials, provider, agentId, reques
     value: grant?.note || '', form, key: 'note' });
   const sync = () => {
     const reach = rows.reach.getValue();
-    rows.repos.row.hidden = reach !== 'repos';
-    rows.repo.row.hidden = reach !== 'branch';
-    rows.branches.row.hidden = reach !== 'branch';
+    rows.repos.row.style.display = reach === 'repos' ? '' : 'none';
+    rows.repo.row.style.display = reach === 'branch' ? '' : 'none';
+    rows.branches.row.style.display = reach === 'branch' ? '' : 'none';
     rows.createRepo.setDisabled(reach !== 'account');
     if (reach !== 'account') rows.createRepo.setValue(false);
   };
@@ -164,8 +164,9 @@ export function buildAuthorizedAccess({ provider = 'github', agentId, request })
   const section = node('section', 'authorized-access');
   const head = node('div', 'authorized-access-head');
   head.append(node('strong', 'authorized-access-title', 'Authorized access'));
+  const saveFirst = button('Save ' + providerName + ' token', 'ac-btn ac-btn-primary', () => openFirstToken());
   const add = button('Add access', 'ac-btn ac-btn-primary', () => openEditor(null));
-  head.append(add);
+  head.append(saveFirst, add);
   const note = node('p', 'ac-hint', '');
   const list = node('div', 'authorized-access-list');
   const status = node('p', 'ac-hint authorized-access-status');
@@ -211,6 +212,27 @@ export function buildAuthorizedAccess({ provider = 'github', agentId, request })
     });
     section.insertBefore(editor, list);
     editor.querySelector('select, input, button')?.focus();
+  };
+
+  // The first token can be saved here; later replacements use the card's Replace token.
+  const openFirstToken = () => {
+    const open = list.querySelector('.authorized-access-token-wrap');
+    if (open) {
+      open.remove();
+      return;
+    }
+    const wrap = node('div', 'authorized-access-token-wrap');
+    wrap.append(tokenForm({
+      credentialName: 'github',
+      request,
+      onSaved: async () => {
+        setStatus('Token saved. Check it now to show the account and expiry.');
+        await refresh();
+      },
+      onCancel: () => wrap.remove(),
+    }));
+    list.prepend(wrap);
+    wrap.querySelector('input')?.focus();
   };
 
   const toggleTokenForm = (container, credentialName) => {
@@ -309,16 +331,17 @@ export function buildAuthorizedAccess({ provider = 'github', agentId, request })
     const credentials = Array.isArray(data.credentials) ? data.credentials : [];
     const grants = (Array.isArray(data.grants) ? data.grants : []).filter((grant) => grant.provider === provider);
     for (const entry of credentials) list.append(credentialCard(entry));
-    const empty = !credentials.length && !grants.length;
+    saveFirst.hidden = credentials.length > 0;
+    add.hidden = !credentials.length;
     add.disabled = !credentials.length;
-    if (empty) {
-      note.textContent = 'No access granted yet. The agent will ask in the chat, or save a token above and add access here.';
+    if (!credentials.length) {
+      note.textContent = 'No ' + providerName + ' token is saved yet. Save one here, or ask the agent in a chat for a token form.';
     } else if (!grants.length) {
       note.textContent = 'No access granted yet. Add access here, or let the agent ask in the chat.';
     } else {
       note.textContent = 'Access grants are the reach the agent may use. The token’s own permissions remain a second wall.';
     }
-    if (data.credentials?.length && !data.credentials.some((entry) => entry.metadata)) {
+    if (credentials.length && !credentials.some((entry) => entry.metadata)) {
       note.textContent = 'Check the saved token once so its account and expiry can be shown.';
     }
   };
