@@ -251,7 +251,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   const meta = agentMeta || await agentIdentity(request, agentId);
   const attach = (chosen) => {
     // Keep the open session in the address bar, as the legacy app did, so a reload restores it.
-    try {
+    if (window.self === window.top) try {
       const url = new URL(location.href);
       if (chosen?.id) url.searchParams.set('session_id', chosen.id);
       else url.searchParams.delete('session_id');
