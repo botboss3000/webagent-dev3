@@ -14,4 +14,6 @@
 
 - `value: null` removes this agent's appearance override, so the app's value applies again; an empty string is refused. The other value shapes are in this tool's `value` argument hint.
 - The whole look (`web.look`) takes one of its choice ids; `default` clears every appearance override.
+- Whole-chat colour or font requests use `web.theme.*` (`web.theme.colour`, `web.theme.ink`, `web.theme.brand`, `web.theme.font`, `web.theme.font_mono`, `web.theme.font_scale`, `web.theme.strength_*`): one setting repaints the background, bubbles, composer, header buttons and activity rows together, and one font change drives all text. Use a part setting (`web.frame.fill`, `web.composer.fill`, `web.bubble.*.fill`, ...) only when the user names that one part. `web.theme.colour` accepts a `{light, dark}` pair or a tone/name; a single hex is refused.
+- `web.theme.reset_overrides` clears all per-part colour overrides so parts follow the theme again.
 - Appearance changes reach a chat that is open on that agent within a few seconds (a hidden tab or one with a draft repaints when it is shown again); they do not change this message.
