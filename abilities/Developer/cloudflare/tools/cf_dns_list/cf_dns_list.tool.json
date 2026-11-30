@@ -1,0 +1,70 @@
+{
+  "name": "cf_dns_list",
+  "description": "List DNS records in a zone, filtered by type or name.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "zone": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "type": {
+        "type": "string",
+        "enum": [
+          "A",
+          "AAAA",
+          "CNAME",
+          "MX",
+          "TXT",
+          "SRV",
+          "NS",
+          "CAA",
+          "PTR",
+          "SPF",
+          "DNSKEY",
+          "DS"
+        ]
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 253
+      }
+    },
+    "required": [
+      "zone"
+    ],
+    "additionalProperties": false
+  },
+  "hints": {
+    "arguments": {
+      "zone": "A zone ID or its domain name, for example example.com.",
+      "name": "A full name, a subdomain label, or @ for the apex."
+    }
+  },
+  "match": {
+    "examples": [
+      "show my dns records",
+      "what does the A record point to"
+    ],
+    "keywords": [
+      "cloudflare",
+      "dns",
+      "records",
+      "zone"
+    ]
+  }
+}

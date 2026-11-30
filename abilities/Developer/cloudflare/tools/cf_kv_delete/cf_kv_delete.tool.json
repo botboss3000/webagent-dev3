@@ -1,0 +1,53 @@
+{
+  "name": "cf_kv_delete",
+  "description": "Delete one KV key after matching its name.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "namespace_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "key": {
+        "type": "string",
+        "maxLength": 512
+      },
+      "confirm_name": {
+        "type": "string",
+        "maxLength": 512
+      }
+    },
+    "required": [
+      "namespace_id",
+      "key",
+      "confirm_name"
+    ],
+    "additionalProperties": false
+  },
+  "critical": true,
+  "match": {
+    "examples": [
+      "delete a kv key"
+    ],
+    "keywords": [
+      "cloudflare",
+      "kv",
+      "delete",
+      "key"
+    ]
+  }
+}

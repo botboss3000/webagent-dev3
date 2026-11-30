@@ -83,6 +83,7 @@ migration does not deploy or activate new functionality.
 - `github`: placeholder; placeholder. Retain placeholder.
 - `gitlab`: placeholder; placeholder. Retain placeholder.
 - `jira_linear`: placeholder; placeholder. Retain placeholder.
+- `cloudflare`: ability; ready. New in v3: compiled module `crates/modules/cloudflare` with vault token, Pages, Workers, DNS, cache, KV, D1, queues and R2 buckets.
 
 ### Devices
 
@@ -137,7 +138,6 @@ migration does not deploy or activate new functionality.
 ### Web
 
 - `browser_extension`: ability; ready. Compiled module `crates/modules/browser` drives the user's own Chrome through the WebAgent extension (`ui/shared/browser-extension`).
-- `host_management`: ability; pending. Adapt independently in a later functional wave.
 - `ssh_control`: ability; pending. Adapt independently in a later functional wave.
 - `web_access`: ability; pending. Adapt independently in a later functional wave.
 - `web_scraper`: ability; pending. Adapt independently in a later functional wave.

@@ -2,7 +2,7 @@
   "name": "Web",
   "icon": "globe",
   "color": "#7aa2f7",
-  "desc": "Reach and manage the web — search, browsers, scraping, authenticated sessions, remote hosts, and hosting-provider connections.",
+  "desc": "Reach and manage the web \u2014 search, browsers, scraping, authenticated sessions and remote hosts.",
   "risk_class": "read",
   "action_class": "read",
   "order": 4

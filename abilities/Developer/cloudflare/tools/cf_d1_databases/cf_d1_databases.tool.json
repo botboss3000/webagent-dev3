@@ -1,0 +1,35 @@
+{
+  "name": "cf_d1_databases",
+  "description": "List D1 databases in the account.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "list my d1 databases"
+    ],
+    "keywords": [
+      "cloudflare",
+      "d1",
+      "databases"
+    ]
+  }
+}

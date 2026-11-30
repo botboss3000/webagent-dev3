@@ -1,0 +1,53 @@
+{
+  "name": "cf_cache_purge_urls",
+  "description": "Purge up to 30 URLs from the Cloudflare cache.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "deny"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "zone": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "urls": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "minItems": 1,
+        "maxItems": 30
+      }
+    },
+    "required": [
+      "zone",
+      "urls"
+    ],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "purge the cache for this page",
+      "clear cached urls"
+    ],
+    "keywords": [
+      "cloudflare",
+      "cache",
+      "purge",
+      "urls"
+    ]
+  }
+}

@@ -16,7 +16,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/workflow-foundation.md](workflow-foundation.md) | Record ownership, workflow checks, storage | living | 2026-11-24 |
 | [docs/context-assembly.md](context-assembly.md) | Model-call context assembly, compaction, dedup | living | 2026-11-24 |
 | [docs/capacity.md](capacity.md) | Server capacity limits and how to choose values | living (maintained by codebase_admin skill) | 2026-11-27 |
-| [docs/security-spec.md](security-spec.md) | Security requirements with IDs, threat model, accepted risks | living (cite requirement IDs) | 2026-11-25 |
+| [docs/security-spec.md](security-spec.md) | Security requirements with IDs, threat model, accepted risks | living (cite requirement IDs) | 2026-11-29 |
 | [docs/tool-policy.md](tool-policy.md) | Tool decisions, saved approvals, gates, history retention, tool guidance layers (roadmap) | living | 2026-11-29 |
 | [docs/recovery-policy.md](recovery-policy.md) | Failure classes, retries, bridge/approval timers | living | 2026-11-24 |
 | [docs/build-protocol.md](build-protocol.md) | Unified plan gates every new build is checked against | living gate | 2026-11-23 |
@@ -33,7 +33,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/desktop-app.md](desktop-app.md) | Desktop app packaging and bridges | spec | 2026-11-20 |
 | [docs/feedback.md](feedback.md) | In-app feedback relay | spec | 2026-11-23 |
 | [docs/drop-in-abilities.md](drop-in-abilities.md) | Plugin/ability package contract, publication lane | contract | 2026-11-23 |
-| [docs/ability-migration.md](ability-migration.md) | v2→v3 ability migration inventory | inventory | 2026-11-21 |
+| [docs/ability-migration.md](ability-migration.md) | v2→v3 ability migration inventory | inventory | 2026-11-29 |
 | [docs/engine-modularization.md](engine-modularization.md) | Engine interfaces, boot/background-service extraction ledger | ledger | 2026-11-20 |
 | [docs/boot-supervisor.md](boot-supervisor.md) | Boot supervisor contract and sandbox | design | 2026-10-18 |
 | [docs/controlled-build-scheduler.md](controlled-build-scheduler.md) | Build scheduler actions and policy | runbook | 2026-11-01 |

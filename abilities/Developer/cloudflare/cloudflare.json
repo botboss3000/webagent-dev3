@@ -17,6 +17,6 @@
     "administrator"
   ],
   "config": {},
-  "skill_summary": "Manage the user's own Cloudflare account with a vault token: Pages deploys and rollbacks, Workers code, versions, routes, cron and domains, vault secrets, and sandbox embed snippets.",
-  "migration_note": "Pages and Workers are executable: Pages reads/create/deploy/rollback/domains/env/delete; Workers list/get/pull/create/deploy/versions/rollback/routes/domains/subdomain/cron/delete; secrets from the vault. Workers tail and storage/DNS follow."
+  "skill_summary": "Manage the user's own Cloudflare account with a vault token: Pages, Workers, KV, R2 buckets, D1, queues, DNS and cache, plus vault secrets and sandbox embeds.",
+  "migration_note": "Executable across Pages, Workers, DNS, cache, KV, D1, queues and R2 buckets. Workers tail and R2 objects need separate capabilities and stay pending."
 }

@@ -9,6 +9,7 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 
 pub mod pages;
+pub mod storage;
 pub mod workers;
 
 /// The ability id and tool folder group.
@@ -61,7 +62,136 @@ pub const TOOLS: &[&str] = &[
     "cf_secret_set",
     "cf_secret_list",
     "cf_secret_delete",
+    "cf_zones_list",
+    "cf_dns_list",
+    "cf_dns_upsert",
+    "cf_dns_delete",
+    "cf_cache_purge_urls",
+    "cf_cache_purge_all",
+    "cf_kv_namespaces",
+    "cf_kv_create_namespace",
+    "cf_kv_delete_namespace",
+    "cf_kv_keys",
+    "cf_kv_get",
+    "cf_kv_put",
+    "cf_kv_delete",
+    "cf_d1_databases",
+    "cf_d1_create",
+    "cf_d1_delete",
+    "cf_d1_query",
+    "cf_d1_execute",
+    "cf_queues",
+    "cf_queue_create",
+    "cf_queue_delete",
+    "cf_queue_send",
+    "cf_r2_buckets",
+    "cf_r2_create_bucket",
+    "cf_r2_delete_bucket",
 ];
+
+fn resource_id(id: &str) -> Result<()> {
+    if !valid_version_id(id) {
+        bail!("Invalid Cloudflare resource ID");
+    }
+    Ok(())
+}
+
+/// `/zones/{zone}`.
+pub fn zone_path(zone: &str) -> Result<String> {
+    if !valid_zone(zone) {
+        bail!("Invalid Cloudflare zone ID");
+    }
+    Ok(format!("/zones/{zone}"))
+}
+
+/// `/zones/{zone}/dns_records`.
+pub fn dns_records_path(zone: &str) -> Result<String> {
+    Ok(format!("{}/dns_records", zone_path(zone)?))
+}
+
+/// `/zones/{zone}/dns_records/{id}`.
+pub fn dns_record_path(zone: &str, id: &str) -> Result<String> {
+    resource_id(id)?;
+    Ok(format!("{}/{id}", dns_records_path(zone)?))
+}
+
+/// `/zones/{zone}/purge_cache`.
+pub fn purge_cache_path(zone: &str) -> Result<String> {
+    Ok(format!("{}/purge_cache", zone_path(zone)?))
+}
+
+/// `/accounts/{account}/storage/kv/namespaces`.
+pub fn kv_namespaces_path(account: &str) -> Result<String> {
+    account_path(account, "/storage/kv/namespaces")
+}
+
+/// `/accounts/{account}/storage/kv/namespaces/{id}`.
+pub fn kv_namespace_path(account: &str, id: &str) -> Result<String> {
+    resource_id(id)?;
+    Ok(format!("{}/{id}", kv_namespaces_path(account)?))
+}
+
+/// `/accounts/{account}/storage/kv/namespaces/{id}/keys`.
+pub fn kv_keys_path(account: &str, id: &str) -> Result<String> {
+    Ok(format!("{}/keys", kv_namespace_path(account, id)?))
+}
+
+/// `/accounts/{account}/storage/kv/namespaces/{id}/values/{key}`.
+pub fn kv_value_path(account: &str, id: &str, key: &str) -> Result<String> {
+    if !storage::valid_kv_key(key) {
+        bail!("Invalid KV key");
+    }
+    Ok(format!(
+        "{}/values/{}",
+        kv_namespace_path(account, id)?,
+        encode_component(key)
+    ))
+}
+
+/// `/accounts/{account}/d1/database`.
+pub fn d1_databases_path(account: &str) -> Result<String> {
+    account_path(account, "/d1/database")
+}
+
+/// `/accounts/{account}/d1/database/{id}`.
+pub fn d1_database_path(account: &str, id: &str) -> Result<String> {
+    resource_id(id)?;
+    Ok(format!("{}/{id}", d1_databases_path(account)?))
+}
+
+/// `/accounts/{account}/d1/database/{id}/query`.
+pub fn d1_query_path(account: &str, id: &str) -> Result<String> {
+    Ok(format!("{}/query", d1_database_path(account, id)?))
+}
+
+/// `/accounts/{account}/queues`.
+pub fn queues_path(account: &str) -> Result<String> {
+    account_path(account, "/queues")
+}
+
+/// `/accounts/{account}/queues/{id}`.
+pub fn queue_path(account: &str, id: &str) -> Result<String> {
+    resource_id(id)?;
+    Ok(format!("{}/{id}", queues_path(account)?))
+}
+
+/// `/accounts/{account}/queues/{id}/messages`.
+pub fn queue_messages_path(account: &str, id: &str) -> Result<String> {
+    Ok(format!("{}/messages", queue_path(account, id)?))
+}
+
+/// `/accounts/{account}/r2/buckets`.
+pub fn r2_buckets_path(account: &str) -> Result<String> {
+    account_path(account, "/r2/buckets")
+}
+
+/// `/accounts/{account}/r2/buckets/{name}`.
+pub fn r2_bucket_path(account: &str, name: &str) -> Result<String> {
+    if !storage::valid_bucket(name) {
+        bail!("Invalid R2 bucket name");
+    }
+    Ok(format!("{}/{name}", r2_buckets_path(account)?))
+}
 
 /// Whether `zone` is a 32-character hexadecimal zone ID.
 #[must_use]
@@ -169,7 +299,6 @@ pub fn account_worker_subdomain_path(account: &str) -> Result<String> {
 }
 
 /// `/zones/{zone}/workers/routes`.
-#[must_use]
 pub fn zone_routes_path(zone: &str) -> Result<String> {
     if !valid_zone(zone) {
         bail!("Invalid Cloudflare zone ID");

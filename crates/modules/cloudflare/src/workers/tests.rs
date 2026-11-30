@@ -82,7 +82,9 @@ fn worker_config_refuses_incomplete_bindings() {
     assert!(Config::read(br#"{"main":"index.js","bindings":[{"type":"ai","name":"AI"}]}"#).is_ok());
 }
 
-fn body(boundary: &str, parts: &[(&str, Option<&str>, Option<&str>, &[u8])]) -> Vec<u8> {
+type PartSpec<'a> = (&'a str, Option<&'a str>, Option<&'a str>, &'a [u8]);
+
+fn body(boundary: &str, parts: &[PartSpec<'_>]) -> Vec<u8> {
     let mut body = Vec::new();
     for (name, filename, content_type, bytes) in parts {
         body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());

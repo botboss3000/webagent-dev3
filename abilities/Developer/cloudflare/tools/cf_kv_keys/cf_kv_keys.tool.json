@@ -1,0 +1,51 @@
+{
+  "name": "cf_kv_keys",
+  "description": "List keys in a KV namespace, optionally with a prefix.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "account_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "namespace_id": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "prefix": {
+        "type": "string",
+        "maxLength": 512
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000
+      }
+    },
+    "required": [
+      "namespace_id"
+    ],
+    "additionalProperties": false
+  },
+  "match": {
+    "examples": [
+      "list kv keys",
+      "what is stored in my kv"
+    ],
+    "keywords": [
+      "cloudflare",
+      "kv",
+      "keys"
+    ]
+  }
+}

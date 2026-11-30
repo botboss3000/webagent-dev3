@@ -57,6 +57,31 @@ pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = 
     webagent_abilities::argument_type!("cf_secret_set", SecretSetArgs),
     webagent_abilities::argument_type!("cf_secret_list", SecretListArgs),
     webagent_abilities::argument_type!("cf_secret_delete", SecretDeleteArgs),
+    webagent_abilities::argument_type!("cf_zones_list", ZoneListArgs),
+    webagent_abilities::argument_type!("cf_dns_list", DnsListArgs),
+    webagent_abilities::argument_type!("cf_dns_upsert", DnsUpsertArgs),
+    webagent_abilities::argument_type!("cf_dns_delete", DnsDeleteArgs),
+    webagent_abilities::argument_type!("cf_cache_purge_urls", CacheUrlsArgs),
+    webagent_abilities::argument_type!("cf_cache_purge_all", CacheAllArgs),
+    webagent_abilities::argument_type!("cf_kv_namespaces", KvListArgs),
+    webagent_abilities::argument_type!("cf_kv_create_namespace", KvCreateArgs),
+    webagent_abilities::argument_type!("cf_kv_delete_namespace", KvDeleteNamespaceArgs),
+    webagent_abilities::argument_type!("cf_kv_keys", KvKeysArgs),
+    webagent_abilities::argument_type!("cf_kv_get", KvGetArgs),
+    webagent_abilities::argument_type!("cf_kv_put", KvPutArgs),
+    webagent_abilities::argument_type!("cf_kv_delete", KvDeleteArgs),
+    webagent_abilities::argument_type!("cf_d1_databases", D1ListArgs),
+    webagent_abilities::argument_type!("cf_d1_create", D1CreateArgs),
+    webagent_abilities::argument_type!("cf_d1_delete", D1DeleteArgs),
+    webagent_abilities::argument_type!("cf_d1_query", D1SqlArgs),
+    webagent_abilities::argument_type!("cf_d1_execute", D1SqlArgs),
+    webagent_abilities::argument_type!("cf_queues", QueueListArgs),
+    webagent_abilities::argument_type!("cf_queue_create", QueueCreateArgs),
+    webagent_abilities::argument_type!("cf_queue_delete", QueueDeleteArgs),
+    webagent_abilities::argument_type!("cf_queue_send", QueueSendArgs),
+    webagent_abilities::argument_type!("cf_r2_buckets", R2ListArgs),
+    webagent_abilities::argument_type!("cf_r2_create_bucket", R2CreateArgs),
+    webagent_abilities::argument_type!("cf_r2_delete_bucket", R2DeleteArgs),
 ];
 
 const USER_AGENT: &str = "WebAgent-v3/1.0 (+https://webagent.live)";
@@ -348,6 +373,31 @@ pub async fn execute(
         "cf_secret_set" => secret_set(host, args).await,
         "cf_secret_list" => secret_list(host, args).await,
         "cf_secret_delete" => secret_delete(host, args).await,
+        "cf_zones_list" => zones_list(host, args).await,
+        "cf_dns_list" => dns_list(host, args).await,
+        "cf_dns_upsert" => dns_upsert(host, args).await,
+        "cf_dns_delete" => dns_delete(host, args).await,
+        "cf_cache_purge_urls" => cache_purge_urls(host, args).await,
+        "cf_cache_purge_all" => cache_purge_all(host, args).await,
+        "cf_kv_namespaces" => kv_namespaces(host, args).await,
+        "cf_kv_create_namespace" => kv_create_namespace(host, args).await,
+        "cf_kv_delete_namespace" => kv_delete_namespace(host, args).await,
+        "cf_kv_keys" => kv_keys(host, args).await,
+        "cf_kv_get" => kv_get(host, args).await,
+        "cf_kv_put" => kv_put(host, args).await,
+        "cf_kv_delete" => kv_delete(host, args).await,
+        "cf_d1_databases" => d1_databases(host, args).await,
+        "cf_d1_create" => d1_create(host, args).await,
+        "cf_d1_delete" => d1_delete(host, args).await,
+        "cf_d1_query" => d1_query(host, args).await,
+        "cf_d1_execute" => d1_execute(host, args).await,
+        "cf_queues" => queues(host, args).await,
+        "cf_queue_create" => queue_create(host, args).await,
+        "cf_queue_delete" => queue_delete(host, args).await,
+        "cf_queue_send" => queue_send(host, args).await,
+        "cf_r2_buckets" => r2_buckets(host, args).await,
+        "cf_r2_create_bucket" => r2_create_bucket(host, args).await,
+        "cf_r2_delete_bucket" => r2_delete_bucket(host, args).await,
         _ => Err(anyhow!("Unknown Cloudflare tool")),
     }
 }
@@ -2530,7 +2580,11 @@ async fn workers_create(
     if !rules::workers::valid_script_name(&args.name) {
         bail!("name must use letters, digits, \"_\" and \"-\"");
     }
-    if host.dependency(call.sid, run, "sandbox_file").await.is_err() {
+    if host
+        .dependency(call.sid, run, "sandbox_file")
+        .await
+        .is_err()
+    {
         return Ok(json!({
             "status": "denied",
             "output": "cf_workers_create reads this conversation's sandbox through sandbox_file, which this agent cannot use now"
@@ -3226,5 +3280,1103 @@ async fn secret_delete(host: &dyn NativeHost, args: &Value) -> Result<Value> {
     Ok(json!({
         "status": "success",
         "output": {"target": target, "name": args.name, "deleted_secret": args.secret_name}
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ZoneListArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DnsListArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    zone: String,
+    #[serde(default, rename = "type")]
+    record_type: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DnsUpsertArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    zone: String,
+    #[serde(rename = "type")]
+    record_type: String,
+    name: String,
+    content: String,
+    #[serde(default)]
+    ttl: Option<u64>,
+    #[serde(default)]
+    proxied: Option<bool>,
+    #[serde(default)]
+    priority: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DnsDeleteArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    zone: String,
+    record_id: String,
+    confirm_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CacheUrlsArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    zone: String,
+    urls: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CacheAllArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    zone: String,
+    confirm_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KvListArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KvCreateArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    title: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KvDeleteNamespaceArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    namespace_id: String,
+    confirm_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KvKeysArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    namespace_id: String,
+    #[serde(default)]
+    prefix: Option<String>,
+    #[serde(default)]
+    limit: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KvGetArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    namespace_id: String,
+    key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KvPutArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    namespace_id: String,
+    key: String,
+    value: String,
+    #[serde(default)]
+    expiration_ttl: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KvDeleteArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    namespace_id: String,
+    key: String,
+    confirm_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct D1ListArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct D1CreateArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct D1DeleteArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    database_id: String,
+    confirm_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct D1SqlArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    database_id: String,
+    sql: String,
+    #[serde(default)]
+    params: Option<Vec<Value>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueueListArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueueCreateArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueueDeleteArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    queue_id: String,
+    confirm_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueueSendArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    queue_id: String,
+    body: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct R2ListArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct R2CreateArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct R2DeleteArgs {
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
+    name: String,
+    confirm_name: String,
+}
+
+/// The zone's ID and name, from an ID or a domain name.
+async fn resolve_zone(api: &Api, zone: &str) -> Result<(String, String)> {
+    let zone = zone.trim();
+    if rules::valid_zone(zone) {
+        let envelope = api.get(&rules::zone_path(zone)?, "").await?;
+        let name = envelope["result"]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        return Ok((zone.to_owned(), name));
+    }
+    if !rules::storage::valid_record_name(zone) {
+        bail!("zone must be a zone ID or a domain name");
+    }
+    let envelope = api.get("/zones", &rules::query(&[("name", zone)])).await?;
+    let first = envelope["result"]
+        .as_array()
+        .and_then(|zones| zones.first())
+        .ok_or_else(|| anyhow!("No zone named {zone} is reachable with this token"))?;
+    let id = first["id"]
+        .as_str()
+        .ok_or_else(|| anyhow!("Cloudflare returned a zone without an ID"))?;
+    Ok((
+        id.to_owned(),
+        first["name"].as_str().unwrap_or(zone).to_owned(),
+    ))
+}
+
+/// The full record name for `name` below `zone`: `@` is the apex, a bare label is a
+/// subdomain of the zone, and a full hostname is kept.
+fn full_record_name(name: &str, zone: &str) -> String {
+    let name = name.trim().trim_end_matches('.').to_ascii_lowercase();
+    if name == "@" || name.is_empty() {
+        return zone.to_ascii_lowercase();
+    }
+    if name == zone.to_ascii_lowercase()
+        || name.ends_with(&format!(".{}", zone.to_ascii_lowercase()))
+    {
+        return name;
+    }
+    format!("{name}.{}", zone.to_ascii_lowercase())
+}
+
+fn compact_record(record: &Value) -> Value {
+    json!({
+        "id": record["id"],
+        "type": record["type"],
+        "name": record["name"],
+        "content": record["content"],
+        "ttl": record["ttl"],
+        "proxied": record["proxied"],
+        "priority": record["priority"]
+    })
+}
+
+async fn zones_list(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: ZoneListArgs = webagent_abilities::tool_arguments::read("cf_zones_list", args)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let envelope = api
+        .get(
+            "/zones",
+            &rules::query(&[("account.id", &account.id), ("per_page", "50")]),
+        )
+        .await?;
+    let zones: Vec<Value> = envelope["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|zone| {
+            json!({
+                "id": zone["id"],
+                "name": zone["name"],
+                "status": zone["status"],
+                "plan": zone["plan"]["name"],
+                "name_servers": zone["name_servers"]
+            })
+        })
+        .collect();
+    Ok(json!({
+        "status": "success",
+        "output": {"account": {"id": account.id, "name": account.name}, "zones": zones, "total_count": total(&envelope)}
+    }))
+}
+
+async fn dns_list(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: DnsListArgs = webagent_abilities::tool_arguments::read("cf_dns_list", args)?;
+    let (_credential, api, _account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let (zone_id, zone_name) = resolve_zone(&api, &args.zone).await?;
+    let mut pairs: Vec<(String, String)> = vec![("per_page".into(), "100".into())];
+    if let Some(record_type) = args.record_type.as_deref() {
+        let record_type = rules::storage::record_type(record_type)
+            .ok_or_else(|| anyhow!("Unsupported record type"))?;
+        pairs.push(("type".into(), record_type));
+    }
+    if let Some(name) = args.name.as_deref() {
+        if !rules::storage::valid_record_name(name) {
+            bail!("name must be a record name");
+        }
+        pairs.push(("name".into(), full_record_name(name, &zone_name)));
+    }
+    let pairs: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let envelope = api
+        .get(&rules::dns_records_path(&zone_id)?, &rules::query(&pairs))
+        .await?;
+    let records: Vec<Value> = envelope["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(compact_record)
+        .collect();
+    Ok(json!({
+        "status": "success",
+        "output": {"zone": {"id": zone_id, "name": zone_name}, "records": records, "total_count": total(&envelope)}
+    }))
+}
+
+async fn dns_upsert(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: DnsUpsertArgs = webagent_abilities::tool_arguments::read("cf_dns_upsert", args)?;
+    let record_type = rules::storage::record_type(&args.record_type)
+        .ok_or_else(|| anyhow!("Unsupported record type"))?;
+    if !rules::storage::valid_record_name(&args.name) {
+        bail!("name must be a record name");
+    }
+    if args.content.trim().is_empty() || args.content.len() > 2048 {
+        bail!("content must be 1 to 2048 bytes");
+    }
+    let (_credential, api, _account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let (zone_id, zone_name) = resolve_zone(&api, &args.zone).await?;
+    let name = full_record_name(&args.name, &zone_name);
+    let mut body = json!({
+        "type": record_type,
+        "name": name,
+        "content": args.content,
+        "ttl": args.ttl.unwrap_or(1)
+    });
+    if let Some(proxied) = args.proxied {
+        body["proxied"] = json!(proxied);
+    }
+    if let Some(priority) = args.priority {
+        body["priority"] = json!(priority);
+    }
+    let existing = api
+        .get(
+            &rules::dns_records_path(&zone_id)?,
+            &rules::query(&[("type", &record_type), ("name", &name)]),
+        )
+        .await?;
+    let before = existing["result"]
+        .as_array()
+        .and_then(|records| records.first())
+        .map(compact_record);
+    let record = if let Some(id) = before.as_ref().and_then(|record| record["id"].as_str()) {
+        api.call(
+            reqwest::Method::PUT,
+            &rules::dns_record_path(&zone_id, id)?,
+            "",
+            Some(&body),
+        )
+        .await?["result"]
+            .clone()
+    } else {
+        api.call(
+            reqwest::Method::POST,
+            &rules::dns_records_path(&zone_id)?,
+            "",
+            Some(&body),
+        )
+        .await?["result"]
+            .clone()
+    };
+    let action = if before.is_some() {
+        "updated"
+    } else {
+        "created"
+    };
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "zone": {"id": zone_id, "name": zone_name},
+            "action": action,
+            "before": before,
+            "record": compact_record(&record)
+        }
+    }))
+}
+
+async fn dns_delete(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: DnsDeleteArgs = webagent_abilities::tool_arguments::read("cf_dns_delete", args)?;
+    let (_credential, api, _account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let (zone_id, zone_name) = resolve_zone(&api, &args.zone).await?;
+    if !rules::valid_version_id(&args.record_id) {
+        bail!("record_id must be a DNS record ID");
+    }
+    let path = rules::dns_record_path(&zone_id, &args.record_id)?;
+    let record = api.get(&path, "").await?["result"].clone();
+    let name = record["name"].as_str().unwrap_or_default();
+    if args.confirm_name != name {
+        bail!("confirm_name must equal the record name ({name})");
+    }
+    api.call(reqwest::Method::DELETE, &path, "", None).await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"zone": {"id": zone_id, "name": zone_name}, "deleted": compact_record(&record)}
+    }))
+}
+
+async fn cache_purge_urls(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: CacheUrlsArgs =
+        webagent_abilities::tool_arguments::read("cf_cache_purge_urls", args)?;
+    if args.urls.is_empty() || args.urls.len() > 30 {
+        bail!("urls must hold 1 to 30 URLs");
+    }
+    for url in &args.urls {
+        if !(url.starts_with("http://") || url.starts_with("https://")) || url.len() > 2048 {
+            bail!("Each URL must start with http:// or https:// and be at most 2048 bytes");
+        }
+    }
+    let (_credential, api, _account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let (zone_id, zone_name) = resolve_zone(&api, &args.zone).await?;
+    api.call(
+        reqwest::Method::POST,
+        &rules::purge_cache_path(&zone_id)?,
+        "",
+        Some(&json!({"files": args.urls})),
+    )
+    .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"zone": {"id": zone_id, "name": zone_name}, "purged_urls": args.urls}
+    }))
+}
+
+async fn cache_purge_all(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: CacheAllArgs = webagent_abilities::tool_arguments::read("cf_cache_purge_all", args)?;
+    let (_credential, api, _account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let (zone_id, zone_name) = resolve_zone(&api, &args.zone).await?;
+    if args.confirm_name != zone_name {
+        bail!("confirm_name must equal the zone name ({zone_name})");
+    }
+    api.call(
+        reqwest::Method::POST,
+        &rules::purge_cache_path(&zone_id)?,
+        "",
+        Some(&json!({"purge_everything": true})),
+    )
+    .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"zone": {"id": zone_id, "name": zone_name}, "purged_everything": true}
+    }))
+}
+
+async fn kv_namespaces(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: KvListArgs = webagent_abilities::tool_arguments::read("cf_kv_namespaces", args)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let envelope = api
+        .get(&rules::kv_namespaces_path(&account.id)?, "?per_page=100")
+        .await?;
+    let namespaces: Vec<Value> = envelope["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|namespace| json!({"id": namespace["id"], "title": namespace["title"]}))
+        .collect();
+    Ok(json!({
+        "status": "success",
+        "output": {"account": {"id": account.id, "name": account.name}, "namespaces": namespaces, "total_count": total(&envelope)}
+    }))
+}
+
+async fn kv_create_namespace(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: KvCreateArgs =
+        webagent_abilities::tool_arguments::read("cf_kv_create_namespace", args)?;
+    let title = args.title.trim();
+    if title.is_empty() || title.len() > 64 || title.chars().any(char::is_control) {
+        bail!("title must be 1 to 64 characters of text");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let namespace = api
+        .call(
+            reqwest::Method::POST,
+            &rules::kv_namespaces_path(&account.id)?,
+            "",
+            Some(&json!({"title": title})),
+        )
+        .await?["result"]
+        .clone();
+    Ok(json!({
+        "status": "success",
+        "output": {"namespace": {"id": namespace["id"], "title": namespace["title"]}}
+    }))
+}
+
+/// The namespace's title, or an error naming the missing ID.
+async fn namespace_title(api: &Api, account: &rules::Account, id: &str) -> Result<String> {
+    let envelope = api
+        .get(&rules::kv_namespaces_path(&account.id)?, "?per_page=100")
+        .await?;
+    envelope["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|namespace| namespace["id"].as_str() == Some(id))
+        .and_then(|namespace| namespace["title"].as_str().map(str::to_owned))
+        .ok_or_else(|| anyhow!("No KV namespace {id} in this account"))
+}
+
+async fn kv_delete_namespace(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: KvDeleteNamespaceArgs =
+        webagent_abilities::tool_arguments::read("cf_kv_delete_namespace", args)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let title = namespace_title(&api, &account, &args.namespace_id).await?;
+    if args.confirm_name != title {
+        bail!("confirm_name must equal the namespace title ({title})");
+    }
+    api.call(
+        reqwest::Method::DELETE,
+        &rules::kv_namespace_path(&account.id, &args.namespace_id)?,
+        "",
+        None,
+    )
+    .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"deleted_namespace": {"id": args.namespace_id, "title": title}}
+    }))
+}
+
+async fn kv_keys(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: KvKeysArgs = webagent_abilities::tool_arguments::read("cf_kv_keys", args)?;
+    let limit = args.limit.unwrap_or(100).clamp(1, 1000).to_string();
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let mut pairs: Vec<(&str, &str)> = vec![("limit", &limit)];
+    if let Some(prefix) = args.prefix.as_deref().filter(|prefix| !prefix.is_empty()) {
+        if prefix.len() > 512 || prefix.chars().any(char::is_control) {
+            bail!("prefix must be at most 512 bytes without control characters");
+        }
+        pairs.push(("prefix", prefix));
+    }
+    let envelope = api
+        .get(
+            &rules::kv_keys_path(&account.id, &args.namespace_id)?,
+            &rules::query(&pairs),
+        )
+        .await?;
+    let keys: Vec<Value> = envelope["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|key| json!({"name": key["name"], "expiration": key["expiration"], "metadata": key["metadata"]}))
+        .collect();
+    Ok(json!({
+        "status": "success",
+        "output": {"namespace_id": args.namespace_id, "keys": keys}
+    }))
+}
+
+async fn kv_get(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: KvGetArgs = webagent_abilities::tool_arguments::read("cf_kv_get", args)?;
+    if !rules::storage::valid_kv_key(&args.key) {
+        bail!("key must be 1 to 512 bytes without control characters");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let (_content_type, bytes) = download_script_like(
+        &api,
+        &rules::kv_value_path(&account.id, &args.namespace_id, &args.key)?,
+    )
+    .await?;
+    let (value, encoding) = match std::str::from_utf8(&bytes) {
+        Ok(text) => (text.to_owned(), "utf-8"),
+        Err(_) => (
+            base64::engine::general_purpose::STANDARD.encode(&bytes),
+            "base64",
+        ),
+    };
+    Ok(json!({
+        "status": "success",
+        "output": {
+            "namespace_id": args.namespace_id,
+            "key": args.key,
+            "value": value,
+            "encoding": encoding,
+            "bytes": bytes.len()
+        }
+    }))
+}
+
+/// Download bytes from an API path (KV values are raw, not JSON).
+async fn download_script_like(api: &Api, path: &str) -> Result<(String, Vec<u8>)> {
+    api.download(path).await
+}
+
+async fn kv_put(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: KvPutArgs = webagent_abilities::tool_arguments::read("cf_kv_put", args)?;
+    if !rules::storage::valid_kv_key(&args.key) {
+        bail!("key must be 1 to 512 bytes without control characters");
+    }
+    if args.value.len() > 256 * 1024 {
+        bail!("value must be at most 256 KB inline");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let query = match args.expiration_ttl {
+        Some(ttl) if ttl > 0 => rules::query(&[("expiration_ttl", &ttl.to_string())]),
+        _ => String::new(),
+    };
+    api.send_raw(
+        reqwest::Method::PUT,
+        &rules::kv_value_path(&account.id, &args.namespace_id, &args.key)?,
+        &query,
+        "text/plain; charset=utf-8",
+        args.value.clone().into_bytes(),
+    )
+    .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"namespace_id": args.namespace_id, "key": args.key, "bytes": args.value.len()}
+    }))
+}
+
+async fn kv_delete(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: KvDeleteArgs = webagent_abilities::tool_arguments::read("cf_kv_delete", args)?;
+    if !rules::storage::valid_kv_key(&args.key) {
+        bail!("key must be 1 to 512 bytes without control characters");
+    }
+    if args.confirm_name != args.key {
+        bail!("confirm_name must equal the key");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    api.call(
+        reqwest::Method::DELETE,
+        &rules::kv_value_path(&account.id, &args.namespace_id, &args.key)?,
+        "",
+        None,
+    )
+    .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"deleted_key": args.key, "namespace_id": args.namespace_id}
+    }))
+}
+
+async fn d1_databases(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: D1ListArgs = webagent_abilities::tool_arguments::read("cf_d1_databases", args)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let envelope = api
+        .get(&rules::d1_databases_path(&account.id)?, "?per_page=100")
+        .await?;
+    let databases: Vec<Value> = envelope["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|database| {
+            json!({
+                "id": database["uuid"],
+                "name": database["name"],
+                "created_at": database["created_at"],
+                "num_tables": database["num_tables"]
+            })
+        })
+        .collect();
+    Ok(json!({
+        "status": "success",
+        "output": {"account": {"id": account.id, "name": account.name}, "databases": databases, "total_count": total(&envelope)}
+    }))
+}
+
+async fn d1_create(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: D1CreateArgs = webagent_abilities::tool_arguments::read("cf_d1_create", args)?;
+    let name = args.name.trim();
+    if name.is_empty() || name.len() > 64 || name.chars().any(char::is_control) {
+        bail!("name must be 1 to 64 characters of text");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let database = api
+        .call(
+            reqwest::Method::POST,
+            &rules::d1_databases_path(&account.id)?,
+            "",
+            Some(&json!({"name": name})),
+        )
+        .await?["result"]
+        .clone();
+    Ok(json!({
+        "status": "success",
+        "output": {"database": {"id": database["uuid"], "name": database["name"]}}
+    }))
+}
+
+async fn d1_delete(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: D1DeleteArgs = webagent_abilities::tool_arguments::read("cf_d1_delete", args)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let envelope = api
+        .get(&rules::d1_databases_path(&account.id)?, "?per_page=100")
+        .await?;
+    let name = envelope["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|database| database["uuid"].as_str() == Some(args.database_id.as_str()))
+        .and_then(|database| database["name"].as_str())
+        .ok_or_else(|| anyhow!("No D1 database {} in this account", args.database_id))?;
+    if args.confirm_name != name {
+        bail!("confirm_name must equal the database name ({name})");
+    }
+    api.call(
+        reqwest::Method::DELETE,
+        &rules::d1_database_path(&account.id, &args.database_id)?,
+        "",
+        None,
+    )
+    .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"deleted_database": {"id": args.database_id, "name": name}}
+    }))
+}
+
+async fn d1_run(host: &dyn NativeHost, args: &Value, name: &str, read_only: bool) -> Result<Value> {
+    let args: D1SqlArgs = webagent_abilities::tool_arguments::read(name, args)?;
+    if args.sql.trim().is_empty() || args.sql.len() > 100_000 {
+        bail!("sql must be 1 to 100000 bytes");
+    }
+    if read_only {
+        rules::storage::read_only_sql(&args.sql)?;
+    }
+    let params = args.params.unwrap_or_default();
+    if params.len() > 100 {
+        bail!("At most 100 parameters are supported");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let mut body = json!({"sql": args.sql});
+    if !params.is_empty() {
+        body["params"] = json!(params);
+    }
+    let envelope = api
+        .call(
+            reqwest::Method::POST,
+            &rules::d1_query_path(&account.id, &args.database_id)?,
+            "",
+            Some(&body),
+        )
+        .await?;
+    let max_rows = limits()?["d1_max_rows"].as_u64().unwrap_or(1000) as usize;
+    let mut rows = 0usize;
+    let mut truncated = false;
+    let results: Vec<Value> = envelope["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|statement| {
+            let mut values = statement["results"].as_array().cloned().unwrap_or_default();
+            if rows + values.len() > max_rows {
+                values.truncate(max_rows.saturating_sub(rows));
+                truncated = true;
+            }
+            rows += values.len();
+            json!({
+                "success": statement["success"],
+                "results": values,
+                "meta": statement["meta"]
+            })
+        })
+        .collect();
+    Ok(json!({
+        "status": "success",
+        "output": {"database_id": args.database_id, "results": results, "row_count": rows, "truncated": truncated}
+    }))
+}
+
+async fn d1_query(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    d1_run(host, args, "cf_d1_query", true).await
+}
+
+async fn d1_execute(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    d1_run(host, args, "cf_d1_execute", false).await
+}
+
+async fn queues(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: QueueListArgs = webagent_abilities::tool_arguments::read("cf_queues", args)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let envelope = api.get(&rules::queues_path(&account.id)?, "").await?;
+    let queues: Vec<Value> = envelope["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|queue| {
+            json!({
+                "id": queue["queue_id"],
+                "name": queue["queue_name"],
+                "created_on": queue["created_on"],
+                "producers_total_count": queue["producers_total_count"],
+                "consumers_total_count": queue["consumers_total_count"]
+            })
+        })
+        .collect();
+    Ok(json!({
+        "status": "success",
+        "output": {"account": {"id": account.id, "name": account.name}, "queues": queues}
+    }))
+}
+
+async fn queue_create(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: QueueCreateArgs = webagent_abilities::tool_arguments::read("cf_queue_create", args)?;
+    if !rules::storage::valid_queue_name(args.name.trim()) {
+        bail!("name must use letters, digits, \"_\" and \"-\"");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let queue = api
+        .call(
+            reqwest::Method::POST,
+            &rules::queues_path(&account.id)?,
+            "",
+            Some(&json!({"queue_name": args.name.trim()})),
+        )
+        .await?["result"]
+        .clone();
+    Ok(json!({
+        "status": "success",
+        "output": {"queue": {"id": queue["queue_id"], "name": queue["queue_name"]}}
+    }))
+}
+
+async fn queue_delete(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: QueueDeleteArgs = webagent_abilities::tool_arguments::read("cf_queue_delete", args)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let envelope = api.get(&rules::queues_path(&account.id)?, "").await?;
+    let name = envelope["result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|queue| queue["queue_id"].as_str() == Some(args.queue_id.as_str()))
+        .and_then(|queue| queue["queue_name"].as_str())
+        .ok_or_else(|| anyhow!("No queue {} in this account", args.queue_id))?;
+    if args.confirm_name != name {
+        bail!("confirm_name must equal the queue name ({name})");
+    }
+    api.call(
+        reqwest::Method::DELETE,
+        &rules::queue_path(&account.id, &args.queue_id)?,
+        "",
+        None,
+    )
+    .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"deleted_queue": {"id": args.queue_id, "name": name}}
+    }))
+}
+
+async fn queue_send(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: QueueSendArgs = webagent_abilities::tool_arguments::read("cf_queue_send", args)?;
+    if args.body.is_empty() || args.body.len() > 100 * 1024 {
+        bail!("body must be 1 to 102400 bytes");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let message = api
+        .call(
+            reqwest::Method::POST,
+            &rules::queue_messages_path(&account.id, &args.queue_id)?,
+            "",
+            Some(&json!({"body": args.body, "content_type": "text"})),
+        )
+        .await?["result"]
+        .clone();
+    Ok(json!({
+        "status": "success",
+        "output": {"queue_id": args.queue_id, "message": message}
+    }))
+}
+
+async fn r2_buckets(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: R2ListArgs = webagent_abilities::tool_arguments::read("cf_r2_buckets", args)?;
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    let envelope = api.get(&rules::r2_buckets_path(&account.id)?, "").await?;
+    let buckets: Vec<Value> = envelope["result"]["buckets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|bucket| json!({"name": bucket["name"], "created": bucket["creation_date"], "location": bucket["location"]}))
+        .collect();
+    Ok(json!({
+        "status": "success",
+        "output": {"account": {"id": account.id, "name": account.name}, "buckets": buckets}
+    }))
+}
+
+async fn r2_create_bucket(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: R2CreateArgs = webagent_abilities::tool_arguments::read("cf_r2_create_bucket", args)?;
+    if !rules::storage::valid_bucket(&args.name) {
+        bail!("name must be 3 to 63 lowercase letters, digits and hyphens");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    api.call(
+        reqwest::Method::POST,
+        &rules::r2_buckets_path(&account.id)?,
+        "",
+        Some(&json!({"name": args.name})),
+    )
+    .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"bucket": args.name}
+    }))
+}
+
+async fn r2_delete_bucket(host: &dyn NativeHost, args: &Value) -> Result<Value> {
+    let args: R2DeleteArgs = webagent_abilities::tool_arguments::read("cf_r2_delete_bucket", args)?;
+    if !rules::storage::valid_bucket(&args.name) {
+        bail!("name must be 3 to 63 lowercase letters, digits and hyphens");
+    }
+    if args.confirm_name != args.name {
+        bail!("confirm_name must equal the bucket name");
+    }
+    let (_credential, api, account) =
+        match pages_scope(host, args.credential.as_deref(), args.account_id.as_deref()).await? {
+            Ok(scope) => scope,
+            Err(reply) => return Ok(reply),
+        };
+    api.call(
+        reqwest::Method::DELETE,
+        &rules::r2_bucket_path(&account.id, &args.name)?,
+        "",
+        None,
+    )
+    .await?;
+    Ok(json!({
+        "status": "success",
+        "output": {"deleted_bucket": args.name}
     }))
 }
