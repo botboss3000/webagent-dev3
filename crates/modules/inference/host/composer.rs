@@ -464,6 +464,23 @@ pub(crate) async fn propose(
     ids.retain(Value::is_string);
     ids.dedup();
     result["settings"] = ids.iter().filter_map(describe).collect();
+    // A pick names settings but no value: give its candidates what a save needs, so the user's
+    // choice can be saved without another lookup (a colour pair has no card to take a revision
+    // from).
+    if result["outcome"] == "pick" {
+        let found = choices(
+            &app,
+            &identity,
+            page,
+            layer,
+            &all,
+            text,
+            web.as_ref(),
+            &result,
+        )
+        .await;
+        result["choices"] = json!(found);
+    }
     // Each card to confirm gets its review: the request's single change, or every card part.
     if result["outcome"] == "card" {
         result["review"] = review(
@@ -491,9 +508,67 @@ pub(crate) async fn propose(
                 web.as_ref(),
             )
             .await?;
+        } else if part["outcome"] == "pick" {
+            let found = choices(&app, &identity, page, layer, &all, text, web.as_ref(), part).await;
+            result["parts"][index]["choices"] = json!(found);
         }
     }
     Ok(Json(result))
+}
+
+/// Up to four of a pick's candidates with what a save needs: the parameters the request gives
+/// them, their current value and source, and the revision to send back.
+async fn choices(
+    app: &App,
+    identity: &Value,
+    page: &str,
+    layer: &str,
+    all: &[(Setting, Value, String)],
+    text: &str,
+    web: Option<&Value>,
+    answer: &Value,
+) -> Vec<Value> {
+    let mut found = Vec::new();
+    for id in answer["candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(4)
+    {
+        let Some((setting, descriptor, owner)) = all.iter().find(|(s, ..)| id == s.id.as_str())
+        else {
+            continue;
+        };
+        let Ok(params) = values::parameters(text, setting) else {
+            continue;
+        };
+        let Ok(pointer) = pointer(descriptor, layer, &params) else {
+            continue;
+        };
+        let Ok(now) = current(
+            app,
+            identity,
+            page,
+            layer,
+            (descriptor, owner),
+            &pointer,
+            web,
+        )
+        .await
+        else {
+            continue;
+        };
+        let mut choice = json!({"setting": setting.id, "params": params, "value": now.value,
+            "revision": now.revision});
+        if let Some(source) = now.source {
+            choice["source"] = json!(source);
+        }
+        if let Some(inherited) = now.inherited {
+            choice["inherited"] = inherited;
+        }
+        found.push(choice);
+    }
+    found
 }
 
 /// A card's current value, proposed value, revision and range check, or why the setting
