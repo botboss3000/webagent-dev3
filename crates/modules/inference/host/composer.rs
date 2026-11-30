@@ -24,6 +24,8 @@ use super::inference::ask;
 use crate::{bad, conflict, Api, ApiError, App, State};
 
 const LIVE_LIMIT: u64 = 4 * 1024 * 1024;
+/// Colour names accepted in place of hex for the web chat's colour settings.
+const COLOUR_NAMES_FILE: &str = "config/web/colour-names.json";
 
 /// The catalog's descriptors with the owner each came from: the live configuration file, or the
 /// store kind for a store owner.
@@ -336,6 +338,43 @@ fn merged(old: &Value, new: &Value) -> Value {
             Value::Object(out)
         }
         _ => new.clone(),
+    }
+}
+
+/// The colour names the chat accepts (`config/web/colour-names.json`), or none when the file
+/// can't be read (the validator then refuses a name with its own message).
+fn colour_names() -> Map<String, Value> {
+    webagent_configuration::live::read(COLOUR_NAMES_FILE, LIVE_LIMIT, |_| Ok(()))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|document| document["names"].as_object().cloned())
+        .unwrap_or_default()
+}
+
+/// A colour setting's value with colour names replaced by their hex values: one name, or both
+/// sides of a `{light, dark}` pair. Tones, ink words and literals pass through; an unknown name
+/// is left for the validator to refuse.
+fn named_colour(value: &Value) -> Value {
+    let names = colour_names();
+    let hex = |side: &Value| match side.as_str() {
+        Some(name) => names
+            .get(&name.trim().to_lowercase())
+            .cloned()
+            .unwrap_or_else(|| side.clone()),
+        None => side.clone(),
+    };
+    match value {
+        Value::String(_) => hex(value),
+        Value::Object(pair) if pair.contains_key("light") && pair.contains_key("dark") => {
+            let mut out = pair.clone();
+            for key in ["light", "dark"] {
+                if let Some(side) = out.get(key).cloned() {
+                    out.insert(key.to_owned(), hex(&side));
+                }
+            }
+            Value::Object(out)
+        }
+        _ => value.clone(),
     }
 }
 
@@ -752,7 +791,8 @@ pub(crate) async fn apply(
     } else {
         let value = body.get("value").ok_or_else(|| bad("Value required"))?;
         // A colour replaces rather than merges: a tone, a pair and "paint nothing" are
-        // different shapes of the same value. The tool's "none" is the stored marker.
+        // different shapes of the same value. The tool's "none" is the stored marker, and a
+        // colour name ("pink") is stored as its hex value.
         let value = if setting.kind == "colour" {
             match value
                 .as_str()
@@ -763,7 +803,7 @@ pub(crate) async fn apply(
                 Some("none" | "transparent" | "no fill" | "no colour" | "no color") => {
                     json!({ webagent_webapp::web_config::NONE_KEY: true })
                 }
-                _ => value.clone(),
+                _ => named_colour(value),
             }
         } else {
             merged(&now.value, value)
@@ -959,6 +999,25 @@ mod tests {
             Some("/chat_common/fade/top")
         );
         assert_eq!(inherit(&descriptor, "/chat_common/fade/top"), None);
+    }
+
+    #[test]
+    fn a_named_colour_is_stored_as_hex_and_a_tone_passes_through() {
+        assert_eq!(
+            named_colour(&json!({"light": "pink", "dark": "violet"})),
+            json!({"light": "#ffc0cb", "dark": "#ee82ee"})
+        );
+        assert_eq!(named_colour(&json!("Pink")), json!("#ffc0cb"));
+        assert_eq!(named_colour(&json!("accent")), json!("accent"));
+        assert_eq!(
+            named_colour(&json!({"light": "#ffffff", "dark": "#000000"})),
+            json!({"light": "#ffffff", "dark": "#000000"})
+        );
+        // An unknown name is left for the validator to refuse with its own message.
+        assert_eq!(
+            named_colour(&json!({"light": "chartreuse", "dark": "violet"}))["light"],
+            json!("chartreuse")
+        );
     }
 
     #[test]

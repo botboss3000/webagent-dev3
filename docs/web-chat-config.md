@@ -242,7 +242,10 @@ overlay save (fence, validator, contrast warnings) as the API and the editor.
   `surface` is for `config/chat/chat.json` ("on my phone" → `mobile`, otherwise `common`).
 - `type: "colour"` accepts a tone name (`page`, `elev`, `tint`, `tint_2`, `tint_strong`, `accent`,
   `accent_soft`, `danger`), a `{light, dark}` pair, or nothing painted. One named colour is not a
-  value: the matcher asks for a light and a dark colour rather than guessing one.
+  value: the matcher asks for a light and a dark colour rather than guessing one. A pair side may
+  also be a common colour name (`pink`, `violet`, `navy`, …): `config/web/colour-names.json`
+  turns it into hex before the validator sees it, so the overlay still holds only tones and
+  literal colours.
 - `enum_from: "styles"` marks a style dropdown: the catalog's enum holds the shared recipes
   (`config/web/styles.json`) and the request may also name one of the agent's own `styles`.
 - `whole_document: true` marks a setting with no pointer of its own. `web.look` is one: its value

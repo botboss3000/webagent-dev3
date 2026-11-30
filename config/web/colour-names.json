@@ -1,0 +1,32 @@
+{
+  "_instructions": "Colour names the configuration composer accepts in place of hex for the web chat's colour settings (config/web/chat-ui.settings.json). Each is stored as its hex value, so the overlay still holds only tone names and {light, dark} pairs of literal colours and the validator's grammar is unchanged. Add a name here and the matcher's colour words (crates/modules/inference/src/values.rs) and this list should name the same colours.",
+  "names": {
+    "amber": "#ffbf00",
+    "beige": "#f5f5dc",
+    "black": "#000000",
+    "blue": "#0000ff",
+    "brown": "#a52a2a",
+    "charcoal": "#36454f",
+    "cream": "#fffdd0",
+    "cyan": "#00ffff",
+    "gold": "#ffd700",
+    "gray": "#808080",
+    "grey": "#808080",
+    "green": "#008000",
+    "indigo": "#4b0082",
+    "magenta": "#ff00ff",
+    "maroon": "#800000",
+    "navy": "#000080",
+    "orange": "#ffa500",
+    "pink": "#ffc0cb",
+    "purple": "#800080",
+    "red": "#ff0000",
+    "silver": "#c0c0c0",
+    "slate": "#708090",
+    "teal": "#008080",
+    "turquoise": "#40e0d0",
+    "violet": "#ee82ee",
+    "white": "#ffffff",
+    "yellow": "#ffff00"
+  }
+}

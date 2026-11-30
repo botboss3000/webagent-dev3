@@ -129,6 +129,7 @@
     "abilities/*/*/tools/*/*.json": "Ability definitions, manifests and skills, edited on the Abilities page's App Default level, not composer settings.",
     "abilities/*/*/tools/*/*.md": "Ability definitions, manifests and skills, edited on the Abilities page's App Default level, not composer settings.",
     "abilities/*/_group.svg": "Ability icons, edited on the Abilities page's App Default level, not composer settings.",
-    "abilities/*/*/*.svg": "Ability icons, edited on the Abilities page's App Default level, not composer settings."
+    "abilities/*/*/*.svg": "Ability icons, edited on the Abilities page's App Default level, not composer settings.",
+    "config/web/colour-names.json": "Colour names the composer turns into hex for the web chat's colour settings; data, not a setting of its own."
   }
 }

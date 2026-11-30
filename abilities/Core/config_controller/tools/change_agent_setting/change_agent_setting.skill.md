@@ -9,7 +9,9 @@ Takes `setting`, the full `value` (for a width `{"width": 40, "unit": "%"}`), `p
 
 ## Chat appearance values
 
-- A colour is a tone name (`tint`, `accent`, `elev`, …), a `{"light": colour, "dark": colour}` pair, or `"none"` for no fill. Never send a single colour: if the user named one colour, ask for the light and dark pair first (find_setting proposes it).
+- A colour is a tone name (`tint`, `accent`, `elev`, …), a `{"light": colour, "dark": colour}` pair, or `"none"` for no fill. A pair side is a hex value or a common colour name (`pink`, `violet`, `navy`, …), which is stored as hex.
+- If a colour name is refused as "not a valid colour", send the same colour as its hex value instead (`pink` → `#ffc0cb`, `violet` → `#ee82ee`); never repeat the name, and never swap in a different colour. Likewise, if a name you need is not on the accepted list, give hex directly.
+- Never send a single colour: if the user named one colour, ask for the light and dark pair first (find_setting proposes it).
 - `value: null` resets one appearance value to the app's, so this agent inherits it again. That is the only way to remove an override; never write an empty string.
 - The whole look (`web.look`) takes a look id from its choices; `"default"` clears every appearance override. Its card says how many keys it clears.
 - A save can answer with `warnings` (contrast below 4.5:1 in a theme): the save still happened, so relay each warning and offer a fix; do not retry or undo it on your own.
