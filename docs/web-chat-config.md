@@ -265,7 +265,36 @@ The rows are drawn from `GET /api/v3/config/settings?page=agent:<id>`: Identity 
 customization lists the appearance rows for the chosen surface plus the whole-look row, and the
 All Settings pages draw a `colour` row (a tone dropdown or a light and dark pair) and the
 whole-look dropdown. A saved value answers with `warnings` (contrast) and the `effective` value;
-the chat repaints after a reload.
+the chat repaints by itself: the session stream (section "Live look updates") sends
+`config_updated` within about three seconds.
+
+## Live look updates
+
+An open chat repaints itself when its look changes, without a reload and without polling:
+
+- **Version.** `webagent_chat::agent_config::look_version(app_digest, web_revision)` is twelve hex
+  characters over the app's chat-file digest and the agent's committed `web` revision. It is
+  computed, never stored: equal inputs give the same token, either change gives a new one.
+- **Push.** The stream's existing three-second metadata wake-up compares that token with the one
+  last sent on the stream. It costs a `stat` of `runtime/control/look/<agent>` (written by
+  `chat_config::save` after a committed overlay change, on either process) and a stat-cached app
+  digest; no query, no timer, no new connection. A difference sends one ephemeral SSE frame
+  `event: config_updated` with `{"look_version", "scope": "agent"|"app"}` — no config content and
+  no other agent's id. The frame is not persisted or replayed.
+- **Catch-up.** The session snapshot carries `look_version` (and `live_update`), so a client that
+  missed a frame, or was reconnecting, adopts the version from `recover()`. Save responses of the
+  overlay route and the composer carry `look_version` too, so the tab that saved does not refetch
+  what it wrote.
+- **Repaint.** `web/chat/chat.js` ignores an equal version, defers while the tab is hidden or a
+  draft is typed (the existing focus check repaints then), and otherwise waits a random part of
+  `live_update.jitter_ms` before the same revalidation the focus check uses. The jitter keeps a
+  whole user base from requesting the same files at once; a failed refetch keeps the current look.
+- **Setting.** `chat_common.live_update` in `config/chat/chat.json`
+  (`enabled` default true, `jitter_ms` default 5000, bounded 0–30000) is described in
+  `config/chat/chat.settings.json`. `enabled: false` stops the server sending the frame and the
+  client acting on it; mount and focus revalidation still run.
+- **Embedded widget visitors** keep mount and focus revalidation: their iframe has no session
+  stream to push on.
 
 ## Resolution and swapping between agents
 

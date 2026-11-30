@@ -96,6 +96,33 @@ pub(crate) async fn memory_delete(
     app.store.delete(&key).await?;
     Ok(Json(json!({"deleted":true})))
 }
+/// The app's chat-file digest, memoised for two seconds so many open streams on the same tick
+/// hash the files once. Reading them is a stat each (see `web_config::load_live`), not a query.
+fn look_digest() -> Option<String> {
+    static MEMO: std::sync::Mutex<Option<(std::time::Instant, String)>> =
+        std::sync::Mutex::new(None);
+    if let Ok(memo) = MEMO.lock() {
+        if let Some((at, digest)) = memo.as_ref() {
+            if at.elapsed() < Duration::from_secs(2) {
+                return Some(digest.clone());
+            }
+        }
+    }
+    let digest = webagent_webapp::web_config::load_live().ok()?.digest;
+    if let Ok(mut memo) = MEMO.lock() {
+        *memo = Some((std::time::Instant::now(), digest.clone()));
+    }
+    Some(digest)
+}
+
+/// A committed web overlay revision this agent's look stands at, as the writer left it in
+/// `/runtime/control/look/<agent>`; `None` when nothing has been saved since the last release.
+fn look_revision(agent: &str) -> Option<i64> {
+    let path = webagent_configuration::paths::runtime()
+        .join(webagent_chat::agent_config::look_file(agent));
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
 /// How often an open event stream re-runs its full session, access and login check and
 /// refreshes the session summary when nothing new arrives. New events always get a fresh
 /// check before they are sent.
@@ -155,6 +182,22 @@ pub(crate) async fn events(
     if !resolved.can_write() {
         app.store.shared_observe_audit(&id, &user_id).await?;
     }
+    // What this chat painted when the stream opened, and how often a repaint may be paced. The
+    // database is read once here, not on every tick.
+    let look = crate::chat_config::look(&app.store, &agent_id).await.ok();
+    let look_version_at_open = look
+        .as_ref()
+        .and_then(|look| look["version"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    let look_revision_at_open = look
+        .as_ref()
+        .and_then(|look| look["revision"].as_i64())
+        .unwrap_or(0);
+    let look_enabled = look
+        .as_ref()
+        .and_then(|look| look["live_update"]["enabled"].as_bool())
+        .unwrap_or(true);
     let stream = futures_util::stream::unfold(
         (
             app,
@@ -172,6 +215,9 @@ pub(crate) async fn events(
             None::<String>,
             0u64,
             now(),
+            look_version_at_open,
+            look_revision_at_open,
+            look_enabled,
         ),
         move |(
             app,
@@ -189,6 +235,9 @@ pub(crate) async fn events(
             mut metadata_revision,
             mut metadata_checked,
             mut active_at,
+            mut last_look,
+            look_revision_at_open,
+            look_enabled,
         )| async move {
             loop {
                 if now() - start > 3600 || app.stop.is_cancelled() || now() >= expires {
@@ -271,6 +320,9 @@ pub(crate) async fn events(
                             metadata_revision,
                             metadata_checked,
                             active_at,
+                            last_look,
+                            look_revision_at_open,
+                            look_enabled,
                         ),
                     ));
                 }
@@ -334,6 +386,51 @@ pub(crate) async fn events(
                     } else {
                         Value::Null
                     };
+                    // A look change gets its own frame. The writer leaves the committed web
+                    // revision in the shared folder; the app digest is a stat-cached file read,
+                    // so this costs no query while nothing changes.
+                    if look_enabled {
+                        if let Some(digest) = look_digest() {
+                            let revision =
+                                look_revision(&agent_id).unwrap_or(look_revision_at_open);
+                            let version =
+                                webagent_chat::agent_config::look_version(&digest, revision);
+                            if version != last_look {
+                                let scope = if revision != look_revision_at_open {
+                                    "agent"
+                                } else {
+                                    "app"
+                                };
+                                last_look = version.clone();
+                                let event = Event::default().event("config_updated").data(
+                                    json!({"look_version": version, "scope": scope}).to_string(),
+                                );
+                                return Some((
+                                    Ok(event),
+                                    (
+                                        app,
+                                        id,
+                                        cursor,
+                                        queue,
+                                        start,
+                                        auth_key,
+                                        expires,
+                                        checked,
+                                        user_id,
+                                        generation,
+                                        agent_id,
+                                        access_revision,
+                                        metadata_revision,
+                                        metadata_checked,
+                                        active_at,
+                                        last_look,
+                                        look_revision_at_open,
+                                        look_enabled,
+                                    ),
+                                ));
+                            }
+                        }
+                    }
                     // Flag fields are part of the digest so a settled run or a dismissal is
                     // pushed to the open session's dropdown row.
                     let revision = digest(&json!([
@@ -381,6 +478,9 @@ pub(crate) async fn events(
                                 metadata_revision,
                                 metadata_checked,
                                 active_at,
+                                last_look,
+                                look_revision_at_open,
+                                look_enabled,
                             ),
                         ));
                     }

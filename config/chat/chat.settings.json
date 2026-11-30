@@ -97,6 +97,49 @@
       "min": 1,
       "max": 50,
       "bounds": "proposed"
+    },
+    {
+      "id": "chat.live_update.enabled",
+      "description": "Repaint an open chat when its look changes, without a reload.",
+      "type": "boolean",
+      "pointer": "/chat_common/live_update/enabled",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "repaint open chats when the look changes",
+        "update chats without a reload",
+        "stop pushing look updates"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "live"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.live_update.jitter_ms",
+      "description": "Longest random wait, in milliseconds, before an open chat repaints after a look change; 0 repaints at once.",
+      "type": "integer",
+      "pointer": "/chat_common/live_update/jitter_ms",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "repaint chat looks at once",
+        "wait up to ten seconds before repainting",
+        "spread look updates out"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "live"
+      ],
+      "min": 0,
+      "max": 30000,
+      "unit": "ms",
+      "bounds": "validator"
     }
   ],
   "excluded": {}

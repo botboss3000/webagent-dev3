@@ -66,6 +66,37 @@ async fn managed(app: &App, agent: &str, document: &str) -> std::result::Result<
     Ok(admin_agent_view(app, agent).await?.store)
 }
 
+/// Leave this agent's committed web revision in the folder the API process reads, so its open
+/// chat streams can tell the look moved without a database read (the two roles share it, not
+/// memory).
+fn publish_look(agent: &str, revision: i64) {
+    let folder = webagent_configuration::paths::runtime();
+    let path = folder.join(webagent_chat::agent_config::look_file(agent));
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let temporary = path.with_extension("new");
+    if std::fs::write(&temporary, revision.to_string()).is_ok() {
+        let _ = std::fs::rename(&temporary, &path);
+    }
+}
+
+/// `look_version` for this agent, or absent when the app's chat files can't be read.
+fn look_version(revision: i64) -> Option<String> {
+    let digest = webagent_webapp::web_config::load_live().ok()?.digest;
+    Some(webagent_chat::agent_config::look_version(&digest, revision))
+}
+
+/// A response with the look token a saved tab adopts, so it does not refetch what it wrote.
+fn with_look(mut view: Value, revision: Option<i64>) -> Value {
+    if let (Some(view), Some(revision)) = (view.as_object_mut(), revision) {
+        if let Some(version) = look_version(revision) {
+            view.insert("look_version".into(), json!(version));
+        }
+    }
+    view
+}
+
 fn response(agent: &str, document: &str, record: &Value, base: &Value) -> Value {
     let mut view = json!({"agent_id":agent,"document":document,"overlay":record["overlay"],"revision":record["revision"],
         "effective":overlays::effective(document, base, &record["overlay"])});
@@ -75,6 +106,30 @@ fn response(agent: &str, document: &str, record: &Value, base: &Value) -> Value 
         view["warnings"] = json!(overlays::warnings(document, base, &record["overlay"]));
     }
     view
+}
+
+/// This agent's look token, and the live-update pacing from the app's chat settings.
+/// `{"version": "<token>", "live_update": {"enabled": bool, "jitter_ms": u64}}`.
+pub(crate) async fn look(store: &Store, agent: &str) -> Result<Value> {
+    let revision = record(store, agent, overlays::WEB_DOCUMENT).await?["revision"]
+        .as_i64()
+        .unwrap_or(0);
+    let version = look_version(revision).unwrap_or_default();
+    Ok(json!({"version": version, "revision": revision, "live_update": live_update()}))
+}
+
+/// `chat_common.live_update` from the app's chat settings; on by default, 5 s of jitter.
+fn live_update() -> Value {
+    let settings =
+        webagent_configuration::live::read("config/chat/chat.json", 64 * 1024, |_| Ok(()))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .unwrap_or(Value::Null);
+    let found = &settings["chat_common"]["live_update"];
+    json!({
+        "enabled": found["enabled"].as_bool().unwrap_or(true),
+        "jitter_ms": found["jitter_ms"].as_u64().unwrap_or(5000).min(30000),
+    })
 }
 
 #[derive(Deserialize)]
@@ -186,12 +241,12 @@ pub(crate) async fn get(
 ) -> Api {
     let store = managed(&app, &agent, &document).await?;
     let record = overlays::read(&store.agent_pool, &store, &agent, &document).await?;
-    Ok(Json(response(
-        &agent,
-        &document,
-        &record,
-        &base(&app, &document).await?,
-    )))
+    let view = response(&agent, &document, &record, &base(&app, &document).await?);
+    let view = match (&document[..], record["revision"].as_i64()) {
+        (overlays::WEB_DOCUMENT, revision) => with_look(view, revision),
+        _ => view,
+    };
+    Ok(Json(view))
 }
 
 #[derive(Deserialize)]
@@ -271,7 +326,22 @@ async fn save(app: &App, agent: &str, document: &str, change: Change<'_>, expect
         SaveError::Invalid(message) => bad(&message),
         SaveError::Storage(error) => error.into(),
     })?;
-    Ok(Json(response(agent, document, &record, &base)))
+    // The writer is the one place a web overlay commit happens (API, composer, tool), so the
+    // look signal belongs here, after the commit and only when the revision moved.
+    if document == overlays::WEB_DOCUMENT {
+        if let (Some(revision), true) = (
+            record["revision"].as_i64(),
+            record["revision"].as_i64() != Some(expected),
+        ) {
+            publish_look(agent, revision);
+        }
+    }
+    let view = response(agent, document, &record, &base);
+    let view = match (&document[..], record["revision"].as_i64()) {
+        (overlays::WEB_DOCUMENT, revision) => with_look(view, revision),
+        _ => view,
+    };
+    Ok(Json(view))
 }
 
 #[cfg(test)]

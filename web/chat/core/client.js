@@ -75,6 +75,11 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
           if(viewRevision<=state.appViewRevision)data.app_view=null;
           else state.appViewRevision=viewRevision;
           state.componentRevision=data.component_revision||0;
+          if (data.live_update) state.liveUpdate = data.live_update;
+          if (data.look_version && data.look_version !== state.lookVersion) {
+            state.lookVersion = data.look_version;
+            state.lookChanged?.({version: data.look_version, live_update: state.liveUpdate, snapshot: true});
+          }
           state.snapshotChanged(data);
         } while (state.again && valid(state));
         state.failures = 0;
@@ -101,7 +106,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     }
   }
   /** Loads a snapshot, invokes render, then opens the session SSE stream and its callbacks. */
-  async function open(id, render, publish, metadataChanged = () => {}, snapshotChanged = () => {}, step = () => {}) {
+  async function open(id, render, publish, metadataChanged = () => {}, snapshotChanged = () => {}, step = () => {}, lookChanged = () => {}) {
     disconnect();
     const turn = epoch;
     // A cached copy makes this a delta request: only messages past its last_seq (and the
@@ -120,7 +125,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     step('drawing');
     render(data);
     const state = current = {id, epoch:turn, publish, metadataChanged, snapshotChanged, historyRevision:data.session?.history_revision||0,historyChanged:false,last:data.last_seq || 0,
-      componentRevision:data.component_revision||0,appViewRevision:data.app_view?.revision||0,seen:new Set(data.messages.map(item => item.id)), runs:new Map((data.runs || []).map(run => [run.id,run.status])),
+      componentRevision:data.component_revision||0,appViewRevision:data.app_view?.revision||0,lookVersion:data.look_version||'',liveUpdate:data.live_update||null,lookChanged,seen:new Set(data.messages.map(item => item.id)), runs:new Map((data.runs || []).map(run => [run.id,run.status])),
       inFlight:null, again:false, retry:null, failures:0};
     administratorNotices.start(id);
     // Opening counts as a visit for the experimental keep-alive; reconnects do not.
@@ -129,6 +134,16 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     source = createStream ? createStream(streamUrl) : new EventSourceClass(streamUrl);
     setConnecting(true);
     source.addEventListener('queue_updated', () => { if (valid(state)) void recover(state); });
+    // A look change is ephemeral (never replayed): it names the version to repaint at, and the
+    // snapshot is the catch-up path if the frame was missed.
+    source.addEventListener('config_updated', event => {
+      if (!valid(state)) return;
+      try {
+        const look = JSON.parse(event.data);
+        if (!look?.look_version || look.look_version === state.lookVersion) return;
+        lookChanged({version: look.look_version, scope: look.scope, live_update: state.liveUpdate});
+      } catch { /* an unreadable frame is not a reason to drop the stream */ }
+    });
     source.addEventListener('session_updated', event => { if (valid(state)) {try {const summary=JSON.parse(event.data).session,activitySeq=JSON.parse(event.data).activity_seq;if(Number.isSafeInteger(activitySeq))announceActivity({session_id:state.id,seq:activitySeq});if((summary?.history_revision||0)>state.historyRevision)state.historyChanged=true;metadataChanged(summary);if((JSON.parse(event.data).app_view_revision||0)>state.appViewRevision||(JSON.parse(event.data).component_revision||0)>state.componentRevision)void recover(state);} catch {metadataChanged();}} });
     // Validates each SSE payload; rendering/parse failures trigger snapshot recovery.
     source.onmessage = event => {

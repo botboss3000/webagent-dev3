@@ -4,6 +4,11 @@
       "_instructions": "default_mode: Default execution mode for new conversations: ask, plan, or auto. confirm_auto_mode: Require confirmation when switching to Auto where supported; runtime permission checks still apply.",
       "confirm_auto_mode": false,
       "default_mode": "auto"
+    },
+    "live_update": {
+      "_instructions": "enabled: Push an open chat a config_updated event when its look changes, so it repaints without a reload. jitter_ms: Longest random wait before a repaint, so a whole user base does not refetch the same files at once; 0 repaints at once.",
+      "enabled": true,
+      "jitter_ms": 5000
     }
   },
   "chat_limits": {

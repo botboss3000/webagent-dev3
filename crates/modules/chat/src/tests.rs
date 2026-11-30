@@ -138,7 +138,10 @@ mod configuration {
             .unwrap()
             .keys()
             .collect();
-        assert_eq!(sections, ["execution_mode"]);
+        assert_eq!(sections, ["execution_mode", "live_update"]);
+        // The shipped pacing is documented and bounded.
+        assert_eq!(document["chat_common"]["live_update"]["enabled"], true);
+        assert_eq!(document["chat_common"]["live_update"]["jitter_ms"], 5000);
     }
 
     #[test]
@@ -1424,4 +1427,17 @@ mod agent_config {
         assert!(matches!(a.err().or(b.err()), Some(SaveError::Conflict)));
         assert_eq!(read("one", "chat").await["revision"], 3);
     }
+}
+
+#[test]
+fn a_look_version_is_stable_for_equal_inputs_and_moves_with_either_one() {
+    use crate::agent_config::{look_file, look_version};
+    let version = look_version("digest-a", 3);
+    assert_eq!(version, look_version("digest-a", 3));
+    assert_eq!(version.len(), 12);
+    assert_ne!(version, look_version("digest-a", 4));
+    assert_ne!(version, look_version("digest-b", 3));
+    // The signal file is one path per agent, and an odd id cannot leave the folder.
+    assert_eq!(look_file("shared_default"), "control/look/shared_default");
+    assert_eq!(look_file("../etc/passwd"), "control/look/___etc_passwd");
 }

@@ -495,10 +495,14 @@ pub(crate) async fn snapshot_query(
     let component_revision = app.store.base_component_revision(&id).await?;
     let app_view = tools::core_app_control::projection(&app, &id).await?;
     let queue = crate::followup_queue::public(&app.store.followup_queue(&id).await?);
+    // What this chat painted, and how a repaint is paced: the catch-up path for a live look
+    // change (the push is the stream's `config_updated`).
+    let agent_id = _session["agent_id"].as_str().unwrap_or("shared_default");
+    let look = crate::chat_config::look(&app.store, agent_id).await?;
     Ok(Json(
         json!({"access":{"observer":crate::shared_projection::observer(&app),"operator_reply":crate::shared_projection::observer(&app)&&_session["conversation_privacy"]=="operator_reviewable"&&_session["operator_joined"][crate::shared_chat::actor(&app)]==true,
         "can_send":!crate::shared_projection::observer(&app)||(_session["conversation_privacy"]=="operator_reviewable"&&_session["operator_joined"][crate::shared_chat::actor(&app)]==true),"can_control":!crate::shared_projection::observer(&app),"can_manage_queue":crate::shared_chat::actor(&app)==app.store.current_user_id(),"agent_operator":agent_operator},"usage":usage,"session":app.store.session_read_summary(&id).await?,
-        "conversation_privacy":_session["conversation_privacy"],"messages":messages,"runs":runs,"components":components,"artifacts":artifacts,"task_list":task_list,"component_revision":component_revision,"app_view":app_view,"last_seq":last_seq,"delta":delta.is_some(),"queue":queue["queue"],"queue_state":queue["queue_state"],"repeat_similarity":webagent_engine::gates::repeat_similarity()}),
+        "conversation_privacy":_session["conversation_privacy"],"messages":messages,"runs":runs,"components":components,"artifacts":artifacts,"task_list":task_list,"component_revision":component_revision,"look_version":look["version"],"live_update":look["live_update"],"app_view":app_view,"last_seq":last_seq,"delta":delta.is_some(),"queue":queue["queue"],"queue_state":queue["queue_state"],"repeat_similarity":webagent_engine::gates::repeat_similarity()}),
     ))
 }
 /// Characters of a first message returned for the Spawns panel preview.

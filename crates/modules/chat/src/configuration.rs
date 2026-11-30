@@ -110,6 +110,29 @@ pub fn validate_chat_config(value: &Value) -> Result<()> {
     if !value["chat_common"]["execution_mode"].is_null() {
         parse_chat_preferences(value)?;
     }
+    validate_live_update(&value["chat_common"]["live_update"])?;
+    Ok(())
+}
+
+/// `chat_common.live_update`: whether open chats are told a look changed, and the longest
+/// random wait before they repaint (0 repaints at once).
+fn validate_live_update(value: &Value) -> Result<()> {
+    if value.is_null() {
+        return Ok(());
+    }
+    let update = value
+        .as_object()
+        .ok_or_else(|| anyhow!("Invalid live_update configuration"))?;
+    if let Some(enabled) = update.get("enabled") {
+        if !enabled.is_boolean() {
+            bail!("live_update.enabled must be true or false");
+        }
+    }
+    if let Some(jitter) = update.get("jitter_ms") {
+        if !jitter.as_u64().is_some_and(|jitter| jitter <= 30_000) {
+            bail!("live_update.jitter_ms must be a whole number from 0 to 30000");
+        }
+    }
     Ok(())
 }
 

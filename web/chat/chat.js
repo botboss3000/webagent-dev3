@@ -11,6 +11,7 @@ import { isLive, setFlagCatalog } from './controls/session-dropdown/row.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../components/session-menu/session-menu.js';
 import { paintSurface } from '../components/appearance/appearance.js';
 import { AGENT_FILES, SHARED_FILES, agentStylesOf, loadChatConfig, refreshChatConfig } from '../components/chat-config/chat-config.js';
+import { lookAction } from './core/look-update.js';
 
 const PARTIAL = new URL(`./chat.html?v=${WEB_ASSET_VERSION}`, import.meta.url);
 // The agent whose look the default (agent-less) mount shows.
@@ -201,4 +202,26 @@ function watchConfig(host, { mount, agent, configAgent, profile, signal, transpo
   };
   document.addEventListener('visibilitychange', check, { signal });
   window.addEventListener('focus', check, { signal });
+  // Push: the chat stream says the look moved. The tab that painted it knows the version it
+  // drew, so an equal version is ignored; a hidden tab waits for its existing focus check, a
+  // typed draft is never thrown away, and the repaint waits a random moment so a whole user
+  // base does not refetch the same files together.
+  let painted = '';
+  let liveUpdate = null;
+  let waiting = null;
+  host.addEventListener('chat:look-painted', event => {
+    painted = event.detail?.version || '';
+    if (event.detail?.live_update) liveUpdate = event.detail.live_update;
+  }, { signal });
+  host.addEventListener('chat:look-changed', event => {
+    if (event.detail?.live_update) liveUpdate = event.detail.live_update;
+    const decision = lookAction({version: event.detail?.version || '', painted, liveUpdate, waiting,
+      hidden: document.visibilityState === 'hidden' || !host.isConnected,
+      draft: !!(host.querySelector('.composer-input')?.value)});
+    if (decision.action !== 'wait') return;
+    waiting = window.setTimeout(() => {
+      waiting = null;
+      void check().catch(() => { /* a failed refetch keeps the current look */ });
+    }, decision.jitter_ms ? Math.random() * decision.jitter_ms : 0);
+  }, { signal });
 }

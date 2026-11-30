@@ -14,4 +14,4 @@
 
 - `value: null` removes this agent's appearance override, so the app's value applies again; an empty string is refused. The other value shapes are in this tool's `value` argument hint.
 - The whole look (`web.look`) takes one of its choice ids; `default` clears every appearance override.
-- Appearance changes show in the chat after a reload, not in the current message.
+- Appearance changes reach a chat that is open on that agent within a few seconds (a hidden tab or one with a draft repaints when it is shown again); they do not change this message.

@@ -11,6 +11,37 @@ use sqlx::SqlitePool;
 
 /// The web chat appearance overlay document.
 pub const WEB_DOCUMENT: &str = "web";
+/// Where a committed web overlay revision is left for the API process's open chat streams
+/// (`/runtime/control/look/<agent>`): the two processes share this folder, not memory.
+pub const LOOK_FOLDER: &str = "control/look";
+
+/// The file that tells the API process an agent's look moved: its committed web revision.
+pub fn look_file(agent: &str) -> String {
+    let safe: String = agent
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(128)
+        .collect();
+    format!("{LOOK_FOLDER}/{safe}")
+}
+
+/// The short token an open chat compares: the app's chat-file digest and the agent's committed
+/// web revision. Computed, never stored as a counter; equal inputs give the same token, and any
+/// change to either gives a different one.
+pub fn look_version(app_digest: &str, web_revision: i64) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(app_digest.as_bytes());
+    hasher.update([0]);
+    hasher.update(web_revision.to_le_bytes());
+    hex::encode(&hasher.finalize()[..6])
+}
 pub const MAX_OVERLAY_BYTES: usize = 64 * 1024;
 const LIMITS: [&str; 2] = ["max_file_size_mb", "max_per_message"];
 

@@ -193,6 +193,10 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // Which part of opening is running; a stall past OPEN_WAIT_MS names it in the transcript.
   let opening = 'starting';
   let empty = true;
+  // The look this chat painted, and the pacing an update may use: the chat mount owns the
+  // repaint, so both travel as events rather than into the transport.
+  const paintedLook = (data) => surface.dispatchEvent(new CustomEvent('chat:look-painted',
+    {detail: {version: data?.look_version || '', live_update: data?.live_update || null}}));
   const openClient = () => client.open(
     session.id,
     (data) => {
@@ -202,11 +206,13 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       transcript.showTranscript(data.messages || []);
       seen(data);
       followups.paint();
+      paintedLook(data);
     },
     (item) => { transcript.addMessage(item); followups.paint(); progress.paint(); details.published(item); return true; },
     (summary) => history.changed(summary),
-    onSnapshot,
+    (data) => { onSnapshot(data); paintedLook(data); },
     (name) => { opening = name; },
+    (look) => surface.dispatchEvent(new CustomEvent('chat:look-changed', {detail: look})),
   );
   history = createHistorySync({ reopen: openClient });
   // What the gutter under each message needs from this session (gutter/gutter.js).
