@@ -102,10 +102,33 @@ abilities/Web/browser_extension: browser_extension_action
 - 2026-12-01: split this roadmap out of `tool-policy.md` (section 9). Seeded tally
   and index from the current tree (52 fully converted / 199 partial / 44 not started
   out of 295).
+- 2026-12-01: documented the full rebuild required to refresh the API's
+  administrator catalog after a tool conversion.
+
+## Releasing a converted tool: full rebuild for the API
+
+`plugin_deploy` publishes the changed tool files to the live checkout and the
+loop's `assets/current` overlay, but it does not recreate the API container. The
+API loads its administrator catalog from `/opt/v3/abilities`
+(`V3_ABILITIES_ROOT`) once at startup, so after a conversion the Abilities page
+keeps the previous release's schema and skill until the API is recreated.
+
+To correct the API after a conversion, do a full Rust rebuild through the broker
+(`buildctl rebuild --mode dev`, or an ordinary `build_deploy` task). The deploy
+stage replaces the API and loop containers with the new release root and rewrites
+`/opt/v3/abilities` and `/opt/v3/config`, so the API starts against the converted
+guidance. A manual API-container recreation is only a rollback-safe fallback:
+keep the previous container stopped and verify the new mount, health and
+`/health/ready` 200.
+
+Until the API read handlers use the live published catalog
+(`live_assets::catalog`), a conversion is not visible in the Abilities page until
+that full rebuild has run.
 
 ## How to update this document
 
 When converting a tool, move it between the lists above, recompute the tally, and
 update the row in [docs/index.md](index.md) (status + last-updated). A conversion is
-not complete until the tool has a bare schema, hints, and a consolidated skill, and
-has been checked with a deliberately bad call reading the real rejection text.
+not complete until the tool has a bare schema, hints, and a consolidated skill, has
+been checked with a deliberately bad call reading the real rejection text, and has
+been rebuilt so the Abilities page serves the new guidance.
