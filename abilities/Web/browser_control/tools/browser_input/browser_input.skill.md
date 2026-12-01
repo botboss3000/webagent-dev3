@@ -1,24 +1,51 @@
 # browser_input
 
-## Usage
+Act on the private server browser: click, type, press one key, touch, wheel, pinch,
+hover, or save the site's sign-in. It is not the user's own browser (that is the
+Browser Extension ability). Read the target first with `browser_read`; input is
+`browser_read`'s write counterpart.
 
-- Click, type or press a key in the private server browser, scroll it with the wheel, pinch or hover, or save the site's sign-in.
-- Each click, type, press, touch, wheel, pinch or hover needs a browser_read read under 120 seconds old whose region contains the target.
-- Sign-in fields take a vault entry (vault), never literal passwords; save_login keeps the signed-in site for later visits
+## First call
 
-Input on the page: click, type literal text or a vault entry, press one allow-listed key, touch, wheel, pinch, hover, or save the site's sign-in. Read the region first with browser_read; the result reports the target used and, for press, touch and pinch, the element focused afterwards. A failed input did nothing; an uncertain one may have: read before repeating it.
+| action | key arguments | returns |
+| --- | --- | --- |
+| click | selector | target (tag and visible label) |
+| type | selector, text or vault, totp | target |
+| press | key, selector (optional) | focused |
+| touch | selector, dx, dy (optional) | focused, scroll_before/after, gesture |
+| wheel | selector, dx, dy | delta, scroll_before/after |
+| pinch | selector, dx, dy | spread_before/after |
+| hover | selector | hovered |
+| save_login | origin | saved sign-in |
+| script | steps | steps run in order; optional screenshot per step |
 
-- `click` `selector`, `type` `selector` `text` or `vault`, `press` `key` (`selector`): each needs a read under 120 seconds old, on the same URL, whose region (its selector, or the whole body) contains the target. Each input uses up that read. Changes elsewhere on the page, such as live timestamps, do not matter. The result reports the `target` it used (tag and visible label). Password and credential fields take only a `vault` entry, never literal text. `press` takes one of Tab, Shift+Tab, Enter, Escape, Space, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, sent to `selector` or to the focused element, and reports the element `focused` afterwards.
+## Workflow
 
-- `touch` `selector` (`dx`, `dy`): a real finger touch on the element's centre, sent as trusted touch events, so native scrolling and focus changes happen as on a phone. Without `dx`/`dy` it is a tap; with them it drags that many pixels (at most 2000). Needs a touch viewport (`viewport` `phone` or `tablet` first). The result reports `focused` (the element holding focus afterwards) and the target's `scroll_before`/`scroll_after` (`left`, `top`). It also reports `gesture`: `owner` is `browser` when the browser took the pan for native scrolling (it fired `pointercancel` or made `touchmove` uncancelable) and `page` when the page kept it, with the counts. On a phone, a native scroll starting while the keyboard is open can dismiss the keyboard, so `owner` is the evidence for that class of bug; the effective `touch-action` comes from the touched element up to its nearest scroll container, not from rows above it. Use it to reproduce and verify focus, keyboard and gesture bugs: focus the text box, read, touch-drag the row, and check that `focused` is still the text box. There is no on-screen keyboard in this browser; on a phone the keyboard closes when the text box loses focus, so `focused` is the check.
+1. `browser_read` the region you will act on (navigate first if needed).
+2. Act with one input.
+3. `browser_read` again to confirm.
 
-- `wheel` `selector` (`dx`, `dy`): a real mouse wheel at the element's centre, sent as a trusted wheel event, so the page's own `wheel` handlers run instead of a scroller being moved by script. Use it for pointer-anchored zoom, wheel-hijacked strips and anything that listens for `wheel`: `browser_read` `scroll` moves the scroller directly and never fires a wheel event. A distance is required; negative `dy` scrolls up and negative `dx` scrolls left. It needs no touch viewport. The result reports `delta`, the target's `scroll_before`/`scroll_after` and `focused` is not touched, so read the page afterwards to see the effect (for example the zoom level a viewer applied).
+## Rules
 
-- `pinch` `selector` (`dx`, `dy`): a real two-finger pinch centred on the element, sent as trusted touch events, so an in-app pinch-to-zoom handler zooms about that point rather than the page zooming. The fingers start 40 px apart and each travels `dx`/`dy`, so a positive `dx` spreads them (zoom in) and a negative one brings them together; the result reports `spread_before`/`spread_after`. Needs a touch viewport (`viewport` `phone` or `tablet` first), like `touch`.
+- Each click, type, press, touch, wheel, pinch or hover needs a `browser_read` read
+  under 120 seconds old, on the same URL, whose region (its selector or the whole
+  body) contains the target. Each input uses up that read. Live timestamps elsewhere
+  do not matter.
+- Password and credential fields take only a `vault` entry, never literal text.
+  `vault` types into a sign-in field (user name, email, password or one-time code)
+  on the entry's own https site; you never see the value. With `totp: true` the
+  entry is an authenticator secret and its current 6-digit code is typed.
+- `touch` and `pinch` need a touch viewport (`viewport` `phone` or `tablet` first).
+  `touch` without `dx`/`dy` is a tap; with them it drags. `pinch` starts the fingers
+  40 px apart and each travels `dx`/`dy`; positive `dx` zooms in.
+- `wheel` fires the page's real wheel handlers; `browser_read` `scroll` moves the
+  scroller directly and never fires a wheel event.
+- `hover` clicks and focuses nothing; read `measure` `styles` to see the effect.
+- `save_login` runs only once the page shows the user signed in; it saves the
+  site's cookies and the steps since the last navigate, after approval.
+- A failed input did nothing; an uncertain one may have. Read before repeating it.
 
-- `hover` `selector`: a trusted mouse move to the element's centre, so `:hover` styles, tooltips and pointer handlers react as with a mouse. It clicks and focuses nothing. The result reports the `hovered` element under the pointer afterwards (tag, id, visible label); `browser_read` `measure` `styles` then shows the computed style that changed.
-
-- `type` `selector` `vault` (`totp`): types the user's vault entry into a sign-in field (user name, email, password or one-time code) on the entry's own https site. You never see the value, and it is removed from every result. With `totp: true` the entry is an authenticator secret and its current code is typed.
-- `save_login` `origin`: once the page shows the user signed in, saves the site's sign-in (its cookies and the steps since the last navigate) to the user's private store, after the user approves. Later navigations to that site open signed in, and sign in again with the steps when the site asks.
-
-For a known sequence, use one `script` call instead of one call per action: for example navigate, read the target region, click, wait_for, then a final step with `"screenshot": true`. Mark only the steps whose image you need.
+For a known sequence, use one `script` call: up to 20 steps run in order in one
+call and are approved once. Steps may be this tool's actions or `browser_read`
+actions; add `"screenshot": true` to a step for an image. A failed step stops the
+script and returns a screenshot of that moment.

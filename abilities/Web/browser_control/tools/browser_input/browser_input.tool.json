@@ -36,20 +36,16 @@
         ]
       },
       "selector": {
-        "type": "string",
-        "description": "The target; it must lie inside the region your last browser_read read covered. press: optional, defaults to the focused element; touch, wheel, pinch and hover: required, the element whose centre is touched, scrolled over, pinched or hovered"
+        "type": "string"
       },
       "text": {
-        "type": "string",
-        "description": "type only: literal text to type; for passwords and codes use vault instead"
+        "type": "string"
       },
       "vault": {
-        "type": "string",
-        "description": "type only: the name of the user's vault entry to type, instead of text. Only into a sign-in field (user name, email, password or one-time code) on the entry's own https site; you never see the value"
+        "type": "string"
       },
       "totp": {
-        "type": "boolean",
-        "description": "type with vault only: the entry is an authenticator secret; type its current 6-digit code"
+        "type": "boolean"
       },
       "key": {
         "type": "string",
@@ -67,24 +63,20 @@
           "End",
           "PageUp",
           "PageDown"
-        ],
-        "description": "press only: sent to selector, or to the focused element"
+        ]
       },
       "dx": {
         "type": "integer",
         "minimum": -2000,
-        "maximum": 2000,
-        "description": "touch, wheel or pinch only: touch drags this many pixels horizontally after touching (negative is left); wheel scrolls this far horizontally (negative is left); pinch is how far each of the two fingers travels outward (positive spreads and zooms in). Omit dx and dy for a tap"
+        "maximum": 2000
       },
       "dy": {
         "type": "integer",
         "minimum": -2000,
-        "maximum": 2000,
-        "description": "touch, wheel or pinch only: vertical travel in pixels (negative is up or scroll up)"
+        "maximum": 2000
       },
       "origin": {
-        "type": "string",
-        "description": "save_login only: the https origin of the site the browser is signed in to, for example https://example.com"
+        "type": "string"
       },
       "steps": {
         "type": "array",
@@ -94,37 +86,31 @@
           "type": "object",
           "properties": {
             "action": {
-              "type": "string",
-              "description": "a browser_read action (navigate, read, wait_for, scroll, ...) or click, type, press, touch, wheel, pinch, hover"
+              "type": "string"
             },
             "timeout_ms": {
               "type": "integer",
               "minimum": 100,
-              "maximum": 10000,
-              "description": "wait_for only: give up after this long (default 5000)"
+              "maximum": 10000
             },
             "quiet_ms": {
               "type": "integer",
               "minimum": 100,
-              "maximum": 3000,
-              "description": "wait_for quiet/network_idle: how long it must stay still (default 500)"
+              "maximum": 3000
             },
             "dx": {
               "type": "integer",
               "minimum": -20000,
-              "maximum": 20000,
-              "description": "scroll, touch, wheel or pinch: horizontal pixels"
+              "maximum": 20000
             },
             "dy": {
               "type": "integer",
               "minimum": -20000,
-              "maximum": 20000,
-              "description": "scroll, touch, wheel or pinch: vertical pixels"
+              "maximum": 20000
             },
             "offset": {
               "type": "integer",
               "minimum": 0,
-              "description": "read: character offset; measure: element offset. Use next_offset from the previous result",
               "maximum": 1000000
             },
             "points": {
@@ -149,21 +135,44 @@
                   "y"
                 ],
                 "additionalProperties": false
-              },
-              "description": "pixels only: viewport points in CSS px"
+              }
             }
           },
           "required": [
             "action"
           ]
-        },
-        "description": "script only: up to 20 steps run in order in one call and approved once. Each step is an object with a browser_read action (navigate, read, wait_for, viewport, screenshot, ...) or click/type/press/touch/wheel/pinch/hover and their fields. Add \"screenshot\": true to a step to get an image after it; no other step returns one. A failed step stops the script and returns a screenshot of that moment. A step's \"label\" names its screenshot in the chat."
+        }
       }
     },
     "required": [
       "action"
     ],
     "additionalProperties": false
+  },
+  "usage_hint": "Act only on what your last browser_read covered: every click, type, press, touch, wheel, pinch or hover needs a read under 120 seconds old on the same URL. Use vault for sign-in fields. For a known sequence, one script call is approved once.",
+  "hints": {
+    "arguments": {
+      "selector": "The target; it must lie inside the region your last browser_read read covered. press: optional, defaults to the focused element; touch, wheel, pinch and hover: required, the element whose centre is touched, scrolled over, pinched or hovered.",
+      "text": "type only: literal text to type; for passwords and codes use vault instead.",
+      "vault": "type only: the name of the user's vault entry to type, instead of text. Only into a sign-in field (user name, email, password or one-time code) on the entry's own https site; you never see the value.",
+      "totp": "type with vault only: the entry is an authenticator secret; type its current 6-digit code.",
+      "key": "press only: sent to selector, or to the focused element.",
+      "dx": "touch, wheel or pinch only: touch drags this many pixels horizontally after touching (negative is left); wheel scrolls this far horizontally (negative is left); pinch is how far each of the two fingers travels outward (positive spreads and zooms in). Omit dx and dy for a tap.",
+      "dy": "touch, wheel or pinch only: vertical travel in pixels (negative is up or scroll up).",
+      "origin": "save_login only: the https origin of the site the browser is signed in to, for example https://example.com.",
+      "steps": "script only: up to 20 steps run in order in one call and approved once. Each step is an object with a browser_read action (navigate, read, wait_for, viewport, screenshot, ...) or click/type/press/touch/wheel/pinch/hover and their fields, including timeout_ms, quiet_ms, dx, dy, offset and points. Add \"screenshot\": true to a step to get an image after it; no other step returns one. A failed step stops the script and returns a screenshot of that moment. A step's \"label\" names its screenshot in the chat."
+    },
+    "actions": {
+      "click": "Click the selector's centre; needs a read under 120 seconds old on the same URL whose region contains it.",
+      "type": "Type text or a vault entry into the selector; use vault for passwords and codes. Needs a fresh read.",
+      "press": "Send one allow-listed key to selector or the focused element; needs a fresh read. Reports the element focused afterwards.",
+      "touch": "Trusted finger touch on the selector's centre; needs a touch viewport and a fresh read. Omit dx/dy for a tap; with them, drag that far.",
+      "wheel": "Trusted mouse wheel at the selector's centre; needs a fresh read and a distance. Fires the page's wheel handlers instead of scrolling by script.",
+      "pinch": "Trusted two-finger pinch centred on the selector; needs a touch viewport and a fresh read. Positive dx spreads the fingers (zoom in).",
+      "hover": "Trusted mouse move to the selector's centre; clicks and focuses nothing. Needs a fresh read. Read measure styles to see the effect.",
+      "save_login": "Once the page shows the user signed in, save the site's sign-in for later visits; needs the site's https origin and the user's approval.",
+      "script": "Run up to 20 steps in order in one call and one approval; a failed step stops the script and returns a screenshot of that moment."
+    }
   },
   "match": {
     "examples": [

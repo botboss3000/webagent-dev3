@@ -20,9 +20,9 @@ Measured against every `*.tool.json` under `abilities/` (295 total). A tool coun
 
 | Status | Count | Share |
 | --- | --- | --- |
-| Fully converted (bare + hints + skill) | 53 | 18.0% |
+| Fully converted (bare + hints + skill) | 54 | 18.3% |
 | Partially converted (bare schema, no hints) | 199 | 67.5% |
-| Not started (property descriptions remain) | 43 | 14.6% |
+| Not started (property descriptions remain) | 42 | 14.2% |
 | **Total tools** | **295** | 100% |
 
 Partial breakdown by ability (bare schema present, hints missing):
@@ -44,10 +44,10 @@ Not-started breakdown by ability (property descriptions still present):
 | Core | 16 |
 | Administrator | 13 |
 | Memory | 10 |
-| Web | 2 |
+| Web | 1 |
 | Developer | 2 |
 
-## Index of fully converted tools (53)
+## Index of fully converted tools (54)
 
 ### Administrator (1)
 build_work
@@ -66,10 +66,10 @@ gl_branch_delete, gl_commit, gl_issues_read, gl_issues_write, gl_mr_create, gl_m
 gl_mr_read, gl_mr_write, gl_pipeline_read, gl_pipeline_write, gl_pull, gl_releases_read,
 gl_releases_write, gl_repos_read
 
-### Web (1)
-browser_read
+### Web (2)
+browser_read, browser_input
 
-## Not yet converted (43) — still carry property descriptions
+## Not yet converted (42) — still carry property descriptions
 
 abilities/Administrator/codebase_admin: checkout_edit, file_edit, file_list, file_read,
 file_search, file_write
@@ -88,7 +88,6 @@ abilities/Developer/github: gh_repo_create
 abilities/Developer/gitlab: gl_repo_create
 abilities/Memory/wiki_context: wiki_backlinks, wiki_create, wiki_delete, wiki_get,
 wiki_get_revision, wiki_history, wiki_restore, wiki_search, wiki_set_status, wiki_update
-abilities/Web/browser_control: browser_input
 abilities/Web/browser_extension: browser_extension_action
 
 ## Update log
@@ -104,6 +103,8 @@ abilities/Web/browser_extension: browser_extension_action
   out of 295).
 - 2026-12-01: documented the full rebuild required to refresh the API's
   administrator catalog after a tool conversion.
+- 2026-12-01: `browser_input` — bare schema, `usage_hint` with 9 argument hints
+  and 9 action hints, condensed skill.
 
 ## Releasing a converted tool: full rebuild for the API
 
