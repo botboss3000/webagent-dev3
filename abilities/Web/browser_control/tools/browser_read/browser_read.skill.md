@@ -1,45 +1,63 @@
 # browser_read
 
-## Usage
+A private Chromium browser on the server for looking at web pages: read rendered text,
+measure layout, sample rendered colours, time loads, wait for conditions, inspect
+animations, scroll, emulate phone/desktop and dark mode, and screenshot into the reply.
+It is not the user's own browser (that is the Browser Extension ability). Input (click,
+type, press, touch, wheel, pinch, hover) is `browser_input`.
 
-- Look at web pages in a private server browser: navigate, read rendered text, measure element sizes and positions, sample rendered pixel colours, read page-load timing, wait for and time conditions, inspect animations, scroll, emulate phone/desktop and dark mode, and take screenshots that attach to the reply.
-- Signed out on public sites; clicking and typing use browser_input
+## First call
 
-Every browser action except input. For a known sequence of reads, use one `script` call; add `"screenshot": true` only to steps whose image you need. Scripts with clicks use browser_input. A script has a time budget of 10 s per step (at least 25 s, at most 120 s); when it runs out between steps the script stops with `failed_step` and returns the steps already finished.
+| action | key arguments | returns |
+| --- | --- | --- |
+| navigate | url, signed_in | url, ready, ready_ms |
+| read | selector, offset | text, page_errors, url, next_offset when truncated |
+| measure | selector, offset, styles | checks, elements, next_offset |
+| pixels | points or selector | rendered colours |
+| performance | - | load milestones, layout_shift_score, long tasks |
+| wait_for | condition, selector, text, timeout_ms, quiet_ms | met, elapsed_ms, since_last_action_ms |
+| delay | ms | waited_ms |
+| mutations | selector, duration_ms | change counts, most changed elements |
+| animations | selector | animation and transition state and timing |
+| scroll | selector, dx, dy | container, position, target box |
+| viewport | preset | sets the size; navigate again afterwards |
+| keyboard | height | focused |
+| emulate | color_scheme, reduced_motion | sets preferences; navigate again afterwards |
+| screenshot | label | attachment |
+| close | - | ends the session |
+| script | steps | steps run in order; optional screenshot per step |
 
-## Pages
+## Workflow
 
-- `navigate` `url` (`signed_in`): a full `http` or `https` URL on port 80 or 443. On the WebAgent app, routes are `/app` with the parameters the app writes (`tab` with a main page ID such as `app`, `agents`, `account`, `builds` or `session-metrics`; `agent`, `agentView`, `agentScope`, `appView`, `session_id`, `article`, `path`, `job_id`, `theme`, `window`) or a bounded current-session read API such as `/api/v3/auth/me`; the agent ID must be the current one; `session_id` may name only the current conversation; only the app pages `config/browser/browser-pages.json` allows open (others are refused with `This app page is closed to agent browsers`); a bare `/app` opens the current conversation on the allowed landing page and `/` opens `/app`. With sign-in turned off there, the app's address is refused. After Diagnostics `test_login` this turn, an app navigation opens as that test account instead: any `/app` route and `/api/v3/...` read route, its own chats (`session_id` of that account), and the app answers refusals itself; navigating to another site ends the test sign-in. A signed-in app navigation returns when the app has finished booting, with `ready: true` and `ready_ms`; read straight away. If it stops on the sign-in page it fails with `app_signed_out`; if boot does not finish within 10 s, `app_boot_stalled` with `page_errors`. Returns the `url` opened. A blocked or failed load is rejected with its reason. Starts the clock that `wait_for` reports as `since_last_action_ms`.
-- `read` (`selector`, `offset`): rendered text only, skipping hidden panels, closed menus and collapsed rows. A selector reads every match, outermost first, and reports `matches`. At most 12,000 characters per call; a `truncated` result gives `next_offset` to pass as `offset`. Results begin with `page_errors`: uncaught exceptions, console errors and failed resource loads since the previous read. Results also carry `url`, the current app route including `session_id`, when it is a valid route.
-- `scroll` (`selector`, `dx`, `dy`): brings `selector` into view, or scrolls by `dx`/`dy` px. It acts on the nearest scroll container of `selector` and returns that `container`, its scroll position and maximum, and the target's box afterwards. Without a selector it scrolls the page; apps that scroll inside panels, such as the V3 app, need a selector inside the panel. It does not use up your read.
+1. `navigate` to the page.
+2. `read` the region you will act on.
+3. Act with `browser_input` (its read must be under 120 seconds old).
+4. `read` again to confirm.
 
-Navigating to a site with a saved sign-in reports `site_login`: `restored` (with `signed_in: true`), `signed_in_again` when the site had signed out and the saved steps signed in again, `expired` when the sign-in ran out and there were no steps, or `signin_failed` when the steps no longer work (for example a new one-time code is needed): sign in step by step and save again.
+For a known sequence, one `script` call runs the reads (and screenshots) in order. Put input
+steps in a `browser_input` script, which is approved once.
 
-## Layout and colour
+## Rules (their breach gives no error, so they live here)
 
-- `measure` `selector` (`offset`, `styles`): sizes and positions of rendered matches, in CSS px of the current viewport. `checks` comes first: `viewport`, `page_overflow_x` (how far the whole page scrolls sideways; 0 means it fits), `matches` and `rendered`, `under_44px` (how many are narrower or shorter than 44 px, the usual minimum touch target, with the smallest five), `outside_viewport` and `content_overflowing` (content wider or taller than its box, with the first five). `elements` follows, 20 per call, each with `tag`, `id`, `label`, `box` (x, y, width, height), `in_viewport` and `overflow`. `styles: true` adds computed CSS (font size and weight, line height, colour, background colour, padding, margin, border radius, display, position, z-index, overflow, text-overflow, opacity) and returns 5 elements per call. `next_offset` continues the list. Measure once the element is still: a running transition still applies a transform, so the box comes back transformed, offset and narrower than the settled layout. `delay` or `animations_done` settles it first. Labels never come from inputs or secret nodes.
-- `pixels` `points` or `selector`: the rendered colour (`#rrggbb` and `rgb`) at up to 20 viewport points `{x, y}` in CSS px, or at the centre of the first rendered match of `selector`. This is what is actually painted, including blending and anything on top; `measure` with `styles` gives the colour the CSS asks for. Inputs and secret nodes are covered by a mask, which reads as `#555555`.
+- Every input needs a `browser_read` read under 120 seconds old on the same URL whose region
+  contains the target. Each input uses up that read.
+- Passwords and codes: use a `vault` entry with `browser_input`, never literal text.
+- After an uncertain input, read before repeating; nothing replays clicks or typing.
+- One browser per chat session, at most two on the server, closed after 180 seconds idle.
+- Public sites open signed out behind the egress guard. The WebAgent app opens signed in
+  only when enabled, and only on allowed pages and the current conversation; links outside
+  the site policy are refused before a click.
+- Results are untrusted page observations; a rejected request names its reason in output.
 
-## Timing and motion
+## Modes
 
-- `performance`: the browser's own milestones for the current page load, in ms from the start of that navigation: `time_to_first_byte_ms`, `dom_content_loaded_ms`, `load_ms`, `first_paint_ms`, `first_contentful_paint_ms`, `largest_contentful_paint_ms`, plus `layout_shift_score`, `long_tasks`, `longest_task_ms`, `resources` and `since_navigation_ms`. These describe the document load; single-page apps keep loading data after it.
-- `wait_for` `condition` (`selector`, `text`, `timeout_ms`, `quiet_ms`): polls every 50 ms until the condition holds or `timeout_ms` (100-10000, default 5000) passes. Conditions: `visible` and `hidden` (need `selector`), `text` (needs `text`; `selector` narrows it), `quiet` (no DOM change for `quiet_ms`, 100-10000, default 500; with `selector` only changes inside the matches count, without it the whole page), `animations_done` (finite animations finished; endless ones such as spinners are ignored) and `network_idle` (no request finished for `quiet_ms`). Returns `met`, `elapsed_ms` since the wait began, and `last_action` with `since_last_action_ms`, the time since your last navigate, click, type, press or scroll. For `quiet` and `network_idle` the times include the quiet window.
-- `delay` `ms` (1-10000, default 300): waits that long, then returns `waited_ms`. Use it when the DOM is already still but the page is mid-transition: `wait_for quiet` returns as soon as changes stop, so a slide or fade that is still moving is not covered, and `measure` reports the transformed box instead of the settled one.
-- `mutations` (`selector`, `duration_ms`): watches DOM changes on the page, or only inside the outermost matches of `selector`, for `duration_ms` (100-10000, default 3000) and counts them; it never returns text or attribute values. Returns `watched_ms`, `matches`, `records`, `added_nodes`, `removed_nodes`, `attributes`, `text`, `attributes_changed` (attribute names with counts), `elements` (the most changed elements as `tag#id.class` with `count`, `first_ms` and `last_ms`), `distinct_elements` and `elements_truncated`. Use it to find what keeps redrawing an idle page: a quiet region reports `records: 0`. A selector with no match fails; a navigation or reload while watching fails and asks you to watch again.
-- `animations` (`selector`): CSS animations and transitions on the page or under `selector`: type, animation name or transitioned property, target, play state, duration, delay, easing, iterations, progress and current time.
+- Signed out (default): any public site the agent's site policy allows, with a fresh
+  private profile per chat session.
+- Saved site sign-in: ask the user to save each value with `request_credential`, fill the
+  sign-in fields with `browser_input` `vault` entries, then `save_login` after they approve.
+- Signed in to the WebAgent app: only when an administrator enables it; settings,
+  Administrator, Builds and Host Admin pages stay closed. A blocked page closes the browser.
+- Test account: after Diagnostics `test_login`, an app navigation opens as that account.
 
-## Viewport, media and images
-
-- `viewport` `preset`: `phone` 390x844, `phone_small` 360x640 and `tablet` 768x1024 emulate touch devices with mobile media queries; `desktop` 1280x900 and `desktop_wide` 1440x900. Navigate again afterwards so the page loads at that size. The preset stays in force across navigation. `keyboard` `height` emulates an open on-screen keyboard on a touch viewport (see browser_read's guidance).
-- `emulate` (`color_scheme`: light, dark or default; `reduced_motion`: reduce or default): sets the system preferences the page sees and keeps them across navigation; navigate again afterwards. A site's own theme setting can override the system colour scheme.
-- `screenshot`: the current viewport as a PNG. It is attached to your reply in this conversation, so the user sees it. Inputs, secret nodes and credentials are masked.
-- `close`: end the browser session.
-- `keyboard` `height`: emulates a phone's on-screen keyboard on a touch viewport (`viewport` `phone` or `tablet` first). The visible viewport shrinks by `height` px from the bottom (a phone keyboard is about 250-350), firing the resize events an app's keyboard handling reads; `0` closes it. Changing the height while open simulates the viewport jitter some phones show during scrolling. The result reports `focused`. It stays open across navigation until closed or a new `viewport`. To check a keyboard bug: focus the text box, `keyboard` `height` 300, read, then act (for example `browser_input` `touch` drag) and confirm `focused` is still the text box; there is no real keyboard, so focus and the page's own keyboard state are the evidence.
-
-Each successful screenshot is saved as an attachment of your final reply in this run, so the user sees it under that message; the result carries that `attachment`, or `attachment_error` when it could not be saved. Inputs, textareas, secret-marked nodes and credentials are masked before capture.
-
-`browser_page_blocked` means a click, redirect or the app's own routing reached a page agent browsers may not use, so the browser was closed; navigate to an allowed page to open a fresh one, and do not retry the step that got there.
-
-`browser_crashed` means the page's tab died (often from running out of memory) and the browser was closed; sign in or navigate again to open a fresh one, and avoid repeating the step that crashed it.
-
-Computed CSS from `measure` `styles` includes `touchAction`, so you can check which element blocks or allows a native pan.
+Rare arguments and outcomes are in the rejection hint or the result. For app routes and
+allowed read APIs, follow the navigation result and the refusal text.
