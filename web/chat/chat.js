@@ -206,7 +206,7 @@ async function requestedSession() {
  * a typed /login, and `connect: false` waits for host.attachChat(row) instead of opening the
  * Main Chat at once.
  */
-export async function mountChat(host, mount = 'desktop', agent = '', transport = null, opening = null, agentMeta = null) {
+export async function mountChat(host, mount = 'desktop', agent = '', transport = null, opening = null, agentMeta = null, skipOpenSession = false) {
   if (!host) return host;
   const mountAgent = opening?.agent_id || agent || '';
   const configAgent = mountAgent || DEFAULT_AGENT;
@@ -347,7 +347,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   }, { signal });
   if (!transport) watchConfig(host, { mount, agent, configAgent, profile, signal, transport, current: () => row || (host.dataset.session ? { id: host.dataset.session } : null) });
   if (opening) void attach(opening);
-  else if (transport?.connect !== false) void requestedSession().then((session) => {
+  else if (transport?.connect !== false && !skipOpenSession) void requestedSession().then((session) => {
     if (session?.agent_id && session.agent_id !== agentId) {
       void mountChat(host, mount, session.agent_id, transport, session, agentMeta);
     } else {

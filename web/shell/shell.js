@@ -620,13 +620,14 @@ async function mountChatColumn(config) {
   if (!host) return;
   const profile = applyChatShellProfile(chatShellProfile(config, 'column'));
   if (profile.chat_is !== 'column') return;
+  const narrow = window.matchMedia('(max-width: 800px)').matches;
   // The panel frame paints from the same surface block as every other configured element.
   const { paintSurface } = await import('../components/appearance/appearance.js');
   await paintSurface(host, profile.surface || { style: 'plain' });
   const { mountChat } = await import('../chat/chat.js');
   const agent = state.agents.find((entry) => entry.id === 'shared_default') || state.agents[0] || null;
   await mountChat(host, 'desktop', '', null, null,
-    agent ? { name: agent.name, avatar_color: agent.avatarColor } : null);
+    agent ? { name: agent.name, avatar_color: agent.avatarColor } : null, narrow);
   wireChatDivider(profile);
 }
 
