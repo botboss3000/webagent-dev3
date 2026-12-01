@@ -228,11 +228,17 @@ asked for this action and which of their messages did
 - **Settings:** the `guard` section of `config/access/policy.json` (defaults: 0.85, 12
   messages, 300 characters each, 120 characters per argument, 5 s per model, 10 s in total).
 
-## 9. Tool guidance in four layers (roadmap)
+## 9. Tool guidance layers (intended design)
 
-Goal: a tool costs the fewest tokens on every request, and an agent still gets the detail
-it needs at the moment it needs it. Guidance lives in the cheapest place that still reaches
-the agent in time.
+This section states the intended design for how a tool's guidance is split across
+the schema, the skill, argument hints, and event/result texts, so that **new tools
+are designed to it from the start**. The working conversion roadmap (per-tool
+index, tally of reworked vs. not-yet-reworked tools, and update log) lives in
+[tool-guidance-roadmap.md](tool-guidance-roadmap.md).
+
+Goal: a tool costs the fewest tokens on every request, and an agent still gets the
+detail it needs at the moment it needs it. Guidance lives in the cheapest place
+that still reaches the agent in time.
 
 | Layer | Sent | Holds |
 | --- | --- | --- |
@@ -264,30 +270,8 @@ Rules for the split:
 - A schema cannot say "this action needs that argument". The tool refuses those itself, after
   the schema check. When it reports them with the error kind `unsupported`,
   `missing_argument` or `invalid_arguments`, the engine adds the call's `action` hint to the
-  result (`arguments::add_action_hint`); other error kinds get no hint.
+  result (arguments::add_action_hint); other error kinds get no hint.
 
-Status:
-
-- Engine support for `hints` (`ToolDefinition.hints`, `arguments::check_hinted`): built with
-  the first release of this section.
-- `build_work`: the first tool converted (bare schema 2026-11-29, hints and a consolidated
-  skill next).
-- `config_controller` (`find_setting`, `change_user_setting`, `change_agent_setting`,
-  `change_app_setting`): bare schemas, `usage_hint` with argument hints, consolidated skills,
-  and the colour refusal texts carry the next step (2026-11-29).
-- Remaining tools: convert one tool at a time, largest schema first, by measuring each tool's
-  description text, moving it into the skill, and moving rare-argument detail into `hints`.
-  Check each with a deliberately bad call and read the real rejection text.
-- Done for every tool: the call's `action` hint is also added to a failure the tool reports
-  itself about arguments (`unsupported`, `missing_argument`, `invalid_arguments`), such as a
-  field the schema allows but the action does not take (`arguments::add_action_hint`).
-- Event and result texts (layer four): job results and notices (`next` in
-  `runtime/recovery.rs::next_step`, slow-job alerts, `ownership_conflict` refusals, board
-  notes) say what to do, so the skill keeps one sentence per event instead of the procedure.
-- Open: other tools' event texts, and tools in other languages that fail arguments without an
-  `error_kind`.
-
-When the whole toolset is converted, replace this roadmap with the finished description and
-drop the status list.
-
-Index: docs/index.md — update this doc's row there whenever you change it.
+When designing a new tool, apply this split from the start: a bare schema, a consolidated
+skill for the common/critical cases, and hints for rare arguments and actions. Track its
+conversion (or initial compliance) in [tool-guidance-roadmap.md](tool-guidance-roadmap.md).
