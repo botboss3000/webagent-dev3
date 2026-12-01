@@ -126,6 +126,16 @@ function applyChatTheme(host, theme) {
     }
   }
   host._chatTheme = t;
+  const portal = document.getElementById('app-notifications');
+  if (portal) {
+    if (hasColour) {
+      portal.setAttribute('data-palette', '');
+      for (const p of props) { const v = host.style.getPropertyValue(p); if (v) portal.style.setProperty(p, v); else portal.style.removeProperty(p); }
+    } else {
+      portal.removeAttribute('data-palette');
+      for (const p of props) portal.style.removeProperty(p);
+    }
+  }
   // font
   const f = t.font || {};
   if (f.family && FONT_STACKS[f.family]) host.style.setProperty('--font-sans', FONT_STACKS[f.family]);

@@ -52,6 +52,8 @@ export function showNotification({key,title,message='',actions=[],timeout=10000,
   const panel=documentObject.getElementById('chat-action-panel');
   let host=panel?.closest('#chat-input-area')?.getClientRects().length?panel:documentObject.getElementById('app-notifications');
   if(!host){host=documentObject.createElement('div');host.id='app-notifications';host.setAttribute('aria-live','polite');documentObject.body.append(host);}
+  const chatMount=typeof documentObject.querySelector==='function'?documentObject.querySelector('[data-chat-mount]'):null;
+  if(chatMount){host.setAttribute('data-palette','');for(const p of ['--bg-0','--fg-1','--brand','--palette-lift','--palette-tint','--palette-border','--palette-muted','--font-sans','--font-mono','--font-scale']){const v=chatMount.style.getPropertyValue(p);if(v)host.style.setProperty(p,v);else host.style.removeProperty(p);}}
   if(key)for(const old of documentObject.querySelectorAll('[data-notification-key]'))if(old.dataset.notificationKey===key)old.remove();
   let timer=null,node=null;
   const close=()=>{clearTimeout(timer);node?.remove();};
