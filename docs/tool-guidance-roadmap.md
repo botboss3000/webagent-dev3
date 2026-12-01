@@ -20,9 +20,9 @@ Measured against every `*.tool.json` under `abilities/` (295 total). A tool coun
 
 | Status | Count | Share |
 | --- | --- | --- |
-| Fully converted (bare + hints + skill) | 52 | 17.6% |
+| Fully converted (bare + hints + skill) | 53 | 18.0% |
 | Partially converted (bare schema, no hints) | 199 | 67.5% |
-| Not started (property descriptions remain) | 44 | 14.9% |
+| Not started (property descriptions remain) | 43 | 14.6% |
 | **Total tools** | **295** | 100% |
 
 Partial breakdown by ability (bare schema present, hints missing):
@@ -44,10 +44,10 @@ Not-started breakdown by ability (property descriptions still present):
 | Core | 16 |
 | Administrator | 13 |
 | Memory | 10 |
-| Web | 3 |
+| Web | 2 |
 | Developer | 2 |
 
-## Index of fully converted tools (52)
+## Index of fully converted tools (53)
 
 ### Administrator (1)
 build_work
@@ -66,7 +66,10 @@ gl_branch_delete, gl_commit, gl_issues_read, gl_issues_write, gl_mr_create, gl_m
 gl_mr_read, gl_mr_write, gl_pipeline_read, gl_pipeline_write, gl_pull, gl_releases_read,
 gl_releases_write, gl_repos_read
 
-## Not yet converted (44) — still carry property descriptions
+### Web (1)
+browser_read
+
+## Not yet converted (43) — still carry property descriptions
 
 abilities/Administrator/codebase_admin: checkout_edit, file_edit, file_list, file_read,
 file_search, file_write
@@ -85,7 +88,7 @@ abilities/Developer/github: gh_repo_create
 abilities/Developer/gitlab: gl_repo_create
 abilities/Memory/wiki_context: wiki_backlinks, wiki_create, wiki_delete, wiki_get,
 wiki_get_revision, wiki_history, wiki_restore, wiki_search, wiki_set_status, wiki_update
-abilities/Web/browser_control: browser_input, browser_read
+abilities/Web/browser_control: browser_input
 abilities/Web/browser_extension: browser_extension_action
 
 ## Update log
@@ -94,6 +97,8 @@ abilities/Web/browser_extension: browser_extension_action
 - 2026-11-29: `config_controller` (`find_setting`, `change_user_setting`,
   `change_agent_setting`, `change_app_setting`) — bare schemas, `usage_hint` with
   argument hints, consolidated skills; colour refusal texts carry the next step.
+- 2026-12-01: `browser_read` — bare schema, `usage_hint` with 20 argument hints and
+  16 action hints, condensed skill.
 - 2026-12-01: split this roadmap out of `tool-policy.md` (section 9). Seeded tally
   and index from the current tree (52 fully converted / 199 partial / 44 not started
   out of 295).
