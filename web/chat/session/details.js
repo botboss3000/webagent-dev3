@@ -8,6 +8,7 @@
 //   openDetails(...)    the shelf itself, opened from the More button
 
 import { icon } from '../../components/icon/icon.js';
+import { installSwipeClose } from '../../components/swipe-close.js';
 import { createExpandList } from '../../ui-components/components/expand-list/expand-list.js';
 import { createTasksChip } from '../controls/tasks-chip.js';
 import { createBrokerChip } from '../controls/broker-chip.js';
@@ -263,6 +264,7 @@ export function openDetails({ details, trigger }) {
     trigger?.focus();
   }
   open = done;
+  installSwipeClose(shelf, done, { direction: 'right' });
   document.addEventListener('keydown', onKey);
   backdrop.addEventListener('click', done);
   close.addEventListener('click', done);

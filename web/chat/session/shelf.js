@@ -10,6 +10,7 @@ import { api } from '../../shell/api.js';
 import { openPopover } from '../../components/popover/popover.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../../components/session-menu/session-menu.js';
 import { icon } from '../../components/icon/icon.js';
+import { installSwipeClose } from '../../components/swipe-close.js';
 import { agentAvatarElement } from '../../components/agent-avatar/agent-avatar.js';
 import { createBlock, fillBlock, isLive, setFlagCatalog, tickTimes } from '../controls/session-dropdown/row.js';
 
@@ -157,6 +158,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     trigger?.focus();
   }
   open = done;
+  installSwipeClose(shelf, done, { direction: 'right' });
   document.addEventListener('keydown', onKey);
   backdrop.addEventListener('click', done);
   close.addEventListener('click', done);

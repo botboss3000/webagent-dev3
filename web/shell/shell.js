@@ -15,6 +15,7 @@ import { installViewport } from './viewport.js';
 import { installPress } from '../components/press/press.js';
 import { loadSharedStyles } from '../components/appearance/appearance.js';
 import { mountAccountPanel } from './account-panel.js';
+import { installSwipeClose } from '../components/swipe-close.js';
 
 // The phone header switch shows a chat bubble on the panel and a back chevron on chat.
 const CHAT_ICON =
@@ -458,6 +459,8 @@ async function boot() {
     }
   });
   document.getElementById('sidebar-backdrop')?.addEventListener('click', closeMenu);
+  const sidebar = document.getElementById('sidebar');
+  if (sidebar) installSwipeClose(sidebar, closeMenu, { direction: 'left' });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       closeMenu();
