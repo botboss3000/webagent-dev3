@@ -150,7 +150,8 @@ fn edits_replace_several_blocks_at_once_or_none() {
     for (edits, output) in [
         (
             json!([{"old_text":"first","new_text":"x"},{"old_text":"missing","new_text":"y"}]),
-            "edits[2].old_text must match exactly once",
+            "edits[2].old_text must match exactly once but matched 0 times; no edit was applied. \
+             Reread the file and copy old_text exactly, including whitespace",
         ),
         (
             json!([{"old_text":"first\nbeta","new_text":"x"},{"old_text":"beta","new_text":"y"}]),
@@ -192,14 +193,67 @@ fn an_edit_must_match_exactly_once_and_respects_the_expected_hash() {
         "file_edit",
         json!({"path":path,"old_text":"x","new_text":"y"}),
     );
-    assert_eq!(twice["output"], "old_text must match exactly once");
+    assert_eq!(
+        twice["output"],
+        "old_text must match exactly once but matched 2 times; no edit was applied. \
+         Add surrounding lines to old_text until it matches only once"
+    );
     assert_eq!(twice["error_kind"], "ambiguous_match");
     let stale = fixture.call(
         "file_edit",
         json!({"path":path,"old_text":"x x","new_text":"y","expected_sha256":"0".repeat(64)}),
     );
-    assert_eq!(stale["output"], "file changed since inspection");
+    let digest = hex::encode(Sha256::digest(b"x x"));
+    assert_eq!(
+        stale["output"],
+        format!(
+            "file changed since inspection; no edit was applied. Its current sha256 is {digest}: \
+             reread the file, make old_text match the current text, then retry with that \
+             expected_sha256"
+        )
+    );
     assert_eq!(stale["error_kind"], "changed_since_read");
+    let current = fixture.call(
+        "file_edit",
+        json!({"path":path,"old_text":"x x","new_text":"y","expected_sha256":digest}),
+    );
+    assert_eq!(current["status"], "success", "{current}");
+}
+
+#[test]
+fn a_missing_search_path_names_itself_and_the_nearest_folder() {
+    let mut fixture = fixture();
+    let checkout = fixture._dir.path().join("checkout");
+    fixture.roots.live_checkout = checkout.clone();
+    std::fs::create_dir_all(checkout.join("src/inner")).expect("source");
+    std::fs::create_dir_all(checkout.join("data")).expect("runtime state");
+    std::fs::write(checkout.join("src/lib.rs"), "needle").expect("source file");
+    let search = |path: &str| fixture.call("file_search", json!({"path":path,"query":"needle"}));
+    for path in ["src/gone/api.rs", "src/api.rs"] {
+        let missing = search(path);
+        assert_eq!(missing["error_kind"], "not_found", "{missing}");
+        assert_eq!(
+            missing["output"],
+            format!(
+                "[Errno 2] No such file or directory: '{path}'. Nearest existing folder 'src' \
+                 contains: inner/, lib.rs"
+            )
+        );
+    }
+    // Through a file, and from the checkout root, whose runtime folders stay unlisted.
+    assert_eq!(
+        search("src/lib.rs/api.rs")["output"],
+        "[Errno 20] Not a directory: 'src/lib.rs/api.rs'. Nearest existing folder 'src' \
+         contains: inner/, lib.rs"
+    );
+    assert_eq!(
+        search("gone")["output"],
+        "[Errno 2] No such file or directory: 'gone'. Nearest existing folder '.' contains: src/"
+    );
+    assert_eq!(search("src")["status"], "success");
+    // An unreadable path stays a refusal that lists nothing.
+    let denied = search("data/gone");
+    assert_eq!(denied["error_kind"], "denied_path", "{denied}");
 }
 
 #[test]
@@ -672,5 +726,15 @@ fn search_treats_a_pipe_as_alternation() {
     assert!(
         output.contains(":1:alpha") && output.contains(":3:gamma"),
         "{found}"
+    );
+    let bad = fixture.call(
+        "file_search",
+        json!({"path":fixture.workspace.to_string_lossy(),"query":"alpha|("}),
+    );
+    assert!(
+        bad["output"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("invalid search regex: use ripgrep")),
+        "{bad}"
     );
 }

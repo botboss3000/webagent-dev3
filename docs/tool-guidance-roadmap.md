@@ -20,9 +20,9 @@ Measured against every `*.tool.json` under `abilities/` (295 total). A tool coun
 
 | Status | Count | Share |
 | --- | --- | --- |
-| Fully converted (bare + hints + skill) | 58 | 19.7% |
+| Fully converted (bare + hints + skill) | 59 | 20.0% |
 | Partially converted (bare schema, no hints) | 204 | 69.2% |
-| Not started (property descriptions remain) | 33 | 11.2% |
+| Not started (property descriptions remain) | 32 | 10.8% |
 | **Total tools** | **295** | 100% |
 
 Partial breakdown by ability (bare schema present, hints missing):
@@ -41,15 +41,15 @@ Not-started breakdown by ability (property descriptions still present):
 
 | Ability | Not started |
 | --- | --- |
-| Administrator | 12 |
+| Administrator | 11 |
 | Core | 10 |
 | Memory | 10 |
 | Web | 1 |
 
-## Index of fully converted tools (58)
+## Index of fully converted tools (59)
 
-### Administrator (2)
-build_work, file_read
+### Administrator (3)
+build_work, file_read, file_search
 
 ### Core (5)
 change_agent_setting, change_app_setting, change_user_setting, find_setting,
@@ -69,10 +69,9 @@ gl_releases_write, gl_repo_create, gl_repos_read
 ### Web (2)
 browser_read, browser_input
 
-## Not yet converted (33) — still carry property descriptions
+## Not yet converted (32) — still carry property descriptions
 
-abilities/Administrator/codebase_admin: checkout_edit, file_edit, file_list, file_search,
-file_write
+abilities/Administrator/codebase_admin: checkout_edit, file_edit, file_list, file_write
 abilities/Administrator/diagnostics: agent_review, read_diagnostics, test_login
 abilities/Administrator/git_control: source_remote_commit, source_site_create
 abilities/Administrator/host_admin: host_admin
@@ -108,6 +107,8 @@ abilities/Web/browser_extension: browser_extension_action
   started to partial.
 - 2026-12-02: `recall_compacted` — `limit_chars` hint (at most 4096 characters; page on with
   `offset_chars`), so the over-limit rejection says how to continue; one skill line.
+- 2026-12-02: `file_search` — bare schema, 8 argument hints (including regex syntax; an
+  invalid regex and a missing path now say what to send next), condensed skill.
 
 ## Releasing a converted tool: full rebuild for the API
 

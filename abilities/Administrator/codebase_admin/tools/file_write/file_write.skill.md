@@ -13,4 +13,4 @@
 
 file_write creates a file or replaces its whole content; use it for new files rather than handwritten diffs.
 
-Paths are source-relative (src/example.rs). Writes continue the current broker work, or the one broker_id names. Writes need a stable request_id and the latest expected_inputs_sha256; reread after a stale-input error. No task write may modify data/. Live files (listed in /code/live-files.json) are edited with checkout_edit instead. Pass the task ID to read or search the private draft; reads without it see published source.
+Paths are source-relative (src/example.rs). Writes continue the current broker work, or the one broker_id names. Writes need a stable request_id and the latest expected_inputs_sha256. Every successful write changes that digest, so send task writes one at a time, each with the `workspace_inputs_sha256` of the previous result. No task write may modify data/. Live files (listed in /code/live-files.json) are edited with checkout_edit instead. Pass the task ID to read or search the private draft; reads without it see published source.

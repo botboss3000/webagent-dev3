@@ -459,6 +459,79 @@ fn os_error(error: Errno, name: &OsStr) -> Failure {
     )
 }
 
+/// Most names a missing `file_search` path lists from its nearest existing folder.
+const NEAREST_NAMES: usize = 40;
+
+/// The refusal for a `file_search` path that does not exist: the whole requested path and,
+/// when the nearest existing folder (`directory`, at the resolved `parts`) is inside the
+/// workspace `base` or the granted `checkout`, what it contains.
+fn missing_search_path(
+    error: Errno,
+    raw: &str,
+    directory: &OwnedFd,
+    parts: &[&OsStr],
+    base: &Path,
+    checkout: Option<&Path>,
+) -> Failure {
+    let refusal = os_error(error, OsStr::new(raw));
+    let folder = Path::new("/").join(parts.iter().collect::<PathBuf>());
+    let Some(root) = checkout
+        .into_iter()
+        .chain([base])
+        .find(|root| folder.starts_with(root))
+    else {
+        return refusal;
+    };
+    let Ok((mut names, mut more)) = entries(directory, 10_000) else {
+        return refusal;
+    };
+    let checkout_top = checkout == Some(folder.as_path());
+    names.sort();
+    let mut listed: Vec<String> = names
+        .iter()
+        .filter_map(|name| {
+            let text = String::from_utf8_lossy(name);
+            if checkout_top
+                && (SEARCH_SKIPPED.contains(&text.as_ref())
+                    || CHECKOUT_HIDDEN.contains(&text.as_ref()))
+            {
+                return None;
+            }
+            let stat = statat(
+                directory,
+                OsStr::from_bytes(name),
+                AtFlags::SYMLINK_NOFOLLOW,
+            )
+            .ok()?;
+            match FileType::from_raw_mode(stat.st_mode) {
+                FileType::Directory => Some(format!("{text}/")),
+                FileType::RegularFile => Some(text.into_owned()),
+                _ => None,
+            }
+        })
+        .collect();
+    more |= listed.len() > NEAREST_NAMES;
+    listed.truncate(NEAREST_NAMES);
+    let shown = match folder.strip_prefix(root) {
+        Ok(rest) if !raw.starts_with('/') && rest.as_os_str().is_empty() => Path::new("."),
+        Ok(rest) if !raw.starts_with('/') => rest,
+        _ => folder.as_path(),
+    };
+    let contents = if listed.is_empty() {
+        "nothing".to_owned()
+    } else {
+        listed.join(", ")
+    };
+    Failure::Rejected(
+        "not_found",
+        format!(
+            "{refusal}. Nearest existing folder '{}' contains: {contents}{}",
+            shown.display(),
+            if more { " (and more)" } else { "" }
+        ),
+    )
+}
+
 /// `openat` relative to `directory`, with Python's error wording.
 fn open_at(directory: &OwnedFd, name: &OsStr, flags: OFlags) -> Outcome<OwnedFd> {
     openat(directory, name, flags | OFlags::CLOEXEC, Mode::empty())
@@ -582,7 +655,11 @@ fn operation(
     } else {
         String::new()
     };
-    for part in folders {
+    let missing = |error: Errno, directory: &OwnedFd, found: &[&OsStr]| {
+        let checkout = live.then(|| resolve(&roots.live_checkout));
+        missing_search_path(error, raw, directory, found, base, checkout.as_deref())
+    };
+    for (depth, part) in folders.iter().enumerate() {
         if name == "file_write" && !checkout {
             match mkdirat(&directory, *part, Mode::from_raw_mode(0o770)) {
                 Ok(()) => fsync(&directory)?,
@@ -600,6 +677,9 @@ fn operation(
             // A new checkout file's missing folders are created by the broker.
             Err(Errno::NOENT) if checkout && name == "file_write" => {
                 return prepare_write(None, &relative, args);
+            }
+            Err(error @ (Errno::NOENT | Errno::NOTDIR)) if name == "file_search" => {
+                return Err(missing(error, &directory, &folders[..depth]));
             }
             Err(error) => return Err(os_error(error, part)),
         };
@@ -630,6 +710,14 @@ fn operation(
             )?
         }
         "file_list" => return list(&directory, leaf, args),
+        "file_search"
+            if matches!(
+                statat(&directory, leaf, AtFlags::SYMLINK_NOFOLLOW),
+                Err(Errno::NOENT)
+            ) =>
+        {
+            return Err(missing(Errno::NOENT, &directory, folders));
+        }
         "file_search" => search(
             roots,
             &directory,
@@ -779,14 +867,27 @@ fn replaced(original: &[u8], pairs: &[(&str, &str)]) -> Outcome<Vec<u8>> {
     let mut spans = Vec::with_capacity(pairs.len());
     for (index, (old, new)) in pairs.iter().enumerate() {
         let before = old.as_bytes();
-        let at = find(original, before)
-            .filter(|at| find(&original[at + before.len()..], before).is_none())
-            .ok_or_else(|| {
-                rejected_kind(
-                    "ambiguous_match",
-                    &format!("{} must match exactly once", label(index)),
-                )
-            })?;
+        let first = find(original, before);
+        let matches = std::iter::successors(first, |at| {
+            let from = at + before.len();
+            find(&original[from..], before).map(|next| from + next)
+        })
+        .count();
+        let Some(at) = first.filter(|_| matches == 1) else {
+            let next = if matches == 0 {
+                "Reread the file and copy old_text exactly, including whitespace"
+            } else {
+                "Add surrounding lines to old_text until it matches only once"
+            };
+            return Err(rejected_kind(
+                "ambiguous_match",
+                &format!(
+                    "{} must match exactly once but matched {matches} times; no edit was \
+                     applied. {next}",
+                    label(index)
+                ),
+            ));
+        };
         spans.push((at, at + before.len(), new.as_bytes(), index));
     }
     spans.sort_unstable_by_key(|span| span.0);
@@ -847,7 +948,11 @@ fn edited(
     if expected.is_some_and(|hash| hash != digest) {
         return Err(rejected_kind(
             "changed_since_read",
-            "file changed since inspection",
+            &format!(
+                "file changed since inspection; no edit was applied. Its current sha256 is \
+                 {digest}: reread the file, make old_text match the current text, then retry \
+                 with that expected_sha256"
+            ),
         ));
     }
     let updated = replaced(&original, &pairs)?;
@@ -1435,7 +1540,12 @@ fn regex_lines(query: &str, data: &[u8], deadline: Instant) -> Outcome<Option<Ve
     let _ = feeder.join();
     let output = reader.join().unwrap_or_default();
     if !matches!(status.code(), Some(0 | 1)) {
-        return Err(rejected("invalid search regex"));
+        return Err(rejected(
+            "invalid search regex: use ripgrep (Rust regex) syntax matched one line at a time, \
+             without look-around or backreferences, and put \\ before ( ) [ ] { } . * + ? ^ $ | \\ \
+             to match them literally. A query containing | is always read as a regex; \
+             otherwise omit regex for a literal search",
+        ));
     }
     Ok(Some(
         output

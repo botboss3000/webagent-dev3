@@ -24,13 +24,11 @@
       },
       "task_id": {
         "type": "string",
-        "pattern": "^[A-Za-z0-9_-]{8,80}$",
-        "description": "Deprecated compatibility alias. Prefer broker_id; do not supply both. Never use a chat session ID here."
+        "pattern": "^[A-Za-z0-9_-]{8,80}$"
       },
       "broker_id": {
         "type": "string",
-        "pattern": "^(new|[A-Za-z0-9_-]{8,80})$",
-        "description": "Omit to continue current broker work; new creates independent isolated work in this operation; reuse a returned Broker ID to switch. Session identity is automatic. Never invent an ID."
+        "pattern": "^(new|[A-Za-z0-9_-]{8,80})$"
       }
     },
     "required": [],
@@ -44,5 +42,17 @@
     "operator": "allow",
     "member": "allow",
     "visitor": "allow"
+  },
+  "hints": {
+    "arguments": {
+      "path": "A file or folder to search: source-relative (crates/modules/worker/src) or in this session's workspace; omit to search from the root. A path that does not exist is refused with what its nearest existing folder contains. Other container paths, including runtime data, are refused.",
+      "query": "The text to find, at most 200 characters (120 for a broker draft): literal and case-sensitive unless regex is true, except that on published source a query containing | is always a regex. With find: true, a plain-language question. Only comments_only on one file may omit it.",
+      "find": "true or false. true treats query as a plain-language question and returns the best-matching named blocks with line ranges; no regex or comments_only; published source only, so omit broker_id.",
+      "regex": "true or false. Regex syntax is ripgrep (Rust regex), case-sensitive and matched one line at a time: . * + ? {n,m} [a-z] [^x] ^ $ \\b \\d \\s \\w (a|b); start with (?i) to ignore case; put \\ before ( ) [ ] { } . * + ? ^ $ | \\ to match them literally; no look-around or backreferences. Published source only.",
+      "file_glob": "Searches only files whose name or path matches: * ? [seq] [!seq], case-sensitive, where * also crosses /, for example *.rs or crates/*/src/*.rs; {a,b} braces are not supported. Published source only.",
+      "comments_only": "true or false. true matches only comment lines of .rs .js .ts .c .h .css .py .sh .toml and .yaml files; on one file without a query it lists its comments. Published source only.",
+      "task_id": "Deprecated alias of broker_id; never send both, and never a chat session ID.",
+      "broker_id": "A returned Broker ID searches that task's private draft (a literal query and optional path only); new starts separate isolated work. Omit to search published source; never invent an ID."
+    }
   }
 }

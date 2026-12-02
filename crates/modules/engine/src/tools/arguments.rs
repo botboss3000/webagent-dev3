@@ -766,6 +766,35 @@ mod tests {
     }
 
     #[test]
+    fn file_search_rejection_carries_the_regex_syntax() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../abilities/Administrator/codebase_admin/tools/file_search/file_search.tool.json"
+        ))
+        .unwrap();
+        let tool =
+            webagent_abilities::tool_definitions::ToolDefinition::parse(&bytes, "file_search")
+                .unwrap();
+        let run = |args: Value| {
+            check_hinted(
+                "file_search",
+                &tool.parameters,
+                &args,
+                tool.usage_hint.as_deref(),
+                &tool.hints,
+            )
+        };
+        assert_eq!(run(json!({"query":"a.b","regex":true})), Ok(()));
+        let refused = run(json!({"query":"a.b","regex":"yes"})).unwrap_err();
+        assert!(refused.contains("Regex syntax is ripgrep"), "{refused}");
+        // Every argument has its own text, and none of it travels in the schema.
+        let properties = tool.parameters["properties"].as_object().unwrap();
+        assert!(properties.iter().all(|(name, property)| {
+            tool.hints.arguments.contains_key(name) && property["description"].is_null()
+        }));
+    }
+
+    #[test]
     fn usage_hint_is_appended() {
         assert_eq!(
             check(
