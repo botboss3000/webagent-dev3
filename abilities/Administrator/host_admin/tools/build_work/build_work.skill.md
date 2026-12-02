@@ -19,7 +19,7 @@ is what each action takes besides `broker_id`.
 | `status` | optional `job_id`, or `task_id` (label or 64-hex id) to read another task |
 | `review`, `reservations` | none |
 | `preflight` | none (`offset` pages a long result) |
-| `check` | `check` (check, test, fmt, clippy, ui_test), `expected_inputs_sha256`; optional `test_filter` (test only), `feature_profile` (check only), `timeout_seconds` (1–600) |
+| `check` | `check` (check, test, fmt, clippy, crate, ui_test), `expected_inputs_sha256`; optional `test_filter` (test only), `feature_profile` (check only), `timeout_seconds` (1–600) |
 | `finish` | `expected_inputs_sha256` |
 | `decide` | `sync_decision` (synchronize, proceed, cancel), `expected_sync_digest` |
 | `reconcile` | `job_id` (your own uncertain release), `reconcile` (adopt, mark_not_installed), `reason` |
@@ -53,6 +53,9 @@ action's fields (`inputs_sha256`, `job_id`, ...). When a call failed, was held
 A full build takes about 25 minutes and fails late, so prove a Rust change first
 on the same unchanged input digest (from a fresh review, list or read):
 
+0. check=crate after each round of Rust edits: it compiles only the packages your
+   changed files belong to, with their tests, in about a minute, and names the
+   first compile error with its file and line. Fix errors there before check=check.
 1. check=check with feature_profile=default.
 2. check=check with feature_profile=live when you changed shared host code,
    engine integration, service wrappers, feature-gated paths or
