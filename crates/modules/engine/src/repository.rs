@@ -258,7 +258,10 @@ impl<
                 let detail = if error.is_some_and(failure::unreachable_class) {
                     run["unreachable_detail"].as_str()
                 } else {
-                    error.filter(|raw| Some(*raw) != shown_error)
+                    // An operator-only detail recorded for this exact error comes first.
+                    error
+                        .and_then(|raw| failure::operator_detail(run, raw))
+                        .or_else(|| error.filter(|raw| Some(*raw) != shown_error))
                 };
                 if let Some(detail) = detail {
                     content["detail"] = json!(detail);

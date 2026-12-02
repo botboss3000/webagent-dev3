@@ -86,6 +86,12 @@ impl<
         run["status"] = json!("paused");
         run["component_pause"] = Value::Null;
         run["error"] = json!(format!("Tool result context paused: {error}"));
+        // A repeated model tool call id is named for operators only (long chat fault, 12-02).
+        let detail = error
+            .downcast_ref::<webagent_context::retention::AmbiguousCallIdentity>()
+            .and_then(webagent_context::retention::AmbiguousCallIdentity::operator_detail)
+            .map(|detail| format!("Tool result context paused: {detail}"));
+        crate::runtime::failure::set_operator_detail(run, detail);
         app.save(run).await
     }
     pub async fn dedup_summary_source(&self, run: &Value, source: &[Value]) -> Result<Vec<Value>> {

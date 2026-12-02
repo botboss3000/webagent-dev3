@@ -439,3 +439,63 @@ mod dedup_tests {
         assert_eq!(first["output"], body.to_string());
     }
 }
+
+#[cfg(test)]
+mod repeated_call_id_tests {
+    use super::*;
+
+    /// Long chat fault (12-02): a model that reuses a tool call id in a chat pauses it as
+    /// before. `pause_dedup` records the named id after it writes the run's error, so the pair
+    /// matches; the id then reaches only the notice's operator detail. The run as chat readers
+    /// and the diagnostics route project it, the session row (its notification) and the notice
+    /// without its detail (what everyone but operators and administrators reads) carry none.
+    #[tokio::test]
+    async fn a_repeated_call_id_reaches_only_the_operator_detail() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        let rid = crate::runtime_tests::queued(&app, &sid).await;
+        let mut run = app.run(&rid).await.unwrap();
+        let id = "call_repeated_7";
+        let call = json!({"type":"function_call","call_id":id,"name":"get_time","arguments":"{}"});
+        let output = json!({"type":"function_call_output","call_id":id,"output":"12:00"});
+        run["input"]
+            .as_array_mut()
+            .unwrap()
+            .extend([call.clone(), output.clone(), call, output]);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let error = dedup_prepare(&app, &mut run, 8192, &cancel)
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "Ambiguous tool-result call identity");
+        pause_dedup(&app, &mut run, &error).await.unwrap();
+        let stored = app.run(&rid).await.unwrap();
+        let error_text = "Tool result context paused: Ambiguous tool-result call identity";
+        assert_eq!(stored["status"], "paused");
+        assert_eq!(stored["error"], error_text);
+        assert_eq!(stored["error_detail"]["error"], error_text);
+        assert!(stored["error_detail"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains(id));
+        assert!(!crate::public_run(&stored).to_string().contains(id));
+        assert!(!crate::run_diagnostics(&stored).to_string().contains(id));
+        let session = app
+            .store
+            .get(&format!("session:{sid}"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(session["notification"], error_text);
+        assert!(!session.to_string().contains(id));
+        let (messages, _) = app.store.chat_snapshot(&sid).await.unwrap();
+        let notice = messages
+            .iter()
+            .find(|item| item["role"] == "notice" && item["run_id"] == rid.as_str())
+            .unwrap();
+        assert!(notice["content"]["detail"].as_str().unwrap().contains(id));
+        assert!(!notice["content"]["error"].to_string().contains(id));
+        let mut reader = notice.clone();
+        reader["content"].as_object_mut().unwrap().remove("detail");
+        assert!(!reader.to_string().contains(id));
+    }
+}

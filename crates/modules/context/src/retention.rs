@@ -287,6 +287,58 @@ fn call_id(item: &Value) -> Option<&str> {
         .filter(|s| !s.is_empty() && s.len() <= 128)
 }
 
+/// Most characters of a repeated tool call id quoted in the operator detail: it is model output.
+const QUOTED_CALL_ID_CHARS: usize = 64;
+
+/// Two tool calls in a chat's history share an id, so no tool result can be matched to its
+/// call. Its text is the unchanged error every reader of the run sees (chat readers get "This
+/// agent needs its administrator's attention"); [`Self::operator_detail`] names the repeated id
+/// for agent operators and administrators only (long chat fault, 12-02).
+#[derive(Debug)]
+pub struct AmbiguousCallIdentity {
+    /// The repeated id as quoted: printable ASCII only, at most [`QUOTED_CALL_ID_CHARS`].
+    repeated: Option<String>,
+}
+
+impl AmbiguousCallIdentity {
+    fn of(input: &[Value]) -> Self {
+        let mut seen = HashSet::new();
+        let repeated = input
+            .iter()
+            .filter(|item| item["type"] == "function_call")
+            .filter_map(call_id)
+            .find(|id| !seen.insert(*id))
+            .map(|id| {
+                let printable: Vec<char> = id.chars().filter(char::is_ascii_graphic).collect();
+                let mut shown: String = printable.iter().take(QUOTED_CALL_ID_CHARS).collect();
+                if printable.len() > QUOTED_CALL_ID_CHARS {
+                    shown.push_str("...");
+                }
+                shown
+            });
+        Self { repeated }
+    }
+    /// Plain words for the operator: which id the model reused and what to do. `None` when
+    /// the clash is a call without a usable id.
+    pub fn operator_detail(&self) -> Option<String> {
+        self.repeated.as_ref().map(|id| {
+            format!(
+                "{self}: the model reused tool call id \"{id}\" in this chat, so the chat cannot \
+                 continue past that point. Undo the chat to before the repeated call, or start a \
+                 new chat."
+            )
+        })
+    }
+}
+
+impl std::fmt::Display for AmbiguousCallIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Ambiguous tool-result call identity")
+    }
+}
+
+impl std::error::Error for AmbiguousCallIdentity {}
+
 fn rid(run: &Value) -> &str {
     run.get("id")
         .or_else(|| run.get("run_id"))
@@ -1134,7 +1186,7 @@ pub async fn dedup_prepare(
             .filter(|item| item["type"] == "function_call")
             .count()
     {
-        bail!("Ambiguous tool-result call identity");
+        return Err(AmbiguousCallIdentity::of(&input).into());
     }
     let mut observations = Vec::new();
     let mut scopes: HashMap<String, Value> = HashMap::new();
@@ -1441,6 +1493,38 @@ pub async fn dedup_summary_source(
 mod tests {
     use super::*;
     use std::future::{ready, Future};
+
+    /// The error text stays the same; only the operator detail names the repeated id, bounded
+    /// and printable only. A call without an id names none.
+    #[test]
+    fn a_repeated_call_id_is_named_only_in_the_operator_detail() {
+        let first = call("call_0", "get_time", json!({}));
+        let output = json!({"type":"function_call_output","call_id":"call_0","output":"1"});
+        let error = AmbiguousCallIdentity::of(&[first.clone(), output, first]);
+        assert_eq!(error.to_string(), "Ambiguous tool-result call identity");
+        let detail = error.operator_detail().unwrap();
+        assert!(
+            detail.starts_with(
+                "Ambiguous tool-result call identity: the model reused tool call id \"call_0\" \
+                 in this chat, so the chat cannot continue past that point."
+            ),
+            "{detail}"
+        );
+        assert!(detail.ends_with("Undo the chat to before the repeated call, or start a new chat."));
+        let long = format!("x{}\n<b>", "y".repeat(120));
+        let error =
+            AmbiguousCallIdentity::of(&[call(&long, "a", json!({})), call(&long, "b", json!({}))]);
+        let detail = error.operator_detail().unwrap();
+        assert!(
+            detail.contains(&format!("\"x{}...\"", "y".repeat(63))),
+            "{detail}"
+        );
+        assert!(!detail.contains('\n'));
+        let unnamed = [json!({"type":"function_call","name":"a","arguments":"{}"})];
+        let error = AmbiguousCallIdentity::of(&unnamed);
+        assert_eq!(error.to_string(), "Ambiguous tool-result call identity");
+        assert!(error.operator_detail().is_none());
+    }
 
     fn policy() -> Policy {
         Policy {

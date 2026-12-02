@@ -233,6 +233,29 @@ pub fn public_error(error: &str) -> &str {
     }
 }
 
+/// Record (or clear) an operator-only detail for the error the run now carries. It is kept
+/// beside that exact error text, so a later different error never shows a stale detail. Chat
+/// readers never receive it: the run's `error` (and the session notification copied from it)
+/// stay as they were.
+pub fn set_operator_detail(run: &mut Value, detail: Option<String>) {
+    match detail {
+        Some(detail) => run["error_detail"] = json!({"error": run["error"], "detail": detail}),
+        None => {
+            if let Some(fields) = run.as_object_mut() {
+                fields.remove("error_detail");
+            }
+        }
+    }
+}
+
+/// The operator-only detail recorded for exactly `error`, if any ([`set_operator_detail`]).
+pub fn operator_detail<'r>(run: &'r Value, error: &str) -> Option<&'r str> {
+    let recorded = &run["error_detail"];
+    (recorded["error"].as_str() == Some(error))
+        .then(|| recorded["detail"].as_str())
+        .flatten()
+}
+
 /// Whether a run error sends the chat user to the agent administrator.
 pub fn needs_admin(error: &str) -> bool {
     matches!(error, MODEL_UNREACHABLE | PROVIDER_CREDENTIALS) || public_error(error) == NEEDS_ADMIN
@@ -581,5 +604,26 @@ mod tests {
             "Contact the administrator at ops@example.com."
         );
         assert_eq!(contact_administrator(None), "Contact the administrator.");
+    }
+
+    /// The operator detail of a repeated tool call id (long chat fault, 12-02) belongs to its
+    /// exact error; chat readers still see the administrator notice.
+    #[test]
+    fn operator_detail_follows_its_exact_error() {
+        let error = "Tool result context paused: Ambiguous tool-result call identity";
+        let mut run = json!({"error": error});
+        set_operator_detail(
+            &mut run,
+            Some("the model reused tool call id \"call_0\"".into()),
+        );
+        assert_eq!(
+            operator_detail(&run, error),
+            Some("the model reused tool call id \"call_0\"")
+        );
+        assert_eq!(public_error(run["error"].as_str().unwrap()), NEEDS_ADMIN);
+        run["error"] = json!("Another error");
+        assert_eq!(operator_detail(&run, "Another error"), None);
+        set_operator_detail(&mut run, None);
+        assert!(run.get("error_detail").is_none());
     }
 }
