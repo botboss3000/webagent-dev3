@@ -183,6 +183,18 @@ async function refreshMount(agent, profile) {
   return changed.some(Boolean);
 }
 
+/* The flags' labels and colours (config/engine/gates/closing_status.json), read once per page
+   for the chat headers: a one-row statistics page carries them, so no header reads the whole
+   session list. A caller without that route (the widget's credential) reads the list once. */
+let flagCatalog = null;
+function loadFlagCatalog(request) {
+  flagCatalog ||= request('/sessions/stats?status=active&limit=1&offset=0')
+    .catch(() => request('/sessions?status=active'))
+    .then((page) => setFlagCatalog(page.flags))
+    .catch(() => { flagCatalog = null; });
+  return flagCatalog;
+}
+
 /* The session an old /app link asked for (shell/legacy-url.js), taken once by the first chat:
    an invitation is redeemed into its session, a session id is opened. Null keeps Main Chat. */
 async function requestedSession() {
@@ -282,23 +294,30 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   host.chatEvents?.abort();
   host.chatEvents = new AbortController();
   const { signal } = host.chatEvents;
-  // The header title draws the open session as the session list does: its list row on attach
-  // and whenever a run starts or settles (a new flag and notification), the live run between.
+  // The header title draws the open session as the session list does, without reading that list:
+  // the row comes from the attach and the session's summary, then from the stream's
+  // session_updated summary (a new flag, notification or title), and the run state from the
+  // chat's runs; a settled run reads the summary once more in case a push was missed.
   let row = null;
   let live = false;
   const showRow = () => host.querySelector('.chat-session-title')?.showSession?.(row, meta);
-  const fetchRow = (id) => (transport?.request || api)('/sessions?status=active').then((listing) => {
-    setFlagCatalog(listing.flags);
-    const found = (listing.sessions || []).find((item) => item.id === id);
-    if (found && host.dataset.session === id) { row = found; showRow(); }
-  }).catch(() => {});
+  // A summary has every list-row field but the run state, which the runs keep current.
+  const adopt = (summary) => {
+    if (!summary?.id || summary.id !== host.dataset.session) return;
+    row = { ...row, ...summary, run_status: row?.run_status ?? summary.run_status, run_started_at: row?.run_started_at ?? summary.run_started_at };
+    showRow();
+  };
+  const fetchRow = (id) => (transport?.request || api)('/sessions/' + encodeURIComponent(id) + '?view=summary')
+    .then((data) => adopt(data.session)).catch(() => {});
   host.addEventListener('chat:session', (event) => {
     const { session } = event.detail;
     row = session;
     live = false;
     showRow();
+    void loadFlagCatalog(transport?.request || api).then(showRow);
     void fetchRow(session.id);
   }, { signal });
+  host.addEventListener('chat:session-row', (event) => adopt(event.detail?.session), { signal });
   // Right-click or long-press on the title: the session list's options for the open session.
   const mutate = async (item, action, fields = {}) => {
     await mutateSession(request, item, action, fields);
@@ -327,7 +346,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     const status = active?.status || detail.runs[0]?.status;
     if (status) row = { ...row, run_status: status, run_started_at: active ? active.created_at || row.run_started_at : null };
     showRow();
-    if (!!active !== live) { live = !!active; void fetchRow(row.id); }
+    if (!!active !== live) { live = !!active; if (!live) void fetchRow(row.id); }
   }, { signal });
   // The app lists every agent's sessions, so opening another agent's session mounts that agent's
   // chat; a widget stays bound to the agent it was installed for and only has its own rows.

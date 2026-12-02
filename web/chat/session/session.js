@@ -219,7 +219,11 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       paintedLook(data);
     },
     (item) => { transcript.addMessage(item); followups.paint(); progress.paint(); details.published(item); return true; },
-    (summary) => history.changed(summary),
+    (summary) => {
+      history.changed(summary);
+      // The header title redraws from the pushed row (chat.js) instead of reading the session list.
+      if (summary?.id) surface.dispatchEvent(new CustomEvent('chat:session-row', { detail: { session: summary } }));
+    },
     (data) => { onSnapshot(data); paintedLook(data); },
     (name) => { opening = name; },
     (look) => surface.dispatchEvent(new CustomEvent('chat:look-changed', {detail: look})),
