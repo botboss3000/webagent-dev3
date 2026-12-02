@@ -283,3 +283,69 @@ shadow data. A design to pause or sample the shadow under high load is proposed 
     - the test hook of section 5.6 exists, so every part can be exercised on purpose;
     - a three-position setting (shadow / compare / switched) exists;
     - at least 3 days in compare with 0 disagreements, on real multi-user traffic.
+
+## Chat page: first open loads only the newest part (parked 2026-12-02)
+
+What it is: a chat opened without the browser's saved copy asks the server for only the newest
+messages (for example 60) with a cursor, and older parts load when the reader scrolls up; the
+saved copy grows as pages arrive. Evidence: `work/unified-plan/long-chat-page-speed/report.md`
+in the control project (item 4).
+
+Measured 12-02 on development, 250-item chat, after the open reads only the session row first
+(commit `41d70cd`): a cold open (no saved copy) reads the whole history once, 515.8 KB
+uncompressed, 64.9-66.9 KB on the wire, 0.6-1.8 s; the newest message showed after 3.5-5.7 s on
+desktop. A warm open (saved copy: at most 30 chats per browser, 7 days) already reads only new
+messages plus the newest 50, 22.9 KB on the wire, and showed the newest message after 3.2-3.9 s.
+A profile of the cursor read put message rows at 0.2 % of its API processor time; before commit
+`aafbec7` the runs it carries cost about 63 %, after it about 30 % (20.4 + 9.7).
+
+- Benefit: a cold open of a 250-item chat would read about 60 messages instead of 250 (estimate:
+  about 50 KB less on the wire per cold open). Warm opens gain nothing.
+- Risk that stopped it: the bytes saved are small next to the runs cost, and these parts of the
+  page assume the whole chat is in memory (`web/` at `4d5bd8d`):
+  - the saved reading position (`web/chat/core/transcript-window.js` `open()` finds the saved seq);
+  - scroll-up loading, which draws older rows from memory and would have to ask the server;
+  - the panel-answer filter (`web/chat/messages/messages.js` `setPanelAnswers`);
+  - undo and fork from a message (message id and seq);
+  - the saved copy in IndexedDB (`web/chat/core/conversation-cache.js`), the base of every
+    cursor read on the next open;
+  - Refresh message (`web/chat/session/session.js` reads a full snapshot to find one message).
+  The task list, the More menu's run facts, copy and full view do not need older messages; there
+  is no in-chat search, jump-to-message or whole-chat export in `web/` today.
+- Files it would touch: `crates/modules/chat/host/api/sessions.rs`, `src/storage/mod.rs`
+  (`chat_snapshot_*`), `web/chat/core/client.js`, `web/chat/core/conversation-cache.js`,
+  `web/chat/core/transcript-window.js`.
+- Released before parking it: the open reads the session row (`41d70cd`), the run-progress poll
+  uses the cursor read (`4d5bd8d`), the run rows read the run view (`aafbec7`). Revisit if cold
+  opens of long chats are still slow for users, or when the tester long-chat level
+  (`loop-cpu-profile.md` section 21 in the control project) shows the full read as the limit.
+
+## Chat snapshot: send only the runs that changed (parked 2026-12-02)
+
+What it is: every `GET /sessions/{id}` read, the cursor read too, carries the session's 100
+newest runs. With a run cursor (the newest `updated_at` the page holds) the answer would carry
+only runs changed since then, and the page would merge them into its run list.
+
+Measured 12-02 on development, 250-item chat, after commit `aafbec7` (the run rows take who may
+decide an approval from the run view instead of reading every full run): a cursor read is
+221 KB, of which the 100 runs are about 136 KB, and costs 34.4 ms of API processor time (it was
+166.1 ms before that commit). A profile of back-to-back cursor reads put the snapshot handler at
+47.4 % of the API process: decrypting the 100 run views 20.4 %, turning them into rows 9.7 %,
+writing the answer 4.9 %, the task list 2.2 %, message rows 1.2 %.
+
+- Benefit: about 136 KB less per read and an estimated 34 → 12 ms of API processor time per
+  read at 250 items (most of the 20.4 % and 9.7 % above). The open page reads it every 15 s, and
+  every 3 s while its own run is busy.
+- Risk that stopped it: the measured gain after `aafbec7` is small, and these readers expect the
+  full run list in every answer: the More menu's cost, model and context per message (run cache
+  of the newest 100 runs, `web/chat/gutter/run-cache.js`), the panels' run list, the progress
+  band, the screen-awake lease, the header's run state and the embed widget's `onRuns`. Each
+  would merge, and a run older than the cache would need its own read.
+- Files it would touch: `crates/modules/chat/host/api/sessions.rs`,
+  `crates/modules/engine/src/repository.rs` (runs since a cursor), `web/chat/core/client.js`,
+  `web/chat/session/session.js`, `web/chat/session/progress.js`, `web/chat/gutter/run-cache.js`.
+- Note: runs saved before `aafbec7` have views without `requester_user_id` and still read the
+  full run (no backfill); old long chats keep the higher cost until their runs are saved again.
+- Revisit if long chats with many readers show API processor time in the snapshot again, or
+  when the tester long-chat level (`loop-cpu-profile.md` section 21 in the control project)
+  shows the snapshot read as the limit.
