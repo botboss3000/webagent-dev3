@@ -211,7 +211,7 @@ function renderNav() {
         { iconName: 'users', label: 'Users', href: '#/admin/users' },
         { iconName: 'shield', label: 'User policies', href: '#/admin/user-policies' },
         { iconName: 'lock', label: 'Page access', href: '#/admin/page-access' },
-        { iconName: 'cpu', label: 'Model Catalog', href: '#/admin/models' },
+        { iconName: 'cpu', label: 'Model Catalog', href: '#/admin/model-catalog' },
         { iconName: 'box', label: 'Modules', href: '#/admin/modules' },
         { iconName: 'zap', label: 'Functions', href: '#/admin/functions' },
         { iconName: 'gauge', label: 'Capacity', href: '#/admin/capacity' },
@@ -261,9 +261,14 @@ function markActive() {
 }
 
 /* ── Router ── */
+// Renamed pages: old addresses open the new one and the address bar shows its new name.
+const RENAMED_ROUTES = { '/admin/models': '/admin/model-catalog' };
 function currentRoute() {
   const hash = window.location.hash || '#/sessions';
-  return hash.startsWith('#') ? hash.slice(1) : hash;
+  const route = hash.startsWith('#') ? hash.slice(1) : hash;
+  if (!RENAMED_ROUTES[route]) return route;
+  history.replaceState(history.state, '', '#' + RENAMED_ROUTES[route]);
+  return RENAMED_ROUTES[route];
 }
 
 async function resolvePage(route) {

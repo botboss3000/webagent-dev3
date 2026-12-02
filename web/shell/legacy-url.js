@@ -12,7 +12,7 @@ const TABS = {
   wiki: '/wiki',
 };
 // App sub-pages whose new route differs from their old id; the rest keep their id.
-const APP_VIEWS = { files: 'file-manager', config: 'dashboard' };
+const APP_VIEWS = { files: 'file-manager', config: 'dashboard', models: 'model-catalog' };
 // Agent pages whose new id differs from the old agentView value.
 const AGENT_VIEWS = { model: 'agent-models' };
 

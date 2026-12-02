@@ -7,7 +7,7 @@ const at = (query) => legacyRoute('https://dev.webagent.live/app' + query);
 test('old tab links map to the new routes', () => {
   assert.equal(at(''), null);
   assert.equal(at('?tab=builds&job_id=1').hash, '#/admin/builds');
-  assert.equal(at('?tab=app&appView=models').hash, '#/admin/models');
+  assert.equal(at('?tab=app&appView=models').hash, '#/admin/model-catalog');
   assert.equal(at('?tab=app&appView=files').hash, '#/admin/file-manager');
   assert.equal(at('?tab=agents&agent=shared_default&agentView=model').hash, '#/agents/shared_default/agent-models');
   assert.equal(at('?tab=agents&agent=shared_default&agentView=abilities').hash, '#/agents/shared_default/abilities');

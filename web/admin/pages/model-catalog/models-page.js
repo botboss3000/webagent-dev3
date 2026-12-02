@@ -30,7 +30,7 @@ export async function mountAppModels(host) {
   if(!live())return()=>{};
   host.replaceChildren(template.content.querySelector('template').content.cloneNode(true));
   host.classList.add('v3-reference-models');host.querySelector('#settings-page-models').hidden=false;
-  for(const href of ['/web/ui-components/shared/models/reference.css','/web/ui-components/shared/models/pending.css','/web/admin/pages/models/models.css']) {
+  for(const href of ['/web/ui-components/shared/models/reference.css','/web/ui-components/shared/models/pending.css','/web/admin/pages/model-catalog/models.css']) {
     const link=document.createElement('link');link.rel='stylesheet';link.href=href;host.prepend(link);
   }
   const q=selector=>host.querySelector(selector);
