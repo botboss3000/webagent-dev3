@@ -269,6 +269,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     const text = typed + (context ? '\n\n[Untrusted page context selected by user]\n' + context : '');
     let ids;
     try { ids = attachments.ids(); } catch (error) { progress.note(error.message); return; }
+    dictation.cancel();
     field.value = '';
     field.dispatchEvent(new Event('input', { bubbles: true }));
     progress.note('Sending…');

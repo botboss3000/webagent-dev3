@@ -174,6 +174,7 @@ export function mountDictation({ composer, sessionId, client, note }) {
   }
   // Drops the dictation, keeping what was typed.
   function abandon() {
+    pendingTidy = null;
     stopTyping();
     pill.hide();
     capture.cancel();
@@ -222,6 +223,9 @@ export function mountDictation({ composer, sessionId, client, note }) {
   composer.addEventListener('click', onClick);
   composer.addEventListener('beforeinput', onBeforeInput);
   return {
+    // Send takes the text as it stands: an unfinished dictation stops so no later words or tidy
+    // write the sent text back into the cleared field.
+    cancel: abandon,
     destroy() {
       disposed = true;
       composer.removeEventListener('pointerdown', onPointerDown);
