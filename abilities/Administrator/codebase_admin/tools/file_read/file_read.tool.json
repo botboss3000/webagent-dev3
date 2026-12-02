@@ -18,25 +18,21 @@
         "maximum": 200
       },
       "outline": {
-        "type": "boolean",
-        "description": "Return the file's functions, classes, CSS rules or headings with line ranges instead of its lines; then read just the range you need"
+        "type": "boolean"
       },
       "task_id": {
         "type": "string",
-        "pattern": "^[A-Za-z0-9_-]{8,80}$",
-        "description": "Deprecated compatibility alias. Prefer broker_id; do not supply both. Never use a chat session ID here."
+        "pattern": "^[A-Za-z0-9_-]{8,80}$"
       },
       "broker_id": {
         "type": "string",
-        "pattern": "^(new|[A-Za-z0-9_-]{8,80})$",
-        "description": "Omit to continue current broker work; new creates independent isolated work in this operation; reuse a returned Broker ID to switch. Session identity is automatic. Never invent an ID."
+        "pattern": "^(new|[A-Za-z0-9_-]{8,80})$"
       },
       "root": {
         "type": "string",
         "enum": [
           "sandbox"
-        ],
-        "description": "sandbox works in this conversation's sandbox folder (the Sandbox ability's scratch folder; paths relative to it). Omit for app source and container paths."
+        ]
       }
     },
     "required": [
@@ -52,5 +48,16 @@
     "operator": "allow",
     "member": "allow",
     "visitor": "allow"
+  },
+  "hints": {
+    "arguments": {
+      "path": "Source-relative file path (src/example.rs) or a file in this session's workspace; other container paths, including runtime data, are refused.",
+      "offset": "One-based first line; continue a long file with the result's next_offset.",
+      "limit": "At most 200 lines per call: read 200, then continue with offset set to the result's next_offset. For a large file, call with outline: true first, then read only the range you need.",
+      "outline": "true or false. true lists the file's named blocks with line ranges instead of its lines; published source only, so omit broker_id.",
+      "task_id": "Deprecated alias of broker_id; never send both, and never a chat session ID.",
+      "broker_id": "A returned Broker ID reads that task's private draft (path, offset and limit only); new starts separate isolated work. Omit to read published source; never invent an ID.",
+      "root": "Only \"sandbox\": reads this conversation's sandbox folder; send path relative to it and no source fields."
+    }
   }
 }

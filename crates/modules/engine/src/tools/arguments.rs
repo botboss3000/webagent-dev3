@@ -734,6 +734,38 @@ mod tests {
     }
 
     #[test]
+    fn file_read_over_limit_rejection_says_how_to_continue() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../abilities/Administrator/codebase_admin/tools/file_read/file_read.tool.json"
+        ))
+        .unwrap();
+        let tool = webagent_abilities::tool_definitions::ToolDefinition::parse(&bytes, "file_read")
+            .unwrap();
+        assert_eq!(
+            check_hinted(
+                "file_read",
+                &tool.parameters,
+                &json!({"path":"README.md","limit":500}),
+                tool.usage_hint.as_deref(),
+                &tool.hints,
+            ),
+            Err(
+                "file_read: argument 'limit' must be at most 200. At most 200 lines per \
+                call: read 200, then continue with offset set to the result's next_offset. \
+                For a large file, call with outline: true first, then read only the range \
+                you need."
+                    .to_owned()
+            )
+        );
+        // Every argument has its own text, and none of it travels in the schema.
+        let properties = tool.parameters["properties"].as_object().unwrap();
+        assert!(properties.iter().all(|(name, property)| {
+            tool.hints.arguments.contains_key(name) && property["description"].is_null()
+        }));
+    }
+
+    #[test]
     fn usage_hint_is_appended() {
         assert_eq!(
             check(

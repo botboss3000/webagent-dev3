@@ -20,16 +20,16 @@ Measured against every `*.tool.json` under `abilities/` (295 total). A tool coun
 
 | Status | Count | Share |
 | --- | --- | --- |
-| Fully converted (bare + hints + skill) | 54 | 18.3% |
-| Partially converted (bare schema, no hints) | 199 | 67.5% |
-| Not started (property descriptions remain) | 42 | 14.2% |
+| Fully converted (bare + hints + skill) | 57 | 19.3% |
+| Partially converted (bare schema, no hints) | 205 | 69.5% |
+| Not started (property descriptions remain) | 33 | 11.2% |
 | **Total tools** | **295** | 100% |
 
 Partial breakdown by ability (bare schema present, hints missing):
 
 | Ability | Partial |
 | --- | --- |
-| Core | 90 |
+| Core | 96 |
 | Commerce | 39 |
 | Administrator | 26 |
 | Memory | 17 |
@@ -41,51 +41,46 @@ Not-started breakdown by ability (property descriptions still present):
 
 | Ability | Not started |
 | --- | --- |
-| Core | 16 |
-| Administrator | 13 |
+| Administrator | 12 |
+| Core | 10 |
 | Memory | 10 |
 | Web | 1 |
-| Developer | 2 |
 
-## Index of fully converted tools (54)
+## Index of fully converted tools (57)
 
-### Administrator (1)
-build_work
+### Administrator (2)
+build_work, file_read
 
 ### Core (4)
 change_agent_setting, change_app_setting, change_user_setting, find_setting
 
-### Developer (47)
+### Developer (49)
 cf_d1_read, cf_d1_write, cf_dns_write, cf_kv_read, cf_kv_write, cf_pages_delete,
 cf_pages_deploy, cf_pages_read, cf_pages_write, cf_queue_write, cf_storage_delete,
 cf_workers_delete, cf_workers_read, cf_workers_release, cf_workers_write, cf_zone_read,
 gh_access, gh_access_write, gh_branch_delete, gh_checks_read, gh_commit, gh_issues_read,
 gh_issues_write, gh_pr_create, gh_pr_merge, gh_pr_read, gh_pr_write, gh_pull,
-gh_releases_read, gh_releases_write, gh_repos_read, gl_access, gl_access_write,
+gh_releases_read, gh_releases_write, gh_repo_create, gh_repos_read, gl_access, gl_access_write,
 gl_branch_delete, gl_commit, gl_issues_read, gl_issues_write, gl_mr_create, gl_mr_merge,
 gl_mr_read, gl_mr_write, gl_pipeline_read, gl_pipeline_write, gl_pull, gl_releases_read,
-gl_releases_write, gl_repos_read
+gl_releases_write, gl_repo_create, gl_repos_read
 
 ### Web (2)
 browser_read, browser_input
 
-## Not yet converted (42) — still carry property descriptions
+## Not yet converted (33) — still carry property descriptions
 
-abilities/Administrator/codebase_admin: checkout_edit, file_edit, file_list, file_read,
-file_search, file_write
+abilities/Administrator/codebase_admin: checkout_edit, file_edit, file_list, file_search,
+file_write
 abilities/Administrator/diagnostics: agent_review, read_diagnostics, test_login
 abilities/Administrator/git_control: source_remote_commit, source_site_create
 abilities/Administrator/host_admin: host_admin
 abilities/Administrator/native_tools: performance_work
-abilities/Core/agent_management: manage_agent_skills, promote_spawn, start_session
+abilities/Core/agent_management: start_session
 abilities/Core/automation: remind_me, schedule_task, update_automation
-abilities/Core/base: main_notes_write, manage_agent_profiles, save_own_skill, script_run,
-script_save
+abilities/Core/base: main_notes_write, script_run, script_save
 abilities/Core/decision: decide_with_jev, score_directory_with_jev
-abilities/Core/sandbox: sandbox_present, sandbox_save
 abilities/Core/task_progress: task_list_write
-abilities/Developer/github: gh_repo_create
-abilities/Developer/gitlab: gl_repo_create
 abilities/Memory/wiki_context: wiki_backlinks, wiki_create, wiki_delete, wiki_get,
 wiki_get_revision, wiki_history, wiki_restore, wiki_search, wiki_set_status, wiki_update
 abilities/Web/browser_extension: browser_extension_action
@@ -105,6 +100,11 @@ abilities/Web/browser_extension: browser_extension_action
   administrator catalog after a tool conversion.
 - 2026-12-01: `browser_input` — bare schema, `usage_hint` with 9 argument hints
   and 9 action hints, condensed skill.
+
+- 2026-12-02: `file_read` — bare schema, 7 argument hints (the over-limit rejection now
+  says how to continue), condensed skill. Recounted from the tree, which also moved
+  `gh_repo_create` and `gl_repo_create` to fully converted and six other tools from not
+  started to partial.
 
 ## Releasing a converted tool: full rebuild for the API
 
