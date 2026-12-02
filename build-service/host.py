@@ -5449,17 +5449,21 @@ class Broker:
         plan pick the lane (ability-only drift publishes packages), stable forces a
         full build linking ability crates and needs the root STABLE_FEATURE. A
         completed rebuild commits its released paths and releases its claims."""
-        admin = self.administrator(trusted) and workspace == ADMIN_WORKSPACE
+        # An administrator session may ship the checkout it is editing: _rebuild_checkout_session
+        # checks its policy switch and makes it quote the live drift digest first.
+        admin = self.administrator(trusted) and (workspace == ADMIN_WORKSPACE or args.get("session") is True)
         local = trusted.get("local_caller") is True and trusted["user_id"] in scheduler_module.LOCAL_OPERATORS and workspace == LOCAL_WORKSPACE
         if not (admin or local):
             raise PermissionError("Administrator rebuild required")
-        if (set(args) != {"mode", "request_id"} or args["mode"] not in ("dev", "stable")
+        if (set(args) - {"session"} != {"mode", "request_id"} or args["mode"] not in ("dev", "stable")
                 or not isinstance(args["request_id"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", args["request_id"])):
             raise ValueError("rebuild requires mode dev or stable and a stable request_id")
-        # The caller's short lease is checked once, here. Snapshotting the checkout and
-        # writing the task tree can outlast it, so the inner begin and finish run on a lease
-        # the broker renews for them; finish then gives the job its own long lease.
-        self._incoming_lease(trusted)
+        # The caller's short lease is checked once, here (a session's consent is the drift digest
+        # it quoted). Snapshotting the checkout and writing the task tree can outlast it, so the
+        # inner begin and finish run on a lease the broker renews for them; finish then gives the
+        # job its own long lease.
+        if args.get("session") is not True:
+            self._incoming_lease(trusted)
         task_id = "rebuild-" + hashlib.sha256(args["request_id"].encode()).hexdigest()[:24]
         key = hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest()
         def call(arguments):
@@ -5644,20 +5648,22 @@ class Broker:
         self._start_next()
         return {"job_id":job["job_id"],"status":"completed","effects_replayed":False}
 
-    def _reconcile_build_promotion(self, job, trusted):
-        # Operator continuation after an uncertain checkout promotion of a healthy
-        # isolated build release. Never rebuild, recreate or restart: retry only the
-        # checked promotion from the release the job was admitted against (an adopted
-        # job is itself the "current" release, so that cannot be the baseline).
-        # promote_checkout validates every path before writing, so a conflict
+    def _reconcile_build_promotion(self, job, trusted=None):
+        # Continuation after an uncertain checkout promotion of a healthy isolated build (an
+        # operator, or the releasing session through build_work reconcile). Never rebuild,
+        # recreate or restart: retry only the checked promotion from the release the job was
+        # admitted against (an adopted job is itself the "current" release, so that cannot be
+        # the baseline). promote_checkout validates every path before writing, so a conflict
         # changes nothing and keeps the previous adopt outcome.
         if job.get("batch_members") or job.get("revoked") or not self._runtime_release_matches(job):
             raise ValueError("uncertain release does not match healthy runtime")
-        deadline,_=self._incoming_lease(trusted)
         folder=self.state/job["job_id"]
         candidate=(folder/"candidate.tar").read_bytes()
         admitted=(folder/"admitted_base.tar").read_bytes()
-        job["lease_until"]=min(deadline,time.time()+180)
+        # The local operator holds an incoming lease; a session is authorized by its policy gate.
+        if trusted is not None:
+            deadline,_=self._incoming_lease(trusted)
+            job["lease_until"]=min(deadline,time.time()+180)
         # A release stopped at its health check never verified served UI bytes; do that first.
         if job.get("phase")!="promoting_checkout" and self.runner.ui_hot_swappable():
             self.runner.verify_ui(job.get("changed_paths",()))
@@ -5703,6 +5709,101 @@ class Broker:
         self._save(job)
         self._start_next()
         return {"job_id": job["job_id"], "status": job["status"], "not_installed": True}
+
+    def _rebuild_checkout_session(self, args, trusted, workspace):
+        """Ship the live checkout's unpublished source as an ordinary isolated release.
+
+        The caller quotes the drift digest a preflight reported, so the source it releases is
+        the one it has read; the rebuild body then runs the normal lane, tests and promotion."""
+        if CONFIG.get("scheduler", {}).get("session_reconcile", "own") == "off":
+            raise PermissionError("Session release reconciliation is off")
+        if not self.administrator(trusted):
+            raise PermissionError("Administrator checkout rebuild required")
+        request_id = args.get("request_id")
+        if not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", request_id):
+            raise ValueError("Stable request_id required")
+        report = self._sync_report(self._current_release_blob(), self._current_release_blob(), (), base=None)
+        if args.get("expected_sync_digest") != report["digest"]:
+            raise ValueError("Quote the current checkout drift digest from a preflight")
+        return self.rebuild_checkout({"mode": "dev", "request_id": request_id, "session": True}, trusted, workspace)
+
+    def _session_reconcile(self, args, trusted, workspace):
+        """An administrator session finishes reconciling its own uncertain release.
+
+        Two bounded outcomes only, neither replaying or rolling back an effect: adopt verifies
+        the release already serving and promotes its exact checked source, and mark_not_installed
+        closes a hot UI release whose assets never went live. Backend restore, rollback and
+        checkouts rebuilt elsewhere stay with the local operator."""
+        policy = CONFIG.get("scheduler", {}).get("session_reconcile", "own")
+        if policy not in ("own", "confirm"):
+            raise PermissionError("Session release reconciliation is off")
+        if not self.administrator(trusted):
+            raise PermissionError("Administrator release reconciliation required")
+        # adopt is the default so a caller whose tool schema predates this action still unblocks a
+        # queue; closing a release as never installed always names it explicitly.
+        mode = args.get("reconcile") or "adopt"
+        if mode not in ("adopt", "mark_not_installed"):
+            raise ValueError("reconcile is adopt or mark_not_installed")
+        job = self.jobs.get(args.get("job_id")) if isinstance(args.get("job_id"), str) else None
+        if not job:
+            raise ValueError("Unknown broker job")
+        if not self._owned(job, trusted, workspace):
+            raise PermissionError("job is outside this caller namespace")
+        reason = (args.get("reason") or "").strip()
+        if not 3 <= len(reason) <= 500:
+            raise ValueError("reason is 3 to 500 characters")
+        if self.active is not None or self.active_ui is not None:
+            raise ValueError("release queue must be idle")
+        if job.get("status") != "uncertain" or not job.get("effects_started"):
+            raise ValueError("only an uncertain release whose effects started can be reconciled")
+        if any(other.get("status") == "uncertain" and other.get("effects_started")
+               and other.get("finished_at", 0) > job.get("finished_at", 0)
+               for other in self.jobs.values()):
+            raise ValueError("newer uncertain release requires review")
+        if policy == "confirm":
+            # An approved host action's bounded lease is this caller's consent.
+            self._incoming_lease(trusted)
+        job.update(session_reconcile={"mode": mode, "reason": reason, "user": trusted["user_id"],
+                                      "workspace": workspace, "at": time.time()})
+        self._save(job)
+        if mode == "mark_not_installed":
+            return self._mark_not_installed(job["job_id"])
+        return self._adopt_verified_release(job)
+
+    def _adopt_verified_release(self, job):
+        """Promote the exact source of a release that is already serving, or adopt it as the queue base."""
+        if (job.get("operation") == "build_deploy" and job.get("phase") in ADOPTABLE_PHASES
+                and (self.state / job["job_id"] / "admitted_base.tar").is_file()):
+            return self._reconcile_build_promotion(job)
+        if not self._runtime_release_matches(job):
+            raise ValueError("uncertain release does not match healthy runtime")
+        folder = self.state / job["job_id"]
+        baseline = folder / "publication-base.tar"
+        before = (baseline if baseline.is_file() else folder / "base.tar").read_bytes()
+        candidate = (folder / "candidate.tar").read_bytes()
+        if job.get("hot_assets"):
+            self.runner.verify_ui(job.get("changed_paths", ()))
+        try:
+            self.runner.promote_checkout(before, candidate, job.get("changed_paths", ()), self._task_base(job))
+        except ValueError as error:
+            job["operator_adopted_at"] = time.time()
+            job["reason"] = ("session reconciled: healthy deployed release accepted as queue base; "
+                             "checkout promotion conflict remains: " + scrub(str(error), self.runner.secrets))
+            self._save(job)
+            self._start_next()
+            return {"job_id": job["job_id"], "status": job["status"], "operator_adopted": True,
+                    "checkout_promotion": "conflicted", "reason": job["reason"]}
+        if not self.runner.checkout_matches(candidate, job.get("changed_paths", ())):
+            raise ValueError("Activated release effects need reconciliation")
+        job.update(status="completed", phase="finished", finished_at=time.time(),
+                   operator_reconciled_at=time.time(),
+                   reason="session reconciled: served release verified and source promoted; no effects replayed",
+                   synchronization=self._sync_report(candidate, candidate, ()))
+        job.setdefault("phase_history", []).append({"phase": "finished", "at": job["finished_at"]})
+        self._save(job)
+        self._start_next()
+        return {"job_id": job["job_id"], "status": "completed", "effects_replayed": False,
+                "checkout_promotion": "promoted"}
 
     def _runtime_release_matches(self, job):
         # An operator may accept a healthy deployed image while checkout
@@ -6179,6 +6280,8 @@ class Broker:
     def unified_build(self, request, args):
         action = args.get("action")
         if action=="reconcile_release":return self.reconcile_release(request,args)
+        if action=="reconcile":return self._session_reconcile(args,request["trusted"],request["workspace"])
+        if action=="rebuild_checkout":return self._rebuild_checkout_session(args,request["trusted"],request["workspace"])
         if action=="successor_task":return self.successor_task(request,args)
         if action=="release_claims":return self.release_claims(request,args)
         if action=="maintenance":
@@ -6189,8 +6292,8 @@ class Broker:
         if action=="reload_memory_policy":return self.reload_memory_policy(args,request["trusted"])
         if action in self.scheduler.actions:return self.scheduler.handle(args,request["trusted"],request["workspace"])
         allowed = {"action", "task_id", "summary", "expected_inputs_sha256", "sync_decision",
-            "expected_sync_digest", "offset", "job_id", "request_id", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "expected_paths", "expected_operation"}
-        if action in ("abandon", "suspend"):
+            "expected_sync_digest", "offset", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "expected_paths", "expected_operation"}
+        if action in ("abandon", "suspend", "reconcile"):
             allowed |= {"task_key", "reason"}
         if set(args) - allowed:
             raise ValueError("unsupported build_work argument for action %s: %s" % (action, ", ".join(sorted(map(str, set(args) - allowed)))))

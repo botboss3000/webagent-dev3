@@ -1,4 +1,4 @@
-# Build protocol: what any new work must agree to (2026-11-23)
+# Build protocol: what any new work must agree to (2026-12-01)
 
 This is the one page a new build (by a session, an in-app
 agent or the user) is checked against so it does not undo the unified performance, security and
@@ -28,6 +28,12 @@ replaces nothing in them. Sections A and B state the access and background-work 
    per call. The per-tool decision at execution time stays.
 7. **Until the switch (B5): the old full check decides.** New code must not make the shadow
    comparison disagree; a new writer that forgets a revision shows up there.
+8. **Release recovery is bounded and policy-gated.** An administrator session may reconcile
+   its own uncertain release (adopt the release already serving, or mark a hot UI release that
+   never went live as not installed) and ship the checkout's unpublished source, only through
+   `build_work` `reconcile` and `rebuild_checkout` under `scheduler.session_reconcile`, and only
+   for a release whose effects started. Neither replays an effect; backend restore, rollback and
+   rebuilding a checkout the caller does not own stay local-operator actions.
 
 ## B. Background work and storage (stream C)
 

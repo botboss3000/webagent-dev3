@@ -55,6 +55,7 @@
     "builds": {"cpu_weight": "idle", "io_weight": 1}
   },
   "authorship_gate": "report",
+  "session_reconcile": "own",
   "worker_container": false,
   "secret_env_names": [],
   "sidekick": {

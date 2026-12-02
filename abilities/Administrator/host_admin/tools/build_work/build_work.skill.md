@@ -22,6 +22,8 @@ is what each action takes besides `broker_id`.
 | `check` | `check` (check, test, fmt, clippy, ui_test), `expected_inputs_sha256`; optional `test_filter` (test only), `feature_profile` (check only), `timeout_seconds` (1–600) |
 | `finish` | `expected_inputs_sha256` |
 | `decide` | `sync_decision` (synchronize, proceed, cancel), `expected_sync_digest` |
+| `reconcile` | `job_id` (your own uncertain release), `reconcile` (adopt, mark_not_installed), `reason` |
+| `rebuild_checkout` | `request_id`, `expected_sync_digest` (the checkout drift digest a preflight reported) |
 | `wait` | `job_id`, or none to follow your queued claim request |
 | `cancel` | `job_id` |
 | `receipt` | `request_id` |
@@ -31,8 +33,8 @@ is what each action takes besides `broker_id`.
 | `note`, `notes`, `note_remove` | see Blocker board |
 | `production_request`, `production_status`, `production_list` | see Production releases |
 
-Administrator-only: `takeover_preview`, `maintenance`, and `abandon` or `suspend` on another
-caller's task.
+Administrator-only: `takeover_preview`, `maintenance`, `reconcile`, `rebuild_checkout`,
+and `abandon` or `suspend` on another caller's task.
 
 `expected_inputs_sha256` is the 64-hex input digest from a fresh review, status or
 file read. Use a distinct stable `request_id` per call that takes one; reuse it to
@@ -144,6 +146,18 @@ When a release did not promote, `status` says what to do: a source conflict repo
 names the paths (`conflicts`) and `unblock: "reopen"`; any other failed release that
 promoted nothing shows `promoted: false`. Reopen, re-apply your edits onto current
 source, then finish; or abandon to free every claim in one call.
+
+An uncertain release whose effects started holds the whole release queue until it is
+reconciled, and as an administrator you can reconcile your own: `reconcile` with
+`adopt` verifies the release already serving and promotes its exact checked source (or
+accepts it as the queue base while the checkout still conflicts), and
+`mark_not_installed` closes a hot UI release whose assets never went live. Neither
+rebuilds, restores or rolls back; backend recovery and a checkout you do not own stay
+with the local operator.
+
+When the checkout holds unpublished source of its own, `preflight` reports the drift and
+`rebuild_checkout` ships it as an ordinary release once you quote that digest. That is how
+a drifted checkout stops blocking your own release instead of being overwritten by it.
 
 Never abandon another writer's task unless the user asks you to clear it (administrator
 only). Artifact pruning is automatic: never run cleanup or Docker prune. Broker

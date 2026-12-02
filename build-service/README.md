@@ -704,6 +704,12 @@ released paths (refusing if another writer has staged work) and releases the tas
 claims with that commit through the normal verification; the outcome is
 `rebuild_closeout` in the job.
 
+`build_work action=rebuild_checkout {request_id, expected_sync_digest}` is the same
+rebuild for an administrator session: it must quote the drift digest a `preflight`
+reported, so the source it releases is the one it has read, and it runs the identical
+lane, tests, health checks and promotion. `scheduler.session_reconcile` (below) decides
+whether sessions may use it at all.
+
 ## Served app shell verification
 
 After a UI switch the broker requests `/app` and each changed `/ui/` asset and
@@ -1060,6 +1066,17 @@ work actions, always within the caller/workspace namespace. A `conflict` report
 is not a synchronization choice: `synchronize` still means "resolve the checkout
 first", and `proceed` is only for drift that neither the build nor a promotion
 conflict covers.
+
+An uncertain release holds the queue until it is reconciled, and the releasing session
+can now do that itself as an administrator: `build_work action=reconcile` with
+`{job_id, reconcile: "adopt", reason}` verifies the release already serving and promotes
+its exact checked source (or accepts it as the queue base while the checkout still
+conflicts), and `{job_id, reconcile: "mark_not_installed", reason}` closes a hot UI
+release whose assets never went live. Both are bounded to the caller's own job, to a
+release whose effects started, and to an idle queue; they never rebuild, restore or roll
+back, so backend recovery and a checkout the caller does not own stay with the local
+operator. `scheduler.session_reconcile` is `off` (operator-only), `own` (default) or
+`confirm`, which additionally demands a bounded host-authorization lease.
 
 Any other orphaned task, including an open one or a claim row with no work
 record, keeps its claims for `scheduler.orphan_release_seconds` (default 7200,

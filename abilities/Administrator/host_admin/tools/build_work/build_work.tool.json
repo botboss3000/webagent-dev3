@@ -70,6 +70,7 @@
           "resume",
           "priority",
           "reconcile",
+          "rebuild_checkout",
           "wait",
           "cancel",
           "maintenance",
@@ -184,6 +185,13 @@
         "minLength": 1,
         "maxLength": 500
       },
+      "reconcile": {
+        "type": "string",
+        "enum": [
+          "adopt",
+          "mark_not_installed"
+        ]
+      },
       "request_id": {
         "type": "string"
       },
@@ -264,6 +272,7 @@
       "expected_sync_digest": "expected_sync_digest is the 64-hex digest the preflight synchronization question reported.",
       "task_key": "task_key is administrator-only: the task.id from takeover_preview of the other caller's task.",
       "reason": "reason is 1 to 500 characters: the text of a note, or why an administrator acts on another task or clears a note.",
+      "reconcile": "reconcile answers an uncertain release of your own: adopt (verify what is serving and promote its checked source) or mark_not_installed (close a hot UI release whose assets never went live). It takes job_id and reason and never rebuilds, restores or rolls back.",
       "target_task_id": "target_task_id is the Broker ID of the other task, for example the blocking task a wait, progress read or cycle names.",
       "note_id": "note_id is a note's id from a notes read.",
       "kind": "kind is retract (your own note), resolve (one that was answered) or clear (a stale one; needs reason).",
@@ -282,6 +291,8 @@
       "check": "check takes broker_id, check (check, test, fmt, clippy, ui_test) and expected_inputs_sha256; optional test_filter (check=test only), feature_profile (check=check only) and timeout_seconds (1 to 600).",
       "finish": "finish takes broker_id and expected_inputs_sha256 from a fresh review. It freezes those inputs and starts the release; end your turn and wait for the notice.",
       "decide": "decide takes broker_id, sync_decision (synchronize, proceed or cancel) and expected_sync_digest, answering a preflight synchronization question.",
+      "reconcile": "reconcile takes job_id (an uncertain release of your task), reconcile (adopt or mark_not_installed) and reason (3 to 500 characters). Administrator only, and the release queue must be idle. It never rebuilds, restores or rolls back: adopt verifies the release already serving and promotes its exact checked source, or accepts it as the queue base when the checkout still conflicts; mark_not_installed closes a hot UI release whose assets never went live. Backend recovery stays with the local operator.",
+      "rebuild_checkout": "rebuild_checkout takes request_id and expected_sync_digest, the checkout drift digest a preflight reported. Administrator only: it ships the live checkout's unpublished source as a normal isolated release in the dev lane, with the usual tests and promotion, so the checkout and the deployed release agree again.",
       "wait": "wait takes broker_id plus job_id to follow a job, or no job_id to follow your task's queued claim request until it is granted. It runs in the background; end your turn.",
       "cancel": "cancel takes broker_id and job_id. It stops one job of your own session and keeps the task; a job that had started deploying is recorded as uncertain.",
       "receipt": "receipt takes broker_id and the request_id of an earlier call, and returns that call's recorded result.",
