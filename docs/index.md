@@ -18,7 +18,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/capacity.md](capacity.md) | Server capacity limits and how to choose values | living (maintained by codebase_admin skill) | 2026-11-27 |
 | [docs/security-spec.md](security-spec.md) | Security requirements with IDs, threat model, accepted risks | living (cite requirement IDs) | 2026-11-29 |
 | [docs/tool-policy.md](tool-policy.md) | Tool decisions, saved approvals, gates, history retention, tool guidance layers (intended design) | living | 2026-12-01 |
-| [docs/tool-guidance-roadmap.md](tool-guidance-roadmap.md) | Tool guidance conversion roadmap: four-layer split progress, per-tool index, tally | roadmap | 2026-12-01 |
+| [docs/tool-guidance-roadmap.md](tool-guidance-roadmap.md) | Tool guidance conversion roadmap: four-layer split progress, per-tool index, tally | roadmap | 2026-12-02 |
 | [docs/recovery-policy.md](recovery-policy.md) | Failure classes, retries, bridge/approval timers | living | 2026-11-24 |
 | [docs/build-protocol.md](build-protocol.md) | Unified plan gates every new build is checked against | living gate | 2026-12-01 |
 | [docs/session-messaging.md](session-messaging.md) | Native cross-session messaging (steer/now) | living | 2026-11-24 |
