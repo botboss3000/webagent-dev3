@@ -20,7 +20,9 @@ list, so `expected_revision` is optional and never refused.
   one) before your first tool call for it, so cite only to move a request somewhere else.
   `set_aside` (a list of `{"request","reason"}`, no section needed) is rarely needed: the
   app sets aside requests you answered without tool calls when you reply.
-- `notes` keeps the section's decisions and constraints.
+- `notes` keeps the section's decisions and constraints, plus a `Resume:` line: the files already
+  edited and the next concrete step. Rewrite it in the writes that finish a step, so a fold
+  (yours or an automatic one) never leaves you re-reading files you already changed.
 - Fold earlier work when a new task begins: on the write that starts a section's first
   step, set `"fold_earlier":true` if this task does not need the details of the work before
   it (a separate request, not a follow-up or the next step of the same work). Everything

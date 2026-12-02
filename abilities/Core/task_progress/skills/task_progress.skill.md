@@ -22,4 +22,7 @@ other tool calls.
   whose steps are all finished (or that has none), with your reply as its summary. Leave a
   step open or blocked when work remains, and say in the reply what is left. If you do close
   one, its running steps are marked done with it.
+- The list outlives a fold of earlier work, your own re-reading does not. Keep a `Resume:` line in
+  the open section's `notes` (files already edited, the next concrete step), and after a fold
+  start from it instead of re-reading the files it names.
 - Statuses are your claims: report what checks proved.
