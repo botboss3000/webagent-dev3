@@ -555,6 +555,118 @@ pub(crate) async fn first_message(State(app): State<App>, Path(id): Path<String>
         json!({"text": text, "created_at": first.map(|(_, at)| at)}),
     ))
 }
+/// Levels walked up to the root and down from it in one tree read.
+pub(crate) const TREE_MAX_DEPTH: usize = 16;
+/// Sessions one tree read returns, the root included.
+pub(crate) const TREE_MAX_MEMBERS: usize = 100;
+/// The open session's sub-agent family for the More shelf, as public session rows: its root
+/// (the furthest active ancestor of the same agent) and the root's active descendants (see
+/// [`tree_members`]). Only the chat's owner gets rows, from the owner's own sessions; a
+/// participant, an observer or the embedded widget gets none. Relations come from the stored
+/// session facts, so only the rows returned are decrypted.
+pub(crate) async fn session_tree_api(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    embedded: bool,
+) -> Api {
+    let session = app
+        .store
+        .get(&key("session", &id))
+        .await?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Session not found".into()))?;
+    let owner = app
+        .chat_access
+        .as_ref()
+        .is_some_and(|access| access.is_owner());
+    if !owner || embedded {
+        return Ok(Json(json!({"sessions": []})));
+    }
+    let agent = session["agent_id"].as_str().unwrap_or("shared_default");
+    // (id, parent) of every active, listed session of this agent, as the active list has them.
+    let nodes: Vec<(String, Option<String>)> = match app.store.session_facts().await {
+        Some(facts) => facts
+            .into_iter()
+            .filter(|fact| {
+                fact.status.as_deref() == Some("active")
+                    && !fact.has(webagent_storage::revisions::FLAG_MODULE_SILENT)
+                    && fact.agent_id.as_deref().unwrap_or("shared_default") == agent
+            })
+            .map(|fact| (fact.id, fact.parent_id))
+            .collect(),
+        // Facts unreadable: the listed sessions, decrypted as the list read does.
+        None => app
+            .store
+            .ordered_sessions()
+            .await?
+            .into_iter()
+            .filter(|row| row["agent_id"].as_str().unwrap_or("shared_default") == agent)
+            .filter_map(|row| {
+                let id = row["id"].as_str()?.to_owned();
+                Some((id, row["parent_session_id"].as_str().map(str::to_owned)))
+            })
+            .collect(),
+    };
+    // Only listed sessions come back: an archived or module-silent open chat is not its own
+    // row (as with the active list), though its active children are.
+    let listed: std::collections::HashSet<&str> =
+        nodes.iter().map(|(node, _)| node.as_str()).collect();
+    let mut rows = Vec::new();
+    for member in tree_members(&id, &nodes) {
+        if !listed.contains(member.as_str()) {
+            continue;
+        }
+        if let Ok(row) = app.store.session_read_summary(&member).await {
+            rows.push(row);
+        }
+    }
+    Ok(Json(json!({"sessions": rows})))
+}
+/// The ids of `id`'s family among `nodes` ((id, parent) pairs): the root first, then its
+/// descendants breadth first in id order. At most [`TREE_MAX_DEPTH`] levels each way and
+/// [`TREE_MAX_MEMBERS`] ids; a parent outside `nodes` ends the walk up, and a cycle stops both.
+pub(crate) fn tree_members(id: &str, nodes: &[(String, Option<String>)]) -> Vec<String> {
+    use std::collections::{HashMap, HashSet, VecDeque};
+    let known: HashSet<&str> = nodes.iter().map(|(node, _)| node.as_str()).collect();
+    let parent_of: HashMap<&str, &str> = nodes
+        .iter()
+        .filter_map(|(node, parent)| Some((node.as_str(), parent.as_deref()?)))
+        .collect();
+    let mut root = id;
+    let mut above = HashSet::from([id]);
+    for _ in 0..TREE_MAX_DEPTH {
+        match parent_of.get(root) {
+            Some(&parent) if known.contains(parent) && above.insert(parent) => root = parent,
+            _ => break,
+        }
+    }
+    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (child, parent) in nodes {
+        if let Some(parent) = parent.as_deref() {
+            children.entry(parent).or_default().push(child.as_str());
+        }
+    }
+    for list in children.values_mut() {
+        list.sort_unstable();
+    }
+    let mut family = vec![root.to_owned()];
+    let mut placed = HashSet::from([root]);
+    let mut queue = VecDeque::from([(root, 0_usize)]);
+    while let Some((at, depth)) = queue.pop_front() {
+        if depth >= TREE_MAX_DEPTH {
+            continue;
+        }
+        for &child in children.get(at).map(Vec::as_slice).unwrap_or_default() {
+            if family.len() >= TREE_MAX_MEMBERS {
+                return family;
+            }
+            if placed.insert(child) {
+                family.push(child.to_owned());
+                queue.push_back((child, depth + 1));
+            }
+        }
+    }
+    family
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SessionModeBody {
@@ -1292,5 +1404,57 @@ mod privacy_notice_tests {
             .unwrap()
             .unwrap();
         assert_eq!(saved["conversation_privacy"], "operator_reviewable");
+    }
+}
+#[cfg(test)]
+mod tree_tests {
+    use super::{tree_members, TREE_MAX_DEPTH, TREE_MAX_MEMBERS};
+
+    fn node(id: &str, parent: Option<&str>) -> (String, Option<String>) {
+        (id.to_owned(), parent.map(str::to_owned))
+    }
+
+    #[test]
+    fn family_is_the_root_then_its_descendants_breadth_first() {
+        let nodes = [
+            node("root", None),
+            node("b", Some("root")),
+            node("a", Some("root")),
+            node("a1", Some("a")),
+            node("other", None),
+        ];
+        assert_eq!(tree_members("a1", &nodes), ["root", "a", "b", "a1"]);
+        assert_eq!(tree_members("other", &nodes), ["other"]);
+    }
+
+    #[test]
+    fn a_parent_outside_the_nodes_ends_the_walk_up() {
+        // An archived or another agent's parent is not among the nodes.
+        let nodes = [node("child", Some("gone")), node("grand", Some("child"))];
+        assert_eq!(tree_members("grand", &nodes), ["child", "grand"]);
+    }
+
+    #[test]
+    fn a_cycle_stops_both_walks() {
+        let nodes = [node("x", Some("y")), node("y", Some("x"))];
+        let family = tree_members("x", &nodes);
+        assert_eq!(family.len(), 2);
+    }
+
+    #[test]
+    fn depth_and_member_count_are_bounded() {
+        let chain: Vec<_> = (0..40)
+            .map(|i| {
+                let parent = (i > 0).then(|| format!("n{:02}", i - 1));
+                (format!("n{i:02}"), parent)
+            })
+            .collect();
+        let family = tree_members("n39", &chain);
+        // Up at most TREE_MAX_DEPTH levels, then down at most TREE_MAX_DEPTH levels.
+        assert_eq!(family[0], format!("n{:02}", 39 - TREE_MAX_DEPTH));
+        assert_eq!(family.len(), TREE_MAX_DEPTH + 1);
+        let mut wide = vec![node("root", None)];
+        wide.extend((0..250).map(|i| (format!("c{i:03}"), Some("root".to_owned()))));
+        assert_eq!(tree_members("root", &wide).len(), TREE_MAX_MEMBERS);
     }
 }

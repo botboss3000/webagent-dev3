@@ -289,6 +289,27 @@ async fn snapshot(
         .await
         .into_response()
 }
+/// The More shelf's sub-agent tree: the snapshot's session and access guard; the embedded
+/// widget's credential gets no members.
+async fn session_tree(
+    Extension(app): Extension<App>,
+    identity: Option<Extension<Value>>,
+    Path(path): Path<String>,
+) -> Response {
+    let app = match session_app(app, path.session_id()).await {
+        Ok(app) => app,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = guard_access(&app, false, false) {
+        return error.into_response();
+    }
+    let embedded = identity
+        .as_ref()
+        .is_some_and(|value| value.0["_embed_agent"].is_string());
+    crate::session_tree_api(State(app), Path(path), embedded)
+        .await
+        .into_response()
+}
 path_arg!(first_message => first_message, String);
 path_arg!(background_task_metadata => background_task_metadata_api, (String,String));
 path_json!(session_undo => undo_session_api, String, crate::store::conversation_history::HistoryRequest);
@@ -1004,6 +1025,7 @@ pub(crate) fn router() -> Router<App> {
         .route("/sessions/{id}/mode", get(mode_get).put(mode_set))
         .route("/sessions/{id}/visit", post(visit))
         .route("/sessions/{id}/first-message", get(first_message))
+        .route("/sessions/{id}/tree", get(session_tree))
         .route("/sessions/{id}/messaging-routes", get(messaging_routes))
         .route(
             "/sessions/{id}/messaging-routes/{target}",

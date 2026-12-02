@@ -62,7 +62,8 @@ function createSubagents({ request, sessionId, agentId, host, onChange, openSess
   };
   async function load() {
     try {
-      const listing = await request('/sessions?status=active');
+      // Only this chat's family (its root and the root's sub-agents), not the whole session list.
+      const listing = await request('/sessions/' + encodeURIComponent(sessionId) + '/tree');
       items = (Array.isArray(listing) ? listing : listing.sessions || []).filter((item) => item.agent_id === agentId);
     } catch { return; }
     // The root is the open session's furthest loaded ancestor; a cycle stops the walk.

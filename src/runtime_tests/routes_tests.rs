@@ -417,6 +417,105 @@ async fn read_json(app: &App, path: &str, cookie: Option<&str>) -> (StatusCode, 
     (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
+/// The More shelf's tree read gives the owner only their own family of active sessions of the
+/// chat's agent, as public session rows; anyone else gets no members.
+#[tokio::test]
+async fn session_tree_gives_the_owner_their_family_and_nobody_else_anything() {
+    let (_root, app) = fixture().await;
+    let root = conversation(&app).await;
+    let child = conversation(&app).await;
+    let grandchild = conversation(&app).await;
+    let archived = conversation(&app).await;
+    let unrelated = conversation(&app).await;
+    let reparent = |sid: String, parent: String, extra: Value| {
+        let app = app.clone();
+        async move {
+            let key = format!("session:{sid}");
+            let mut doc = app.store.get(&key).await.unwrap().unwrap();
+            doc["parent_session_id"] = json!(parent);
+            for (field, value) in extra.as_object().unwrap() {
+                doc[field] = value.clone();
+            }
+            app.store.put(&key, &doc).await.unwrap();
+        }
+    };
+    reparent(child.clone(), root.clone(), json!({})).await;
+    reparent(grandchild.clone(), child.clone(), json!({})).await;
+    reparent(archived.clone(), root.clone(), json!({"status":"archived"})).await;
+    // Another account's session naming this root as its parent never appears.
+    sqlx::query(
+        "INSERT INTO user_accounts(user_id,username,value) VALUES('treeforeign','treeforeign',?)",
+    )
+    .bind(
+        app.store
+            .seal(&json!({"user_id":"treeforeign","username":"treeforeign"}))
+            .unwrap(),
+    )
+    .execute(&app.store.app_pool)
+    .await
+    .unwrap();
+    let other = app.store.for_user("treeforeign").await.unwrap();
+    other
+        .put(
+            "session:foreign-child",
+            &json!({"id":"foreign-child","title":"foreign","status":"active","parent_session_id":root}),
+        )
+        .await
+        .unwrap();
+    let cookie = ability_auth(&app).await;
+    let path = format!("/api/v3/sessions/{grandchild}/tree");
+    assert_eq!(
+        read_json(&app, &path, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let missing = format!("/api/v3/sessions/{}/tree", uuid());
+    assert_eq!(
+        read_json(&app, &missing, Some(&cookie)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, body) = read_json(&app, &path, Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = body["sessions"].as_array().unwrap();
+    let ids: Vec<&str> = rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [root.as_str(), child.as_str(), grandchild.as_str()]);
+    assert!(!body.to_string().contains("foreign-child"));
+    for absent in [&archived, &unrelated] {
+        assert!(!ids.contains(&absent.as_str()));
+    }
+    // Only the public session row, the one the snapshot carries as "session".
+    for row in rows {
+        let id = row["id"].as_str().unwrap();
+        assert_eq!(*row, app.store.session_read_summary(id).await.unwrap());
+    }
+    // A participant, an observer and the embedded widget get no members.
+    let scoped = |kind| {
+        let mut caller = app.clone();
+        caller.chat_actor = Some("someone-else".into());
+        caller.chat_access = Some(crate::shared_chat::SessionAccess {
+            actor_id: "someone-else".into(),
+            owner_id: app.store.current_user_id().into(),
+            session_id: grandchild.clone(),
+            agent_id: "shared_default".into(),
+            kind,
+        });
+        caller
+    };
+    for caller in [
+        scoped(crate::shared_chat::AccessKind::Participant),
+        scoped(crate::shared_chat::AccessKind::Observer),
+    ] {
+        let Json(body) = session_tree_api(State(caller), Path(grandchild.clone()), false)
+            .await
+            .unwrap();
+        assert_eq!(body, json!({"sessions": []}));
+    }
+    let owner = scoped(crate::shared_chat::AccessKind::Owner);
+    let Json(body) = session_tree_api(State(owner), Path(grandchild.clone()), true)
+        .await
+        .unwrap();
+    assert_eq!(body, json!({"sessions": []}));
+}
+
 #[tokio::test]
 async fn summary_snapshot_returns_only_the_session_row_under_the_snapshot_guards() {
     let (_root, app) = fixture().await;
