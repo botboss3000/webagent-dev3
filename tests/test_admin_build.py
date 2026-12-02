@@ -2294,6 +2294,10 @@ class BuildTests(unittest.TestCase):
             self.call("v3_build_adopt_release", {"job_id": receipt["job_id"]},
                       trusted=local, workspace=host.LOCAL_WORKSPACE)
         later["asset_previous"] = receipt["job_id"]
+        # A release that lost its session's lease stays adoptable by the local operator only.
+        job["revoked"] = True
+        with self.assertRaisesRegex(ValueError, "needs the local operator"):
+            self.broker._reconcile_build_promotion(job)
         accepted = self.call("v3_build_adopt_release", {"job_id": receipt["job_id"]},
                              trusted=local, workspace=host.LOCAL_WORKSPACE)
         self.assertEqual((accepted["status"], accepted["checkout_promotion"], accepted["effects_replayed"]),

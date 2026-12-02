@@ -5654,8 +5654,12 @@ class Broker:
         # recreate or restart: retry only the checked promotion from the release the job was
         # admitted against (an adopted job is itself the "current" release, so that cannot be
         # the baseline). promote_checkout validates every path before writing, so a conflict
-        # changes nothing and keeps the previous adopt outcome.
-        if job.get("batch_members") or job.get("revoked") or not self._runtime_release_matches(job):
+        # changes nothing and keeps the previous adopt outcome. A revoked job only lost its
+        # session's lease (often to its own API replacement); the local operator's fresh
+        # lease may still adopt it, but a session cannot.
+        if trusted is None and job.get("revoked"):
+            raise ValueError("revoked release needs the local operator to reconcile")
+        if job.get("batch_members") or not self._runtime_release_matches(job):
             raise ValueError("uncertain release does not match healthy runtime")
         folder=self.state/job["job_id"]
         candidate=(folder/"candidate.tar").read_bytes()
