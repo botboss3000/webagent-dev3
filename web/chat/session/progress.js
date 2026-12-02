@@ -17,7 +17,8 @@ const PROFILE = { idle_footer: { above_pill: { rows: [{ center: ['activity'] }] 
  * Mounts progress for `sessionId` on a chat surface. `runs(items)` takes run snapshots,
  * `paint()` redraws activity after new transcript rows, `note(text)` shows a label until the
  * next run update. Runs are polled like the old shell's status poll: every 3 s while one is
- * busy, every 15 s otherwise.
+ * busy, every 15 s otherwise. Each poll asks only for what changed since the drawn transcript
+ * (client.poll); the 15 s poll stays as the catch-up path for a missed stream event.
  */
 export function mountProgress(surface, sessionId, me, client, onSnapshot = () => {}) {
   const composer = surface.querySelector('#composer');
@@ -60,7 +61,7 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
     // An unused tab asks the server for nothing; it polls again after the next input.
     if (idlePaused()) { schedule(); return; }
     try {
-      const data = await client.snapshot(sessionId);
+      const data = await client.poll(sessionId);
       runs(data.runs || []);
       onSnapshot(data);
     } catch { schedule(); }

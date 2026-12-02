@@ -192,6 +192,13 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     saveContextConfig:body=>request("/admin/context-compaction","PUT",body),
     /** Reads one session snapshot containing public messages and run state. */
     snapshot:id=>request('/sessions/'+encodeURIComponent(id)),
+    /** The run-progress read: for the open session, only what changed since its drawn transcript
+     *  (messages past its last seq plus the newest 50, with runs, panels and the session row);
+     *  otherwise, once its history was rewritten, or while it holds no message yet (an empty or
+     *  not yet drawn chat), the full snapshot. Its messages are not drawn: the stream and
+     *  recover() own the transcript. */
+    poll:id=>{const state=current;const held=state&&state.id===id&&!state.historyChanged&&Number.isSafeInteger(state.last)&&state.last>0&&Number.isSafeInteger(state.historyRevision)&&state.historyRevision>=0;
+      return request('/sessions/'+encodeURIComponent(id)+(held?'?since='+state.last+'&history_revision='+state.historyRevision:''));},
     /** Uploads a staged attachment to the selected session. */
     upload:(id,body)=>request('/sessions/'+encodeURIComponent(id)+'/attachments','POST',body),
     /** Requests a server-generated description for an uploaded attachment. */
