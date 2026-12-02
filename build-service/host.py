@@ -5881,8 +5881,16 @@ class Broker:
             "file_edit": {"task_id", "path", "old_text", "new_text", "edits", "expected_sha256", "expected_inputs_sha256", "request_id"},
             "file_write": {"task_id", "path", "content", "delete", "mode", "expected_inputs_sha256", "request_id"},
         }
-        if set(args) - allowed[name]:
-            raise ValueError("unsupported task file argument")
+        # What only the published-source readers can do; a private draft refuses it when asked for.
+        published = {"file_list": {"pattern"}, "file_read": {"outline"},
+            "file_search": {"find", "regex", "file_glob", "comments_only"}}.get(name, set())
+        rejected = (set(args) - allowed[name]) | {key for key in published if args.get(key)}
+        if rejected:
+            elsewhere = ", ".join(sorted(rejected & published))
+            raise ValueError("unsupported task file argument for %s: %s. A private-draft %s accepts %s, plus broker_id.%s" % (
+                name, ", ".join(sorted(rejected)), name, ", ".join(sorted(allowed[name] - published - {"task_id"})),
+                " Only published source takes %s: omit broker_id to %s published source instead."
+                % (elsewhere, name.removeprefix("file_")) if elsewhere else ""))
         path = args.get("path", "")
         if path == ".": path = ""
         if not isinstance(path, str) or len(path) > 240 or (path and (
@@ -5922,8 +5930,6 @@ class Broker:
             result["task_created"] = created
             return result
         if name == "file_search":
-            if args.get("regex") or args.get("file_glob") or args.get("comments_only"):
-                raise ValueError("task search supports a literal query, optionally under path; omit regex, file_glob and comments_only")
             result = call("v3_source_search", {"task_id": task_id, "query": args.get("query"),
                 "limit": args.get("limit", 30), **({"path": path} if path else {})})
             result["workspace_inputs_sha256"] = context_digest(release.snapshot(

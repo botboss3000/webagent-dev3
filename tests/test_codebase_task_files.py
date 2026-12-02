@@ -116,6 +116,33 @@ class TaskFileTests(unittest.TestCase):
             self.call("file_search", {"task_id": "search-mjs-01", "query": "bubbles",
                                       "path": "web/shell/misc"})
 
+    def test_unsupported_argument_refusal_names_it_and_the_alternative(self):
+        for name, extra, expected in (
+                ("file_list", {"pattern": "*sample*"},
+                 "unsupported task file argument for file_list: pattern. A private-draft file_list accepts "
+                 "limit, offset, path, plus broker_id. Only published source takes pattern: "
+                 "omit broker_id to list published source instead."),
+                ("file_read", {"path": "docs/example.md", "outline": True},
+                 "unsupported task file argument for file_read: outline. A private-draft file_read accepts "
+                 "limit, offset, path, plus broker_id. Only published source takes outline: "
+                 "omit broker_id to read published source instead."),
+                ("file_search", {"query": "fn", "regex": True, "file_glob": "*.rs", "comments_only": False},
+                 "unsupported task file argument for file_search: file_glob, regex. A private-draft file_search "
+                 "accepts limit, path, query, plus broker_id. Only published source takes file_glob, regex: "
+                 "omit broker_id to search published source instead."),
+                ("file_read", {"path": "docs/example.md", "bogus": 1},
+                 "unsupported task file argument for file_read: bogus. A private-draft file_read accepts "
+                 "limit, offset, path, plus broker_id.")):
+            with self.assertRaises(ValueError) as refused:
+                self.call(name, {"task_id": "refusal-task-01", **extra})
+            self.assertEqual(str(refused.exception), expected)
+            self.assertEqual(fixtures.host.rejection_kind(refused.exception, expected), "unsupported")
+        self.assertEqual(self.broker.work, {})
+        # A published-only switch left off asks for nothing and is still accepted.
+        result = self.call("file_search", {"task_id": "refusal-task-01", "query": "fn main",
+                                           "regex": False, "comments_only": False})
+        self.assertEqual(result["matches"][0]["path"], "src/sample.rs")
+
     def test_sessions_do_not_share_tasks(self):
         import uuid
         self.read()
