@@ -469,19 +469,26 @@ async fn a_change_during_a_skipped_check_is_no_disagreement_and_a_missed_revisio
             ..RevisionShadow::default()
         },
         10,
+        1,
     );
     let (_root, app) = fixture().await;
     let sid = conversation(&app).await;
     let run = "sampling-gap-run";
-    // Step 1: every kind is due, so the step reads its starting point and its checks compare.
+    // Step 0: every kind is due but none has asked: no starting point; each kind's check finds
+    // none and marks itself wanted.
+    assert!(!sampler.step_top(0));
+    for kind in KINDS {
+        assert!(!sampler.check(kind, false, 0));
+    }
+    // Step 1: kinds are wanted, so the step reads its starting point and its checks compare.
     assert!(sampler.step_top(0));
     let first = shadow::step_baseline(run, Some(step(&app, &sid, "admin").await)).unwrap();
     for kind in KINDS {
         assert!(sampler.check(kind, true, 0));
     }
     assert_eq!(check(&app, &first).await, Outcome::Unchanged);
-    // Step 2: no kind is due: the starting point is skipped (the run's older one dropped), the
-    // session mode changes, and the step's fence check is skipped.
+    // Step 2: no kind is wanted: the starting point is skipped (the run's older one dropped),
+    // the session mode changes, and the step's fence check is skipped.
     assert!(!sampler.step_top(0));
     assert!(shadow::step_baseline(run, None).is_none());
     session_mode_set(
@@ -496,8 +503,13 @@ async fn a_change_during_a_skipped_check_is_no_disagreement_and_a_missed_revisio
     .await
     .unwrap();
     assert!(!sampler.check(Kind::Fence, false, 0));
-    // Step 3: the fence is due again; its step reads a new starting point after the change and
-    // the compared check agrees: no disagreement.
+    // Step 3: the fence is due again but has not asked: still no starting point; its check
+    // finds none and marks the fence wanted.
+    assert!(!sampler.step_top(0));
+    assert!(shadow::step_baseline(run, None).is_none());
+    assert!(!sampler.check(Kind::Fence, false, 0));
+    // Step 4: the step reads a new starting point after the change and the compared check
+    // agrees: no disagreement.
     assert!(sampler.step_top(0));
     let third = step(&app, &sid, "admin").await;
     assert_ne!(third.mode_revision, first.mode_revision);

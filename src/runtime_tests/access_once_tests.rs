@@ -287,6 +287,7 @@ async fn the_tool_execution_check_answers_the_same_with_shadow_sampling_on_and_o
             ..RevisionShadow::default()
         },
         10,
+        1,
     );
     ON.configure(
         &RevisionShadow {
@@ -295,6 +296,7 @@ async fn the_tool_execution_check_answers_the_same_with_shadow_sampling_on_and_o
             ..RevisionShadow::default()
         },
         10,
+        1,
     );
     // Take the due tool check, so every sampled check below is skipped.
     assert!(ON.check(Kind::ToolCheck, true, 0));

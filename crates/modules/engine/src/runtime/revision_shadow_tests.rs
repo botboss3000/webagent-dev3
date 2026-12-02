@@ -392,6 +392,7 @@ async fn a_flip_in_a_process_without_a_loop_place_clears_its_flag_and_writes_not
             ..RevisionShadow::default()
         },
         10,
+        1,
     );
     assert!(sampler.refresh(1_000));
     assert!(sampler.flipped());

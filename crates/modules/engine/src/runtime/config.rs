@@ -285,7 +285,8 @@ pub struct Diagnostics {
 #[serde(deny_unknown_fields, default)]
 pub struct RevisionShadow {
     pub sampling: Sampling,
-    /// Sampling starts when runs in flight reach this percent of the loop's ceiling (1 to 100).
+    /// Sampling starts when this loop's runs in flight reach this percent of its share of the
+    /// server's run limit, `max_active_runs / loops` rounded up (1 to 100).
     pub high_percent: u32,
     /// Sampling ends after runs in flight stay below this percent (0 to `high_percent`)...
     pub low_percent: u32,

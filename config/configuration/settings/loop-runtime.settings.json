@@ -316,11 +316,11 @@
         "sample the revision shadow only under load",
         "always sample the shadow for a measurement"
       ],
-      "notes": "off = compare every check (the safe value). Only the shadow's own reads and comparison are skipped; every real access, permission and tool check still runs at every step."
+      "notes": "off = compare every check (the safe value). Only the shadow's own reads and comparison are skipped; every real access, permission and tool check still runs at every step. Under load means this loop's runs in flight against its share of the server's run limit (max_active_runs / loops); with one agent at the default per-agent cap that is not reached, by intent."
     },
     {
       "id": "loop.revision_shadow.high_percent",
-      "description": "Percent of the loop's run ceiling at which the access revision shadow starts comparing only a sample of its checks.",
+      "description": "Percent of this loop's share of the server's run limit (max_active_runs divided by the number of loops) at which the access revision shadow starts comparing only a sample of its checks.",
       "type": "integer",
       "pointer": "/revision_shadow/high_percent",
       "layers": [
@@ -339,11 +339,12 @@
       "unit": "%",
       "min": 1,
       "max": 100,
-      "bounds": "validator"
+      "bounds": "validator",
+      "notes": "With one agent at the default per-agent cap (half the run limit) this is not reached, by intent: sampling is for a server near its run limit."
     },
     {
       "id": "loop.revision_shadow.low_percent",
-      "description": "Percent of the loop's run ceiling the runs in flight must stay below (for the hold time) before the access revision shadow compares every check again.",
+      "description": "Percent of this loop's share of the server's run limit that the runs in flight must stay below (for the hold time) before the access revision shadow compares every check again.",
       "type": "integer",
       "pointer": "/revision_shadow/low_percent",
       "layers": [

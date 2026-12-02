@@ -443,6 +443,7 @@ impl<
                         super::shadow_sampling::SAMPLER.configure(
                             &previous.revision_shadow,
                             previous.scheduler.max_active_runs,
+                            previous.scheduler.loops,
                         );
                         super::held_write::configure(previous.diagnostics.held_write_warn_ms);
                         if let Some(writer) = &writer {

@@ -6,18 +6,26 @@
 //! nothing here takes part in any decision: the real check, the dispatch fences and the
 //! revision triggers run exactly as before, and `shadow_check_at` returns nothing.
 //!
-//! - **Signal:** this loop process's runs in flight against its run ceiling
-//!   (`scheduler.max_active_runs`), published by the scheduler where it already holds both
-//!   (`note_in_flight` after each insert into or removal from `active`, `configure` when the
-//!   pass adopts the live config). Atomics only: no new lock, no database read.
+//! - **Signal:** this loop process's runs in flight against its share of the server's run limit,
+//!   `scheduler.max_active_runs / scheduler.loops` rounded up (at least 1; a limit of 0 is no
+//!   ceiling and never switches sampling on). The limit is server-wide (admission counts every
+//!   loop's runs against it), so the share is what one loop can hold when the server is full.
+//!   Published by the scheduler where it already holds the values (`note_in_flight` after each
+//!   insert into or removal from `active`, `configure` when the pass adopts the live config).
+//!   Atomics only: no new lock, no database read. With one agent at the default per-agent cap
+//!   (half the limit) the threshold is not reached, by intent: sampling is for a server near
+//!   its run limit.
 //! - **Gauge** (`next`): on at `high_percent` or more; off after runs in flight stayed below
 //!   `low_percent` for `hold_seconds`. Between the two it keeps its state (no flicker).
 //! - **Per-kind countdown:** while on, one check in `sample_every` of each kind is compared, so
 //!   every kind keeps evidence. A due kind waits for its next check that has a starting point.
-//! - **Step top:** while on, the starting point (vector + baseline) is read only when some kind
-//!   is due; otherwise the step forgets the run's remembered baseline, so a compared check
-//!   always uses a starting point read at the top of its own step and a skipped check can never
-//!   leave an older one to be compared later.
+//! - **Step top:** while on, the starting point (vector + baseline) is read only when a due kind
+//!   asked for one and found none (its `wanted` mark), so a kind that never occurs never forces
+//!   a read; that kind compares one check later. A mark pays for at most `WANTED_READS` step
+//!   tops: if the kind has not compared by then (a rare kind), the mark is dropped and the kind
+//!   waits `sample_every - 1` more of its own checks before it is due again. Otherwise the step forgets the run's remembered
+//!   baseline, so a compared check always uses a starting point read at the top of its own step
+//!   and a skipped check can never leave an older one to be compared later.
 use super::config::{RevisionShadow, Sampling};
 use super::revision_shadow::{Kind, KINDS};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering};
@@ -77,6 +85,21 @@ pub fn next(
 
 const NONE: i64 = i64::MIN;
 
+/// Step-top reads one wanted mark may cause before it is dropped (a rare kind then waits
+/// another `sample_every - 1` of its own checks).
+pub const WANTED_READS: u32 = 4;
+
+/// One loop's share of the server's run limit: `limit / loops` rounded up, at least 1; 0 (no
+/// ceiling) stays 0, which never switches sampling on.
+#[must_use]
+pub fn share(limit: usize, loops: u32) -> u64 {
+    let limit = u64::try_from(limit).unwrap_or(u64::MAX);
+    if limit == 0 {
+        return 0;
+    }
+    limit.div_ceil(u64::from(loops.max(1))).max(1)
+}
+
 /// One loop process's sampling state, in atomics. `SAMPLER` is the process's; tests use their
 /// own value (`Sampler::new`, or `scope` around engine calls).
 pub struct Sampler {
@@ -99,6 +122,11 @@ pub struct Sampler {
     changed: AtomicBool,
     /// Checks of each kind to skip before the next compared one (0 = due).
     left: [AtomicU32; KINDS.len()],
+    /// A due check of the kind found no starting point: the next step top reads one. Cleared
+    /// when the kind compares, when its read budget is spent and when sampling switches off.
+    wanted: [AtomicBool; KINDS.len()],
+    /// Step-top reads a wanted mark may still cause (`WANTED_READS` when set).
+    budget: [AtomicU32; KINDS.len()],
 }
 
 impl Sampler {
@@ -125,17 +153,32 @@ impl Sampler {
                 AtomicU32::new(0),
                 AtomicU32::new(0),
             ],
+            wanted: [
+                AtomicBool::new(false),
+                AtomicBool::new(false),
+                AtomicBool::new(false),
+                AtomicBool::new(false),
+                AtomicBool::new(false),
+            ],
+            budget: [
+                AtomicU32::new(0),
+                AtomicU32::new(0),
+                AtomicU32::new(0),
+                AtomicU32::new(0),
+                AtomicU32::new(0),
+            ],
         }
     }
 
-    /// The validated live settings and this loop's ceiling (`scheduler.max_active_runs`).
-    pub fn configure(&self, settings: &RevisionShadow, ceiling: usize) {
+    /// The validated live settings, the server's run limit (`scheduler.max_active_runs`) and
+    /// the loop count (`scheduler.loops`): the gauge's ceiling is this loop's share of the limit.
+    pub fn configure(&self, settings: &RevisionShadow, limit: usize, loops: u32) {
         let mode = match settings.sampling {
             Sampling::Off => 0,
             Sampling::UnderLoad => 1,
             Sampling::Always => 2,
         };
-        let ceiling = u64::try_from(ceiling).unwrap_or(u64::MAX);
+        let ceiling = share(limit, loops);
         // Bitwise `|`: both swaps always run.
         if (self.mode.swap(mode, Ordering::Relaxed) != mode)
             | (self.ceiling.swap(ceiling, Ordering::Relaxed) != ceiling)
@@ -195,40 +238,86 @@ impl Sampler {
         if self.on.swap(gauge.on, Ordering::Relaxed) != gauge.on {
             self.since_ms.store(now_ms, Ordering::Relaxed);
             self.flipped.store(true, Ordering::Relaxed);
+            if !gauge.on {
+                for wanted in &self.wanted {
+                    wanted.store(false, Ordering::Relaxed);
+                }
+            }
         }
         gauge.on
     }
 
-    /// At a step top: read the starting point? Always while sampling is off; while on, only
-    /// when some kind is due.
+    /// At a step top: read the starting point? Always while sampling is off or compares every
+    /// check; while on, only when a due kind asked for one and found none (each read spends one
+    /// of that mark's `WANTED_READS`).
     pub fn step_top(&self, now_ms: i64) -> bool {
-        !self.refresh(now_ms)
-            || self
-                .left
-                .iter()
-                .any(|left| left.load(Ordering::Relaxed) == 0)
+        if !self.refresh(now_ms) {
+            return true;
+        }
+        let every = self.sample_every.load(Ordering::Relaxed);
+        if every <= 1 {
+            return true;
+        }
+        let mut read = false;
+        for (index, wanted) in self.wanted.iter().enumerate() {
+            if !wanted.load(Ordering::Relaxed) {
+                continue;
+            }
+            read = true;
+            // This read spends one from the mark; the last one drops it and restarts the
+            // kind's countdown, so a rare kind cannot keep every step top reading.
+            let left = self.budget[index]
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                    Some(value.saturating_sub(1))
+                })
+                .unwrap_or(0)
+                .saturating_sub(1);
+            if left == 0 {
+                wanted.store(false, Ordering::Relaxed);
+                self.left[index].store(every - 1, Ordering::Relaxed);
+            }
+        }
+        read
     }
 
     /// A check of `kind`: compare it? Always while sampling is off. While on, a due kind is
     /// compared when the check has a starting point (`has_baseline`), then waits
-    /// `sample_every - 1` checks; a due check without one is skipped and the kind stays due.
+    /// `sample_every - 1` checks; a due check without one is skipped, the kind stays due and is
+    /// marked wanted so the next step top reads a starting point.
     pub fn check(&self, kind: Kind, has_baseline: bool, now_ms: i64) -> bool {
         if !self.refresh(now_ms) {
             return true;
         }
         let every = self.sample_every.load(Ordering::Relaxed).max(1);
         let left = &self.left[kind as usize];
-        matches!(
-            left.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
-                if value == 0 {
-                    has_baseline.then_some(every - 1)
-                } else {
-                    Some(value.min(every) - 1)
+        let wanted = &self.wanted[kind as usize];
+        match left.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            if value == 0 {
+                has_baseline.then_some(every - 1)
+            } else {
+                Some(value.min(every) - 1)
+            }
+        }) {
+            Ok(0) => {
+                wanted.store(false, Ordering::Relaxed);
+                true
+            }
+            Ok(_) => false,
+            Err(_) => {
+                if !wanted.swap(true, Ordering::Relaxed) {
+                    self.budget[kind as usize].store(WANTED_READS, Ordering::Relaxed);
                 }
-            }),
-            Ok(0)
-        )
+                false
+            }
+        }
     }
+
+    /// Whether a due check of `kind` asked for a starting point and has not compared since.
+    #[must_use]
+    pub fn wanted(&self, kind: Kind) -> bool {
+        self.wanted[kind as usize].load(Ordering::Relaxed)
+    }
+
 
     /// The per-loop report row as last evaluated.
     #[must_use]

@@ -20,12 +20,12 @@ async function readRevisionShadow(signal){
  }catch(error){if(error.name==='AbortError')throw error;return null;}
 }
 const shadowKinds=[['fence','Model dispatch fence'],['tool_check','Tool execution check'],['tool_decision','Tool decision'],['approved_dispatch','Approved tool dispatch'],['model_return','Model grant after the call']];
-/** Rows for sampling under load: the mode, then each loop as it last reported (a loop writes only when its state changes, so an idle loop keeps its last row). Short values, so a narrow tile keeps its labels whole. */
+/** Rows for sampling under load: the mode, then each loop as it last reported (runs in flight against its share of the server's run limit) (a loop writes only when its state changes, so an idle loop keeps its last row). Short values, so a narrow tile keeps its labels whole. */
 export function samplingRows(sampling){
  const names={off:'every check',always:'always',under_load:'under load'};
  const mode=sampling?.settings?.sampling;
  const time=seconds=>new Date(seconds*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
- const loops=(sampling?.loops||[]).map(row=>['Loop '+row.loop+' sampling',(row.on_now?'on':'off')+(numeric(row.since)&&row.since>0?' since '+time(row.since):'')+(row.mode&&row.mode!==mode?' ('+(names[row.mode]||row.mode)+')':'')]);
+ const loops=(sampling?.loops||[]).map(row=>['Loop '+row.loop+' sampling',(row.on_now?'on':'off')+(numeric(row.since)&&row.since>0?' since '+time(row.since):'')+(numeric(row.ceiling)&&row.ceiling>0&&numeric(row.in_flight)?' · '+row.in_flight+'/'+row.ceiling+' runs':'')+(row.mode&&row.mode!==mode?' ('+(names[row.mode]||row.mode)+')':'')]);
  return [['Sampling mode',names[mode]||'unknown'],...loops];
 }
 /** Rows for the shadow tile: checks, disagreements and the newest disagreement's ids. */
