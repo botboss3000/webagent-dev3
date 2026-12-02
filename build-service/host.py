@@ -992,6 +992,42 @@ def prepare_new_source_files(files):
 
 MAX_TEXT_EDITS = 20
 
+# The top-level folders and files of a task tree that source listing shows.
+SOURCE_LIST_DIRS = frozenset({"crates", "src", "abilities", "plugins", "tests", "ui", "web", "docs",
+                              "config", "build-service"})
+SOURCE_LIST_FILES = frozenset({"Cargo.toml", "Cargo.lock", "build.rs", "Dockerfile", ".gitignore",
+                               "README.md", "deploy.sh", "sandbox.py", "live-files.json",
+                               "rustfmt.toml"})
+# Most names a missing search path lists from its nearest existing folder.
+NEAREST_NAMES = 40
+
+
+def source_not_found(message):
+    """A refusal for a missing task source path. The kind is set here because the paths and
+    names in the message could otherwise read as another cause."""
+    error = ValueError(message)
+    error.error_kind = "not_found"
+    return error
+
+
+def missing_search_path(source, scope):
+    """The refusal for a task search path that does not exist: the whole requested path and
+    what its nearest existing folder contains."""
+    folder = (source / scope).parent
+    while folder != source and not folder.is_dir():
+        folder = folder.parent
+    shown = folder.relative_to(source).as_posix()
+    message = "[Errno 2] No such file or directory: '%s'" % scope
+    if shown != "." and shown.split("/")[0] not in SOURCE_LIST_DIRS:
+        return source_not_found(message)
+    names = sorted(child.name + ("/" if child.is_dir() else "") for child in folder.iterdir()
+                   if not child.is_symlink()
+                   and (shown != "." or child.name in SOURCE_LIST_DIRS | SOURCE_LIST_FILES))
+    listed = ", ".join(names[:NEAREST_NAMES]) or "nothing"
+    if len(names) > NEAREST_NAMES:
+        listed += " (and %d more)" % (len(names) - NEAREST_NAMES)
+    return source_not_found("%s. Nearest existing folder '%s' contains: %s" % (message, shown, listed))
+
 
 def apply_text_edits(before, args):
     """Apply file_edit's replacements to `before`: one old_text/new_text pair, or `edits`
@@ -1014,8 +1050,11 @@ def apply_text_edits(before, args):
         old, new = edit.get("old_text"), edit.get("new_text")
         if not isinstance(old, str) or not old or not isinstance(new, str):
             raise ValueError("file_edit requires an existing file and nonempty old_text plus new_text")
-        if before.count(old) != 1:
-            raise ValueError(label + " must match exactly once")
+        matches = before.count(old)
+        if matches != 1:
+            raise ValueError("%s must match exactly once but matched %d times; no edit was applied. %s" % (
+                label, matches, "Add surrounding lines to old_text until it matches only once" if matches
+                else "Reread the file and copy old_text exactly, including whitespace"))
         at = before.index(old)
         spans.append((at, at + len(old), new, label))
     spans.sort()
@@ -5958,7 +5997,11 @@ class Broker:
         current = context_digest(release.snapshot(tree, TASK_CONTEXT, context_digest))[0]
         expected = args.get("expected_inputs_sha256")
         if expected is not None and expected != current:
-            raise ValueError(f"stale task inputs; current expected_inputs_sha256 is {current}; reread the task and retry with that digest")
+            raise ValueError(f"stale task inputs; current expected_inputs_sha256 is {current}; no change was applied. "
+                             "Every successful task write changes this digest: send writes one at a time, each with the "
+                             "workspace_inputs_sha256 of the previous result (several changes to one file go in one "
+                             "file_edit edits call). Reread the file if it may have changed, then retry with that digest "
+                             "and a new request_id (or none)")
         if not created and expected is None:
             raise ValueError("existing task writes require expected_inputs_sha256 from a task read or review")
         # Providers that require every field send null for unused ones.
@@ -5968,8 +6011,11 @@ class Broker:
         if name == "file_edit":
             if not exists:
                 raise ValueError("file_edit requires an existing file and nonempty old_text plus new_text")
-            if args.get("expected_sha256") is not None and args["expected_sha256"] != hashlib.sha256(original).hexdigest():
-                raise ValueError("file changed since inspection")
+            digest = hashlib.sha256(original).hexdigest()
+            if args.get("expected_sha256") is not None and args["expected_sha256"] != digest:
+                raise ValueError(f"file changed since inspection; no edit was applied. Its current sha256 is {digest}: "
+                                 "reread the file, make old_text match the current text, then retry with that "
+                                 "expected_sha256 and a new request_id (or none)")
             after = apply_text_edits(before, args)
         elif delete:
             after = ""
@@ -7406,6 +7452,8 @@ class Broker:
                     for part in folder.split("/"):
                         top = top / part
                         if top.is_symlink(): raise ValueError("task search path contains symlink")
+                    if scope and not top.exists():
+                        raise missing_search_path(source, scope)
                     for path in ([top] if top.is_file() else sorted(top.rglob("*"))):
                         if path.is_symlink() or not path.is_file():
                             continue
@@ -7444,13 +7492,9 @@ class Broker:
                 if not isinstance(name_path, str) or len(name_path) > 240:
                     raise ValueError("bounded source directory path required")
                 parts = name_path.split("/") if name_path else []
-                allowed_dirs = {"crates", "src", "abilities", "plugins", "tests", "ui", "web", "docs", "config", "build-service"}
-                allowed_files = {"Cargo.toml", "Cargo.lock", "build.rs", "Dockerfile",
-                                 ".gitignore", "README.md", "deploy.sh",
-                                 "sandbox.py", "live-files.json", "rustfmt.toml"}
                 if (name_path and (not re.fullmatch(r"[A-Za-z0-9_./-]+", name_path)
                         or any(part in ("", ".", "..") for part in parts)
-                        or (parts[0] not in allowed_dirs and name_path not in {"services","services/system-monitoring"}
+                        or (parts[0] not in SOURCE_LIST_DIRS and name_path not in {"services","services/system-monitoring"}
                             and not monitoring_component.package_path("v3/"+name_path) and not release.inspection_path("v3/" + name_path)))):
                     raise ValueError("source list path denied")
                 if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 100:
@@ -7476,7 +7520,7 @@ class Broker:
                     if child.is_symlink():
                         continue
                     relative = child.relative_to(source_root).as_posix()
-                    if not parts and child.name not in allowed_dirs | allowed_files:
+                    if not parts and child.name not in SOURCE_LIST_DIRS | SOURCE_LIST_FILES:
                         continue
                     if not re.fullmatch(r"[A-Za-z0-9_./-]{1,240}", relative):
                         continue
@@ -7526,7 +7570,7 @@ class Broker:
                 if source.is_dir():
                     raise ValueError("source path is a directory; use v3_source_list")
                 if not source.exists():
-                    raise ValueError("source file does not exist")
+                    raise source_not_found("source file does not exist: " + name_path)
                 if not source.is_file():
                     raise ValueError("source file unavailable")
                 if release.inspection_path("v3/" + name_path) and source.suffix in {".db", ".sqlite", ".sqlite3"}:

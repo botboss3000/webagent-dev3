@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import unittest
 import test_admin_build as fixtures
-from test_admin_build import context
+from test_admin_build import context, host
 
 class TaskFileTests(unittest.TestCase):
     setUp = fixtures.BuildTests.setUp
@@ -154,10 +154,37 @@ class TaskFileTests(unittest.TestCase):
 
     def test_file_hash_and_ambiguous_match_are_checked(self):
         read=self.read()
-        with self.assertRaisesRegex(ValueError,"changed since inspection"):
+        with self.assertRaisesRegex(ValueError,"changed since inspection; no edit was applied. Its current sha256 is "+read["sha256"]):
             self.edit(read,expected_sha256="0"*64)
-        with self.assertRaisesRegex(ValueError,"match exactly once"):
-            self.edit(read,old_text="a")
+        with self.assertRaisesRegex(ValueError,"old_text must match exactly once but matched 3 times; no edit was applied. Add surrounding"):
+            self.edit(read,old_text="a\n")
+        with self.assertRaisesRegex(ValueError,"matched 0 times; no edit was applied. Reread"):
+            self.edit(read,old_text="absent")
+        self.assertEqual(self.read()["lines"],["alpha","beta","gamma"])
+        self.assertEqual(self.edit(read,expected_sha256=read["sha256"])["status"],"success")
+
+    def test_stale_digest_error_gives_the_digest_that_then_applies(self):
+        read=self.read();first=self.edit(read)
+        with self.assertRaisesRegex(ValueError,"current expected_inputs_sha256 is "+first["workspace_inputs_sha256"]
+                                    +"; no change was applied.*one at a time"):
+            self.edit(read,request="second-write-01",old_text="gamma",new_text="third")
+        self.assertEqual(self.edit(first | {"path":read["path"]},request="second-write-02",
+                                   old_text="gamma",new_text="third")["status"],"success")
+
+    def test_missing_paths_are_named_with_the_nearest_folder(self):
+        self.read()
+        with self.assertRaisesRegex(ValueError,"source file does not exist: docs/permission/absent.md") as raised:
+            self.read(path="docs/permission/absent.md")
+        self.assertEqual(host.rejection_kind(raised.exception,str(raised.exception)),"not_found")
+        search=lambda path:self.call("file_search",{"task_id":"task-files-01","query":"alpha","path":path})
+        with self.assertRaises(ValueError) as raised:
+            search("docs/absent/api.rs")
+        self.assertEqual(str(raised.exception),
+            "[Errno 2] No such file or directory: 'docs/absent/api.rs'. Nearest existing folder 'docs' contains: example.md")
+        self.assertEqual(host.rejection_kind(raised.exception,str(raised.exception)),"not_found")
+        with self.assertRaisesRegex(ValueError,"Nearest existing folder '.' contains: .*docs/, src/"):
+            search("absent")
+        self.assertEqual([m["path"] for m in search("docs")["matches"]],["docs/example.md"])
 
 
     def test_edits_apply_several_blocks_at_once_or_none(self):
