@@ -310,6 +310,13 @@ async fn set_up_schema(pool: SqlitePool, events: bool, runs: bool) -> Result<Sql
         sqlx::query("CREATE INDEX IF NOT EXISTS run_index_open ON run_index(enqueue_seq,status) WHERE status NOT IN ('completed','cancelled','failed')")
             .execute(&pool)
             .await?;
+        // Every run save computes the next admission number as MAX(enqueue_seq)+1 (the
+        // `run_index` upsert in the engine repository; SQLite evaluates it on the update
+        // branch too). The partial index above cannot answer a MAX over all rows, so without
+        // this one each save read the whole table.
+        sqlx::query("CREATE INDEX IF NOT EXISTS run_index_enqueue ON run_index(enqueue_seq)")
+            .execute(&pool)
+            .await?;
         widen_chat_roles(&pool).await?;
         for (name, declaration) in [
             ("lease_epoch", "INTEGER NOT NULL DEFAULT 0"),
@@ -1205,6 +1212,27 @@ mod registry_tests {
         drop(freed);
         note_reopen();
         assert!(counters()["reopens"].as_u64() > before["reopens"].as_u64());
+    }
+
+    #[tokio::test]
+    async fn the_next_admission_number_is_read_from_an_index() {
+        let root = tempfile::tempdir().unwrap();
+        let pool = open_pool(&root.path().join("user_data/u1/u1.db"), true, true)
+            .await
+            .unwrap();
+        // The subquery of the engine's run_index upsert, word for word.
+        let plan: Vec<String> =
+            sqlx::query("EXPLAIN QUERY PLAN SELECT COALESCE(MAX(enqueue_seq),0)+1 FROM run_index")
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+                .iter()
+                .map(|row| row.get::<String, _>("detail"))
+                .collect();
+        assert!(
+            plan.iter().any(|step| step.contains("run_index_enqueue")),
+            "{plan:?}"
+        );
     }
 
     #[tokio::test]
