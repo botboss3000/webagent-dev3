@@ -3,7 +3,7 @@
 ## Usage
 
 - Replace exact text spans in an existing container or live-checkout file; policy-gated.
-- Source writes need open broker work: start new work with build_work action=begin (label and summary), then edit; later edits continue it. A source write with no open work is refused.
+- Source writes need open broker work: start new work with build_work action=begin (label and summary), then edit; later edits continue it. A source write with no open work is refused. A Cargo.toml edit that adds a crate not already pinned in Cargo.lock is refused at edit time, since in-app tasks cannot refresh dependencies; use a crate already in Cargo.lock.
 - Files are read from the source checkout (/code) and this session's workspace; other container paths, including runtime data, are refused.
 - Reads without a selector inspect published/container files; pass a returned broker_id for private-source reads.
 - Optional broker_id selects current, new or returned work.

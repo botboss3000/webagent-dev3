@@ -28,7 +28,7 @@ is what each action takes besides `broker_id`.
 | `cancel` | `job_id` |
 | `receipt` | `request_id` |
 | `reopen` | `expected_revision`, `expected_epoch`, `request_id` (all from status) |
-| `reserve` | `paths` |
+| `reserve` | `paths` (a Cargo.toml edit may add only crates already pinned in Cargo.lock; new crates are refused at edit time) |
 | `abandon`, `suspend` | none for your own task |
 | `note`, `notes`, `note_remove` | see Blocker board |
 | `production_request`, `production_status`, `production_list` | see Production releases |
@@ -63,7 +63,7 @@ on the same unchanged input digest (from a fresh review, list or read):
    Without a filter the whole suite does not fit in 600 seconds. check=check
    skips `#[cfg(test)]`, so a test-only change needs check=test.
 4. check=fmt and check=clippy. They report only on the Rust files your task
-   changed; fmt never rewrites, so apply its formatting with your own edit.
+   changed; fmt never rewrites: it returns the rustfmt diff and ends by telling you to apply it with your own file_edit.
    clippy reports every warning in those files, including old ones: fix findings
    in your own lines; older warnings do not block a release, so name them in your
    report.
@@ -147,7 +147,7 @@ names the paths (`conflicts`) and `unblock: "reopen"`; any other failed release 
 promoted nothing shows `promoted: false`. Reopen, re-apply your edits onto current
 source, then finish; or abandon to free every claim in one call. A release that failed
 before any deployment is reopened with `reopen`, which keeps its draft and claims (claims
-only within the broker's grace window); do not restart it with a new `broker_id`.
+only within the broker's grace window); do not restart it with a new `broker_id`. Edits to such a task are refused with the reopen instruction, so reopen it rather than begin again.
 
 An uncertain release whose effects started holds the whole release queue until it is
 reconciled, and as an administrator you can reconcile your own: `reconcile` with
