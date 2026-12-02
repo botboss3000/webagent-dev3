@@ -57,6 +57,35 @@ fn signature(secret: &[u8], timestamp: &str, event_id: &str, body: &[u8]) -> Str
     )
 }
 
+/// The refusal for a caller who may not manage callbacks.
+fn denied() -> ApiError {
+    ApiError(
+        axum::http::StatusCode::FORBIDDEN,
+        "Callback access denied".into(),
+    )
+}
+
+/// Admits only an active administrator owner acting as a person or messaging bearer.
+fn owner_identity<'a>(
+    identity: Option<&'a access::identity::Identity>,
+    current_user: &str,
+) -> Result<&'a access::identity::Identity, ApiError> {
+    let identity = identity.ok_or_else(denied)?;
+    if !identity.admin_power()
+        || !identity.kind_matches_account()
+        || !matches!(
+            identity.kind,
+            access::identity::CredentialKind::Person
+                | access::identity::CredentialKind::MessagingBearer
+        )
+        || !identity.principal.active()
+        || identity.user_id() != current_user
+    {
+        return Err(denied());
+    }
+    Ok(identity)
+}
+
 /// A callback request validated before session creation writes any data.
 pub(crate) struct PreparedCallback {
     url: reqwest::Url,
@@ -78,24 +107,7 @@ pub(crate) fn prepare(
     };
     let request: callbacks::CreateRequest =
         serde_json::from_value(value.clone()).map_err(|_| bad("Invalid callback request"))?;
-    let identity = app.identity.as_deref().ok_or_else(|| {
-        ApiError(axum::http::StatusCode::FORBIDDEN, "Callback access denied".into())
-    })?;
-    if !identity.admin_power()
-        || !identity.kind_matches_account()
-        || !matches!(
-            identity.kind,
-            access::identity::CredentialKind::Person
-                | access::identity::CredentialKind::MessagingBearer
-        )
-        || !identity.principal.active()
-        || identity.user_id() != app.store.current_user_id()
-    {
-        return Err(ApiError(
-            axum::http::StatusCode::FORBIDDEN,
-            "Callback access denied".into(),
-        ));
-    }
+    let identity = owner_identity(app.identity.as_deref(), app.store.current_user_id())?;
     let owner_instance = identity.generation.trim();
     let owner_revision = identity.auth_epoch.ok_or_else(|| {
         ApiError(axum::http::StatusCode::FORBIDDEN, "Callback access denied".into())
@@ -161,6 +173,7 @@ pub(crate) async fn create(
 
 /// Reads redacted callback status, counts and receipts for the owning account only.
 pub(crate) async fn get_session(app: App, session_id: String) -> Api {
+    owner_identity(app.identity.as_deref(), app.store.current_user_id())?;
     let row = callback_storage::get(&app.store.app_pool, &session_id)
         .await
         .map_err(anyhow::Error::from)
@@ -200,6 +213,7 @@ pub(crate) async fn get_session(app: App, session_id: String) -> Api {
 
 /// Deletes the caller's callback and cancels its queued deliveries.
 pub(crate) async fn delete_session(app: App, session_id: String) -> Api {
+    owner_identity(app.identity.as_deref(), app.store.current_user_id())?;
     if let Some(row) = callback_storage::get(&app.store.app_pool, &session_id)
         .await
         .map_err(anyhow::Error::from)?
@@ -501,5 +515,57 @@ mod tests {
         let header = signature(&key, &stamp, "evt", b"{}");
         assert!(header.starts_with(SIGNATURE_PREFIX));
         assert_eq!(header.len(), 67);
+    }
+
+    fn management_identity(
+        role: access::Role,
+        kind: access::identity::CredentialKind,
+    ) -> access::identity::Identity {
+        access::identity::Identity {
+            principal: access::Principal {
+                user_id: "owner".into(),
+                status: access::AccountStatus::Active,
+                role,
+                tier_id: "administrator".into(),
+                access_revision: 1,
+                test_account: false,
+            },
+            username: "owner".into(),
+            generation: "g".into(),
+            auth_epoch: Some(1),
+            kind,
+            credential_key: String::new(),
+            credential_record: Vec::new(),
+            agent_id: None,
+        }
+    }
+
+    fn code(result: Result<&access::identity::Identity, ApiError>) -> Option<u16> {
+        result.err().map(|error| error.0.as_u16())
+    }
+
+    #[test]
+    fn callback_management_admits_only_an_active_administrator_owner() {
+        use access::identity::CredentialKind;
+        let person = management_identity(access::Role::Administrator, CredentialKind::Person);
+        assert_eq!(code(owner_identity(Some(&person), "owner")), None);
+        let bearer =
+            management_identity(access::Role::Administrator, CredentialKind::MessagingBearer);
+        assert_eq!(code(owner_identity(Some(&bearer), "owner")), None);
+        // Refused with 403: a non-administrator owner, a reader credential, a device
+        // credential, an inactive owner, another account, and an unidentified caller.
+        let member = management_identity(access::Role::User, CredentialKind::Person);
+        assert_eq!(code(owner_identity(Some(&member), "owner")), Some(403));
+        let reader =
+            management_identity(access::Role::Administrator, CredentialKind::NotificationReader);
+        assert_eq!(code(owner_identity(Some(&reader), "owner")), Some(403));
+        let device =
+            management_identity(access::Role::Administrator, CredentialKind::BrowserDevice);
+        assert_eq!(code(owner_identity(Some(&device), "owner")), Some(403));
+        let mut inactive = management_identity(access::Role::Administrator, CredentialKind::Person);
+        inactive.principal.status = access::AccountStatus::Suspended;
+        assert_eq!(code(owner_identity(Some(&inactive), "owner")), Some(403));
+        assert_eq!(code(owner_identity(Some(&person), "other")), Some(403));
+        assert_eq!(code(owner_identity(None, "owner")), Some(403));
     }
 }
