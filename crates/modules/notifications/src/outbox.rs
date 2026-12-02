@@ -65,6 +65,7 @@ pub async fn schema(pool: &SqlitePool, plane: Plane) -> Result<()> {
             INSERT OR IGNORE INTO notification_retention VALUES(1,0);")
             .execute(pool).await?;
         crate::alerts::schema(pool).await?;
+        crate::callback_storage::schema(pool).await?;
     }
     Ok(())
 }
@@ -247,13 +248,16 @@ pub async fn commit(app_pool: &SqlitePool, batches: &[Batch]) -> Result<Vec<i64>
             if source_seq <= through {
                 continue;
             }
-            sqlx::query(
+            let event_type: String = row.get("type");
+            let session_id: String = row.get("session_id");
+            let retained_at = now() as i64;
+            let seq: i64 = sqlx::query_scalar(
                 "INSERT INTO notification_outbox(event_id,type,session_id,run_id,agent_id,actor,payload,created_at,source_user,source_seq,retained_at)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING seq",
             )
             .bind(row.get::<String, _>("event_id"))
-            .bind(row.get::<String, _>("type"))
-            .bind(row.get::<String, _>("session_id"))
+            .bind(&event_type)
+            .bind(&session_id)
             .bind(row.get::<Option<String>, _>("run_id"))
             .bind(row.get::<String, _>("agent_id"))
             .bind(row.get::<String, _>("actor"))
@@ -261,9 +265,15 @@ pub async fn commit(app_pool: &SqlitePool, batches: &[Batch]) -> Result<Vec<i64>
             .bind(row.get::<i64, _>("created_at"))
             .bind(&batch.user_id)
             .bind(source_seq)
-            .bind(now() as i64)
-            .execute(&mut *tx)
+            .bind(retained_at)
+            .fetch_one(&mut *tx)
             .await?;
+            if matches!(
+                event_type.as_str(),
+                "run.completed" | "run.failed" | "run.waiting_approval"
+            ) {
+                crate::callback_storage::enqueue(&mut tx, &session_id, seq, retained_at).await?;
+            }
             through = source_seq;
         }
         sqlx::query("UPDATE notification_relay SET through_seq=? WHERE source_user=?")
@@ -324,6 +334,10 @@ async fn prune_tx(tx: &mut Transaction<'_, Sqlite>, now: i64) -> Result<usize> {
             .bind(through)
             .execute(&mut **tx)
             .await?;
+        sqlx::query("DELETE FROM notification_delivery WHERE event_seq<=?")
+            .bind(through)
+            .execute(&mut **tx)
+            .await?;
         sqlx::query(
             "UPDATE notification_retention SET pruned_through=max(pruned_through,?) WHERE singleton=1",
         )
@@ -345,6 +359,7 @@ pub async fn prune(app_pool: &SqlitePool, now: i64) -> Result<usize> {
     .await?;
     let removed = prune_tx(&mut tx, now).await?;
     tx.commit().await?;
+    crate::callback_storage::prune(app_pool, now).await?;
     Ok(removed)
 }
 

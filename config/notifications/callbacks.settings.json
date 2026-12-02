@@ -1,0 +1,19 @@
+{
+  "_instructions": "Setting descriptors for the configuration composer; callback policy is read live and defaults to disabled.",
+  "settings": [
+    {"id":"notifications.callbacks.enabled","description":"Enable per-session lifecycle callbacks.","type":"boolean","pointer":"/enabled","layers":["app"],"examples":["enable session callbacks"],"areas":["notifications","callbacks","security"]},
+    {"id":"notifications.callbacks.max_active","description":"Maximum number of active callbacks across the installation.","type":"integer","pointer":"/max_active","layers":["app"],"examples":["limit active callbacks"],"areas":["notifications","callbacks"],"min":1,"max":10000,"bounds":"validator"},
+    {"id":"notifications.callbacks.default_expiry_seconds","description":"Default callback lifetime in seconds.","type":"integer","pointer":"/default_expiry_seconds","layers":["app"],"examples":["set the default callback lifetime"],"areas":["notifications","callbacks"],"min":1,"max":2592000,"bounds":"validator"},
+    {"id":"notifications.callbacks.max_expiry_seconds","description":"Maximum callback lifetime in seconds.","type":"integer","pointer":"/max_expiry_seconds","layers":["app"],"examples":["limit callback lifetime"],"areas":["notifications","callbacks","security"],"min":1,"max":2592000,"bounds":"validator"},
+    {"id":"notifications.callbacks.timeout_seconds","description":"Maximum HTTP delivery time in seconds.","type":"integer","pointer":"/timeout_seconds","layers":["app"],"examples":["set callback timeout"],"areas":["notifications","callbacks"],"min":1,"max":10,"bounds":"validator"},
+    {"id":"notifications.callbacks.max_attempts","description":"Maximum delivery attempts for one event.","type":"integer","pointer":"/max_attempts","layers":["app"],"examples":["limit callback retries"],"areas":["notifications","callbacks"],"min":1,"max":6,"bounds":"validator"},
+    {"id":"notifications.callbacks.concurrency","description":"Maximum concurrent callback deliveries.","type":"integer","pointer":"/concurrency","layers":["app"],"examples":["limit callback delivery concurrency"],"areas":["notifications","callbacks"],"min":1,"max":4,"bounds":"validator"},
+    {"id":"notifications.callbacks.disable_after_failed_events","description":"Disable a callback after this many consecutive failed events.","type":"integer","pointer":"/disable_after_failed_events","layers":["app"],"examples":["disable callbacks after failures"],"areas":["notifications","callbacks"],"min":1,"max":100,"bounds":"validator"}
+  ],
+  "excluded": {
+    "/_instructions": "Author guidance for the file; never configuration.",
+    "/schema_version": "Storage format marker validated by the callback rules, not an operator setting.",
+    "/allowed_hosts": "Exact hostname allowlist whose entries are validated by the callback rule parser; the composer has no list editor for it in this stage.",
+    "/backoff_seconds": "Fixed retry schedule enforced by the callback rules; the composer has no list editor for it in this stage."
+  }
+}

@@ -393,6 +393,7 @@ pub(crate) const ROUTES: &[Route] = &[
     read("/api/v3/sessions/{id}/abilities"),
     read("/api/v3/sessions/{id}/activity"),
     none("/api/v3/sessions/{id}/archive"),
+    none("/api/v3/sessions/{id}/callback"),
     none("/api/v3/sessions/{id}/compact"),
     none("/api/v3/sessions/{id}/fork"),
     read("/api/v3/sessions/{id}/memories"),

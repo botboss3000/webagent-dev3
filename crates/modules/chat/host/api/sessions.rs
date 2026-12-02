@@ -205,7 +205,13 @@ pub(crate) async fn create_session(State(app): State<App>, Json(body): Json<Valu
     // pile up against the chat limit. `reuse_draft` is no longer read (older clients still
     // send it). A new `client_request_id` therefore returns the same draft until it has a
     // message; a named chat or a requested privacy still starts a new one.
-    let draft_reuse = unnamed && body.get("expected_conversation_privacy").is_none();
+    let callback_prepared = crate::api::notifications::session_callbacks::prepare(
+        &app,
+        body.get("callback"),
+    )?;
+    let draft_reuse = callback_prepared.is_none()
+        && unnamed
+        && body.get("expected_conversation_privacy").is_none();
     if draft_reuse {
         let agent_id = body
             .get("agent_id")
@@ -244,7 +250,16 @@ pub(crate) async fn create_session(State(app): State<App>, Json(body): Json<Valu
         )
         .await?;
     finish_session_creation(&app.store, &prepared.result).await?;
-    Ok(Json(prepared.result))
+    let mut result = prepared.result;
+    if let Some(callback_prepared) = callback_prepared {
+        let session_id = result["id"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("Session creation result has no id"))?;
+        result["callback"] =
+            crate::api::notifications::session_callbacks::create(&app, session_id, &callback_prepared)
+                .await?;
+    }
+    Ok(Json(result))
 }
 /// Finalize the app-directory projection on fresh creation and receipt replay.
 /// The owner-plane commit is already durable: never create a second session to recover it.

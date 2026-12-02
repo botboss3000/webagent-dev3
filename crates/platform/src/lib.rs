@@ -6,6 +6,8 @@
 //! code that compares them treats every file alike. Code that needs the real Unix
 //! security model (workspace sandbox, UID checks between processes) stays Unix-only.
 
+pub mod egress;
+
 pub mod fs {
     #[cfg(unix)]
     pub use std::os::unix::fs::{

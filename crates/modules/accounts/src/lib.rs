@@ -35,6 +35,17 @@ pub struct Identity {
     pub status: AccountStatus,
 }
 
+/// Computes HMAC-SHA256 using the account crate's already-declared ring dependency.
+pub fn hmac_sha256(secret: &[u8], message: &[u8]) -> [u8; 32] {
+    use ring::hmac;
+
+    let key = hmac::Key::new(hmac::HMAC_SHA256, secret);
+    let tag = hmac::sign(&key, message);
+    let mut digest = [0; 32];
+    digest.copy_from_slice(tag.as_ref());
+    digest
+}
+
 pub trait RecordCodec: Sync {
     fn seal(&self, value: &Value) -> Result<Vec<u8>>;
     fn unseal(&self, value: &[u8]) -> Result<Value>;

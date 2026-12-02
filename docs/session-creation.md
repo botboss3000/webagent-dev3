@@ -9,6 +9,15 @@ for every caller; the former `reuse_draft` flag is no longer read). Tenant,
 agent admission and session limits remain host checks; callers never choose the
 storage owner.
 
+A creation body may also carry a `callback` object (`url`, optional `expires_in`).
+It is validated before any write: the caller must be an active administrator
+identified by a person or messaging-bearer credential, callbacks must be enabled
+with an exact hostname allowlist, and the address must be HTTPS on port 443
+without embedded credentials or a fragment. A session created with a callback
+never reuses an untouched draft, so the one-time secret is issued once for the
+new session and a receipt replay never repeats it. The callback contract is in
+docs/outbound-notifications.md.
+
 ## Persistence and function connections
 
 create_session locks the host gate and checks the owner-scoped receipt.

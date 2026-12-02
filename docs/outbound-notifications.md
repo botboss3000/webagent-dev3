@@ -128,4 +128,51 @@ ability ready because this read/emission foundation exists. Event Runtime's
 outbound foundation is partial; inbound event sources and triggering agents
 remain outside Phase 1.
 
+## Per-session callbacks (stage 1)
+
+A session can carry one signed HTTPS callback that receives run lifecycle
+metadata. Callbacks are disabled by default: `enabled` is false and
+`allowed_hosts` is empty in `config/notifications/callbacks.json`, so every
+callback request is refused as unavailable until an administrator enables the
+feature and names exact lower-case hostnames.
+
+Creating a session with a `callback` object (`url`, optional `expires_in`) returns
+the callback id, a one-time secret and its expiry in that creation response. The
+secret is sealed at rest, never returned again and never logged; replaying the
+creation receipt does not repeat it. The callback records the creating account's
+generation and `auth_epoch` as a proxy fence, because the identity document has no
+account-instance number; a changed generation, epoch, inactivity or role
+revocation stops delivery.
+
+Supported events are `run.completed`, `run.failed` and `run.waiting_approval`; the
+relay enqueues them in the same application transaction that writes the outbox
+row. Deliveries for one callback are ordered: an event waits while an earlier
+event of the same callback is pending or sending. Each event gets at most
+`max_attempts` attempts with the fixed backoff schedule, a 1 KiB bounded response
+read, a timeout of at most 10 seconds, and no environment proxy or redirect. The
+host resolves an allowlisted host once, refuses the attempt when any answer is not
+globally routable (loopback, private, link-local, `100.64/10` or an IPv4-mapped
+private address), and pins the connection to the checked addresses.
+
+Bodies carry only event id, sequence, type, session id, run id, agent id,
+lifecycle status, source timestamp and schema version - never message text,
+prompts, tool arguments or results. `X-WebAgent-Signature` is
+`v1=<hex HMAC-SHA256>` over `<timestamp>.<event_id>.<body>`; the timestamp is in
+`X-WebAgent-Timestamp` and the event id in `X-WebAgent-Event-ID`.
+
+A delivery interrupted by a restart is requeued once its sending claim is 60
+seconds old, still inside the attempt bound. An exhausted attempt is recorded as
+failed and counts toward `disable_after_failed_events`, which disables the
+callback. Expired, deleted, revoked and disabled callbacks cancel their queued
+deliveries; terminal rows are pruned after 30 days.
+
+Owner routes (browser CSRF rules apply):
+- GET /api/v3/sessions/{id}/callback: redacted status, expiry, delivery counts
+  and the last 20 receipts (event type, status class, attempt, time).
+- DELETE /api/v3/sessions/{id}/callback: idempotent; cancels queued deliveries.
+
+Both answer 404 for another account's session and only ever read the caller's own
+store. Settings: `config/notifications/callbacks.json`, described by
+`config/notifications/callbacks.settings.json`.
+
 Index: docs/index.md — update this doc's row there whenever you change it.

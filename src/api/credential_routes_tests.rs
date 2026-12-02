@@ -307,6 +307,20 @@ pub(crate) fn registered() -> BTreeMap<String, (BTreeSet<&'static str>, bool)> {
 }
 
 #[test]
+fn callback_routes_refuse_restricted_credentials() {
+    let route = ROUTES
+        .iter()
+        .find(|route| route.path == "/api/v3/sessions/{id}/callback")
+        .expect("the callback route is classified");
+    assert!(
+        route.widget.split_whitespace().next().is_none(),
+        "widget credentials must not reach the callback route"
+    );
+    assert!(!route.agent_browser, "agent browsers must not read it");
+    assert!(!route.public, "the callback route is never public");
+}
+
+#[test]
 fn every_route_is_classified() {
     let registered = registered();
     assert!(

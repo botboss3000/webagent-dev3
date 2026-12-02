@@ -324,3 +324,103 @@ async fn a_pass_with_nothing_staged_writes_nothing() {
         .unwrap();
     assert_eq!(watermarks, 0);
 }
+
+
+async fn insert_callback_event(
+    planes: &Planes,
+    event_id: &str,
+    session_id: &str,
+    source_seq: i64,
+) -> i64 {
+    sqlx::query_scalar(
+        "INSERT INTO notification_outbox(
+            event_id,type,session_id,run_id,agent_id,actor,payload,created_at,
+            source_user,source_seq,retained_at
+         ) VALUES(?,'run.completed',?, 'run-1','agent-1','runtime','{}',100,'admin',?,100)
+         RETURNING seq",
+    )
+    .bind(event_id)
+    .bind(session_id)
+    .bind(source_seq)
+    .fetch_one(&planes.app)
+    .await
+    .unwrap()
+}
+
+async fn create_test_callback(planes: &Planes, id: &str, session_id: &str) {
+    crate::callback_storage::create(
+        &planes.app,
+        id,
+        session_id,
+        "admin",
+        "generation-1",
+        1,
+        "person",
+        10_000,
+        100,
+        b"sealed",
+        10,
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn interrupted_callback_attempt_is_recovered_and_exhausted_attempt_is_failed() {
+    let planes = planes().await;
+    create_test_callback(&planes, "callback-retry", "s").await;
+    let seq = insert_callback_event(&planes, "event-retry", "s", 1).await;
+    let mut tx = planes.app.begin().await.unwrap();
+    crate::callback_storage::enqueue(&mut tx, "s", seq, 100)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let first = crate::callback_storage::claim_due(&planes.app, 100)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.attempt, 1);
+    crate::callback_storage::recover_stale(&planes.app, 160, 6, 10)
+        .await
+        .unwrap();
+    let resumed = crate::callback_storage::claim_due(&planes.app, 160)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(resumed.id, first.id);
+    assert_eq!(resumed.attempt, 2);
+
+    create_test_callback(&planes, "callback-exhausted", "s2").await;
+    let exhausted_seq = insert_callback_event(&planes, "event-exhausted", "s2", 2).await;
+    let mut tx = planes.app.begin().await.unwrap();
+    crate::callback_storage::enqueue(&mut tx, "s2", exhausted_seq, 100)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    sqlx::query(
+        "UPDATE notification_delivery SET status='sending',attempts=6,updated_at=100
+         WHERE callback_id='callback-exhausted'",
+    )
+    .execute(&planes.app)
+    .await
+    .unwrap();
+
+    crate::callback_storage::recover_stale(&planes.app, 160, 6, 1)
+        .await
+        .unwrap();
+    let delivery_status: String = sqlx::query_scalar(
+        "SELECT status FROM notification_delivery WHERE callback_id='callback-exhausted'",
+    )
+    .fetch_one(&planes.app)
+    .await
+    .unwrap();
+    let callback_status: String = sqlx::query_scalar(
+        "SELECT status FROM notification_callback WHERE id='callback-exhausted'",
+    )
+    .fetch_one(&planes.app)
+    .await
+    .unwrap();
+    assert_eq!(delivery_status, "failed");
+    assert_eq!(callback_status, "disabled");
+}

@@ -78,6 +78,10 @@
       "descriptors": "config/notifications/mail.settings.json"
     },
     {
+      "config": "config/notifications/callbacks.json",
+      "descriptors": "config/notifications/callbacks.settings.json"
+    },
+    {
       "config": "abilities/Administrator/codebase_admin/tools/file_search/find-ranking.json",
       "descriptors": "config/configuration/settings/find-ranking.settings.json"
     }

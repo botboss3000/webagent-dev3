@@ -20,6 +20,9 @@ use webagent_notifications::readers::{self, ReaderBody};
 
 use crate::{access, bad, conflict, now, Api, ApiError, App, State};
 
+#[path = "callbacks.rs"]
+pub(crate) mod session_callbacks;
+
 /// Count one security event of `kind`; record an administrator alert when it reaches its
 /// live threshold. Recording runs in the background so the request is not delayed.
 pub(crate) fn alert(app: &App, kind: &'static str) {
@@ -388,6 +391,8 @@ async fn relay_pass(app: &App, sweep: Duration) -> anyhow::Result<Pass> {
 /// One API-owned relay; run emission still belongs to the independent loop's transactions.
 /// Store methods are the only permitted route to user state.
 pub(crate) async fn service(app: App) {
+    let callback_app = app.clone();
+    tokio::spawn(async move { session_callbacks::dispatcher(callback_app).await });
     let mut last_pruned = 0;
     loop {
         if app.stop.is_cancelled() {
@@ -397,11 +402,14 @@ pub(crate) async fn service(app: App) {
             .relay
             .sweep_seconds;
         match relay_pass(&app, Duration::from_secs(sweep)).await {
-            Ok(pass) if pass.moved > 0 => tracing::debug!(
-                opened = pass.opened.len(),
-                moved = pass.moved,
-                "Notifications relayed"
-            ),
+            Ok(pass) if pass.moved > 0 => {
+                session_callbacks::wake();
+                tracing::debug!(
+                    opened = pass.opened.len(),
+                    moved = pass.moved,
+                    "Notifications relayed"
+                );
+            },
             Ok(_) => {}
             Err(_) => tracing::error!("Notification relay deferred"),
         }

@@ -14,6 +14,8 @@
 //! `webagent-outbound-notifications` package.
 
 pub mod alerts;
+pub mod callbacks;
+pub mod callback_storage;
 pub mod connections;
 pub mod cursor;
 pub mod mail;

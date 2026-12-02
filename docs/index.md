@@ -22,7 +22,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/recovery-policy.md](recovery-policy.md) | Failure classes, retries, bridge/approval timers | living | 2026-11-24 |
 | [docs/build-protocol.md](build-protocol.md) | Unified plan gates every new build is checked against | living gate | 2026-12-01 |
 | [docs/session-messaging.md](session-messaging.md) | Native cross-session messaging (steer/now) | living | 2026-11-24 |
-| [docs/session-creation.md](session-creation.md) | Session-creation contract and status codes | contract | 2026-11-20 |
+| [docs/session-creation.md](session-creation.md) | Session-creation contract and status codes, including the optional callback | contract | 2026-12-02 |
 | [docs/direct-messages.md](direct-messages.md) | Direct-message contract (limits, 409 reuse) | contract | 2026-10-18 |
 | [docs/manager.md](manager.md) | Manager review states, claims, scheduler | product | 2026-10-30 |
 | [docs/orchestration-api.md](orchestration-api.md) | Admin/orchestration API routes and auth | API reference | 2026-11-24 |
@@ -46,7 +46,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/diagnostics-package.md](diagnostics-package.md) | Diagnostics native package model | product | 2026-11-08 |
 | [docs/diagnostics-background-issues.md](diagnostics-background-issues.md) | Background-issue capture design (plus function inventory) | design | 2026-11-24 |
 | [docs/diagnostics-parity.md](diagnostics-parity.md) | Diagnostics parity roadmap | roadmap | 2026-10-18 |
-| [docs/outbound-notifications.md](outbound-notifications.md) | Outbound notifications contract | contract | 2026-10-18 |
+| [docs/outbound-notifications.md](outbound-notifications.md) | Outbound notifications contract, including per-session callbacks | contract | 2026-12-02 |
 | [docs/main-chat-main-notes.md](main-chat-main-notes.md) | Main chat / main notes settings | spec | 2026-11-20 |
 | [docs/removable-modules.md](removable-modules.md) | Removable module lifecycle | product | 2026-10-18 |
 | [docs/code-tour.md](code-tour.md) | Plain-language architecture tour | living | 2026-11-13 |

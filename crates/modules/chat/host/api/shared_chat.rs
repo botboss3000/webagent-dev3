@@ -251,7 +251,7 @@ async fn operator_reply(
 }
 async fn discover(Extension(app): Extension<App>, Path(agent): Path<String>) -> Api {
     let user = shared_chat::actor(&app);
-    let policy = shared_chat::policy(&app.store, &agent).await?;
+    let _ = shared_chat::policy(&app.store, &agent).await?;
     if !app.store.live_access(user, &agent).await?.agent_enabled
         || !shared_chat::staff(&app.store, user, &agent).await?
     {

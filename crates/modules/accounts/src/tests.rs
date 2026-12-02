@@ -3685,3 +3685,16 @@ mod email_verification {
         assert!(enable_with(&f, &doc, &right, 1_010).await.is_ok());
     }
 }
+
+
+#[test]
+fn hmac_sha256_matches_rfc_4231_test_case_one() {
+    let actual = hmac_sha256(&[0x0b; 20], b"Hi There")
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    assert_eq!(
+        actual,
+        "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+    );
+}

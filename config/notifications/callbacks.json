@@ -1,0 +1,14 @@
+{
+  "_instructions": "Per-session signed HTTPS callbacks. Disabled by default. enabled requires a non-empty exact hostname allowlist. Hosts are resolved and every answer must be public before a pinned connection is made. Callback requests contain run lifecycle metadata only, never conversation messages, prompts or tool output. Delivery is ordered per callback, at most six attempts, with bounded concurrency and response reads.",
+  "schema_version": 1,
+  "enabled": false,
+  "allowed_hosts": [],
+  "max_active": 200,
+  "default_expiry_seconds": 604800,
+  "max_expiry_seconds": 2592000,
+  "timeout_seconds": 10,
+  "max_attempts": 6,
+  "backoff_seconds": [10, 60, 300, 900, 3600],
+  "concurrency": 4,
+  "disable_after_failed_events": 10
+}

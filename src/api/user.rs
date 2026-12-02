@@ -1015,6 +1015,10 @@ pub(crate) fn router() -> Router<App> {
             "/sessions/{id}",
             get(snapshot).patch(session_patch).delete(session_delete),
         )
+        .route(
+            "/sessions/{id}/callback",
+            get(callback_read).delete(callback_delete),
+        )
         .route("/sessions/{id}/archive", post(session_archive))
         .route("/sessions/{id}/unarchive", post(session_unarchive))
         .route("/sessions/{id}/undo", post(session_undo))
@@ -1233,6 +1237,30 @@ async fn session_compact(
         return e.into_response();
     }
     crate::api::panel_answer::compact(app, sid, body)
+        .await
+        .into_response()
+}
+async fn callback_read(Extension(app): Extension<App>, Path(id): Path<String>) -> Response {
+    let app = match session_app(app, &id).await {
+        Ok(app) => app,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = guard_access(&app, false, true) {
+        return error.into_response();
+    }
+    crate::api::notifications::session_callbacks::get_session(app, id)
+        .await
+        .into_response()
+}
+async fn callback_delete(Extension(app): Extension<App>, Path(id): Path<String>) -> Response {
+    let app = match session_app(app, &id).await {
+        Ok(app) => app,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = guard_access(&app, true, true) {
+        return error.into_response();
+    }
+    crate::api::notifications::session_callbacks::delete_session(app, id)
         .await
         .into_response()
 }
