@@ -372,7 +372,10 @@ a broken file keeps its last good version.
   longer share one read; in a model of one run (approved dispatch every 50 steps) step-top reads
   rose from 477 to 806 per 5000 steps, still about 84 % fewer than the 5000 without sampling,
   with each kind's compares unchanged (231-239).
-- Tester pass at the default thresholds, 4 loops: **pending** (to update after the pass).
+- Tester pass at the default thresholds, 4 loops (12-02, release `79befa7`, 60 users holding runs
+  8 s, per-agent cap raised to the run limit 10, share 3 per loop): all 4 loops switched on within
+  24 s of the load and off 69-84 s after it ended (the 60 s hold); fence 29 compared / 184 skipped,
+  model return 22 / 191; step tops 42 read / 171 skipped; disagreements 0.
 
 **Pass rule and its state on 12-02** (at least 20 changed-with-effect checks per part, 0
 disagreements; counts since R1 on development, read 12-02 7:41AM): model_catalog 24 (met), accounts
