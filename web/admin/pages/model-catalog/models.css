@@ -32,7 +32,9 @@
 }
 #app-models-page .model-lifecycle-result pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:24rem; overflow:auto; }
 #app-models-page .model-scope-toolbar { flex-wrap:wrap; }
-#app-models-page #ac-model-host { min-width:0; overflow-x:auto; }
+/* No overflow here: a scrolling holder gets the shared scrollbar gutter, which would
+   make the table cards narrower than the cards above them. */
+#app-models-page #ac-model-host { min-width:0; }
 #app-models-page .ac-kv-hidden { display:none; }
 @media (max-width:600px) { #app-models-page .model-scope-toolbar { align-items:stretch; } }
 
