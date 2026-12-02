@@ -40,6 +40,34 @@ pub enum Code {
     TaskPanicked,
     TaskTerminated,
 }
+/// The preparation step a tool call failed in, named in its interruption text. Attach it
+/// with `anyhow::Context::context`; it is a fixed label, so no cause text reaches the record.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    AgentAbilities,
+    RunRecord,
+    Authorization,
+    BackgroundControl,
+    BackgroundSubmission,
+    ActionLedger,
+    CommandBudget,
+    ExecutionSlot,
+}
+impl std::fmt::Display for Step {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::AgentAbilities => "reading the agent's abilities and tool settings",
+            Self::RunRecord => "reading or saving the run record",
+            Self::Authorization => "checking authorization",
+            Self::BackgroundControl => "reading or cancelling the background call",
+            Self::BackgroundSubmission => "starting the background call",
+            Self::ActionLedger => "checking the action ledger",
+            Self::CommandBudget => "checking the command budget",
+            Self::ExecutionSlot => "waiting for an execution slot",
+        })
+    }
+}
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Delivery {
@@ -62,10 +90,17 @@ pub struct Failure {
     /// older records, which therefore never count as "did not start".
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retried: bool,
+    /// The preparation step that failed, when the code named one ([`Step`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<Step>,
 }
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Tool failure: {:?}/{:?}", self.stage, self.code)
+        write!(f, "Tool failure: {:?}/{:?}", self.stage, self.code)?;
+        match self.step {
+            Some(step) => write!(f, " while {step}"),
+            None => Ok(()),
+        }
     }
 }
 impl std::error::Error for Failure {}
@@ -82,6 +117,7 @@ impl Failure {
             request_id: None,
             os_error: None,
             retried: false,
+            step: None,
         }
     }
     pub fn transport(
@@ -126,6 +162,9 @@ pub fn boundary(
         .downcast_ref::<Failure>()
         .cloned()
         .unwrap_or_else(|| Failure::new(stage, Code::InternalError, delivery));
+    failure.step = failure
+        .step
+        .or_else(|| error.downcast_ref::<Step>().copied());
     failure.elapsed_ms = millis(start);
     // Do not retain or stringify arbitrary error chains, panic payloads or tool data.
     failure.into()
@@ -235,13 +274,16 @@ pub fn project(value: &Value) -> Value {
     result
 }
 pub fn evidence(error: &anyhow::Error, run: &Value, pending: &Value) -> Value {
-    let failure = error.downcast_ref::<Failure>().cloned().unwrap_or_else(|| {
+    let mut failure = error.downcast_ref::<Failure>().cloned().unwrap_or_else(|| {
         Failure::new(
             Stage::Preparation,
             Code::InternalError,
             Delivery::PossiblySent,
         )
     });
+    failure.step = failure
+        .step
+        .or_else(|| error.downcast_ref::<Step>().copied());
     let mut value = json!(failure);
     let operation_id = identifier(&pending["arguments"]["request_id"]);
     let operation_id = if operation_id.is_null() {
@@ -442,6 +484,40 @@ mod tests {
         let mut completed_next = next.clone();
         completed_next["status"] = json!("completed");
         assert!(!diagnostic_only_update(&completed, &completed_next));
+    }
+
+    /// An internal error names the preparation step it came from (the 12-02 "Tool interrupted:
+    /// Tool failure: Preparation/InternalError" named none), still without its own text.
+    #[test]
+    fn a_preparation_failure_names_its_step_but_not_its_cause() {
+        use anyhow::Context;
+        let start = Instant::now();
+        let error = Err::<(), _>(anyhow::anyhow!("SECRET_CANARY store busy"))
+            .context(Step::RunRecord)
+            .unwrap_err();
+        let error = boundary(error, Stage::Preparation, Delivery::PossiblySent, start);
+        let text = error.to_string();
+        assert_eq!(
+            text,
+            "Tool failure: Preparation/InternalError while reading or saving the run record"
+        );
+        // An outer boundary keeps the inner step; an unnamed error still reads as before.
+        let error = boundary(error, Stage::Preparation, Delivery::PossiblySent, start);
+        assert_eq!(error.to_string(), text);
+        let unnamed = boundary(
+            anyhow::anyhow!("SECRET_CANARY"),
+            Stage::Preparation,
+            Delivery::PossiblySent,
+            start,
+        );
+        assert_eq!(
+            unnamed.to_string(),
+            "Tool failure: Preparation/InternalError"
+        );
+        let mut run = json!({"id":"run-1","session_id":"session-1","pending":{"id":"p","name":"t","call_id":"c","arguments":{}}});
+        record(&mut run, &error, None);
+        assert_eq!(run["latest_tool_failure"]["step"], "run_record");
+        assert!(!run.to_string().contains("SECRET_CANARY"));
     }
 
     #[test]

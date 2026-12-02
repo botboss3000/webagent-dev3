@@ -292,6 +292,28 @@
       "min": 1,
       "max": 20,
       "bounds": "validator"
+    },
+    {
+      "id": "context.compaction.summary_timeout_seconds",
+      "description": "Longest time, in seconds, one context summary may take before it fails with a recoverable error and the run goes on.",
+      "type": "integer",
+      "pointer": "/summary_timeout_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "stop compaction that hangs",
+        "give context summaries longer to finish",
+        "time out summaries after 5 minutes"
+      ],
+      "areas": [
+        "context",
+        "memory"
+      ],
+      "unit": "seconds",
+      "min": 30,
+      "max": 3600,
+      "bounds": "validator"
     }
   ],
   "excluded": {

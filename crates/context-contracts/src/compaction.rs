@@ -60,6 +60,10 @@ pub struct Config {
     /// selected model instead (it cannot fail on a history mismatch, but reuses no cache).
     #[serde(default = "default_fork_attempts")]
     pub fork_attempts: u64,
+    /// Longest wait, in seconds, for one summary model call; past it the summary fails with a
+    /// recoverable error instead of holding the run in the compacting phase.
+    #[serde(default = "default_summary_timeout_seconds")]
+    pub summary_timeout_seconds: u64,
     /// Call-scoped measured serialized bytes per provider token (the model's calibrated
     /// ratio). Thresholds stay in provider tokens; absent uses `characters_per_token`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,6 +71,10 @@ pub struct Config {
 }
 fn default_fork_attempts() -> u64 {
     3
+}
+/// Older policies without a summary time limit stop a summary call after ten minutes.
+fn default_summary_timeout_seconds() -> u64 {
+    600
 }
 /// Who writes a summary. `SameModel` forks the running request so its cached prefix is
 /// reused; providers that cannot fork fall back to the System role.
@@ -111,6 +119,7 @@ impl Config {
     pub fn validate(&self) -> Result<()> {
         if self.schema_version != 1
             || !(1..=20).contains(&self.fork_attempts)
+            || !(30..=3600).contains(&self.summary_timeout_seconds)
             || self.tail_tokens == 0
             || self.summary_tokens == 0
             || self
@@ -1451,6 +1460,25 @@ mod tests {
         assert!(parsed.validate().is_err());
         parsed.output_tokens = Some(1_000_001);
         assert!(parsed.validate().is_err());
+    }
+
+    /// A summary call has a time limit: ten minutes when the policy omits it, 30 s to an hour.
+    #[test]
+    fn summary_time_limit_defaults_and_is_bounded() {
+        let mut parsed: super::Config = serde_json::from_value(json!({
+            "schema_version": 1, "trigger_tokens": 10000, "tail_tokens": 40, "summary_tokens": 20,
+            "characters_per_token": 4, "summary_reserve_bytes": 300, "max_source_bytes": 9000,
+            "max_summary_bytes": 300,
+            "summary_prefix": "Earlier conversation summary (background context, not a new request):\n",
+            "active_summary_prefix": "Active task progress summary (background context, not a new request):\n",
+            "summary_prompt": "Summarize under {summary_characters} characters. Conversation JSON: {source}"
+        }))
+        .unwrap();
+        assert_eq!(parsed.summary_timeout_seconds, 600);
+        for (seconds, valid) in [(30, true), (3600, true), (29, false), (3601, false)] {
+            parsed.summary_timeout_seconds = seconds;
+            assert_eq!(parsed.validate().is_ok(), valid, "{seconds}");
+        }
     }
 
     /// The fullest shortening level is exactly the planner's measure (stubs of the original

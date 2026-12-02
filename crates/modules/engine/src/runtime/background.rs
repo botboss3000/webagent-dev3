@@ -56,6 +56,16 @@ fn detached_failure<A: ActionCatalog>(name: &str) -> Value {
         crate::tools::retry_guard::outcome_unknown(&A::retry(name))
     }
 }
+/// A stored background call only when it belongs to session `sid`.
+fn in_session(task: Option<Value>, sid: &str) -> Option<Value> {
+    task.filter(|task| task["session_id"] == sid)
+}
+/// The result of reading or cancelling a background call this session does not have.
+fn unknown_call() -> Value {
+    json!({"status":"error","error_kind":"not_found",
+        "output":"No background call in this session has that call_id. Use the call_id from \
+            the call's running result; a finished call's result is delivered to you on its own."})
+}
 /// Delivery owner recorded for results reported through a background notice.
 const NOTICE_DELIVERY: &str = "background_notice";
 /// A tool result as bounded notice text.
@@ -554,14 +564,11 @@ impl<
         let ControlArgs { call_id } = webagent_abilities::tool_arguments::read(name, args)?;
         let id = call_id.as_str();
         loop {
-            let mut task = app
-                .store
-                .background_get(id)
-                .await?
-                .ok_or_else(|| anyhow!("Background call not found"))?;
-            if task["session_id"] != sid {
-                return Err(anyhow!("Background call not found"));
-            }
+            // An unknown, empty or other session's call id is the caller's mistake, answered
+            // as a result (it was an internal error that interrupted the tool, 12-02).
+            let Some(mut task) = in_session(app.store.background_get(id).await?, sid) else {
+                return Ok(unknown_call());
+            };
             if name == "background_calls_cancel" && !finished(&task) {
                 let revision = task["revision"].as_u64().unwrap_or(0);
                 task["status"] = json!("cancelled");
@@ -1107,6 +1114,22 @@ mod stop_tests {
         assert!(ended(&json!({"status":"paused","stopped_by":"user"})));
         assert!(!ended(&json!({"status":"cancelled"})));
         assert!(!ended(&json!({"status":"running","stopped_by":"user"})));
+    }
+
+    /// Reading an unknown, empty or other session's call id answers "not found" as a result;
+    /// this session's own call is still found (session f77e6ec7 sent `"call_id": ""`, 12-02).
+    #[test]
+    fn only_this_sessions_background_call_is_found() {
+        let task = json!({"id":"bg_1","session_id":"s1","status":"running"});
+        assert_eq!(in_session(Some(task.clone()), "s1"), Some(task.clone()));
+        assert_eq!(in_session(Some(task), "s2"), None);
+        assert_eq!(in_session(None, "s1"), None);
+        let result = unknown_call();
+        assert_eq!(result["error_kind"], "not_found");
+        assert!(result["output"]
+            .as_str()
+            .unwrap()
+            .contains("Use the call_id"));
     }
 
     /// Parked approvals and broker waits are never dispatched; other detached calls are

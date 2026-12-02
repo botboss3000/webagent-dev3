@@ -4,7 +4,7 @@ use crate::runtime::{config, models::ModelRecords, ports::*, Runtime};
 use crate::tools::execution::{self as tool_execution, ActionCatalog, Settings};
 use crate::tools::{self, failure, outcome};
 use crate::{digest, key, now, status};
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -87,8 +87,11 @@ impl<
     ) -> impl std::future::Future<Output = Result<Value>> + Send {
         async move {
             let app = self;
-            let visibility = crate::send_future(app.session_agent_abilities(&sid)).await?;
-            let settings = tool_execution::resolve::<A>(&visibility, &name)?;
+            let visibility = crate::send_future(app.session_agent_abilities(&sid))
+                .await
+                .context(failure::Step::AgentAbilities)?;
+            let settings = tool_execution::resolve::<A>(&visibility, &name)
+                .context(failure::Step::AgentAbilities)?;
             let requested = args
                 .as_object_mut()
                 .and_then(|object| object.remove("_execution_mode"));
@@ -127,9 +130,12 @@ impl<
             if requested.as_ref().is_some_and(|value| !value.is_string()) {
                 return Ok(json!({"status":"denied","output":"Invalid execution mode"}));
             }
-            let run = crate::send_future(app.run(&run_id)).await?;
+            let run = crate::send_future(app.run(&run_id))
+                .await
+                .context(failure::Step::RunRecord)?;
             if !crate::send_future(app.chat.participation_allows_run(app.store.records(), &run))
-                .await?
+                .await
+                .context(failure::Step::Authorization)?
             {
                 return Ok(
                     json!({"status":"denied","output":"Agent is inactive or participation changed"}),
@@ -139,7 +145,8 @@ impl<
                 return crate::send_future(
                     app.background_control(&sid, &run_id, &name, &args, cancel),
                 )
-                .await;
+                .await
+                .context(failure::Step::BackgroundControl);
             }
             if mode == "background" {
                 if !tool_execution::background_capable(&name) {
@@ -157,7 +164,8 @@ impl<
                     policy_version,
                     &settings,
                 ))
-                .await;
+                .await
+                .context(failure::Step::BackgroundSubmission);
             }
             crate::send_future(app.call_foreground_value(
                 sid,
@@ -244,13 +252,21 @@ impl<
     ) -> impl std::future::Future<Output = Result<Value>> + Send {
         async move {
             let app = self;
-            let agent_id = app.session_agent_id(&sid).await?;
-            let visibility = app.session_agent_abilities(&sid).await?;
-            let settings = tool_execution::resolve::<A>(&visibility, &name)?;
-            let total_budget = config::Config::<C>::read(&app.runtime_path)?
+            let agent_id = app
+                .session_agent_id(&sid)
+                .await
+                .context(failure::Step::AgentAbilities)?;
+            let visibility = app
+                .session_agent_abilities(&sid)
+                .await
+                .context(failure::Step::AgentAbilities)?;
+            let settings = tool_execution::resolve::<A>(&visibility, &name)
+                .context(failure::Step::AgentAbilities)?;
+            let total_budget = config::Config::<C>::read(&app.runtime_path)
+                .context(failure::Step::ExecutionSlot)?
                 .tools
                 .max_parallel_calls;
-            if cancel.is_cancelled() || app.shutoff().await? {
+            if cancel.is_cancelled() || app.shutoff().await.context(failure::Step::Authorization)? {
                 return Err(failure::Failure::new(
                     failure::Stage::Preparation,
                     failure::Code::Cancelled,
@@ -260,7 +276,7 @@ impl<
             }
             // Optional-origin work holds a package lifetime lease through the effect.
             // Uninstall cannot complete while an already authorized external write is running.
-            let binding_run = app.run(&run_id).await?;
+            let binding_run = app.run(&run_id).await.context(failure::Step::RunRecord)?;
             let _module_lease = match app
                 .modules
                 .binding_lease(app.store.records(), &binding_run)
@@ -275,13 +291,14 @@ impl<
             };
             if !app
                 .foreground_authorized(&sid, &run_id, &generation, &name, &args, &pending_id)
-                .await?
+                .await
+                .context(failure::Step::Authorization)?
             {
                 return Ok(
                     json!({"status":"denied","output":"Tool authorization changed; no operation dispatched"}),
                 );
             }
-            let mut run = app.run(&run_id).await?;
+            let mut run = app.run(&run_id).await.context(failure::Step::RunRecord)?;
             let mut pending =
                 crate::runtime::batch::pending_call(&run, &pending_id).unwrap_or(Value::Null);
             if crate::tools::retry_guard::needs_specific_approval(&pending)
@@ -293,7 +310,7 @@ impl<
             }
             if A::supported(&name) && pending["action_id"].is_null() {
                 let _guard = app.handles.gate.lock().await;
-                run = app.run(&run_id).await?;
+                run = app.run(&run_id).await.context(failure::Step::RunRecord)?;
                 let batch_index = run["batch"]
                     .as_array()
                     .and_then(|items| items.iter().position(|i| i["pending"]["id"] == pending_id));
@@ -302,7 +319,8 @@ impl<
                 if let Some(result) = app
                     .actions
                     .preflight(app.store.records(), &mut run, &name, &args, &visibility)
-                    .await?
+                    .await
+                    .context(failure::Step::ActionLedger)?
                 {
                     return Ok(result);
                 }
@@ -311,7 +329,7 @@ impl<
                     run["batch"][index]["pending"] = pending.clone();
                     run["pending"] = original;
                 }
-                app.save(&mut run).await?;
+                app.save(&mut run).await.context(failure::Step::RunRecord)?;
             }
             if crate::tools::retry_guard::needs_specific_approval(&pending)
                 && pending["human_approved"] != true
@@ -333,10 +351,12 @@ impl<
                         &sid,
                         &agent_id,
                     )
-                    .await?;
+                    .await
+                    .context(failure::Step::CommandBudget)?;
                 let pool = ScopedStorage::application_pool(app.store.records());
-                if let Some(reason) =
-                    crate::usage_ledger::command_refusal(pool, &access, &run_id).await?
+                if let Some(reason) = crate::usage_ledger::command_refusal(pool, &access, &run_id)
+                    .await
+                    .context(failure::Step::CommandBudget)?
                 {
                     return Ok(json!({"status":"denied","output":reason}));
                 }
@@ -350,7 +370,8 @@ impl<
             let claimed = app
                 .actions
                 .claim(app.store.records(), &run, &pending)
-                .await?;
+                .await
+                .context(failure::Step::ActionLedger)?;
             if let Some(claimed) = &claimed {
                 if claimed["claimed"] != true {
                     return Ok(A::response(&claimed["action"]));
@@ -360,7 +381,7 @@ impl<
         // A session script holds no permit itself: each of its steps takes its own, and
         // holding an exclusive one here would block them.
         let _permit=if name=="script_run" {None} else {
-            Some(tool_execution::acquire_with_budget::<A>(&app.runtime_path,app.store.current_user_id(),&agent_id,&name,&settings,&cancel,total_budget).await?)
+            Some(tool_execution::acquire_with_budget::<A>(&app.runtime_path,app.store.current_user_id(),&agent_id,&name,&settings,&cancel,total_budget).await.context(failure::Step::ExecutionSlot)?)
         };
         if config::Config::<C>::read(&app.runtime_path)?.tools.max_parallel_calls!=total_budget
             || tool_execution::resolve::<A>(&app.session_agent_abilities(&sid).await?,&name)?!=settings
@@ -369,7 +390,7 @@ impl<
             return Ok(json!({"status":"denied","output":"Authorization changed before execution; no operation dispatched"}));
         }
         let mut scoped=app.clone();
-        scoped.store=scoped.store.for_agent(&agent_id).await?;
+        scoped.store=scoped.store.for_agent(&agent_id).await.context(failure::Step::AgentAbilities)?;
         let clean=A::strip(&args);
         let execution_id=pending["action_pending_id"].as_str().unwrap_or(&pending_id).to_owned();
         #[cfg(any(test,feature="test-support"))] if name=="test_owner_purchase" {

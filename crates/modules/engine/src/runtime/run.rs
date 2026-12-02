@@ -405,6 +405,18 @@ async fn notify_trigger_operators<S: ScopedStorage>(
 #[cfg(test)]
 mod assembly_failure_tests {
     use super::*;
+    /// A summary that outlives its time limit is a temporary failure that sent no effect: a
+    /// hard-limit fold queues a retry naming the limit instead of compacting for ever.
+    #[test]
+    fn a_timed_out_summary_queues_a_retry_naming_the_limit() {
+        let error = summary_timed_out(600);
+        let reason = "Context summary timed out after 600 s (summary_timeout_seconds)";
+        assert_eq!(error.to_string(), reason);
+        let mut run = json!({"failover_state": null});
+        super::super::failure::model_failure(&mut run, &error).expect("retry state");
+        assert_eq!(run["status"], "queued");
+        assert!(run["error"].as_str().unwrap_or_default().ends_with(reason));
+    }
     fn config() -> context_compaction::Config {
         serde_json::from_value(json!({"schema_version":1,"trigger_tokens":60000,
             "tail_tokens":2000,"summary_tokens":4000,"characters_per_token":4,
@@ -1095,8 +1107,9 @@ impl<
             tokens_for(request.envelope_bytes, config),
             summary_output,
         );
+        let time_limit = config.summary_timeout_seconds;
         tokio::spawn(async move {
-            let response = async {
+            let response = tokio::time::timeout(Duration::from_secs(time_limit), async {
                 let prepared =
                     crate::provider::CallDraft::new(&selection, input, tools, &sid, &instructions)
                         .with_reasoning_effort(effort.as_deref())
@@ -1116,8 +1129,9 @@ impl<
                 let response = app.provider.dispatch(ready, sender, cancel.clone()).await;
                 let _ = drain.await;
                 response
-            }
-            .await;
+            })
+            .await
+            .unwrap_or_else(|_| Err(summary_timed_out(time_limit)));
             match &response {
                 Ok(value) => match background_compaction::summary_text(value) {
                     Some(summary) => {
@@ -3961,13 +3975,17 @@ impl<
                     })
                     .await;
                     drop(dispatch_guard);
+                    let time_limit = compaction_config.summary_timeout_seconds;
                     let response = if let Some(value) = immediate {
                         value
                     } else {
                         tokio::select! {
                             biased;
                             _ = cancel.cancelled() => Err(anyhow!("Context summary cancelled")),
-                            result = &mut completion => result
+                            result = &mut completion => result,
+                            _ = tokio::time::sleep(Duration::from_secs(time_limit)) => {
+                                Err(summary_timed_out(time_limit))
+                            }
                         }
                     };
                     drop(completion);
@@ -4850,6 +4868,7 @@ impl<
                             run["failover_state"]["response_started"] = json!(false);
                             run["failover_state"]["uncertain_tool_effect"] = json!(false);
                         }
+                        super::failure::retry_answered(&mut run);
                         // The session stays on an alias that answered until its next reorder.
                         if let Some(stick) = super::failure::stick_to_save(&mut run) {
                             app.store
@@ -5233,6 +5252,17 @@ fn reply_trailer(
     }
     *text = shown;
     Ok(Some((items, status)))
+}
+
+/// A summary call that outlived `summary_timeout_seconds`. It is a temporary failure that
+/// sent no effect, so a hard-limit fold retries it like an unanswered model call and a
+/// background summary fails without stopping the run.
+fn summary_timed_out(seconds: u64) -> anyhow::Error {
+    crate::provider::typed_failure(
+        webagent_models::model_selection::FailureKind::Transient,
+        false,
+        format!("Context summary timed out after {seconds} s (summary_timeout_seconds)"),
+    )
 }
 
 /// Leave the compacting phase with a result row; `outcome` holds `summary` or `error`.

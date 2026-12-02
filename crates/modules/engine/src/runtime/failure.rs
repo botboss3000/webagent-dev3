@@ -139,11 +139,9 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
     // A switch to the next alias is silent: the activity group's retry row records it.
     run["error"] = match action {
         NextAction::Retry if auto_resume => json!(format!(
-            "Provider still failing; resuming automatically in {wait} s: {error}"
+            "{AUTO_RESUME}; resuming automatically in {wait} s: {error}"
         )),
-        NextAction::Retry => json!(format!(
-            "Transient provider failure; bounded retry: {error}"
-        )),
+        NextAction::Retry => json!(format!("{BOUNDED_RETRY}; bounded retry: {error}")),
         NextAction::Backup | NextAction::Terminal => Value::Null,
     };
     if action == NextAction::Terminal {
@@ -158,6 +156,22 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Start of the error a run carries while a same-model retry of its model call is queued.
+const BOUNDED_RETRY: &str = "Transient provider failure";
+/// Start of the error a run carries while an automatic resume of its model call is queued.
+const AUTO_RESUME: &str = "Provider still failing";
+
+/// Clear a queued retry's error once the retried model call answers, so a run that goes on
+/// to complete does not still say it is retrying; the activity's retry row keeps the record.
+pub fn retry_answered(run: &mut Value) {
+    if run["error"]
+        .as_str()
+        .is_some_and(|error| error.starts_with(BOUNDED_RETRY) || error.starts_with(AUTO_RESUME))
+    {
+        run["error"] = Value::Null;
+    }
 }
 
 /// The chat notice for a model that cannot be reached. It names no model, provider or
@@ -223,8 +237,12 @@ pub fn public_error(error: &str) -> &str {
     if error.starts_with("Retrying (") {
         return error.find("): ").map_or(error, |end| &error[..=end]);
     }
-    if error.starts_with("Transient provider failure") {
-        return "The model did not answer; retrying";
+    // A model retry error stays only while the retry is still to come ([`retry_answered`]).
+    if error.starts_with(BOUNDED_RETRY) {
+        return "The model did not answer; a retry is scheduled";
+    }
+    if error.starts_with(AUTO_RESUME) {
+        return "The model did not answer; an automatic resume is scheduled";
     }
     if USER_ERRORS.iter().any(|known| error.starts_with(known)) {
         error
@@ -593,7 +611,11 @@ mod tests {
         );
         assert_eq!(
             public_error("Transient provider failure; bounded retry: HTTP 503"),
-            "The model did not answer; retrying"
+            "The model did not answer; a retry is scheduled"
+        );
+        assert_eq!(
+            public_error("Provider still failing; resuming automatically in 60 s: HTTP 503"),
+            "The model did not answer; an automatic resume is scheduled"
         );
         assert_eq!(public_error("Cancelled by user"), "Cancelled by user");
         assert!(!needs_admin("Cancelled by user"));
@@ -604,6 +626,25 @@ mod tests {
             "Contact the administrator at ops@example.com."
         );
         assert_eq!(contact_administrator(None), "Contact the administrator.");
+    }
+
+    /// A retried call that answers leaves no "retrying" error on a run that then completes
+    /// (session f77e6ec7, 12-02); any other error stays.
+    #[test]
+    fn an_answered_retry_clears_only_its_own_error() {
+        for queued in [
+            "Transient provider failure; bounded retry: Bridge client stopped responding",
+            "Provider still failing; resuming automatically in 60 s: HTTP 503",
+        ] {
+            let mut run = json!({"error": queued});
+            retry_answered(&mut run);
+            assert!(run["error"].is_null(), "{queued}");
+        }
+        for kept in ["Cancelled by user", MODEL_UNREACHABLE, CONTEXT_LIMIT] {
+            let mut run = json!({"error": kept});
+            retry_answered(&mut run);
+            assert_eq!(run["error"], kept);
+        }
     }
 
     /// The operator detail of a repeated tool call id (long chat fault, 12-02) belongs to its
