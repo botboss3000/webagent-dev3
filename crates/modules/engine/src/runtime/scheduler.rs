@@ -444,6 +444,7 @@ impl<
                             &previous.revision_shadow,
                             previous.scheduler.max_active_runs,
                         );
+                        super::held_write::configure(previous.diagnostics.held_write_warn_ms);
                         if let Some(writer) = &writer {
                             writer.writer().configure(previous.scheduler.writer());
                         }

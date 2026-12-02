@@ -868,3 +868,56 @@ mod blocked_tests {
         assert!(blocked_summary("Resolve the existing run first").is_none());
     }
 }
+
+#[cfg(test)]
+mod admission_error_tests {
+    use super::admission_error;
+    use axum::http::StatusCode;
+    use sqlx::Connection;
+
+    /// Long chat fault (12-02): the admission write's database errors are only logged with
+    /// their database kind; the send route answers them as before. A pool timeout stays a
+    /// 503 asking for a retry.
+    #[test]
+    fn a_pool_timeout_is_still_answered_503_retry() {
+        let error = anyhow::Error::from(sqlx::Error::PoolTimedOut);
+        crate::store::participation::note_admission_database_error(&error);
+        let answer = admission_error(error);
+        assert_eq!(answer.0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(answer.1, "The server is busy; retry in a few seconds");
+    }
+
+    /// A database that stays locked (a real SQLite BUSY) stays a 500.
+    #[tokio::test]
+    async fn a_locked_database_is_still_answered_500() {
+        let root = tempfile::tempdir().unwrap();
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(root.path().join("locked.db"))
+            .create_if_missing(true)
+            .busy_timeout(std::time::Duration::ZERO);
+        let mut holder = sqlx::SqliteConnection::connect_with(&options)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE t(x)")
+            .execute(&mut holder)
+            .await
+            .unwrap();
+        let mut sender = sqlx::SqliteConnection::connect_with(&options)
+            .await
+            .unwrap();
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut holder)
+            .await
+            .unwrap();
+        let busy = sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut sender)
+            .await
+            .unwrap_err();
+        assert!(busy.to_string().contains("database is locked"), "{busy}");
+        let error = anyhow::Error::from(busy);
+        crate::store::participation::note_admission_database_error(&error);
+        let answer = admission_error(error);
+        assert_eq!(answer.0, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(answer.1, "Operation failed; check development logs");
+    }
+}

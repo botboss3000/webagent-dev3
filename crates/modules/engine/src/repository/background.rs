@@ -143,6 +143,7 @@ impl<
                 return Err(anyhow!("Task owner mismatch"));
             }
             let mut tx = self.pool.begin().await?;
+            let _held = crate::runtime::held_write::start("background_cas");
             if !matches!(task["status"].as_str(), Some("cancelled" | "failed")) {
                 crate::send_future(
                     self.chat.require_active_session(

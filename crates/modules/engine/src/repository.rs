@@ -536,6 +536,8 @@ impl<
                 None
             };
             let mut tx = self.pool.begin().await?;
+            // HELD-WRITE: diagnostics only (off by default; see runtime::held_write).
+            let held = crate::runtime::held_write::start("save_run");
             sqlx::query("UPDATE docs SET key=key WHERE key=?")
                 .bind(format!("run:{rid}"))
                 .execute(&mut *tx)
@@ -1121,6 +1123,7 @@ impl<
                 .execute(&mut *tx).await?;
             }
             tx.commit().await?;
+            drop(held);
             // T3: only a committed save is kept; the next run read costs one counter statement
             // while no other writer has moved the counter.
             if let Some((counter, stored)) = saved {
@@ -1339,6 +1342,7 @@ impl<
             // Read-then-write: take the write lock first, so a concurrent writer makes this wait
             // (busy_timeout) instead of failing with 'database is locked'.
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+            let held = crate::runtime::held_write::start("claim_run");
             let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
                 .bind(format!("run:{rid}"))
                 .fetch_optional(&mut *tx)
@@ -1422,6 +1426,7 @@ impl<
                 "generation":generation,"lease_epoch":epoch+1,"kind":"claimed"}))?)
             .execute(&mut *tx).await?;
             tx.commit().await?;
+            drop(held);
             *run = claimed;
             self.records.invalidate(&[format!("run:{rid}")]);
             Ok(true)
@@ -1449,6 +1454,7 @@ impl<
         epoch: i64,
     ) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
+        let _held = crate::runtime::held_write::start("renew_run_lease");
         // Reserve the SQLite writer before reading authority. Otherwise a queue
         // commit can stale this WAL snapshot and its later UPDATE fails with
         // BUSY_SNAPSHOT, which the lease watcher treats as lost ownership.

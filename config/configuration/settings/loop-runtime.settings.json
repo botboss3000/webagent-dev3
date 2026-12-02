@@ -409,6 +409,31 @@
       "min": 1,
       "max": 1000,
       "bounds": "validator"
+    },
+    {
+      "id": "loop.diagnostics.held_write_warn_ms",
+      "description": "Diagnostics only: warn in the loop log when an account database write lock is held at least this many milliseconds, naming only the function; 0 turns the timer off.",
+      "type": "integer",
+      "pointer": "/diagnostics/held_write_warn_ms",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "warn about long database writes",
+        "log write transactions held over a second",
+        "turn off the held write timer",
+        "find what holds the account database lock"
+      ],
+      "areas": [
+        "server",
+        "performance",
+        "diagnostics"
+      ],
+      "unit": "ms",
+      "min": 0,
+      "max": 60000,
+      "bounds": "validator",
+      "notes": "0 = off (the default): no clock read per transaction. Changes no transaction; a message send waits up to 5 s for this lock before it fails."
     }
   ],
   "excluded": {

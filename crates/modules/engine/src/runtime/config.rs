@@ -271,6 +271,14 @@ impl Sampling {
         }
     }
 }
+/// Loop diagnostics that change no behaviour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Diagnostics {
+    /// Warn when an account-database write transaction holds its lock at least this many
+    /// milliseconds (`runtime::held_write`); 0 = off (no timing at all), at most 60,000.
+    pub held_write_warn_ms: u64,
+}
 /// Revision shadow sampling settings. Only the shadow's own reads and comparison are skipped;
 /// no access decision depends on them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -323,6 +331,9 @@ pub struct Config<C: SchemaCatalog = UnboundSchemas> {
     /// A missing section takes the defaults.
     #[serde(default)]
     pub revision_shadow: RevisionShadow,
+    /// A missing section takes the defaults (every diagnostic off).
+    #[serde(default)]
+    pub diagnostics: Diagnostics,
 }
 // Bootstrap only. Once present, the validated data file is the sole authority.
 impl<C: SchemaCatalog> Default for Config<C> {
@@ -363,6 +374,7 @@ impl<C: SchemaCatalog> Default for Config<C> {
                 modules: BTreeMap::new(),
             },
             revision_shadow: RevisionShadow::default(),
+            diagnostics: Diagnostics::default(),
         }
     }
 }
@@ -385,6 +397,9 @@ impl<C: SchemaCatalog> Config<C> {
         self.policy()?;
         if self.scheduler.background_rescan_interval_ms == 0 {
             bail!("Background rescan interval must be positive");
+        }
+        if self.diagnostics.held_write_warn_ms > super::held_write::MAX_WARN_MS {
+            bail!("Invalid held write warning threshold");
         }
         if !self.revision_shadow.valid() {
             bail!("Invalid revision shadow sampling");

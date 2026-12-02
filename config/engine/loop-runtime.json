@@ -2,6 +2,9 @@
   "cache": {
     "context_budget_bytes": 16777216
   },
+  "diagnostics": {
+    "held_write_warn_ms": 0
+  },
   "context": {
     "max_context_bytes": 4194304,
     "model_profiles": {}

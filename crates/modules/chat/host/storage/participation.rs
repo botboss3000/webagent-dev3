@@ -1,5 +1,30 @@
 //! Persistent participation and follow-up admission share the conversation writer.
 use super::*;
+/// Log the database kind and driver text of a database error from the message admission
+/// write, without changing the error: its text, type and chain, and so the answer the send
+/// route gives, stay as they were. No account, agent or session id and no path.
+pub(crate) fn note_admission_database_error(error: &anyhow::Error) {
+    for cause in error.chain() {
+        if let Some(database) = cause.downcast_ref::<sqlx::Error>() {
+            let text = match database {
+                sqlx::Error::Database(_)
+                | sqlx::Error::Io(_)
+                | sqlx::Error::PoolTimedOut
+                | sqlx::Error::PoolClosed
+                | sqlx::Error::WorkerCrashed => database.to_string(),
+                _ => "other database error".into(),
+            };
+            tracing::warn!(
+                database = "account",
+                site = "admit_shared_message",
+                cause = %text,
+                "Message admission database error"
+            );
+            return;
+        }
+    }
+}
+
 #[cfg(test)]
 use crate::State;
 use webagent_chat::shared::participation_state as state;
@@ -332,7 +357,22 @@ impl Store {
             .invalidate(&self.context_cache_key(sid));
         Ok(current)
     }
+    /// Admit one message in the chat owner's account database. A database error from it is
+    /// logged with that database kind and returned unchanged (long chat fault, 12-02: two
+    /// sends failed with "database is locked" after the 5 s busy timeout, and the log did not
+    /// say which database).
     pub(crate) async fn admit_shared_message(
+        &self,
+        docs: Vec<(String, Value)>,
+        sid: &str,
+        kind: &str,
+        message: &Value,
+    ) -> Result<Value> {
+        self.admit_shared_message_in(docs, sid, kind, message)
+            .await
+            .inspect_err(note_admission_database_error)
+    }
+    async fn admit_shared_message_in(
         &self,
         docs: Vec<(String, Value)>,
         sid: &str,

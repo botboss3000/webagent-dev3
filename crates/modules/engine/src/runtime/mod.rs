@@ -25,6 +25,7 @@ pub mod critical_guard;
 pub mod failure;
 pub mod followup;
 pub mod health;
+pub mod held_write;
 pub mod images;
 pub mod keep_alive;
 pub mod lane;

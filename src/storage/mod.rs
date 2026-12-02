@@ -1565,6 +1565,8 @@ impl Store {
         // LOOP-CPU step counters ride in the same row, as `steps` (no extra statement).
         let mut counters = webagent_storage::pool::counters();
         counters["steps"] = webagent_engine::runtime::step_counters::snapshot();
+        // HELD-WRITE timer setting and counts (diagnostics; all zero while it is off).
+        counters["held_writes"] = webagent_engine::runtime::held_write::snapshot();
         sqlx::query("UPDATE loop_members SET counters=? WHERE idx=? AND owner=?")
             .bind(counters.to_string())
             .bind(member.index)
