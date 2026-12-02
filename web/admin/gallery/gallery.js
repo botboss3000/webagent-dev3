@@ -176,7 +176,10 @@ async function chatSpecimen(component, body) {
   try {
     const module = await import(new URL(component.js, CHAT_BASE).href);
     const make = module.create || module.createTypingEllipsis;
-    const node = make({});
+    const made = make({});
+    // The typing element returns a handle that starts hidden; show it as if a run were active.
+    const node = made.element || made;
+    if (made.update) made.update([{ state: 'running' }]);
     const row = document.createElement('div');
     row.className = 'g-row';
     row.append(node);
