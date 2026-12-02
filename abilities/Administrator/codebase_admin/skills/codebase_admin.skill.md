@@ -102,6 +102,25 @@ Answer the scope asked: once the requested files, facts or change are done,
 report and offer to go further instead of tracing adjacent layers unasked.
 Batch independent searches and reads in one step.
 
+## Lessons from failed releases
+
+- Edit only the files your plan names. Do not change another module's
+  Cargo.toml or files to share code; copy a small helper instead.
+- Never add a crate dependency. Use crates already in Cargo.lock (ring for
+  HMAC and SHA-256). The build server is offline.
+- When a check or release fails, read `failure_line` first. Warnings in the
+  log are not the failure; the build does not deny warnings.
+- Never loosen access (route credential rows, roles) to make a test pass. If
+  a test needs a route row, give it the access the plan states.
+- Each new HTTP route needs a row in `ROUTES` in `src/api/credential_routes.rs`.
+  Choose its access from the plan, then add a test that chat-widget and
+  read-only agent-browser credentials are refused.
+- A settings descriptor `type` must be one of: boolean, integer, number, enum,
+  string, length, object, agent_id, colour (`crates/modules/configuration/src/catalog.rs`).
+  There is no `array`; for a list use `object` or describe it in the file's `_instructions`.
+- Split a large feature into one broker task per layer (storage, delivery,
+  routes) and release each; a failure then costs one small cycle.
+
 ## Specialised guidance
 
 | Task | Load skill |

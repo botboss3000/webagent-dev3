@@ -145,7 +145,9 @@ edits are preserved, then abandon it.
 When a release did not promote, `status` says what to do: a source conflict report
 names the paths (`conflicts`) and `unblock: "reopen"`; any other failed release that
 promoted nothing shows `promoted: false`. Reopen, re-apply your edits onto current
-source, then finish; or abandon to free every claim in one call.
+source, then finish; or abandon to free every claim in one call. A release that failed
+before any deployment is reopened with `reopen`, which keeps its draft and claims (claims
+only within the broker's grace window); do not restart it with a new `broker_id`.
 
 An uncertain release whose effects started holds the whole release queue until it is
 reconciled, and as an administrator you can reconcile your own: `reconcile` with
