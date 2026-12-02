@@ -23,7 +23,8 @@
       "cache_timeout_minutes": 60,
       "name": "deepseek-v4.1-flash-free (free)",
       "input": ["text", "image"],
-      "context": 256000
+      "context": 200000,
+      "max_output": 32000
     },
     {
       "id": "opencode-go/beam-free",
