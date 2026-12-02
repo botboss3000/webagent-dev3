@@ -20,8 +20,8 @@ Measured against every `*.tool.json` under `abilities/` (295 total). A tool coun
 
 | Status | Count | Share |
 | --- | --- | --- |
-| Fully converted (bare + hints + skill) | 57 | 19.3% |
-| Partially converted (bare schema, no hints) | 205 | 69.5% |
+| Fully converted (bare + hints + skill) | 58 | 19.7% |
+| Partially converted (bare schema, no hints) | 204 | 69.2% |
 | Not started (property descriptions remain) | 33 | 11.2% |
 | **Total tools** | **295** | 100% |
 
@@ -29,7 +29,7 @@ Partial breakdown by ability (bare schema present, hints missing):
 
 | Ability | Partial |
 | --- | --- |
-| Core | 96 |
+| Core | 95 |
 | Commerce | 39 |
 | Administrator | 26 |
 | Memory | 17 |
@@ -46,13 +46,14 @@ Not-started breakdown by ability (property descriptions still present):
 | Memory | 10 |
 | Web | 1 |
 
-## Index of fully converted tools (57)
+## Index of fully converted tools (58)
 
 ### Administrator (2)
 build_work, file_read
 
-### Core (4)
-change_agent_setting, change_app_setting, change_user_setting, find_setting
+### Core (5)
+change_agent_setting, change_app_setting, change_user_setting, find_setting,
+recall_compacted
 
 ### Developer (49)
 cf_d1_read, cf_d1_write, cf_dns_write, cf_kv_read, cf_kv_write, cf_pages_delete,
@@ -105,6 +106,8 @@ abilities/Web/browser_extension: browser_extension_action
   says how to continue), condensed skill. Recounted from the tree, which also moved
   `gh_repo_create` and `gl_repo_create` to fully converted and six other tools from not
   started to partial.
+- 2026-12-02: `recall_compacted` — `limit_chars` hint (at most 4096 characters; page on with
+  `offset_chars`), so the over-limit rejection says how to continue; one skill line.
 
 ## Releasing a converted tool: full rebuild for the API
 

@@ -38,6 +38,11 @@
     "required": [],
     "additionalProperties": false
   },
+  "hints": {
+    "arguments": {
+      "limit_chars": "At most 4096 characters per call. To read more, call again with offset_chars set to the result's next_offset_chars while has_more is true."
+    }
+  },
   "core": true,
   "effect": "read",
   "retention": {
