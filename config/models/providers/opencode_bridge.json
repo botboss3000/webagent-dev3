@@ -10,13 +10,15 @@
       "cache_timeout_minutes": 60,
       "name": "beam-free (free)",
       "input": ["text", "image"],
-      "context": 256000
+      "context": 1048576,
+      "max_output": 131072
     },
     {
       "id": "opencode/big-pickle",
       "name": "big-pickle (free)",
       "input": ["text", "image"],
-      "context": 256000
+      "context": 200000,
+      "max_output": 32000
     },
     {
       "id": "opencode/deepseek-v4.1-flash-free",
