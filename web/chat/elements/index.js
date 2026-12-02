@@ -176,6 +176,49 @@ async function start() {
   }
   await refresh();
 }
+// Opened groups far from the reading point hold nothing (user direction 12-02): one more than
+// FAR_MARGIN from the transcript's visible part is closed, its drawn rows and downloaded steps
+// dropped; opening it again downloads its steps. Closed groups never hold steps.
+const FAR_MARGIN='200% 0px';
+let far=null;
+/** Drops a group's downloaded steps; its counts stay for the head. */
+function forget(id){const summary=summaries.get(id);if(summary){summary.events=undefined;summary.rows=undefined;}}
+/** Runs `change` with the first visible message kept at the same pixel: a group released above
+ *  the reading point shrinks, and browsers without scroll anchoring (iOS Safari) would jump. */
+function keepPlace(change) {
+  const scroller=container?.closest('#chat-messages');
+  if(!scroller){change();return;}
+  const top=scroller.getBoundingClientRect().top;
+  const ref=[...container.children].find(node=>node.dataset.publicId && node.getBoundingClientRect().bottom>top);
+  const before=ref?.getBoundingClientRect().top;
+  change();
+  if(ref?.isConnected)scroller.scrollTop+=ref.getBoundingClientRect().top-before;
+}
+/** Closes and empties an opened group or folded cluster that scrolled far away, keeping the
+ *  reader's place. Closing runs the group's toggle handler, whose history release pops one
+ *  identical back marker (web/shell/history-back.js), so no navigation happens. */
+function releaseFar(element) {keepPlace(()=>releaseNow(element));}
+function releaseNow(element) {
+  if(element.classList.contains('v3-activity-cluster')) {
+    element.open=false;element._transcript?.release();
+    for(const id of element._memberIds||[])forget(id);
+    return;
+  }
+  for(const [id,entry] of nodes) if(entry.element===element) {entry.release();forget(id);return;}
+}
+/** Watches a group or cluster while it is open; the transcript scroller is the frame. */
+function watchOpening(element) {
+  element.addEventListener('toggle',()=>{
+    if(!element.open){far?.unobserve(element);return;}
+    if(typeof IntersectionObserver!=='function')return;
+    const root=container?.closest('#chat-messages')||null;
+    if(!far || far.root!==root) {
+      far?.disconnect();
+      far=new IntersectionObserver(entries=>{for(const seen of entries)if(!seen.isIntersecting && seen.target.open)releaseFar(seen.target);},{root,rootMargin:FAR_MARGIN});
+    }
+    far.observe(element);
+  });
+}
 // Progress-pill state at the last paint, so a poll repaints when the pill toggles.
 let paintedProgress=null;
 // Place groups after matching public-message anchors and refresh labels from summary state.
@@ -195,6 +238,7 @@ function paint() {
       const transcript=createMiniTranscript(),id=summary.id;
       // Expanding is the only path that downloads a group's events.
       entry=createActivityGroup({transcript:{...transcript,open(){transcript.open();if(!summaries.get(id)?.events)void loadEvents(id);}}});
+      watchOpening(entry.element);
       nodes.set(id,entry);
     }
     const node=entry.element,group=displayed(summary,publicState.runs||[]);
@@ -203,7 +247,8 @@ function paint() {
     if(anchor.nextSibling!==node) container.insertBefore(node,anchor.nextSibling);
     tails.set(summary.boundary_item_id,node);
   }
-  for(const [id,entry] of nodes) if(!keep.has(id)) {entry.dispose();nodes.delete(id);}
+  // A group whose message left the drawn window goes, and so do the steps it downloaded.
+  for(const [id,entry] of nodes) if(!keep.has(id)) {far?.unobserve(entry.element);entry.dispose();nodes.delete(id);forget(id);}
   cluster(shown,progressActive,nodes.get(lastGroup?.id)?.element);
   if(ellipsis && container.lastElementChild!==ellipsis.element)container.append(ellipsis.element);
   app._reLandAnchor?.();
@@ -222,7 +267,7 @@ function cluster(shown,active,lastNode) {
       // One disclosure and one scroller: members render inside this transcript, never beside it.
       element=createActivityGroup({transcript:{...transcript,
         open(){transcript.open();for(const id of element._memberIds||[])if(!summaries.get(id)?.events)void loadEvents(id);}}}).element;
-      element.classList.add('v3-activity-cluster');element._transcript=transcript;
+      element.classList.add('v3-activity-cluster');element._transcript=transcript;watchOpening(element);
       element.addEventListener('toggle',paint);clusters.set(key,element);
     }
     if(members[0].previousSibling!==element)container.insertBefore(element,members[0]);
@@ -277,7 +322,7 @@ function cluster(shown,active,lastNode) {
 function stopActivity() {
   ++generation;enabled=false;busy=false;pending=false;clearTimeout(timer);timer=0;
   lastSeq=null;nextAllowed=0;runSignature=null;savedSignature='';
-  summaries=new Map();requested=new Set();cursor=null;sampleShown=false;
+  summaries=new Map();requested=new Set();cursor=null;sampleShown=false;far?.disconnect();far=null;
   for(const entry of nodes.values())entry.dispose();nodes.clear();
   for(const element of clusters.values()){element._transcript?.dispose();element.remove();}clusters.clear();
   for(const node of container?.querySelectorAll('.v3-cluster-member')||[])node.classList.remove('v3-cluster-member','v3-cluster-hidden');

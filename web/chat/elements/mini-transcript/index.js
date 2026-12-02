@@ -149,6 +149,9 @@ export function createMiniTranscript() {
   return {element,update,render,open,close,
     // Let alternate triggers reuse exactly this transcript surface.
     toggle(){element.hidden?open():close();},
+    // Close and drop the drawn rows and the data behind them, keeping the element: a group far
+    // from the reading point holds nothing, and opening it again redraws from fresh data.
+    release(){element.hidden=true;owner._transcript?.dispose();owner._transcript=null;element.replaceChildren();group=null;merged=null;},
     // Release resize observers and full-view state when the owning session ends.
     dispose(){owner._transcript?.dispose();element.remove();group=null;merged=null;}};
 }

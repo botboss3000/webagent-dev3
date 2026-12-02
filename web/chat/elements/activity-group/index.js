@@ -237,6 +237,9 @@ export function createActivityGroup({transcript}) {
     diffs._events=group.events;renderDiffs(diffs,group.events);
   }
   return {element:node,update,
+    // Close a group far from the reading point and drop what its transcript drew; the toggle
+    // handler above releases its history entries. Opening it again redraws from fresh data.
+    release(){node.open=false;transcript.release?.();},
     // Remove the listener and all transcript-owned resources on session teardown.
     // Teardown drops every claim this group still holds, so the next session starts clean.
     dispose(){for(const row of [...toolBacks.keys()])releaseTool(row);const release=groupBack;groupBack=null;release?.();if(popAnchor && diffs.contains(popAnchor))hidePop();node.removeEventListener('toggle',toggle);transcript.dispose();node.remove();}};
