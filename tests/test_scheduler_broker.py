@@ -39,6 +39,16 @@ class SchedulerBrokerTests(unittest.TestCase):
         shutil.rmtree(Path(item["workspace_path"]).parent,ignore_errors=True)
         with self.broker.scheduler.store.transaction()as db:db.execute("UPDATE tasks SET state=? WHERE id=?",(state,item["key"]))
         return item["key"]
+    def test_refused_ownership_fence_names_the_values_one_retry_needs(self):
+        item=self.begin("fence-values-task");value=self.broker.scheduler.store.get(item["key"])
+        current="expected_revision=%d expected_epoch=%d"%(value["revision"],value["epoch"])
+        reserve={"action":"reserve","task_id":item["task_id"],"paths":["README.md"]}
+        with self.assertRaisesRegex(ValueError,"revision and epoch required: also send "+current):
+            self.call("build_work",{**reserve,"request_id":"fence-missing"})
+        with self.assertRaisesRegex(ValueError,"Stale ownership revision or epoch: this task is now at "+current):
+            self.call("build_work",{**reserve,"request_id":"fence-stale","expected_revision":value["revision"]+7,"expected_epoch":value["epoch"]})
+        result=self.call("build_work",{**reserve,"request_id":"fence-retry","expected_revision":value["revision"],"expected_epoch":value["epoch"]})
+        self.assertTrue(result["acquired"])
     def test_registry_trim_forgets_only_finished_pruned_tasks(self):
         """Old finished tasks leave both registries; open, tree-holding and newest-kept tasks stay."""
         scheduler=self.broker.scheduler;scheduler.registry_keep=1

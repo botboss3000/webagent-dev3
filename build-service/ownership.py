@@ -20,6 +20,16 @@ COMPONENT_CRATES={
 def canonical(value):
     """Bind retry receipts to their exact normalized request."""
     return json.dumps(value,sort_keys=True,separators=(",",":"))
+def current_fence(value):
+    return "expected_revision=%d expected_epoch=%d"%(value["revision"],value["epoch"])
+
+def stale(value):
+    """A refused fence names the task's current values, so one corrected retry succeeds."""
+    return ValueError("Stale ownership revision or epoch: this task is now at "+current_fence(value)+". Retry once with those two values.")
+
+def unfenced(value):
+    return ValueError("Expected ownership revision and epoch required: also send "+current_fence(value)+" (this task's current values).")
+
 def source_path(value):
     """Accept source-relative reservations, excluding state and traversal."""
     if not isinstance(value,str)or len(value)>240 or not re.fullmatch(r"[A-Za-z0-9_./-]+",value):
@@ -303,7 +313,7 @@ class Ownership:
         """Fence stale owners and generations before any reservation or completion mutation."""
         value=self.get(task,db)
         if value["owner"]!=owner:raise PermissionError("Task owner mismatch")
-        if value["revision"]!=revision or value["epoch"]!=epoch:raise ValueError("Stale ownership revision or epoch")
+        if value["revision"]!=revision or value["epoch"]!=epoch:raise stale(value)
         return value
     def update(self,db,value,**changes):
         """Advance one CAS revision and append an audit event in the same transaction."""

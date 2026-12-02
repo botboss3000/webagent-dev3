@@ -1414,6 +1414,48 @@ class BuildTests(unittest.TestCase):
                 "expected_inputs_sha256": digest})
         self.assertEqual("stale", stale["status"])
 
+    def test_dependency_miss_names_the_changed_lines_and_the_full_next_step(self):
+        miss = host.executor_module.DEPENDENCY_MISS + ": " + "9" * 64 + "; run build_work action=check check=dependencies"
+        self.runner.blob = context(extra={"v3/crates/a/Cargo.toml": "[dependencies]\nhmac = \"0.12\"\n"})
+        task = self.call("v3_build_work", {"action": "begin", "task_id": "dependency-task",
+            "summary": "Check", "mode": "isolated"})
+        Path(task["workspace_path"], "crates/a/Cargo.toml").write_text("[dependencies]\nring.workspace = true\n")
+        digest = host.context_digest(host.release.snapshot(Path(task["workspace_path"]).parent,
+            host.TASK_CONTEXT, host.context_digest))[0]
+        with patch.object(self.runner, "cargo_task", side_effect=ValueError(miss), create=True):
+            result = self.call("v3_cargo_task", {"task_id": "dependency-task", "task": "check",
+                "expected_inputs_sha256": digest})
+        self.assertEqual("failed", result["status"])
+        job = self.broker.jobs[result["job_id"]]
+        self.assertEqual("dependency", job["failure_kind"])
+        self.assertEqual("Offline dependency cache miss " + "9" * 12 + ": nothing was compiled or tested. Next: ask the "
+            "operator to run build_work action=check check=dependencies on this task (in-app agents cannot run it), "
+            "or undo the dependency change; then rerun your check. Changed by this task: crates/a/Cargo.toml: "
+            "-hmac = \"0.12\", +ring.workspace = true", job["reason"])
+
+    def test_dependency_changes_name_locked_crates_and_stay_bounded(self):
+        lock = '[[package]]\nname = "a"\nversion = "1.0.0"\ndependencies = [%s]\n'
+        added = '[[package]]\nname = "ring"\nversion = "0.17.0"\n'
+        self.assertEqual("Cargo.lock: +ring@0.17.0, a depends +ring -hmac", host.dependency_changes(
+            {"v3/Cargo.lock": lock % '"hmac"'}, {"v3/Cargo.lock": lock % '"ring"' + added}))
+        self.assertEqual("", host.dependency_changes({"v3/Cargo.lock": "x"}, {"v3/Cargo.lock": "x"}))
+        reason = host.dependency_miss_reason("miss", "x" * 5000)
+        self.assertEqual(600, len(reason))
+        self.assertIn("check=dependencies", reason[:300])
+        self.assertIn("changes no Cargo.toml", host.dependency_miss_reason("miss", ""))
+
+    def test_status_of_a_pending_job_tells_an_in_app_agent_not_to_poll(self):
+        pending = {"job_id": "j", "status": "running"}
+        with patch.object(self.broker, "handle", wraps=self.broker.handle) as handled:
+            handled.side_effect = lambda request: dict(pending)
+            request = {"name": "build_work", "trusted": self.trusted, "workspace": self.workspace}
+            read = {"action": "status", "job_id": "j"}
+            self.assertIn("Do not poll status again", self.broker.unified_build(request, read)["next"])
+            local = {**request, "trusted": {**self.trusted, "local_caller": True}}
+            self.assertNotIn("next", self.broker.unified_build(local, read))
+            pending["status"] = "completed"
+            self.assertNotIn("next", self.broker.unified_build(request, read))
+
     def test_isolated_tasks_release_in_order_while_other_work_remains_open(self):
         first = self.call("v3_build_work", {"action": "begin", "task_id": "isolated-one",
             "summary": "First", "mode": "isolated"})

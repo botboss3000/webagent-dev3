@@ -775,6 +775,44 @@ def new_cargo_crates(before, after, lock):
     """Crates that `after` adds to a dependency table without a path and that Cargo.lock does not already pin."""
     known=set(re.findall(r'^name = "([^"]+)"',lock,re.M));old=cargo_dependencies(before)
     return [name for name,path in cargo_dependencies(after).items()if name not in old and not path and name not in known]
+def dependency_file(name):
+    """A file whose bytes key the shared offline Cargo downloads (Executor.dependency_binding)."""
+    return name.endswith("/Cargo.toml")or name=="v3/Cargo.lock"or name.startswith("v3/.cargo/")
+
+def lock_packages(text):
+    """Map name@version to the dependency names Cargo.lock records for it."""
+    return {p["name"]+"@"+p["version"]:set(p.get("dependencies",()))for p in tomllib.loads(text).get("package",[])}
+
+def dependency_changes(before,after):
+    """Name the crates and manifest lines a task changed among the files that key the downloads."""
+    parts=[]
+    for name in sorted(set(before)|set(after)):
+        old,new=before.get(name,""),after.get(name,"")
+        if old==new:continue
+        changes=[]
+        if name=="v3/Cargo.lock":
+            try:
+                was,now=lock_packages(old),lock_packages(new)
+                changes=["+"+p for p in sorted(set(now)-set(was))]+["-"+p for p in sorted(set(was)-set(now))]
+                for package in sorted(set(was)&set(now)):
+                    moved=["+"+d for d in sorted(now[package]-was[package])]+["-"+d for d in sorted(was[package]-now[package])]
+                    if moved:changes.append(package.split("@")[0]+" depends "+" ".join(moved))
+            except (tomllib.TOMLDecodeError,KeyError,TypeError):changes=[]
+        if not changes:
+            changes=[line[0]+line[1:].strip()for line in difflib.unified_diff(old.splitlines(),new.splitlines(),lineterm="",n=0)
+                     if line[:1]in"+-"and not line.startswith(("+++","---"))and line[1:].strip()and not line[1:].lstrip().startswith("#")]
+        parts.append(name.removeprefix("v3/")+": "+(", ".join(changes)if changes else"comments or spacing only"))
+    return "; ".join(parts)
+
+def dependency_miss_reason(error,changes):
+    """The failed check's reason: the next step first, since notices quote only the start."""
+    key=re.search(r"[a-f0-9]{64}",error)
+    text=(executor_module.DEPENDENCY_MISS+(" "+key.group()[:12]if key else"")+": nothing was compiled or tested. Next: ask the operator to run "
+          "build_work action=check check=dependencies on this task (in-app agents cannot run it), or undo the dependency change; then rerun your check. ")
+    text+="Changed by this task: "+changes if changes else"This task changes no Cargo.toml, Cargo.lock or Cargo configuration."
+    # The job keeps only the last 600 characters of a reason; a longer list is cut at its end.
+    return text if len(text)<=600 else text[:597]+"..."
+
 def failure_fields(error,limit=5):
     """Return the bounded terminal cause: kind, failing test names and the first error line."""
     text=str(error)
@@ -6206,7 +6244,7 @@ class Broker:
         frozen=record.get("frozen") if record else None
         if not record:
             value=self.scheduler.ensure(item,trusted,workspace)
-            if type(args.get("expected_revision")) is not int or type(args.get("expected_epoch")) is not int or value["revision"]!=args["expected_revision"] or value["epoch"]!=args["expected_epoch"]:raise ValueError("Stale ownership revision or epoch")
+            if type(args.get("expected_revision")) is not int or type(args.get("expected_epoch")) is not int or value["revision"]!=args["expected_revision"] or value["epoch"]!=args["expected_epoch"]:raise scheduler_module.ownership.stale(value)
             active=[j for j in self.jobs.values()if j.get("ownership_id")==item["key"]and j["status"]in {"queued","running","interrupted","uncertain","needs_decision"}and not scheduler_module.unstarted_interruption(j)]
             if active:
                 job_id=args.get("frozen_job_id")
@@ -6383,7 +6421,13 @@ class Broker:
         def call(tool, arguments):
             return self.handle({**request, "name": tool, "arguments": arguments})
         if action == "status" and args.get("job_id"):
-            return call("v3_worker_job", {"job_id": args["job_id"]})
+            result = call("v3_worker_job", {"job_id": args["job_id"]})
+            # In-app agents are woken by the job's end notice; without saying so here they poll.
+            if not request["trusted"].get("local_caller") and result.get("status") in ("queued", "running"):
+                result = {**result, "next": "This job is still %s. Do not poll status again: a job this chat started "
+                    "or waits on posts its end notice here by itself, so end your turn or do other work. Only for "
+                    "a job this chat is not following, call action=wait with this job_id once." % result["status"]}
+            return result
         if action == "check":
             return call("v3_cargo_task", {"task_id": args.get("task_id"),
                 "task": args.get("check", "check"), "expected_inputs_sha256": args.get("expected_inputs_sha256"),
@@ -7030,6 +7074,13 @@ class Broker:
             status="completed"
         except Exception as error:
             log=scrub(str(error));status="cancelled"if isinstance(error,PermissionError)else"failed"
+            if root is not None and log.startswith(executor_module.DEPENDENCY_MISS):
+                job["failure_kind"]="dependency"
+                try:
+                    before_files,after_files=({name:body.decode("utf-8","replace")for name,(_,body)in release.entries(source,context_digest).items()if dependency_file(name)}
+                        for source in ((root/"baseline.tar").read_bytes(),blob))
+                    log=scrub(dependency_miss_reason(log,dependency_changes(before_files,after_files)))
+                except (OSError,ValueError,tarfile.TarError):pass  # keep the executor's own message
         finally:
             if hasattr(self.runner,"job_context"):self.runner.job_context.job=None;self.runner.job_context.event=None
         with self.lock:

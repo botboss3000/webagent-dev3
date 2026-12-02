@@ -42,6 +42,8 @@ RUSTFLAGS="-C debuginfo=0 -C link-arg=-fuse-ld=mold"
 TEST_STACK_BYTES=32*1024*1024
 # Suite and retained-binary replays run the whole workspace harness; parallel
 # test threads must stay a pinned recipe value so test_proof stays deterministic.
+# How a check that found no verified offline downloads begins its error; the broker rewrites it.
+DEPENDENCY_MISS="Offline dependency cache miss"
 # Single named tests (focused checks) keep one thread: parallelism is meaningless
 # there. Evidence: identical pass/fail/ignored counts at 1 vs 4 threads.
 # Sized for the 6-core/12-thread host (2026-11-01) with a 10-CPU budget. On the
@@ -991,9 +993,7 @@ class Executor:
             else:
                 persist({"decision":"miss","reason":"no_verified_dependency_entry","preparation_required":not prepare})
                 if not prepare:
-                    packages=tomllib.loads((source/"Cargo.lock").read_text()).get("package",[])
-                    required=[p["name"]+"@"+p["version"]for p in packages if p.get("source")][:8]
-                    raise ValueError("Offline dependency cache miss: "+key+"; unverified locked inputs: "+", ".join(required)+"; run build_work check=dependencies on this task before compilation")
+                    raise ValueError(DEPENDENCY_MISS+": "+key+"; run build_work action=check check=dependencies on this task before compilation")
                 # A compiler child can mutate its scratch. Fresh fetch never certifies old private bytes.
                 preserve_private()
                 log=self.phase(job,"dependency","dependency",source,output,["cargo","fetch","--locked"],"cargo-dependencies:rust1.90:fetch-v1",timeout,network=True)

@@ -743,8 +743,8 @@ class Scheduler:
             admin=action=="takeover"and self.broker.administrator(trusted)
             item=self.item(args,trusted,workspace,admin);value=self.store.get(item["key"])if admin else self.ensure(item,trusted,workspace)
             if self.pending(item["key"]):raise ValueError("Previous scheduler request requires recovery")
-            if type(args.get("expected_revision"))is not int or type(args.get("expected_epoch"))is not int:raise ValueError("Expected ownership revision and epoch required")
-            if value["revision"]!=args["expected_revision"]or value["epoch"]!=args["expected_epoch"]:raise ValueError("Stale ownership revision or epoch")
+            if type(args.get("expected_revision"))is not int or type(args.get("expected_epoch"))is not int:raise ownership.unfenced(value)
+            if value["revision"]!=args["expected_revision"]or value["epoch"]!=args["expected_epoch"]:raise ownership.stale(value)
             if action=="continue"and value["state"]not in {"owned","validating"}:raise ValueError("Recover editing ownership before continuation")
             record={"digest":digest,"state":"pending","request_id":args["request_id"],"task_key":item["key"],"value":value,"previous_job":item.get("job_id")}
             self.write_record(path,record)
@@ -896,7 +896,7 @@ class Scheduler:
             return {"task":{k:value[k]for k in ["id","label","state","epoch","revision","scopes"]}|{"session":self.session(value["id"]),"origin":self.origin(value["id"])},"jobs":[{"job_id":j["job_id"],"status":j["status"],"effects_started":live_effect(j)}for j in self.broker.jobs.values()if j.get("task_id")==item["task_id"]and j.get("user_id")==item["user_id"]and j.get("workspace")==item["workspace"]]}
         revision=args.get("expected_revision");epoch=args.get("expected_epoch")
         request="action-"+hashlib.sha256(ownership.canonical([owner,value["id"],args.get("request_id")]).encode()).hexdigest()
-        if type(revision)is not int or type(epoch)is not int:raise ValueError("Expected ownership revision and epoch required")
+        if type(revision)is not int or type(epoch)is not int:raise ownership.unfenced(value)
         if action=="clear_pending_requests":
             if set(args)!={"action","task_id","expected_revision","expected_epoch","reason","request_id"}:raise ValueError("Exact pending withdrawal request required")
             # Closed proposals may withdraw a queue request without reviving their lease.
@@ -919,7 +919,8 @@ class Scheduler:
                           f"task is {item.get('status')}, latest job {str(item.get('job_id'))[:8]} is {job.get('status')}; reopen needs a closed task whose release failed or was cancelled before any deployment effect, otherwise begin a new task")
                     raise ValueError("Cannot reopen: "+hint)
                 current=self.store.get(value["id"])
-                if current["owner"]!=owner or current["revision"]!=revision or current["epoch"]!=epoch:raise ValueError("Stale ownership revision or epoch")
+                if current["owner"]!=owner:raise PermissionError("Task owner mismatch")
+                if current["revision"]!=revision or current["epoch"]!=epoch:raise ownership.stale(current)
                 # The tree, baseline and any claims still held stay with the task; the next finish
                 # reuses verified compiler artifacts when the Rust inputs are unchanged.
                 failed=item.pop("job_id");item.setdefault("failed_jobs",[]).append(failed)
