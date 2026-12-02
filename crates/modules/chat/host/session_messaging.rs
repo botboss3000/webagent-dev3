@@ -815,7 +815,17 @@ pub(crate) async fn deliver_notices(app: &App) -> Result<()> {
                 continue;
             }
         };
-        prepared.message["context_content"] = json!(notice_context(&text));
+        let mut context = notice_context(&text);
+        // A notice that resumes a held queue after a failed run carries the same note as a
+        // user's message would, so the agent knows its last run ended unfinished.
+        let last_run = target.store.followup_last_run(&parent).await?;
+        if let Some(note) = last_run
+            .as_ref()
+            .and_then(api::message_admission::failed_run_note)
+        {
+            context = format!("{context}\n\n{note}");
+        }
+        prepared.message["context_content"] = json!(context);
         let (mut entry, mut docs) = crate::followup_queue::prepared_entry(prepared, "steer");
         // Structured rows let the chat show each notice as a compact activity row.
         let rows: Vec<Value> = notices

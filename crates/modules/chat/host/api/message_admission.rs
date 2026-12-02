@@ -108,6 +108,29 @@ async fn admin_contact(app: &App, agent: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// One-time model note for the first message after the conversation's last run failed, or
+/// stopped on an error, with no uncertain write (that has its own recovery hold). The run's
+/// own failure never reaches the model, so without it the agent does not know its turn ended.
+pub(crate) fn failed_run_note(run: &Value) -> Option<String> {
+    let status = run["status"].as_str().unwrap_or_default();
+    let error = run["error"].as_str().filter(|error| !error.is_empty());
+    if run["uncertain"] == true || !(status == "failed" || (status == "stopped" && error.is_some()))
+    {
+        return None;
+    }
+    let reason = error.map_or(
+        "no reason recorded",
+        webagent_engine::runtime::failure::public_error,
+    );
+    Some(format!(
+        "[Host note: your previous run ended before it finished ({status}: {reason}), and \
+         nothing ran after it. Continue the task from where it stopped: check your task list, \
+         the last tool results and any broker job or background call it started (their notices \
+         arrive on their own), then carry on. Check a write whose result you did not see \
+         before repeating it.]"
+    ))
+}
+
 /// Admit one user message: queued behind live work, or as a new run. `body` may carry the
 /// server-set fields of `SERVER_FIELDS`.
 pub(crate) async fn send_message(
@@ -639,6 +662,15 @@ async fn prepare_message_inner(
         let note = super::session_stop::stopped_note(record);
         message["context_content"] = json!(format!("{content}\n\n{note}"));
     }
+    // A failed run told the agent nothing; the first message after it says how to continue.
+    let last_run = app.store.followup_last_run(id).await?;
+    if let Some(note) = last_run.as_ref().and_then(failed_run_note) {
+        let content = message["context_content"]
+            .as_str()
+            .unwrap_or(text)
+            .to_owned();
+        message["context_content"] = json!(format!("{content}\n\n{note}"));
+    }
     let stop_delivery = stop_record.map(|mut record| {
         record["delivered"] = json!(true);
         (stop_key, record)
@@ -844,6 +876,37 @@ pub(crate) async fn record_admitted_turn(app: &App, agent: &str, message_id: &Va
     };
     if let Err(error) = super::agent_members::record_turn(app, agent, message_id).await {
         tracing::warn!("Message limit log unavailable: {error:#}");
+    }
+}
+
+#[cfg(test)]
+mod failed_run_note_tests {
+    use super::failed_run_note;
+    use serde_json::json;
+
+    /// After a failed run (session f77e6ec7, 12-02) the next message tells the agent how to
+    /// go on; completed, cancelled, running and uncertain runs add nothing.
+    #[test]
+    fn only_a_failed_or_error_stopped_run_leaves_a_note() {
+        let failed = json!({"status":"failed",
+            "error":"Provider completed without a final reply; verify the selected model"});
+        let note = failed_run_note(&failed).unwrap();
+        assert!(note.contains("(failed: This agent needs its administrator's attention)"));
+        assert!(note.contains("Continue the task from where it stopped"));
+        assert!(!note.contains("verify the selected model"));
+        let stopped = json!({"status":"stopped","error":"The model is unreachable"});
+        assert!(failed_run_note(&stopped)
+            .unwrap()
+            .contains("(stopped: The model is unreachable)"));
+        for quiet in [
+            json!({"status":"completed"}),
+            json!({"status":"cancelled","error":"Cancelled by user"}),
+            json!({"status":"running"}),
+            json!({"status":"stopped"}),
+            json!({"status":"failed","uncertain":true,"error":"Tool outcome unknown"}),
+        ] {
+            assert_eq!(failed_run_note(&quiet), None, "{quiet}");
+        }
     }
 }
 
