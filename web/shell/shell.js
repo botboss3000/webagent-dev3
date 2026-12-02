@@ -222,7 +222,7 @@ function renderNav() {
         { iconName: 'hammer', label: 'Builds', href: '#/admin/builds' },
         { iconName: 'server', label: 'Host Admin', href: '#/admin/host-admin' },
         { iconName: 'chart', label: 'Session metrics', href: '#/session-metrics' },
-        { iconName: 'layers', label: 'Components', href: '/web/admin/gallery/index.html' },
+        { iconName: 'layers', label: 'Components', href: '#/admin/components' },
       ], { open: false }),
     );
   }
@@ -471,12 +471,7 @@ async function boot() {
   document.getElementById('sidebar-nav')?.addEventListener('click', (event) => {
     const item = event.target.closest('.nav-item');
     if (!item) return;
-    const href = item.dataset.href || '';
-    if (href.startsWith('/web/')) {
-      window.location.assign(href);
-      return;
-    }
-    window.location.hash = href;
+    window.location.hash = item.dataset.href || '';
   });
   window.addEventListener('hashchange', renderRoute);
   // A back press goes to the surfaces that claim one before anything else: the router

@@ -708,6 +708,69 @@ test('signed-out visitors get no Administrator group and no admin page', async (
   });
 });
 
+test('Components opens the gallery inside the panel', async () => {
+  await withPage(true, async ({ browser, origin }) => {
+    // A click that leaves the app drops the whole shell, so the marker below would vanish.
+    for (const [width, touch] of [[1280, false], [390, true]]) {
+      for (const light of [false, true]) {
+        const context = await browser.newContext({
+          viewport: { width, height: touch ? 844 : 900 },
+          hasTouch: touch,
+          isMobile: touch,
+        });
+        const page = await context.newPage();
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(String(error)));
+        page.setDefaultTimeout(8000);
+        await page.goto(`${origin}/web/index.html`, { waitUntil: 'load' });
+        await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
+        await page.waitForSelector('#sidebar-nav .nav-item', { state: 'attached' });
+        if (light) await page.evaluate(() => document.body.classList.add('light-mode'));
+
+        const hrefs = await page.$$eval('#sidebar-nav .nav-item', (nodes) => nodes.map((node) => node.dataset.href));
+        assert.deepEqual(hrefs.filter((href) => !href.startsWith('#')), [], `every sidebar item is an in-app route (${width}px, ${light ? 'light' : 'dark'})`);
+
+        if (touch) {
+          await page.click('#sidebar-button');
+          await page.waitForFunction(() => document.querySelector('#sidebar').getBoundingClientRect().x >= 0);
+        }
+        await page.locator('.nav-group-toggle', { hasText: 'Administrator' }).click();
+        await page.evaluate(() => {
+          window.__fixtureDocument = 'kept';
+        });
+        await page
+          .locator('#sidebar-nav .nav-item', { has: page.locator('.nav-label', { hasText: /^Components$/ }) })
+          .click();
+        await page.waitForSelector('#page-body .gallery-card', { state: 'attached' });
+
+        assert.ok(
+          page.url().startsWith(`${origin}/web/index.html#/admin/components`),
+          `the click stayed in the app (${page.url()})`,
+        );
+        assert.equal(await page.evaluate(() => window.__fixtureDocument), 'kept', 'the shell kept running');
+        assert.equal(await page.locator('#page-title').textContent(), 'Components', 'the header names the page');
+        assert.equal(
+          await page.locator('#sidebar-nav .nav-item[aria-current="page"] .nav-label').textContent(),
+          'Components',
+          'the item marks itself as the current page',
+        );
+        const cards = await page.locator('#page-body .gallery-card').count();
+        assert.ok(cards >= 5, `the gallery drew its cards in the panel (${cards})`);
+        assert.equal(
+          await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+          0,
+          'no sideways overflow',
+        );
+        if (touch) {
+          assert.equal(await page.evaluate(() => document.body.classList.contains('menu-open')), false, 'the drawer closed on the way');
+        }
+        assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);
+        await context.close();
+      }
+    }
+  });
+});
+
 test('a pull refreshes, and a longer pull runs the hard refresh', async () => {
   await withPage(true, async ({ browser, origin }) => {
     const context = await browser.newContext({

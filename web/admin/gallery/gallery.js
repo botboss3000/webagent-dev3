@@ -180,12 +180,19 @@ function card(component) {
   return article;
 }
 
-function boot() {
+/* Draws one card per component in the inventory into host: the one renderer behind both the
+   standalone gallery page and the Components page inside the app's panel. */
+export function mountGallery(host) {
   void installPress();
+  for (const component of components) host.append(card(component));
+}
+
+function boot() {
   const host = document.getElementById('gallery-grid');
   if (!host) return;
-  document.getElementById('gallery-count').textContent = String(components.length);
-  for (const component of components) host.append(card(component));
+  mountGallery(host);
+  const count = document.getElementById('gallery-count');
+  if (count) count.textContent = String(components.length);
 }
 
 if (document.readyState === 'loading') {

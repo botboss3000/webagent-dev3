@@ -86,3 +86,8 @@
     padding: 8px;
   }
 }
+
+/* Inside the app's panel the shell already pads the page, so the gallery adds none of its own. */
+.gallery-page.gallery-page-panel {
+  padding: 0;
+}
