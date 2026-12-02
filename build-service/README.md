@@ -41,7 +41,7 @@ the live checkout or containers by hand. All commands below run **on the server*
 - *In-app agents* use the WebAgent source tools: edits open a broker task
   automatically, and `build_work` finish, check and wait return at once with the job
   running as a background task. The agent ends its turn; a background notice wakes it
-  when the job ends and when a stage runs slow or stalls. The chat's Broker chip shows the
+  when the job ends and when a stage stalls. The chat's Broker chip shows the
   stages meanwhile (the same data as `buildctl progress`), and a completed release closes
   itself (commit and claim release, see above). The second Stop in the chat stops those
   notices but leaves the job running.
@@ -115,9 +115,9 @@ the next thing worth reporting, printing a status line and the stage tables:
 - `3` the job queued (naming the task and session it waits behind), its queue
   changed, it started, or a stage finished. It waits up to 2 min for a parallel
   partner to start so 3a and 3b show together.
-- `4` a running stage passed the high end of its normal range (p95, once 5 recent
-  jobs exist), then again every min(p95, 5 min) while it runs; or the live step
-  reported nothing for 15 min. Check that it is slow rather than stuck before relaunching.
+- `4` the live step reported nothing for 15 min, nothing started after a finished stage, or
+  a background item failed. A stage that is only slow, or a job that is only queued, does
+  not wake: the Builds page shows both against their normal range.
 Relaunch the same command after 3 or 4; it keeps its state under
 `~/.cache/webagent-buildctl/monitor/` so an event wakes it once. Run it as a
 background command so your harness wakes you when it exits; do not end your turn

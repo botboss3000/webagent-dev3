@@ -299,40 +299,17 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(code, 0); self.assertIn('"healthy": true', out)
         self.assertFalse((self.state / "job-1.json").exists())
 
-    def test_late_stage_and_stall_wake_with_four(self):
-        slow = {"stage": "release build", "id": "3b", "seconds": 700, "late": 600, "samples": 5}
-        code, out = self.run_monitor([self.progress(running=[slow])])
-        self.assertEqual(code, 4); self.assertIn("past its normal range", out)
-        # The same check-in does not wake twice; few samples only get the stall check.
-        code, _ = self.run_monitor([self.progress(running=[slow]), self.progress(status="failed")])
-        self.assertEqual(code, 1)
+    def test_stall_wakes_with_four_but_a_slow_stage_or_long_queue_does_not(self):
+        slow = {"stage": "release build", "id": "3b", "seconds": 5000, "late": 600, "samples": 30}
+        code, out = self.run_monitor([self.progress(running=[slow]), self.progress(status="failed")])
+        self.assertEqual(code, 1); self.assertNotIn("past its normal range", out)
+        self.state.joinpath("job-1.json").unlink(missing_ok=True)
+        queued = self.progress(status="queued", job_seconds=5000)
+        code, out = self.run_monitor([queued, self.progress(status="failed")])
+        self.assertEqual(code, 1); self.assertNotIn("still queued", out)
         stuck = {"stage": "compile tests", "id": "2", "seconds": 1000, "late": 600, "samples": 2}
         code, out = self.run_monitor([self.progress(running=[stuck], idle_seconds=901)], job="job-2")
         self.assertEqual(code, 4); self.assertIn("no progress for 901s", out)
-
-    def test_late_wakes_floor_at_a_minute_then_every_five(self):
-        tiny = {"stage": "deploy", "id": "2", "seconds": 30, "late": 5, "samples": 30}
-        code, _ = self.run_monitor([self.progress(running=[tiny]), self.progress(status="failed")])
-        self.assertEqual(code, 1)  # p95 5 s, but nothing before a minute
-        self.state.joinpath("job-1.json").unlink(missing_ok=True)
-        code, _ = self.run_monitor([self.progress(running=[dict(tiny, seconds=61)])])
-        self.assertEqual(code, 4)
-        code, _ = self.run_monitor([self.progress(running=[dict(tiny, seconds=200)]), self.progress(status="failed")])
-        self.assertEqual(code, 1)  # next check-in is at 6 minutes
-        code, _ = self.run_monitor([self.progress(running=[dict(tiny, seconds=361)])])
-        self.assertEqual(code, 4)
-
-    def test_queued_job_wakes_after_a_minute_then_every_five(self):
-        queued = lambda seconds: self.progress(status="queued", job_seconds=seconds)
-        code, _ = self.run_monitor([queued(30), queued(30), self.progress(status="failed")])
-        self.assertEqual(code, 1)
-        self.state.joinpath("job-1.json").unlink(missing_ok=True)
-        code, out = self.run_monitor([queued(61), queued(61)])
-        self.assertEqual(code, 4); self.assertIn("still queued after", out)
-        code, _ = self.run_monitor([queued(200), self.progress(status="failed")])
-        self.assertEqual(code, 1)
-        code, _ = self.run_monitor([queued(361)])
-        self.assertEqual(code, 4)
 
     def test_unresponsive_broker_backs_off_then_wakes_with_four_and_names_it(self):
         calls, pauses = [], []
