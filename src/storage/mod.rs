@@ -175,9 +175,21 @@ impl Store {
         webagent_storage::pool::set_connect_wait_ms(webagent_storage::settings::connect_wait_ms(
             &settings,
         )?);
+        // KEPT-COPIES: the counter-checked document cache's budget and per-record limit, given
+        // to the one cache this Store family shares (made with the administrator's plane below).
+        let kept_limits = (
+            webagent_storage::settings::kept_budget(&settings)?,
+            webagent_storage::settings::kept_record_limit(&settings)?,
+        );
         // Keep the administrator's original data path during migration.
         let mut admin_state =
             UserPlane::new(open_pool(&root.join("user_data/admin/admin.db"), true, true).await?);
+        admin_state
+            .context_cache
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .counted_records =
+            webagent_storage::cache::CountedRecords::with_limits(kept_limits.0, kept_limits.1);
         // The administrator's plane counts as a connected database and is never evicted.
         admin_state.slot = webagent_storage::pool::try_connected_slot().map(Arc::new);
         let mut user_states = HashMap::new();
@@ -1564,6 +1576,10 @@ impl Store {
     ) -> Result<()> {
         // LOOP-CPU step counters ride in the same row, as `steps` (no extra statement).
         let mut counters = webagent_storage::pool::counters();
+        // KEPT-COPIES: the limits this process's cache keeps to, beside its counters.
+        let (budget, record_limit) = self.kept_copy_limits();
+        counters["kept_copies"]["budget_bytes"] = json!(budget);
+        counters["kept_copies"]["record_limit_bytes"] = json!(record_limit);
         counters["steps"] = webagent_engine::runtime::step_counters::snapshot();
         // HELD-WRITE timer setting and counts (diagnostics; all zero while it is off).
         counters["held_writes"] = webagent_engine::runtime::held_write::snapshot();

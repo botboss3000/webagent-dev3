@@ -837,7 +837,8 @@ pub fn note_reopen() {
 }
 
 /// This process's slot counters (SLOT-COUNTERS) and the slot queue now: slots open, requests
-/// waiting, and waits refused with 503 at `connect_wait_ms` since start; `at` is when read.
+/// waiting, and waits refused with 503 at `connect_wait_ms` since start; the kept-copy cache's
+/// counters (`kept_copies`, [`crate::cache::kept_counters`]); `at` is when read.
 pub fn counters() -> serde_json::Value {
     let queue = connected_slots();
     let at = std::time::SystemTime::now()
@@ -850,6 +851,8 @@ pub fn counters() -> serde_json::Value {
         "open": max_connected_users().saturating_sub(queue.available()),
         "waiting": queue.waiting(),
         "wait_timeouts": queue.timeouts(),
+        // KEPT-COPIES: the counter-checked document cache, beside the slot counters.
+        "kept_copies": crate::cache::kept_counters(),
         "at": at,
     })
 }

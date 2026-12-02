@@ -827,6 +827,51 @@ fn account_pool_and_runtime_bounds_are_validated() {
     }
 }
 
+#[test]
+/// KEPT-COPIES: the kept-copy budget and per-record limit are validated in the storage settings,
+/// default to today's constants (4 MiB, 1 MiB) and the shipped file sets exactly those, so the
+/// release changes nothing until the file is edited.
+fn kept_copy_limits_are_validated_with_todays_defaults() {
+    let empty = settings::parse(b"{}").unwrap();
+    assert_eq!(settings::kept_budget(&empty).unwrap(), 4 * 1024 * 1024);
+    assert_eq!(settings::kept_record_limit(&empty).unwrap(), 1024 * 1024);
+    let shipped = settings::parse(
+        &std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../config/storage/storage-settings.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(settings::kept_budget(&shipped).unwrap(), 4 * 1024 * 1024);
+    assert_eq!(settings::kept_record_limit(&shipped).unwrap(), 1024 * 1024);
+    let raised = settings::parse(
+        br#"{"kept_copies":{"budget_bytes":67108864,"record_limit_bytes":2097152}}"#,
+    )
+    .unwrap();
+    assert_eq!(settings::kept_budget(&raised).unwrap(), 64 * 1024 * 1024);
+    assert_eq!(
+        settings::kept_record_limit(&raised).unwrap(),
+        2 * 1024 * 1024
+    );
+    // A budget below the default per-record limit lowers the default limit with it.
+    let small = settings::parse(br#"{"kept_copies":{"budget_bytes":524288}}"#).unwrap();
+    assert_eq!(settings::kept_record_limit(&small).unwrap(), 524288);
+    for bad in [
+        br#"{"kept_copies":{"budget_bytes":1000}}"#.as_slice(),
+        br#"{"kept_copies":{"budget_bytes":67108865}}"#.as_slice(),
+        br#"{"kept_copies":{"budget_bytes":"4M"}}"#.as_slice(),
+        br#"{"kept_copies":{"record_limit_bytes":1000}}"#.as_slice(),
+        br#"{"kept_copies":{"budget_bytes":1048576,"record_limit_bytes":2097152}}"#.as_slice(),
+    ] {
+        assert!(
+            settings::parse(bad).is_err(),
+            "{}",
+            String::from_utf8_lossy(bad)
+        );
+    }
+}
+
 /// The runtime starts with the live file's blocking-pool size, read before any live-file
 /// writer exists; with no live file it keeps the default.
 #[test]

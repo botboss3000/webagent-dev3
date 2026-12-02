@@ -62,7 +62,51 @@ pub fn parse(bytes: &[u8]) -> Result<Value> {
     connect_wait_ms(&value)?;
     max_blocking_threads(&value)?;
     deleted_session_retention_days(&value)?;
+    kept_record_limit(&value)?;
     Ok(value)
+}
+
+/// KEPT-COPIES: bytes of decoded, counter-checked documents one process keeps
+/// (`kept_copies.budget_bytes`, from [`crate::cache::DEFAULT_KEPT_RECORD_LIMIT`] up to
+/// [`crate::cache::MAX_KEPT_BUDGET`]); absence keeps [`crate::cache::DEFAULT_KEPT_BUDGET`].
+/// Serialized JSON bytes, not real memory: a decoded document takes several times that.
+pub fn kept_budget(settings: &Value) -> Result<usize> {
+    let Some(value) = settings.pointer("/kept_copies/budget_bytes") else {
+        return Ok(crate::cache::DEFAULT_KEPT_BUDGET);
+    };
+    value
+        .as_u64()
+        .and_then(|bytes| usize::try_from(bytes).ok())
+        .filter(|bytes| {
+            (crate::cache::MIN_KEPT_RECORD_LIMIT..=crate::cache::MAX_KEPT_BUDGET).contains(bytes)
+        })
+        .ok_or_else(|| {
+            anyhow!(
+                "storage-settings.json kept_copies.budget_bytes must be an integer from {} to {}",
+                crate::cache::MIN_KEPT_RECORD_LIMIT,
+                crate::cache::MAX_KEPT_BUDGET
+            )
+        })
+}
+
+/// KEPT-COPIES: the largest single document kept (`kept_copies.record_limit_bytes`, from
+/// [`crate::cache::MIN_KEPT_RECORD_LIMIT`] up to the budget); absence keeps
+/// [`crate::cache::DEFAULT_KEPT_RECORD_LIMIT`], or the budget when that is smaller.
+pub fn kept_record_limit(settings: &Value) -> Result<usize> {
+    let budget = kept_budget(settings)?;
+    let Some(value) = settings.pointer("/kept_copies/record_limit_bytes") else {
+        return Ok(crate::cache::DEFAULT_KEPT_RECORD_LIMIT.min(budget));
+    };
+    value
+        .as_u64()
+        .and_then(|bytes| usize::try_from(bytes).ok())
+        .filter(|bytes| (crate::cache::MIN_KEPT_RECORD_LIMIT..=budget).contains(bytes))
+        .ok_or_else(|| {
+            anyhow!(
+                "storage-settings.json kept_copies.record_limit_bytes must be an integer from {} to budget_bytes ({budget})",
+                crate::cache::MIN_KEPT_RECORD_LIMIT
+            )
+        })
 }
 
 /// The optional bound on account databases holding open connections at once

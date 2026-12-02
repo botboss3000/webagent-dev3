@@ -409,6 +409,10 @@ async fn fill(app: &App) -> Value {
             .await
             .unwrap_or_default();
     api_storage["counters"] = webagent_storage::pool::counters();
+    // KEPT-COPIES: the limits this process's cache keeps to, beside its counters.
+    let (budget, record_limit) = app.store.kept_copy_limits();
+    api_storage["counters"]["kept_copies"]["budget_bytes"] = json!(budget);
+    api_storage["counters"]["kept_copies"]["record_limit_bytes"] = json!(record_limit);
     // What each loop process recorded when it started (`loop_members.settings`) and its slot
     // counters as of its last report (`loop_members.counters`, every few seconds).
     let loop_storage = match sqlx::query_as::<_, (i64, Option<String>, Option<String>)>(

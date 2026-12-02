@@ -1,12 +1,56 @@
 //! Disposable caches. Runtime documents remain authoritative.
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-/// Largest decoded record kept by [`CountedRecords`], in serialized bytes.
-const COUNTED_RECORD_MAX: usize = 1024 * 1024;
-/// Bytes of decoded records one account keeps.
-const COUNTED_RECORDS_BUDGET: usize = 4 * 1024 * 1024;
+/// Default largest decoded record kept by [`CountedRecords`], in serialized bytes.
+pub const DEFAULT_KEPT_RECORD_LIMIT: usize = 1024 * 1024;
+/// Default bytes of decoded records one cache keeps. One cache serves every account of a Store
+/// family (`src/storage/mod.rs`: "Every user shares one retained-cache budget per Store
+/// family"), so this is in effect the process's budget.
+pub const DEFAULT_KEPT_BUDGET: usize = 4 * 1024 * 1024;
+/// Highest accepted budget (`storage-settings.json` `kept_copies.budget_bytes`): 64 MiB, the
+/// ceiling of the engine's context budget too. A decoded record takes about 3.5x (history) to
+/// 11x (small-field records) its JSON bytes (measured 12-02, session "API memory bound"), so
+/// this is already 224-704 MiB of real memory in one process.
+pub const MAX_KEPT_BUDGET: usize = 64 * 1024 * 1024;
+/// Lowest accepted per-record limit; highest is the budget in force.
+pub const MIN_KEPT_RECORD_LIMIT: usize = 64 * 1024;
+
+/// KEPT-COPIES counters since this process started, over every [`CountedRecords`] in it.
+/// Diagnostics only: relaxed atomics, read by the loop's counters row and the API's Capacity
+/// answer; nothing decides by them.
+static HITS: AtomicU64 = AtomicU64::new(0);
+static MISSES: AtomicU64 = AtomicU64::new(0);
+static STALE: AtomicU64 = AtomicU64::new(0);
+static INSERTS: AtomicU64 = AtomicU64::new(0);
+static EVICTIONS: AtomicU64 = AtomicU64::new(0);
+static TOO_LARGE: AtomicU64 = AtomicU64::new(0);
+static LARGEST: AtomicU64 = AtomicU64::new(0);
+static BYTES: AtomicU64 = AtomicU64::new(0);
+static ENTRIES: AtomicU64 = AtomicU64::new(0);
+
+/// This process's kept-copy counters (see [`HITS`] and below; the limits in force are each
+/// cache's own, [`CountedRecords::limits`]):
+/// `hits` (kept at the reader's counter), `misses` (nothing kept for the key), `stale` (kept at
+/// another counter), `inserts`, `evictions` (dropped for the budget), `too_large` (refused over
+/// the per-record limit), `largest_bytes` (largest record offered), and `bytes` / `entries`
+/// held now.
+pub fn kept_counters() -> Value {
+    let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+    serde_json::json!({
+        "hits": load(&HITS),
+        "misses": load(&MISSES),
+        "stale": load(&STALE),
+        "inserts": load(&INSERTS),
+        "evictions": load(&EVICTIONS),
+        "too_large": load(&TOO_LARGE),
+        "largest_bytes": load(&LARGEST),
+        "bytes": load(&BYTES),
+        "entries": load(&ENTRIES),
+    })
+}
 
 /// Decoded documents of one account database that have a write counter (session records,
 /// session modes and ability states, run records with their split input), each tagged with
@@ -17,11 +61,22 @@ const COUNTED_RECORDS_BUDGET: usize = 4 * 1024 * 1024;
 /// are added only from committed reads; nothing is reused by time. Lives inside the account's
 /// [`ContextCache`], so it goes with the account's pool (a replaced database file is opened
 /// as a new plane with an empty cache).
-#[derive(Default)]
 pub struct CountedRecords {
     entries: HashMap<String, CountedRecord>,
     weight: usize,
     clock: u64,
+    /// KEPT-COPIES: bytes this cache keeps and the largest single record it keeps (serialized
+    /// JSON bytes, +128 per entry), given at construction (`Store::open` from the storage
+    /// settings); never process statics, so concurrent tests cannot change each other's.
+    budget: usize,
+    record_limit: usize,
+}
+
+impl Default for CountedRecords {
+    /// Today's limits: [`DEFAULT_KEPT_BUDGET`] and [`DEFAULT_KEPT_RECORD_LIMIT`].
+    fn default() -> Self {
+        Self::with_limits(DEFAULT_KEPT_BUDGET, DEFAULT_KEPT_RECORD_LIMIT)
+    }
 }
 
 struct CountedRecord {
@@ -32,12 +87,35 @@ struct CountedRecord {
 }
 
 impl CountedRecords {
+    /// An empty cache keeping at most `budget` bytes and no record over `record_limit` (both
+    /// validated by `settings::kept_budget` / `settings::kept_record_limit`; the limit never
+    /// exceeds the budget).
+    pub fn with_limits(budget: usize, record_limit: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            weight: 0,
+            clock: 0,
+            budget,
+            record_limit: record_limit.min(budget),
+        }
+    }
+
+    /// The (budget, per-record limit) this cache keeps to.
+    pub fn limits(&self) -> (usize, usize) {
+        (self.budget, self.record_limit)
+    }
+
     /// The document `key` when it was cached at exactly `counter`.
     pub fn get(&mut self, key: &str, counter: i64) -> Option<Arc<Value>> {
-        let entry = self.entries.get_mut(key)?;
+        let Some(entry) = self.entries.get_mut(key) else {
+            MISSES.fetch_add(1, Ordering::Relaxed);
+            return None;
+        };
         if entry.counter != counter {
+            STALE.fetch_add(1, Ordering::Relaxed);
             return None;
         }
+        HITS.fetch_add(1, Ordering::Relaxed);
         self.clock = self.clock.wrapping_add(1);
         entry.stamp = self.clock;
         Some(entry.value.clone())
@@ -57,10 +135,13 @@ impl CountedRecords {
         let weight = serde_json::to_vec(&*value)
             .map(|bytes| bytes.len().saturating_add(128))
             .unwrap_or(usize::MAX);
-        if weight > COUNTED_RECORD_MAX {
+        LARGEST.fetch_max(weight as u64, Ordering::Relaxed);
+        let budget = self.budget;
+        if weight > self.record_limit {
+            TOO_LARGE.fetch_add(1, Ordering::Relaxed);
             return;
         }
-        while self.weight.saturating_add(weight) > COUNTED_RECORDS_BUDGET {
+        while self.weight.saturating_add(weight) > budget {
             let Some(victim) = self
                 .entries
                 .iter()
@@ -70,9 +151,13 @@ impl CountedRecords {
                 return;
             };
             self.remove(&victim);
+            EVICTIONS.fetch_add(1, Ordering::Relaxed);
         }
         self.clock = self.clock.wrapping_add(1);
         self.weight += weight;
+        INSERTS.fetch_add(1, Ordering::Relaxed);
+        BYTES.fetch_add(weight as u64, Ordering::Relaxed);
+        ENTRIES.fetch_add(1, Ordering::Relaxed);
         self.entries.insert(
             key.to_owned(),
             CountedRecord {
@@ -87,7 +172,17 @@ impl CountedRecords {
     pub fn remove(&mut self, key: &str) {
         if let Some(entry) = self.entries.remove(key) {
             self.weight -= entry.weight;
+            BYTES.fetch_sub(entry.weight as u64, Ordering::Relaxed);
+            ENTRIES.fetch_sub(1, Ordering::Relaxed);
         }
+    }
+}
+
+impl Drop for CountedRecords {
+    /// A dropped cache (a replaced Store family) gives its bytes and entries back to the gauges.
+    fn drop(&mut self) {
+        BYTES.fetch_sub(self.weight as u64, Ordering::Relaxed);
+        ENTRIES.fetch_sub(self.entries.len() as u64, Ordering::Relaxed);
     }
 }
 /// Disposable, bounded assembled context. SQLite checkpoints and interactions
@@ -209,6 +304,74 @@ mod tests {
         cache.insert("b".into(), 0, 0, 1, vec![json!("b".repeat(200))]);
         assert!(cache.weight <= cache.budget);
         assert!(cache.get("a", 1, 0).is_none());
+    }
+
+    /// KEPT-COPIES: every kind of answer and insert is counted. Other tests in this process
+    /// use kept copies at the same time, so the counters are compared as at-least deltas; the
+    /// limits are the defaults (no test changes them).
+    #[test]
+    fn kept_copy_answers_and_inserts_are_counted() {
+        let before = kept_counters();
+        let mut records = CountedRecords::default();
+        assert!(records.get("run:a", 1).is_none());
+        records.insert("run:a", 1, Arc::new(json!({"id":"a"})));
+        assert!(records.get("run:a", 1).is_some());
+        assert!(records.get("run:a", 2).is_none());
+        let big = json!({"input":"x".repeat(DEFAULT_KEPT_RECORD_LIMIT)});
+        records.insert("run:big", 1, Arc::new(big));
+        assert!(
+            records.get("run:big", 1).is_none(),
+            "over the per-record limit"
+        );
+        // Five records of about 900 kB do not fit 4 MiB together: the oldest give way.
+        for i in 0..5 {
+            let value = json!({"input":"y".repeat(900 * 1024)});
+            records.insert(&format!("run:{i}"), 1, Arc::new(value));
+        }
+        assert!(records.weight <= DEFAULT_KEPT_BUDGET);
+        let after = kept_counters();
+        let grew = |name: &str, by: u64| {
+            after[name].as_u64().unwrap() >= before[name].as_u64().unwrap() + by
+        };
+        assert!(grew("misses", 2), "{after}");
+        assert!(grew("hits", 1), "{after}");
+        assert!(grew("stale", 1), "{after}");
+        assert!(grew("inserts", 6), "{after}");
+        assert!(grew("too_large", 1), "{after}");
+        assert!(grew("evictions", 1), "{after}");
+        assert!(after["largest_bytes"].as_u64().unwrap() > DEFAULT_KEPT_RECORD_LIMIT as u64);
+        assert_eq!(
+            records.limits(),
+            (DEFAULT_KEPT_BUDGET, DEFAULT_KEPT_RECORD_LIMIT)
+        );
+    }
+
+    /// KEPT-COPIES: a cache keeps to the limits it was made with, not to any other cache's.
+    #[test]
+    fn a_kept_copy_cache_keeps_to_its_own_limits() {
+        let mut small = CountedRecords::with_limits(1024 * 1024, 200 * 1024);
+        let mut default = CountedRecords::default();
+        let record = |kb: usize| Arc::new(json!({"input":"z".repeat(kb * 1024)}));
+        small.insert("run:over", 1, record(250));
+        assert!(
+            small.get("run:over", 1).is_none(),
+            "over this cache's 200 kB limit"
+        );
+        default.insert("run:over", 1, record(250));
+        assert!(default.get("run:over", 1).is_some(), "the default keeps it");
+        for i in 0..6 {
+            small.insert(&format!("run:{i}"), 1, record(190));
+        }
+        assert!(small.weight <= 1024 * 1024);
+        assert!(
+            small.get("run:0", 1).is_none(),
+            "oldest gave way to the 1 MB budget"
+        );
+        assert!(small.get("run:5", 1).is_some());
+        assert_eq!(
+            CountedRecords::with_limits(1024, 4096).limits(),
+            (1024, 1024)
+        );
     }
 
     #[test]

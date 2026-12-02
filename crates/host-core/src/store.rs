@@ -108,12 +108,27 @@ impl StoreCore {
     /// Reset the shared disposable context cache, applying the limit to existing and future
     /// user handles alike. Database pools and active request copies are not covered.
     pub fn configure_cache(&self, contexts: usize) {
-        // Replaced wholesale, so a poisoned lock is simply rebuilt.
-        *self
+        // Replaced wholesale, so a poisoned lock is simply rebuilt. KEPT-COPIES: the kept-copy
+        // limits set at `Store::open` from the storage settings carry over.
+        let mut cache = self
             .context_cache
             .lock()
-            .unwrap_or_else(|error| error.into_inner()) = ContextCache::new(contexts);
+            .unwrap_or_else(|error| error.into_inner());
+        let (budget, record_limit) = cache.counted_records.limits();
+        *cache = ContextCache::new(contexts);
+        cache.counted_records =
+            webagent_storage::cache::CountedRecords::with_limits(budget, record_limit);
+        drop(cache);
         self.context_cache.clear_poison();
+    }
+
+    /// KEPT-COPIES: the (budget, per-record limit) of this Store family's kept-copy cache.
+    pub fn kept_copy_limits(&self) -> (usize, usize) {
+        self.context_cache
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .counted_records
+            .limits()
     }
 
     /// Qualify disposable context-cache entries by account so identical session IDs cannot collide.
