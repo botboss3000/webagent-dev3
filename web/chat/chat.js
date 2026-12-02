@@ -328,13 +328,19 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     showRow();
     if (!!active !== live) { live = !!active; void fetchRow(row.id); }
   }, { signal });
+  // The app lists every agent's sessions, so opening another agent's session mounts that agent's
+  // chat; a widget stays bound to the agent it was installed for and only has its own rows.
+  const startAgent = transport ? null : async (chosen, item) => {
+    if (chosen === agentId) { if (item.id !== host.dataset.session) await attach(item); return; }
+    await mountChat(host, mount, chosen, transport, item);
+  };
+  // Open a session row in this chat, in place: the shelf and the Sessions page both use it.
+  host.openSession = async (item) => {
+    if (item.id === host.dataset.session) return;
+    if (startAgent && item.agent_id && item.agent_id !== agentId) return startAgent(item.agent_id, item);
+    return attach(item);
+  };
   host.addEventListener('chat:session-shelf', (event) => {
-    // The app lists every agent's sessions, so choosing another agent's row mounts that agent's
-    // chat; a widget stays bound to the agent it was installed for and only has its own rows.
-    const startAgent = transport ? null : async (chosen, item) => {
-      if (chosen === agentId) { if (item.id !== host.dataset.session) await attach(item); return; }
-      await mountChat(host, mount, chosen, transport, item);
-    };
     void import('./session/shelf.js').then(({ openShelf }) => openShelf({
       agentId,
       current: host.dataset.session,
@@ -344,11 +350,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
       agents: transport ? null : () => request('/models/agents'),
       startAgent,
       agentMeta: meta,
-      select: (item) => {
-        if (item.id === host.dataset.session) return;
-        if (startAgent && item.agent_id && item.agent_id !== agentId) { void startAgent(item.agent_id, item); return; }
-        attach(item);
-      },
+      select: (item) => { void host.openSession(item); },
     }));
   }, { signal });
   // The More button: the open session's details (session/details.js), kept by session.js.

@@ -1,5 +1,5 @@
 // All sessions, moved from legacy main-panel/agents/pages/sessions/ (the old shell imports
-// mount.js from here). Until the new chat panel opens conversations, a session opens in /app.
+// mount.js from here). A chosen session opens in the chat, as the session shelf opens one.
 
 import { api } from '../../shell/api.js';
 import { mountPageAssets } from '../../shell/page-assets.js';
@@ -26,9 +26,24 @@ export async function start(mount) {
     roster: Array.isArray(agents) ? agents : agents.agents || [],
     getSessionId: () => null,
     isCurrent: () => true,
-    open: (id) => { window.location.href = '/app?session_id=' + encodeURIComponent(id) + '#/sessions'; },
+    open: (id) => openInChat(id),
     changed: () => window.dispatchEvent(new Event('v3:sessions-changed')),
   });
+}
+
+/**
+ * Open a session without reloading the app. The chat column mounts it in place (another agent's
+ * session remounts that agent's chat); a phone has no column, so its chat page opens the session.
+ */
+async function openInChat(id) {
+  const panel = document.getElementById('chat-panel');
+  if (window.matchMedia('(max-width: 800px)').matches || typeof panel?.openSession !== 'function') {
+    window.__webagentOpenSession = id;
+    window.location.hash = '#/chat';
+    return;
+  }
+  const data = await api('/sessions/' + encodeURIComponent(id));
+  await panel.openSession({ ...(data.session || {}), id });
 }
 
 /**

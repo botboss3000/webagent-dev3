@@ -1572,7 +1572,8 @@ async function _switchToSession(sessionId, agentId, { tab = null, title = null, 
   } finally {
     _setRowLoading(row, false);
   }
-  populateSessionSelect(app.currentUserId);
+  // The table stays as it is: opening a session changes nothing in the listing, and the chat
+  // keeps its own title and run state.
 
   // On mobile the tab-switch hides chat — reveal it so the user sees the session
   // they just clicked, mirroring how the Agents page shows chat on tap.
