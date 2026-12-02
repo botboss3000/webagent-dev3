@@ -317,10 +317,12 @@ class Helper:
         if action == "host_revert" and self.load(args["request_id"])["action"] == "broker_install":
             target = self.load(args["request_id"])
             self.require_idle()
+            # The health test checks that the restart lost or changed no job receipt.
+            before = self.jobs()
             self.restore_broker(self.state / "snapshots" / target["id"])
             target["reverted_by"] = request_id
             self.save(target)
-            return {"restored_release": target["result"]["previous_release"], "health": self.broker_health([])}
+            return {"restored_release": target["result"]["previous_release"], "health": self.broker_health(before)}
         if action == "broker_install":
             return self.install_broker(args, request_id, run)
         if action == "supervisor_update":

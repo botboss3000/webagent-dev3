@@ -459,6 +459,16 @@ class SupervisorTests(unittest.TestCase):
         # A failed install still resumes the broker.
         self.assertIn("resume", self.commands[-1])
 
+    def test_reverting_an_install_restores_the_previous_release_and_checks_health(self):
+        request, install = self.install()
+        target = self.helper.load(request["id"])
+        target.update(state="done", result=install())
+        self.helper.save(target)
+        result = self.helper.execute("host_revert", {"request_id": request["id"]}, "revert-1")
+        self.assertEqual(("/releases/old", True), (result["restored_release"], result["health"]["healthy"]))
+        self.assertIn("/releases/old", self.config.read_text())
+        self.assertEqual("revert-1", self.helper.load(request["id"])["reverted_by"])
+
     def test_busy_broker_and_bad_trees_are_refused(self):
         import json
         with self.assertRaisesRegex(ValueError, "tree"):
