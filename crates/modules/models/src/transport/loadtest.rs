@@ -3,7 +3,8 @@
 //! The user message since the last user turn programs the reply: each `TOOL <name> <json>`
 //! line is one tool call, made in order on successive model turns, and `REPLY <text>` is the
 //! final answer (default "OK"). `THINK <ms>` (at most 60 s) waits before each turn, to mimic
-//! model latency. Nothing leaves the server.
+//! model latency. Nothing leaves the server. Every call gets a fresh random id, as real
+//! providers do: the app refuses a chat history in which two tool calls share an id.
 use serde_json::{json, Value};
 
 /// Most a scripted turn may wait.
@@ -49,7 +50,7 @@ pub fn reply(body: &Value) -> (Value, std::time::Duration) {
     match tools.get(done) {
         Some((name, arguments)) => (
             json!({"role":"assistant","content":null,"tool_calls":[{
-                "id":format!("call_loadtest_{done}"),"type":"function",
+                "id":format!("call_loadtest_{done}_{}", uuid::Uuid::new_v4().simple()),"type":"function",
                 "function":{"name":name,"arguments":if arguments.is_empty() { "{}" } else { arguments }}}]}),
             wait,
         ),
@@ -68,6 +69,11 @@ mod tests {
             json!({"messages":[{"role":"system","content":"s"},{"role":"user","content":script}]});
         let (first, wait) = reply(&body);
         assert_eq!(wait, std::time::Duration::from_millis(5));
+        // The same script in a later run of the chat must not repeat the call id.
+        let (again, _) = reply(&body);
+        let id = |m: &Value| m["tool_calls"][0]["id"].as_str().unwrap().to_owned();
+        assert!(id(&first).starts_with("call_loadtest_0_"));
+        assert_ne!(id(&first), id(&again));
         assert_eq!(first["tool_calls"][0]["function"]["name"], "get_time");
         body["messages"]
             .as_array_mut()
