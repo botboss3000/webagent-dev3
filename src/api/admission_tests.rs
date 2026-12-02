@@ -645,6 +645,7 @@ async fn a_message_admitted_during_a_snapshot_is_in_it_or_the_next_poll() {
             let args = SnapshotArgs {
                 since: Some(since),
                 history_revision: Some(revision),
+                ..SnapshotArgs::default()
             };
             snapshot_query(State(app), Path(sid), Query(args))
                 .await

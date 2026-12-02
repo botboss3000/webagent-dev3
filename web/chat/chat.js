@@ -201,7 +201,8 @@ async function requestedSession() {
       return { id: redeemed.session_id };
     }
     if (id) {
-      const data = await api('/sessions/' + encodeURIComponent(id));
+      // Only the row (title, agent): the history is read once, when the chat attaches.
+      const data = await api('/sessions/' + encodeURIComponent(id) + '?view=summary');
       return { ...(data.session || {}), id };
     }
   } catch (error) {

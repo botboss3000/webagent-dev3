@@ -887,20 +887,21 @@ async fn phase3_http_tier_tools_and_agent_disable_reject_stale_approval() {
         .await
         .unwrap();
     assert_ne!(response.status(), StatusCode::OK);
-    assert_eq!(
-        router(app)
-            .oneshot(request(
-                &user_token,
-                "user-csrf",
-                "GET",
-                &format!("/api/v3/sessions/{sid}"),
-                Value::Null
-            ))
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::FORBIDDEN
-    );
+    // A disabled agent refuses the full snapshot and the open-time summary alike.
+    for path in [
+        format!("/api/v3/sessions/{sid}"),
+        format!("/api/v3/sessions/{sid}?view=summary"),
+    ] {
+        assert_eq!(
+            router(app.clone())
+                .oneshot(request(&user_token, "user-csrf", "GET", &path, Value::Null))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN,
+            "{path}"
+        );
+    }
 }
 
 #[tokio::test]

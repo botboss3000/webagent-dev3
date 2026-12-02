@@ -262,7 +262,7 @@ async function action(command, args) {
   await ensureAuthenticated();
   if (command === 'selectSession') {
     if (typeof args.sessionId !== 'string') throw Error('Session ID required');
-    const data = await request('/sessions/' + encodeURIComponent(args.sessionId));
+    const data = await request('/sessions/' + encodeURIComponent(args.sessionId) + '?view=summary');
     await root.attachChat({ ...(data.session || {}), id: args.sessionId });
     return { session_id: root.dataset.session };
   }

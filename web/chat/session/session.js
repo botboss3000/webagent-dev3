@@ -159,7 +159,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     canEdit: () => access.canSend(),
     canControl: () => access.canControl(),
     sendText: (text) => client.send(session.id, { text, attachment_ids: [], client_message_id: crypto.randomUUID() }),
-    openSession: async (id) => { const data = await request(`/sessions/${encodeURIComponent(id)}`); await surface.attachChat({ ...(data.session || {}), id }); },
+    openSession: async (id) => { const data = await request(`/sessions/${encodeURIComponent(id)}?view=summary`); await surface.attachChat({ ...(data.session || {}), id }); },
   });
   surface.chatDetails = details;
   applyExtras = (data) => {
@@ -239,7 +239,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   surface.chatHistory = createHistoryActions({
     client, keys, composer, getSession: () => session.id, getLastSeq: lastSeq, note,
     reopen: openClient,
-    openSession: async (id) => { const data = await request(`/sessions/${encodeURIComponent(id)}`); await surface.attachChat({ ...(data.session || {}), id }); },
+    openSession: async (id) => { const data = await request(`/sessions/${encodeURIComponent(id)}?view=summary`); await surface.attachChat({ ...(data.session || {}), id }); },
   });
   const stalled = setTimeout(() => {
     if (transcript.dataset.transcript === 'status') transcript.showStatus(`Still opening… (stuck ${opening})`);

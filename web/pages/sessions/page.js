@@ -42,7 +42,8 @@ async function openInChat(id) {
     window.location.hash = '#/chat';
     return;
   }
-  const data = await api('/sessions/' + encodeURIComponent(id));
+  // Only the row: the chat panel reads the history itself when it attaches.
+  const data = await api('/sessions/' + encodeURIComponent(id) + '?view=summary');
   await panel.openSession({ ...(data.session || {}), id });
 }
 

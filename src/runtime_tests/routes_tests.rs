@@ -382,6 +382,7 @@ async fn delta_snapshot_sends_new_and_recent_messages_only_for_the_held_revision
     let held = SnapshotArgs {
         since: Some(last),
         history_revision: Some(revision),
+        ..SnapshotArgs::default()
     };
     let Json(body) = snapshot_query(State(app.clone()), Path(sid.clone()), Query(held))
         .await
@@ -390,12 +391,74 @@ async fn delta_snapshot_sends_new_and_recent_messages_only_for_the_held_revision
     let stale = SnapshotArgs {
         since: Some(last),
         history_revision: Some(revision + 1),
+        ..SnapshotArgs::default()
     };
     let Json(body) = snapshot_query(State(app.clone()), Path(sid.clone()), Query(stale))
         .await
         .unwrap();
     assert_eq!(body["delta"], false);
     assert_eq!(body["messages"].as_array().unwrap().len(), 8);
+}
+
+/// One authenticated GET through the app router: status and JSON body (null when not JSON).
+async fn read_json(app: &App, path: &str, cookie: Option<&str>) -> (StatusCode, Value) {
+    let mut builder = Request::builder().uri(path);
+    if let Some(cookie) = cookie {
+        builder = builder.header("cookie", cookie);
+    }
+    let response = router(app.clone())
+        .oneshot(builder.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn summary_snapshot_returns_only_the_session_row_under_the_snapshot_guards() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let summary = format!("/api/v3/sessions/{sid}?view=summary");
+    // Signed out: refused before any session lookup, as the full snapshot is.
+    assert_eq!(
+        read_json(&app, &summary, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let token = uuid();
+    app.store
+        .put(
+            &format!("auth:{}", digest(&json!(token))),
+            &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
+        )
+        .await
+        .unwrap();
+    let cookie = format!("v3_session={token}");
+    let (status, body) = read_json(&app, &summary, Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    // The row only: no messages, runs or panels are read for it.
+    assert_eq!(
+        body.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["session"]
+    );
+    let (status, full) = read_json(&app, &format!("/api/v3/sessions/{sid}"), Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["session"], full["session"]);
+    assert_eq!(body["session"]["id"], sid);
+    // A chat this caller cannot see: the full snapshot's 404, not an empty row.
+    let missing = format!("/api/v3/sessions/{}?view=summary", uuid());
+    assert_eq!(
+        read_json(&app, &missing, Some(&cookie)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    // An unknown view is refused, never answered with the full snapshot.
+    let unknown = format!("/api/v3/sessions/{sid}?view=everything");
+    assert_eq!(
+        read_json(&app, &unknown, Some(&cookie)).await.0,
+        StatusCode::BAD_REQUEST
+    );
 }
 
 #[tokio::test]

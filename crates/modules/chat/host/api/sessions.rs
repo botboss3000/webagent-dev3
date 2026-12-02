@@ -401,10 +401,24 @@ pub(crate) async fn prepare_session_id(
 }
 /// A client that already holds this conversation at `history_revision` up to message `since`
 /// asks only for what is new; any other revision gets the full transcript.
+/// `view=summary` asks only for the session row (title, agent, counts), which is all a client
+/// needs to attach to a chat; any other value is refused.
 #[derive(Deserialize, Default)]
 pub(crate) struct SnapshotArgs {
     pub since: Option<i64>,
     pub history_revision: Option<u64>,
+    #[serde(default)]
+    pub view: SnapshotView,
+}
+/// How much of the conversation a snapshot read returns.
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum SnapshotView {
+    /// Messages, runs, panels and the session row.
+    #[default]
+    Full,
+    /// The session row only; no history is read or decrypted.
+    Summary,
 }
 /// Messages a delta snapshot always resends in full, because recent ones can still change
 /// in place (admission status, decorations) without a new sequence number.
@@ -432,6 +446,13 @@ pub(crate) async fn snapshot_query(
         app.store
             .shared_observe_audit(&id, crate::shared_chat::actor(&app))
             .await?;
+    }
+    // The same row the full snapshot carries as "session", after the same session lookup,
+    // access guard and observer audit, without reading the history.
+    if args.view == SnapshotView::Summary {
+        return Ok(Json(
+            json!({"session":app.store.session_read_summary(&id).await?}),
+        ));
     }
     let delta = args.since.filter(|_| {
         args.history_revision == Some(_session["history_revision"].as_u64().unwrap_or(0))
