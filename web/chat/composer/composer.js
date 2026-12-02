@@ -11,7 +11,6 @@ import { applyControlBoxes, boxHeight } from '../../components/control-box/contr
 const CONTROLS = {
   input: () => import('../controls/input/input.js'),
   attach: () => import('../controls/attach/attach.js'),
-  paste: () => import('../controls/paste/paste.js'),
   mode: () => import('../controls/mode/mode.js'),
   stop: () => import('../controls/stop/stop.js'),
   mic: () => import('../controls/mic/mic.js'),
