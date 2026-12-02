@@ -756,6 +756,25 @@ FAILURE_DRIFT_MARKERS=(
 FAILURE_TEST_MARKERS=("panicked at","test result: FAILED","failures:","has overflowed its stack","fatal runtime error")
 FAILURE_COMPILE_MARKERS=("error[E","error: could not compile","error: linking with","error: linking")
 FAILURE_LINE_MARKERS=FAILURE_COMPILE_MARKERS+("panicked at","fatal runtime error","has overflowed its stack")
+FAILED_RELEASE_REOPEN="This task's last release failed and nothing was deployed. Reopen it with build_work action=reopen (expected_revision, expected_epoch and request_id from build_work status); it keeps your draft and claims. Use broker_id=new only for separate work."
+CARGO_DEPENDENCY_TABLE=re.compile(r"\[(?:target\..+\.)?(?:dev-|build-)?dependencies(?:\.([A-Za-z0-9_-]+))?\]")
+
+def cargo_dependencies(text):
+    """Map each crate declared in a Cargo.toml dependency table to whether it is a path (workspace-internal) crate."""
+    deps,in_deps,table={},False,None
+    for line in text.splitlines():
+        stripped=line.strip()
+        if stripped.startswith("["):
+            match=CARGO_DEPENDENCY_TABLE.fullmatch(stripped);in_deps,table=bool(match),(match.group(1)if match else None)
+            if table:deps.setdefault(table,False)
+        elif in_deps and table and re.match(r"path\s*=",stripped):deps[table]=True
+        elif in_deps and not table and(key:=re.match(r"\"?([A-Za-z0-9_-]+)\"?\s*[.=]",stripped)):deps[key.group(1)]=deps.get(key.group(1),False)or bool(re.search(r"\bpath\s*=",stripped))
+    return deps
+
+def new_cargo_crates(before, after, lock):
+    """Crates that `after` adds to a dependency table without a path and that Cargo.lock does not already pin."""
+    known=set(re.findall(r'^name = "([^"]+)"',lock,re.M));old=cargo_dependencies(before)
+    return [name for name,path in cargo_dependencies(after).items()if name not in old and not path and name not in known]
 def failure_fields(error,limit=5):
     """Return the bounded terminal cause: kind, failing test names and the first error line."""
     text=str(error)
@@ -5233,6 +5252,9 @@ class Broker:
             # with them: chat notices quote only the first few hundred characters.
             if view.get("failing_tests"):
                 reason = "failing tests: " + ", ".join(view["failing_tests"]) + (". " + view["failure_line"] if view.get("failure_line") else "") + "\n" + reason
+            elif view.get("failure_line"):
+                # A compile error sits among warnings in the transcript tail: lead with the error line itself.
+                reason = "error: " + view["failure_line"] + "\n" + reason
             view["reason"] = reason
         preflight = self._queue_preflight(job, administrator) if log_cursor is None else None
         if preflight is not None:
@@ -5957,7 +5979,7 @@ class Broker:
             # A closed generation may return its exact committed receipt, never edit again.
             receipt=item.get("applies",{}).get(args.get("request_id"))if mutating else None
             if receipt and receipt.get("file_request_sha256")==hashlib.sha256(canonical(args)).hexdigest():return dict(receipt)
-            raise ValueError("task is no longer open; use a new Broker ID")
+            raise ValueError(FAILED_RELEASE_REOPEN if self.scheduler.failed_release(item) else "task is no longer open; use a new Broker ID")
         forwarded = {"task_id": task_id, "path": path}
         if name in ("file_list", "file_read"):
             forwarded.update({k: args[k] for k in ("offset", "limit") if k in args})
@@ -6024,6 +6046,11 @@ class Broker:
             if not isinstance(after, str): raise ValueError("file_write requires content or delete")
             if args.get("mode") == "append":
                 after = before + after
+        # Cargo cannot fetch a new crate here (the check runs offline), so refuse it at edit time instead of at build time.
+        lock_file = tree / "v3" / "Cargo.lock"
+        if path.rsplit("/", 1)[-1] == "Cargo.toml" and not delete:
+            added = new_cargo_crates(before, after, lock_file.read_text() if lock_file.is_file() else "")
+            if added: raise ValueError("Adding crate %s needs an online dependency refresh, which in-app tasks cannot do. Use a crate already in Cargo.lock (for example ring for HMAC/SHA-256, sha2), or ask the operator." % ", ".join(added))
         if len(after.encode()) > 1024 * 1024 or "\0" in after:
             raise ValueError("task write exceeds text bound")
         write_mode = args.get("mode")
@@ -7083,7 +7110,7 @@ class Broker:
             self.handle({**request,"name":"v3_build_work","arguments":{"action":"begin","task_id":target,"summary":summary,"mode":"isolated"}})
             item=self.work[key];item["broker_managed"]=True;self._save_work()
         replay=name in {"file_edit","file_write"}and receipt and rid in item.get("applies",{})
-        if (name in files or args.get("action")=="begin")and item["status"]!="open"and not replay:raise ValueError("Broker work is closed; use broker_id=new for separate work")
+        if (name in files or args.get("action")=="begin")and item["status"]!="open"and not replay:raise ValueError(FAILED_RELEASE_REOPEN if self.scheduler.failed_release(item) else "Broker work is closed; use broker_id=new for separate work")
         if args.get("action")=="begin"and item.get("summary")!=(args.get("summary")or"Isolated source work"):
             raise ValueError("Broker work summary changed; select new work explicitly")
         state["current"]=target;self.scheduler.write_record(path,state)

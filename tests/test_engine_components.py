@@ -137,6 +137,8 @@ class EngineTests(unittest.TestCase):
             control=importlib.util.module_from_spec(spec);spec.loader.exec_module(control)
             self.assertIn(worker.phase.call_args.args[1],control.PHASES)
             with self.assertRaisesRegex(ValueError,"src/mine.rs:7"):run("fmt",Mock(side_effect=failure(unrelated+"Diff in /build/src/mine.rs:7:\n-x\n+y\n")))
+            # The fmt diff ends with the instruction to apply it through file_edit, which survives the broker's tail cut.
+            with self.assertRaisesRegex(ValueError,"-x\n\\+y\nApply these exact changes with file_edit; rustfmt never rewrites draft files here\\.$"):run("fmt",Mock(side_effect=failure(unrelated+"Diff in /build/src/mine.rs:7:\n-x\n+y\n")))
             with self.assertRaises(RuntimeError):run("fmt",Mock(side_effect=failure("error: expected item, found `}`\n")))
             self.assertIn("nothing to fmt",run("fmt",Mock(),paths=()))
             short="src/other.rs:1:1: warning: unused\n"

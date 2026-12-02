@@ -1532,7 +1532,8 @@ class Executor:
                 if line.startswith("Diff in "):keep=line.startswith(prefixes)
                 if keep:mine.append(line)
             elif line.startswith(prefixes):mine.append(line)
-        if mine:raise ValueError(task+" findings in this task's changed Rust files:\n"+"\n".join(mine[:400]))
+        # The instruction goes last: the broker keeps only the tail of a long failure reason.
+        if mine:raise ValueError(task+" findings in this task's changed Rust files:\n"+"\n".join(mine[:400])+("\nApply these exact changes with file_edit; rustfmt never rewrites draft files here." if task=="fmt"else""))
         return log+"No "+task+" findings in this task's "+str(len(paths))+" changed Rust files.\n"
     @staticmethod
     def artifact_hashes(folder):

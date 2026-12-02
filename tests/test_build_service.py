@@ -2403,6 +2403,16 @@ class FailureFieldTests(unittest.TestCase):
   view=broker._view(job)
   self.assertEqual(view["failing_tests"],["m::t1","m::t2"])
   self.assertTrue(view["reason"].startswith("failing tests: m::t1, m::t2. thread 'm::t1' panicked at src/x.rs:1:1:"))
+ def test_job_view_leads_with_the_compile_error_line_when_no_test_failed(self):
+  broker=fixtures.host.Broker.__new__(fixtures.host.Broker)
+  broker.runner=type("R",(),{"secrets":()})();broker.jobs={}
+  broker._queue_preflight=lambda *a:None
+  error="error[E0599]: no method named `account_by_id` found for struct `Store`"
+  job={"job_id":"j2","status":"failed","phase":"finished","reason":"warning: unused import\n"*40+error+"\n",
+       "failure_kind":"compile","failure_line":error}
+  view=broker._view(job)
+  self.assertNotIn("failing_tests",view)
+  self.assertTrue(view["reason"].startswith("error: "+error+"\nwarning: unused import"))
  def test_fields_stay_bounded(self):
   self.assertLessEqual(len(self.fields("panicked at 'x'\n"+"A"*600)["failure_line"]),500)
   fields=self.fields("failures:\n"+"".join("    name-%d\n"%i for i in range(7)))

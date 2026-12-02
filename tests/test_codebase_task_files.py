@@ -88,6 +88,33 @@ class TaskFileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"no longer open"):
             self.read()
 
+    def test_closed_task_after_failed_release_names_the_reopen_action(self):
+        self.read();item=next(iter(self.broker.work.values()));item["status"]="closed"
+        self.broker.scheduler.failed_release=lambda work:work is item
+        with self.assertRaisesRegex(ValueError,"Reopen it with build_work action=reopen"):
+            self.read()
+        self.broker.scheduler.failed_release=lambda work:False
+        with self.assertRaisesRegex(ValueError,"task is no longer open; use a new Broker ID"):
+            self.read()
+
+    def test_cargo_helper_refuses_only_new_unpinned_crates(self):
+        lock='[[package]]\nname = "ring"\nversion = "0.17.0"\n'
+        helper=fixtures.host.new_cargo_crates
+        self.assertEqual(helper("", '[dependencies]\nserde = "1"\n', lock), ["serde"])
+        self.assertEqual(helper("", '[dev-dependencies]\nsha2 = "0.10"\n', lock), ["sha2"])
+        self.assertEqual(helper("", '[dependencies]\nring = "0.17"\n', lock), [])
+        self.assertEqual(helper("", '[dependencies]\ncore = { path = "../core" }\n', lock), [])
+        self.assertEqual(helper("", '[dependencies.tokio]\nversion = "1"\n', lock), ["tokio"])
+        self.assertEqual(helper("", '[dependencies.local]\npath = "crates/local"\n', lock), [])
+        self.assertEqual(helper('[dependencies]\nserde = "1"\n', '[dependencies]\nserde = "1"\nlog = "0.4"\n', lock), ["log"])
+        self.assertEqual(helper("", '[package]\nname = "app"\nserde = "1"\n', lock), [])
+
+    def test_new_crate_in_a_cargo_manifest_is_refused_but_other_files_are_not(self):
+        with self.assertRaisesRegex(ValueError,"Adding crate serde needs an online dependency refresh"):
+            self.call("file_write", {"task_id":"cargo-task-01","path":"Cargo.toml","content":'[dependencies]\nserde = "1"\n',"request_id":"cargo-request-01"})
+        result=self.call("file_write", {"task_id":"cargo-task-02","path":"docs/deps.md","content":'[dependencies]\nserde = "1"\n',"request_id":"cargo-request-02"})
+        self.assertEqual(result["status"],"success")
+
     def test_search_autocreates_and_review_returns_generated_diff(self):
         result=self.call("file_search", {"task_id":"search-task-01","query":"fn main"})
         self.assertTrue(result["task_created"])
