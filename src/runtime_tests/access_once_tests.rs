@@ -269,3 +269,81 @@ async fn retained_recall_reads_the_access_once() {
     assert!(!restored, "nothing to restore");
     assert_eq!(reads.load(Ordering::Relaxed), 1);
 }
+
+/// Shadow sampling (handoff 35): the tool execution check answers the same whether the
+/// revision shadow compares it or sampling skips it. Each answer runs under a sampler local to
+/// this test (`shadow_sampling::scope`, a task-local value), so the process sampler other tests
+/// use is never changed.
+#[tokio::test]
+async fn the_tool_execution_check_answers_the_same_with_shadow_sampling_on_and_off() {
+    use webagent_engine::runtime::config::{RevisionShadow, Sampling};
+    use webagent_engine::runtime::revision_shadow::Kind;
+    use webagent_engine::runtime::shadow_sampling::{scope, Sampler};
+    static OFF: Sampler = Sampler::new();
+    static ON: Sampler = Sampler::new();
+    OFF.configure(
+        &RevisionShadow {
+            sampling: Sampling::Off,
+            ..RevisionShadow::default()
+        },
+        10,
+    );
+    ON.configure(
+        &RevisionShadow {
+            sampling: Sampling::Always,
+            sample_every: 1000,
+            ..RevisionShadow::default()
+        },
+        10,
+    );
+    // Take the due tool check, so every sampled check below is skipped.
+    assert!(ON.check(Kind::ToolCheck, true, 0));
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    activate_codebase(&app, &sid).await;
+    let (rid, args) = pending_file_list(&app, &sid, "sampled").await;
+    let engine = app.engine();
+    // The step's starting point, so the shadow really compares while sampling is off.
+    let requester = app.store.current_user_id().to_owned();
+    let vector = engine
+        .revision_vector(&requester, &sid, "shared_default")
+        .await;
+    let access = engine
+        .live_access_in(&requester, &sid, "shared_default", None)
+        .await
+        .unwrap();
+    let context = engine
+        .call_context(&sid, "shared_default", &requester, &access)
+        .await
+        .unwrap();
+    let run = app.run(&rid).await.unwrap();
+    crate::engine_runtime::Engine::shadow_baseline(&context, vector, &run);
+    let answer = |sampler: &'static Sampler| {
+        let engine = &engine;
+        let (sid, rid, args) = (&sid, &rid, &args);
+        async move {
+            scope(
+                sampler,
+                engine.foreground_authorized(
+                    sid,
+                    rid,
+                    "sampled",
+                    "file_list",
+                    args,
+                    "once-pending",
+                ),
+            )
+            .await
+            .unwrap()
+        }
+    };
+    assert!(answer(&OFF).await);
+    assert!(answer(&ON).await);
+    // A permission change committed before the check is refused either way.
+    set_tool_permission(&app, "file_list", access::Permission::Off).await;
+    assert!(!answer(&OFF).await);
+    assert!(!answer(&ON).await);
+    // The sampled checks were skipped (the countdown moved) and the others compared.
+    assert_eq!(ON.waiting(Kind::ToolCheck), 997);
+    assert_eq!(OFF.waiting(Kind::ToolCheck), 0);
+}

@@ -20,6 +20,10 @@
 //! after the model call returns (P3). A check whose run moved to another model candidate since
 //! the step top counts the subject part `candidate` as moved (rule S3: rebuild, never reuse).
 //!
+//! Under high load only a sample of the checks is compared (`shadow_sampling`): a skipped
+//! check reads and stores nothing, and a step whose starting point was skipped forgets the
+//! run's baseline, so a compared check always uses its own step's starting point.
+//!
 //! Ordering keeps the comparison sound: the vector is read before the context's data and after
 //! the check's data, so a write in between always shows as a moved vector, never as a false
 //! disagreement.
@@ -450,6 +454,34 @@ fn count_detail(kind: Kind, caller: &'static str, outcome: &Outcome) {
     }
 }
 
+/// Detail index of the step tops' starting-point reads, beside the five kinds.
+const STEP_TOP: usize = KINDS.len();
+
+/// The `kind` column of a detail index.
+fn detail_kind(index: usize) -> &'static str {
+    KINDS.get(index).map_or("step_top", |kind| kind.name())
+}
+
+/// A check of `kind` that sampling under load skipped (`shadow_sampling`): counted in
+/// `revision_shadow_detail` as (kind, `load`, `skipped`).
+pub fn note_skipped(kind: Kind) {
+    note_load(kind.index(), "skipped");
+}
+
+/// A step top that read its starting point (`read`) or skipped it under sampling (`skipped`).
+pub fn note_step_top(read: bool) {
+    note_load(STEP_TOP, if read { "read" } else { "skipped" });
+}
+
+fn note_load(index: usize, name: &'static str) {
+    if let Ok(mut detail) = DETAIL.lock() {
+        detail
+            .get_or_insert_with(HashMap::new)
+            .entry((index, "load", name))
+            .or_default()[0] += 1;
+    }
+}
+
 fn add_detail(detail: &mut Detail, kind: Kind, caller: &'static str, outcome: &Outcome) {
     let index = kind.index();
     let row = detail.entry((index, "caller", caller)).or_default();
@@ -480,10 +512,12 @@ fn now_seconds() -> i64 {
 /// application database: at most every `FLUSH_SECONDS`, at once when a disagreement waits.
 /// Failures are logged and retried at the next check; they never affect a run.
 pub async fn flush(app: &sqlx::SqlitePool) {
+    // A disagreement or a sampling state change is written at once.
     let pending = PENDING_EXAMPLE
         .lock()
         .map(|p| p.iter().any(Option::is_some))
-        .unwrap_or(false);
+        .unwrap_or(false)
+        || super::shadow_sampling::SAMPLER.flipped();
     let now = now_seconds();
     let last = LAST_FLUSH.load(Ordering::Relaxed);
     if !pending && now - last < FLUSH_SECONDS {
@@ -500,7 +534,24 @@ pub async fn flush(app: &sqlx::SqlitePool) {
     }
 }
 
+/// Takes this loop's sampling row first, so its flags are cleared on every path; a failed
+/// write marks it for the next regular flush (at most every `FLUSH_SECONDS`), never at once.
+/// With nothing to write (an idle loop), no statement runs.
 async fn write(app: &sqlx::SqlitePool) -> anyhow::Result<()> {
+    let sampler = &super::shadow_sampling::SAMPLER;
+    let row = sampler.take_row();
+    let result = async {
+        write_counts(app).await?;
+        write_loop(app, row, crate::partition::own()).await
+    }
+    .await;
+    if result.is_err() && row.is_some() {
+        sampler.retry_row();
+    }
+    result
+}
+
+async fn write_counts(app: &sqlx::SqlitePool) -> anyhow::Result<()> {
     if !TABLE_READY.load(Ordering::Relaxed) {
         sqlx::query(
             "CREATE TABLE IF NOT EXISTS revision_shadow(kind TEXT PRIMARY KEY,
@@ -597,7 +648,7 @@ async fn write_detail(app: &sqlx::SqlitePool) -> anyhow::Result<()> {
                 changed_with_effect=changed_with_effect+excluded.changed_with_effect,
                 disagreements=disagreements+excluded.disagreements",
             )
-            .bind(KINDS[*index].name())
+            .bind(detail_kind(*index))
             .bind(*dimension)
             .bind(*name)
             .bind(values[0] as i64)
@@ -625,6 +676,53 @@ async fn write_detail(app: &sqlx::SqlitePool) -> anyhow::Result<()> {
     result
 }
 
+/// One loop's sampling state as two `revision_shadow_detail` rows, replaced (not added):
+/// (`sampling`, `loop`, index) = [on now, since (s), runs in flight, ceiling] and
+/// (`sampling`, `loop_updated`, index) = [written at (s), mode, 0, 0]. Only a loop process (one
+/// with a partition member) writes them, and only when `row` holds a change.
+async fn write_loop(
+    app: &sqlx::SqlitePool,
+    row: Option<super::shadow_sampling::LoopRow>,
+    member: Option<crate::partition::Member>,
+) -> anyhow::Result<()> {
+    let (Some(row), Some(member)) = (row, member) else {
+        return Ok(());
+    };
+    let wide = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
+    let name = member.index.to_string();
+    let mut tx = app.begin().await?;
+    for (dimension, values) in [
+        (
+            "loop",
+            [
+                i64::from(row.on),
+                row.since_ms / 1000,
+                wide(row.in_flight),
+                wide(row.ceiling),
+            ],
+        ),
+        ("loop_updated", [now_seconds(), i64::from(row.mode), 0, 0]),
+    ] {
+        sqlx::query(
+            "INSERT INTO revision_shadow_detail(kind,dimension,name,checks,changed,
+            changed_with_effect,disagreements) VALUES('sampling',?,?,?,?,?,?)
+            ON CONFLICT(kind,dimension,name) DO UPDATE SET checks=excluded.checks,
+            changed=excluded.changed,changed_with_effect=excluded.changed_with_effect,
+            disagreements=excluded.disagreements",
+        )
+        .bind(dimension)
+        .bind(&name)
+        .bind(values[0])
+        .bind(values[1])
+        .bind(values[2])
+        .bind(values[3])
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 /// The stored counts for the administrator view; an absent table reads as no checks yet.
 pub async fn report(app: &sqlx::SqlitePool) -> Value {
     use sqlx::Row;
@@ -640,7 +738,7 @@ pub async fn report(app: &sqlx::SqlitePool) -> Value {
         kinds.insert(
             kind.name().into(),
             json!({"checks":0,"unchanged":0,"changed":0,"changed_without_effect":0,
-                "disagreements":0,"last_example":null,"updated_at":null}),
+                "disagreements":0,"skipped_by_load":0,"last_example":null,"updated_at":null}),
         );
     }
     for row in rows {
@@ -656,6 +754,7 @@ pub async fn report(app: &sqlx::SqlitePool) -> Value {
                 "changed": row.get::<i64,_>("changed"),
                 "changed_without_effect": row.get::<i64,_>("changed_without_effect"),
                 "disagreements": row.get::<i64,_>("disagreements"),
+                "skipped_by_load": 0,
                 "last_example": example,
                 "updated_at": row.get::<i64,_>("updated_at"),
             }),
@@ -684,10 +783,41 @@ pub async fn report(app: &sqlx::SqlitePool) -> Value {
             ))
             .collect::<serde_json::Map<_, _>>());
     }
+    let mut step_top = json!({"read":0,"skipped":0});
+    let mut loops = std::collections::BTreeMap::<i64, Value>::new();
     for row in detail {
         let kind: String = row.get("kind");
         let dimension: String = row.get("dimension");
         let name: String = row.get("name");
+        let checks = row.get::<i64, _>("checks");
+        if kind == "sampling" {
+            let Ok(index) = name.parse::<i64>() else {
+                continue;
+            };
+            let entry = loops.entry(index).or_insert_with(|| json!({"loop": index}));
+            if dimension == "loop" {
+                entry["on_now"] = json!(checks == 1);
+                entry["since"] = json!(row.get::<i64, _>("changed"));
+                entry["in_flight"] = json!(row.get::<i64, _>("changed_with_effect"));
+                entry["ceiling"] = json!(row.get::<i64, _>("disagreements"));
+            } else if dimension == "loop_updated" {
+                entry["updated_at"] = json!(checks);
+                entry["mode"] = json!(match row.get::<i64, _>("changed") {
+                    1 => "under_load",
+                    2 => "always",
+                    _ => "off",
+                });
+            }
+            continue;
+        }
+        if dimension == "load" {
+            if kind == "step_top" {
+                step_top[name.as_str()] = json!(checks);
+            } else if let Some(entry) = kinds.get_mut(&kind) {
+                entry["skipped_by_load"] = json!(checks);
+            }
+            continue;
+        }
         let Some(entry) = kinds.get_mut(&kind) else {
             continue;
         };
@@ -706,7 +836,8 @@ pub async fn report(app: &sqlx::SqlitePool) -> Value {
         };
         entry[group][name] = value;
     }
-    json!({"mode":"shadow","decides":"full recomputation","kinds":kinds})
+    json!({"mode":"shadow","decides":"full recomputation","kinds":kinds,
+        "sampling":{"step_top":step_top,"loops":loops.into_values().collect::<Vec<_>>()}})
 }
 
 /// Baselines of the newest step per run, for the tool execution check that runs further down
@@ -722,6 +853,25 @@ pub fn remember(baseline: Baseline) {
         }
         map.insert(baseline.run_id.clone(), baseline);
     }
+}
+
+/// Drops `run_id`'s remembered baseline: a step that built none (sampling skipped its starting
+/// point, or its `CallContext` failed) leaves no older step's baseline to be compared.
+pub fn forget(run_id: &str) {
+    if let Ok(mut map) = BASELINES.lock() {
+        if let Some(map) = map.as_mut() {
+            map.remove(run_id);
+        }
+    }
+}
+
+/// A step's starting point: `built` when the step read its vector and its `CallContext`.
+/// Without one, `run_id`'s remembered baseline is dropped too.
+pub fn step_baseline(run_id: &str, built: Option<Baseline>) -> Option<Baseline> {
+    if built.is_none() {
+        forget(run_id);
+    }
+    built
 }
 
 /// The step baseline of `run_id` when it belongs to `generation`.

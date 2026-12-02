@@ -96,9 +96,17 @@ async fn metric(Path(name): Path<String>) -> Api {
 /// Revision shadow counts (stream B4): per check kind, how often the revision answer agreed
 /// with the full recomputation, and the newest disagreement's ids and parts. Content-free.
 async fn revision_shadow(State(app): State<App>) -> Api {
-    Ok(Json(
-        webagent_engine::runtime::revision_shadow::report(&app.store.app_pool).await,
-    ))
+    let mut report = webagent_engine::runtime::revision_shadow::report(&app.store.app_pool).await;
+    // Sampling under load: the live settings; each loop's state is in `sampling.loops`.
+    let settings = app.runtime.read().await.revision_shadow;
+    report["sampling"]["settings"] = serde_json::json!({
+        "sampling": settings.sampling.name(),
+        "high_percent": settings.high_percent,
+        "low_percent": settings.low_percent,
+        "hold_seconds": settings.hold_seconds,
+        "sample_every": settings.sample_every,
+    });
+    Ok(Json(report))
 }
 
 /// Admission timing counters of this API process (admission-lock design G6): gate wait and

@@ -20,13 +20,22 @@ async function readRevisionShadow(signal){
  }catch(error){if(error.name==='AbortError')throw error;return null;}
 }
 const shadowKinds=[['fence','Model dispatch fence'],['tool_check','Tool execution check'],['tool_decision','Tool decision'],['approved_dispatch','Approved tool dispatch'],['model_return','Model grant after the call']];
+/** Sampling under load, per loop, as each loop last reported it (a loop writes only when its state changes, so an idle loop keeps its last row). */
+export function samplingNow(sampling){
+ const names={off:'every check compared',always:'always sampling',under_load:'under load'};
+ const mode=sampling?.settings?.sampling;
+ const time=seconds=>new Date(seconds*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+ const loops=(sampling?.loops||[]).map(row=>'loop '+row.loop+' '+(row.on_now?'on':'off')+(numeric(row.since)&&row.since>0?' since '+time(row.since):'')+(row.mode&&row.mode!==mode?' ('+(names[row.mode]||row.mode)+')':''));
+ return [names[mode]||'unknown',...loops].join(' · ');
+}
 /** Rows for the shadow tile: checks, disagreements and the newest disagreement's ids. */
 function revisionShadowRows(shadow){
  const rows=[];
  for(const [id,label] of shadowKinds){
   const kind=shadow.kinds[id]||{};
-  rows.push([label+': checks',kind.checks??0],[label+': disagreements',kind.disagreements??0],[label+': revisions moved',kind.changed??0]);
+  rows.push([label+': checks',kind.checks??0],[label+': disagreements',kind.disagreements??0],[label+': revisions moved',kind.changed??0],[label+': skipped under load',kind.skipped_by_load??0]);
  }
+ rows.push(['Sampling now',samplingNow(shadow.sampling)]);
  const last=shadowKinds.map(([id])=>shadow.kinds[id]?.last_example).filter(example=>example&&numeric(example.at)).sort((a,b)=>b.at-a.at)[0];
  if(last)rows.push(['Last disagreement',new Date(last.at*1000).toLocaleString()+' · '+last.kind+' · '+(Array.isArray(last.parts)?last.parts.join(', '):'')],['Run',String(last.run_id||'')],['Session',String(last.session_id||'')],['Agent',String(last.agent_id||'')],['Account',String(last.requester_id||'')]);
  return rows;
@@ -85,7 +94,7 @@ export function paintDashboard(views,data,metric,node){
  const throughput=data.throughput;
  set('token_rate',[['Reported output',fixed(throughput.output_tokens_per_second,' tokens/s')],['Reported calls',fixed(throughput.calls_per_second,' calls/s')],['Sample interval',fixed(throughput.interval_seconds,' s')]],throughput.measurement,throughput.available?'live':'warming');
  const shadow=data.revision_shadow;
- if(shadow)set('revision_shadow',revisionShadowRows(shadow),'Shadow only: the full recomputation still decides every check. A disagreement means an access record changed without moving its revision.');
+ if(shadow)set('revision_shadow',revisionShadowRows(shadow),'Shadow only: the full recomputation still decides every check. A disagreement means an access record changed without moving its revision. Skipped under load: checks the shadow did not compare while sampling, including checks whose step skipped its starting point.');
  else set('revision_shadow',[],'Revision check counts unavailable.','unavailable');
  const usage=data.usage,limited=data.scope.sessions_truncated||usage.sessions_without_usage>0||usage.unreported_calls>0;
  const note='Caller-owned active sessions with current access · '+usage.session_count+' sessions'+(data.scope.sessions_truncated?' · bounded at 2,000 sessions':'')+'. Only provider-reported usage is included.';

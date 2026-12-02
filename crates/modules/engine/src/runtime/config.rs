@@ -250,6 +250,63 @@ pub struct Workflow {
     pub max_publication_bytes: usize,
     pub modules: BTreeMap<String, Vec<String>>,
 }
+/// When the revision shadow compares only a sample of its checks (`runtime::shadow_sampling`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sampling {
+    /// Compare every check.
+    Off,
+    /// Sample while this loop's runs in flight are high against its ceiling.
+    UnderLoad,
+    /// Sample at any load (measurement and tests).
+    Always,
+}
+impl Sampling {
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Sampling::Off => "off",
+            Sampling::UnderLoad => "under_load",
+            Sampling::Always => "always",
+        }
+    }
+}
+/// Revision shadow sampling settings. Only the shadow's own reads and comparison are skipped;
+/// no access decision depends on them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RevisionShadow {
+    pub sampling: Sampling,
+    /// Sampling starts when runs in flight reach this percent of the loop's ceiling (1 to 100).
+    pub high_percent: u32,
+    /// Sampling ends after runs in flight stay below this percent (0 to `high_percent`)...
+    pub low_percent: u32,
+    /// ...for this many seconds (0 to 3,600).
+    pub hold_seconds: u64,
+    /// While sampling, one check in this many is compared, per check kind (1 to 1,000; 1 = all).
+    pub sample_every: u32,
+}
+impl Default for RevisionShadow {
+    fn default() -> Self {
+        Self {
+            sampling: Sampling::UnderLoad,
+            high_percent: 80,
+            low_percent: 60,
+            hold_seconds: 60,
+            sample_every: 10,
+        }
+    }
+}
+impl RevisionShadow {
+    /// The bounds `Config::validate` enforces.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        (1..=100).contains(&self.high_percent)
+            && self.low_percent <= self.high_percent
+            && self.hold_seconds <= 3600
+            && (1..=1000).contains(&self.sample_every)
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(bound = "")]
@@ -263,6 +320,9 @@ pub struct Config<C: SchemaCatalog = UnboundSchemas> {
     #[serde(default)]
     pub tools: Tools,
     pub workflow: Workflow,
+    /// A missing section takes the defaults.
+    #[serde(default)]
+    pub revision_shadow: RevisionShadow,
 }
 // Bootstrap only. Once present, the validated data file is the sole authority.
 impl<C: SchemaCatalog> Default for Config<C> {
@@ -302,6 +362,7 @@ impl<C: SchemaCatalog> Default for Config<C> {
                 max_publication_bytes: 262144,
                 modules: BTreeMap::new(),
             },
+            revision_shadow: RevisionShadow::default(),
         }
     }
 }
@@ -324,6 +385,9 @@ impl<C: SchemaCatalog> Config<C> {
         self.policy()?;
         if self.scheduler.background_rescan_interval_ms == 0 {
             bail!("Background rescan interval must be positive");
+        }
+        if !self.revision_shadow.valid() {
+            bail!("Invalid revision shadow sampling");
         }
         // MODEL-PROFILE-VALIDATION: reject invalid estimates before any provider call.
         for (key, p) in &self.context.model_profiles {

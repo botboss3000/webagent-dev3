@@ -451,3 +451,102 @@ async fn platform_check(app: &App, caller: &App, run: &Value, baseline: &Baselin
         .await;
     shadow::compare(baseline, &now, &observed)
 }
+
+/// Shadow sampling (handoff 35 item 6): a rule changed while sampling skipped a check is no
+/// disagreement at the next compared check, because every compared check uses a starting
+/// point read at the top of its own step; a missed revision is still a disagreement when
+/// compared. The sampler is this test's own value: the process sampler is never touched.
+#[tokio::test]
+async fn a_change_during_a_skipped_check_is_no_disagreement_and_a_missed_revision_still_is() {
+    use webagent_engine::runtime::config::{RevisionShadow, Sampling};
+    use webagent_engine::runtime::revision_shadow::{Kind, KINDS};
+    use webagent_engine::runtime::shadow_sampling::Sampler;
+    let sampler = Sampler::new();
+    sampler.configure(
+        &RevisionShadow {
+            sampling: Sampling::Always,
+            sample_every: 2,
+            ..RevisionShadow::default()
+        },
+        10,
+    );
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let run = "sampling-gap-run";
+    // Step 1: every kind is due, so the step reads its starting point and its checks compare.
+    assert!(sampler.step_top(0));
+    let first = shadow::step_baseline(run, Some(step(&app, &sid, "admin").await)).unwrap();
+    for kind in KINDS {
+        assert!(sampler.check(kind, true, 0));
+    }
+    assert_eq!(check(&app, &first).await, Outcome::Unchanged);
+    // Step 2: no kind is due: the starting point is skipped (the run's older one dropped), the
+    // session mode changes, and the step's fence check is skipped.
+    assert!(!sampler.step_top(0));
+    assert!(shadow::step_baseline(run, None).is_none());
+    session_mode_set(
+        State(app.clone()),
+        Path(sid.clone()),
+        Json(SessionModeBody {
+            mode: "plan".into(),
+            expected_revision: Some(first.mode_revision),
+            confirm_write: true,
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(!sampler.check(Kind::Fence, false, 0));
+    // Step 3: the fence is due again; its step reads a new starting point after the change and
+    // the compared check agrees: no disagreement.
+    assert!(sampler.step_top(0));
+    let third = step(&app, &sid, "admin").await;
+    assert_ne!(third.mode_revision, first.mode_revision);
+    assert!(sampler.check(Kind::Fence, true, 0));
+    assert_eq!(check(&app, &third).await, Outcome::Unchanged);
+    // A missed revision (an access input changed without moving its revision) is still a
+    // disagreement when compared.
+    let now = app.engine().revision_vector("admin", &sid, AGENT).await;
+    let observed = Observed {
+        model_authorized: None,
+        mode_revision: Some(third.mode_revision),
+        access: Some("an access input changed without its revision".into()),
+    };
+    assert_eq!(
+        shadow::compare(&third, &now, &observed),
+        Outcome::Disagreement {
+            parts: vec!["access"]
+        }
+    );
+}
+
+/// A step whose `CallContext` cannot be read builds no starting point and drops the run's
+/// older one, so the step's checks have nothing stale to compare against (run.rs step top).
+#[tokio::test]
+async fn a_failed_call_context_leaves_no_older_baseline_for_the_steps_checks() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let engine = app.engine();
+    let run = json!({"id": "sampling-context-run", "generation": "context-generation"});
+    let vector = engine.revision_vector("admin", &sid, AGENT).await;
+    let access = engine
+        .live_access_in("admin", &sid, AGENT, None)
+        .await
+        .unwrap();
+    // An earlier step of the run left its baseline.
+    let context = engine
+        .call_context(&sid, AGENT, "admin", &access)
+        .await
+        .unwrap();
+    crate::engine_runtime::Engine::shadow_baseline(&context, vector.clone(), &run);
+    assert!(shadow::baseline("sampling-context-run", "context-generation").is_some());
+    // This step's context fails (the session belongs to another agent than the one asked).
+    let failed = engine
+        .call_context(&sid, "agent-not-of-this-session", "admin", &access)
+        .await;
+    assert!(failed.is_none());
+    let built = failed.map(|context| {
+        crate::engine_runtime::Engine::shadow_baseline(&context, vector.clone(), &run)
+    });
+    assert!(shadow::step_baseline("sampling-context-run", built).is_none());
+    assert!(shadow::baseline("sampling-context-run", "context-generation").is_none());
+}

@@ -27,7 +27,9 @@ replaces nothing in them. Sections A and B state the access and background-work 
    start of the model call; do not add another `live_access`, mode, ability-state or catalog read
    per call. The per-tool decision at execution time stays.
 7. **Until the switch (B5): the old full check decides.** New code must not make the shadow
-   comparison disagree; a new writer that forgets a revision shows up there.
+   comparison disagree; a new writer that forgets a revision shows up there. Under load the
+   shadow compares only a sample of checks (`revision_shadow` in `config/engine/loop-runtime.json`);
+   set its `sampling` to `off` while testing a new writer so every check is compared.
 8. **Release recovery is bounded and policy-gated.** An administrator session may reconcile
    its own uncertain release (adopt the release already serving, or mark a hot UI release that
    never went live as not installed) and ship the checkout's unpublished source, only through

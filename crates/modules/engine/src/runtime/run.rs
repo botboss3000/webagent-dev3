@@ -2449,16 +2449,25 @@ impl<
                 .as_str()
                 .unwrap_or("shared_default")
                 .to_owned();
-            // Shadow (stream B4): the revisions are read before this step's access inputs.
-            let shadow_vector = app
-                .revision_vector(
-                    run["requester_user_id"]
-                        .as_str()
-                        .unwrap_or(app.store.current_user_id()),
-                    run["session_id"].as_str().unwrap_or(""),
-                    &agent_id,
+            // Shadow (stream B4): the revisions are read before this step's access inputs. Under
+            // sampling the read is skipped when no check kind is due (`shadow_sampling`).
+            let read_shadow =
+                super::shadow_sampling::current().step_top(super::shadow_sampling::now_ms());
+            super::revision_shadow::note_step_top(read_shadow);
+            let shadow_vector = if read_shadow {
+                Some(
+                    app.revision_vector(
+                        run["requester_user_id"]
+                            .as_str()
+                            .unwrap_or(app.store.current_user_id()),
+                        run["session_id"].as_str().unwrap_or(""),
+                        &agent_id,
+                    )
+                    .await,
                 )
-                .await;
+            } else {
+                None
+            };
             let access = app
                 .chat
                 .live_access(
@@ -2543,9 +2552,15 @@ impl<
                     &access,
                 )
                 .await;
-            let shadow_baseline = call_context
-                .as_ref()
-                .map(|context| Self::shadow_baseline(context, shadow_vector, &run));
+            // Without a starting point this step (skipped, or no context) the run's older one
+            // is dropped, so no check compares against it.
+            let shadow_baseline = super::revision_shadow::step_baseline(
+                &id,
+                call_context
+                    .as_ref()
+                    .zip(shadow_vector)
+                    .map(|(context, vector)| Self::shadow_baseline(context, vector, &run)),
+            );
             let workflow_policy = match app.current_workflow_policy().await {
                 Ok(policy) => policy,
                 Err(_) => {

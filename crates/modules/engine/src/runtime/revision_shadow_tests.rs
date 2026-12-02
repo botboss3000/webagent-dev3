@@ -297,3 +297,125 @@ fn baselines_answer_only_their_own_generation() {
     assert!(super::baseline("run", "older").is_none());
     assert!(super::baseline("other-run", "generation").is_none());
 }
+
+#[test]
+fn a_step_without_a_starting_point_drops_the_runs_older_baseline() {
+    // A step whose starting point was skipped by sampling, or whose `CallContext` failed,
+    // builds none: the older step's baseline must not stay to be compared.
+    let older = Baseline {
+        run_id: "forget-run".into(),
+        ..baseline()
+    };
+    remember(older.clone());
+    assert!(super::baseline("forget-run", "generation").is_some());
+    assert!(step_baseline("forget-run", None).is_none());
+    assert!(super::baseline("forget-run", "generation").is_none());
+    // A step that built one gets it back (`shadow_baseline` already remembered it).
+    assert!(step_baseline("forget-run", Some(older)).is_some());
+}
+
+#[tokio::test]
+async fn the_report_shows_skipped_checks_step_tops_and_each_loops_sampling_state() {
+    let root = tempfile::tempdir().unwrap();
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(root.path().join("app.db"))
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+    // The rows a loop writes (`note_skipped`, `note_step_top`, `write_loop`), on a local pool.
+    sqlx::query(
+        "CREATE TABLE revision_shadow_detail(kind TEXT NOT NULL, dimension TEXT NOT NULL,
+        name TEXT NOT NULL, checks INTEGER NOT NULL, changed INTEGER NOT NULL,
+        changed_with_effect INTEGER NOT NULL, disagreements INTEGER NOT NULL,
+        PRIMARY KEY(kind,dimension,name))",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (kind, dimension, name, values) in [
+        ("tool_check", "load", "skipped", [7, 0, 0, 0]),
+        ("step_top", "load", "read", [5, 0, 0, 0]),
+        ("step_top", "load", "skipped", [4, 0, 0, 0]),
+        ("sampling", "loop", "1", [1, 1700, 9, 10]),
+        ("sampling", "loop_updated", "1", [1800, 2, 0, 0]),
+    ] {
+        sqlx::query("INSERT INTO revision_shadow_detail VALUES(?,?,?,?,?,?,?)")
+            .bind(kind)
+            .bind(dimension)
+            .bind(name)
+            .bind(values[0])
+            .bind(values[1])
+            .bind(values[2])
+            .bind(values[3])
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let report = report(&pool).await;
+    assert_eq!(report["kinds"]["tool_check"]["skipped_by_load"], 7);
+    assert_eq!(report["kinds"]["fence"]["skipped_by_load"], 0);
+    assert_eq!(
+        report["sampling"]["step_top"],
+        json!({"read": 5, "skipped": 4})
+    );
+    assert_eq!(
+        report["sampling"]["loops"],
+        json!([{"loop": 1, "on_now": true, "since": 1700, "in_flight": 9, "ceiling": 10,
+            "updated_at": 1800, "mode": "always"}])
+    );
+    // The load rows are not read as parts or callers.
+    assert!(report["kinds"]["tool_check"]["callers"]["skipped"].is_null());
+}
+
+#[tokio::test]
+async fn a_flip_in_a_process_without_a_loop_place_clears_its_flag_and_writes_nothing() {
+    use super::super::config::{RevisionShadow, Sampling};
+    use super::super::shadow_sampling::Sampler;
+    let root = tempfile::tempdir().unwrap();
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(root.path().join("app.db"))
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+    let sampler = Sampler::new();
+    sampler.configure(
+        &RevisionShadow {
+            sampling: Sampling::Always,
+            ..RevisionShadow::default()
+        },
+        10,
+    );
+    assert!(sampler.refresh(1_000));
+    assert!(sampler.flipped());
+    // No partition member (the API process, or a process that never joined a loop): the
+    // flag is cleared and no statement runs (the table does not even exist here).
+    write_loop(&pool, sampler.take_row(), None).await.unwrap();
+    assert!(!sampler.flipped());
+    assert!(sampler.take_row().is_none());
+    // A loop member writes its row once per change.
+    sampler.note_in_flight(3);
+    sqlx::query(
+        "CREATE TABLE revision_shadow_detail(kind TEXT NOT NULL, dimension TEXT NOT NULL,
+        name TEXT NOT NULL, checks INTEGER NOT NULL, changed INTEGER NOT NULL,
+        changed_with_effect INTEGER NOT NULL, disagreements INTEGER NOT NULL,
+        PRIMARY KEY(kind,dimension,name))",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let member = crate::partition::Member::new(1, 2);
+    write_loop(&pool, sampler.take_row(), member).await.unwrap();
+    let loops = &report(&pool).await["sampling"]["loops"];
+    assert_eq!(loops[0]["loop"], 1);
+    assert_eq!(loops[0]["on_now"], true);
+    assert_eq!(loops[0]["in_flight"], 3);
+    assert_eq!(loops[0]["mode"], "always");
+}

@@ -291,6 +291,124 @@
       "min": 5,
       "max": 3600,
       "bounds": "validator"
+    },
+    {
+      "id": "loop.revision_shadow.sampling",
+      "description": "Whether the access revision check (a shadow that only counts, never decides) compares every check, only a sample while this loop is busy, or only a sample at any load; 'always' is for measurement only.",
+      "type": "enum",
+      "enum": [
+        "under_load",
+        "off",
+        "always"
+      ],
+      "pointer": "/revision_shadow/sampling",
+      "layers": [
+        "app"
+      ],
+      "areas": [
+        "access",
+        "performance",
+        "server"
+      ],
+      "examples": [
+        "compare every access revision check",
+        "turn off shadow sampling",
+        "sample the revision shadow only under load",
+        "always sample the shadow for a measurement"
+      ],
+      "notes": "off = compare every check (the safe value). Only the shadow's own reads and comparison are skipped; every real access, permission and tool check still runs at every step."
+    },
+    {
+      "id": "loop.revision_shadow.high_percent",
+      "description": "Percent of the loop's run ceiling at which the access revision shadow starts comparing only a sample of its checks.",
+      "type": "integer",
+      "pointer": "/revision_shadow/high_percent",
+      "layers": [
+        "app"
+      ],
+      "areas": [
+        "access",
+        "performance",
+        "server"
+      ],
+      "examples": [
+        "start shadow sampling at 90 percent load",
+        "sample the revision check sooner",
+        "check fewer shadow comparisons when the server is busy"
+      ],
+      "unit": "%",
+      "min": 1,
+      "max": 100,
+      "bounds": "validator"
+    },
+    {
+      "id": "loop.revision_shadow.low_percent",
+      "description": "Percent of the loop's run ceiling the runs in flight must stay below (for the hold time) before the access revision shadow compares every check again.",
+      "type": "integer",
+      "pointer": "/revision_shadow/low_percent",
+      "layers": [
+        "app"
+      ],
+      "areas": [
+        "access",
+        "performance",
+        "server"
+      ],
+      "examples": [
+        "stop shadow sampling below half load",
+        "compare every check again sooner",
+        "go back to full shadow checks at 40 percent"
+      ],
+      "unit": "%",
+      "min": 0,
+      "max": 100,
+      "bounds": "validator",
+      "notes": "Must not be above high_percent."
+    },
+    {
+      "id": "loop.revision_shadow.hold_seconds",
+      "description": "How long the runs in flight must stay below the low percent before the access revision shadow compares every check again.",
+      "type": "integer",
+      "pointer": "/revision_shadow/hold_seconds",
+      "layers": [
+        "app"
+      ],
+      "areas": [
+        "access",
+        "performance",
+        "server"
+      ],
+      "examples": [
+        "wait two minutes before ending shadow sampling",
+        "end sampling right away when load drops",
+        "keep sampling for a minute after load drops"
+      ],
+      "unit": "seconds",
+      "min": 0,
+      "max": 3600,
+      "bounds": "validator"
+    },
+    {
+      "id": "loop.revision_shadow.sample_every",
+      "description": "While the access revision shadow samples, it compares one check in this many of each kind; 1 compares every check.",
+      "type": "integer",
+      "pointer": "/revision_shadow/sample_every",
+      "layers": [
+        "app"
+      ],
+      "areas": [
+        "access",
+        "performance",
+        "server"
+      ],
+      "examples": [
+        "compare one shadow check in 20",
+        "sample every fifth revision check",
+        "check fewer shadow revisions under load"
+      ],
+      "min": 1,
+      "max": 1000,
+      "bounds": "validator"
     }
   ],
   "excluded": {

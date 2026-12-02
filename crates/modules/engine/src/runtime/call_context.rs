@@ -156,6 +156,12 @@ impl<
         observed: &super::revision_shadow::Observed,
         candidate: Option<u64>,
     ) {
+        // Sampling under load skips only this read and its count, never a decision.
+        let sampler = super::shadow_sampling::current();
+        if !sampler.check(kind, baseline.is_some(), super::shadow_sampling::now_ms()) {
+            super::revision_shadow::note_skipped(kind);
+            return;
+        }
         let Some(baseline) = baseline else {
             return;
         };

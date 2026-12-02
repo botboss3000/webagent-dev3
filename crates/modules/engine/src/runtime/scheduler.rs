@@ -440,6 +440,10 @@ impl<
                         let background_changed = previous.scheduler.background_rescan_interval_ms
                             != config.scheduler.background_rescan_interval_ms;
                         *previous = config;
+                        super::shadow_sampling::SAMPLER.configure(
+                            &previous.revision_shadow,
+                            previous.scheduler.max_active_runs,
+                        );
                         if let Some(writer) = &writer {
                             writer.writer().configure(previous.scheduler.writer());
                         }
@@ -454,6 +458,13 @@ impl<
                         continue;
                     }
                 }
+                // Sampling can end while idle (its hold runs out): evaluate it here, and write
+                // this loop's sampling state when it changed (otherwise once a minute).
+                super::shadow_sampling::SAMPLER.refresh(super::shadow_sampling::now_ms());
+                crate::send_future(super::revision_shadow::flush(
+                    ScopedStorage::application_pool(app.store.records()),
+                ))
+                .await;
                 app.native
                     .record_source_adoption(app.store.records(), &app.abilities);
                 let _ = crate::components::adoption(
@@ -787,6 +798,8 @@ impl<
                         };
                         let cancel = app.stop.child_token();
                         active.insert(id.clone(), cancel.clone());
+                        // Revision shadow sampling reads this loop's runs in flight here.
+                        super::shadow_sampling::SAMPLER.note_in_flight(active.len());
                         drop(active);
                         if run["context_hydration_pending"] == true {
                             let requester = run["requester_user_id"]
@@ -817,7 +830,13 @@ impl<
                                 }
                                 Err(error) => {
                                     tracing::warn!(run_id=%id,"Context hydration failed: {}",error);
-                                    crate::send_future(app.active.lock()).await.remove(&id);
+                                    {
+                                        let mut active =
+                                            crate::send_future(app.active.lock()).await;
+                                        active.remove(&id);
+                                        super::shadow_sampling::SAMPLER
+                                            .note_in_flight(active.len());
+                                    }
                                     continue;
                                 }
                             }
@@ -833,7 +852,11 @@ impl<
                             .await,
                             Ok(true)
                         ) {
-                            crate::send_future(app.active.lock()).await.remove(&id);
+                            {
+                                let mut active = crate::send_future(app.active.lock()).await;
+                                active.remove(&id);
+                                super::shadow_sampling::SAMPLER.note_in_flight(active.len());
+                            }
                             super::step_counters::note(super::step_counters::Event::ClaimRefused);
                             // The requester's later runs wait behind this one (their places in
                             // line are later), so they are not tried again in this pass.
@@ -862,7 +885,11 @@ impl<
                                 // Not started: recovery takes the run back; its place is free.
                                 let _ =
                                     crate::send_future(user_app.store.release_run_place(&id)).await;
-                                crate::send_future(app.active.lock()).await.remove(&id);
+                                {
+                                    let mut active = crate::send_future(app.active.lock()).await;
+                                    active.remove(&id);
+                                    super::shadow_sampling::SAMPLER.note_in_flight(active.len());
+                                }
                                 continue;
                             }
                         }
@@ -929,7 +956,11 @@ impl<
                             {
                                 tracing::warn!(run_id=%id, %error, "Run place not given back");
                             }
-                            crate::send_future(cloned.active.lock()).await.remove(&id);
+                            {
+                                let mut active = crate::send_future(cloned.active.lock()).await;
+                                active.remove(&id);
+                                super::shadow_sampling::SAMPLER.note_in_flight(active.len());
+                            }
                             drop(permit);
                             // A run slot is free: runs waiting on a refused claim try again, in
                             // this loop and (a hint without an account) in the others.

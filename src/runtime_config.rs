@@ -213,3 +213,72 @@ mod background_rescan_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod revision_shadow_settings_tests {
+    use super::*;
+    use webagent_engine::runtime::config::{RevisionShadow, Sampling};
+
+    fn file_with(section: Option<serde_json::Value>) -> (tempfile::TempDir, std::path::PathBuf) {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("config/loop-runtime.json");
+        let mut value = serde_json::to_value(Config::default()).unwrap();
+        match section {
+            Some(section) => value["revision_shadow"] = section,
+            None => {
+                value.as_object_mut().unwrap().remove("revision_shadow");
+            }
+        }
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, serde_json::to_vec(&value).unwrap()).unwrap();
+        (d, p)
+    }
+
+    #[test]
+    fn a_missing_section_takes_the_defaults() {
+        let expected = RevisionShadow {
+            sampling: Sampling::UnderLoad,
+            high_percent: 80,
+            low_percent: 60,
+            hold_seconds: 60,
+            sample_every: 10,
+        };
+        assert_eq!(Config::default().revision_shadow, expected);
+        let (_d, p) = file_with(None);
+        assert_eq!(Config::read(&p).unwrap().revision_shadow, expected);
+        let (_d, p) = file_with(Some(serde_json::json!({"sampling": "off"})));
+        let read = Config::read(&p).unwrap().revision_shadow;
+        assert_eq!(read.sampling, Sampling::Off);
+        assert_eq!(read.sample_every, 10);
+    }
+
+    #[test]
+    fn invalid_sampling_values_are_refused_and_edge_values_accepted() {
+        for section in [
+            serde_json::json!({"sample_every": 0}),
+            serde_json::json!({"sample_every": 1001}),
+            serde_json::json!({"high_percent": 0}),
+            serde_json::json!({"high_percent": 101}),
+            serde_json::json!({"high_percent": 50, "low_percent": 51}),
+            serde_json::json!({"hold_seconds": 3601}),
+            serde_json::json!({"sampling": "sometimes"}),
+            serde_json::json!({"sample_every": "10"}),
+            serde_json::json!({"unknown": 1}),
+        ] {
+            // The administrator save validates the parsed file with `Config::validate`; the
+            // loop's read refuses the same file (its last good version stays in use).
+            let (_d, p) = file_with(Some(section.clone()));
+            assert!(Config::read(&p).is_err(), "{section} was accepted");
+        }
+        for section in [
+            serde_json::json!({"sample_every": 1}),
+            serde_json::json!({"sample_every": 1000}),
+            serde_json::json!({"high_percent": 60, "low_percent": 60}),
+            serde_json::json!({"high_percent": 100, "low_percent": 0, "hold_seconds": 0}),
+            serde_json::json!({"hold_seconds": 3600, "sampling": "always"}),
+        ] {
+            let (_d, p) = file_with(Some(section.clone()));
+            assert!(Config::read(&p).is_ok(), "{section} was refused");
+        }
+    }
+}
