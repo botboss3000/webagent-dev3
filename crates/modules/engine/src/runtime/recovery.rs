@@ -107,7 +107,7 @@ impl<
         Ok(())
     }
     /// Record one poll of a build-waiting run's job for the Broker chip and act on it. An
-    /// alert (slow, stalled, broker unreadable) posts one chat line and returns the waiting
+    /// alert (stalled, broker unreadable) posts one chat line and returns the waiting
     /// call early, so the agent decides; a job that ends without completing posts a line,
     /// and its end becomes the call's result.
     async fn follow_build(app: &Self, run: &mut Value, poll: Result<BuildPoll>) -> Result<()> {
@@ -227,7 +227,7 @@ impl<
         let result = json!({"status":"running","call_id":task_id,"output":format!(
             "Build job {job} is still running as background call {task_id}: the user sent a \
              message, so you can answer it now. You get a background notice when the job \
-             ends or a stage runs slow or stalls. Do not submit this build again.")});
+             ends or a stage stalls. Do not submit this build again.")});
         Self::append_tool(run, &result)?;
         run["status"] = json!("queued");
         run["error"] = Value::Null;
@@ -241,7 +241,7 @@ impl<
             .await?;
         Ok(true)
     }
-    /// Follow background build tasks: keep the Broker chip current, report a slow or stalled
+    /// Follow background build tasks: keep the Broker chip current, report a stalled
     /// stage, and report the job's end as a background notice that wakes the agent. After a
     /// session stop the task is quiet: the chip still updates but no notice is sent.
     async fn follow_detached_builds(app: &Self) -> Result<()> {

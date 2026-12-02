@@ -15,10 +15,6 @@ const MAX_TASKS: usize = 50;
 const MAX_JOBS: usize = 20;
 /// Seconds without reported progress before a running stage reads as stalled.
 const STALL_SECONDS: u64 = 900;
-/// The longest gap between slow-stage check-ins.
-const LATE_EVERY: u64 = 300;
-/// Slow-stage check-ins need this many recent jobs behind the stage's range.
-const LATE_SAMPLES: u64 = 5;
 /// Consecutive failed broker reads before the broker reads as not responding.
 pub const UNRESPONSIVE_TRIES: u64 = 3;
 
@@ -183,8 +179,6 @@ pub fn snapshot(job: &mut Value, progress: &Value, now: u64) {
 /// Why a waiting build call returns early to its agent.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reason {
-    /// A stage ran past its p95, or another check-in after that is due.
-    Slow,
     /// The live step reported nothing for 15 minutes.
     Stalled,
     /// The broker did not answer several reads in a row.
@@ -194,16 +188,15 @@ pub enum Reason {
 impl Reason {
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::Slow => "slow",
             Self::Stalled => "stalled",
             Self::Unresponsive => "broker_unresponsive",
         }
     }
 }
 
-/// The next alert for this snapshot, as buildctl monitor raises them: past p95 (once five
-/// recent jobs give the stage a range), then every min(p95, 5 min) while the stage runs;
-/// and once per stage when the live step reports nothing for 15 minutes. The job keeps
+/// The next alert for this snapshot, as buildctl monitor raises them: once per stage when
+/// the live step reports nothing for 15 minutes. A stage that is only slow raises nothing;
+/// the Broker chip and the Builds page show it against its normal range. The job keeps
 /// which alerts were raised, so a follow-up `wait` does not raise them again.
 pub fn alert(job: &mut Value, progress: &Value) -> Option<(Reason, String)> {
     let short = short_id(progress["job_id"].as_str().unwrap_or(""));
@@ -225,32 +218,6 @@ pub fn alert(job: &mut Value, progress: &Value) -> Option<(Reason, String)> {
                      (running {} min).",
                     tenths(idle),
                     tenths(seconds)
-                ),
-            ));
-        }
-        let late = stage["late"].as_u64().unwrap_or(0);
-        if late == 0 || stage["samples"].as_u64().unwrap_or(0) < LATE_SAMPLES {
-            continue;
-        }
-        let every = late.min(LATE_EVERY);
-        let raised = job["alerted"][name].as_u64().unwrap_or(0);
-        if seconds >= late + raised * every {
-            job["alerted"][name] = json!((seconds - late) / every + 1);
-            let normal = match stage["normal"].as_array().map(Vec::as_slice) {
-                Some([low, high]) => format!(
-                    " Normal {}–{} min.",
-                    tenths(low.as_u64().unwrap_or(0)),
-                    tenths(high.as_u64().unwrap_or(0))
-                ),
-                _ => String::new(),
-            };
-            return Some((
-                Reason::Slow,
-                format!(
-                    "Build {short}: {label} has run {} min, past its normal high of {} min \
-                     (p95).{normal}",
-                    tenths(seconds),
-                    tenths(late)
                 ),
             ));
         }
@@ -379,22 +346,11 @@ mod tests {
     }
 
     #[test]
-    fn slow_stages_alert_past_p95_then_every_five_minutes() {
+    fn a_slow_stage_raises_no_alert() {
         let mut job = json!({});
-        assert!(alert(&mut job, &running(1100, 10, 8)).is_none());
-        let (reason, text) = alert(&mut job, &running(1140, 10, 8)).unwrap();
-        assert_eq!(reason, Reason::Slow);
-        assert_eq!(
-            text,
-            "Build 0420b7ab: stage 3b release build has run 19.0 min, past its normal high of \
-             19.0 min (p95). Normal 9.0–17.0 min."
-        );
-        // Raised once; the next check-in is 5 minutes later.
-        assert!(alert(&mut job, &running(1200, 10, 8)).is_none());
-        assert!(alert(&mut job, &running(1440, 10, 8)).is_some());
-        assert!(alert(&mut job, &running(1500, 10, 8)).is_none());
-        // A stage with few samples has no range to be late against.
-        assert!(alert(&mut json!({}), &running(5000, 10, 4)).is_none());
+        for seconds in [1140, 1440, 5000] {
+            assert!(alert(&mut job, &running(seconds, 10, 8)).is_none());
+        }
     }
 
     #[test]

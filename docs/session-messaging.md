@@ -21,7 +21,7 @@ The Default Agent defaults to `owned` and to delegation allowed.
 Background notices: when a run of a sub agent (or a start_session session with
 notify) ends or waits for an approval, the run save stages
 `background_notice:<parent>:<event>` (source `sub_agent` or `session`) in the same
-transaction. Broker builds (source `build`: job ended, stage slow or stalled) and
+transaction. Broker builds (source `build`: job ended, stage stalled) and
 tool calls that kept running in the background after a user message (source
 `tool`) stage the same records from the engine. The follow-up scheduler delivers
 all staged notices for a conversation as one steer message (`platform_notice`,

@@ -673,9 +673,8 @@ fn notice_text(n: &Value) -> String {
                 .unwrap_or_default();
             let what = format!("Broker {} (job {job}{task})", title.unwrap_or("job"));
             match n["status"].as_str().unwrap_or("") {
-                "slow" | "stalled" => format!(
-                    "{what} is {}: {}\nIt is still running; tell the user, check build_work status, or cancel it with build_work cancel.",
-                    n["status"].as_str().unwrap_or(""),
+                "stalled" => format!(
+                    "{what} is stalled: {}\nIt is still running; tell the user, check build_work status, or cancel it with build_work cancel.",
                     reply.unwrap_or("")
                 ),
                 status => format!(

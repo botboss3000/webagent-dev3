@@ -90,10 +90,10 @@ then recover with the revision and epoch it shows, before the first check.
 
 finish freezes the reviewed inputs and starts the release. finish, check and wait
 return at once with a job ID; end your turn without polling. A background notice wakes
-you when the job ends, runs slow or stalls, and its text names the next step: on a slow
-or stalled notice tell the user and read status with job_id (slow is judged against the
-stage's normal range and whether it still reports progress, not wall time); on an end
-notice act on the next step straight away. A passed check is a handoff, not a release.
+you when the job ends or stalls (no progress for 15 minutes), and its text names the
+next step: on a stalled notice tell the user and read status with job_id; on an end
+notice act on the next step straight away. A stage that is only slow sends nothing; the
+Broker chip and the Builds page show it against its normal range. A passed check is a handoff, not a release.
 
 The finish result carries `stages` (seconds against each stage's p50–p90 and time
 left) and `closeout` (release commit and claim release). Report the stages as a

@@ -252,7 +252,7 @@ that still reaches the agent in time.
 | Schema (`parameters`) | every request, for every tool | Names, types, limits, enums, patterns and `required` only: no `description` on a property. The tool's own one-line `description` stays. |
 | Tool skill (`<tool>.skill.md`) | when the agent loads it (or preloaded by the operator) | The most common and the critical guidance, kept condensed: what the first-try call looks like (one table of what each action takes), the workflow and its order, and rules whose breach causes no error. A rare action or argument gets one line or nothing. |
 | Argument hints (`hints` in `<tool>.tool.json`) | only inside a rejection | The detail for one argument or one `action` value, so rare arguments and actions do not fill the skill in every session. |
-| Event and result texts (a result's `next`, notices, refusals) | when the event happens | What to do next for that outcome: a job's end, a slow or stalled alert, a refused edit, a claim grant, a board note. The code that produces the event owns the text, so it is always current. |
+| Event and result texts (a result's `next`, notices, refusals) | when the event happens | What to do next for that outcome: a job's end, a stalled alert, a refused edit, a claim grant, a board note. The code that produces the event owns the text, so it is always current. |
 
 How to place a piece of guidance, in this order:
 
