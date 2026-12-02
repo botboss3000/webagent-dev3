@@ -10,7 +10,7 @@
 //! Stop on a call a client already took marks it cancelled; that process's next poll returns its
 //! id, and the client interrupts the harness running it.
 use crate::*;
-use axum::{http::HeaderMap, Extension};
+use axum::{extract::Query, http::HeaderMap, Extension};
 use webagent_configuration::digest;
 use webagent_models::settings::{Bridge, Settings};
 use webagent_models::{
@@ -684,14 +684,40 @@ pub async fn reply(
     Ok(Json(json!({"accepted":true})))
 }
 
-/// The signed-in caller's link for one bridge provider, shared by all their models of it.
-async fn owned_link(app: &App, identity: &Value, provider: &str) -> Result<String, ApiError> {
-    let secret = webagent_models::api::selection::bridge_link_secret(
-        &app.models_runtime(),
-        identity,
-        provider,
-    )
-    .await
+/// Which link a pairing or client request manages: the caller's own, or with
+/// `?scope=catalog` the app catalog's (administrators only). The two never share clients.
+#[derive(serde::Deserialize)]
+pub struct Scope {
+    #[serde(default)]
+    scope: Option<String>,
+}
+
+/// The link for one bridge provider: the signed-in caller's own, shared by all their models
+/// of it, or the catalog's, shared by the catalog's bridge models.
+async fn owned_link(
+    app: &App,
+    identity: &Value,
+    provider: &str,
+    scope: &Scope,
+) -> Result<String, ApiError> {
+    let runtime = app.models_runtime();
+    let secret = match scope.scope.as_deref() {
+        None => {
+            webagent_models::api::selection::bridge_link_secret(&runtime, identity, provider).await
+        }
+        Some("catalog") => {
+            webagent_models::api::selection::catalog_bridge_link_secret(
+                &runtime, identity, provider,
+            )
+            .await
+        }
+        Some(_) => {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "Unknown bridge scope".into(),
+            ))
+        }
+    }
     .map_err(ApiError::from)?;
     Ok(link_id(&secret))
 }
@@ -701,8 +727,9 @@ pub async fn pairing(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path(provider): Path<String>,
+    Query(scope): Query<Scope>,
 ) -> Result<Json<Value>, ApiError> {
-    let link = owned_link(&app, &identity, &provider).await?;
+    let link = owned_link(&app, &identity, &provider, &scope).await?;
     let pairing_seconds = bridge().pairing_code_seconds;
     let code = pairing_code();
     app.store
@@ -784,8 +811,9 @@ pub async fn clients(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path(provider): Path<String>,
+    Query(scope): Query<Scope>,
 ) -> Result<Json<Value>, ApiError> {
-    let link = owned_link(&app, &identity, &provider).await?;
+    let link = owned_link(&app, &identity, &provider, &scope).await?;
     let at = now();
     let b = bridge();
     let clients: Vec<Value> = app
@@ -808,8 +836,9 @@ pub async fn revoke(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path((provider, client)): Path<(String, String)>,
+    Query(scope): Query<Scope>,
 ) -> Result<Json<Value>, ApiError> {
-    let link = owned_link(&app, &identity, &provider).await?;
+    let link = owned_link(&app, &identity, &provider, &scope).await?;
     let key = format!("{CLIENTS}{link}:{client}");
     let _guard = app.gate.lock().await;
     let record = app

@@ -45,8 +45,9 @@ export async function mountAppModels(host) {
   }
   function display(data) {result.hidden=false;result.replaceChildren();const pre=document.createElement('pre');pre.textContent=JSON.stringify(data,null,2);result.append(pre);}
   function error(e) {if(live()&&e.name!=='AbortError'){ready=false;update();status.textContent=e.message;display({error:e.message});}}
+  const bridge=row=>String(row.provider||'').endsWith('_bridge');
   function rows(entries) {return Object.values(entries).map(e=>({entry_id:e.id,provider:e.transport,model:e.upstream_model,display_name:e.display_name,
-    api_key:'',decision_capable:e.capabilities.includes('decision'),text_capable:e.capabilities.includes('text'),vision_capable:e.capabilities.includes('vision'),image_capable:e.capabilities.includes('image'),voice_capable:e.capabilities.includes('voice'),video_capable:e.capabilities.includes('video'),catalog_origin:'platform'}));}
+    api_key:'',decision_capable:e.capabilities.includes('decision'),text_capable:e.capabilities.includes('text'),vision_capable:e.capabilities.includes('vision'),image_capable:e.capabilities.includes('image'),voice_capable:e.capabilities.includes('voice'),video_capable:e.capabilities.includes('video'),bridge_clients:e.bridge_client?[e.bridge_client]:[],catalog_origin:'platform'}));}
   const adapter={
     loadConfig:async()=>({provider:'deepseek',roster:structuredClone(staged),role_assignments:{}}),
     // Provider files on the server name the platform providers; the subscription is per-account only.
@@ -73,6 +74,10 @@ export async function mountAppModels(host) {
     fetchModelInfo:async()=>({}),fetchModelUsage:async args=>request('/admin/usage/models/totals?'+usageQuery(args)).catch(()=>null),
     saveDefaultEntryId:async()=>{throw Error('Defaults belong to user accounts, not app publication');},
     subscriptionRequest:unavailable,
+    // Bridge clients of the catalog's own link: never a user's own link or its clients.
+    bridgeClients:provider=>request('/models/bridge/'+encodeURIComponent(provider)+'/clients?scope=catalog'),
+    pairBridge:provider=>request('/models/bridge/'+encodeURIComponent(provider)+'/pairing?scope=catalog','POST'),
+    revokeBridgeClient:(provider,clientId)=>request('/models/bridge/'+encodeURIComponent(provider)+'/clients/'+encodeURIComponent(clientId)+'?scope=catalog','DELETE'),
     listCredentials:async()=>{throw Error(MISSING+': named credential library');}
   };
   function markPending() {
@@ -103,10 +108,12 @@ export async function mountAppModels(host) {
   async function action(work) {if(busy)return;busy=true;update();try{await work();}catch(e){error(e);}finally{busy=false;update();}}
   save.onclick=()=>action(async()=>{
     const entries=Object.fromEntries(staged.map(row=>[row.entry_id,{id:row.entry_id,display_name:row.display_name||row.model,upstream_model:row.model,transport:row.provider,
-      capabilities:[...(row.decision_capable?['decision']:[]),...(row.text_capable?['text']:[]),...(row.vision_capable?['vision']:[]),...(row.image_capable?['image']:[]),...(row.voice_capable?['voice']:[]),...(row.video_capable?['video']:[])]}]));
+      capabilities:[...(row.decision_capable?['decision']:[]),...(row.text_capable?['text']:[]),...(row.vision_capable?['vision']:[]),...(row.image_capable?['image']:[]),...(row.voice_capable?['voice']:[]),...(row.video_capable?['video']:[])],
+      ...(bridge(row)?{bridge_client:row.bridge_clients?.[0]}:{})}]));
     roster=(await request(path,'PUT',{expected_revision:roster.revision,entries})).roster;
     // Metadata first; every key write uses the newly returned fence. Keys never enter history.
-    for(const row of staged)if(row.api_key){
+    // A bridge row has no key: it runs on the catalog's own bridge link.
+    for(const row of staged)if(row.api_key&&!bridge(row)){
       const saved=await request(path+'/entries/'+encodeURIComponent(row.entry_id)+'/credential','PUT',{expected_revision:roster.revision,api_key:row.api_key});
       roster.revision=saved.revision;row.api_key='';
     }

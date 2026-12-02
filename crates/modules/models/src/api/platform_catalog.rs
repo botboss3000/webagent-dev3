@@ -168,7 +168,9 @@ pub async fn credential<C: RuntimeStorage>(
         .draft
         .get(&entry_id)
         .ok_or_else(|| super::bad("Draft entry not found"))?;
+    // A bridge entry's key is the catalog's link secret, never one typed in.
     if !entry.transport.uses_api_key()
+        || entry.transport.provider_id().is_bridge()
         || input.api_key.as_ref().is_some_and(|key| {
             key.is_empty() || key.len() > 4096 || !key.bytes().all(|b| b.is_ascii_graphic())
         })

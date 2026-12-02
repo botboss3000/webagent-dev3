@@ -1059,6 +1059,7 @@ async fn platform_adoption_pins_independent_credentials_and_denies_rotation() {
         upstream_model: "fixture".into(),
         transport: model_selection::Transport::Deepseek,
         capabilities: BTreeSet::from(["text".into()]),
+        bridge_client: None,
     };
     app.store
         .mutate_platform_roster(

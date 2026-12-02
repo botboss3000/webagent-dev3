@@ -651,11 +651,11 @@ export function mountModelTable(host, opts = {}) {
   // Filled with the chosen provider's Bridge clients section: pair first, then add its models.
   const renderBridgeClients = () => {
     if (!isBridgeProvider() || typeof adapter.bridgeClients !== 'function') return bridgeClientRow.replaceChildren();
-    // BRIDGE-CLIENT-CHOICE: the clients ticked here answer the model about to be added.
-    S.bridgeClientChoice = [];
-    bridgeClientRow.replaceChildren(bridgeClientsSection(S.currentProvider, {
-      get: () => S.bridgeClientChoice, set: ids => { S.bridgeClientChoice = ids; },
-    }));
+    // BRIDGE-CLIENT-CHOICE: the client chosen here answers the model about to be added.
+    S.bridgeClientChoice = '';
+    bridgeClientRow.replaceChildren(bridgeClientsSection(S.currentProvider, { choice: {
+      get: () => S.bridgeClientChoice, set: id => { S.bridgeClientChoice = id; },
+    } }));
   };
   table.insertBefore(bridgeClientRow, keyRow);
 
@@ -2085,13 +2085,14 @@ export function mountModelTable(host, opts = {}) {
     await loadSavedDetail(provider, body, stats[0], stats[1], stats[2], false);
     return body.querySelector('.ac-model-meta-nameline');
   }
-  // BRIDGE-CLIENTS: clients pair once per bridge provider with one-time codes and answer every
-  // model of that provider the user adds, before or after pairing. Each client holds its own
-  // secret and can be revoked alone.
-  // `choice` ({get, set} of client ids; empty = every client) adds a checkbox per client once the
-  // provider has more than one, so the same model can be saved once per client and one entry can
-  // back up another.
-  function bridgeClientsSection(provider, choice = null) {
+  // BRIDGE-CLIENTS: clients pair once per bridge provider with one-time codes. Each client holds
+  // its own secret and can be revoked alone. The adapter decides whose link they pair with: the
+  // user's own, or on the Model Catalog page the catalog's, which never share clients.
+  // BRIDGE-CLIENT-CHOICE: each model row is answered by one client, like one API key. `choice`
+  // ({get, set} of the chosen id) adds a radio per client while a model is being added; `fixed`
+  // (a saved row's client ids) names the one that answers it. The same model on another client
+  // is another row.
+  function bridgeClientsSection(provider, { choice = null, fixed = null } = {}) {
     const section = document.createElement('div');
     section.className = 'model-bridge-clients';
     section.style.cssText = 'margin-top:12px;display:flex;flex-direction:column;gap:8px;';
@@ -2126,39 +2127,27 @@ export function mountModelTable(host, opts = {}) {
         list.appendChild(none);
       }
       const now = Date.now() / 1000;
-      const choosing = !!choice && clients.length > 1;
-      const boxes = [];
-      // Every box ticked is saved as "any client", which also covers clients paired later.
-      const saveChoice = async changed => {
-        const ticked = boxes.filter(([, box]) => box.checked).map(([id]) => id);
-        if (!ticked.length) { changed.checked = true; return; }   // one client must answer
-        boxes.forEach(([, box]) => { box.disabled = true; });
-        try {
-          await choice.set(ticked.length === boxes.length ? [] : ticked);
-        } catch (error) {
-          changed.checked = !changed.checked;
-          _flashSaveCheck(changed.closest('div'), false, error?.message || 'Not saved');
-        }
-        boxes.forEach(([, box]) => { box.disabled = false; });
-      };
+      // A single paired client is chosen for the new row without asking.
+      if (choice && clients.length === 1 && !choice.get()) choice.set(clients[0].id);
+      const radioName = `ac-bridge-client-${++S.uid}`;
       clients.forEach(client => {
         const row = document.createElement('div');
         row.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;';
         let name = document.createElement('span'); name.className = 'ac-model-meta-v'; name.textContent = client.name;
-        if (choosing) {
-          const chosen = choice.get();
-          const box = document.createElement('input');
-          box.type = 'checkbox'; box.className = 'ac-model-bridge-client-check';
-          box.checked = !chosen.length || chosen.includes(client.id);
-          box.addEventListener('click', event => event.stopPropagation());
-          box.addEventListener('change', event => { requestTouchVibration(event); saveChoice(box); });
-          boxes.push([client.id, box]);
+        if (choice) {
+          const radio = document.createElement('input');
+          radio.type = 'radio'; radio.name = radioName; radio.className = 'ac-model-bridge-client-check';
+          radio.checked = choice.get() === client.id;
+          radio.addEventListener('click', event => event.stopPropagation());
+          radio.addEventListener('change', event => { requestTouchVibration(event); if (radio.checked) choice.set(client.id); });
           const label = document.createElement('label');
-          label.className = 'ac-model-default-choice'; label.title = `${client.name} answers this model's calls`;
+          label.className = 'ac-model-default-choice'; label.title = `${client.name} answers the model you add`;
           label.style.webkitTapHighlightColor = 'transparent';
           label.addEventListener('click', event => event.stopPropagation());
-          label.append(box, name);
+          label.append(radio, name);
           name = label;
+        } else if (fixed?.includes(client.id)) {
+          name.append(' (answers this model)');
         }
         const state = document.createElement('span'); state.className = 'ac-model-meta-k';
         state.textContent = client.processes > 1 ? `running (${client.processes} processes)`
@@ -2180,10 +2169,16 @@ export function mountModelTable(host, opts = {}) {
         row.append(name, state, revoke);
         list.appendChild(row);
       });
-      if (choosing) {
-        const hint = document.createElement('div'); hint.className = 'ac-hint'; hint.style.margin = '0';
-        hint.textContent = 'Ticked clients answer this model. With every client ticked, clients paired later answer it too. '
-          + 'To use one client as a backup of another, add the model once per client and list one as the other\'s alias.';
+      const hint = document.createElement('div'); hint.className = 'ac-hint'; hint.style.margin = '0';
+      if (choice && clients.length) {
+        hint.textContent = 'The chosen client answers the model you add. To use another client too, add the model '
+          + 'again with that client chosen; one can then be the other\'s alias.';
+        list.appendChild(hint);
+      } else if (fixed && !fixed.length) {
+        hint.textContent = 'Saved before each model had one client: any paired client answers it.';
+        list.appendChild(hint);
+      } else if (fixed && !clients.some(client => fixed.includes(client.id))) {
+        hint.textContent = 'The client that answered this model was revoked. Add the model again with a paired client.';
         list.appendChild(hint);
       }
     }
@@ -2553,18 +2548,10 @@ export function mountModelTable(host, opts = {}) {
       credentialRow.append(credentialState, removeCredential); body.appendChild(credentialRow);
     }
 
-    // BRIDGE-CLIENTS: the provider's paired clients answer this model's calls.
-    if (p.provider?.endsWith('_bridge') && typeof adapter.bridgeClients === 'function') {
-      // BRIDGE-CLIENT-CHOICE: a saved model's own choice of clients, saved on each change.
-      const choice = catalogOnly || !p.entry_id || isCatalogRow(p) ? null : {
-        get: () => p.bridge_clients || [],
-        set: async ids => {
-          const before = p.bridge_clients;
-          p.bridge_clients = ids;
-          try { await saveRoster(); } catch (error) { p.bridge_clients = before; throw error; }
-        },
-      };
-      body.appendChild(bridgeClientsSection(p.provider, choice));
+    // BRIDGE-CLIENTS: the provider's paired clients, and the one that answers this model.
+    // A catalog model on an agent runs on the catalog's link, which this agent's page does not manage.
+    if (p.provider?.endsWith('_bridge') && typeof adapter.bridgeClients === 'function' && (catalogOnly || !isCatalogRow(p))) {
+      body.appendChild(bridgeClientsSection(p.provider, { fixed: p.bridge_clients || [] }));
     }
 
     // Display name lives in the unified list above as ONE editable row. Clicking
@@ -3213,6 +3200,14 @@ export function mountModelTable(host, opts = {}) {
       platformCatalog, providers: S.providers, selectedModel: S.selectedModel,
     });
     if (guardMessage) return setModelStatus(guardMessage);
+    // BRIDGE-CLIENT-CHOICE: a bridge model needs its one client, and one row per model and client.
+    const bridgeChoice = isBridgeProvider() && typeof adapter.bridgeClients === 'function' ? S.bridgeClientChoice : '';
+    if (isBridgeProvider() && typeof adapter.bridgeClients === 'function') {
+      if (!bridgeChoice) return setModelStatus('Choose the paired client that answers this model, or pair one first.');
+      const same = S.providers.find(row => row.provider === provider && row.model === S.selectedModel
+        && (row.bridge_clients || []).length === 1 && row.bridge_clients[0] === bridgeChoice);
+      if (same) return setModelStatus(`${same.display_name || same.model} already runs this model on that client.`);
+    }
     {
       const requestedName = displayNameInput.value.trim() || (free ? nextFreeSlotLabel() : '');
       const conflict = displayNameConflict(requestedName, null, free ? 'openrouter/free' : pickedModelName());
@@ -3225,7 +3220,7 @@ export function mountModelTable(host, opts = {}) {
       newP.video_capable = free ? false : !!chosen.video_capable;
       newP.decision_capable = !!chosen.decision_capable;
       if (pendingEffort) newP.default_effort = pendingEffort;
-      if (isBridgeProvider() && S.bridgeClientChoice?.length) newP.bridge_clients = [...S.bridgeClientChoice];
+      if (bridgeChoice) newP.bridge_clients = [bridgeChoice];
       const previousRoles = { ...S.roleAssignments };
       S.providers.push(newP);
       try {

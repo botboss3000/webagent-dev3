@@ -728,6 +728,7 @@ fn adopted_records(
     crate::model_selection::Connection,
 ) {
     let id = platform_id(&entry.id);
+    let bridge_clients = entry.bridge_client.into_iter().collect();
     (
         crate::model_selection::ModelEntry {
             id: id.clone(),
@@ -737,7 +738,7 @@ fn adopted_records(
             display_name: entry.display_name,
             capabilities: entry.capabilities,
             allowed_agents: BTreeSet::new(),
-            bridge_clients: Vec::new(),
+            bridge_clients,
             revision: 1,
         },
         crate::model_selection::Connection {

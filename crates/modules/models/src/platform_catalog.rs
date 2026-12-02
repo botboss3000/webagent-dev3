@@ -12,6 +12,10 @@ pub struct Entry {
     pub upstream_model: String,
     pub transport: Transport,
     pub capabilities: BTreeSet<String>,
+    /// The one paired client of the catalog's own bridge link (see
+    /// [`Repository::platform_bridge_secret`]) that answers a bridge entry; bridge entries only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge_client: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,8 +43,10 @@ impl Roster {
             for (id, e) in entries {
                 if id!=&e.id || !webagent_access::valid_id(id) || e.display_name.trim().is_empty()
                     || e.display_name.len()>200 || !valid_model(&e.upstream_model)
-                    // A bridge link runs on its owner's own machine and account, so it is not published to others.
-                    || e.transport.provider_id().is_bridge()
+                    // A bridge entry runs on the catalog's own link, never an account's, and names
+                    // the one client that answers it.
+                    || e.transport.provider_id().is_bridge() != e.bridge_client.is_some()
+                    || e.bridge_client.as_deref().is_some_and(|c| !valid_client(c))
                     // Local models answer decision requests only, until a chat route exists.
                     || (e.transport == Transport::Local
                         && e.capabilities != BTreeSet::from(["decision".to_owned()]))
@@ -99,6 +105,10 @@ impl Roster {
     }
 }
 pub use crate::valid_model;
+/// A paired client's id, as pairing mints it (a hyphenated UUID).
+fn valid_client(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
 
 #[cfg(test)]
 mod tests {
@@ -140,6 +150,7 @@ mod tests {
                 upstream_model: "jev-latest".into(),
                 transport,
                 capabilities: BTreeSet::from(["decision".into()]),
+                bridge_client: None,
             },
         );
         roster.validate().unwrap();
@@ -155,6 +166,7 @@ mod tests {
             upstream_model: "laya".into(),
             transport: Transport::Local,
             capabilities: capabilities.iter().map(|c| (*c).to_owned()).collect(),
+            bridge_client: None,
         };
         roster.draft.insert("laya".into(), entry(&["decision"]));
         roster.validate().unwrap();
@@ -162,6 +174,33 @@ mod tests {
             roster.draft.insert("laya".into(), entry(capabilities));
             assert!(roster.validate().is_err());
         }
+    }
+    #[test]
+    fn bridge_entries_name_exactly_one_catalog_client() {
+        let transport: Transport = serde_json::from_str("\"opencode_bridge\"").unwrap();
+        let mut roster = roster();
+        let entry = |bridge_client: Option<&str>| Entry {
+            id: "beam".into(),
+            display_name: "Beam".into(),
+            upstream_model: "opencode/beam-free".into(),
+            transport: transport.clone(),
+            capabilities: BTreeSet::from(["text".into()]),
+            bridge_client: bridge_client.map(str::to_owned),
+        };
+        roster.draft.insert(
+            "beam".into(),
+            entry(Some("1b4e28ba-2fa1-11d2-883f-0016d3cca427")),
+        );
+        roster.validate().unwrap();
+        for client in [None, Some(""), Some("../other")] {
+            roster.draft.insert("beam".into(), entry(client));
+            assert!(roster.validate().is_err());
+        }
+        // A client on a keyed provider is refused too.
+        let mut keyed = entry(Some("client"));
+        keyed.transport = Transport::Deepseek;
+        roster.draft.insert("beam".into(), keyed);
+        assert!(roster.validate().is_err());
     }
     #[test]
     fn secrets_and_roles_are_rejected_and_namespaced_models_validate() {
@@ -261,6 +300,11 @@ mod persistence_tests {
 
 /// The fixed credential generation of keyless local entries.
 const LOCAL_GENERATION: &str = "local";
+/// The fixed credential generation of bridge entries: their key is the catalog's link secret.
+const BRIDGE_GENERATION: &str = "bridge";
+/// The catalog's own link secret per bridge provider. Account links live under
+/// `harness_bridge_provider:<owner>:<provider>`, so the two never share clients or calls.
+const BRIDGE_LINK: &str = "harness_bridge_platform:";
 
 /// Private current credential state. Never serialized into publication metadata.
 #[derive(Serialize, Deserialize)]
@@ -347,6 +391,9 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         if entry.transport == Transport::Local {
             return Ok(LOCAL_GENERATION.to_owned());
         }
+        if entry.transport.provider_id().is_bridge() {
+            return Ok(BRIDGE_GENERATION.to_owned());
+        }
         let row = sqlx::query("SELECT value FROM docs WHERE key=?")
             .bind(format!("platform_credential:v1:{}", entry.id))
             .fetch_optional(self.app_pool)
@@ -376,6 +423,21 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             }
             return Ok(serde_json::json!({}));
         }
+        // No owner mark: catalog calls go only to clients running the harness in the sandbox.
+        if entry.transport.provider_id().is_bridge() {
+            let secret = match generation == BRIDGE_GENERATION {
+                true => {
+                    self.platform_bridge_secret(entry.transport.provider_id(), false)
+                        .await?
+                }
+                false => None,
+            };
+            let secret =
+                secret.ok_or_else(|| anyhow::anyhow!("Pinned credential revoked or replaced"))?;
+            return Ok(
+                serde_json::json!({"api_key":secret,"bridge_clients":entry.bridge_client.iter().collect::<Vec<_>>()}),
+            );
+        }
         let row = sqlx::query("SELECT value FROM docs WHERE key=?")
             .bind(format!("platform_credential:v1:{}", entry.id))
             .fetch_optional(self.app_pool)
@@ -397,7 +459,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         if !webagent_access::valid_id(&entry.id) {
             bail!("Invalid credential identity");
         }
-        if entry.transport == Transport::Local {
+        if entry.transport == Transport::Local || entry.transport.provider_id().is_bridge() {
             return Ok(true);
         }
         let row = sqlx::query("SELECT value FROM docs WHERE key=?")
@@ -408,6 +470,36 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         let credential: Credential =
             serde_json::from_value(self.unseal(&row.get::<Vec<u8>, _>("value"))?)?;
         Ok(credential.transport == entry.transport && credential.api_key.is_some())
+    }
+}
+impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
+    /// The catalog's own link secret for one bridge provider, made on first use when `create`
+    /// (the caller holds `app.gate`). Only administrators pair clients with it, from the catalog.
+    pub async fn platform_bridge_secret(
+        &self,
+        provider: crate::provider::ProviderId,
+        create: bool,
+    ) -> Result<Option<String>> {
+        let name = serde_json::to_value(provider)?;
+        let key = format!("{BRIDGE_LINK}{}", name.as_str().unwrap_or(""));
+        if let Some(secret) = self
+            .get(&key)
+            .await?
+            .and_then(|v| v["secret"].as_str().map(str::to_owned))
+        {
+            return Ok(Some(secret));
+        }
+        if !create {
+            return Ok(None);
+        }
+        let secret = format!(
+            "hbl_{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        self.put(&key, &serde_json::json!({"secret":secret}))
+            .await?;
+        Ok(Some(secret))
     }
 }
 #[cfg(test)]

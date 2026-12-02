@@ -226,6 +226,7 @@ mod source_tests {
             upstream_model: "deepseek-chat".into(),
             transport: crate::model_selection::Transport::Deepseek,
             capabilities: BTreeSet::from(["text".into()]),
+            bridge_client: None,
         };
         app.store
             .mutate_platform_roster(
@@ -408,6 +409,7 @@ mod platform_pin_tests {
             upstream_model: "deepseek-chat".into(),
             transport: crate::model_selection::Transport::Deepseek,
             capabilities: BTreeSet::from(["text".into()]),
+            bridge_client: None,
         };
         app.store
             .mutate_platform_roster(

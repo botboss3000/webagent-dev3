@@ -537,6 +537,7 @@ mod tests {
             upstream_model: "laya".into(),
             transport: Transport::Local,
             capabilities: BTreeSet::from(["decision".into()]),
+            bridge_client: None,
         };
         let publish = |entries: BTreeMap<String, Entry>, expected: u64| {
             let app = app.clone();

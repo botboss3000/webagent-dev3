@@ -814,6 +814,27 @@ async fn bridge_provider_secret<C: RuntimeStorage>(
     app.store.put(&key, &json!({"secret":secret})).await?;
     Ok(secret)
 }
+/// The catalog's own link secret for a bridge provider named like `opencode_bridge`, for an
+/// administrator pairing or managing the clients that answer the catalog's bridge models.
+pub async fn catalog_bridge_link_secret<C: RuntimeStorage>(
+    app: &Runtime<'_, C>,
+    identity: &Value,
+    provider: &str,
+) -> Result<String, ApiError> {
+    if !principal(app, identity).await?.administrator() {
+        return Err(denied());
+    }
+    let provider = serde_json::from_value::<crate::provider::ProviderId>(json!(provider))
+        .ok()
+        .filter(|p| p.is_bridge())
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Not a bridge provider".into()))?;
+    let _guard = app.gate.lock().await;
+    Ok(app
+        .store
+        .platform_bridge_secret(provider, true)
+        .await?
+        .unwrap_or_default())
+}
 /// The caller's link secret for a bridge provider named like `opencode_bridge`. Models of that
 /// provider saved before the secret existed are moved onto it, so pairing covers all of them.
 pub async fn bridge_link_secret<C: RuntimeStorage>(

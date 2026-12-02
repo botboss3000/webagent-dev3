@@ -100,6 +100,7 @@ mod credential_tests {
             upstream_model: "deepseek-chat".into(),
             transport: Transport::Deepseek,
             capabilities: BTreeSet::from(["text".into()]),
+            bridge_client: None,
         };
         store
             .mutate_platform_roster(

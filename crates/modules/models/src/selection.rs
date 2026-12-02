@@ -714,7 +714,9 @@ impl Candidate {
         entries: &BTreeMap<String, ModelEntry>,
         connections: &BTreeMap<String, Connection>,
     ) -> Option<Candidate> {
+        // A catalog bridge model stays on the catalog's link: an account's own link is separate.
         if !self.transport.provider_id().is_bridge()
+            || self.platform.is_some()
             || connections
                 .get(&self.connection_id)
                 .is_some_and(|c| c.owner_id == requester)
