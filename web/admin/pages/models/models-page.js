@@ -85,7 +85,7 @@ export async function mountAppModels(host) {
   for(const control of extras.querySelectorAll('input,select,button')) {
     control.disabled=true;const label=document.createElement('span');label.className='v3-contract-pending';label.textContent=MISSING;control.after(label);
   }
-  analytics=initModelAnalytics(q('#ac-model-analytics'),{fetchFn:usageFetch('/admin/usage/models'),apiPath:p=>p,scope:'global',description:'Application model usage across all users.',
+  analytics=initModelAnalytics(q('#ac-model-analytics'),{fetchFn:usageFetch('/admin/usage/models'),apiPath:p=>p,scope:'global',modelsOnly:true,description:'Usage of the catalog models across all users.',
     onHistoryCleared:model=>{table?.reload();showNotification({key:'usage-reset',title:'Usage history cleared for '+model,message:'Earlier usage is hidden from the all-users graph and totals.',actions:[{label:'Undo',kind:'approve',run:async()=>{
       await request('/admin/usage/models/undo','POST');await Promise.all([table?.reload(),analytics.reload()]);
     }}]});}});
@@ -96,7 +96,7 @@ export async function mountAppModels(host) {
     if(!live()||generation!==loadGeneration)return;
     roster=data.roster||{revision:0,draft:{},published_revision:null};
     staged=rows(roster.draft);update();
-    table=mountModelTable(q('#ac-model-host'),{adapter,catalogOnly:true,manualModelEntry:true,usageScope:'global',fetchFn:unavailable,
+    table=mountModelTable(q('#ac-model-host'),{adapter,catalogOnly:true,inlineCatalogAdd:true,manualModelEntry:true,usageScope:'global',fetchFn:unavailable,
       onRoster:r=>analytics?.setModelLabels(r),onModelFocus:m=>analytics?.setModelFocus(m),advancedExtra:body=>body.append(extras)});
     markPending();
   }

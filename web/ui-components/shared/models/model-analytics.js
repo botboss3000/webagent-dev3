@@ -44,7 +44,7 @@ function esc(value) {
 
 let analyticsInstanceCount = 0;
 
-export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', agentId = '', description = '', nestedAgentStacks = false, onHistoryCleared = null }) {
+export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', agentId = '', description = '', nestedAgentStacks = false, modelsOnly = false, onHistoryCleared = null }) {
   if (!host || host.dataset.modelAnalyticsMounted === '1') return null;
   host.dataset.modelAnalyticsMounted = '1';
   const instanceId = ++analyticsInstanceCount;
@@ -109,6 +109,13 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
       <div class="ac-model-analytics-chart" aria-live="polite"></div>
     </section>`;
 
+  // The app Model Catalog shows catalog models only: agent and session breakdowns
+  // belong to the agents' owners, so it offers no Group by choice.
+  if (modelsOnly) {
+    const group = host.querySelector('[aria-label="Group by"]').closest('.ac-model-analytics-menu-group');
+    group.previousElementSibling.remove();
+    group.remove();
+  }
   const chart = host.querySelector('.ac-model-analytics-chart');
   const metricButtons = [...host.querySelectorAll('[data-model-analytics-metric]')];
   const groupButtons = [...host.querySelectorAll('[data-model-analytics-group]')];

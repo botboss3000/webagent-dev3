@@ -211,7 +211,7 @@ function renderNav() {
         { iconName: 'users', label: 'Users', href: '#/admin/users' },
         { iconName: 'shield', label: 'User policies', href: '#/admin/user-policies' },
         { iconName: 'lock', label: 'Page access', href: '#/admin/page-access' },
-        { iconName: 'cpu', label: 'Models', href: '#/admin/models' },
+        { iconName: 'cpu', label: 'Model Catalog', href: '#/admin/models' },
         { iconName: 'box', label: 'Modules', href: '#/admin/modules' },
         { iconName: 'zap', label: 'Functions', href: '#/admin/functions' },
         { iconName: 'gauge', label: 'Capacity', href: '#/admin/capacity' },

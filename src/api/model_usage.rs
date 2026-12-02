@@ -1,5 +1,6 @@
-//! Model usage for the Models pages: the signed-in user's own runs, or every
-//! user's runs for administrators. Only numeric public usage leaves here.
+//! Model usage for the Models pages: the signed-in user's own runs, or, for the
+//! administrator Model Catalog, every user's runs of app catalog models with no
+//! agent or session identity. Only numeric public usage leaves here.
 //! Clearing history and resetting counters record time markers, and the latest
 //! one can be undone; run records, session totals and other users' views are
 //! never changed.
@@ -160,7 +161,13 @@ async fn own(app: App, args: UsageArgs, totals: bool) -> Api {
     respond(&args, &kept, &labels, totals).await
 }
 
-async fn everyone(app: App, args: UsageArgs, totals: bool) -> Api {
+/// Catalog model runs of every user, keyed by catalog entry. Agents, sessions and
+/// BYO models are their owners' data, so they are neither grouped nor filtered here.
+async fn everyone(app: App, mut args: UsageArgs, totals: bool) -> Api {
+    if args.group_by.as_deref().is_some_and(|g| g != "models") {
+        return Err(bad("The catalog view groups by model only"));
+    }
+    args.agent_id = None;
     let (mut samples, mut labels) = (Vec::new(), HashMap::new());
     // Test accounts' usage stays in their own records but is left out of these totals.
     let tests = app.store.accounts_repository().test_account_ids().await?;
@@ -180,6 +187,20 @@ async fn everyone(app: App, args: UsageArgs, totals: bool) -> Api {
         )
         .await?;
     }
+    // Adopted catalog models run as `platform:<catalog entry id>`.
+    let samples: Vec<Sample> = samples
+        .into_iter()
+        .filter_map(|sample| {
+            let entry = sample.entry.strip_prefix("platform:")?.to_owned();
+            Some(Sample {
+                session: String::new(),
+                agent: String::new(),
+                entry,
+                ..sample
+            })
+        })
+        .collect();
+    labels.clear();
     let resets = app
         .store
         .get(&reset_key(None, ""))
