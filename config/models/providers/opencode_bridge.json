@@ -32,7 +32,8 @@
       "id": "opencode-go/beam-free",
       "name": "beam-free (Go)",
       "input": ["text", "image"],
-      "context": 256000
+      "context": 1048576,
+      "max_output": 131072
     },
     {
       "id": "opencode-go/claude-haiku-5-5",
