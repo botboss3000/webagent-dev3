@@ -253,3 +253,33 @@ The items below were weighed and not built. Savings are per span.
     (file damage, or a write with the counter trigger missing) is no longer refused at the next
     save of the running process. It is refused at the next read by a fresh process, which
     checks every row against the manifest.
+
+## Access-check switch B5: counter comparison instead of full validation (parked 2026-12-02)
+
+What it is: at each access check, compare the revision counters that cover the caller's access
+records. If none moved since the previous check, reuse the previous answer; if any moved, run
+the full validation as today. The check still runs every time; only the work behind an
+unchanged answer is skipped.
+
+State: shadow only since 11-25 (commit `e88bee6`). The shadow reads the counters at every check
+and compares what the switch would have answered with the full validation. Disagreements so far:
+0. Nothing is answered from the counters. Its cost today is about 12 statements per model call
+(estimate).
+
+User decision 12-02: keep the shadow running as a detector; revisit only with real multi-user
+shadow data. A design to pause or sample the shadow under high load is proposed and not built.
+
+- **Switching access checks to counter comparison** (design and evidence in
+  `work/unified-plan/access-switch-r1.md`, sections 5.5a, 5.6 and 8, in the control project).
+  - Benefit: an estimated 30-60 fewer statements and 20-40 fewer decryptions per model call, out
+    of the 389 account, 139 agent and 67 `app.db` statements and 172 decryptions measured on
+    11-28. That is an estimated 1-3 % of loop processor time, not measured. Most of the original
+    saving was already taken by the 11-28 statement reductions (one access read per check).
+  - Risk that stopped it: a write path that does not move its counter would leave a stale
+    "allowed" answer, which today's full validation cannot have. The evidence is too thin with a
+    single development user: the pass rule of 20 changed-with-effect checks per part is met only
+    for `model_catalog`; the header, participant and platform parts were never exercised.
+  - What would have to be true before any switch:
+    - the test hook of section 5.6 exists, so every part can be exercised on purpose;
+    - a three-position setting (shadow / compare / switched) exists;
+    - at least 3 days in compare with 0 disagreements, on real multi-user traffic.
