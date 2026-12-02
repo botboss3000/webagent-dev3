@@ -396,6 +396,16 @@ _searchMode = _stored.searchMode || 'content';
 // 30s auto-refresh so an open group stays open. Mirrors the chat session list's
 // _expandedGroups (legacy chat/js/session-list.js).
 const _expandedGroups = new Set();
+// The table draws only the rows near the scroll point (a long account has hundreds): every
+// row of the current filter, sort and expanded groups is kept here in display order as
+// {sid, origin, selectable, row, childrenOf, depth}; _drawWindow renders the visible slice
+// from that data and puts it between two spacer
+// rows. Selection lives in _selection (session id -> catalog origin), never in the drawn cells,
+// so a bulk action and its count cover rows that are not drawn.
+let _windowRows = [];
+let _windowStart = 0, _windowEnd = 0, _rowPx = 0;
+const WINDOW_OVERSCAN = 20;
+const _selection = new Map();
 
 // Spawned helper sessions belong beneath their orchestrator's avatar, never in
 // the root list. This matches the chat session dropdown's authoritative
@@ -822,12 +832,8 @@ function _renderTable(rows) {
   if (!tbody) return;
   // A passive refresh, search repaint, or metadata hydration can rebuild the
   // tbody while the user is between the first and second bulk-delete clicks.
-  // Preserve the checked IDs across that replacement so the confirmation and
-  // its selection panel cannot silently disappear mid-action.
-  const checkedSessionIds = new Set(Array.from(
-    tbody.querySelectorAll('.sessions-check-cell.checked'),
-    cell => cell.dataset.sessionId,
-  ).filter(Boolean));
+  // The selection is kept in _selection, so the confirmation and its selection
+  // panel cannot silently disappear mid-action.
   // A resolved render ends the loading state, so the heading label may be
   // written again (see _updateSessionsHeading / _headingLoadPending).
   _headingLoadPending = false;
@@ -892,6 +898,8 @@ function _renderTable(rows) {
   }
   if (!candidates || candidates.length === 0) {
     tbody.innerHTML = '';
+    _windowRows = [];
+    _pruneSelection();
     if (empty) {
       const txt = empty.querySelector('.sessions-empty-text');
       const hint = empty.querySelector('.sessions-empty-hint');
@@ -935,20 +943,82 @@ function _renderTable(rows) {
       topLevel.push(s);
     }
   }
-  let html = '';
-  for (const row of topLevel) html += _renderRow(row, { childrenOf, depth: 0 });
-  const fresh = _patchRows(tbody, html);
-  fresh.forEach(row=>{if(row.dataset.sessionId)row.tabIndex=0;});
-  if (checkedSessionIds.size) {
-    tbody.querySelectorAll('.sessions-check-cell').forEach(cell => {
-      if (!checkedSessionIds.has(cell.dataset.sessionId)) return;
-      cell.classList.add('checked');
-      cell.closest('tr')?.classList.add('selected');
-    });
-  }
-  if (window.lucide && typeof window.lucide.createIcons === 'function' && fresh.length) window.lucide.createIcons({ nodes: fresh });
+  const list = [];
+  for (const row of topLevel) _renderRow(row, { childrenOf, depth: 0, out: list });
+  _windowRows = list;
+  // A row the filter, search or a collapsed group no longer shows leaves the selection, as
+  // when the selection lived in the drawn cells: a bulk action never acts on hidden rows.
+  const pruned = _pruneSelection();
+  _drawWindow(true);
   _updateSortArrows();
+  // The selection panel's count and the bulk buttons follow a selection the filter narrowed.
+  if (pruned) _updateArchiveButton();
+}
+
+// Drop selected ids that are no longer selectable rows of the current list; true when any went.
+function _pruneSelection() {
+  const selectable = new Set(_windowRows.filter(r => r.selectable).map(r => r.sid));
+  let pruned = false;
+  for (const sid of [..._selection.keys()]) if (!selectable.has(sid)) { _selection.delete(sid); pruned = true; }
+  return pruned;
+}
+
+// The drawn rows' height in px (rows are a fixed height in sessions.css); measured once.
+function _measureRowPx(tbody) {
+  if (_rowPx) return _rowPx;
+  const row = tbody.querySelector('tr[data-session-id]');
+  const height = row ? row.getBoundingClientRect().height : 0;
+  if (height > 0) _rowPx = height;
+  return _rowPx || 40;
+}
+
+// Draws the slice of _windowRows around the scroll point, WINDOW_OVERSCAN rows each side,
+// between spacer rows that keep the scroll height. The focused row and a row being renamed
+// are always kept in the slice, and an open row menu holds the slice as it is.
+function _drawWindow(force) {
+  const tbody = _qs('sessions-table-body');
+  const wrap = _qs('sessions-table-wrap');
+  if (!tbody || !wrap) return;
+  // A scroll leaves an open row menu, a rename and the loading skeleton as they are.
+  if (!force && (document.querySelector('.session-menu') || host.querySelector('.session-row-title-label input') || tbody.querySelector('.sessions-skeleton-row'))) return;
+  const total = _windowRows.length;
+  const rowPx = _measureRowPx(tbody);
+  const visible = Math.ceil((wrap.clientHeight || window.innerHeight) / rowPx);
+  // The body's top inside the scroll content (below the sticky header), whatever is positioned.
+  const bodyTop = tbody.getBoundingClientRect().top - wrap.getBoundingClientRect().top + wrap.scrollTop;
+  const first = Math.floor(Math.max(0, wrap.scrollTop - bodyTop) / rowPx);
+  let start = Math.max(0, first - WINDOW_OVERSCAN);
+  let end = Math.min(total, first + visible + WINDOW_OVERSCAN);
+  for (const pinned of [document.activeElement?.closest?.('#sessions-table-body tr[data-session-id]'), host.querySelector('.session-row-title-label input')?.closest('tr')]) {
+    const at = pinned ? _windowRows.findIndex(r => r.sid === pinned.dataset.sessionId) : -1;
+    if (at >= 0) { start = Math.min(start, at); end = Math.max(end, at + 1); }
+  }
+  if (!force && start === _windowStart && end === _windowEnd) return;
+  _windowStart = start; _windowEnd = end;
+  const columns = _activeConfig ? getColumns(_activeConfig).length : 1;
+  const spacer = (rows, where) => rows > 0
+    ? '<tr class="sessions-spacer" data-spacer="' + where + '" aria-hidden="true"><td colspan="' + columns + '" style="height:' + (rows * rowPx) + 'px;padding:0;border:0"></td></tr>'
+    : '';
+  const html = spacer(start, 'top') + _windowRows.slice(start, end).map(r => _renderRow(r.row, { childrenOf: r.childrenOf, depth: r.depth, own: true })).join('') + spacer(total - end, 'bottom');
+  const fresh = _patchRows(tbody, html);
+  fresh.forEach(row => { if (row.dataset.sessionId) row.tabIndex = 0; });
+  // Screen readers still learn the whole table's size and each drawn row's place in it.
+  _qs('sessions-table')?.setAttribute('aria-rowcount', String(total + 1));
+  [...tbody.querySelectorAll('tr[data-session-id]')].forEach((row, index) => row.setAttribute('aria-rowindex', String(start + index + 2)));
+  _paintSelection();
+  _syncActiveSessionRow();
+  if (window.lucide && typeof window.lucide.createIcons === 'function' && fresh.length) window.lucide.createIcons({ nodes: fresh });
   _updateResponsiveColumns();
+}
+
+// Mirrors _selection onto the drawn check cells and rows.
+function _paintSelection() {
+  host.querySelectorAll('.sessions-check-cell').forEach(cell => {
+    const on = _selection.has(cell.dataset.sessionId);
+    cell.classList.toggle('checked', on);
+    cell.setAttribute('aria-checked', String(on));
+    cell.closest('tr')?.classList.toggle('selected', on);
+  });
 }
 
 // Replace only the table rows whose markup changed, keyed by session; unchanged rows keep
@@ -957,15 +1027,34 @@ function _patchRows(tbody, html) {
   const template = document.createElement('template');
   template.innerHTML = html;
   const next = [...template.content.children];
-  const existing = new Map([...tbody.children].filter(row => row.dataset.sessionId).map(row => [row.dataset.sessionId, row]));
+  // Rows key by session; the window's two spacer rows key by their edge and keep their node,
+  // taking only the new height, so a re-slice does not replace them.
+  const keyOf = row => row.dataset.sessionId || (row.dataset.spacer ? 'spacer:' + row.dataset.spacer : '');
+  const existing = new Map([...tbody.children].filter(keyOf).map(row => [keyOf(row), row]));
   const fresh = [];
   const nodes = next.map(row => {
-    const source = row.outerHTML, old = existing.get(row.dataset.sessionId);
-    if (old && (old._source === source || old.querySelector('.session-row-title-label input'))) return old;
+    const source = row.outerHTML, old = existing.get(keyOf(row));
+    if (old && row.dataset.spacer) {
+      old.firstElementChild.style.height = row.firstElementChild.style.height;
+      old.firstElementChild.colSpan = row.firstElementChild.colSpan;
+      return old;
+    }
+    // The focused row and a row being renamed keep their node, so neither focus nor the input is lost.
+    if (old && (old._source === source || old.contains(document.activeElement) || old.querySelector('.session-row-title-label input'))) return old;
     row._source = source; fresh.push(row);
     return row;
   });
-  tbody.replaceChildren(...nodes);
+  // Reconcile in place: a kept node never leaves the body (removing it even for a moment would
+  // blur a focused row); new and moved nodes go in around it, and the rest are removed.
+  // Rows leaving go first, so the kept ones are already in order and none has to move.
+  const keep = new Set(nodes);
+  for (const child of [...tbody.children]) if (!keep.has(child)) child.remove();
+  let ref = tbody.firstChild;
+  for (const node of nodes) {
+    if (node === ref) { ref = ref.nextSibling; continue; }
+    tbody.insertBefore(node, ref);
+  }
+  while (ref) { const next = ref.nextSibling; ref.remove(); ref = next; }
   return fresh;
 }
 
@@ -978,6 +1067,19 @@ function _renderRow(row, ctx) {
   var childrenOf = ctx.childrenOf || null;
   var depth = ctx.depth || 0;
   if (!_activeConfig) return '';
+  if (ctx.out) {
+    // Collect only: the window renders each row's own html when it draws it (ctx.own), from
+    // the current data, so a row scrolled out and back never shows an older render.
+    // `selectable` is the rule _renderCheckCell draws a check cell by.
+    var collected = row._rowType === 'session';
+    ctx.out.push({ sid: collected ? row.session_id : '', origin: row._origin || (_viewId === 'archived' ? 'archived' : 'active'),
+      selectable: collected && !(row._cross || row._nativeCodexCatalog || row.main_chat === true || row.can_delete === false),
+      row: row, childrenOf: childrenOf, depth: depth });
+    if (collected && childrenOf && _expandedGroups.has(row.session_id)) {
+      for (var c = 0, kids = childrenOf.get(row.session_id) || []; c < kids.length; c++) _renderRow(kids[c], { childrenOf: childrenOf, depth: depth + 1, out: ctx.out });
+    }
+    return '';
+  }
   var columns = getColumns(_activeConfig);
   var isSession = row._rowType === 'session';
   var isAuto = row._rowType === 'automation';
@@ -999,6 +1101,7 @@ function _renderRow(row, ctx) {
   var origin = row._origin || (_viewId === 'archived' ? 'archived' : 'active');
   var cls = (rowCls || '') + (row._cross ? ' sess-cross-row' : '');
   var html = '<tr data-session-id="' + sid + '" data-id="' + _esc(rowId) + '" data-agent-id="' + _esc(row.agent_id || row._agentId || '') + '" data-row-type="' + row._rowType + '" data-origin="' + _esc(origin) + '"' + (cls ? ' class="' + cls.trim() + '"' : '') + '>' + cells + '</tr>';
+  if (ctx.own) return html;
   // An expanded family renders its members immediately below the parent. The
   // tree map is built in _renderTable; without this recursion the toggle state
   // changed but no child rows ever reached the DOM.
@@ -1205,17 +1308,8 @@ function _toggleGroup(sid) {
   if (_expandedGroups.has(sid)) _expandedGroups.delete(sid);
   else _expandedGroups.add(sid);
 
-  const checked = new Set(_getSelectedSessionIds());
+  // The selection lives in _selection; children hidden by a collapse leave it (_pruneSelection).
   _renderTable(_sessionsData);
-  if (checked.size) {
-    document.querySelectorAll('.sessions-check-cell').forEach(c => {
-      if (c.dataset.sessionId && checked.has(c.dataset.sessionId)) {
-        c.classList.add('checked');
-        const tr = c.closest('tr');
-        if (tr) tr.classList.add('selected');
-      }
-    });
-  }
   _updateArchiveButton();
 }
 
@@ -1602,20 +1696,16 @@ function _onRowClick(e) {
 // Drives archive/unarchive/delete behaviour in the merged 'both' view, where both
 // catalogs can be selected at once.
 function _selectedOrigins() {
-  const origins = new Set();
-  document.querySelectorAll('.sessions-check-cell.checked').forEach(cell => {
-    const tr = cell.closest('tr');
-    if (tr && tr.dataset.origin) origins.add(tr.dataset.origin);
-  });
+  const origins = new Set([..._selection.values()].filter(Boolean));
   // An archive can remove the selected rows from the active projection before
   // the follow-up panel is rendered. Its durable action context is archived-only.
   if (origins.size === 0 && _postArchiveSessionIds.length) origins.add('archived');
   return origins;
 }
 
+// Counts every selected session, drawn or not.
 function _selectedSessionCount() {
-  const checked = document.querySelectorAll('.sessions-check-cell.checked').length;
-  return checked || _postArchiveSessionIds.length;
+  return _selection.size || _postArchiveSessionIds.length;
 }
 
 function _clearPostArchiveContext() {
@@ -1625,7 +1715,7 @@ function _clearPostArchiveContext() {
 // Selection / archive toolbar — mirrors the agents archive toolbar (HARMONY-SESSIONS-ARCHIVE).
 function _syncFooterActions() {
   const archiveBtn = _qs('sessions-archive-btn');
-  const n = document.querySelectorAll('.sessions-check-cell.checked').length;
+  const n = _selection.size;
   const state = archiveBtn?.dataset.state || 'archive';
   const armed = state === 'warning';
   document.querySelectorAll('[data-sessions-footer-action="delete"]').forEach(btn => {
@@ -1643,9 +1733,7 @@ function _syncFooterActions() {
 // gutter toggle. Its pressed state mirrors the rows: on only when EVERY
 // selectable row is checked. Painted for all three footer copies at once.
 function _syncFooterCheckAll() {
-  const cells = document.querySelectorAll('.sessions-check-cell');
-  const n = document.querySelectorAll('.sessions-check-cell.checked').length;
-  const allChecked = cells.length > 0 && n === cells.length;
+  const allChecked = _allSelected();
   document.querySelectorAll('[data-sessions-footer-checkall]').forEach(btn => {
     btn.dataset.state = allChecked ? 'on' : 'off';
     btn.setAttribute('aria-pressed', allChecked ? 'true' : 'false');
@@ -1659,14 +1747,21 @@ function _syncFooterCheckAll() {
 // check-all and the footer SESSION-GUTTER-CHECK-ALL button. Selects all unless
 // everything is already checked, so repeated clicks alternate
 // checked → unchecked → checked (never a no-op on a partly-selected list).
+// "All" is every selectable row the current filter, search and expanded groups show, drawn or
+// not; rows the filter hides are never included, and leave the selection when it hides them.
+function _selectableRows() {
+  return _windowRows.filter(r => r.selectable);
+}
+function _allSelected() {
+  const rows = _selectableRows();
+  return rows.length > 0 && rows.every(r => _selection.has(r.sid));
+}
 function _toggleAllSelection() {
   _clearPostArchiveContext();
-  const cells = document.querySelectorAll('.sessions-check-cell');
-  const checkTo = document.querySelectorAll('.sessions-check-cell.checked').length < cells.length;
-  cells.forEach(c => {
-    c.classList.toggle('checked', checkTo);
-    c.closest('tr')?.classList.toggle('selected', checkTo);
-  });
+  const checkTo = !_allSelected();
+  _selection.clear();
+  if (checkTo) for (const r of _selectableRows()) _selection.set(r.sid, r.origin);
+  _paintSelection();
   const checkAll = _qs('sessions-check-all');
   if (checkAll) checkAll.classList.toggle('checked', checkTo);
   _resetArchiveButton();
@@ -1706,7 +1801,7 @@ function _updateArchiveButton() {
       archiveBtn.setAttribute('aria-label', archived ? 'Delete selected sessions' : 'Archive selected sessions');
     }
   }
-  host.querySelectorAll('.sessions-check-cell').forEach(cell=>cell.setAttribute('aria-checked',String(cell.classList.contains('checked'))));
+  _paintSelection();
   _syncFooterActions();
   _syncFooterCheckAll();
 }
@@ -1718,10 +1813,8 @@ function _resetUndoButton() {
 
 function _clearSelection() {
   _clearPostArchiveContext();
-  document.querySelectorAll('.sessions-check-cell.checked').forEach(cell => {
-    cell.classList.remove('checked');
-    cell.closest('tr')?.classList.remove('selected');
-  });
+  _selection.clear();
+  _paintSelection();
   _qs('sessions-check-all')?.classList.remove('checked');
   _resetArchiveButton();
   _resetUndoButton();
@@ -1729,21 +1822,16 @@ function _clearSelection() {
 }
 
 function _getSelectedSessionIds() {
-  const ids = [];
-  document.querySelectorAll('.sessions-check-cell.checked').forEach(cell => {
-    const sid = cell.dataset.sessionId;
-    if (sid) ids.push(sid);
-  });
+  const ids = [..._selection.keys()];
   return ids.length ? ids : [..._postArchiveSessionIds];
 }
 
+// Selects exactly `ids` among the current list's selectable rows.
 function _selectSessionIds(ids) {
   const wanted = new Set(ids || []);
-  document.querySelectorAll('.sessions-check-cell').forEach(cell => {
-    const selected = wanted.has(cell.dataset.sessionId);
-    cell.classList.toggle('checked', selected);
-    cell.closest('tr')?.classList.toggle('selected', selected);
-  });
+  _selection.clear();
+  for (const r of _selectableRows()) if (wanted.has(r.sid)) _selection.set(r.sid, r.origin);
+  _paintSelection();
   _qs('sessions-check-all')?.classList.remove('checked');
   _updateArchiveButton();
 }
@@ -1895,9 +1983,10 @@ async function _exitArchive() { return _switchView('sessions'); }
 
 function _toggleCheck(cell) {
   _clearPostArchiveContext();
-  cell.classList.toggle('checked');cell.setAttribute('aria-checked',String(cell.classList.contains('checked')));
-  const tr = cell.closest('tr');
-  if (tr) tr.classList.toggle('selected', cell.classList.contains('checked'));
+  const sid = cell.dataset.sessionId;
+  if (sid && _selection.has(sid)) _selection.delete(sid);
+  else if (sid) _selection.set(sid, cell.closest('tr')?.dataset.origin || '');
+  _paintSelection();
   _resetArchiveButton();
   _resetUndoButton();
   _updateArchiveButton();
@@ -1927,10 +2016,8 @@ function _matchKind(s, kind) {
 function _selectSubset(kind) {
   _clearPostArchiveContext();
   // Clear any current selection (data rows + the header toggle).
-  document.querySelectorAll('.sessions-check-cell.checked').forEach(c => {
-    c.classList.remove('checked');
-    c.closest('tr')?.classList.remove('selected');
-  });
+  _selection.clear();
+  _paintSelection();
   const checkAll = _qs('sessions-check-all');
   if (checkAll) checkAll.classList.remove('checked');
 
@@ -1943,13 +2030,8 @@ function _selectSubset(kind) {
   _renderTable(_sessionsData);
 
   const want = new Set(_sessionsData.filter(s => _matchKind(s, kind)).map(s => s.session_id));
-  document.querySelectorAll('.sessions-check-cell').forEach(c => {
-    const sid = c.dataset.sessionId;
-    if (sid && want.has(sid)) {
-      c.classList.add('checked');
-      c.closest('tr')?.classList.add('selected');
-    }
-  });
+  for (const r of _selectableRows()) if (want.has(r.sid)) _selection.set(r.sid, r.origin);
+  _paintSelection();
   _resetArchiveButton();
   _resetUndoButton();
   _updateArchiveButton();
@@ -2119,10 +2201,8 @@ function _wireDom() {
       _msgScanBusy = null;
       _setMsgScanning(false);
       // Clear selection (data rows + the header toggle).
-      document.querySelectorAll('.sessions-check-cell.checked').forEach(c => {
-        c.classList.remove('checked');
-        c.closest('tr')?.classList.remove('selected');
-      });
+      _selection.clear();
+      _paintSelection();
       const checkAll = _qs('sessions-check-all');
       if (checkAll) checkAll.classList.remove('checked');
       _expandedGroups.clear();
@@ -2142,6 +2222,17 @@ function _wireDom() {
         if (ic) ic.classList.remove('lucide-spin');
       }
     });
+  }
+
+  // The drawn slice follows the scroll point (one re-slice per frame) and the view's size.
+  const windowWrap = _qs('sessions-table-wrap');
+  if (windowWrap) {
+    let frame = 0;
+    _listen(windowWrap, 'scroll', () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; if (!disposed) _drawWindow(false); });
+    }, { passive: true });
+    new ResizeObserver(() => { if (!disposed) _drawWindow(false); }).observe(windowWrap);
   }
 
   // Wire row clicks (delegated) — skip clicks on check cells

@@ -100,7 +100,10 @@ assert.equal(await page.locator('tr[data-session-id="main-protected"] .sessions-
   const rows=Array.from({length:200},(_,i)=>({id:'long-'+i,title:'Long catalog '+i,agent_id:'one',status:'active',metadata_revision:0,created_at:1,last_active_at:200-i,message_count:0}));
   window.longPage=await mountSessionsPage(document.getElementById('sessions-section'),{isCurrent:()=>true,request:async()=>({sessions:rows,next_offset:null}),userId:'long-fixture',roster:[{id:'one',name:'One'}],getSessionId:()=>null,open:()=>{},changed:()=>{}});
  });
- await page.locator('#sessions-table-body tr').nth(199).waitFor({state:'attached'});
+ // Only the rows near the scroll point are drawn; the table still reports all 200 (+ header).
+ await page.locator('#sessions-table-body tr[data-session-id="long-0"]').waitFor({state:'attached'});
+ assert.equal(await page.locator('#sessions-table').getAttribute('aria-rowcount'),'201');
+ assert.ok(await page.locator('#sessions-table-body tr[data-session-id]').count()<200);
  for(const viewport of [{width:1200,height:720},{width:390,height:780}]){
   await page.setViewportSize(viewport);
   const layout=await page.evaluate(()=>{const table=document.getElementById('sessions-table-wrap'),footer=document.getElementById('sessions-footer-dock'),panel=document.getElementById('main-panel');return {client:table.clientHeight,scroll:table.scrollHeight,tableBottom:table.getBoundingClientRect().bottom,footerTop:footer.getBoundingClientRect().top,footerBottom:footer.getBoundingClientRect().bottom,panelBottom:panel.getBoundingClientRect().bottom,touch:getComputedStyle(table).touchAction,footerParent:footer.parentElement.id};});
@@ -112,6 +115,110 @@ assert.equal(await page.locator('tr[data-session-id="main-protected"] .sessions-
   await page.locator('#sessions-footer-dock [data-sessions-footer-gutter]').click();
  }
  await page.evaluate(()=>longPage.destroy());assert.equal(await page.locator('#sessions-footer-dock').count(),0);
+ assert.deepEqual(errors,[]);
+ // Windowed table: selection, filters, bulk actions, focus, row menu and keyboard over 150 rows.
+ await page.setViewportSize({width:1200,height:850});
+ await page.evaluate(async()=>{
+  document.body.innerHTML='<div id="tab-agents" class="active"><div id="sessions-region"><section id="sessions-section" style="height:700px;display:flex;flex-direction:column"></section></div></div>';
+  const host=document.getElementById('sessions-section');host.innerHTML=await(await fetch('/web/pages/sessions/sessions.html')).text();
+  const rows=Array.from({length:150},(_,i)=>({id:'w-'+i,title:'Window '+i,agent_id:'one',status:'active',metadata_revision:0,created_at:1,last_active_at:1000-i,message_count:0}));
+  const writes=[];
+  const request=async(url,method='GET',body)=>{const parsed=new URL(url,location.origin);
+   if(url.startsWith('/sessions/stats'))return {sessions:rows.filter(r=>r.status===parsed.searchParams.get('status')),next_offset:null};
+   if(url.startsWith('/sessions/search'))return {results:[],continuation:null};
+   const id=decodeURIComponent(parsed.pathname.split('/')[2]),row=rows.find(r=>r.id===id);
+   if(method!=='GET'&&row){writes.push({id,method,path:parsed.pathname});if(method==='DELETE'){rows.splice(rows.indexOf(row),1);return {};}if(parsed.pathname.endsWith('/archive'))row.status='archived';row.metadata_revision++;return {session:structuredClone(row)};}
+   throw Error('Unexpected '+url);};
+  const {mountSessions}=await import('/web/pages/sessions/js/sessions-page.js');
+  window.win={rowIndex:id=>[...document.querySelectorAll('#sessions-table-body tr[data-session-id]')].findIndex(r=>r.dataset.sessionId===id)+Number(document.querySelector('#sessions-table-body tr[data-session-id]')?.getAttribute('aria-rowindex')||2)-2,rows,writes,controller:mountSessions(host,{request,userId:'window',roster:[{id:'one',name:'One'}],getSessionId:()=>null,open:()=>{},changed:()=>{}})};
+  await new Promise(r=>setTimeout(r,400));
+ });
+ const drawn=()=>page.locator('#sessions-table-body tr[data-session-id]').evaluateAll(rows=>rows.map(r=>r.dataset.sessionId));
+ const wrap=page.locator('#sessions-table-wrap');
+ const scrollTo=async top=>{await wrap.evaluate((n,t)=>{n.scrollTop=t==='end'?n.scrollHeight:t;},top);await page.waitForTimeout(200);};
+ const count=()=>page.locator('#sessions-selection-count').innerText();
+ let ids=await drawn();
+ assert.ok(ids.length<100&&ids.includes('w-0')&&!ids.includes('w-149'),JSON.stringify(ids.length));
+ assert.equal(await page.locator('#sessions-table').getAttribute('aria-rowcount'),'151');
+ assert.equal(await page.locator('tr[data-session-id="w-0"]').getAttribute('aria-rowindex'),'2');
+ await scrollTo('end');ids=await drawn();
+ assert.ok(ids.includes('w-149')&&!ids.includes('w-0'));
+ assert.equal(await page.locator('tr[data-session-id="w-149"]').getAttribute('aria-rowindex'),'151');
+ // The sticky header (its th cells are the sticky boxes) stays on screen at the end of the scroll.
+ assert.ok(await page.evaluate(()=>{const h=document.querySelector('#sessions-table thead th').getBoundingClientRect(),w=document.getElementById('sessions-table-wrap').getBoundingClientRect();return h.top>=w.top-1&&h.bottom<=w.bottom;}));
+ if(await page.locator('[data-sessions-footer-gutter]').first().getAttribute('aria-pressed')!=='true')await page.locator('[data-sessions-footer-gutter]').first().click();
+ // A selection survives a scroll away and back.
+ await scrollTo(0);await page.locator('tr[data-session-id="w-0"] .sessions-check-cell').click();
+ await scrollTo('end');assert.equal(await count(),'1 session selected');
+ await scrollTo(0);assert.equal(await page.locator('tr[data-session-id="w-0"] .sessions-check-cell.checked').count(),1);
+ // Select all covers rows that are not drawn.
+ await page.locator('[data-sessions-footer-checkall]').first().click();
+ assert.equal(await count(),'150 sessions selected');
+ // A filter that hides rows takes them out of the selection: "all" never includes hidden rows.
+ await page.locator('#sessions-search-input').fill('Window 1');await page.waitForTimeout(600);
+ const shown=Array.from({length:150},(_,i)=>'w-'+i).filter(id=>('Window '+id.slice(2)).toLowerCase().includes('window 1'));
+ assert.equal(await count(),shown.length+' sessions selected');
+ // The bulk archive acts on exactly the selected ids, drawn or not.
+ await page.locator('#sessions-archive-btn').click();await page.waitForTimeout(500);
+ await page.locator('#sessions-archive-btn').click();await page.waitForTimeout(800);
+ assert.deepEqual((await page.evaluate(()=>win.writes.filter(w=>w.path.endsWith('/archive')).map(w=>w.id))).sort(),shown.slice().sort());
+ await page.locator('#sessions-search-input').fill('');await page.waitForTimeout(600);
+ const reload=async()=>{await page.evaluate(()=>window.dispatchEvent(new Event('v3:sessions-changed')));await page.waitForTimeout(600);};
+ // A row changed while it is outside the window shows its current data when it comes back.
+ await scrollTo('end');assert.equal(await page.locator('tr[data-session-id="w-0"]').count(),0);
+ await page.evaluate(()=>{win.rows.find(r=>r.id==='w-0').title='Window 0 renamed';});await reload();
+ await scrollTo(0);assert.match(await page.locator('tr[data-session-id="w-0"] .session-row-title-label').innerText(),/Window 0 renamed/);
+ // A re-slice in the middle keeps the scroll position and the two spacer nodes.
+ const rowPx=await page.locator('tr[data-session-id="w-0"]').evaluate(r=>r.getBoundingClientRect().height);
+ await scrollTo(Math.round(30*rowPx));
+ await page.evaluate(()=>{document.querySelector('#sessions-table-body [data-spacer="top"]').__kept=1;document.querySelector('#sessions-table-body [data-spacer="bottom"]').__kept=1;});
+ const target=Math.round(45*rowPx);await scrollTo(target);
+ const slice=await page.evaluate(()=>({top:document.getElementById('sessions-table-wrap').scrollTop,keptTop:document.querySelector('#sessions-table-body [data-spacer="top"]')?.__kept===1,keptBottom:document.querySelector('#sessions-table-body [data-spacer="bottom"]')?.__kept===1,spacerHover:getComputedStyle(document.querySelector('#sessions-table-body [data-spacer="top"]')).cursor}));
+ assert.ok(Math.abs(slice.top-target)<=1&&slice.keptTop&&slice.keptBottom&&slice.spacerHover==='default',JSON.stringify(slice));
+ // A selected row that leaves the data is not sent by a bulk action.
+ await scrollTo(0);
+ await page.locator('tr[data-session-id="w-2"] .sessions-check-cell').click();await page.locator('tr[data-session-id="w-3"] .sessions-check-cell').click();
+ assert.equal(await count(),'2 sessions selected');
+ await page.evaluate(()=>{const rows=win.rows;rows.splice(rows.findIndex(r=>r.id==='w-3'),1);});await reload();
+ assert.equal(await count(),'1 session selected');
+ const writesBefore=await page.evaluate(()=>win.writes.length);
+ await page.locator('#sessions-archive-btn').click();await page.waitForTimeout(500);await page.locator('#sessions-archive-btn').click();await page.waitForTimeout(800);
+ assert.deepEqual(await page.evaluate(b=>win.writes.slice(b).map(w=>w.id),writesBefore),['w-2']);
+ // Permanent delete over more rows than the window: select all archived, filter, delete exactly those.
+ await page.locator('[data-sessions-footer-view="archived"]').first().click();await page.waitForTimeout(600);
+ await page.locator('[data-sessions-footer-checkall]').first().click();
+ const archivedNow=await page.evaluate(()=>win.rows.filter(r=>r.status==='archived').map(r=>r.id));
+ // Only archived rows are selected here, so the panel counts them as archived sessions.
+ assert.equal(await count(),archivedNow.length+' Session'+(archivedNow.length===1?'':'s')+' archived');
+ await page.locator('#sessions-search-input').fill('Window 11');await page.waitForTimeout(600);
+ const doomed=archivedNow.filter(id=>('window '+id.slice(2)).includes('window 11'));
+ assert.equal(await count(),doomed.length+' Session'+(doomed.length===1?'':'s')+' archived');
+ const beforeDelete=await page.evaluate(()=>win.writes.length);
+ await page.locator('#sessions-archive-btn').click();await page.waitForTimeout(500);await page.locator('#sessions-archive-btn').click();await page.waitForTimeout(800);
+ assert.deepEqual((await page.evaluate(b=>win.writes.slice(b).filter(w=>w.method==='DELETE').map(w=>w.id),beforeDelete)).sort(),doomed.slice().sort());
+ await page.locator('#sessions-search-input').fill('');await page.waitForTimeout(600);
+ // Leave the archived view the way the first scenario does (the merged view).
+ await page.locator('[data-sessions-footer-view="both"]').first().click();await page.waitForTimeout(600);
+ // The focused row stays drawn however far the table scrolls.
+ const first=(await drawn())[0];
+ await page.locator('tr[data-session-id="'+first+'"]').focus();await scrollTo('end');
+ assert.equal(await page.locator('tr[data-session-id="'+first+'"]').count(),1);
+ assert.equal(await page.evaluate(()=>document.activeElement?.closest('tr')?.dataset.sessionId),first);
+ // An open row menu holds the drawn rows as they are.
+ await page.locator('#sessions-search-input').focus();await scrollTo(0);
+ const menuRow=(await drawn())[3];
+ await page.locator('tr[data-session-id="'+menuRow+'"]').click({button:'right',position:{x:90,y:12}});await page.locator('.popover').waitFor();
+ const held=await drawn();await scrollTo('end');
+ // While the menu is open its row and the slice stay; a menu that closes on scroll holds nothing.
+ if(await page.locator('.popover').count())assert.deepEqual(await drawn(),held);
+ await page.keyboard.press('Escape');await page.waitForTimeout(450);
+ // Tab moves on past the last row drawn at the start.
+ await scrollTo(0);const edge=(await drawn()).length;
+ await page.locator('tr[data-session-id="'+(await drawn())[0]+'"]').focus();
+ let reached=-1;
+ for(let i=0;i<900&&reached<edge+3;i++){await page.keyboard.press('Tab');reached=await page.evaluate(()=>{const id=document.activeElement?.closest('#sessions-table-body tr')?.dataset.sessionId;return id?win.rowIndex(id):-1;});if(reached<0&&i>5)break;}
+ assert.ok(reached>=edge+3,'Tab reached row '+reached+' of a window of '+edge);
+ await page.evaluate(()=>win.controller.destroy());
  assert.deepEqual(errors,[]);
  console.log('PASS reference renderer: zero statistics, selection, confirmation, partial batch, stable retry receipt, unarchive, two-step permanent deletion, server search, narrow layout, teardown, long catalog scrolling and docked footer');
 }finally{await browser?.close();server.close();}

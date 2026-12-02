@@ -587,6 +587,13 @@ body.light-mode .sessions-tb-btn { color: var(--fg-2); border-color: rgba(var(--
   transition: background 0.1s;
   cursor: pointer;   /* whole row is clickable → switches chat to this session */
 }
+/* The windowed table's spacer rows stand in for the rows that are not drawn: no row look. */
+#sessions-table tbody tr.sessions-spacer,
+#sessions-table tbody tr.sessions-spacer:hover {
+  height: auto;
+  cursor: default;
+  background: none;
+}
 /* Archived view: rows aren't loadable, so don't advertise them as clickable. */
 #sessions-table.archive-view tbody tr {
   cursor: default;
