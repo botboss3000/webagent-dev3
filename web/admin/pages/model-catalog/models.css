@@ -1,14 +1,11 @@
-/* App catalog publication toolbar; v3 keeps app publication separate from agent assignment. */
+/* App catalog publication toolbar; v3 keeps app publication separate from agent assignment.
+   It and the lifecycle result are shared cards (web/components/card). */
 .model-scope-toolbar {
   display: flex;
   align-items: end;
   flex-wrap: wrap;
   gap: 10px;
   margin: 4px 0 14px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg, 12px);
-  background: color-mix(in srgb, var(--bg-2) 78%, transparent);
 }
 .model-scope-status {
   align-self: center;
@@ -34,7 +31,6 @@
   .model-scope-toolbar .ac-btn { flex: 1 1 auto; }
 }
 #app-models-page .model-lifecycle-result pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:24rem; overflow:auto; }
-#app-models-page .model-lifecycle-result { border:1px solid var(--border); padding:12px; margin-top:12px; }
 #app-models-page .model-scope-toolbar { flex-wrap:wrap; }
 #app-models-page #ac-model-host { min-width:0; overflow-x:auto; }
 #app-models-page .ac-kv-hidden { display:none; }
@@ -62,10 +58,6 @@
   display: grid;
   gap: 9px;
   margin: 14px 0;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg, 12px);
-  background: var(--bg-2);
 }
 .model-lifecycle-result[hidden] { display: none; }
 .model-lifecycle-result h4 { margin: 0; color: var(--fg-1); font-size: 13px; }

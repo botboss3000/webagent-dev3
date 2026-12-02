@@ -79,7 +79,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
   let modelLabels = new Map();
 
   host.innerHTML = `
-    <section class="ac-model-analytics" aria-label="Model usage chart">
+    <section class="card ac-model-analytics" aria-label="Model usage chart">
       <header class="ac-model-analytics-head">
         <div class="ac-model-analytics-controls" aria-label="Chart controls"><button type="button" class="ac-model-analytics-reset-range" data-model-analytics-reset-range aria-label="Reset selected range" title="Reset selected range" hidden><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 7.25A5.7 5.7 0 1 1 11.9 3.2"></path><path d="M12 1.75v3.1H8.9"></path></svg></button><button type="button" class="ac-model-analytics-more" data-chart-popover="more" aria-label="More chart options" aria-haspopup="true" title="More chart options"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="3.2" r="1.45"></circle><circle cx="8" cy="8" r="1.45"></circle><circle cx="8" cy="12.8" r="1.45"></circle></svg></button></div>
       </header>

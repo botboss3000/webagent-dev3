@@ -3,13 +3,10 @@
 
 /* ── MODEL-ANALYTICS ───────────────────────────────────────────────────────
    Standalone Models-page comparison chart, mounted as a sibling immediately
-   before #ac-model-host. This stays outside MODEL-TABLE by design. */
+   before #ac-model-host. This stays outside MODEL-TABLE by design. Its surface is the
+   shared card (web/components/card). */
 .ac-model-analytics {
   margin: 14px 0;
-  padding: 16px;
-  border: var(--border-width) solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-1);
 }
 .ac-model-analytics-head { position: relative; display: flex; justify-content: flex-end; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
 

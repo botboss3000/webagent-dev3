@@ -118,6 +118,14 @@
 .ac-model-default-choice { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--fg-2); }
 .ac-model-default-choice input { width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; flex-shrink: 0; }
 
+/* The table sits in two shared cards (web/components/card): chosen models, then the
+   add-a-model table. The + in the add card's heading folds it to the heading alone. */
+.mt-card { min-width: 0; }
+.mt-card .card-head { align-items: flex-start; }
+.mt-card-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.mt-add-card.ac-cfg-collapsed .card-head { margin-bottom: 0; }
+.mt-add-card.ac-cfg-collapsed > .ac-model-config { display: none; }
+
 /* ══ Models — configurator table (4 rows, each field auto-saves) ══════════════
    A flush `.ac-list` table where each row is a label + its input/select on the
    right, plus the shared green auto-save check. overflow:visible so the model
@@ -344,11 +352,11 @@
 }
 .ac-model-add-toggle > svg { transition: transform 0.15s ease; }
 .ac-model-add-toggle:hover { color: var(--accent); }
-.ac-model-config:not(.ac-cfg-collapsed) .ac-model-add-toggle {
+.mt-add-card:not(.ac-cfg-collapsed) .ac-model-add-toggle {
   color: var(--accent);
   border-color: var(--accent);
 }
-.ac-model-config:not(.ac-cfg-collapsed) .ac-model-add-toggle > svg {
+.mt-add-card:not(.ac-cfg-collapsed) .ac-model-add-toggle > svg {
   transform: rotate(45deg);
 }
 .ac-cap-badge {
