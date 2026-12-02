@@ -133,6 +133,21 @@ export const components = [
   },
 ];
 
+// The chat's controls and elements live under chat/; their `js` and `css` are relative to
+// web/chat/. Each is drawn from its own create function, so the specimen is the real control.
+export const chatComponents = [
+  { id: 'send', title: 'Send', summary: 'The right-pointing triangle: the emphatic action that sends the message.', js: 'controls/send/send.js', css: 'composer/composer.css' },
+  { id: 'stop', title: 'Stop', summary: 'The square that stops a running reply.', js: 'controls/stop/stop.js', css: 'composer/composer.css' },
+  { id: 'mic', title: 'Dictate', summary: 'The microphone that records speech into the message.', js: 'controls/mic/mic.js', css: 'composer/composer.css' },
+  { id: 'attach', title: 'Attach', summary: 'The plus that adds files and media to the message.', js: 'controls/attach/attach.js', css: 'composer/composer.css' },
+  { id: 'input', title: 'Message input', summary: 'The composer\'s text field; behaviour comes from config.', js: 'controls/input/input.js', css: 'controls/input/input.css' },
+  { id: 'mode', title: 'Mode', summary: 'The chat mode picker button and its list.', js: 'controls/mode/mode.js', css: 'controls/mode/mode.css' },
+  { id: 'sidebar', title: 'Sidebar (chat control)', summary: 'The shared sidebar button, placeable by id in any header cell.', js: 'controls/sidebar/sidebar.js' },
+  { id: 'more', title: 'More', summary: 'The header ellipsis that opens the session details shelf.', js: 'controls/more/more.js', css: 'controls/more/more.css' },
+  { id: 'session-title', title: 'Session title', summary: 'The header control that names the open session and opens the session shelf.', js: 'controls/session-title/session-title.js', css: 'controls/session-title/session-title.css' },
+  { id: 'typing-ellipsis', title: 'Typing ellipsis', summary: 'The animated dots shown while the agent is replying.', js: 'elements/typing-ellipsis/index.js', css: 'elements/typing-ellipsis/style.css' },
+];
+
 export function componentById(id) {
-  return components.find((component) => component.id === id) || null;
+  return [...components, ...chatComponents].find((component) => component.id === id) || null;
 }

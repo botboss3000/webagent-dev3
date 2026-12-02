@@ -4,10 +4,11 @@
 // The chat components were removed with the chat panel, so the specimens here are
 // the frame primitives; a ported component adds its specimen when it lands.
 
-import { components } from '../../components/components.js';
+import { components, chatComponents } from '../../components/components.js';
 import { agentAvatarHtml } from '../../components/agent-avatar/agent-avatar.js';
-import { icon } from '../../components/icon/icon.js';
+import { icon, iconNames } from '../../components/icon/icon.js';
 import { installPress } from '../../components/press/press.js';
+import { applySurface, loadSharedStyles, resolveSurface } from '../../components/appearance/appearance.js';
 
 // One specimen per component id. A component without a specimen is still listed,
 // with a note saying so, so the gallery can never quietly skip a component.
@@ -18,13 +19,31 @@ const SPECIMENS = {
       ${agentAvatarHtml({ name: 'Builds', avatar_color: '#15803D' }, 24)}
       ${agentAvatarHtml({ name: 'Notes', avatar_color: '#B91C1C' }, 24)}
     </div>`,
-  appearance: `
-    <div class="g-row">
-      <span class="badge" style="background: var(--bg-elev)">elev</span>
-      <span class="badge" style="background: var(--bg-tint)">tint</span>
-      <span class="badge" style="background: var(--accent); color: var(--bg-0)">accent</span>
-      <span class="badge" style="border: var(--border-width) solid var(--border)">line</span>
-    </div>`,
+  // Every recipe in config/web/styles.json, painted by the appearance resolver itself, with the
+  // keys it sets. A new recipe or key shows up here without editing the gallery.
+  appearance: async (body) => {
+    const styles = await loadSharedStyles();
+    const names = Object.keys(styles);
+    if (!names.length) {
+      body.textContent = 'No shared styles could be read.';
+      return;
+    }
+    body.innerHTML = '<div class="g-styles"></div>';
+    const list = body.firstElementChild;
+    for (const name of names) {
+      const chip = document.createElement('div');
+      chip.className = 'g-style';
+      const swatch = document.createElement('span');
+      swatch.className = 'g-style-swatch';
+      swatch.textContent = name;
+      applySurface(swatch, resolveSurface({ style: name, fill: styles[name].fill ?? 'elev' }, styles));
+      const keys = document.createElement('code');
+      keys.className = 'g-style-keys';
+      keys.textContent = JSON.stringify(styles[name]).replaceAll('"', '');
+      chip.append(swatch, keys);
+      list.append(chip);
+    }
+  },
   'chat-config': `
     <div class="g-row">
       <span class="badge">app common</span>
@@ -121,9 +140,10 @@ const SPECIMENS = {
       <button type="button" class="tile"><span class="tile-head"><span class="tile-title">Identity</span></span><span class="tile-hint">Name, avatar and chat modes</span></button>
       <button type="button" class="tile"><span class="tile-head"><span class="tile-title">Models</span></span><span class="tile-hint">Assignments and connections</span></button>
     </div>`,
-  icon: `
-    <div class="g-row g-icons">${['grid', 'users', 'cpu', 'settings', 'hammer', 'layers', 'message', 'bot', 'plus', 'book', 'bell', 'chart', 'server', 'folder', 'shield', 'lock', 'box', 'zap', 'gauge', 'list', 'search', 'menu', 'sidebar', 'sun', 'moon']
-      .map((name) => icon(name, 20))
+  // Every icon in the set, named, so a new icon appears here by itself.
+  icon: () => `
+    <div class="g-icon-grid">${iconNames
+      .map((name) => `<span class="g-icon" title="${name}">${icon(name, 20)}<small>${name}</small></span>`)
       .join('')}</div>`,
   scrollbars: `
     <div class="g-row">
@@ -142,16 +162,40 @@ const SPECIMENS = {
     </div>`,
 };
 
-function card(component) {
+const CHAT_BASE = new URL('../../chat/', import.meta.url);
+
+// A chat component's own stylesheet, added once, so its specimen paints as it does in the chat.
+function linkCss(href) {
+  if (document.querySelector(`link[href="${href}"]`)) return;
+  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
+}
+
+// A chat specimen is the control or element its own module creates.
+async function chatSpecimen(component, body) {
+  if (component.css) linkCss(new URL(component.css, CHAT_BASE).href);
+  try {
+    const module = await import(new URL(component.js, CHAT_BASE).href);
+    const make = module.create || module.createTypingEllipsis;
+    const node = make({});
+    const row = document.createElement('div');
+    row.className = 'g-row';
+    row.append(node);
+    body.replaceChildren(row);
+  } catch {
+    body.textContent = 'This control needs the running chat to draw.';
+  }
+}
+
+function card(component, chat) {
   const article = document.createElement('article');
-  article.className = 'gallery-card';
+  article.className = 'card gallery-card';
   article.dataset.component = component.id;
 
   const head = document.createElement('div');
-  head.className = 'gallery-head';
+  head.className = 'card-head';
 
   const title = document.createElement('h2');
-  title.className = 'gallery-title';
+  title.className = 'card-title';
   title.textContent = component.title;
   head.append(title);
 
@@ -169,7 +213,11 @@ function card(component) {
   const body = document.createElement('div');
   body.className = 'gallery-body';
   const specimen = SPECIMENS[component.id];
-  if (specimen) body.innerHTML = specimen;
+  if (chat) void chatSpecimen(component, body);
+  else if (typeof specimen === 'function') {
+    const html = specimen(body);
+    if (typeof html === 'string') body.innerHTML = html;
+  } else if (specimen) body.innerHTML = specimen;
   else {
     const missing = document.createElement('p');
     missing.className = 'card-note';
@@ -184,7 +232,12 @@ function card(component) {
    standalone gallery page and the Components page inside the app's panel. */
 export function mountGallery(host) {
   void installPress();
-  for (const component of components) host.append(card(component));
+  for (const component of components) host.append(card(component, false));
+  const heading = document.createElement('h2');
+  heading.className = 'gallery-section';
+  heading.textContent = 'Chat controls and elements';
+  host.append(heading);
+  for (const component of chatComponents) host.append(card(component, true));
 }
 
 function boot() {
@@ -192,7 +245,7 @@ function boot() {
   if (!host) return;
   mountGallery(host);
   const count = document.getElementById('gallery-count');
-  if (count) count.textContent = String(components.length);
+  if (count) count.textContent = String(components.length + chatComponents.length);
 }
 
 if (document.readyState === 'loading') {

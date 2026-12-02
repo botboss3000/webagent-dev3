@@ -44,6 +44,8 @@ function startServer() {
 
 test('the gallery lists exactly the component folders on disk', async () => {
   const source = await readFile(path.join(COMPONENTS, 'components.js'), 'utf8');
+  const chatStart = source.indexOf('export const chatComponents');
+  const chatIds = [...source.slice(chatStart).matchAll(/id: '([a-z-]+)'/g)].map((match) => match[1]);
   const manifest = [...source.matchAll(/^\s{4}id: '([a-z-]+)',$/gm)].map((match) => match[1]);
   const folders = (await readdir(COMPONENTS, { withFileTypes: true }))
     .filter((entry) => entry.isDirectory())
@@ -51,7 +53,8 @@ test('the gallery lists exactly the component folders on disk', async () => {
     .sort();
 
   assert.ok(manifest.length >= 5, `manifest lists components (${manifest.length})`);
-  assert.deepEqual([...manifest].sort(), folders, 'every component folder is in the manifest and nothing extra');
+  const frame = [...manifest].filter((id) => !chatIds.includes(id));
+  assert.deepEqual(frame.sort(), folders, 'every component folder is in the manifest and nothing extra');
 
   const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
   const { server, origin } = await startServer();
@@ -77,10 +80,10 @@ test('the gallery lists exactly the component folders on disk', async () => {
       await page.waitForSelector('.gallery-card');
 
       const rendered = await page.$$eval('.gallery-card', (nodes) => nodes.map((node) => node.dataset.component));
-      assert.deepEqual([...rendered].sort(), folders, `gallery rendered every component at ${width}px`);
+      assert.deepEqual([...rendered].sort(), [...folders, ...chatIds].sort(), `gallery rendered every component at ${width}px`);
 
       const count = await page.$eval('#gallery-count', (node) => node.textContent);
-      assert.equal(Number(count), folders.length, 'the header count matches the inventory');
+      assert.equal(Number(count), folders.length + chatIds.length, 'the header count matches the inventory');
 
       const missing = await page.$$eval('.gallery-body', (nodes) =>
         nodes.filter((node) => /No specimen yet/.test(node.textContent)).length,

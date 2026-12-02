@@ -28,24 +28,57 @@
   gap: 14px;
 }
 
-.gallery-card {
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--r-lg);
-  background: var(--bg-elev);
-  padding: 14px;
+.gallery-section {
+  margin: 10px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-2);
 }
 
-.gallery-head {
+.g-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 12px;
+  color: var(--fg-2);
+}
+
+.g-icon {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.g-icon small {
+  font-size: 10.5px;
+  color: var(--fg-3);
+}
+
+.g-styles {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.g-style {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
-.gallery-title {
-  margin: 0;
-  font-size: 13.5px;
-  font-weight: 600;
+.g-style-swatch {
+  min-width: 110px;
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  text-align: center;
+  font-size: 12px;
+}
+
+.g-style-keys {
+  font-size: 11px;
+  color: var(--fg-3);
+  word-break: break-word;
 }
 
 .gallery-body {
