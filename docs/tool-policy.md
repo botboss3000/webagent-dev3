@@ -8,8 +8,8 @@ ability manifests); how the tool list reaches the model is in
 ## 1. Is the tool in the model's list?
 
 The tool definitions sent with a call are every installed tool of an ability that is not
-Off, minus tools switched Off, abilities removed from the session and tools the caller's
-permissions deny (`crates/modules/engine/src/runtime/run.rs`, schema gating;
+Off, minus tools switched Off, abilities removed from the session and tools whose permission
+for the caller is Off (`crates/modules/engine/src/runtime/run.rs`, schema gating;
 `crates/modules/abilities/src/catalog.rs` `tool_gates`). Only a direct change alters it:
 a user turning an ability or tool Off or on, removing an ability from the session, a
 permission change, an administrator installing, enabling or disabling an optional package,
@@ -24,11 +24,18 @@ or a release or live edit that changes a tool definition.
 ## 2. May this caller use it?
 
 `live_tool_decision` (`crates/modules/engine/src/runtime/policy.rs`) resolves Allow, Ask
-or Deny from the caller and the agent: Administrator tools serve only administrator
+or Off from the caller and the agent: Administrator tools serve only administrator
 accounts; `owner_tier` and `role_access` limit who may ever have the tool; the capability
 level's saved permission applies, else the tool's `default_policy` for the role, then the
 next role down, then the effect (a read allows, a write asks). Core tools skip ability and
-tier gating but keep their own policy. A tool switched Off is denied as if it did not exist.
+tier gating but keep their own policy. A tool switched Off is refused as if it did not exist.
+
+Off has two sources. A permission of `off` (from `owner_tier`, `role_access`, a role default
+or a level) means the agent never has the tool. An owner switching a tool Off on the
+Abilities page saves its availability (`tool_modes` or a level's `tool_exposure`) as `off`
+instead, so the permission it keeps (Allow or Require approval) is inactive configuration
+that applies once the tool is turned back on. `deny` is read as the older name of the `off`
+permission; elsewhere "deny" means a person refusing a request (an approval decision).
 
 ## 3. Execution mode and arguments
 
@@ -61,7 +68,7 @@ that argument and for the call's `action` value, then its tool-wide `usage_hint`
 - *Never.* Saved approvals are never offered or used in Plan mode, for critical tools,
   `set_execution_mode`, agent messaging in a run an agent message started, another user's
   credential, or another participant's run (only the chat owner, for their own runs). Repeat,
-  separate-action and guard confirmations still ask, but may offer Remember. A Deny is never
+  separate-action and guard confirmations still ask, but may offer Remember. An Off permission is never
   changed.
 - *Lapse.* When the tool's permission inputs change, the fingerprint differs: the entry is
   ignored (fail closed) and kept, shown as lapsed.

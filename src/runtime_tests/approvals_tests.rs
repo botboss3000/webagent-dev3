@@ -806,18 +806,18 @@ async fn phase3_http_tier_tools_and_agent_disable_reject_stale_approval() {
     for (name, is_read) in [("file_read", true), ("file_write", false), ("shell", false)] {
         let decision =
             access.tool_decision_for_abilities(name, &["codebase_admin".into()], true, true);
-        assert_eq!(decision.permission, access::Permission::Deny, "{name}");
+        assert_eq!(decision.permission, access::Permission::Off, "{name}");
         // Hidden from non-administrators rather than offered with a tier error.
         assert_eq!(decision.reason, access::Reason::CallerDenied, "{name}");
     }
     let host = access.tool_decision("build_work", true, true);
-    assert_eq!(host.permission, access::Permission::Deny);
+    assert_eq!(host.permission, access::Permission::Off);
     assert_eq!(host.reason, access::Reason::CallerDenied);
     // The runtime refuses every Administrator tool to a non-administrator, whatever the
     // tier grants above.
     for name in ["file_read", "file_write", "shell", "terminal_open"] {
         let decision = live_tool_decision(&app, &access, name, &json!({}), &json!({}), &json!({}));
-        assert_eq!(decision.permission, access::Permission::Deny, "{name}");
+        assert_eq!(decision.permission, access::Permission::Off, "{name}");
         assert_eq!(decision.reason, access::Reason::CallerDenied, "{name}");
     }
     let user_generation =
@@ -908,7 +908,7 @@ async fn parallel_batch_overlaps_reads_denies_write_by_policy_and_preserves_resu
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixListener;
     let (_root, app) = fixture().await;
-    set_tool_permission(&app, "file_write", access::Permission::Deny).await;
+    set_tool_permission(&app, "file_write", access::Permission::Off).await;
     let mut visibility = app.store.agent_abilities().await.unwrap();
     let revision = visibility["revision"].as_u64().unwrap();
     visibility["tool_execution"] = json!({"file_list":{
@@ -2058,7 +2058,7 @@ async fn background_approved_reads_pin_authority_and_claim_identity() {
         );
         recovered["status"] = json!("running");
         app.store.put(&key("run", &rid), &recovered).await.unwrap();
-        set_tool_permission(&app, "file_read", access::Permission::Deny).await;
+        set_tool_permission(&app, "file_read", access::Permission::Off).await;
         assert!(!background_tasks::permitted(&app, &task).await.unwrap());
     }
 }
@@ -2131,7 +2131,7 @@ async fn foreground_queue_revocation_denies_before_worker_dispatch() {
             .await
             .is_err()
     );
-    set_tool_permission(&app, "file_list", access::Permission::Deny).await;
+    set_tool_permission(&app, "file_list", access::Permission::Off).await;
     drop(blocker);
     let result = tokio::time::timeout(TEST_TIMEOUT, &mut operation)
         .await
@@ -2207,7 +2207,7 @@ async fn background_auto_reads_reauthorize_live_grants_without_inheriting_approv
         .unwrap());
     set_tool_permission(&app, "file_read", access::Permission::Ask).await;
     assert!(!background_tasks::permitted(&app, &task).await.unwrap());
-    set_tool_permission(&app, "file_read", access::Permission::Deny).await;
+    set_tool_permission(&app, "file_read", access::Permission::Off).await;
     assert!(!background_tasks::permitted(&app, &task).await.unwrap());
     set_tool_permission(&app, "file_read", access::Permission::Auto).await;
     changed_state["suppressed"] = json!(["codebase_admin"]);

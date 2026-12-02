@@ -7,9 +7,9 @@
     "hint": "call find_setting again: its current value shows whether the earlier change was saved, and a repeat with the old revision is refused"
   },
   "default_policy": {
-    "operator": "deny",
-    "member": "deny",
-    "visitor": "deny"
+    "operator": "off",
+    "member": "off",
+    "visitor": "off"
   },
   "parameters": {
     "type": "object",

@@ -287,7 +287,7 @@ impl CapabilityLevels {
                     },
                     &map,
                     if ability {
-                        Permission::Deny
+                        Permission::Off
                     } else {
                         Permission::Auto
                     },
@@ -437,9 +437,9 @@ impl CapabilityLevels {
                 let low_default = level_tool_permission(&none, &lower_rungs, &key);
                 let target = if low.meet(high) != low {
                     low.meet(high)
-                } else if high_before == Some(Permission::Deny)
-                    && high != Permission::Deny
-                    && low == Permission::Deny
+                } else if high_before == Some(Permission::Off)
+                    && high != Permission::Off
+                    && low == Permission::Off
                 {
                     if low_default == level_tool_permission(&none, &upper_rungs, &key) {
                         high

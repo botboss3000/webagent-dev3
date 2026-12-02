@@ -16,7 +16,7 @@
   "default_policy": {
     "operator": "require_approval",
     "member": "require_approval",
-    "visitor": "deny"
+    "visitor": "off"
   },
   "parameters": {
     "type": "object",

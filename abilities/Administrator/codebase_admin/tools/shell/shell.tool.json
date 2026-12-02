@@ -27,8 +27,8 @@
     "risk": "low"
   },
   "default_policy": {
-    "operator": "deny",
-    "member": "deny",
-    "visitor": "deny"
+    "operator": "off",
+    "member": "off",
+    "visitor": "off"
   }
 }

@@ -11,7 +11,7 @@
   "default_policy": {
     "operator": "allow",
     "member": "require_approval",
-    "visitor": "deny"
+    "visitor": "off"
   },
   "owner_tier": [
     "free",

@@ -1228,7 +1228,7 @@ async fn tenant_ability_http_levels_effective_views_and_stale_updates() {
             .await
             .unwrap()
             .ability_permission("codebase_admin"),
-        access::Permission::Deny
+        access::Permission::Off
     );
     assert_eq!(
         app.store
@@ -1260,7 +1260,7 @@ async fn tenant_ability_http_levels_effective_views_and_stale_updates() {
         .find(|a| a["id"] == "codebase_admin")
         .unwrap();
     assert_eq!(codebase["available"], false);
-    assert_eq!(codebase["effective"]["permission"], "deny");
+    assert_eq!(codebase["effective"]["permission"], "off");
 }
 
 #[tokio::test]
@@ -1619,7 +1619,7 @@ async fn tool_skill_loads_by_name_and_obeys_mode_denial_and_suppression() {
         .save_agent_abilities(&visibility, revision)
         .await
         .unwrap();
-    set_tool_permission(&app, "state_inspect", access::Permission::Deny).await;
+    set_tool_permission(&app, "state_inspect", access::Permission::Off).await;
     let denied = load("state_inspect").await;
     assert_eq!(denied["status"], "error", "{denied}");
     set_tool_permission(&app, "state_inspect", access::Permission::Auto).await;

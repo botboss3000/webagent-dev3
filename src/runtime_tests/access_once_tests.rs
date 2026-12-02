@@ -53,7 +53,7 @@ async fn the_tool_execution_check_reads_the_access_once_and_still_refuses() {
     // One read where the check read three times (controls, its own, the model grant).
     assert_eq!(reads.load(Ordering::Relaxed), 1);
     // A permission change committed before the check is refused.
-    set_tool_permission(&app, "file_list", access::Permission::Deny).await;
+    set_tool_permission(&app, "file_list", access::Permission::Off).await;
     assert!(!engine
         .foreground_authorized(&sid, &rid, "once", "file_list", &args, "once-pending")
         .await
@@ -116,7 +116,7 @@ async fn the_fresh_context_fingerprint_reads_the_access_once_and_equals_the_step
         .unwrap();
     assert_eq!((key.clone(), access_part), stepped);
     // A permission change committed before the check moves the key.
-    set_tool_permission(&app, "file_list", access::Permission::Deny).await;
+    set_tool_permission(&app, "file_list", access::Permission::Off).await;
     assert_ne!(fresh(None).await.0, key);
 }
 

@@ -72,7 +72,7 @@ async fn view(host: &dyn NativeHost, sid: &str, run_id: &str) -> Result<View> {
         || host
             .live_tool_decision(&access, "read_own_prompt", &visibility, &state, &loaded)
             .permission
-            == Permission::Deny
+            == Permission::Off
     {
         bail!("Current-agent prompt read unavailable under current access");
     }

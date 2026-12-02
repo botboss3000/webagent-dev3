@@ -576,14 +576,14 @@ mod integration_tests {
             .clone();
         below
             .tool_permissions
-            .insert("file_write".into(), Permission::Deny);
+            .insert("file_write".into(), Permission::Off);
         repo.save_capability_level("shared_default", below, 0)
             .await
             .unwrap();
         let mut level = before.capability_level.clone();
         level
             .tool_permissions
-            .insert("file_write".into(), Permission::Deny);
+            .insert("file_write".into(), Permission::Off);
         let saved = repo
             .save_capability_level("shared_default", level, 1)
             .await
@@ -592,7 +592,7 @@ mod integration_tests {
         let after = repo.live_access("alice", "shared_default").await.unwrap();
         assert_eq!(
             after.capability_level.tool_permission("file_write"),
-            Permission::Deny
+            Permission::Off
         );
         assert_ne!(before.context_fingerprint(), after.context_fingerprint());
         let metadata: Vec<u8> =

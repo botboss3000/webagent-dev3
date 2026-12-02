@@ -257,7 +257,7 @@ impl<
             .for_execution_mode(&mode)
             .for_schedule_approval(&mode, name, &pending["arguments"]);
         Ok(access.admitted()
-            && decision.permission != access::Permission::Deny
+            && decision.permission != access::Permission::Off
             && (decision.permission != access::Permission::Ask
                 || pending["human_approved"] == true))
     }
@@ -355,7 +355,7 @@ impl<
         // tier or level grants.
         if self.abilities.administrator_tool(name) && !access.principal.administrator() {
             return access::ToolDecision {
-                permission: access::Permission::Deny,
+                permission: access::Permission::Off,
                 reason: access::Reason::CallerDenied,
             };
         }
@@ -367,11 +367,11 @@ impl<
         let decision = access.tool_decision_for_abilities(name, ability_ids, available, visible);
         // A tool switched off for this agent is denied as if it did not exist, so no
         // denial reason confirms a hidden capability. Only the reason changes.
-        if decision.permission == access::Permission::Deny
+        if decision.permission == access::Permission::Off
             && self.abilities.tool_off(name, visibility)
         {
             return access::ToolDecision {
-                permission: access::Permission::Deny,
+                permission: access::Permission::Off,
                 reason: access::Reason::Unavailable,
             };
         }
@@ -382,7 +382,7 @@ impl<
     pub fn direct_tool_decision(&self, access: &LiveAccess, name: &str) -> access::ToolDecision {
         if self.abilities.administrator_tool(name) && !access.principal.administrator() {
             return access::ToolDecision {
-                permission: access::Permission::Deny,
+                permission: access::Permission::Off,
                 reason: access::Reason::CallerDenied,
             };
         }
@@ -400,7 +400,7 @@ impl<
         if !access.ability_offered(id) {
             return false;
         }
-        if access.tier_ability_permission(id) == access::Permission::Deny {
+        if access.tier_ability_permission(id) == access::Permission::Off {
             // Tell the agent up front, so it can explain before a call fails.
             entry["tier_note"] = json!("Unavailable on this agent owner's tier; tool calls fail");
         }
@@ -435,7 +435,7 @@ impl<
         if !access.ability_offered(id) {
             return false;
         }
-        if access.tier_ability_permission(id) == access::Permission::Deny {
+        if access.tier_ability_permission(id) == access::Permission::Off {
             // Tell the agent up front, so it can explain before a call fails.
             entry["tier_note"] = json!("Unavailable on this agent owner's tier; tool calls fail");
         }
@@ -479,7 +479,7 @@ impl<
                         &run["loaded_abilities"],
                     )
                     .permission
-                    != access::Permission::Deny
+                    != access::Permission::Off
             {
                 records.push(A::summary(&action));
             }

@@ -55,7 +55,7 @@ async fn view(host: &dyn NativeHost, sid: &str, run_id: &str, name: &str) -> Res
         || host
             .live_tool_decision(&access, name, &visibility, &state, &run["loaded_abilities"])
             .permission
-            == Permission::Deny
+            == Permission::Off
     {
         bail!("Self-edit tool unavailable under current access");
     }

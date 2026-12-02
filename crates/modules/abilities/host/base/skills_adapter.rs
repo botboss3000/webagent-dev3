@@ -216,7 +216,7 @@ async fn view(app: &App, sid: &str, run_id: &str, name: &str) -> Result<View> {
     .await?;
     if !access.admitted()
         || live_tool_decision(&scoped, &access, name, &visibility, &state, &loaded).permission
-            == crate::access::Permission::Deny
+            == crate::access::Permission::Off
     {
         return Err(NoSkillAccess("Bundled skill tool unavailable under current access").into());
     }

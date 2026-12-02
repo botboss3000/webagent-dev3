@@ -463,7 +463,7 @@ async fn notices_follow_current_tool_access() {
         gated["notice"].is_null(),
         "an approval-gated Git tool hides the notice"
     );
-    host.permission = Permission::Deny;
+    host.permission = Permission::Off;
     let review = notices::review(&host, SID, &"a".repeat(64))
         .await
         .unwrap_err();

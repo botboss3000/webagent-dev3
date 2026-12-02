@@ -83,7 +83,7 @@ async fn source_review_route_requires_auth_policy_and_existing_session() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    set_tool_permission(&app, "source_review", access::Permission::Deny).await;
+    set_tool_permission(&app, "source_review", access::Permission::Off).await;
     let response = router(app.clone())
         .oneshot(request(&uri, Some(&cookie)))
         .await
@@ -478,7 +478,7 @@ async fn state_inspection_is_authenticated_policy_controlled_and_session_bounded
         returned["messages"][0]["content_preview"]["truncated"],
         true
     );
-    set_tool_permission(&app, "state_inspect", access::Permission::Deny).await;
+    set_tool_permission(&app, "state_inspect", access::Permission::Off).await;
     let response = router(app.clone())
         .oneshot(request(Some(&cookie)))
         .await

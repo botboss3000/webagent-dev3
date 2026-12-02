@@ -117,7 +117,7 @@ async fn codebase_admin_supplies(app: &App, sid: &str, run: &Value, name: &str) 
     }
     let actor = crate::shared_chat::actor(&scoped);
     let access = crate::shared_chat::live_access(&scoped.store, actor, sid, &agent).await?;
-    Ok(access.admitted() && access.ability_permission(CODEBASE_ADMIN) != access::Permission::Deny)
+    Ok(access.admitted() && access.ability_permission(CODEBASE_ADMIN) != access::Permission::Off)
 }
 
 const CODEBASE_ADMIN: &str = "codebase_admin";
@@ -173,7 +173,7 @@ pub(crate) async fn host_fingerprint(
             .permission;
     if !access.principal.administrator()
         || !access.admitted()
-        || work_permission == access::Permission::Deny
+        || work_permission == access::Permission::Off
     {
         return Err(refused(Code::AuthorizationRejected));
     }
@@ -189,7 +189,7 @@ pub(crate) async fn host_fingerprint(
     }
     let deploy_gate = deploy.for_execution_mode(&mode).permission;
     if work_finish
-        && (deploy_gate == access::Permission::Deny
+        && (deploy_gate == access::Permission::Off
             || (deploy_gate == access::Permission::Ask
                 && work_permission != access::Permission::Ask))
     {

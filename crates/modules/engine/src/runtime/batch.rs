@@ -399,7 +399,7 @@ impl<
             // Whether the policy itself asks: only then may a saved approval answer for the user.
             let policy_asks = effective.permission == access::Permission::Ask;
             let mut result = if args.get("invalid_arguments").is_some()
-                || effective.permission == access::Permission::Deny
+                || effective.permission == access::Permission::Off
             {
                 Some(denied(&denial_message(
                     effective.reason,
@@ -603,7 +603,7 @@ impl<
                 && pending["ability_state_revision"] == ability_state["revision"];
             tool_execution::resolve::<A>(&visibility, &name)?;
             if !fresh
-                || effective.permission == access::Permission::Deny
+                || effective.permission == access::Permission::Off
                 || (effective.permission == access::Permission::Ask
                     && pending["decision"] != "approve")
             {

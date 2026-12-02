@@ -248,7 +248,7 @@ A hosted deployment for other people must meet all **In force** requirements plu
    keeps, moves to In force, or affects, in its broker task summary or commit message.
 2. **New routes** start inside `auth`. Adding a public route updates the ANON-1 inventory and
    names its own secret.
-3. **New tools** declare a `default_policy` that is `require_approval` or `deny` for members and
+3. **New tools** declare a `default_policy` that is `require_approval` or `off` for members and
    visitors unless the tool only reads the caller's own data. A tool that changes agents,
    permissions, settings, other users or the host is never `allow` for anyone but an
    administrator owner, and never `allow` when web content is in the run (TOOL-13 target).

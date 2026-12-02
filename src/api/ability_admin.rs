@@ -78,14 +78,14 @@ pub(super) async fn grant_ceiling(
         if crate::access::ability_tier_allowed(id, &tiers, tier) {
             Permission::Auto
         } else {
-            Permission::Deny
+            Permission::Off
         }
     };
     let tool_ceiling = |name: &str| {
         if crate::access::tool_tier_allowed(name, &tiers) {
             Permission::Auto
         } else {
-            Permission::Deny
+            Permission::Off
         }
     };
     for (grants, previous, ability) in [
@@ -111,7 +111,7 @@ pub(super) async fn grant_ceiling(
         }
         ids.insert("*".into());
         let default = if ability && !base {
-            Permission::Deny
+            Permission::Off
         } else {
             Permission::Auto
         };
@@ -153,7 +153,7 @@ pub(super) async fn grant_ceiling(
             let default = if base {
                 Permission::Auto
             } else {
-                Permission::Deny
+                Permission::Off
             };
             next = next.meet(map_permission(abilities, &id, default)?);
             before = before.meet(map_permission(previous_abilities, &id, default)?);
@@ -217,16 +217,16 @@ async fn catalog(app: &App, identity: &Value, id: &str, params: &HashMap<String,
             &ability_id,
             &rungs
         )
-        .unwrap_or(Permission::Deny));
+        .unwrap_or(Permission::Off));
         let ready = ability["available"] == true;
         let permission = access.ability_permission(&ability_id);
         let reason = if !ready {
             "pending_port"
-        } else if access.tier_ability_permission(&ability_id) == Permission::Deny {
+        } else if access.tier_ability_permission(&ability_id) == Permission::Off {
             "tier_denied"
-        } else if access.capability_level.ability_permission(&ability_id) == Permission::Deny {
+        } else if access.capability_level.ability_permission(&ability_id) == Permission::Off {
             "capability_denied"
-        } else if permission == Permission::Deny {
+        } else if permission == Permission::Off {
             "agent_denied"
         } else if permission == Permission::Ask {
             "approval_required"
@@ -249,12 +249,12 @@ async fn catalog(app: &App, identity: &Value, id: &str, params: &HashMap<String,
             ready
         });
         ability["effective"] =
-            json!({"permission":if ready {permission} else {Permission::Deny},"reason":reason});
+            json!({"permission":if ready {permission} else {Permission::Off},"reason":reason});
         let active = json!({"active":[ability_id],"suppressed":[]});
         let loaded = json!([ability_id]);
         let mut usable = false;
         let mut effective = crate::access::ToolDecision {
-            permission: Permission::Deny,
+            permission: Permission::Off,
             reason: crate::access::Reason::Unavailable,
         };
         let mut first = true;
@@ -294,14 +294,14 @@ async fn catalog(app: &App, identity: &Value, id: &str, params: &HashMap<String,
                     tool["role_blocked"] = json!(true);
                 }
                 if first
-                    || (decision.permission != Permission::Deny
-                        && (effective.permission == Permission::Deny
+                    || (decision.permission != Permission::Off
+                        && (effective.permission == Permission::Off
                             || decision.permission == Permission::Auto))
                 {
                     effective = decision;
                 }
                 first = false;
-                usable |= decision.permission != Permission::Deny;
+                usable |= decision.permission != Permission::Off;
                 tool["effective"] = serde_json::to_value(decision).map_err(anyhow::Error::from)?;
             }
         }
@@ -317,7 +317,7 @@ async fn catalog(app: &App, identity: &Value, id: &str, params: &HashMap<String,
                 }
             }
         }
-        ability["available"] = json!(ready && permission != Permission::Deny && usable);
+        ability["available"] = json!(ready && permission != Permission::Off && usable);
         if ready {
             ability["effective"] = serde_json::to_value(effective).map_err(anyhow::Error::from)?;
         }
@@ -327,13 +327,13 @@ async fn catalog(app: &App, identity: &Value, id: &str, params: &HashMap<String,
     abilities.retain(|a| {
         let id = a["id"].as_str().unwrap_or("");
         !webagent_access::administrator_ability(id)
-            || access.tier_ability_permission(id) != Permission::Deny
+            || access.tier_ability_permission(id) != Permission::Off
     });
     if rights["can_manage"] != true {
         abilities.retain(|a| a["available"] == true);
         for ability in &mut abilities {
             if let Some(tools) = ability["tools"].as_array_mut() {
-                tools.retain(|t| t["effective"]["permission"] != "deny");
+                tools.retain(|t| t["effective"]["permission"] != "off");
             }
         }
         // Members see effective entries, never raw private configuration maps.

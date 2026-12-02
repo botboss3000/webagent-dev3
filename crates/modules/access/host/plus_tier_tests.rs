@@ -185,11 +185,11 @@ async fn a_plus_owner_gets_free_and_plus_abilities_and_a_downgrade_pauses_them_o
     // Allowed: a Plus owner has the Free ability, inherited, and the Plus-only one.
     let live = app.store.live_access(&owner, &agent).await.unwrap();
     assert_eq!(live.owner_tiers, ["plus", "free", "anonymous"]);
-    assert_ne!(live.ability_permission("web_access"), Permission::Deny);
-    assert_ne!(live.ability_permission("github"), Permission::Deny);
+    assert_ne!(live.ability_permission("web_access"), Permission::Off);
+    assert_ne!(live.ability_permission("github"), Permission::Off);
     assert_eq!(live.tier.max_active_runs, 25);
     // Refused: Plus never reaches an Administrator ability, nor an administrator route.
-    assert_eq!(live.ability_permission("codebase_admin"), Permission::Deny);
+    assert_eq!(live.ability_permission("codebase_admin"), Permission::Off);
     assert!(!live.ability_offered("codebase_admin"));
     let plus_sign_in = sign_in_as(&app, &owner).await;
     for uri in ["/api/v3/admin/access/accounts", "/api/v3/status"] {
@@ -207,8 +207,8 @@ async fn a_plus_owner_gets_free_and_plus_abilities_and_a_downgrade_pauses_them_o
         StatusCode::OK
     );
     let live = app.store.live_access(&owner, &agent).await.unwrap();
-    assert_ne!(live.ability_permission("web_access"), Permission::Deny);
-    assert_eq!(live.ability_permission("github"), Permission::Deny);
+    assert_ne!(live.ability_permission("web_access"), Permission::Off);
+    assert_eq!(live.ability_permission("github"), Permission::Off);
     // Paused, not removed: still shown with the tier reason, and every setting and record kept.
     assert!(live.ability_offered("github"));
     let levels = app.store.capability_levels(&agent).await.unwrap();
@@ -227,7 +227,7 @@ async fn a_plus_owner_gets_free_and_plus_abilities_and_a_downgrade_pauses_them_o
         StatusCode::OK
     );
     let live = app.store.live_access(&owner, &agent).await.unwrap();
-    assert_ne!(live.ability_permission("github"), Permission::Deny);
+    assert_ne!(live.ability_permission("github"), Permission::Off);
 }
 
 #[tokio::test]
@@ -245,8 +245,8 @@ async fn an_unknown_owner_tier_gets_only_the_lowest_tier_and_never_plus() {
     // A tier added later sits just above Free: it inherits Free's abilities, not Plus's.
     let live = app.store.live_access(&caller, &agent).await.unwrap();
     assert_eq!(live.owner_tiers, ["gold", "free", "anonymous"]);
-    assert_ne!(live.ability_permission("web_access"), Permission::Deny);
-    assert_eq!(live.ability_permission("github"), Permission::Deny);
+    assert_ne!(live.ability_permission("web_access"), Permission::Off);
+    assert_eq!(live.ability_permission("github"), Permission::Off);
     // The owner's tier leaves the policy: it is unknown from the next check on.
     let mut policy = app.store.read_access_policy().unwrap();
     policy["tiers"].as_object_mut().unwrap().remove("gold");
@@ -258,7 +258,7 @@ async fn an_unknown_owner_tier_gets_only_the_lowest_tier_and_never_plus() {
     for ability in ["web_access", "github", "codebase_admin"] {
         assert_eq!(
             live.ability_permission(ability),
-            Permission::Deny,
+            Permission::Off,
             "{ability}"
         );
     }

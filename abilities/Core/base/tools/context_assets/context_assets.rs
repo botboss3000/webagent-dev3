@@ -71,7 +71,7 @@ async fn view(host: &dyn NativeHost, sid: &str, run_id: &str) -> Result<View> {
                 &run["loaded_abilities"],
             )
             .permission
-            == Permission::Deny
+            == Permission::Off
     {
         bail!("Context assets tool unavailable");
     }

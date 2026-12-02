@@ -57,12 +57,14 @@ pub enum Relationship {
     Caller,
 }
 
-/// Stored and shown as `allow`, `require_approval` and `deny`; the older `auto` and `ask`
-/// are still read so records saved before the rename keep their meaning.
+/// Stored and shown as `allow`, `require_approval` and `off`; the older `auto`, `ask` and
+/// `deny` are still read so records saved before the renames keep their meaning. `Off`
+/// means the agent never has the tool. A tool an owner has switched off but configured
+/// keeps its permission and is off through its availability (`tool_modes`) instead.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Permission {
-    #[serde(rename = "deny")]
-    Deny,
+    #[serde(rename = "off", alias = "deny")]
+    Off,
     #[serde(rename = "require_approval", alias = "ask")]
     Ask,
     #[serde(rename = "allow", alias = "auto")]
@@ -76,7 +78,7 @@ pub const BUILT_IN_ABILITY: &str = "base";
 impl Permission {
     pub fn from_policy(value: &str) -> Result<Self> {
         match value {
-            "deny" => Ok(Self::Deny),
+            "off" | "deny" => Ok(Self::Off),
             "require_approval" | "ask" => Ok(Self::Ask),
             "allow" | "auto" => Ok(Self::Auto),
             _ => bail!("Invalid permission"),
@@ -85,7 +87,7 @@ impl Permission {
     pub fn meet(self, other: Self) -> Self {
         use Permission::*;
         match (self, other) {
-            (Deny, _) | (_, Deny) => Deny,
+            (Off, _) | (_, Off) => Off,
             (Ask, _) | (_, Ask) => Ask,
             _ => Auto,
         }
@@ -449,11 +451,11 @@ pub struct ToolDecision {
 impl ToolFactors {
     pub fn resolve(self) -> ToolDecision {
         use Permission::*;
-        let denial = if self.tier == Deny {
+        let denial = if self.tier == Off {
             Some(Reason::TierDenied)
-        } else if self.agent == Deny {
+        } else if self.agent == Off {
             Some(Reason::AgentDenied)
-        } else if self.ability == Deny {
+        } else if self.ability == Off {
             Some(Reason::AbilityDenied)
         } else if !self.account_active {
             Some(Reason::AccountInactive)
@@ -470,7 +472,7 @@ impl ToolFactors {
         };
         if let Some(reason) = denial {
             return ToolDecision {
-                permission: Deny,
+                permission: Off,
                 reason,
             };
         }
@@ -487,10 +489,10 @@ impl ToolFactors {
 }
 impl ToolDecision {
     /// Whether the agent is shown the tool. A tool blocked only by the owner's tier stays
-    /// listed so a call explains the tier; dispatch still refuses it as a Deny.
+    /// listed so a call explains the tier; dispatch still refuses it as Off.
     #[must_use]
     pub fn offered(&self) -> bool {
-        self.permission != Permission::Deny || self.reason == Reason::TierDenied
+        self.permission != Permission::Off || self.reason == Reason::TierDenied
     }
     /// Auto waives a human tool checkpoint after every independent denial has
     /// been resolved. Ask, Plan and custom modes keep it.
@@ -513,7 +515,7 @@ impl ToolDecision {
     #[must_use]
     pub fn for_schedule_approval(self, mode: &Value, name: &str, args: &Value) -> Self {
         let policy = mode["schedule_approval"].as_str().unwrap_or("tool");
-        if self.permission == Permission::Deny
+        if self.permission == Permission::Off
             || !matches!(name, "schedule_task" | "remind_me" | "update_automation")
         {
             return self;
@@ -584,7 +586,7 @@ mod schedule_approval_tests {
             ask
         );
         let denied = ToolDecision {
-            permission: Permission::Deny,
+            permission: Permission::Off,
             reason: Reason::Allowed,
         };
         assert_eq!(
@@ -634,7 +636,7 @@ mod tests {
         );
         assert_eq!(
             ToolFactors {
-                tier: Permission::Deny,
+                tier: Permission::Off,
                 ..base
             }
             .resolve()
@@ -643,7 +645,7 @@ mod tests {
         );
         assert_eq!(
             ToolFactors {
-                ability: Permission::Deny,
+                ability: Permission::Off,
                 ..base
             }
             .resolve()
@@ -697,13 +699,24 @@ mod tests {
         );
     }
     #[test]
+    fn off_permission_is_saved_as_off_and_reads_the_older_deny() {
+        assert_eq!(serde_json::to_value(Permission::Off).unwrap(), json!("off"));
+        for saved in ["off", "deny"] {
+            assert_eq!(
+                serde_json::from_value::<Permission>(json!(saved)).unwrap(),
+                Permission::Off
+            );
+            assert_eq!(Permission::from_policy(saved).unwrap(), Permission::Off);
+        }
+    }
+    #[test]
     fn auto_mode_skips_only_approval_and_keeps_denials() {
         let ask = ToolDecision {
             permission: Permission::Ask,
             reason: Reason::ApprovalRequired,
         };
         let denied = ToolDecision {
-            permission: Permission::Deny,
+            permission: Permission::Off,
             reason: Reason::TierDenied,
         };
         let auto = json!({"execution_mode":"auto"});

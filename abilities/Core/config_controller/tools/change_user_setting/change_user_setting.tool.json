@@ -9,7 +9,7 @@
   "default_policy": {
     "operator": "allow",
     "member": "allow",
-    "visitor": "deny"
+    "visitor": "off"
   },
   "parameters": {
     "type": "object",

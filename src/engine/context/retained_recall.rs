@@ -106,7 +106,7 @@ mod tests {
         assert_eq!(matching["input"][0]["call_id"], call_id);
         assert_eq!(matching["input"][1]["output"], raw);
 
-        for permission in [access::Permission::Ask, access::Permission::Deny] {
+        for permission in [access::Permission::Ask, access::Permission::Off] {
             let current = app
                 .store
                 .agent_tool_permissions("shared_default")

@@ -691,7 +691,7 @@ async fn change_session_mode_authorized(
                 &run["loaded_abilities"],
             )
             .permission
-                == access::Permission::Deny
+                == access::Permission::Off
         {
             return Err(conflict("Mode call authorization changed"));
         }

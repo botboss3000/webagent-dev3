@@ -103,7 +103,7 @@ async fn view(host: &dyn NativeHost, sid: &str, run_id: &str) -> Result<View> {
                 &run["loaded_abilities"],
             )
             .permission
-            == Permission::Deny
+            == Permission::Off
     {
         bail!("Compacted recall unavailable under current access");
     }
@@ -329,7 +329,7 @@ async fn work(host: &dyn NativeHost, sid: &str, run_id: &str, args: &Value) -> R
             if host
                 .live_tool_decision(&access, name, &visibility, &state, &run["loaded_abilities"])
                 .permission
-                != Permission::Deny
+                != Permission::Off
             {
                 if let Some(record) = host
                     .tool_result(&current.store, sid, origin, call_id)

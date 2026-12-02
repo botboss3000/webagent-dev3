@@ -128,7 +128,7 @@ mod tests {
             assert_eq!(unset.ability_permission(id), Permission::Auto, "{id}");
         }
         // An ability without a manifest has no tiers, so it stays closed.
-        assert_eq!(unset.ability_permission("new_plugin"), Permission::Deny);
+        assert_eq!(unset.ability_permission("new_plugin"), Permission::Off);
         crate::runtime_tests::grant_fixture_levels(&store, "shared_default").await;
         let access = store.live_access("admin", "shared_default").await.unwrap();
         assert_eq!(
@@ -136,7 +136,7 @@ mod tests {
             Permission::Auto
         );
         assert_eq!(access.ability_permission("web_access"), Permission::Auto);
-        assert_eq!(access.ability_permission("new_plugin"), Permission::Deny);
+        assert_eq!(access.ability_permission("new_plugin"), Permission::Off);
     }
 
     #[tokio::test]
@@ -190,14 +190,14 @@ mod tests {
         assert!(admin.model_allowed("gpt-6-luna", "admin"));
         assert_ne!(
             admin.tool_decision("file_write", true, true).permission,
-            Permission::Deny
+            Permission::Off
         );
         let original = store
             .agent_tool_permissions("shared_default")
             .await
             .unwrap();
         let agent_revision = original["revision"].as_u64().unwrap();
-        let permissions = [("file_write".to_owned(), Permission::Deny)].into();
+        let permissions = [("file_write".to_owned(), Permission::Off)].into();
         store
             .set_agent_tool_permissions("shared_default", agent_revision, permissions)
             .await
@@ -239,7 +239,7 @@ mod tests {
             .set_agent_ability_permissions(
                 "shared_default",
                 agent_revision,
-                [("codebase_admin".to_owned(), Permission::Deny)].into(),
+                [("codebase_admin".to_owned(), Permission::Off)].into(),
             )
             .await
             .unwrap();
@@ -253,7 +253,7 @@ mod tests {
                     true
                 )
                 .permission,
-            Permission::Deny
+            Permission::Off
         );
         store
             .set_agent_ability_permissions(
@@ -291,7 +291,7 @@ mod tests {
         assert!(!pending.admitted());
         assert_eq!(
             pending.tool_decision("file_read", true, true).permission,
-            Permission::Deny
+            Permission::Off
         );
         store
             .update_account_access(id, 1, AccountStatus::Active, "free")

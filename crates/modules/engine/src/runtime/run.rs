@@ -1652,7 +1652,7 @@ impl<
                     run["pending"]["id"] = json!(uuid());
                 }
                 run["pending"]["authorization"] = binding;
-                if effective.permission != access::Permission::Deny {
+                if effective.permission != access::Permission::Off {
                     effective.permission = access::Permission::Ask;
                 }
             }
@@ -1675,7 +1675,7 @@ impl<
         if name == "set_execution_mode"
             && args["mode"] == "auto"
             && authorization_mode["execution_mode"] != "auto"
-            && effective.permission != access::Permission::Deny
+            && effective.permission != access::Permission::Off
         {
             effective.permission = access::Permission::Ask;
         }
@@ -1722,7 +1722,7 @@ impl<
             run["pending"]["visibility_revision"] = visibility["revision"].clone();
             run["pending"]["ability_state_revision"] = ability_state["revision"].clone();
         }
-        if effective.permission == access::Permission::Deny
+        if effective.permission == access::Permission::Off
             || run["pending"]["decision"] == "deny"
             || args.get("invalid_arguments").is_some()
         {
@@ -1756,8 +1756,7 @@ impl<
         }
         // A call that does not match the tool's schema is returned to the agent with a
         // precise error; it never reaches the tool or asks the user to approve it.
-        if effective.permission != access::Permission::Deny && run["pending"]["decision"] != "deny"
-        {
+        if effective.permission != access::Permission::Off && run["pending"]["decision"] != "deny" {
             // Tools with a tool.json are checked from its cached definition; the few still
             // defined in code (the loaders) validate their own arguments.
             if let Some(definition) = webagent_abilities::tool_definitions::get(&name) {
@@ -1787,7 +1786,7 @@ impl<
         // The task gate: the session task list files every user request before the call
         // runs (see docs/tool-policy.md).
         Self::task_gate(&app, &run, &sid, &id, &name, &visibility).await?;
-        if effective.permission != access::Permission::Deny && H::messaging_owns(&name) {
+        if effective.permission != access::Permission::Off && H::messaging_owns(&name) {
             if let Err(error) = app
                 .native
                 .messaging_preflight(app.native_view(), &mut run, &name, &args)
@@ -1817,7 +1816,7 @@ impl<
         // The critical tool guard: a critical call that no user message clearly asks for
         // waits for the user's approval (see docs/tool-policy.md). Its record also goes to the
         // action ledger. An approved call comes back here and is not checked again.
-        if effective.permission != access::Permission::Deny
+        if effective.permission != access::Permission::Off
             && run["pending"]["guard"].is_null()
             && run["pending"]["decision"] != "approve"
         {
@@ -1831,7 +1830,7 @@ impl<
                 run["pending"]["guard"] = record;
             }
         }
-        if effective.permission != access::Permission::Deny {
+        if effective.permission != access::Permission::Off {
             match app
                 .actions
                 .preflight(app.store.records(), &mut run, &name, &args, &visibility)
@@ -2850,7 +2849,7 @@ impl<
                         let name = schema["name"].as_str().unwrap_or("");
                         if always_on(name) {
                             access.tool_decision(name, true, true).permission
-                                != access::Permission::Deny
+                                != access::Permission::Off
                         } else {
                             let gate = gates.get(name).cloned().unwrap_or_default();
                             app.live_tool_decision_gated(&access, name, &visibility, &gate)
@@ -3023,7 +3022,7 @@ impl<
                         .any(|id| id == "diagnostics");
                     let prompted = REVIEW_PROMPTS_ENABLED
                         && installed
-                        && access.ability_permission("diagnostics") != access::Permission::Deny;
+                        && access.ability_permission("diagnostics") != access::Permission::Off;
                     super::health::record_review_prompt(&mut run, prompted);
                     tracing::warn!(
                         prompted,

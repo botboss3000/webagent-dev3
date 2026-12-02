@@ -92,7 +92,7 @@ async fn prospective(
             &json!(loaded),
         )
         .for_execution_mode(&mode);
-        if decision.permission == crate::access::Permission::Deny {
+        if decision.permission == crate::access::Permission::Off {
             return Ok(None);
         }
     }
@@ -306,7 +306,7 @@ mod tests {
             .set_agent_tool_permissions(
                 "shared_default",
                 permissions["revision"].as_u64().unwrap(),
-                [("file_edit".to_owned(), crate::access::Permission::Deny)].into(),
+                [("file_edit".to_owned(), crate::access::Permission::Off)].into(),
             )
             .await
             .unwrap();

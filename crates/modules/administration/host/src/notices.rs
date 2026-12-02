@@ -38,7 +38,7 @@ async fn visible(host: &dyn AdministrationHost, sid: &str) -> Result<Visible, Ap
     let builds = access
         .permissions
         .get(1)
-        .is_some_and(|p| *p != Permission::Deny);
+        .is_some_and(|p| *p != Permission::Off);
     Ok(Visible {
         repository,
         builds,

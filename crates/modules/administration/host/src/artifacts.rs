@@ -38,7 +38,7 @@ async fn authority(host: &dyn AdministrationHost, sid: &str) -> Result<(String, 
         || access
             .permissions
             .first()
-            .is_none_or(|p| *p == Permission::Deny)
+            .is_none_or(|p| *p == Permission::Off)
     {
         return Err(denied());
     }

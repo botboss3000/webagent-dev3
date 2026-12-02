@@ -1315,7 +1315,7 @@ async fn background_reclaimed_submission_preserves_original_task_and_receipt() {
             run["pending"]["digest"] = json!(digest(&args));
         }
         app.store.put(&key("run", &rid), &run).await.unwrap();
-        set_tool_permission(&app, "file_read", access::Permission::Deny).await;
+        set_tool_permission(&app, "file_read", access::Permission::Off).await;
         assert!(background_tasks::submit(
             &app,
             &sid,
@@ -1753,7 +1753,7 @@ async fn a_claim_wait_sends_the_refused_edit_and_reports_its_receipt() {
         let sid = conversation(&app).await;
         activate_codebase(&app, &sid).await;
         if denied {
-            set_tool_permission(&app, "file_edit", access::Permission::Deny).await;
+            set_tool_permission(&app, "file_edit", access::Permission::Off).await;
         }
         let id = queued(&app, &sid).await;
         let mut run = app.run(&id).await.unwrap();

@@ -245,10 +245,8 @@ impl LiveAccess {
             .or_else(|| self.tool_permissions.get("*"));
         match value {
             None => Permission::Auto,
-            Some(Value::String(value)) => {
-                Permission::from_policy(value).unwrap_or(Permission::Deny)
-            }
-            _ => Permission::Deny,
+            Some(Value::String(value)) => Permission::from_policy(value).unwrap_or(Permission::Off),
+            _ => Permission::Off,
         }
     }
 
@@ -256,7 +254,7 @@ impl LiveAccess {
         if !self.capability_level.ability_enabled(ability_id)
             || !self.ability_role_allowed(ability_id)
         {
-            return Permission::Deny;
+            return Permission::Off;
         }
         self.base_ability_permission(ability_id)
             .meet(self.tier_ability_permission(ability_id))
@@ -266,17 +264,17 @@ impl LiveAccess {
     /// tier (its tools then fail with the tier reason). Administrator abilities are never
     /// shown to anyone they do not serve.
     pub fn ability_offered(&self, ability_id: &str) -> bool {
-        if self.ability_permission(ability_id) != Permission::Deny {
+        if self.ability_permission(ability_id) != Permission::Off {
             return true;
         }
         self.capability_level.ability_enabled(ability_id)
             && self.ability_role_allowed(ability_id)
-            && self.tier_ability_permission(ability_id) == Permission::Deny
+            && self.tier_ability_permission(ability_id) == Permission::Off
             && !access::administrator_ability(ability_id)
             && self
                 .base_ability_permission(ability_id)
                 .meet(self.level_ability_permission(ability_id))
-                != Permission::Deny
+                != Permission::Off
     }
     /// The owner's tier, from the ability's `owner_tier`; Administrator abilities also need
     /// an administrator caller. Paused, not removed: the agent keeps its saved design.
@@ -284,7 +282,7 @@ impl LiveAccess {
         if access::ability_tier_allowed(ability_id, &self.owner_tiers, &self.principal.tier_id) {
             Permission::Auto
         } else {
-            Permission::Deny
+            Permission::Off
         }
     }
     /// A tool's own `owner_tier` for the owner's tier, narrowing its abilities' lists.
@@ -292,7 +290,7 @@ impl LiveAccess {
         if access::tool_tier_allowed(name, &self.owner_tiers) {
             Permission::Auto
         } else {
-            Permission::Deny
+            Permission::Off
         }
     }
     fn level_ability_permission(&self, ability_id: &str) -> Permission {
@@ -309,10 +307,8 @@ impl LiveAccess {
             .or_else(|| self.ability_permissions.get("*"))
         {
             None => Permission::Auto,
-            Some(Value::String(value)) => {
-                Permission::from_policy(value).unwrap_or(Permission::Deny)
-            }
-            _ => Permission::Deny,
+            Some(Value::String(value)) => Permission::from_policy(value).unwrap_or(Permission::Off),
+            _ => Permission::Off,
         }
     }
 
@@ -365,7 +361,7 @@ impl LiveAccess {
     pub fn tool_decision(&self, name: &str, available: bool, visible: bool) -> ToolDecision {
         if !self.tool_role_allowed(name, &[]) {
             return ToolDecision {
-                permission: Permission::Deny,
+                permission: Permission::Off,
                 reason: access::Reason::RoleDenied,
             };
         }
@@ -385,36 +381,36 @@ impl LiveAccess {
         ) && !self.agent_administrator
         {
             return ToolDecision {
-                permission: Permission::Deny,
+                permission: Permission::Off,
                 reason: access::Reason::CallerDenied,
             };
         }
         if !self.capability_level.tool_enabled(name) {
             return ToolDecision {
-                permission: Permission::Deny,
+                permission: Permission::Off,
                 reason: access::Reason::AgentDenied,
             };
         }
         // A hard limit from tool.json: hidden from levels its roles exclude.
         if !self.tool_role_allowed(name, ability_ids) {
             return ToolDecision {
-                permission: Permission::Deny,
+                permission: Permission::Off,
                 reason: access::Reason::RoleDenied,
             };
         }
         // A tool several abilities provide works through any the owner's tier allows.
         let allowed: Vec<&String> = ability_ids
             .iter()
-            .filter(|id| self.tier_ability_permission(id) != Permission::Deny)
+            .filter(|id| self.tier_ability_permission(id) != Permission::Off)
             .collect();
         let ability = if ability_ids.is_empty() {
             if available {
-                Permission::Deny
+                Permission::Off
             } else {
                 Permission::Auto
             }
         } else if allowed.is_empty() {
-            Permission::Deny
+            Permission::Off
         } else {
             allowed.iter().fold(Permission::Auto, |permission, id| {
                 permission.meet(self.ability_permission(id))
@@ -422,7 +418,7 @@ impl LiveAccess {
         };
         // One calculation drives discovery, guidance, schemas, previews and dispatch.
         // Report the narrowing layer without interpreting visibility as permission.
-        if self.tier_tool_permission(name) != Permission::Deny {
+        if self.tier_tool_permission(name) != Permission::Off {
             if !ability_ids.is_empty() && allowed.is_empty() {
                 // Administrator tools are hidden, not offered with a tier error.
                 let reason = if ability_ids
@@ -434,16 +430,16 @@ impl LiveAccess {
                     access::Reason::TierDenied
                 };
                 return ToolDecision {
-                    permission: Permission::Deny,
+                    permission: Permission::Off,
                     reason,
                 };
             }
             if allowed
                 .iter()
-                .any(|id| self.level_ability_permission(id) == Permission::Deny)
+                .any(|id| self.level_ability_permission(id) == Permission::Off)
             {
                 return ToolDecision {
-                    permission: Permission::Deny,
+                    permission: Permission::Off,
                     reason: access::Reason::CapabilityDenied,
                 };
             }
@@ -460,17 +456,17 @@ impl LiveAccess {
     ) -> ToolDecision {
         if name == "build_work" && !self.principal.administrator() {
             return ToolDecision {
-                permission: Permission::Deny,
+                permission: Permission::Off,
                 reason: access::Reason::CallerDenied,
             };
         }
         let level = self.capability_level.tool_permission(name);
-        if level == Permission::Deny
-            && self.tier_tool_permission(name) != Permission::Deny
-            && self.agent_tool_permission(name) != Permission::Deny
+        if level == Permission::Off
+            && self.tier_tool_permission(name) != Permission::Off
+            && self.agent_tool_permission(name) != Permission::Off
         {
             return ToolDecision {
-                permission: Permission::Deny,
+                permission: Permission::Off,
                 reason: access::Reason::CapabilityDenied,
             };
         }

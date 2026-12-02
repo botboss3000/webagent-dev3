@@ -39,7 +39,8 @@ it, naming exactly its tool folders. `<tool>.tool.json` holds:
   non-core tool. See [tool-policy.md](tool-policy.md)
   for the whole decision path.
 - `default_policy` per role (`operator`, `member`, `visitor`): `allow`,
-  `require_approval` or `deny`. A level with no saved permission for the tool uses its
+  `require_approval` or `off` (the role never has the tool; `deny` is read as the older
+  name). A level with no saved permission for the tool uses its
   role's value, then the next role down. With no role named, a read allows and a write
   requires approval. Agent operators can change it on the Abilities page.
 - `owner_tier` (optional): the tiers whose owners' agents may have the tool, with every tier

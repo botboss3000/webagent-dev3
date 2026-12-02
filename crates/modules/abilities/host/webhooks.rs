@@ -109,7 +109,7 @@ pub async fn receive(
         &run["loaded_abilities"],
     )
     .for_execution_mode(&mode);
-    if !access.admitted() || decision.permission == access::Permission::Deny {
+    if !access.admitted() || decision.permission == access::Permission::Off {
         return Err(unavailable());
     }
     let result = app

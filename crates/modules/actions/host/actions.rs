@@ -88,7 +88,7 @@ pub(crate) async fn lookup(app: &App, run: &Value, id: &str) -> Result<Value> {
             &run["loaded_abilities"],
         )
         .permission
-            == access::Permission::Deny
+            == access::Permission::Off
     {
         return Ok(Value::Null);
     }

@@ -129,7 +129,7 @@ mod tests {
         .for_execution_mode(&mode);
         assert_ne!(
             effective.permission,
-            crate::access::Permission::Deny,
+            crate::access::Permission::Off,
             "fixture ordinary tool gate: {effective:?}"
         );
         assert!(

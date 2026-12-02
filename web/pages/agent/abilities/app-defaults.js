@@ -8,7 +8,7 @@ import { buildConfigRow } from './ability-row-controls/ability-row-controls.js';
 export const APP_DEFAULT = 'app_default';
 const DRAFTS = '/admin/app-defaults/drafts';
 const LEVELS = ['operator', 'member', 'visitor'];
-const POLICIES = [['', 'Not set (next role down)'], ['allow', 'Allow'], ['require_approval', 'Require approval'], ['deny', 'Off']];
+const POLICIES = [['', 'Not set (next role down)'], ['allow', 'Allow'], ['require_approval', 'Require approval'], ['off', 'Off']];
 const TYPES = ['string', 'integer', 'number', 'boolean', 'array', 'object'];
 
 const node = (tag, className = '', text = '') => {
@@ -401,7 +401,7 @@ function buildDefinitionForm(value, changed, name) {
   form.append(field('Effect', effect, 'Drives recovery, batches and the repeat guard; never access.'));
   const policies = node('div', 'adf-policies');
   for (const level of LEVELS) {
-    const control = select(POLICIES, value.default_policy?.[level] || '', name + ' default for ' + level);
+    const control = select(POLICIES, (value.default_policy?.[level] === 'deny' ? 'off' : value.default_policy?.[level]) || '', name + ' default for ' + level);
     control.onchange = () => {
       value.default_policy ||= {};
       if (control.value) value.default_policy[level] = control.value;

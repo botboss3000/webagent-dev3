@@ -213,7 +213,7 @@ impl<
                 &task["loaded_abilities"],
             )
             .for_execution_mode(&mode);
-        if decision.permission == access::Permission::Deny {
+        if decision.permission == access::Permission::Off {
             return Ok(false);
         }
         let approved = authorization["human_approved"] == true;

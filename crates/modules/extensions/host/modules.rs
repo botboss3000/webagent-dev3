@@ -1170,7 +1170,7 @@ async fn execution_scope(
         .store
         .live_access(app.store.current_user_id(), agent)
         .await?;
-    if !access.admitted() || access.ability_permission("automation") == access::Permission::Deny {
+    if !access.admitted() || access.ability_permission("automation") == access::Permission::Off {
         return Err(anyhow!("Automation ability unavailable"));
     }
     let visibility = app

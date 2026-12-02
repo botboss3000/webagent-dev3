@@ -63,11 +63,11 @@ fn wildcard_is_ignored_and_exact_entries_intersect_across_the_ladder() {
         .get_mut("member")
         .unwrap()
         .tool_permissions
-        .insert("file_write".into(), Permission::Deny);
+        .insert("file_write".into(), Permission::Off);
     let result = levels.effective("visitor").unwrap();
     // The retired wildcard no longer overrides tool defaults.
     assert_eq!(result.tool_permission("file_read"), Permission::Auto);
-    assert_eq!(result.tool_permission("file_write"), Permission::Deny);
+    assert_eq!(result.tool_permission("file_write"), Permission::Off);
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn raising_an_ancestor_keeps_explicit_lower_restrictions() {
         .get_mut("operator")
         .unwrap()
         .tool_permissions
-        .insert("file_write".into(), Permission::Deny);
+        .insert("file_write".into(), Permission::Off);
     levels
         .levels
         .get_mut("member")
@@ -136,7 +136,7 @@ fn raising_an_ancestor_keeps_explicit_lower_restrictions() {
             .effective("visitor")
             .unwrap()
             .tool_permission("file_write"),
-        Permission::Deny
+        Permission::Off
     );
     levels
         .levels
@@ -197,7 +197,7 @@ fn abilities_follow_tool_json_and_legacy_grants_are_dropped() {
             .effective("operator")
             .unwrap()
             .tool_permission("shell"),
-        Permission::Deny
+        Permission::Off
     );
 }
 
@@ -218,7 +218,7 @@ fn defaults(id: &str, rungs: &[String]) -> Option<Permission> {
                     .find(|(role, _)| role == rung)
                     .map(|(_, p)| *p)
             })
-            .unwrap_or(Permission::Deny),
+            .unwrap_or(Permission::Off),
     )
 }
 
@@ -243,7 +243,7 @@ fn defined_tools_fall_back_to_role_defaults_then_deny() {
     );
     assert_eq!(
         level(&levels, "visitor").tool_permission("fixture_write"),
-        Permission::Deny
+        Permission::Off
     );
     // Every level meets the levels above it, each at its own default.
     assert_eq!(
@@ -311,17 +311,17 @@ fn saves_refuse_only_new_out_of_order_cases() {
     );
     // An out-of-order ladder saved earlier: Operator denies what both lower levels allow.
     let mut legacy = ordered.clone();
-    raise(&mut legacy, "operator", "web_access", Permission::Deny);
+    raise(&mut legacy, "operator", "web_access", Permission::Off);
     // Unrelated saves and step-by-step fixes from the bottom up go through.
     let mut next = legacy.clone();
     raise(&mut next, "operator", "notes", Permission::Auto);
     next.check_order(&legacy).unwrap();
     let mut fixed = legacy.clone();
-    raise(&mut fixed, "visitor", "web_access", Permission::Deny);
+    raise(&mut fixed, "visitor", "web_access", Permission::Off);
     fixed.check_order(&legacy).unwrap();
     // A new case is still refused.
     let mut worse = legacy.clone();
-    raise(&mut worse, "operator", "browser", Permission::Deny);
+    raise(&mut worse, "operator", "browser", Permission::Off);
     assert!(worse.check_order(&legacy).is_err());
     levels
         .levels
@@ -329,7 +329,7 @@ fn saves_refuse_only_new_out_of_order_cases() {
         .unwrap()
         .tool_exposure
         .insert("web_search".into(), Exposure::Off);
-    raise(&mut levels, "visitor", "web_access", Permission::Deny);
+    raise(&mut levels, "visitor", "web_access", Permission::Off);
     levels.check_order(&ordered).unwrap();
     levels
         .levels
@@ -359,19 +359,19 @@ fn lower_levels_follow_an_upper_level_off_and_back_on() {
         levels.levels[id].tool_permissions.get(tool).copied()
     };
     // Operator turns an undefined tool off: Member and Visitor follow instead of a refusal.
-    set(&mut levels, "operator", "python", Permission::Deny);
-    assert_eq!(own(&levels, "member", "python"), Some(Permission::Deny));
-    assert_eq!(own(&levels, "visitor", "python"), Some(Permission::Deny));
+    set(&mut levels, "operator", "python", Permission::Off);
+    assert_eq!(own(&levels, "member", "python"), Some(Permission::Off));
+    assert_eq!(own(&levels, "visitor", "python"), Some(Permission::Off));
     assert_eq!(levels.levels["member"].revision, 2);
     // Back on: both follow Operator's choice.
     set(&mut levels, "operator", "python", Permission::Ask);
     assert_eq!(own(&levels, "member", "python"), Some(Permission::Ask));
     assert_eq!(own(&levels, "visitor", "python"), Some(Permission::Ask));
     // tool.json gives Member Ask and Visitor Deny for fixture_write; back on they keep those.
-    set(&mut levels, "operator", "fixture_write", Permission::Deny);
+    set(&mut levels, "operator", "fixture_write", Permission::Off);
     assert_eq!(
         own(&levels, "member", "fixture_write"),
-        Some(Permission::Deny)
+        Some(Permission::Off)
     );
     set(&mut levels, "operator", "fixture_write", Permission::Auto);
     assert_eq!(own(&levels, "member", "fixture_write"), None);
@@ -383,11 +383,11 @@ fn lower_levels_follow_an_upper_level_off_and_back_on() {
             .tool_permission("fixture_write")
     };
     assert_eq!(effective(&levels, "member"), Permission::Ask);
-    assert_eq!(effective(&levels, "visitor"), Permission::Deny);
+    assert_eq!(effective(&levels, "visitor"), Permission::Off);
     // A level that was not Off with the one above stays where it was when that one rises.
-    set(&mut levels, "member", "python", Permission::Deny);
+    set(&mut levels, "member", "python", Permission::Off);
     set(&mut levels, "operator", "python", Permission::Auto);
-    assert_eq!(own(&levels, "member", "python"), Some(Permission::Deny));
+    assert_eq!(own(&levels, "member", "python"), Some(Permission::Off));
     // Visibility follows the same way, a skill off on Member and back on.
     let mut next = levels.clone();
     next.levels

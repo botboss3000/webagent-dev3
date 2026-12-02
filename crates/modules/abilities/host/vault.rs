@@ -61,7 +61,7 @@ pub async fn save(
         &run["loaded_abilities"],
     )
     .for_execution_mode(&mode);
-    if !access.admitted() || decision.permission == access::Permission::Deny {
+    if !access.admitted() || decision.permission == access::Permission::Off {
         return Err(ApiError(
             StatusCode::FORBIDDEN,
             "Credential setup access changed".into(),

@@ -88,7 +88,7 @@ mod tests {
             access.tool_decision_for_abilities("file_read", &["codebase_admin".into()], true, true)
         };
         assert_eq!(decide(&before).permission, Permission::Auto);
-        assert_eq!(decide(&after).permission, Permission::Deny);
+        assert_eq!(decide(&after).permission, Permission::Off);
         let reopened = Store::open(root.path()).await.unwrap();
         assert_eq!(
             decide(
@@ -98,7 +98,7 @@ mod tests {
                     .unwrap()
             )
             .permission,
-            Permission::Deny
+            Permission::Off
         );
         // Administrator abilities also need an administrator caller.
         let user = store
@@ -177,7 +177,7 @@ mod tests {
             .clone();
         level
             .ability_permissions
-            .insert("codebase_admin".into(), Permission::Deny);
+            .insert("codebase_admin".into(), Permission::Off);
         let saved = store
             .save_capability_level("shared_default", level.clone(), 0)
             .await

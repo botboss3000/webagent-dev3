@@ -8,8 +8,8 @@
   },
   "default_policy": {
     "operator": "allow",
-    "member": "deny",
-    "visitor": "deny"
+    "member": "off",
+    "visitor": "off"
   },
   "parameters": {
     "type": "object",

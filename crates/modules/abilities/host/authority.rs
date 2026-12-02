@@ -99,7 +99,7 @@ mod tests {
         );
         assert_ne!(
             decision.permission,
-            access::Permission::Deny,
+            access::Permission::Off,
             "{:?}",
             decision.reason
         );

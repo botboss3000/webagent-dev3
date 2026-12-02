@@ -199,7 +199,7 @@ pub(crate) async fn authorize(
         || host
             .live_tool_decision(&access, name, &visibility, &state, &run["loaded_abilities"])
             .permission
-            == Permission::Deny
+            == Permission::Off
     {
         bail!("Base task tool unavailable under current access");
     }

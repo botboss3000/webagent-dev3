@@ -107,7 +107,7 @@ async fn each_access_record_family_moves_the_vector_without_a_disagreement() {
         .set_agent_tool_permissions(
             AGENT,
             revision,
-            [("get_time".to_owned(), crate::access::Permission::Deny)].into(),
+            [("get_time".to_owned(), crate::access::Permission::Off)].into(),
         )
         .await
         .unwrap();

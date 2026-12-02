@@ -867,7 +867,7 @@ async fn retained_read_recall_resolves_only_verified_same_session_origin() {
         .set_agent_tool_permissions(
             "shared_default",
             current_permissions["revision"].as_u64().unwrap(),
-            [("file_read".to_owned(), access::Permission::Deny)].into(),
+            [("file_read".to_owned(), access::Permission::Off)].into(),
         )
         .await
         .unwrap();
@@ -1183,7 +1183,7 @@ async fn native_skill_catalog_marks_supplied_guidance_and_rebuilds_selected_afte
         .unwrap();
     assert!(!guidance.contains(sentinel) && guidance.contains("REPLACEMENT"));
     // Base itself is always on; denying load_skill withdraws loaded guidance.
-    set_tool_permission(&app, "load_skill", access::Permission::Deny).await;
+    set_tool_permission(&app, "load_skill", access::Permission::Off).await;
     assert!(tools::core_skills::active_guidance(&app, &sid, &id)
         .await
         .unwrap()

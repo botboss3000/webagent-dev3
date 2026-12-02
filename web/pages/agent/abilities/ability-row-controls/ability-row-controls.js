@@ -196,12 +196,16 @@ function _buildToolStateControl(toolMeta, opts) {
     onResultDeduplicationChange,
   } = opts || {};
 
-  const ORDER = ['deny', 'require_approval', 'allow'];   // least → most permissive
+  const ORDER = ['off', 'require_approval', 'allow'];   // least → most permissive
   // role_access excludes the viewed capability level: shown, but not editable.
   const roleBlocked = toolMeta.role_blocked === true;
 
-  let perm = ORDER.includes(toolMeta.permMode) ? toolMeta.permMode : 'allow';
-  let vis = toolMeta.mode === 'loaded' ? 'loaded' : 'on_request';
+  // A permission of `off` (`deny` is its older name) means the agent never has the tool.
+  // An owner's Off is the availability instead, so the approval kept with it applies once
+  // the tool is back on.
+  const permMode = toolMeta.permMode === 'deny' ? 'off' : toolMeta.permMode;
+  let perm = ORDER.includes(permMode) ? permMode : 'allow';
+  let vis = ['off', 'loaded'].includes(toolMeta.mode) ? toolMeta.mode : 'on_request';
   let execution = toolMeta.execution ? { ...toolMeta.execution } : null;
   let savingExecution = false;
   let resultDeduplication = toolMeta.result_deduplication;
@@ -221,17 +225,18 @@ function _buildToolStateControl(toolMeta, opts) {
   const flag = buildStateFlag({ canEdit: canEdit && !roleBlocked });
   flag.classList.add('ac-tool-state-flag');
 
-  const _permText = m => (m === 'deny' ? 'Off' : (m === 'require_approval' ? 'Require approval' : 'Allow'));
+  const _permText = m => (m === 'off' ? 'Off' : (m === 'require_approval' ? 'Require approval' : 'Allow'));
   const _visText = m => (m === 'on_request' ? 'Skill on request' : 'Skill loaded');
-  const _permSvg = m => (m === 'deny' ? _TOOL_STATE_OFF_SVG : (m === 'require_approval' ? _TOOL_STATE_ASK_SVG : _TOOL_STATE_AUTO_SVG));
+  const _permSvg = m => (m === 'off' ? _TOOL_STATE_OFF_SVG : (m === 'require_approval' ? _TOOL_STATE_ASK_SVG : _TOOL_STATE_AUTO_SVG));
 
   function paint() {
     const approval = perm === 'require_approval' ? 'Approval' : 'Allowed';
-    if (perm === 'deny') flag._show('Off', 'off');
+    if (perm === 'off' || (showVisibility && vis === 'off')) flag._show('Off', 'off');
     else if (!showVisibility) flag._show(approval, perm === 'allow' ? 'loaded' : 'request');
     else flag._show((vis === 'loaded' ? 'Loaded' : 'On request') + '/' + approval, vis === 'loaded' ? 'loaded' : 'request');
-    const tip = 'Approval: ' + _permText(perm)
-      + (showVisibility ? ' · Visibility: ' + _visText(vis) : '')
+    const tip = (showVisibility && vis === 'off' && perm !== 'off' ? 'Off · Approval when on: ' : 'Approval: ')
+      + _permText(perm)
+      + (showVisibility && vis !== 'off' ? ' · Visibility: ' + _visText(vis) : '')
       + ' — click to choose';
     flag.title = tip;
     flag.setAttribute('aria-label', tip);
@@ -305,23 +310,23 @@ function _buildToolStateControl(toolMeta, opts) {
   //    ✓ marks always show exactly one selection per section. ─────────────────
   const _menuItems = () => {
     const out = [];
-    // Availability (Off · On request · Loaded) comes first, as for skills; Off is the
-    // permission deny, so Permission below keeps only Ask · Auto.
+    // Availability (Off · On request · Loaded) comes first, as for skills. Off is saved
+    // as the availability, so Approval below stays configurable while the tool is off.
     if (showVisibility) {
       out.push({ info: true, className: 'ac-tool-state-head', label: 'Availability' });
-      if (showPerm) out.push({
-        iconHtml: _EYE_OFF_SVG, label: 'Off', checked: perm === 'deny',
-        disabled: !canEdit || roleBlocked, keepOpen: true, action: () => _save('perm', 'deny'),
+      out.push({
+        iconHtml: _EYE_OFF_SVG, label: 'Off', checked: perm === 'off' || vis === 'off',
+        disabled: !canEdit || roleBlocked, keepOpen: true, action: () => _save('vis', 'off'),
       });
       for (const v of ['on_request', 'loaded']) {
         out.push({
           iconHtml: v === 'on_request' ? _DOWNLOAD_SVG : _EYE_ON_SVG,
           label: _visText(v),
-          checked: perm !== 'deny' && vis === v,
+          checked: perm !== 'off' && vis === v,
           disabled: !canEdit || roleBlocked,
           keepOpen: true,
-          // Leaving Off lands on Require approval, the safe permission.
-          action: async () => (perm !== 'deny' || await _save('perm', 'require_approval')) && _save('vis', v),
+          // An `off` permission saved on this layer clears to Require approval, the safe one.
+          action: async () => (perm !== 'off' || await _save('perm', 'require_approval')) && _save('vis', v),
         });
       }
     }

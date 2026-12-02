@@ -524,7 +524,7 @@ impl<
                     .await;
                     before_model
                         && model_authorized == Some(true)
-                        && effective.permission != access::Permission::Deny
+                        && effective.permission != access::Permission::Off
                         && (effective.permission != access::Permission::Ask
                             || pending["human_approved"] == true)
                 } else {
