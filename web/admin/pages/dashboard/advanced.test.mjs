@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readDashboard,metricOptions,samplingNow} from './advanced.js';
+import {readDashboard,metricOptions,samplingRows} from './advanced.js';
 test('dashboard contract binds window and authority, and preserves unavailable responses',async()=>{
  const original=globalThis.fetch,controller=new AbortController();let mode='good';
  globalThis.fetch=async(path,options)=>{
@@ -17,10 +17,13 @@ test('dashboard contract binds window and authority, and preserves unavailable r
   assert.ok(metricOptions.some(([key])=>key==='db_ms'));
  }finally{globalThis.fetch=original;}
 });
-test('shadow sampling row names the mode and each loop as last reported',()=>{
+test('shadow sampling rows name the mode and each loop as last reported',()=>{
  const sampling={settings:{sampling:'under_load'},loops:[{loop:0,on_now:false,since:0,mode:'under_load'},{loop:1,on_now:true,since:1000,mode:'under_load'},{loop:2,on_now:false,since:0,mode:'always'}]};
- const text=samplingNow(sampling);
- assert.match(text,/^under load · loop 0 off · loop 1 on since .+ · loop 2 off \(always sampling\)$/);
- assert.equal(samplingNow({settings:{sampling:'off'},loops:[]}),'every check compared');
- assert.equal(samplingNow(undefined),'unknown');
+ const rows=samplingRows(sampling);
+ assert.deepEqual(rows[0],['Sampling mode','under load']);
+ assert.deepEqual(rows[1],['Loop 0 sampling','off']);
+ assert.match(rows[2][1],/^on since .+$/);
+ assert.deepEqual(rows[3],['Loop 2 sampling','off (always)']);
+ assert.deepEqual(samplingRows({settings:{sampling:'off'},loops:[]}),[['Sampling mode','every check']]);
+ assert.deepEqual(samplingRows(undefined),[['Sampling mode','unknown']]);
 });
