@@ -41,19 +41,40 @@ pub(crate) async fn messages(app: &App, rows: &mut [Value]) -> Result<()> {
     }
     Ok(())
 }
+/// The account that may decide a run's pending approval: the credential owner its pending
+/// authorization names, else its requester, else the chat's owner.
+pub(crate) fn decider(app: &App, run: &Value) -> String {
+    run.pointer("/pending/authorization/owner_user_id")
+        .and_then(Value::as_str)
+        .or_else(|| run["requester_user_id"].as_str())
+        .unwrap_or(app.store.current_user_id())
+        .to_owned()
+}
+/// [`runs_with`] for rows whose decider is not known: each reads its full run.
 pub(crate) async fn runs(app: &App, rows: &mut [Value]) -> Result<()> {
-    for row in rows {
+    runs_with(app, rows, &[]).await
+}
+/// Projects public run rows for this caller. `deciders[i]` is row i's [`decider`] when the
+/// caller already holds a record that carries it (a run view written in the run's own
+/// transaction); `None`, or no entry, reads the full run as before.
+pub(crate) async fn runs_with(
+    app: &App,
+    rows: &mut [Value],
+    deciders: &[Option<String>],
+) -> Result<()> {
+    for (index, row) in rows.iter_mut().enumerate() {
         let Some(id) = row["id"].as_str() else {
             continue;
         };
-        let Some(run) = app.store.get(&format!("run:{id}")).await? else {
-            continue;
+        let owner = match deciders.get(index).cloned().flatten() {
+            Some(owner) => owner,
+            None => {
+                let Some(run) = app.store.get(&format!("run:{id}")).await? else {
+                    continue;
+                };
+                decider(app, &run)
+            }
         };
-        let owner = run
-            .pointer("/pending/authorization/owner_user_id")
-            .and_then(Value::as_str)
-            .or_else(|| run["requester_user_id"].as_str())
-            .unwrap_or(app.store.current_user_id());
         let can_decide = !observer(app) && owner == shared_chat::actor(app);
         row["can_decide"] = json!(can_decide);
         if !can_decide {

@@ -157,6 +157,10 @@ fn public_run_model(run: &Value) -> Value {
 }
 async fn public_runs(app: &App, views: Vec<Value>) -> Result<Vec<Value>> {
     let mut result = Vec::with_capacity(views.len());
+    // Who may decide each row's approval, from a view that carries its requester (written in
+    // the run's own transaction); `None` makes the projection read the full run, as for a
+    // view written before the field existed and for the rows read through the full run below.
+    let mut deciders = Vec::with_capacity(views.len());
     for view in views {
         // Paused views need the owning record's private component marker; old
         // views need its model fields; runs under review need their parallel calls,
@@ -170,11 +174,18 @@ async fn public_runs(app: &App, views: Vec<Value>) -> Result<Vec<Value>> {
                 )
                 .await?;
             result.push(public_run(&run));
+            deciders.push(None);
         } else {
+            deciders.push(
+                view.get("requester_user_id")
+                    .map(|_| shared_projection::decider(app, &view)),
+            );
             result.push(public_run(&view));
         }
     }
-    shared_projection::runs(app, &mut result).await?;
+    // Row i's decider is entry i: both vectors grow in the same loop pass.
+    debug_assert_eq!(result.len(), deciders.len());
+    shared_projection::runs_with(app, &mut result, &deciders).await?;
     Ok(result)
 }
 // Project existing public run fields and fixed host component-pause metadata without private context.

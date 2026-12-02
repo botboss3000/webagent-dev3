@@ -1485,6 +1485,124 @@ async fn background_component_pause_survives_modern_persisted_view() {
     }
 }
 
+/// The chat's run rows take who may decide an approval from the run view; a view written
+/// before it carried `requester_user_id` reads the full run instead. Both give the same bytes
+/// for every caller, and the view keeps the field through later saves.
+#[tokio::test]
+async fn run_rows_project_alike_from_a_view_with_or_without_its_requester() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let base = app.run(&queued(&app, &sid).await).await.unwrap();
+    let owner = app.store.current_user_id().to_owned();
+    let save = |run: Value| {
+        let app = app.clone();
+        async move {
+            let id = run["id"].as_str().unwrap().to_owned();
+            app.store.put(&format!("run:{id}"), &run).await.unwrap();
+            id
+        }
+    };
+    let variant = |requester: &str, fields: Value| {
+        let mut run = base.clone();
+        run["id"] = json!(uuid());
+        run["requester_user_id"] = json!(requester);
+        for (key, value) in fields.as_object().unwrap() {
+            run[key] = value.clone();
+        }
+        run
+    };
+    // A pending approval another participant owns, a failed run with a private error and a
+    // finished run with attachments.
+    let pending = save(variant(
+        "alice",
+        json!({"status":"waiting_approval",
+        "pending":{"id":"owner-approval","state":"waiting","arguments":{"private":"owner-only"},
+        "authorization":{"owner_user_id":"alice"}}}),
+    ))
+    .await;
+    let failed = save(variant(
+        &owner,
+        json!({"status":"failed",
+        "error":"Tool input had a private path"}),
+    ))
+    .await;
+    let attached = save(variant(
+        &owner,
+        json!({"status":"completed",
+        "attachments":[{"id":"attachment-1","name":"shot.png","media_type":"image/png"}]}),
+    ))
+    .await;
+    // A later save keeps the field in the view.
+    let mut again = app
+        .store
+        .get(&format!("run:{pending}"))
+        .await
+        .unwrap()
+        .unwrap();
+    again["updated_at"] = json!(again["updated_at"].as_i64().unwrap_or(0) + 1);
+    save(again).await;
+    let views = app.store.recent_runs(Some(&sid)).await.unwrap();
+    for view in &views {
+        let id = view["id"].as_str().unwrap();
+        let run = app.store.get(&format!("run:{id}")).await.unwrap().unwrap();
+        assert!(
+            view.get("requester_user_id").is_some(),
+            "view {id} carries the requester"
+        );
+        assert_eq!(view["requester_user_id"], run["requester_user_id"]);
+    }
+    let older: Vec<Value> = views
+        .iter()
+        .map(|view| {
+            let mut view = view.clone();
+            view.as_object_mut().unwrap().remove("requester_user_id");
+            view
+        })
+        .collect();
+    let as_actor = |actor: &str| {
+        let mut caller = app.clone();
+        caller.chat_actor = Some(actor.into());
+        caller
+    };
+    let mut observer = as_actor("carol");
+    observer.chat_access = Some(crate::shared_chat::SessionAccess {
+        actor_id: "carol".into(),
+        owner_id: owner.clone(),
+        session_id: sid.clone(),
+        agent_id: "shared_default".into(),
+        kind: crate::shared_chat::AccessKind::Observer,
+    });
+    let callers = [
+        ("owner", app.clone()),
+        ("alice", as_actor("alice")),
+        ("bob", as_actor("bob")),
+        ("observer", observer),
+    ];
+    let row = |rows: &[Value], id: &str| rows.iter().find(|r| r["id"] == id).unwrap().clone();
+    for (name, caller) in &callers {
+        let with = public_runs(caller, views.clone()).await.unwrap();
+        let without = public_runs(caller, older.clone()).await.unwrap();
+        assert_eq!(
+            serde_json::to_string(&with).unwrap(),
+            serde_json::to_string(&without).unwrap(),
+            "{name}"
+        );
+        assert!(with.iter().all(|r| r.get("requester_user_id").is_none()));
+        let approval = row(&with, &pending);
+        assert_eq!(approval["can_decide"], *name == "alice", "{name}");
+        if *name != "alice" {
+            assert!(!approval.to_string().contains("owner-only"), "{name}");
+        }
+        let failure = row(&with, &failed);
+        assert_eq!(failure["error"].is_null(), *name != "owner", "{name}");
+        let files = row(&with, &attached);
+        assert_eq!(
+            files["attachments"].as_array().unwrap().is_empty(),
+            *name == "observer"
+        );
+    }
+}
+
 #[tokio::test]
 async fn late_single_tool_failure_survives_stop_and_reopen() {
     for name in ["file_list", "file_write"] {
