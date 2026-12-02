@@ -8,7 +8,20 @@ def check_profile(value=None):
     if not isinstance(value,str)or value not in FEATURE_PROFILES:raise ValueError("Unsupported compile-check feature profile")
     return value
 
-LINT_TASKS={"fmt","clippy"}
+LINT_TASKS={"fmt","clippy","crate"}
+def crate_packages(application,paths):
+    """The Cargo package owning each changed Rust file: the nearest manifest above it with a package name."""
+    names=[]
+    for path in paths:
+        folder=(application/path).parent
+        while folder!=application.parent:
+            manifest=folder/"Cargo.toml"
+            name=tomllib.loads(manifest.read_text()).get("package",{}).get("name")if manifest.is_file()else None
+            if name:
+                if name not in names:names.append(name)
+                break
+            folder=folder.parent
+    return names
 def check_argv(task,profile=None):
     """Preserve default check/test commands and expose live compilation as a standalone check."""
     selected=check_profile(profile)
@@ -1510,11 +1523,20 @@ class Executor:
         return log+summary
 
     def lint(self,job,application,output,task,timeout):
-        """Run rustfmt --check or Clippy and report only findings in the task's own changed Rust files."""
+        """Run rustfmt --check or Clippy and report only findings in the task's own changed Rust files;
+        crate compiles (with tests) only the packages those files belong to, a fast first check after edits."""
         paths=job.get("lint_paths")or[]
         if not paths:return "No changed Rust files in this task; nothing to "+task+".\n"
         start=time.monotonic();log=""
         if task=="fmt":argv=["rustfmt","--edition","2021","--check",*paths];phase="fmt";recipe="engine:rust1.90:fmt"
+        elif task=="crate":
+            log=self.dependencies(job,application,output,prepare=False,timeout=min(timeout,600))
+            packages=crate_packages(application,paths)
+            argv=["cargo","check","--locked","--offline","--tests","--message-format=short"]+[part for name in packages for part in ("-p",name)]
+            phase="compile_test";recipe="engine:rust1.90:crate"
+            # A compile error raises from phase with the compiler's error lines; warnings never fail this check.
+            self.phase(job,phase,"engine",application,output,argv,recipe,max(1,timeout-int(time.monotonic()-start)))
+            return log+"Compiled "+", ".join(packages)+" with tests: no errors. Run check=test for behaviour and check=check before finishing.\n"
         else:
             log=self.dependencies(job,application,output,prepare=False,timeout=min(timeout,600))
             # --tests mirrors the release's test compile; --all-targets also checks the plain binary with dev-only features on.

@@ -146,6 +146,16 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(worker.phase.call_args.args[5],["cargo","clippy","--locked","--offline","--tests","--message-format=short"])
             with self.assertRaisesRegex(ValueError,"src/mine.rs:4:2: warning"):run("clippy",Mock(return_value=short+"src/mine.rs:4:2: warning: unwrap_used\n"))
             with self.assertRaises(RuntimeError):run("clippy",Mock(side_effect=failure("error[E0425]: cannot find value\n")))
+            # crate compiles only the packages owning the changed files, and a compile error fails it.
+            self.assertEqual(executor.crate_packages(Path(temporary),[]),[])
+            module=Path(temporary)/"app";(module/"crates/m/src").mkdir(parents=True);(module/"src").mkdir()
+            (module/"Cargo.toml").write_text('[package]\nname = "root"\n[workspace]\n');(module/"crates/m/Cargo.toml").write_text('[package]\nname = "m"\n')
+            self.assertEqual(executor.crate_packages(module,["crates/m/src/lib.rs","src/main.rs","crates/m/src/a.rs"]),["m","root"])
+            blob=fixtures.context(extra={"v3/src/main.rs":"fn main() {}","v3/Cargo.toml":'[package]\nname = "webagent-v3"\n'})
+            self.assertIn("no errors",run("crate",Mock(return_value="src/mine.rs:1:1: warning: unused\n")))
+            self.assertEqual(worker.phase.call_args.args[5],["cargo","check","--locked","--offline","--tests","--message-format=short","-p","webagent-v3"])
+            with self.assertRaises(RuntimeError):run("crate",Mock(side_effect=failure("error[E0599]: no method named x\n")))
+            self.assertIn("nothing to crate",run("crate",Mock(),paths=()))
     # Bind compiler memory evidence to its container and reject unenforced limits or OOM outcomes.
     def test_cap_requires_kernel_enforcement_and_oom_cannot_pass(self):
         import threading,uuid

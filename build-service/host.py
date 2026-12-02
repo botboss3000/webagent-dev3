@@ -6876,7 +6876,7 @@ class Broker:
         if set(args)-{"task_id","task","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile"}or not{"task_id","task","expected_inputs_sha256"}<=set(args):
             raise ValueError("Task-scoped Cargo check arguments required")
         task_id,task=args["task_id"],args["task"];expected=args["expected_inputs_sha256"];timeout=args.get("timeout_seconds",600)
-        if not isinstance(task_id,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",task_id)or task not in {"check","test","fmt","clippy","ui_test","resource_probe","execution_probe","dependencies","runtime_readability"}or not isinstance(expected,str)or not re.fullmatch(r"[a-f0-9]{64}",expected)or type(timeout)is not int or not 1<=timeout<=600:
+        if not isinstance(task_id,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",task_id)or task not in {"check","test","fmt","clippy","crate","ui_test","resource_probe","execution_probe","dependencies","runtime_readability"}or not isinstance(expected,str)or not re.fullmatch(r"[a-f0-9]{64}",expected)or type(timeout)is not int or not 1<=timeout<=600:
             raise ValueError("Bounded task Cargo request required")
         request_id=args.get("request_id")
         if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",request_id)):
@@ -6891,7 +6891,7 @@ class Broker:
         # The filter is one bounded positional name; enforced admission is what runs it (the legacy runner ignores it).
         if selected is not None and task!="test":raise ValueError("Test filters apply only to test checks")
         if selected is not None and not(trusted.get("local_caller")is True or self.resources.enabled):raise PermissionError("Filtered tests require enforced resource admission")
-        if task in executor_module.LINT_TASKS and not self.resources.enabled:raise PermissionError("Format and Clippy checks require enforced resource admission")
+        if task in executor_module.LINT_TASKS and not self.resources.enabled:raise PermissionError("Format, Clippy and crate checks require enforced resource admission")
         cap=executor_module.compiler_cap(args.get("compiler_memory_cap"))
         if cap is not None and (trusted.get("local_caller")is not True or not self.resources.enabled):raise PermissionError("Enforced compiler cap requires local operator")
         signature=[task_id,task,expected,timeout]if cap is None else[task_id,task,expected,timeout,cap]
