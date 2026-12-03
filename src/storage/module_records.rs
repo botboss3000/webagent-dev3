@@ -100,7 +100,7 @@ impl Store {
             let mut settled = json!({});
             if let Some(rid) = &rid {
                 // LONG-RUN S1: looked at only, so the shared kept copy.
-                if let Some(run) = self.get_shared(&format!("run:{rid}")).await? {
+                if let Some(run) = self.run_fields(&format!("run:{rid}")).await? {
                     settled = json!({"outcome":run["status"],"is_incomplete":run["status"]!="completed","is_voluntary_stop":run["status"]=="cancelled"||run["error"]=="Cancelled by user"});
                     if let Some(automation) = run["module_binding"]["automation_id"].as_str() {
                         chain.extend(

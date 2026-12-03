@@ -574,8 +574,10 @@ pub(crate) async fn command(
 ) -> Api {
     let req = required(&body, "client_request_id", 128)?;
     let _guard = app.gate.lock().await;
+    // LONG-RUN S1/S2: only looked at (who may act), so the shared copy, or the run without its
+    // history; the run this command changes is read in full below.
     let stored = app
-        .run(&id)
+        .run_fields(&id)
         .await
         .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
     let requester = stored

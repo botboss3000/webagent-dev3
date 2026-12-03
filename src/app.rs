@@ -377,7 +377,7 @@ async fn run_diagnostics_api(
         return Err(ApiError(StatusCode::NOT_FOUND, "Session not found".into()));
     }
     let run = app
-        .run_shared(&rid)
+        .run_fields(&rid)
         .await
         .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
     if run["session_id"] != sid {
@@ -404,7 +404,7 @@ async fn run_progress_api(State(app): State<App>, Path((sid, rid)): Path<(String
         return Err(ApiError(StatusCode::NOT_FOUND, "Session not found".into()));
     }
     let run = app
-        .run_shared(&rid)
+        .run_fields(&rid)
         .await
         .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
     if run["session_id"] != sid {
@@ -645,11 +645,11 @@ impl App {
             .await?
             .ok_or_else(|| anyhow!("Run not found"))
     }
-    /// LONG-RUN S1: [`Self::run`] for a reader that only looks: the shared kept copy at the
-    /// counter read now (read-only by type), or a read exactly as [`Self::run`] makes it.
-    async fn run_shared(&self, id: &str) -> Result<std::sync::Arc<Value>> {
-        self.store
-            .get_shared(&key("run", id))
+    /// LONG-RUN S1/S2: the run's fields for a reader that only looks and reads no `input`: the
+    /// shared kept copy at the counter read now, or the run without its history
+    /// (`StoreCore::run_fields`; it can never be saved).
+    async fn run_fields(&self, id: &str) -> Result<std::sync::Arc<Value>> {
+        webagent_host_core::StoreCore::run_fields(&self.store, &key("run", id))
             .await?
             .ok_or_else(|| anyhow!("Run not found"))
     }

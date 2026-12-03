@@ -418,6 +418,12 @@ impl webagent_engine::runtime::ports::ScopedStorage for Store {
     ) -> impl std::future::Future<Output = Result<Option<std::sync::Arc<Value>>>> + Send + 'a {
         StoreCore::get_shared(self, key)
     }
+    fn run_fields<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> impl std::future::Future<Output = Result<Option<std::sync::Arc<Value>>>> + Send + 'a {
+        StoreCore::run_fields(self, key)
+    }
     fn put<'a>(
         &'a self,
         key: &'a str,

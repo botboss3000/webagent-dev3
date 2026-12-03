@@ -71,6 +71,9 @@ impl webagent_access::storage::RecordCodec for StoreCore {
     }
 }
 
+/// LONG-RUN S2: the field a run read without its history carries (`StoreCore::run_fields`).
+pub const WITHOUT_HISTORY: &str = "_without_history";
+
 impl StoreCore {
     /// Reconstruct a split recovery record under the reader's transaction.
     pub async fn decode_document(
@@ -171,6 +174,11 @@ impl StoreCore {
         prior_input: Option<Option<&Value>>,
         kept: Option<&Value>,
     ) -> Result<()> {
+        // LONG-RUN S2: a run read without its history (`run_fields`) must never replace the
+        // stored run: it would drop the history. Every writer of a run document ends here.
+        if key.starts_with("run:") && value.get(WITHOUT_HISTORY).is_some() {
+            bail!("A run read without its history cannot be saved");
+        }
         let prepared;
         let value = if key.starts_with("session:") {
             prepared =
@@ -244,18 +252,51 @@ impl StoreCore {
     /// [`Self::get`] for a reader that only looks (RUN-SAVE A6). A counted document kept at the
     /// counter read now (one statement, one committed snapshot, exactly as `counted_document`
     /// checks it) is shared with the kept copy instead of copied. Anything else is read by
-    /// [`Self::get`], unchanged.
+    /// [`Self::get`], unchanged: the answer is always the whole document.
     pub async fn get_shared(&self, key: &str) -> Result<Option<std::sync::Arc<Value>>> {
         self.validate_agent_doc_key(key)?;
-        if revisions::counted(key).is_some() {
-            if let Some(counter) = revisions::document_counter(self.pool_for(key), key).await {
-                if let Some(value) = self.kept_document(key, counter) {
-                    webagent_storage::cache::note_shared();
-                    return Ok(Some(value));
-                }
-            }
+        if let Some(value) = self.kept_now(key).await {
+            return Ok(Some(value));
         }
         Ok(self.get(key).await?.map(std::sync::Arc::new))
+    }
+
+    /// LONG-RUN S2: **the run's fields without its history**, for a reader that only looks and
+    /// reads no `input`. A run kept at the counter read now is shared whole, as
+    /// [`Self::get_shared`] shares it. Otherwise one statement (one committed snapshot) and one
+    /// decrypt of its small-fields row, no history row: the answer has every field but `input`,
+    /// carries [`WITHOUT_HISTORY`] `= true`, and can never be saved (every run write refuses
+    /// it, `store_document`). A run stored whole (a finished run) is returned whole.
+    pub async fn run_fields(&self, key: &str) -> Result<Option<std::sync::Arc<Value>>> {
+        if !key.starts_with("run:") {
+            bail!("run_fields reads run documents only");
+        }
+        self.validate_agent_doc_key(key)?;
+        if let Some(value) = self.kept_now(key).await {
+            return Ok(Some(value));
+        }
+        let Some(raw) = docs::read(&mut *self.pool_for(key).acquire().await?, key).await? else {
+            return Ok(None);
+        };
+        let mut value = self.unseal(&raw)?;
+        if let Some(fields) = value.as_object_mut() {
+            if fields.remove("_recovery_input").is_some() {
+                fields.remove("input");
+                fields.insert(WITHOUT_HISTORY.to_owned(), Value::Bool(true));
+                webagent_storage::cache::note_without_history();
+            }
+        }
+        Ok(Some(std::sync::Arc::new(value)))
+    }
+
+    /// The copy of counted document `key` this process keeps at the counter read now (one
+    /// statement), shared; counted as a shared read (LONG-RUN S1).
+    async fn kept_now(&self, key: &str) -> Option<std::sync::Arc<Value>> {
+        revisions::counted(key)?;
+        let counter = revisions::document_counter(self.pool_for(key), key).await?;
+        let value = self.kept_document(key, counter)?;
+        webagent_storage::cache::note_shared();
+        Some(value)
     }
 
     /// The session record `session:{sid}` (see [`Self::get`]).

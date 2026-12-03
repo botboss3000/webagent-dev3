@@ -735,7 +735,7 @@ async fn context_snapshot(
                 "Fixed admin account required".into(),
             ));
         }
-        let run = scoped.run_shared(&rid).await.map_err(|_| {
+        let run = scoped.run_fields(&rid).await.map_err(|_| {
             crate::ApiError(axum::http::StatusCode::NOT_FOUND, "Run not found".into())
         })?;
         if run["session_id"] != sid {
@@ -765,7 +765,7 @@ async fn run_logs(
         if args.after.unwrap_or(0) < 0 {
             return Err(crate::bad("Invalid activity cursor"));
         }
-        let run = scoped.run_shared(&rid).await.map_err(|_| {
+        let run = scoped.run_fields(&rid).await.map_err(|_| {
             crate::ApiError(axum::http::StatusCode::NOT_FOUND, "Run not found".into())
         })?;
         if run["session_id"] != sid {

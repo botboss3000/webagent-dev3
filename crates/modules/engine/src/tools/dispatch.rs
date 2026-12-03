@@ -131,7 +131,7 @@ impl<
                 return Ok(json!({"status":"denied","output":"Invalid execution mode"}));
             }
             // LONG-RUN S1: looked at only (participation), so the shared kept copy.
-            let run = crate::send_future(app.run_shared(&run_id))
+            let run = crate::send_future(app.run_fields(&run_id))
                 .await
                 .context(failure::Step::RunRecord)?;
             if !crate::send_future(app.chat.participation_allows_run(app.store.records(), &run))
@@ -279,7 +279,7 @@ impl<
             // Uninstall cannot complete while an already authorized external write is running.
             // LONG-RUN S1: looked at only (the module binding), so the shared kept copy.
             let binding_run = app
-                .run_shared(&run_id)
+                .run_fields(&run_id)
                 .await
                 .context(failure::Step::RunRecord)?;
             let _module_lease = match app
@@ -461,7 +461,7 @@ impl<
             None => {
                 // LONG-RUN S1: looked at only (participation, pending call, binding), so the
                 // shared kept copy; the counter is read now as before.
-                let run = app.run_shared(run_id).await?;
+                let run = app.run_fields(run_id).await?;
                 if !app
                     .chat
                     .participation_allows_run(app.store.records(), &run)

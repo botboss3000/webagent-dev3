@@ -123,7 +123,7 @@ impl<
             // RUN-SAVE A6: two fields are checked, so the record is shared, not copied (a
             // long chat checks up to 40 older runs per call). A missing run is skipped, as
             // before.
-            let source = match app.store.get_shared(&format!("run:{origin}")).await {
+            let source = match app.store.run_fields(&format!("run:{origin}")).await {
                 Ok(Some(v)) => v,
                 Ok(None) | Err(_) => continue,
             };

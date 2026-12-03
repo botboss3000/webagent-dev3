@@ -33,6 +33,14 @@ static ENTRIES: AtomicU64 = AtomicU64::new(0);
 /// LONG-RUN S1: look-only reads answered with the kept copy itself (`get_shared`), no copy made.
 static SHARED: AtomicU64 = AtomicU64::new(0);
 
+/// LONG-RUN S2: look-only reads of a run answered without its history (kept-copy miss).
+static WITHOUT_HISTORY: AtomicU64 = AtomicU64::new(0);
+
+/// Count one look-only run read answered without its history (LONG-RUN S2).
+pub fn note_without_history() {
+    WITHOUT_HISTORY.fetch_add(1, Ordering::Relaxed);
+}
+
 /// Count one look-only read answered with the shared kept copy (LONG-RUN S1).
 pub fn note_shared() {
     SHARED.fetch_add(1, Ordering::Relaxed);
@@ -57,6 +65,7 @@ pub fn kept_counters() -> Value {
         "bytes": load(&BYTES),
         "entries": load(&ENTRIES),
         "shared": load(&SHARED),
+        "without_history": load(&WITHOUT_HISTORY),
     })
 }
 

@@ -46,6 +46,15 @@ pub trait ScopedStorage:
     ) -> impl Future<Output = Result<Option<std::sync::Arc<Value>>>> + Send + 'a {
         async move { Ok(self.get(key).await?.map(std::sync::Arc::new)) }
     }
+    /// LONG-RUN S2: the run's fields without its history (`StoreCore::run_fields`) for a
+    /// reader that only looks and reads no `input`. The default shares or copies the whole
+    /// run, as [`Self::get_shared`] does.
+    fn run_fields<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> impl Future<Output = Result<Option<std::sync::Arc<Value>>>> + Send + 'a {
+        self.get_shared(key)
+    }
     fn put<'a>(
         &'a self,
         key: &'a str,
