@@ -161,11 +161,11 @@ and parked as small. Shares are of one loop's processor samples unless stated.
   - Risk that stopped it: sharing a kept run instead of copying it lets any caller that changes
     the run in place change the kept copy too, so every caller would need checking; the rest
     were too small to be worth a release each.
-- **Count kept-copy hits and misses per key family** in the counted document cache. Plain reads
-  grew from 0.011 to 0.038 processor-seconds per run between 200 and 400 users (measured); the
-  cause is not known.
-  - Benefit: it would show whether that growth is worth a change. No saving by itself.
-  - Risk that stopped it: none to the app (counters only); it was not the next question.
+- **Count kept-copy hits and misses: released 12-02** (commit `90e0ff57`). The Capacity answer
+  now counts each process's kept-copy hits, misses and evictions (not split by key family), and
+  the budget is a setting (`kept_copies.budget_bytes`, default unchanged at 4 MiB). What they
+  showed is in "Kept-copy cache size (measured 12-03, no change)" below. Why plain reads grew
+  between 200 and 400 users is still not known.
 - **Open, not yet a gain: each step costs more at high load.** At 4 loops a run costs about 1.46x
   more processor time at 400 users than at 200 (measured).
   - Model calls per run, step preparations per run, refused claims, restarts and database
@@ -183,6 +183,22 @@ and parked as small. Shares are of one loop's processor samples unless stated.
   - save the loop logs before a restore recreates the loop container.
   - Benefit: valid figures at loads the 12-thread test machine cannot reach today.
   - Risk that stopped it: none to the app; each needs test-machine time or a second machine.
+
+### Released 12-02 from the run-save work on long chats
+
+On a long chat, saving and copying the whole run record was the loop's main cost (tester
+profile, 12-02). Nothing stored changed.
+
+- `9f223136`: the claim keeps what it wrote, so the first read after it decodes nothing; fewer
+  whole-run copies per save; only changed input items are hashed again (design items A1-A3).
+- `1fea0625`: deduplication takes the input instead of copying it (half of item A5; copying its
+  projection only once was not built); retained recall checks old runs without a deep copy (A6).
+- `98219935`: a step reuses its own run copy when a fresh counter read and an equal kept copy
+  prove it current (A4). Counters `runs_reused` / `runs_reread`; in one long 200-user level on
+  the tester (release `39489e80`) the 4 loops reused 216-244 times each and re-read 0 times.
+- Loop processor time in that level was 2.74 processor-seconds per run, against 3.08 and 3.37 in
+  an earlier pair on release `474efeab`. That is one level, so the gain is not yet proven; a
+  repeated tester pair was agreed 12-03.
 
 ## Database statements per model call: reductions not pursued (2026-11-28)
 
@@ -450,32 +466,129 @@ A profile of the cursor read put message rows at 0.2 % of its API processor time
   opens of long chats are still slow for users, or when the tester long-chat level
   (`loop-cpu-profile.md` section 21 in the control project) shows the full read as the limit.
 
-## Chat snapshot: send only the runs that changed (parked 2026-12-02)
+## Chat snapshot: send only the runs that changed (released 2026-12-02)
 
-What it is: every `GET /sessions/{id}` read, the cursor read too, carries the session's 100
-newest runs. With a run cursor (the newest `updated_at` the page holds) the answer would carry
-only runs changed since then, and the page would merge them into its run list.
+Released 12-02 as commit `474efeab`, after being parked earlier that day. Every
+`GET /sessions/{id}` answer carries a `run_cursor`; a cursor read that sends it back as
+`runs_after` gets only the runs written since, plus the ids of the 100 newest runs, and the page
+merges them. Measured on development on a 100-run chat: 62 % less API processor time per idle
+read (about 52 to 19.5 ms), and the run data per idle read fell from 140.9 KB to 4.0 KB.
 
-Measured 12-02 on development, 250-item chat, after commit `aafbec7` (the run rows take who may
-decide an approval from the run view instead of reading every full run): a cursor read is
-221 KB, of which the 100 runs are about 136 KB, and costs 34.4 ms of API processor time (it was
-166.1 ms before that commit). A profile of back-to-back cursor reads put the snapshot handler at
-47.4 % of the API process: decrypting the 100 run views 20.4 %, turning them into rows 9.7 %,
-writing the answer 4.9 %, the task list 2.2 %, message rows 1.2 %.
+Still open:
 
-- Benefit: about 136 KB less per read and an estimated 34 → 12 ms of API processor time per
-  read at 250 items (most of the 20.4 % and 9.7 % above). The open page reads it every 15 s, and
-  every 3 s while its own run is busy.
-- Risk that stopped it: the measured gain after `aafbec7` is small, and these readers expect the
-  full run list in every answer: the More menu's cost, model and context per message (run cache
-  of the newest 100 runs, `web/chat/gutter/run-cache.js`), the panels' run list, the progress
-  band, the screen-awake lease, the header's run state and the embed widget's `onRuns`. Each
-  would merge, and a run older than the cache would need its own read.
-- Files it would touch: `crates/modules/chat/host/api/sessions.rs`,
-  `crates/modules/engine/src/repository.rs` (runs since a cursor), `web/chat/core/client.js`,
-  `web/chat/session/session.js`, `web/chat/session/progress.js`, `web/chat/gutter/run-cache.js`.
-- Note: runs saved before `aafbec7` have views without `requester_user_id` and still read the
-  full run (no backfill); old long chats keep the higher cost until their runs are saved again.
-- Revisit if long chats with many readers show API processor time in the snapshot again, or
-  when the tester long-chat level (`loop-cpu-profile.md` section 21 in the control project)
-  shows the snapshot read as the limit.
+- **One-time backfill of old runs.** Runs saved before the run-view releases (up to `aafbec7`,
+  which added who may decide an approval to the run view) still take the full path: the whole
+  run record is read for them until they are saved again.
+  - Benefit: old long chats would get the same cheaper reads as new ones (not measured).
+  - Risk that stopped it: a backfill rewrites stored run views of existing chats once, for a gain
+    only on old chats that are still read; the measured gains came without it.
+
+## Kept-copy cache size (measured 12-03, no change)
+
+The cache of decoded records has one budget per process (`kept_copies.budget_bytes`, 4 MiB).
+Measured on the tester (release `474efeab`, 20,000 long-chat runs built, levels of 200 users):
+at 4 MiB it thrashes (97-98 % of API inserts and 74-76 % of loop inserts evict another record).
+At 16 MiB and at the 64 MiB maximum, runs per minute, start time and processor time per run
+stayed within the spread of two identical 4 MiB levels. At 64 MiB the loop container's peak
+memory was about 2.1 GB higher (4,502 MB against about 2,430 MB) and the API's about
+280-400 MB higher. Decided: keep 4 MiB. Evidence: `work/unified-plan/kept-copy-size/report.md`
+in the control project; counters released in `90e0ff57`.
+
+- **A larger budget.**
+  - Benefit: far fewer evictions at 64 MiB (API 10 %, loops 16 %) and more loop hits (93 %
+    against 83 %).
+  - Risk that stopped it: about 2.1 GB more loop memory and a larger API while its memory was
+    the open problem, for no measurable gain.
+  - Revisit: after a long-run storage change (see "Long runs: read only the new part of a run").
+
+## API memory: allocator (2026-12-03)
+
+The API was killed at its 2 GiB limit during a long-chat level on 12-02.
+
+Released:
+
+- `abbc0b23` (M0): the storage settings file can be saved from the app.
+- `39489e80` (M1): per-process memory and allocator counters on the Capacity page, an
+  administrator action that gives free allocator memory back to the system, the
+  `process.allocator` setting (`arena_max`, `trim_threshold_bytes`; both 0, which changes
+  nothing) and an administrator alert when a container's program memory stays at 80 % of its
+  limit.
+
+Measured on the tester at `39489e80`: after a long 200-user level the API held 1,304 MB of
+program memory with only about 104 MB in use; the rest was free memory the allocator kept, and
+the release action took it to 427 MB. Start-up showed the same (702 MB to 177 MB). Evidence:
+`work/unified-plan/allocator-measurement/report.md` in the control project.
+
+In progress:
+
+- **Automatic release of kept free memory (M1b).** The API and each loop give free memory back
+  by themselves above a threshold. Ships switched off; it needs its own tester measurement
+  (release pause, read times, memory).
+
+Still to build:
+
+- **A bound for the compression dictionaries (M2).** The loaded dictionaries are never removed:
+  about 251 KiB each, at most 46 MiB for the tester's 185 (803 accounts), growing with accounts.
+  Planned: a byte budget that drops the least recently used and reloads it at next use.
+  - Benefit: the one memory structure found with no bound that grows with accounts gets one.
+  - Risk: a dropped dictionary costs a reload and unseal at its next use, and one still in use
+    must never be dropped.
+
+Not adopted or not pursued:
+
+- **Allocator pool limit (`arena_max`).** Left at 0.
+  - Benefit: memory after the level fell from 1,304 MB to 934-1,190 MB (settings 8, 4 and 2).
+  - Risk that stopped it: reads that users see got slower: cursor read p90 went from 1.68 s to
+    2.33-4.74 s, and API processor time per run rose 14-27 %. One level per setting.
+- **SQLite process-wide soft heap limit.**
+  - Benefit: a hard target for the memory SQLite's page caches use.
+  - Risk that stopped it: it adds allocation accounting to every SQLite allocation, unmeasured.
+- **A smaller SQLite page cache per connection** (dropped 12-03).
+  - Benefit: a lower worst case if many account connections are open and warm.
+  - Risk that stopped it: measured live memory is only about 104 MB, and a smaller cache means
+    more page reads on long chats.
+- **One real-byte budget for all JSON caches.**
+  - Benefit: honest memory numbers; at most about 100 MB at the time of the design.
+  - Risk that stopped it: it touches counter-checked kept copies, which sit close to access
+    checks, for little gain.
+
+## Long runs: read only the new part of a run (open, 2026-12-03)
+
+No design yet; the user asked for one on 12-03. A run on a long chat keeps its whole input
+history in one run record (about 410 kB in the tester's 100-message chats), and a step that
+decodes or saves it handles all of it, even though only the tail is new. At 200 long-chat users
+on the tester a run's start p90 was 22-36 s and a full chat read p90 about 7 s (12-03; reports
+in `work/unified-plan/kept-copy-size/` and `allocator-measurement/`). The run-save releases of
+12-02 and the run cursor removed some copies and reads but not the record's size.
+
+- Benefit: step, save and read work on long chats would follow what is new, not the length of
+  the history; the earlier study estimated long-run loop processor time towards 1.0-1.2
+  processor-seconds from 2.94 (estimate, not measured).
+- Risk that stopped it: it changes the storage format, and every reader of a run
+  (deduplication, compaction, retained recall, dispatch, recovery, finishing) must be checked;
+  recovery must still rebuild the exact input or fail closed.
+
+## Capacity work not started (listed 2026-12-03)
+
+- **More than two loops.** Development runs two (`54139540`, `d99f3f5`, `eb8a5ae`).
+  - Benefit: more users before runs start late; on the tester 4 loops passed 400 users and 6
+    loops 500 with short chats (release `0d6a558`).
+  - Waits for: clean maximum levels and the user's go. At 6 loops the 12-thread test machine
+    itself was the limit.
+- **Maximum users on development.**
+  - Benefit: a measured maximum of concurrent chat users on the real server, to plan capacity
+    and billing around.
+  - Waits for: a quiet window named by the user.
+- **D6: smaller images** (separate app, tools and browser images). Inactive broker parts are in
+  `78fd8dd`.
+  - Benefit: smaller, separately scanned images; the API image was 5.65 GB on 11-24 against an
+    estimated 0.7-1.0 GB for an app image.
+  - Waits for: blocked; the optimization plugin must run through the worker before the API image
+    can shrink.
+- **D7: the worker as a release role** in deploy and rollback.
+  - Benefit: the worker is deployed and rolled back with a release like the other roles.
+  - Waits for: D6, and the worker having run as a follower.
+- **The sidekick as a worker machine at peak.**
+  - Benefit: capacity beyond what the main server holds, used only after that is reached.
+  - Waits for: a validated maximum on one server, the worker set-up and a sidekick hardened like
+    the main server.
