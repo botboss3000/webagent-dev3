@@ -3429,10 +3429,21 @@ impl<
                     call: call_number,
                     abilities: inclusion.clone(),
                 })?;
-                let placement_history = retention_input
-                    .as_deref()
-                    .unwrap_or(run["input"].as_array().expect("run input is an array"))
-                    .to_vec();
+                // LONG-RUN S4: placement only reads the history, so it borrows the projected
+                // history dedup just built (always present: dedup's error ends the step) instead
+                // of copying it. Only without one is the run's own history copied, since
+                // `project_context` below also changes the run.
+                let owned_history;
+                let placement_history: &[Value] = match retention_input.as_deref() {
+                    Some(projected) => projected,
+                    None => {
+                        owned_history = run["input"]
+                            .as_array()
+                            .expect("run input is an array")
+                            .to_vec();
+                        &owned_history
+                    }
+                };
                 let placement_identity = context_input::CallIdentity {
                     turn: run["turns"].as_u64().unwrap_or(0),
                     call: call_number,
@@ -3443,7 +3454,7 @@ impl<
                         &capability,
                         &profile,
                         &gate_schemas,
-                        &placement_history,
+                        placement_history,
                         &contributions,
                         placement_identity,
                         &cancel,
@@ -3455,7 +3466,7 @@ impl<
                         eprintln!(
                             "Projection history for run {}: {}",
                             run["id"].as_str().unwrap_or("unknown"),
-                            history_shape(&placement_history)
+                            history_shape(placement_history)
                         );
                         Self::pause_context_preparation(
                             &app,
