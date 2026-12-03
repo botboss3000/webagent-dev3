@@ -56,6 +56,8 @@ pub(crate) use requester_quota::{
 };
 mod review;
 #[cfg(test)]
+mod run_save_long_history_tests;
+#[cfg(test)]
 mod run_step_records_tests;
 mod scan;
 pub(crate) use scan::WriteMarks;

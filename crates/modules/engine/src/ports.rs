@@ -27,9 +27,10 @@ pub trait Records: webagent_access::storage::RecordCodec + Sync {
     /// The run save's write of `run:{id}`: the save already checked, in `tx` and before any
     /// write, the active session and participation [`Self::write_document`] would check, and
     /// passes the stored run's `_recovery_input` reference it read in `tx` (`prior_input`).
-    /// Returns (run counter read in `tx` after the write, the run as a fresh read decodes it)
-    /// for [`Self::keep_saved_document`] after commit. The default writes through
-    /// [`Self::write_document`] and keeps nothing.
+    /// Returns the run counter read in `tx` after the write; after commit the caller keeps the
+    /// value it wrote under it ([`Self::keep_saved_document`]), since a fresh read of this write
+    /// decodes exactly that value. The default writes through [`Self::write_document`] and
+    /// returns `None` (nothing is kept).
     fn write_run_document<'a, 'c>(
         &'a self,
         tx: &'a mut Transaction<'c, Sqlite>,
@@ -37,7 +38,7 @@ pub trait Records: webagent_access::storage::RecordCodec + Sync {
         value: &'a Value,
         _prior_input: Option<&'a Value>,
         _prior_counter: Option<i64>,
-    ) -> impl Future<Output = Result<Option<(i64, Value)>>> + Send + 'a
+    ) -> impl Future<Output = Result<Option<i64>>> + Send + 'a
     where
         'c: 'a,
     {

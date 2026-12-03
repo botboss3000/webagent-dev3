@@ -132,8 +132,8 @@ impl CountedRecords {
             return;
         }
         self.remove(key);
-        let weight = serde_json::to_vec(&*value)
-            .map(|bytes| bytes.len().saturating_add(128))
+        let weight = serialized_len(&value)
+            .map(|bytes| bytes.saturating_add(128))
             .unwrap_or(usize::MAX);
         LARGEST.fetch_max(weight as u64, Ordering::Relaxed);
         let budget = self.budget;
@@ -290,6 +290,27 @@ impl ContextCache {
         }
     }
 }
+/// The length of `value`'s compact JSON, counted without building it (RUN-SAVE A2: a run record
+/// with its history is several hundred kB; sizing it no longer allocates and copies that much).
+/// Equal to `serde_json::to_vec(value)?.len()`.
+fn serialized_len(value: &Value) -> serde_json::Result<usize> {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        /// Count the bytes serde writes; nothing is kept.
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        /// Nothing is buffered.
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, value)?;
+    Ok(count.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,6 +393,18 @@ mod tests {
             CountedRecords::with_limits(1024, 4096).limits(),
             (1024, 1024)
         );
+    }
+
+    #[test]
+    fn a_counted_record_is_weighed_by_its_exact_serialized_length() {
+        // RUN-SAVE A2: the counting writer must give what `to_vec` gave, escapes and all.
+        let value = json!({"id":"r","input":[{"type":"message","content":"quote \" tab \t é 日本"},
+            {"n":1.5,"m":[1,-2,null,true]}],"empty":{}});
+        let expected = serde_json::to_vec(&value).unwrap().len();
+        assert_eq!(serialized_len(&value).unwrap(), expected);
+        let mut records = CountedRecords::default();
+        records.insert("run:r", 3, Arc::new(value));
+        assert_eq!(records.weight, expected + 128);
     }
 
     #[test]

@@ -105,8 +105,7 @@ impl StoreCore {
                 webagent_chat::shared::require_participation_in(self, tx, value).await?;
             }
         }
-        self.store_document(tx, key, value, None, false).await?;
-        Ok(())
+        self.store_document(tx, key, value, None, None).await
     }
 
     /// The run save's write of `run:{id}` (RUN-STEP-RECORDS T3, T5, T6). The caller already
@@ -117,10 +116,11 @@ impl StoreCore {
     /// caller in this transaction under the run's writer lock (`None`: no stored run, or one
     /// without split input), so the stored metadata is not read and unsealed a second time.
     ///
-    /// Returns the run as a fresh read of this write decodes it, with the run counter read in
-    /// this transaction right after the write. Keep it only after the transaction commits
-    /// ([`Self::keep_saved_document`]); a failed or uncertain commit keeps nothing. `None`
-    /// when the counter could not be read (nothing is kept then).
+    /// Returns the run counter read in this transaction right after the write. The caller keeps
+    /// the value it wrote (`value`: a fresh read of this write decodes exactly that) under it, and
+    /// only after the transaction commits ([`Self::keep_saved_document`]); a failed or uncertain
+    /// commit keeps nothing. `None` when the counter could not be read (nothing is kept then).
+    /// RUN-SAVE A2: no copy of the run is made here; the caller moves its own.
     ///
     /// `prior_counter`: the run's write counter the caller read in `tx`, under the run's writer
     /// lock and in the same statement as the stored metadata. When it equals the counter of a
@@ -136,17 +136,17 @@ impl StoreCore {
         value: &Value,
         prior_input: Option<&Value>,
         prior_counter: Option<i64>,
-    ) -> Result<Option<(i64, Value)>> {
+    ) -> Result<Option<i64>> {
         if !key.starts_with("run:") {
             bail!("Only run documents are written as run saves");
         }
-        let proven = prior_input.is_some()
-            && prior_counter.is_some_and(|counter| self.kept_document(key, counter).is_some());
-        let stored = self
-            .store_document(tx, key, value, Some(prior_input), proven)
+        let kept = match (prior_input, prior_counter) {
+            (Some(_), Some(counter)) => self.kept_document(key, counter),
+            _ => None,
+        };
+        self.store_document(tx, key, value, Some(prior_input), kept.as_deref())
             .await?;
-        let counter = revisions::document_counter(&mut **tx, key).await;
-        Ok(counter.map(|counter| (counter, stored)))
+        Ok(revisions::document_counter(&mut **tx, key).await)
     }
 
     /// Keep a document a committed write stored, tagged with the counter that write's
@@ -158,17 +158,19 @@ impl StoreCore {
         }
     }
 
-    /// Prepare, split and store `value` under `key` in `tx`; returns the logical document (what
-    /// a fresh read decodes). `prior_input`: `Some` when the caller already read the stored
-    /// run's `_recovery_input` reference in `tx` (run saves only).
+    /// Prepare, split and store `value` under `key` in `tx`. `prior_input`: `Some` when the
+    /// caller already read the stored run's `_recovery_input` reference in `tx` (run saves only).
+    /// `kept`: this process's copy of the run at the counter the caller read in `tx` under the
+    /// run's writer lock, so the stored rows are the ones `prior_input`'s manifest describes and
+    /// the copy's input items are those rows' contents (statement reduction S2 N2; RUN-SAVE A3).
     async fn store_document(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         key: &str,
         value: &Value,
         prior_input: Option<Option<&Value>>,
-        proven: bool,
-    ) -> Result<Value> {
+        kept: Option<&Value>,
+    ) -> Result<()> {
         let prepared;
         let value = if key.starts_with("session:") {
             prepared =
@@ -189,9 +191,9 @@ impl StoreCore {
         };
         let metadata;
         let stored = if key.starts_with("run:") && value["input"].is_array() {
-            metadata = match (prior_input, proven) {
-                (Some(Some(prior)), true) => {
-                    recovery::save_run_input_proven(tx, self, key, value, prior).await?
+            metadata = match (prior_input, kept) {
+                (Some(Some(prior)), Some(kept)) => {
+                    recovery::save_run_input_proven(tx, self, key, value, prior, kept).await?
                 }
                 (Some(prior), _) => {
                     recovery::save_run_input_after(tx, self, key, value, prior).await?
@@ -207,13 +209,7 @@ impl StoreCore {
         } else {
             self.encode_for_pool(self.pool_for(key), stored)?
         };
-        docs::upsert(tx, key, &encoded).await?;
-        // Only the run save keeps what it wrote; other writers need no copy.
-        Ok(if prior_input.is_some() {
-            value.clone()
-        } else {
-            Value::Null
-        })
+        docs::upsert(tx, key, &encoded).await
     }
 
     /// Read and authenticate a namespace-selected document, reconstructing split

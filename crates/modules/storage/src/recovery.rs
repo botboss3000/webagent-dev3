@@ -164,24 +164,31 @@ pub async fn save_run_input_after<C: ScopedCodec>(
     value: &Value,
     prior: Option<&Value>,
 ) -> Result<Value> {
-    save_run_input_rows(tx, codec, key, value, prior, false).await
+    save_run_input_rows(tx, codec, key, value, prior, None).await
 }
 
 /// [`save_run_input_after`] for a caller that proved, in this transaction, that the stored
 /// rows are exactly the ones `prior`'s manifest describes: the run's write counter, read
 /// under its writer lock, equals the counter of a copy this process kept after its own
-/// committed save or verified read (statement reduction S2, N2). The rows are then not read
-/// again; their hashes come from that manifest. Any other case (no manifest, an older
-/// reference version) reads the rows as [`save_run_input_after`] does. The authoritative read
-/// path (`read_document`) still checks every row against the manifest.
+/// committed save or verified read (statement reduction S2, N2). `kept` is that copy. The rows
+/// are then not read again; their hashes come from that manifest. Any other case (no manifest,
+/// an older reference version) reads the rows as [`save_run_input_after`] does. The
+/// authoritative read path (`read_document`) still checks every row against the manifest.
+///
+/// RUN-SAVE A3: `kept`'s input item at an ordinal is the decoded content of the stored row
+/// there, whose content hash is the manifest's. An item of `value` equal to it (`serde_json`
+/// equality: same keys and values; this workspace's maps are ordered, so equal items serialize
+/// to the same bytes) therefore has that same hash, and it is not serialized and hashed again.
+/// Any item that differs in any way, at any ordinal, is hashed, sealed and written as before.
 pub async fn save_run_input_proven<C: ScopedCodec>(
     tx: &mut SqliteConnection,
     codec: &C,
     key: &str,
     value: &Value,
     prior: &Value,
+    kept: &Value,
 ) -> Result<Value> {
-    save_run_input_rows(tx, codec, key, value, Some(prior), true).await
+    save_run_input_rows(tx, codec, key, value, Some(prior), Some(kept)).await
 }
 
 async fn save_run_input_rows<C: ScopedCodec>(
@@ -190,7 +197,7 @@ async fn save_run_input_rows<C: ScopedCodec>(
     key: &str,
     value: &Value,
     prior: Option<&Value>,
-    proven: bool,
+    proven: Option<&Value>,
 ) -> Result<Value> {
     let rid = value["id"]
         .as_str()
@@ -203,7 +210,7 @@ async fn save_run_input_rows<C: ScopedCodec>(
         .ok_or_else(|| anyhow!("Run has no input"))?;
     // N2: rows proven to be the ones the prior manifest describes are not read again.
     let known = prior
-        .filter(|_| proven)
+        .filter(|_| proven.is_some())
         .filter(|reference| reference["version"] == 1)
         .and_then(|reference| {
             let count = usize::try_from(reference["count"].as_u64()?).ok()?;
@@ -211,8 +218,18 @@ async fn save_run_input_rows<C: ScopedCodec>(
         });
     let stored_rows;
     let mut previous_hashes = Vec::new();
+    // RUN-SAVE A3: the kept copy's items, used only on the proven path and only when they match
+    // the manifest one for one (always, for a copy kept at the proving counter; anything else
+    // hashes every item as before).
+    let mut kept_items: &[Value] = &[];
     if let Some(pairs) = known {
         stored_rows = pairs.len();
+        if let Some(items) = proven
+            .and_then(|kept| kept["input"].as_array())
+            .filter(|items| items.len() == pairs.len())
+        {
+            kept_items = items.as_slice();
+        }
         previous_hashes = pairs;
     } else {
         let rows =
@@ -251,6 +268,11 @@ async fn save_run_input_rows<C: ScopedCodec>(
     }
     let mut manifest = Vec::with_capacity(input.len());
     for (ordinal, item) in input.iter().enumerate() {
+        if kept_items.get(ordinal) == Some(item) {
+            // Equal to the stored row's content: its manifest pair still describes it.
+            manifest.push(previous_hashes[ordinal].clone());
+            continue;
+        }
         let plain_hash = recovery_item_digest(item)?;
         if let Some(pair) = previous_hashes
             .get(ordinal)

@@ -1186,10 +1186,20 @@ impl<
             }
             tx.commit().await?;
             drop(held);
+            let committed_assets_revision = persisted.get("context_assets_revision").cloned();
+            let committed_tool_metadata = persisted.get("_tool_execution_metadata").cloned();
             // T3: only a committed save is kept; the next run read costs one counter statement
-            // while no other writer has moved the counter.
-            if let Some((counter, stored)) = saved {
-                self.records.keep_saved_document(&run_key, counter, stored);
+            // while no other writer has moved the counter. RUN-SAVE A2: the kept value is
+            // `persisted` itself, moved, not a copy of it: the stored document is `persisted` (a
+            // finished run is stored as `finished_record` of it, an identity on a record that is
+            // already one; applied again here so the kept copy is exactly what is stored).
+            if let Some(counter) = saved {
+                let kept = if is_finished(&persisted) {
+                    finished_record(&persisted)
+                } else {
+                    persisted
+                };
+                self.records.keep_saved_document(&run_key, counter, kept);
             }
             self.records.invalidate(&[
                 format!("run:{}", run["id"].as_str().unwrap()),
@@ -1199,21 +1209,24 @@ impl<
                 self.records.invalidate_context(sid);
             }
             // Retain staging after any failure; clear only after the complete transaction commits.
-            if let Some(revision) = persisted.get("context_assets_revision") {
-                run["context_assets_revision"] = revision.clone();
+            if let Some(revision) = committed_assets_revision {
+                run["context_assets_revision"] = revision;
             }
             run.as_object_mut().unwrap().remove("_context_assets_write");
             run.as_object_mut()
                 .unwrap()
                 .remove("_context_assets_operation");
             run.as_object_mut().unwrap().remove("_activity_items");
-            if let Some(map) = persisted.get("_tool_execution_metadata") {
-                run["_tool_execution_metadata"] = map.clone();
+            if let Some(map) = committed_tool_metadata {
+                run["_tool_execution_metadata"] = map;
             }
             run["run_revision"] = json!(expected + 1);
             // The caller's copy now matches what was stored, so its later saves meet the
-            // exact terminal fence.
-            *run = finished_record(run);
+            // exact terminal fence. RUN-SAVE A2: `finished_record` changes only a finished run;
+            // for any other run it is a whole copy of the history that changes nothing.
+            if is_finished(run) {
+                *run = finished_record(run);
+            }
             // The run's usage feed (plus tier 8.6): what it used since its last flush. The save
             // has committed, so a failed flush is logged; the next flush adds the difference.
             if crate::usage_ledger::flushes_when_saved(run) {
@@ -1405,11 +1418,23 @@ impl<
             // (busy_timeout) instead of failing with 'database is locked'.
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             let held = crate::runtime::held_write::start("claim_run");
-            let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
-                .bind(format!("run:{rid}"))
-                .fetch_optional(&mut *tx)
-                .await?;
-            let Some(raw) = raw else { return Ok(false) };
+            // RUN-SAVE A1: the stored run and its write counter in one statement, under the write
+            // lock taken above, so the claim's write below can go through the run-save path: its
+            // split-input reference is handed over instead of read again, and the written run is
+            // kept after COMMIT (the first step's read is then one counter statement, not a full
+            // decode of every history row).
+            let run_key = format!("run:{rid}");
+            let stored = sqlx::query_as::<_, (Vec<u8>, Option<i64>)>(
+                "SELECT value,(SELECT record FROM run_revisions WHERE run_id=?) FROM docs WHERE key=?",
+            )
+            .bind(&rid)
+            .bind(&run_key)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some((raw, prior_counter)) = stored else {
+                return Ok(false);
+            };
+            let prior_input = self.records.unseal(&raw)?.get("_recovery_input").cloned();
             let previous = crate::send_future(self.records.decode_document(&mut tx, &raw)).await?;
             // Backoff belongs to the durable claim, so restarts or competing loop
             // processes cannot bypass a queued provider retry's cooldown.
@@ -1458,12 +1483,29 @@ impl<
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_secs() as i64
                 + 30;
-            crate::send_future(self.records.write_document(
-                &mut tx,
-                &format!("run:{rid}"),
-                &claimed,
-            ))
-            .await?;
+            // RUN-SAVE A1: the active-session and participation checks `write_document` makes for
+            // a running run already ran above, in this transaction and before any write (a failed
+            // participation check returns before this point). They checked `previous`; they hold
+            // for `claimed` only when it names the same session and participation generation, so
+            // the run-save write (which does not check again) is used exactly then. Otherwise the
+            // claim writes through `write_document` as before, which checks `claimed` itself.
+            let same_checks = ["session_id", "participation_generation"]
+                .iter()
+                .all(|field| claimed[*field] == previous[*field]);
+            let saved = if same_checks {
+                crate::send_future(self.records.write_run_document(
+                    &mut tx,
+                    &run_key,
+                    &claimed,
+                    prior_input.as_ref(),
+                    prior_counter,
+                ))
+                .await?
+            } else {
+                crate::send_future(self.records.write_document(&mut tx, &run_key, &claimed))
+                    .await?;
+                None
+            };
             self.index_run(&mut tx, &claimed).await?;
             crate::send_future(self.notifications.stage_notification(
                 &mut tx,
@@ -1489,8 +1531,14 @@ impl<
             .execute(&mut *tx).await?;
             tx.commit().await?;
             drop(held);
+            // RUN-SAVE A1: only a committed claim is kept, tagged with the counter its transaction
+            // read right after the write; any later write by anyone moves that counter.
+            if let Some(counter) = saved {
+                self.records
+                    .keep_saved_document(&run_key, counter, claimed.clone());
+            }
             *run = claimed;
-            self.records.invalidate(&[format!("run:{rid}")]);
+            self.records.invalidate(&[run_key]);
             Ok(true)
         }
     }
@@ -1753,6 +1801,15 @@ pub fn notice_shown(run: &Value) -> bool {
     let error = run["error"].as_str().is_some_and(|error| !error.is_empty());
     run["uncertain"] != true
         && (status == "failed" || (matches!(status, "paused" | "stopped") && error))
+}
+
+/// Whether `run` has ended (completed, cancelled or failed): the states [`finished_record`]
+/// changes.
+fn is_finished(run: &Value) -> bool {
+    matches!(
+        run["status"].as_str(),
+        Some("completed" | "cancelled" | "failed")
+    )
 }
 
 pub fn finished_record(run: &Value) -> Value {

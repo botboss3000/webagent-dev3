@@ -65,7 +65,7 @@ impl Records for Store {
         value: &'a Value,
         prior_input: Option<&'a Value>,
         prior_counter: Option<i64>,
-    ) -> impl std::future::Future<Output = Result<Option<(i64, Value)>>> + Send + 'a
+    ) -> impl std::future::Future<Output = Result<Option<i64>>> + Send + 'a
     where
         'c: 'a,
     {
