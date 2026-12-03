@@ -194,7 +194,8 @@ export function createRowCompaction(draft) {
   return {mount, refresh};
 }
 
-/** The Compaction role's size warning (D10) for one row, shown in its roles popover. */
+/** The Compaction role's size warning (D10) for one row, shown in its roles popover: its
+ *  window must hold the largest ceiling on the agent plus the summary allowance. */
 export function compactionWarning(draft, row) {
   const view = draft.view();
   if (!view || !row.entry_id) return '';
@@ -208,7 +209,8 @@ export function compactionWarning(draft, row) {
     const ceiling = other.limits?.ceiling_tokens;
     if (ceiling && (!largest || ceiling > largest.ceiling)) largest = {ceiling, name: other.name};
   }
-  if (!largest || model.context_tokens >= largest.ceiling) return '';
+  const allowance = view.draft?.compaction?.summary_tokens ?? view.defaults?.summary_tokens ?? 0;
+  if (!largest || model.context_tokens >= largest.ceiling + allowance) return '';
   return 'Too small for Compaction: its ' + tokens(model.context_tokens) + '-token context is below the largest ceiling on this agent ('
-    + tokens(largest.ceiling) + ' tokens, ' + largest.name + ').';
+    + tokens(largest.ceiling) + ' tokens, ' + largest.name + ') plus the summary allowance (' + tokens(allowance) + ' tokens).';
 }
