@@ -23,6 +23,12 @@ pub struct Allocator {
 }
 
 impl Allocator {
+    /// What the program holds: in use plus the large blocks mapped on their own (those are in
+    /// the process's `RssAnon` but not in `uordblks`).
+    pub fn held(self) -> u64 {
+        self.in_use.saturating_add(self.mapped)
+    }
+
     fn to_value(self) -> Value {
         json!({"taken": self.taken, "in_use": self.in_use, "free": self.free, "mapped": self.mapped})
     }
@@ -113,11 +119,29 @@ pub fn container() -> Container {
     }
 }
 
+/// MEMORY-BOUND M1c: this process's own program memory in bytes (`RssAnon` in
+/// `/proc/self/status`); `None` when it cannot be read. A loop container holds every loop
+/// process, so the container's `anon` is not one process's figure; this is.
+pub fn process_anon() -> Option<u64> {
+    rss_anon(&std::fs::read_to_string("/proc/self/status").ok()?)
+}
+
+/// The `RssAnon:` line of a `/proc/<pid>/status` text, in bytes (the file gives kB).
+pub fn rss_anon(status: &str) -> Option<u64> {
+    status.lines().find_map(|line| {
+        let rest = line.strip_prefix("RssAnon:")?;
+        let mut words = rest.split_whitespace();
+        let kib: u64 = words.next()?.parse().ok()?;
+        (words.next() == Some("kB")).then(|| kib.saturating_mul(1024))
+    })
+}
+
 /// The memory part of a counters row or the Capacity answer: container figures, allocator
 /// figures (or `null`) and when they were read (seconds since the epoch).
 pub fn report(container: Container, allocator: Option<Allocator>, at: u64) -> Value {
     json!({"container": container.to_value(),
         "allocator": allocator.map(Allocator::to_value),
+        "process": {"anon": process_anon()},
         "auto_release": auto_release_report(),
         "at": at})
 }
@@ -291,15 +315,16 @@ pub fn auto_release_step(releaser: &mut Releaser, now: u64) {
     if !setting.enabled {
         return;
     }
-    let anon = container().anon;
-    let in_use = allocator().map(|figures| figures.in_use);
+    // This process's own program memory, never the container's (M1c); unreadable = no release.
+    let anon = process_anon();
+    let in_use = allocator().map(Allocator::held);
     if !releaser.decide(now, setting, anon, in_use) {
         return;
     }
     let started = Instant::now();
     trim();
     let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let after = container().anon;
+    let after = process_anon();
     RELEASES.fetch_add(1, Ordering::Relaxed);
     LAST_RELEASE_AT.store(now, Ordering::Relaxed);
     LAST_GIVEN_BACK.store(
@@ -536,6 +561,17 @@ mod tests {
         assert!(!releaser.decide(180, on, Some(2000 * MIB), None));
         assert!(releaser.decide(240, on, Some(356 * MIB), Some(100 * MIB)));
         assert!(!releaser.decide(300, on, Some(50 * MIB), Some(100 * MIB)));
+        // M1c: large mapped blocks count as held. 600 MiB of program memory with 100 MiB in use
+        // and 300 MiB mapped keeps 200 MiB free: below 256 MiB, so no release.
+        let figures = Allocator {
+            taken: 150 * MIB,
+            in_use: 100 * MIB,
+            free: 50 * MIB,
+            mapped: 300 * MIB,
+        };
+        assert_eq!(figures.held(), 400 * MIB);
+        assert!(!releaser.decide(360, on, Some(600 * MIB), Some(figures.held())));
+        assert!(releaser.decide(420, on, Some(600 * MIB), Some(figures.in_use)));
     }
 
     #[test]
@@ -545,6 +581,19 @@ mod tests {
         let first = claim_auto_release_task();
         assert!(!claim_auto_release_task());
         let _ = first;
+    }
+
+    /// M1c: the process's own program memory comes from `RssAnon` in kB; anything else is none.
+    #[test]
+    fn the_process_program_memory_is_read_from_rss_anon() {
+        let status =
+            "Name:\twebagent-v3\nVmRSS:\t  900000 kB\nRssAnon:\t  716800 kB\nRssFile:\t 1000 kB\n";
+        assert_eq!(rss_anon(status), Some(716_800 * 1024));
+        assert_eq!(rss_anon("Name:\tx\nVmRSS:\t1 kB\n"), None);
+        assert_eq!(rss_anon("RssAnon:\t12 MB\n"), None);
+        assert_eq!(rss_anon("RssAnon:\tmany kB\n"), None);
+        #[cfg(target_os = "linux")]
+        assert!(process_anon().is_some_and(|bytes| bytes > 0));
     }
 
     #[test]

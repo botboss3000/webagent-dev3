@@ -58,7 +58,9 @@ export function memoryFields(view){
   const level=max&&c.anon*100>=max*alert?'watch':'normal';
   fields.push({label:name+' program memory (container limit)',value:bytes(c.anon)+(max?' of '+bytes(max):' (no limit)')+old,level,bar:max?Math.min(1,c.anon/max):null});
   // glibc keeps counting pages it has given back as free, so what is kept is program memory minus in use.
-  fields.push(object(a)&&count(a.in_use)?plain(name+' allocator',bytes(a.in_use)+' in use · '+bytes(keptFree(c.anon,a.in_use))+' kept free'):{label:name+' allocator',value:'Unavailable',level:'unavailable'});
+  // Kept free is this process's own program memory minus in use and its large mapped blocks: a loop container holds every loop process.
+  const own=report?.process?.anon;
+  fields.push(object(a)&&count(a.in_use)?plain(name+' allocator',bytes(a.in_use)+' in use'+(count(own)?' · '+bytes(keptFree(own,a.in_use+(count(a.mapped)?a.mapped:0)))+' kept free':'')):{label:name+' allocator',value:'Unavailable',level:'unavailable'});
   const r=report?.auto_release;
   if(object(r))fields.push(plain(name+' automatic release',!r.enabled?'off':'on every '+r.interval_seconds+' s from '+bytes(r.min_free_bytes)+' kept · '+plural(r.releases,'release')+(r.releases?', last '+bytes(r.last_given_back_bytes)+' given back, longest '+r.longest_ms+' ms':'')));
  }

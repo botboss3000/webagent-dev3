@@ -83,7 +83,7 @@ test('refused, failed or malformed reads never look healthy', async () => {
 
 test('memory rows show program memory against the limit and the allocator, never zeros', () => {
   const mib=n=>n*1048576;
-  const memory={api:{container:{anon:mib(1700),max:mib(2048),current:mib(1900),inactive_file:0},allocator:{taken:mib(1600),in_use:mib(400),free:mib(1200),mapped:0},at:1000},
+  const memory={api:{container:{anon:mib(1700),max:mib(2048),current:mib(1900),inactive_file:0},process:{anon:mib(1700)},allocator:{taken:mib(1600),in_use:mib(400),free:mib(1200),mapped:0},at:1000},
     loops:[{index:0,memory:{container:{anon:mib(512),max:null},allocator:null,at:990}},{index:1,memory:null}]};
   const fields=memoryFields(view({memory,thresholds:{...view().thresholds,memory_alert_percent:80}}));
   const row=label=>fields.find(f=>f.label===label);
@@ -104,11 +104,17 @@ test('kept free is program memory minus in use, never below zero, and the automa
   assert.equal(keptFree(mib(1304),mib(104)),mib(1200));
   assert.equal(keptFree(mib(100),mib(120)),0);
   assert.equal(keptFree(null,mib(1)),null);
-  const report=(auto)=>({container:{anon:mib(1304),max:mib(2048)},allocator:{taken:mib(1300),in_use:mib(104),free:mib(1197),mapped:0},auto_release:auto,at:1000});
+  const report=(auto,own=mib(1304))=>({container:{anon:mib(1304),max:mib(2048)},process:{anon:own},allocator:{taken:mib(1300),in_use:mib(104),free:mib(1197),mapped:0},auto_release:auto,at:1000});
   const on={enabled:true,interval_seconds:60,min_free_bytes:mib(256),releases:3,last_release_at:990,last_given_back_bytes:mib(820),longest_ms:45};
-  const rows=memoryFields(view({memory:{api:report(on),loops:[{index:0,memory:report({...on,enabled:false,releases:0})}]}}));
+  // A loop's kept free comes from its own program memory (300 MiB), not its container's 1304 MiB.
+  const rows=memoryFields(view({memory:{api:report(on),loops:[{index:0,memory:report({...on,enabled:false,releases:0},mib(300))},{index:1,memory:{...report(on),process:{anon:null}}}]}}));
   const row=label=>rows.find(f=>f.label===label);
   assert.equal(row('API allocator').value,'104 MiB in use · 1.2 GiB kept free');
   assert.equal(row('API automatic release').value,'on every 60 s from 256 MiB kept · 3 releases, last 820 MiB given back, longest 45 ms');
   assert.equal(row('Loop 0 automatic release').value,'off');
+  assert.equal(row('Loop 0 allocator').value,'104 MiB in use · 196 MiB kept free');
+  assert.equal(row('Loop 1 allocator').value,'104 MiB in use');
+  // Large blocks mapped on their own are held too: 600 MiB own, 100 in use, 300 mapped leaves 200 kept free.
+  const mapped={container:{anon:mib(900),max:mib(2048)},process:{anon:mib(600)},allocator:{taken:mib(150),in_use:mib(100),free:mib(50),mapped:mib(300)},at:1000};
+  assert.equal(memoryFields(view({memory:{api:mapped,loops:[]}})).find(f=>f.label==='API allocator').value,'100 MiB in use · 200 MiB kept free');
 });
