@@ -16,8 +16,10 @@
   overflow: hidden;
 }
 
-/* Head: an overlay across the top, capped and centred, with no border. */
+/* Head: an overlay across the top, capped and centred, with no border. Pass-through, so the
+   transcript under it stays clickable; only its controls take pointer events (header.css). */
 .chat-panel-head {
+  pointer-events: none;
   position: absolute;
   top: 0;
   left: 0;
@@ -57,8 +59,8 @@
   margin-inline: auto;
 }
 
-/* Composer: absolute at the bottom, and pass-through so empty space above the pill
-   scrolls the transcript. Its real children re-enable pointer events. */
+/* Composer: absolute at the bottom, and pass-through so the transcript under it stays
+   clickable. Only its controls re-enable pointer events (composer.css). */
 #composer {
   position: absolute;
   left: 0;
@@ -77,7 +79,8 @@
   pointer-events: none;
 }
 
-#composer > * {
+/* Other panels mounted here (attachments, recovery) stay clickable as before. */
+#composer > :not(.composer-surface) {
   pointer-events: auto;
 }
 

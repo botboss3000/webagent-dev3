@@ -12,6 +12,11 @@
   max-width: var(--composer-max-width, 760px);
   margin-inline: auto;
   align-items: center;
+  pointer-events: none;
+}
+
+/* Only the controls take clicks; the bar around them reaches the transcript underneath. */
+.composer-grid > * {
   pointer-events: auto;
 }
 
@@ -70,7 +75,7 @@
   align-items: center;
   min-height: var(--composer-height);
   border-radius: var(--composer-radius);
-  pointer-events: auto;
+  pointer-events: none;
 }
 
 /* Inside the bar the rows stack flush; the bar's own height sets the shape. */

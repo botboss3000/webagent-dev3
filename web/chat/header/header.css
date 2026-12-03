@@ -6,6 +6,11 @@
   flex-direction: column;
   gap: var(--space-1);
   width: 100%;
+  pointer-events: none;
+}
+
+/* Only the controls take clicks; the space between them reaches the transcript underneath. */
+.chat-head-grid [data-chat-control] {
   pointer-events: auto;
 }
 
