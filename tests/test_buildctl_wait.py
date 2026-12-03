@@ -254,6 +254,17 @@ class OperatorCycleTests(unittest.TestCase):
             self.assertEqual(client.watch("job-1", False, lambda n, a: {**running, "status": "completed"}, lambda s: None), 0)
 
 
+class FailureDisplayTests(unittest.TestCase):
+    def test_table_names_failed_tests_and_excerpt_comes_from_the_newest_run_entry(self):
+        table = client.stage_table({"status": "failed", "failed_tests": ["a::one", "b::two"]})
+        self.assertIn("Failed tests: a::one, b::two", table)
+        job = {"status": "failed", "focused_verification": {"runs": [{"failure_excerpt": "older"}]},
+               "phase_timings": [{"failure_excerpt": "newer"}, {"phase": "test"}]}
+        self.assertEqual(client.failure_excerpt(job), "newer")
+        self.assertEqual(client.failure_excerpt({**job, "status": "completed"}), "")
+        self.assertEqual(client.failure_excerpt({"status": "failed"}), "")
+
+
 class MonitorTests(unittest.TestCase):
     """buildctl monitor: one wake per event, state kept between relaunches."""
     def setUp(self):

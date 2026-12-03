@@ -391,6 +391,8 @@ def stage_table(progress):
     lines.append(f"| **Job**{mark} | **{minutes(progress.get('job_seconds'))}** {normal(progress.get('job_normal'))} |")
     if any(s.get("id", "")[-1:].isalpha() for s, _, _ in rows):
         lines += ["", LEGEND]
+    if progress.get("failed_tests"):
+        lines += ["", "Failed tests: " + ", ".join(progress["failed_tests"])]
     background = progress.get("background") or []
     if background:
         lines += ["", "| Background | Time | Needed by | Result |", "|---|---|---|---|"]
@@ -398,6 +400,14 @@ def stage_table(progress):
         lines += [f"| {b['name'][0].upper() + b['name'][1:]}{flags.get(b['status'], '')} | {minutes(b.get('seconds'))} | "
                   f"{b.get('needed_by') or ''} | {b.get('result') or ''} |" for b in background]
     return "\n".join(lines)
+
+
+def failure_excerpt(job):
+    """The last captured block of a failed job's test output, from its newest run entry that has one."""
+    if job.get("status") == "completed":
+        return ""
+    rows = list((job.get("focused_verification") or {}).get("runs") or []) + list(job.get("phase_timings") or [])
+    return next((row["failure_excerpt"] for row in reversed(rows) if row.get("failure_excerpt")), "")
 
 
 def status_line(progress):
@@ -499,6 +509,8 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
                               "reason": _excerpt(job.get("reason"), 400), "images": job.get("images"),
                               "synchronization": (job.get("synchronization") or {}).get("status")}, sort_keys=True))
             show(progress)
+            if failure_excerpt(job):
+                print("\nFailed test output:\n" + failure_excerpt(job), flush=True)
             state_path.unlink(missing_ok=True)
             return 0 if status == "completed" and healthy else 1
         finished = sorted(s["stage"] for s in progress.get("finished_stages", []))

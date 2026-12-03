@@ -825,9 +825,11 @@ def failure_fields(error,limit=5):
     for candidate in text.splitlines():
         if any(marker in candidate for marker in FAILURE_LINE_MARKERS):
             line=candidate.strip()[:500];break
-    tests=[]
+    # The executor names the failed tests from the whole output; this text may keep only its end.
+    tests=list(getattr(error,"failed_tests",None)or[])
+    if tests and kind in {"contract","compile"}:kind="test"
     lines=text.splitlines()
-    for index,candidate in enumerate(lines):
+    for index,candidate in enumerate([]if tests else lines):
         if candidate.strip()=="failures:":
             for name in lines[index+1:]:
                 entry=name.strip()
@@ -3784,7 +3786,10 @@ def job_progress(job, baselines, now):
     if job.get("status") not in {"queued", "running"}:
         low = high = 0
     stage_name = current["stage"] if current else ("queued" if not finished else finished[-1]["stage"])
-    return {"job_id": job.get("job_id"), "status": job.get("status"), "class": cls, "class_provisional": not known,
+    failed = [] if job.get("status") in {"queued", "running", "completed"} else list(dict.fromkeys(
+        name for t in job.get("phase_timings") or [] for name in t.get("failed_tests") or []))[:20]
+    return {**({"failed_tests": failed} if failed else {}),
+            "job_id": job.get("job_id"), "status": job.get("status"), "class": cls, "class_provisional": not known,
             "stage": stage_name, "stage_index": order.index(stage_name) + 1 if stage_name in order else len(finished) + 1,
             "stage_count": len(order), "stage_seconds": round(elapsed), "stage_normal": normal(stage_name),
             "stage_id": ids.get(stage_name),
@@ -7074,6 +7079,9 @@ class Broker:
             status="completed"
         except Exception as error:
             log=scrub(str(error));status="cancelled"if isinstance(error,PermissionError)else"failed"
+            if getattr(error,"failed_tests",None):
+                job.update({key:(scrub(value,self.runner.secrets)if isinstance(value,str)else[scrub(name,self.runner.secrets)for name in value])
+                            for key,value in failure_fields(error).items()})
             if root is not None and log.startswith(executor_module.DEPENDENCY_MISS):
                 job["failure_kind"]="dependency"
                 try:

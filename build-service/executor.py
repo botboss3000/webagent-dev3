@@ -136,6 +136,36 @@ OPT_IN_TEST_GROUPS={
  "multi_loop":{"bin":"webagent-v3","filter":"multi_loop","ignored":True,"test_threads":1,"run_timeout_seconds":1800},
 }
 MAX_TEST_GROUP_REPEAT=30
+# Kept in the receipt for a failed test run: which tests failed and the end of their captured output.
+FAILED_TESTS_LIMIT=20
+FAILED_TEST_NAME_CHARS=200
+FAILURE_EXCERPT_CHARS=4000
+FAILURE_REASON_CHARS=1200
+def test_failure_report(output):
+    """failed_tests and failure_excerpt read from cargo test output; {} when it names no failed test.
+
+    output is already redacted by the host's command boundary. A truncated output still yields whatever
+    FAILED lines, failures: list entries or captured blocks it kept."""
+    names=[];blocks=[];listing=capturing=False
+    for line in output.splitlines():
+        found=re.match(r"test (.+?) \.\.\. FAILED$",line)
+        block=re.match(r"---- (.+?) stdout ----$",line)
+        if block or line=="failures:"or line.startswith("test result:"):capturing=False
+        if listing:
+            if line.startswith("    ")and line.strip():names.append(line.strip())
+            else:listing=False
+        if line=="failures:":listing=True
+        if found:names.append(found[1])
+        if block:names.append(block[1]);capturing=True
+        if capturing:blocks.append(line)
+    names=list(dict.fromkeys(name[:FAILED_TEST_NAME_CHARS]for name in names))[:FAILED_TESTS_LIMIT]
+    if not names:return {}
+    return {"failed_tests":names,"failure_excerpt":"\n".join(blocks).strip()[-FAILURE_EXCERPT_CHARS:]}
+def test_failure_reason(report,text):
+    """A bounded reason: the failed tests first, then the end of the output, where the cause usually is."""
+    names=report.get("failed_tests")
+    if names:return "failing tests: "+", ".join(names[:5])+(" (+%d more)"%(len(names)-5)if len(names)>5 else"")+"\n"+text[-FAILURE_REASON_CHARS:]
+    return text if len(text)<=FAILURE_REASON_CHARS else text[:120]+" ... "+text[-(FAILURE_REASON_CHARS-125):]
 # Kept per failed repetition in the receipt: the start of libtest's failures section and its end,
 # where the panic text is (the old job log cut it off).
 FAILURE_HEAD_BYTES=4096
@@ -294,7 +324,7 @@ class Executor:
         """Expose bounded phase timing and current work without command text or private paths.
 
         sidekick (from sidekick_test_half) runs the container on the broker sidekick instead of here."""
-        started=time.monotonic();wall=time.time();token=uuid.uuid4().hex;outcome="failed"
+        started=time.monotonic();wall=time.time();token=uuid.uuid4().hex;outcome="failed";report={}
         job["active_verification"]={"id":token,"phase":phase,"recipe":profile,"started_at":time.time()}
         if getattr(self.runner,"job_context",None)is not None:self.runner.job_context.verification_id=token
         # Every running phase is listed: overlapping phases share one live observation.
@@ -304,11 +334,16 @@ class Executor:
             result=(self._sidekick_workload(job,phase,argv,profile,timeout,sidekick)if sidekick else
                 self._phase_workload(job,phase,kind,source,output,argv,profile,timeout,network,cargo_home))
             outcome="completed";return result
+        except Exception as error:
+            if phase=="test":
+                report=test_failure_report(getattr(error,"log",None)or str(error))
+                if report:error.failed_tests=report["failed_tests"]
+            raise
         finally:
             with self.job_lock():
                 # A sidekick phase has no local container record, so its timing carries its start and place for the stage table.
                 job.setdefault("phase_timings",[]).append({"phase":phase,"recipe":profile,"seconds":round(time.monotonic()-started,3),"outcome":outcome,
-                    **({"where":"sidekick","started_at":wall}if sidekick else{})})
+                    **({"where":"sidekick","started_at":wall}if sidekick else{}),**report})
                 job["phase_timings"]=job["phase_timings"][-128:]
                 job["active_phases"]=[a for a in job.get("active_phases",[])if a.get("id")!=token]
             if job.get("active_verification",{}).get("id")==token:job.pop("active_verification",None)
@@ -1397,7 +1432,7 @@ class Executor:
             manifest=self.test_manifest(retained if retained is not None else fresh_tests)if (retained is not None or fresh_tests is not None)and plan else None
             for item in plan:
                 label=item.get("test",item["package"]);entry={**item,"feature_profile":"default","status":"running","matched":0,"started_at":time.time()}
-                proof["runs"].append(entry);run_started=time.monotonic();progress(job)
+                proof["runs"].append(entry);run_started=time.monotonic();log="";progress(job)
                 try:
                     authorized();remaining=deadline-time.monotonic()
                     if remaining<=0:raise TimeoutError("Focused verification stage deadline exceeded")
@@ -1438,8 +1473,12 @@ class Executor:
                 except PermissionError as error:
                     entry.update(status="cancelled",reason=str(error)[:1200]);proof["status"]="cancelled";raise
                 except Exception as error:
-                    entry.update(status="failed",reason=str(error)[:1200]);proof["status"]="failed"
-                    raise ValueError("Focused verification failed: "+label+": "+str(error)[:1200])from error
+                    output_text=getattr(error,"log",None)or log or str(error)
+                    report=test_failure_report(output_text);reason=test_failure_reason(report,output_text if report else str(error))
+                    entry.update(status="failed",reason=reason,**report);proof["status"]="failed"
+                    failure=ValueError("Focused verification failed: "+label+": "+reason)
+                    if report:failure.failed_tests=report["failed_tests"]
+                    raise failure from error
                 finally:
                     entry["seconds"]=round(time.monotonic()-run_started,3)
                     entry["inputs_unchanged"]=unchanged()

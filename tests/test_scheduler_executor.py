@@ -730,6 +730,53 @@ class VerificationEvidenceTests(unittest.TestCase):
         proof=self.job["focused_verification"];self.assertEqual(proof["required_suite"],"workspace");self.assertEqual(proof["runs"][0]["status"],"failed")
 
 
+def libtest_output(*failed):
+    """Cargo output of one test binary: 400 passing lines first, then the named failures."""
+    lines=["","running %d tests"%(400+len(failed))]+["test ok::t%d ... ok"%n for n in range(400)]+["test %s ... FAILED"%n for n in failed]
+    if failed:
+        lines+=["","failures:",""]
+        for n in failed:lines+=["---- %s stdout ----"%n,"thread '%s' panicked at src/x.rs:1:1:"%n,"boom in "+n,""]
+        lines+=["","failures:"]+["    "+n for n in failed]
+    return "\n".join(lines+["","test result: %s. 400 passed; %d failed; 0 ignored"%("FAILED"if failed else"ok",len(failed)),""])
+
+class FailedTestReportTests(unittest.TestCase):
+    def test_passing_run_names_nothing(self):
+        self.assertEqual(module.test_failure_report(libtest_output()),{})
+    def test_one_failure_keeps_its_name_and_panic(self):
+        report=module.test_failure_report(libtest_output("a::one"))
+        self.assertEqual(report["failed_tests"],["a::one"])
+        self.assertTrue(report["failure_excerpt"].startswith("---- a::one stdout ----"));self.assertIn("boom in a::one",report["failure_excerpt"])
+        self.assertNotIn("test result",report["failure_excerpt"])
+    def test_several_failures_are_listed_once_and_bounded(self):
+        names=["m::t%02d"%n for n in range(30)]+["src/lib.rs - doc (line 3)"]
+        report=module.test_failure_report(libtest_output(*names))
+        self.assertEqual(report["failed_tests"],names[:module.FAILED_TESTS_LIMIT])
+        self.assertLessEqual(len(report["failure_excerpt"]),module.FAILURE_EXCERPT_CHARS)
+        self.assertIn("boom in src/lib.rs - doc (line 3)",report["failure_excerpt"])
+        self.assertLessEqual(len(module.test_failure_report("test "+"n"*900+" ... FAILED\n")["failed_tests"][0]),module.FAILED_TEST_NAME_CHARS)
+    def test_truncated_output_still_names_what_it_kept(self):
+        text=libtest_output("a::one","b::two")
+        self.assertEqual(module.test_failure_report(text[text.rindex("\nfailures:"):])["failed_tests"],["a::one","b::two"])
+        cut=text[:text.index("boom in a::one")+4]
+        self.assertEqual(module.test_failure_report(cut)["failed_tests"],["a::one","b::two"])
+    def test_reason_leads_with_names_and_ends_with_the_tail(self):
+        text=libtest_output("a::one");reason=module.test_failure_reason(module.test_failure_report(text),text)
+        self.assertTrue(reason.startswith("failing tests: a::one\n"));self.assertTrue(reason.endswith(text[-200:]))
+    def test_non_test_error_is_unchanged(self):
+        error="Registered retained host test binary unavailable"
+        self.assertEqual(module.test_failure_reason({},error),error)
+        long="fixed command failed: "+"warning\n"*600+"error: the cause"
+        self.assertTrue(module.test_failure_reason({},long).endswith("error: the cause"))
+        self.assertLessEqual(len(module.test_failure_reason({},long)),module.FAILURE_REASON_CHARS)
+    def test_a_failed_test_phase_records_its_run_row(self):
+        worker=module.Executor(types.SimpleNamespace(),None,{"state_root":"/nonexistent"})
+        def fail(*args):raise RuntimeError("fixed command failed: "+libtest_output("a::one"))
+        worker._phase_workload=fail;job={}
+        for phase in ("test","compile_test"):
+            with self.assertRaises(RuntimeError)as raised:worker.phase(job,phase,"test",None,None,[],"recipe")
+        self.assertEqual(job["phase_timings"][0]["failed_tests"],["a::one"]);self.assertNotIn("failed_tests",job["phase_timings"][1])
+        self.assertFalse(hasattr(raised.exception,"failed_tests"))
+
 class HostFocusedVerificationTests(unittest.TestCase):
     def setUp(self):
         import json
@@ -744,6 +791,15 @@ class HostFocusedVerificationTests(unittest.TestCase):
         def phase(*args):self.calls.append(args);return "test result: ok. 1 passed; 0 failed; 0 ignored\n"
         self.worker.phase=phase
     def run_focus(self):return self.worker.focused_tests(self.job,self.source/"v3",self.output)
+    def test_a_failed_focused_run_names_the_test_in_entry_and_reason(self):
+        def phase(*args):raise RuntimeError("fixed command failed: "+libtest_output("a::one"))
+        self.worker.phase=phase
+        with self.assertRaisesRegex(ValueError,"^Focused verification failed: [^:]+(::[^:]+)*: failing tests: a::one")as raised:self.run_focus()
+        entry=self.job["focused_verification"]["runs"][0]
+        self.assertEqual(entry["failed_tests"],["a::one"]);self.assertIn("boom in a::one",entry["failure_excerpt"])
+        self.assertTrue(entry["reason"].startswith("failing tests: a::one"))
+        self.assertEqual(fixtures.host.failure_fields(raised.exception)["failing_tests"],["a::one"])
+        self.assertEqual(fixtures.host.failure_fields(raised.exception)["failure_kind"],"test")
     def test_host_tests_precede_three_component_packages(self):
         metadata={"packages":[{"source":None,"name":"component"+str(n),"manifest_path":"/build/crates/component"+str(n)+"/Cargo.toml"}for n in range(4)]}
         changed=["v3/crates/component"+str(n)+"/src/lib.rs"for n in range(4)]
