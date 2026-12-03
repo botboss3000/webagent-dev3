@@ -82,3 +82,95 @@ export function stretchable(element, { axis = 'x' } = {}) {
   };
   return { pull, release, get offset() { return offset; } };
 }
+
+/**
+ * Overscroll on a scroll container: a touch drag (or wheel, through wheel()) past either end of
+ * `scroller` along `axis` stretches `target` on the edge profile and springs it back on release.
+ * `busy()` true leaves the touch to someone else. Returns { wheel(delta, event), destroy() };
+ * wheel() returns true when it took the delta as a pull, false when the scroller should scroll.
+ */
+export function overscroll(scroller, { axis = 'y', target = scroller, busy = () => false } = {}) {
+  const stretch = stretchable(target, { axis });
+  const x = axis === 'x';
+  // Raw distance pulled past an end: positive pulls the content away from the start.
+  let pulled = 0;
+  let wheelTimer = 0;
+  let settling = false;
+  let settleTimer = 0;
+  let last = 0;
+  let other = 0;
+  let touching = false;
+
+  const pastEnd = (delta) => {
+    const position = x ? scroller.scrollLeft : scroller.scrollTop;
+    const max = x ? scroller.scrollWidth - scroller.clientWidth : scroller.scrollHeight - scroller.clientHeight;
+    const atStart = position <= 0;
+    const atEnd = position >= max - 0.5;
+    return (atStart && delta < 0) || (atEnd && delta > 0) || (pulled > 0 && delta < 0) || (pulled < 0 && delta > 0);
+  };
+  const release = () => {
+    pulled = 0;
+    stretch.release();
+  };
+
+  const wheel = (delta, event) => {
+    if (settling) { if (pastEnd(delta)) event.preventDefault(); return pastEnd(delta); }
+    if (!pastEnd(delta)) { if (pulled) release(); return false; }
+    event.preventDefault();
+    pulled -= delta;
+    stretch.pull(pulled, 'edge');
+    clearTimeout(wheelTimer);
+    // Trackpad momentum can run for seconds: once sprung back, ignore the tail.
+    wheelTimer = setTimeout(() => {
+      release();
+      settling = true;
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => { settling = false; }, rubberBand().wheel_settle_ms);
+    }, 120);
+    return true;
+  };
+
+  const onTouchStart = (event) => {
+    if (event.touches.length !== 1) return;
+    last = x ? event.touches[0].clientX : event.touches[0].clientY;
+    other = x ? event.touches[0].clientY : event.touches[0].clientX;
+    touching = true;
+  };
+  const onTouchMove = (event) => {
+    if (!touching || busy()) return;
+    const touch = event.touches[0];
+    if (!touch) return;
+    const now = x ? touch.clientX : touch.clientY;
+    const cross = x ? touch.clientY : touch.clientX;
+    const delta = last - now; // positive = finger moving toward the start
+    const drift = Math.abs(cross - other);
+    last = now;
+    other = cross;
+    if (!pulled && drift > Math.abs(delta)) return; // mostly across the axis: not ours
+    if (pastEnd(delta)) {
+      pulled -= delta;
+      stretch.pull(pulled, 'edge');
+      if (event.cancelable) event.preventDefault();
+    } else if (pulled) {
+      release();
+    }
+  };
+  const onTouchEnd = () => {
+    touching = false;
+    if (pulled) release();
+  };
+
+  scroller.addEventListener('touchstart', onTouchStart, { passive: true });
+  scroller.addEventListener('touchmove', onTouchMove, { passive: false });
+  scroller.addEventListener('touchend', onTouchEnd, { passive: true });
+  scroller.addEventListener('touchcancel', onTouchEnd, { passive: true });
+  return {
+    wheel,
+    destroy() {
+      scroller.removeEventListener('touchstart', onTouchStart);
+      scroller.removeEventListener('touchmove', onTouchMove);
+      scroller.removeEventListener('touchend', onTouchEnd);
+      scroller.removeEventListener('touchcancel', onTouchEnd);
+    },
+  };
+}

@@ -42,7 +42,7 @@
   height: 100%;
   min-height: 0;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: none; /* the rubber band (transcript/scroll.js) replaces the browser glow */
   scrollbar-gutter: stable;
 }
 
