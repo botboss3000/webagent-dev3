@@ -27,6 +27,9 @@ async fn a_shared_read_is_the_kept_copy_and_follows_other_writes() {
         .save_run(&mut run, "run_status", &json!({}))
         .await
         .unwrap();
+    let shared_before = webagent_storage::cache::kept_counters()["shared"]
+        .as_u64()
+        .unwrap();
     let first = ScopedStorage::get_shared(&store, "run:r")
         .await
         .unwrap()
@@ -40,6 +43,14 @@ async fn a_shared_read_is_the_kept_copy_and_follows_other_writes() {
         "both answers are the kept copy itself"
     );
     assert_eq!(*first, store.get("run:r").await.unwrap().unwrap());
+    // LONG-RUN S1: both answers were counted as shared reads (at least: other tests in this
+    // process share kept copies at the same time).
+    assert!(
+        webagent_storage::cache::kept_counters()["shared"]
+            .as_u64()
+            .unwrap()
+            >= shared_before + 2
+    );
 
     let mut theirs = other.get("run:r").await.unwrap().unwrap();
     theirs["phase"] = json!("written elsewhere");

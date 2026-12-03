@@ -132,6 +132,16 @@ impl<
             .await?
             .ok_or_else(|| anyhow!("Run not found"))
     }
+    /// LONG-RUN S1: [`Self::run`] for a reader that only looks. The run's counter is read now,
+    /// exactly as [`Self::run`] reads it; a run this process keeps at that counter is returned as
+    /// the shared kept copy itself (read-only by type: a reader cannot change it), not a copy.
+    /// Anything else is read as [`Self::run`] reads it.
+    pub async fn run_shared(&self, id: &str) -> Result<std::sync::Arc<Value>> {
+        self.store
+            .get_shared(&format!("run:{id}"))
+            .await?
+            .ok_or_else(|| anyhow!("Run not found"))
+    }
     /// RUN-SAVE A4: [`Self::run`] for a step that may hold its own copy from its last save.
     /// The run's counter is read from the database now; only when it equals the counter that
     /// save's transaction read right after its write (so nobody has written the run since) is

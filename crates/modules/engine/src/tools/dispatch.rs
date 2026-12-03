@@ -130,7 +130,8 @@ impl<
             if requested.as_ref().is_some_and(|value| !value.is_string()) {
                 return Ok(json!({"status":"denied","output":"Invalid execution mode"}));
             }
-            let run = crate::send_future(app.run(&run_id))
+            // LONG-RUN S1: looked at only (participation), so the shared kept copy.
+            let run = crate::send_future(app.run_shared(&run_id))
                 .await
                 .context(failure::Step::RunRecord)?;
             if !crate::send_future(app.chat.participation_allows_run(app.store.records(), &run))
@@ -276,7 +277,11 @@ impl<
             }
             // Optional-origin work holds a package lifetime lease through the effect.
             // Uninstall cannot complete while an already authorized external write is running.
-            let binding_run = app.run(&run_id).await.context(failure::Step::RunRecord)?;
+            // LONG-RUN S1: looked at only (the module binding), so the shared kept copy.
+            let binding_run = app
+                .run_shared(&run_id)
+                .await
+                .context(failure::Step::RunRecord)?;
             let _module_lease = match app
                 .modules
                 .binding_lease(app.store.records(), &binding_run)
@@ -454,7 +459,9 @@ impl<
         let authorized = match background {
             Some(authorized) => authorized,
             None => {
-                let run = app.run(run_id).await?;
+                // LONG-RUN S1: looked at only (participation, pending call, binding), so the
+                // shared kept copy; the counter is read now as before.
+                let run = app.run_shared(run_id).await?;
                 if !app
                     .chat
                     .participation_allows_run(app.store.records(), &run)

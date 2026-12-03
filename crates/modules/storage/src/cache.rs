@@ -30,6 +30,13 @@ static TOO_LARGE: AtomicU64 = AtomicU64::new(0);
 static LARGEST: AtomicU64 = AtomicU64::new(0);
 static BYTES: AtomicU64 = AtomicU64::new(0);
 static ENTRIES: AtomicU64 = AtomicU64::new(0);
+/// LONG-RUN S1: look-only reads answered with the kept copy itself (`get_shared`), no copy made.
+static SHARED: AtomicU64 = AtomicU64::new(0);
+
+/// Count one look-only read answered with the shared kept copy (LONG-RUN S1).
+pub fn note_shared() {
+    SHARED.fetch_add(1, Ordering::Relaxed);
+}
 
 /// This process's kept-copy counters (see [`HITS`] and below; the limits in force are each
 /// cache's own, [`CountedRecords::limits`]):
@@ -49,6 +56,7 @@ pub fn kept_counters() -> Value {
         "largest_bytes": load(&LARGEST),
         "bytes": load(&BYTES),
         "entries": load(&ENTRIES),
+        "shared": load(&SHARED),
     })
 }
 

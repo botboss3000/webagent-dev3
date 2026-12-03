@@ -250,6 +250,7 @@ impl StoreCore {
         if revisions::counted(key).is_some() {
             if let Some(counter) = revisions::document_counter(self.pool_for(key), key).await {
                 if let Some(value) = self.kept_document(key, counter) {
+                    webagent_storage::cache::note_shared();
                     return Ok(Some(value));
                 }
             }

@@ -128,8 +128,8 @@ async fn admission() -> Api {
         .take(40)
         .map(|(file, line, counts)| {
             json!({"site": format!("{file}:{line}"), "count": counts.count,
-                "wait_us": counts.wait_us, "hold_us": counts.hold_us,
-                "max_hold_us": counts.max_hold_us})
+                "wait_us": counts.wait_us, "max_wait_us": counts.max_wait_us,
+                "hold_us": counts.hold_us, "max_hold_us": counts.max_hold_us})
         })
         .collect();
     Ok(Json(report))

@@ -1645,6 +1645,20 @@ impl Store {
         counters["steps"] = webagent_engine::runtime::step_counters::snapshot();
         // HELD-WRITE timer setting and counts (diagnostics; all zero while it is off).
         counters["held_writes"] = webagent_engine::runtime::held_write::snapshot();
+        // LONG-RUN S1: this loop's exclusive gate holds by call site (claim, step top, dispatch,
+        // tool authorization, ...): counts and microseconds only, the 40 with the most wait,
+        // read here when the row is written (the gate already records them; no new lock).
+        let mut sites = webagent_gate::sites();
+        sites.sort_by(|a, b| b.2.wait_us.cmp(&a.2.wait_us));
+        counters["gate_sites"] = sites
+            .into_iter()
+            .take(40)
+            .map(|(file, line, counts)| {
+                json!({"site": format!("{file}:{line}"), "count": counts.count,
+                    "wait_us": counts.wait_us, "max_wait_us": counts.max_wait_us,
+                    "hold_us": counts.hold_us, "max_hold_us": counts.max_hold_us})
+            })
+            .collect();
         // MEMORY-BOUND: this loop container's memory and this process's allocator figures (read
         // at most once a minute: they take each arena's lock), for the Capacity page and the
         // API's memory watch, which judges only a row younger than a minute.

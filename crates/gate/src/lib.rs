@@ -87,8 +87,10 @@ impl Gate {
             let guard = self.lock.write().await;
             let since = Instant::now();
             record(site, |counts| {
+                let waited = micros(since - asked);
                 counts.count += 1;
-                counts.wait_us += micros(since - asked);
+                counts.wait_us += waited;
+                counts.max_wait_us = counts.max_wait_us.max(waited);
             });
             Exclusive {
                 _guard: guard,
@@ -203,6 +205,8 @@ pub struct SiteCounts {
     pub count: u64,
     /// Microseconds waited for them, summed.
     pub wait_us: u64,
+    /// The longest wait in microseconds (LONG-RUN S1: the loops report it).
+    pub max_wait_us: u64,
     /// Microseconds held, summed.
     pub hold_us: u64,
     /// The longest hold in microseconds.
@@ -238,6 +242,32 @@ mod tests {
     use super::*;
 
     const SHORT: Duration = Duration::from_millis(20);
+
+    /// LONG-RUN S1: an exclusive hold that had to wait records its wait as the site's longest.
+    /// The site is this test's own source line, so other tests cannot change its counts.
+    #[tokio::test]
+    async fn the_longest_wait_of_a_site_is_recorded() {
+        let gate = std::sync::Arc::new(Gate::new());
+        let held = gate.lock().await;
+        let waiter = {
+            let gate = gate.clone();
+            tokio::spawn(async move {
+                let line = line!() + 1;
+                drop(gate.lock().await);
+                line
+            })
+        };
+        tokio::time::sleep(SHORT).await;
+        drop(held);
+        let line = waiter.await.unwrap();
+        let (_, _, counts) = sites()
+            .into_iter()
+            .find(|(file, at, _)| file.ends_with("gate/src/lib.rs") && *at == line)
+            .expect("the waiting site is recorded");
+        assert_eq!(counts.count, 1);
+        assert!(counts.max_wait_us >= 10_000, "{counts:?}");
+        assert!(counts.wait_us >= counts.max_wait_us);
+    }
 
     #[tokio::test]
     async fn admissions_share_the_gate_and_an_exclusive_holder_excludes_them() {
