@@ -10,7 +10,7 @@ import { api } from '../../shell/api.js';
 import { openPopover } from '../../components/popover/popover.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../../components/session-menu/session-menu.js';
 import { icon } from '../../components/icon/icon.js';
-import { installSwipeClose } from '../../components/swipe-close.js';
+import { addDrawer } from '../../components/drawer-swipe/drawer-swipe.js';
 import { agentAvatarElement } from '../../components/agent-avatar/agent-avatar.js';
 import { createBlock, fillBlock, isLive, setFlagCatalog, tickTimes } from '../controls/session-dropdown/row.js';
 
@@ -145,6 +145,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   let filterMenu = null;
   function done() {
     open = null;
+    removeDrawer();
     agentMenu?.close();
     agentMenu = null;
     filterMenu?.close();
@@ -158,7 +159,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     trigger?.focus();
   }
   open = done;
-  installSwipeClose(shelf, done, { direction: 'right', areas: [backdrop] });
+  const removeDrawer = addDrawer({ side: 'right', panel: shelf, backdrop, close: done });
   document.addEventListener('keydown', onKey);
   backdrop.addEventListener('click', done);
   close.addEventListener('click', done);

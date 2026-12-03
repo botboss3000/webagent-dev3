@@ -5,7 +5,7 @@
    components are ported back one at a time. */
 
 /* Chrome's swipe-to-go-back would take the phone edge swipes that open the sidebar, chat and
-   session shelf (components/edge-swipe.js); the app's own back button and history stay. */
+   session shelf (components/drawer-swipe/); the app's own back button and history stay. */
 html,
 body { overscroll-behavior-x: none; }
 

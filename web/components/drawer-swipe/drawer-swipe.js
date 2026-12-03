@@ -1,0 +1,158 @@
+// Phone drawer swipe: the one touch gesture that opens and closes the sidebar and the chat
+// shelves. A drawer follows the finger: a swipe in from its screen edge pulls it out as far
+// as the finger goes, and a swipe on an open drawer (anywhere on screen, its backdrop
+// included) pushes it back. On release it settles the way the finger was last moving: on
+// toward open, or back toward closed to cancel. The backdrop fades with the drawer, and a
+// drawer pulled past fully open stretches on the shared rubber band's overswipe profile.
+//
+// Drawers register with addDrawer(spec), and the newest open one takes a touch:
+//   { side: 'left' | 'right',              the screen edge the drawer lives on
+//     isOpen: () => bool,                   (default: open while registered)
+//     panel, backdrop: element or () => element,
+//     close: () => void,
+//     open: () => void,                     optional: also opens from the edge; afterwards an
+//                                           open drawer on that side (this one, or one that
+//                                           registers as it opens) follows the finger
+//     trigger: () => void,                  instead of open, for a page with no drawer (the
+//                                           chat on a phone): fires after distance_px inward
+//     enabled: () => bool }                 whether the edge may open it now
+// It returns a remover. Zone, lock and reverse distance are edge_swipe in
+// config/web/rubber-band.json. Listens in the capture phase so a page that stops a touch
+// cannot hide it; a sideways drag is claimed (preventDefault) so it neither scrolls nor lets
+// Chrome go back, and an up-down one is left to scroll.
+
+import { band, rubberBand, springTransition } from '../rubber-band/rubber-band.js';
+
+const MOBILE = '(max-width: 900px)';
+const drawers = [];
+let gesture = null;
+
+const value = (item) => (typeof item === 'function' ? item() : item);
+const isMobile = () => {
+  try { return window.matchMedia(MOBILE).matches; } catch { return true; }
+};
+const openDrawer = (side) => [...drawers].reverse()
+  .find((spec) => (!side || spec.side === side) && value(spec.panel) && (spec.isOpen ? spec.isOpen() : true));
+
+export function addDrawer(spec) {
+  drawers.push(spec);
+  if (drawers.length === 1) listen();
+  return () => {
+    const index = drawers.indexOf(spec);
+    if (index >= 0) drawers.splice(index, 1);
+  };
+}
+
+// Takes hold of an open drawer: its closed offset, starting position and the stretch fill.
+function hold(spec, startClosed) {
+  const panel = value(spec.panel);
+  const backdrop = value(spec.backdrop);
+  const sign = spec.side === 'left' ? -1 : 1;
+  const width = panel.offsetWidth || 280;
+  panel.style.transition = 'none';
+  if (backdrop) backdrop.style.transition = 'none';
+  // The edge side of the panel, filled with its own background as far as it can stretch.
+  const style = getComputedStyle(panel);
+  const base = style.boxShadow === 'none' ? '' : `, ${style.boxShadow}`;
+  panel.style.boxShadow = `${-sign * Math.max(width, 200)}px 0 0 0 ${style.backgroundColor}${base}`;
+  return { spec, panel, backdrop, sign, width, from: startClosed ? sign * width : 0, at: 0 };
+}
+
+function place(held, dx) {
+  const { panel, backdrop, sign, width, from } = held;
+  let at = from + dx;
+  // Past fully open (offset 0) it stretches; past fully closed it stops.
+  if (sign * at < 0) at = rubberBand().overswipe.enabled ? band(at, 'overswipe') : 0;
+  else if (sign * at > width) at = sign * width;
+  held.at = at;
+  panel.style.transform = `translateX(${at}px)`;
+  if (backdrop) backdrop.style.opacity = String(Math.min(1, 1 - Math.abs(at) / width));
+}
+
+function settle(held, closing) {
+  const { spec, panel, backdrop, sign } = held;
+  const stretched = sign * held.at < 0;
+  panel.style.transition = stretched ? springTransition() : '';
+  if (backdrop) backdrop.style.transition = '';
+  // The class change and the cleared offset land together, so the drawer slides on from
+  // where the finger left it.
+  if (closing) spec.close();
+  panel.style.transform = '';
+  if (backdrop) backdrop.style.opacity = '';
+  const clean = () => { panel.style.transition = ''; panel.style.boxShadow = ''; };
+  if (stretched) setTimeout(clean, rubberBand().spring.release_ms);
+  else panel.style.boxShadow = '';
+}
+
+function onStart(event) {
+  gesture = null;
+  if (!isMobile() || !event.touches || event.touches.length !== 1) return;
+  const touch = event.touches[0];
+  const open = openDrawer();
+  const { start_zone_px: zone } = rubberBand().edge_swipe;
+  let side = null;
+  if (!open) {
+    if (touch.clientX <= zone) side = 'left';
+    else if (touch.clientX >= window.innerWidth - zone) side = 'right';
+    else return;
+  }
+  const opener = open ? null : [...drawers].reverse()
+    .find((spec) => spec.side === side && (spec.open || spec.trigger) && (spec.enabled ? spec.enabled() : true));
+  if (!open && !opener) return;
+  gesture = { open, opener, startX: touch.clientX, startY: touch.clientY, lastX: touch.clientX, dir: 0, locked: false, held: null };
+}
+
+function onMove(event) {
+  if (!gesture) return;
+  if (!event.touches || event.touches.length !== 1) { cancel(); return; }
+  const touch = event.touches[0];
+  const dx = touch.clientX - gesture.startX;
+  const dy = touch.clientY - gesture.startY;
+  const { lock_px: lock, horizontal_ratio: ratio, reverse_px: reverse, distance_px: distance } = rubberBand().edge_swipe;
+  if (!gesture.locked) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < lock) return;
+    if (Math.abs(dx) < Math.abs(dy) * ratio) { gesture = null; return; }
+    gesture.locked = true;
+    if (gesture.open) gesture.held = hold(gesture.open, false);
+    else if (gesture.opener.open) {
+      gesture.opener.open();
+      const opened = openDrawer(gesture.opener.side);
+      if (!opened) { gesture = null; return; }
+      gesture.held = hold(opened, true);
+    }
+  }
+  if (event.cancelable) event.preventDefault();
+  // The way the finger is going, once it has gone reverse_px that way.
+  const step = touch.clientX - gesture.lastX;
+  if (Math.abs(step) >= reverse) { gesture.dir = Math.sign(step); gesture.lastX = touch.clientX; }
+  else if (Math.sign(step) === gesture.dir) gesture.lastX = touch.clientX;
+  if (gesture.held) { place(gesture.held, dx); return; }
+  // A page switch has nothing to drag: it fires once the swipe has come far enough in.
+  const inward = gesture.opener.side === 'left' ? dx : -dx;
+  if (inward >= distance) { const fire = gesture.opener.trigger; gesture = null; fire(); }
+}
+
+function onEnd() {
+  if (!gesture) return;
+  const { held, dir } = gesture;
+  gesture = null;
+  if (!held) return;
+  // Moving toward closed closes; moving toward open, or holding still, keeps the nearer end.
+  const towardClosed = dir === held.sign;
+  const closing = dir ? towardClosed : Math.abs(held.at) > held.width / 2;
+  settle(held, closing);
+}
+
+function cancel() {
+  const held = gesture?.held;
+  gesture = null;
+  if (held) settle(held, held.from !== 0);
+}
+
+function listen() {
+  const options = { passive: true, capture: true };
+  document.addEventListener('touchstart', onStart, options);
+  document.addEventListener('touchmove', onMove, { passive: false, capture: true });
+  document.addEventListener('touchend', onEnd, options);
+  document.addEventListener('touchcancel', cancel, options);
+}

@@ -184,6 +184,10 @@ const SPECIMENS = {
     box.addEventListener('pointercancel', end);
     body.append(box);
   },
+  // The gesture works on the app's own drawers, so the specimen says where to try it.
+  'drawer-swipe': `
+    <p class="card-note">On a phone (or at phone width), swipe in from the left edge: the sidebar follows your finger.
+      Swipe back toward the edge before letting go to cancel. Swipe anywhere on an open drawer to push it closed.</p>`,
   refresh: `
     <div class="g-row">
       <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">

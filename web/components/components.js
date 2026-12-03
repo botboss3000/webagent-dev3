@@ -70,6 +70,12 @@ export const components = [
     css: 'card/card.css',
   },
   {
+    id: 'drawer-swipe',
+    title: 'Drawer swipe',
+    summary: 'Phone gesture for the sidebar and chat shelves: the drawer follows the finger in from its screen edge and back out from anywhere on screen, and settles the way the finger last moved; tuned in config/web/rubber-band.json (edge_swipe).',
+    js: 'drawer-swipe/drawer-swipe.js',
+  },
+  {
     id: 'elevation',
     title: 'Elevation',
     summary: 'Shadow levels for surfaces above the backdrop: ambient plus contact.',

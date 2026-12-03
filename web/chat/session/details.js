@@ -8,7 +8,7 @@
 //   openDetails(...)    the shelf itself, opened from the More button
 
 import { icon } from '../../components/icon/icon.js';
-import { installSwipeClose } from '../../components/swipe-close.js';
+import { addDrawer } from '../../components/drawer-swipe/drawer-swipe.js';
 import { createExpandList } from '../../ui-components/components/expand-list/expand-list.js';
 import { createTasksChip } from '../controls/tasks-chip.js';
 import { createBrokerChip } from '../controls/broker-chip.js';
@@ -257,6 +257,7 @@ export function openDetails({ details, trigger }) {
   const onKey = (event) => { if (event.key === 'Escape') done(); };
   function done() {
     open = null;
+    removeDrawer();
     details.watch(null);
     document.removeEventListener('keydown', onKey);
     trigger?.setAttribute('aria-expanded', 'false');
@@ -265,7 +266,7 @@ export function openDetails({ details, trigger }) {
     trigger?.focus();
   }
   open = done;
-  installSwipeClose(shelf, done, { direction: 'right', areas: [backdrop] });
+  const removeDrawer = addDrawer({ side: 'right', panel: shelf, backdrop, close: done });
   document.addEventListener('keydown', onKey);
   backdrop.addEventListener('click', done);
   close.addEventListener('click', done);

@@ -1,7 +1,7 @@
 // Shared rubber band for every stretchy surface in web/: grab handles, carousels pulled past an
 // end, and open drawers or shelves pulled further open. One curve, one spring, tuned app-wide in
 // config/web/rubber-band.json; callers pick a profile (handle, edge, overswipe) and never keep
-// their own numbers. The same file holds the phone edge-swipe zone (edge_swipe).
+// their own numbers. The same file holds the phone drawer swipe's numbers (edge_swipe).
 
 const CONFIG = '/config/web/rubber-band.json';
 
@@ -11,7 +11,7 @@ const DEFAULTS = {
   edge: { linear_px: 0, resistance_px: 60 },
   overswipe: { enabled: true, linear_px: 0, resistance_px: 40 },
   wheel_settle_ms: 2500,
-  edge_swipe: { start_zone_px: 24, distance_px: 56, lock_px: 10, horizontal_ratio: 0.7 },
+  edge_swipe: { start_zone_px: 36, distance_px: 56, lock_px: 10, horizontal_ratio: 0.7, reverse_px: 8 },
 };
 
 let settings = DEFAULTS;

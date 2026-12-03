@@ -15,8 +15,7 @@ import { installViewport } from './viewport.js';
 import { installPress } from '../components/press/press.js';
 import { loadSharedStyles } from '../components/appearance/appearance.js';
 import { mountAccountPanel } from './account-panel.js';
-import { installSwipeClose } from '../components/swipe-close.js';
-import { installEdgeSwipe } from '../components/edge-swipe.js';
+import { addDrawer } from '../components/drawer-swipe/drawer-swipe.js';
 import { installLayoutDebug } from './layout-debug.js';
 
 // The phone header switch shows a chat bubble on the panel and a back chevron on chat.
@@ -469,21 +468,29 @@ async function boot() {
   });
   const sidebarBackdrop = document.getElementById('sidebar-backdrop');
   sidebarBackdrop?.addEventListener('click', closeMenu);
-  const sidebar = document.getElementById('sidebar');
-  if (sidebar) installSwipeClose(sidebar, closeMenu, { direction: 'left', areas: [sidebarBackdrop] });
-  // Phone edge swipes: from the left edge opens the sidebar; from the right edge opens the
-  // session shelf on the chat page, or the chat from any other page. Not while a drawer,
-  // shelf or dialog is already open.
-  installEdgeSwipe({
-    // Only a dialog on screen counts: the chat keeps hidden ones mounted after it closes.
-    enabled: () => !document.body.classList.contains('menu-open')
-      && ![...document.querySelectorAll('[role="dialog"]')].some((node) => node.getClientRects().length),
-    onLeft: () => document.dispatchEvent(new CustomEvent('shell:sidebar')),
-    onRight: () => {
-      if (!currentRoute().startsWith('/chat')) { document.dispatchEvent(new CustomEvent('shell:chat')); return; }
-      const title = [...document.querySelectorAll('.chat-session-title')].find((button) => button.offsetParent);
-      title?.click();
-    },
+  // Phone drawer swipes: the sidebar follows the finger in from the left edge and back out;
+  // from the right edge the session shelf follows it in on the chat page, and any other page
+  // switches to the chat. Not while a dialog is on screen (the chat keeps hidden ones mounted
+  // after it closes, so only a visible one counts).
+  const noDialog = () => ![...document.querySelectorAll('[role="dialog"]')].some((node) => node.getClientRects().length);
+  addDrawer({
+    side: 'left',
+    panel: document.getElementById('sidebar'),
+    backdrop: sidebarBackdrop,
+    isOpen: () => document.body.classList.contains('menu-open'),
+    open: () => document.dispatchEvent(new CustomEvent('shell:sidebar')),
+    close: closeMenu,
+    enabled: noDialog,
+  });
+  addDrawer({
+    side: 'right',
+    enabled: () => noDialog() && currentRoute().startsWith('/chat'),
+    open: () => [...document.querySelectorAll('.chat-session-title')].find((button) => button.offsetParent)?.click(),
+  });
+  addDrawer({
+    side: 'right',
+    enabled: () => noDialog() && !currentRoute().startsWith('/chat'),
+    trigger: () => document.dispatchEvent(new CustomEvent('shell:chat')),
   });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
