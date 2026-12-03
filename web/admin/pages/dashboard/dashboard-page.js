@@ -3,6 +3,7 @@ import { readActivity } from './activity.js';
 import { readSupplyChain, paintSupplyChain } from './supply-chain.js';
 import { readOptInTests, paintOptInTests } from './opt-in-tests.js';
 import { readLoops, paintLoops } from './loops.js';
+import { layoutDebugOn, setLayoutDebug } from '../../../shell/layout-debug.js';
 // The catalog owns tile identity and size; system summary supplies current resource values.
  // Config: web/admin/pages/dashboard/cards.json -> cards; frontend tile inventory and pending backend state
 /** Mount resource tiles from the administrator summary; return a polling disposer. */
@@ -198,7 +199,14 @@ export async function mountDashboard(host) {
         const fields=new Map([...body.querySelectorAll('.dashboard-field')].map(row=>[row.firstElementChild.textContent,row.lastElementChild]));
         views.set(id,{tile,badge,needs,fields,value:body.querySelector('.dashboard-value')});
       }
-      if(id==='supply_chain')supplyTile={tile,badge,body,needs};
+      if(id==='layout_debug'){
+        // Browser-side setting: no backend read, so the tile is ready at once.
+        const toggle=node('button');toggle.type='button';
+        const show=()=>{const on=layoutDebugOn();toggle.textContent=on?'Turn off':'Turn on';toggle.setAttribute('aria-pressed',String(on));badge.textContent=on?'On':'Off';tile.dataset.state='live';};
+        toggle.onclick=()=>{setLayoutDebug(!layoutDebugOn());show();};
+        body.replaceChildren(toggle);needs.textContent='Outlines every box in the main panel, one colour per component. Stays on for you in this browser until you turn it off.';show();
+      }
+      else if(id==='supply_chain')supplyTile={tile,badge,body,needs};
       else if(id==='opt_in_tests')optInTile={tile,badge,body,needs};
       else if(id==='agent_loops')loopsTile={tile,badge,body,needs};
       else if(wired&&!resources.has(id))activityViews.set(id,{tile,badge,body,needs});

@@ -69,8 +69,8 @@ try{
   mode='live';delay=2000;
   await page.goto('http://127.0.0.1:'+server.address().port+'/fixture');
   const cpu=page.locator('[data-card=cpu]'),system=page.locator('[data-card=system_resources]');
-  await page.waitForFunction(()=>document.querySelectorAll('.dashboard-tile').length===30);
-  assert.deepEqual(await page.evaluate(()=>[...new Set([...document.querySelectorAll('.dashboard-tile')].map(tile=>tile.dataset.state))]),['loading']);
+  await page.waitForFunction(()=>document.querySelectorAll('.dashboard-tile').length===31);
+  assert.deepEqual(await page.evaluate(()=>[...new Set([...document.querySelectorAll('.dashboard-tile:not([data-card=layout_debug])')].map(tile=>tile.dataset.state))]),['loading']);
   assert.equal(await cpu.locator('.dashboard-pending').evaluate(el=>getComputedStyle(el,'::before').animationName),'dashboard-spin');
   assert.notEqual(await cpu.evaluate(el=>getComputedStyle(el).borderColor),await page.evaluate(()=>{const probe=document.createElement('div');probe.className='dashboard-tile';probe.dataset.state='unavailable';document.querySelector('.dashboard-grid').append(probe);const color=getComputedStyle(probe).borderColor;probe.remove();return color;}));
   delay=0;
@@ -105,7 +105,7 @@ try{
   const health=page.locator('[data-card=health_board]');
   assert.equal(await health.getAttribute('data-state'),'live');
   for(const text of [/API readiness\s+Ready/,/CPU\s+24.5%/,/RAM\s+25.0%/,/Disk used on \/\s+25.0%/,/Database pools\s+1 \/ 1 responding/])assert.match(await health.innerText(),text);
-  assert.equal(await page.locator('.dashboard-tile').count(),30);
+  assert.equal(await page.locator('.dashboard-tile').count(),31);
   assert.equal(await system.getAttribute('data-state'),'partial');
   assert.equal(await system.locator('.dashboard-field[data-available="true"]').count(),8);
   assert.equal(await page.locator('[data-card=metric_chart] svg').count(),1);

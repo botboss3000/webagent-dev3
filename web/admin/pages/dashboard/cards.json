@@ -3,6 +3,19 @@
   "source": "V3 dashboard descriptors; authenticated system and caller-scoped APIs",
   "cards": [
     {
+      "id": "layout_debug",
+      "label": "Layout debug",
+      "icon": "grid",
+      "w": 4,
+      "h": 2,
+      "order": 0,
+      "sections": [
+        "layout_debug"
+      ],
+      "fields": [],
+      "backend": "connected"
+    },
+    {
       "id": "metric_chart",
       "label": "Metrics over time",
       "icon": "line-chart",

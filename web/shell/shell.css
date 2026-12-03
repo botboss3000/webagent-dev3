@@ -855,21 +855,22 @@ body.page-full-bleed .content-body {
   }
 }
 
-/* ── Layout debug (?debug=layout, see installLayoutDebug in shell.js) ──────
-   Outlines every box in the main panel; the tint covers the content box only,
-   so the untinted band inside each outline is its padding and the gap between
-   outlines is margin or flex/grid gap. Hover shows a box's own outline in red. */
+/* ── Layout debug (Dashboard tile, see web/shell/layout-debug.js) ──────────
+   Outlines every box in the main panel in a colour picked per component kind
+   (--debug-hue). The tint covers the content box only, so the untinted band
+   inside each outline is its padding and the space between outlines is margin
+   or gap. The box under the pointer gets a thicker outline. */
 body.debug-layout #content,
 body.debug-layout #content * {
-  outline: 1px solid rgba(0, 150, 255, 0.55);
+  outline: 1px solid hsl(var(--debug-hue, 210) 90% 50%);
   outline-offset: -1px;
 }
 
 body.debug-layout #content * {
-  background-color: rgba(0, 150, 255, 0.06);
+  background-color: hsl(var(--debug-hue, 210) 90% 50% / 0.06);
   background-clip: content-box;
 }
 
 body.debug-layout #content *:hover {
-  outline-color: rgba(255, 40, 40, 0.9);
+  outline-width: 2px;
 }

@@ -16,6 +16,7 @@ import { installPress } from '../components/press/press.js';
 import { loadSharedStyles } from '../components/appearance/appearance.js';
 import { mountAccountPanel } from './account-panel.js';
 import { installSwipeClose } from '../components/swipe-close.js';
+import { installLayoutDebug } from './layout-debug.js';
 
 // The phone header switch shows a chat bubble on the panel and a back chevron on chat.
 const CHAT_ICON =
@@ -27,20 +28,6 @@ const THEME_KEY = 'webagent.web.theme';
 const COLLAPSE_KEY = 'webagent.web.sidebar';
 
 let accountPanel = null;
-
-// Layout debug: ?debug=layout turns on outlines in the main panel (remembered),
-// ?debug=off turns them off. Styles live in shell.css under body.debug-layout.
-const LAYOUT_DEBUG_KEY = 'webagent.web.debugLayout';
-function installLayoutDebug() {
-  let on = false;
-  try {
-    const flag = new URLSearchParams(location.search).get('debug');
-    if (flag === 'layout') localStorage.setItem(LAYOUT_DEBUG_KEY, '1');
-    else if (flag === 'off') localStorage.removeItem(LAYOUT_DEBUG_KEY);
-    on = localStorage.getItem(LAYOUT_DEBUG_KEY) === '1';
-  } catch {}
-  document.body.classList.toggle('debug-layout', on);
-}
 
 const state = {
   me: null,
@@ -506,7 +493,6 @@ async function boot() {
   installEnvironment();
   // The layout follows the visual viewport, so the composer stays above the soft keyboard.
   installViewport();
-  installLayoutDebug();
   window.addEventListener('popstate', () => {
     // A sidebar link changes the hash, which also fires popstate: that is a navigation, not a
     // back press, and the hashchange that follows renders it. A back press lands on an entry
@@ -531,6 +517,7 @@ async function boot() {
   });
 
   state.me = await loadMe();
+  installLayoutDebug(state.me?.user);
   state.agents = await loadAgents();
   // The chat column is part of the signed-in frame: mounting it here, after the gate, keeps a
   // signed-out visitor from making any protected roster request.
