@@ -1,6 +1,7 @@
-//! An agent operator's decision on the fix proposed after a context error: raise that agent's
-//! compaction trigger to the measured minimum. The failed run stays immutable; the decision
-//! is its own record, read back onto the run's notice when the session loads.
+//! An agent operator's decision on the fix proposed after a context error: raise the
+//! compaction trigger of the model the run was on (its row on the agent's Model page) to the
+//! measured minimum. The failed run stays immutable; the decision is its own record, read back
+//! onto the run's notice when the session loads.
 use super::{bad, conflict, json, now, ApiError, App, Json, StatusCode, Value};
 
 type Answer = std::result::Result<Json<Value>, ApiError>;
@@ -26,8 +27,13 @@ pub(crate) async fn decide(app: App, sid: String, rid: String, body: Value) -> A
         return Err(not_found());
     }
     let remedy = &run["context_remedy"];
-    let (Some(agent), Some(to)) = (remedy["agent_id"].as_str(), remedy["to_tokens"].as_u64())
-    else {
+    let (Some(agent), Some(entry), Some(to)) = (
+        remedy["agent_id"].as_str(),
+        remedy["entry_id"].as_str(),
+        remedy["to_tokens"]
+            .as_u64()
+            .and_then(|to| usize::try_from(to).ok()),
+    ) else {
         return Err(conflict("This run has no proposed fix"));
     };
     if remedy["kind"] != "raise_compaction_trigger"
@@ -51,7 +57,14 @@ pub(crate) async fn decide(app: App, sid: String, rid: String, body: Value) -> A
         return Err(conflict("This fix was already decided"));
     }
     let state = if decision == "approve" {
-        crate::agents_api::raise_compaction_trigger(&app, agent, to as usize).await?;
+        let settings = crate::agents_api::agent_compaction(&app, agent).await?;
+        app.store
+            .models_repository()
+            .update_model_compaction(agent, entry, None, &settings, |row, current| {
+                webagent_models::compaction::raise_trigger(row, current, to);
+            })
+            .await
+            .map_err(|error| conflict(&error.to_string()))?;
         "approved"
     } else {
         "denied"
@@ -90,14 +103,23 @@ mod tests {
                 &format!("run:{rid}"),
                 &json!({"id":rid,"session_id":sid,"agent_id":agent,"status":"failed",
                     "context_remedy":{"kind":"raise_compaction_trigger","agent_id":agent,
-                        "from_tokens":60000,"to_tokens":70000,"state":"proposed"}}),
+                        "entry_id":standard_entry(app).await,"from_tokens":60000,
+                        "to_tokens":70000,"state":"proposed"}}),
             )
             .await
             .unwrap();
         (agent, rid)
     }
 
-    /// The agent override another session's test set: trigger 60,000, tail 2,000.
+    /// The default agent's Standard model, which the failed run was on.
+    async fn standard_entry(app: &App) -> String {
+        app.store.model_catalog().await.unwrap().agent_models["shared_default"].roles
+            [&webagent_models::model_selection::ModelRole::Standard]
+            .entry_id
+            .clone()
+    }
+
+    /// The Standard model's row with a 60,000-token trigger, and the agent's 2,000-token tail.
     async fn low_trigger(app: &App, agent: &str) {
         let store = app.store.for_agent(agent).await.unwrap();
         let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
@@ -106,26 +128,38 @@ mod tests {
             .await
             .unwrap();
         let mut metadata = store.unseal_agent(&raw).unwrap();
-        metadata["compaction_thresholds"] = json!({"trigger_tokens":60000,"tail_tokens":2000});
+        metadata["compaction_thresholds"] = json!({"tail_tokens":2000});
         sqlx::query("UPDATE agents SET metadata=? WHERE id=?")
             .bind(store.seal_agent(&metadata).unwrap())
             .bind(agent)
             .execute(&store.agent_pool)
             .await
             .unwrap();
-    }
-
-    async fn agent_trigger(app: &App, agent: &str) -> Value {
-        let store = app.store.for_agent(agent).await.unwrap();
-        let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
-            .bind(agent)
-            .fetch_one(&store.agent_pool)
+        let mut catalog = app.store.model_catalog().await.unwrap();
+        let entry = standard_entry(app).await;
+        let row = webagent_models::compaction::ModelCompaction {
+            trigger_tokens: Some(60_000),
+            ..Default::default()
+        };
+        catalog
+            .agent_models
+            .get_mut(agent)
+            .unwrap()
+            .compaction
+            .insert(entry, row);
+        app.store
+            .save_model_catalog(&catalog, catalog.revision)
             .await
             .unwrap();
-        store.unseal_agent(&raw).unwrap()["compaction_thresholds"].clone()
     }
 
-    /// Approval raises only that agent's trigger, once; a second decision is refused and the
+    /// The Standard model's row as the agent's live roster holds it.
+    async fn agent_trigger(app: &App, agent: &str) -> Value {
+        let catalog = app.store.model_catalog().await.unwrap();
+        json!(catalog.agent_models[agent].compaction[&standard_entry(app).await])
+    }
+
+    /// Approval raises only that model's trigger, once; a second decision is refused and the
     /// notice shows the recorded state.
     #[tokio::test]
     async fn an_operator_approves_once_and_the_notice_shows_it() {
@@ -140,6 +174,18 @@ mod tests {
             json!({"decision":"maybe"}),
         );
         assert!(bad_body.await.is_err());
+        // A manager's draft started from the live roster takes the same change (no 409 later).
+        let live = app.store.model_catalog().await.unwrap().agent_models[&agent].clone();
+        let draft = webagent_models::compaction::ModelDraft {
+            roster: live.clone(),
+            compaction: Default::default(),
+        };
+        app.store
+            .models_repository()
+            .save_model_draft(&agent, &draft, 0, live.revision)
+            .await
+            .unwrap()
+            .unwrap();
         let answer = decide(
             app.clone(),
             sid.clone(),
@@ -149,14 +195,25 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(answer.0["state"], "approved");
-        let thresholds = agent_trigger(&app, &agent).await;
+        let row = agent_trigger(&app, &agent).await;
+        assert_eq!(row["trigger_tokens"].as_u64(), Some(70000));
+        let rebased = app
+            .store
+            .models_repository()
+            .model_draft(&agent)
+            .await
+            .unwrap()
+            .unwrap();
+        let entry = standard_entry(&app).await;
         assert_eq!(
-            (
-                thresholds["trigger_tokens"].as_u64(),
-                thresholds["tail_tokens"].as_u64()
-            ),
-            (Some(70000), Some(2000))
+            rebased.draft.roster.compaction[&entry].trigger_tokens,
+            Some(70000)
         );
+        assert_eq!(
+            rebased.published_revision,
+            app.store.model_catalog().await.unwrap().agent_models[&agent].revision
+        );
+        assert_eq!(rebased.revision, 2);
         let again = decide(
             app.clone(),
             sid.clone(),

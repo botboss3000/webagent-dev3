@@ -201,19 +201,25 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
     // Backup policy edits apply from the next model call, like Models-page changes.
     let policy = json!(app.backup_policy(&agent).await);
     let mut changed = false;
-    for field in ["selection_plan", "system_selection_plan"] {
+    for field in [
+        "selection_plan",
+        "system_selection_plan",
+        "compaction_selection_plan",
+    ] {
         if run[field].is_object() && run[field]["backup_policy"] != policy {
             run[field]["backup_policy"] = policy.clone();
             changed = true;
         }
     }
-    if !composer_changed && !roles_changed && !mode_changed {
+    // A run admitted before Compaction had its own plan pins it at its next call.
+    let unpinned = run.get("compaction_selection_plan").is_none();
+    if !composer_changed && !roles_changed && !mode_changed && !unpinned {
         return Ok(changed);
     }
     run["model_catalog_revision"] = json!(catalog.revision);
     run["chat_model_mode"] = mode.clone();
-    if roles_changed {
-        changed |= refresh_system_plan(app, &catalog, &agent, run).await?;
+    if roles_changed || unpinned {
+        changed |= refresh_role_plans(app, &catalog, &agent, run).await?;
     }
     // A chat's own model choice outranks its agent's Standard role.
     let follows_role = saved["entry_id"].is_null();
@@ -248,36 +254,64 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
     Ok(true)
 }
 
-/// Re-resolve the agent's System role (compaction and other system calls) after a Models-page
-/// change. A removed assignment clears it; a resolution that fails keeps the pinned plan.
-async fn refresh_system_plan(
+/// Re-resolve the agent's System and Compaction roles after a Models-page change. A removed
+/// appointment clears that role's plan; a resolution that fails keeps the pinned plan.
+async fn refresh_role_plans(
     app: &App,
     catalog: &model_selection::Catalog,
     agent: &str,
     run: &mut Value,
 ) -> Result<bool> {
-    let assigned = catalog.agent_models.get(agent).is_some_and(|models| {
-        models
-            .roles
-            .contains_key(&model_selection::ModelRole::System)
-    });
-    let plan = if assigned {
-        let Ok(mut plan) = catalog.resolve_role(agent, model_selection::ModelRole::System) else {
-            return Ok(false);
+    let mut changed = false;
+    for (role, plan_field, state_field) in [
+        (
+            model_selection::ModelRole::System,
+            "system_selection_plan",
+            "system_failover_state",
+        ),
+        (
+            model_selection::ModelRole::Compaction,
+            "compaction_selection_plan",
+            "compaction_failover_state",
+        ),
+    ] {
+        let assigned = catalog
+            .agent_models
+            .get(agent)
+            .is_some_and(|models| models.roles.contains_key(&role));
+        let plan = if assigned {
+            let Ok(mut plan) = catalog.resolve_role(agent, role) else {
+                continue;
+            };
+            if app.pin_model_plan(&mut plan).await.is_err() {
+                continue;
+            }
+            json!(plan)
+        } else {
+            Value::Null
         };
-        if app.pin_model_plan(&mut plan).await.is_err() {
-            return Ok(false);
+        if run.get(plan_field).is_some() && plan == run[plan_field] {
+            continue;
         }
-        json!(plan)
-    } else {
-        Value::Null
-    };
-    if plan == run["system_selection_plan"] {
-        return Ok(false);
+        run[plan_field] = plan;
+        run[state_field] = json!(model_selection::FailoverState::default());
+        changed = true;
     }
-    run["system_selection_plan"] = plan;
-    run["system_failover_state"] = json!(model_selection::FailoverState::default());
-    Ok(true)
+    Ok(changed)
+}
+
+/// The agent's Compaction plan, resolved and pinned like System's; `None` without a usable
+/// appointment.
+pub(crate) async fn compaction_plan(
+    app: &App,
+    catalog: &model_selection::Catalog,
+    agent: &str,
+) -> Option<model_selection::SelectionPlan> {
+    let mut plan = catalog
+        .resolve_role(agent, model_selection::ModelRole::Compaction)
+        .ok()?;
+    app.pin_model_plan(&mut plan).await.ok()?;
+    Some(plan)
 }
 
 #[cfg(test)]

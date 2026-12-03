@@ -5,29 +5,52 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use webagent_models::backup_policy::BackupPolicy;
 use webagent_models::model_selection::{self, SelectionPlan};
-pub fn system_dispatch_run(run: &Value) -> Result<Value> {
-    let plan: model_selection::SelectionPlan =
-        serde_json::from_value(run["system_selection_plan"].clone()).map_err(|_| {
-            anyhow!(
-            "System model required for context compaction; configure it before starting a new run"
-        )
-        })?;
-    if plan.role != model_selection::ModelRole::System {
-        return Err(anyhow!("Invalid System role plan"));
+/// The run fields holding `role`'s admission-pinned plan and its own backup cursor.
+fn role_fields(role: model_selection::ModelRole) -> Result<(&'static str, &'static str)> {
+    match role {
+        model_selection::ModelRole::System => {
+            Ok(("system_selection_plan", "system_failover_state"))
+        }
+        model_selection::ModelRole::Compaction => {
+            Ok(("compaction_selection_plan", "compaction_failover_state"))
+        }
+        _ => Err(anyhow!("No pinned plan for the {} role", role.label())),
     }
-    let state: model_selection::FailoverState =
-        serde_json::from_value(run["system_failover_state"].clone())?;
+}
+
+/// A dispatch view of `run` on `role`'s pinned plan and cursor: System's own calls, or
+/// Compaction's folds. Failover on it never touches the chat's plan.
+pub fn role_dispatch_run(run: &Value, role: model_selection::ModelRole) -> Result<Value> {
+    let (plan_field, state_field) = role_fields(role)?;
+    let plan: model_selection::SelectionPlan = serde_json::from_value(run[plan_field].clone())
+        .map_err(|_| match role {
+            model_selection::ModelRole::Compaction => anyhow!(COMPACTION_REQUIRED),
+            _ => anyhow!(
+                "System model required; appoint one on the agent's Model page before starting \
+                 a new run"
+            ),
+        })?;
+    if plan.role != role {
+        return Err(anyhow!("Invalid {} role plan", role.label()));
+    }
+    let state: model_selection::FailoverState = serde_json::from_value(run[state_field].clone())?;
     let candidate = plan
         .candidates
         .get(state.candidate_index)
-        .ok_or_else(|| anyhow!("System candidates exhausted"))?;
+        .ok_or_else(|| anyhow!("{} candidates exhausted", role.label()))?;
     Ok(
         json!({"id":run["id"],"session_id":run["session_id"],"requester_user_id":run["requester_user_id"],"agent_id":run["agent_id"],"selection_plan":plan,"failover_state":state,
         "uncertain":run["uncertain"],"auto_resumes":run["auto_resumes"],"retry_rows":run["retry_rows"],
-        "_activity_items":run["_activity_items"],"provider_selection":provider::ProviderSelection {
+        "phase":run["phase"],"_activity_items":run["_activity_items"],"provider_selection":provider::ProviderSelection {
             provider:candidate.transport.provider_id(),model:candidate.upstream_model.clone()}.value()}),
     )
 }
+
+/// [`role_dispatch_run`] for the System role.
+pub fn system_dispatch_run(run: &Value) -> Result<Value> {
+    role_dispatch_run(run, model_selection::ModelRole::System)
+}
+
 pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
     use model_selection::{FailoverState, FailureKind, NextAction};
     let failure = error.downcast_ref::<provider::ProviderFailure>();
@@ -182,7 +205,13 @@ pub const MODEL_UNREACHABLE: &str = "The model is unreachable";
 pub const CONTEXT_LIMIT: &str = "The conversation no longer fits the model's context window";
 /// A context summary outgrew the summarizer's window before it could run.
 pub const SUMMARY_CONTEXT_LIMIT: &str = "The context summary exceeded the model's context \
-     window; lower the summary input limit or use the same-model summarizer";
+     window; lower the summary input limit or choose a larger Compaction model";
+/// A fold needs the Compaction model and the agent has no usable one.
+pub const COMPACTION_REQUIRED: &str = "Compaction model required: this chat's history must be \
+     summarized and the agent has no usable Compaction model. An agent manager can appoint one \
+     on the agent's Model page; then resume";
+/// Start of the error a run pauses with when the Compaction model and its backups all failed.
+pub const COMPACTION_FAILED: &str = "Compaction failed";
 /// The provider's usage limit for this account was reached.
 pub const PROVIDER_QUOTA: &str =
     "The provider's usage limit for this account was reached; try again after it resets";
@@ -205,10 +234,12 @@ pub fn model_unreachable_guidance(contact: Option<&str>) -> String {
 pub const NEEDS_ADMIN: &str = "This agent needs its administrator's attention";
 
 /// Run errors a chat user can act on, or that name nothing internal, shown as written.
-const USER_ERRORS: [&str; 22] = [
+const USER_ERRORS: [&str; 24] = [
     MODEL_UNREACHABLE,
     CONTEXT_LIMIT,
     SUMMARY_CONTEXT_LIMIT,
+    COMPACTION_REQUIRED,
+    COMPACTION_FAILED,
     PROVIDER_QUOTA,
     PROVIDER_CREDENTIALS,
     MODEL_UNAVAILABLE,
@@ -480,21 +511,53 @@ fn retry_delay(
     policy.delay(state.retries, retry_after, entropy)
 }
 
-pub fn system_model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
-    let mut system = system_dispatch_run(run)?;
-    model_failure(&mut system, error)?;
-    run["system_failover_state"] = system["failover_state"].clone();
+/// Record a failed call on `role`'s own pinned plan and cursor; the chat's plan is untouched.
+/// When a fold's Compaction model and every backup have failed, the run pauses with a message
+/// naming Compaction, and its cursor starts again from the first model so resuming retries.
+pub fn role_model_failure(
+    run: &mut Value,
+    role: model_selection::ModelRole,
+    error: &anyhow::Error,
+) -> Result<()> {
+    let (_, state_field) = role_fields(role)?;
+    let mut dispatch = role_dispatch_run(run, role)?;
+    model_failure(&mut dispatch, error)?;
+    run[state_field] = dispatch["failover_state"].clone();
     for field in ["auto_resumes", "retry_rows", "_activity_items"] {
-        run[field] = system[field].clone();
+        run[field] = dispatch[field].clone();
     }
-    run["provider_recovery"] = system["provider_recovery"].clone();
-    if run["provider_recovery"].is_object() {
+    run["provider_recovery"] = dispatch["provider_recovery"].clone();
+    // A human resume of a stopped System call grants its own cursor another attempt.
+    if role == model_selection::ModelRole::System && run["provider_recovery"].is_object() {
         run["provider_recovery"]["system"] = json!(true);
     }
-    run["provider_retry_at"] = system["provider_retry_at"].clone();
-    run["status"] = system["status"].clone();
-    run["error"] = system["error"].clone();
+    run["provider_retry_at"] = dispatch["provider_retry_at"].clone();
+    run["status"] = dispatch["status"].clone();
+    run["error"] = dispatch["error"].clone();
+    if role == model_selection::ModelRole::Compaction
+        && matches!(run["status"].as_str(), Some("failed" | "stopped"))
+    {
+        let cause = run["error"]
+            .as_str()
+            .unwrap_or(MODEL_UNREACHABLE)
+            .to_owned();
+        run["status"] = json!("paused");
+        run["error"] = json!(format!(
+            "{COMPACTION_FAILED}: the Compaction model and its backups could not summarize \
+             this chat's history ({cause}). Resume to try again"
+        ));
+        run["provider_recovery"] = Value::Null;
+        run["provider_retry_at"] = Value::Null;
+        run[state_field] = json!(model_selection::FailoverState::default());
+        let detail = dispatch["unreachable_detail"].as_str().map(str::to_owned);
+        set_operator_detail(run, detail);
+    }
     Ok(())
+}
+
+/// [`role_model_failure`] for the System role.
+pub fn system_model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
+    role_model_failure(run, model_selection::ModelRole::System, error)
 }
 pub fn terminal(status: &str) -> bool {
     matches!(status, "completed" | "cancelled" | "failed")
@@ -529,48 +592,49 @@ pub fn validate_system_summary_input(
 impl<S, C: config::SchemaCatalog, B, A, H: ChatAuthority<S>, M, X: ModelDiagnostics<S>>
     Runtime<S, C, B, A, H, M, X>
 {
+    /// Record a failed model call: on the chat's own plan (`role` `None`) or on a pinned
+    /// role's plan (System, Compaction).
     pub fn trusted_model_failure(
         &self,
         run: &mut Value,
         error: &anyhow::Error,
-        system: bool,
+        role: Option<model_selection::ModelRole>,
     ) -> Result<()> {
-        trusted_model_failure(&self.native, self.store.records(), run, error, system)
+        trusted_model_failure(&self.native, self.store.records(), run, error, role)
     }
 }
 
+/// [`Runtime::trusted_model_failure`] with the diagnostics observer and store given.
 pub fn trusted_model_failure<S, D: ModelDiagnostics<S>>(
     observer: &D,
     store: &S,
     run: &mut Value,
     error: &anyhow::Error,
-    system: bool,
+    role: Option<model_selection::ModelRole>,
 ) -> Result<()> {
+    let cursor = |run: &Value| match role.map(role_fields) {
+        Some(Ok((_, state_field))) => run[state_field]["candidate_index"].clone(),
+        _ => run["failover_state"]["candidate_index"].clone(),
+    };
     let evidence = if observer.provider_enabled(store) {
-        let selected = if system {
-            system_dispatch_run(run)
+        let selected = match role {
+            Some(role) => role_dispatch_run(run, role)
                 .ok()
-                .map(|r| r["provider_selection"].clone())
-        } else {
-            Some(run["provider_selection"].clone())
+                .map(|r| r["provider_selection"].clone()),
+            None => Some(run["provider_selection"].clone()),
         };
         Some(
-            json!({"id":run["id"],"session_id":run["session_id"],"provider_selection":selected,"candidate_index":if system {run["system_failover_state"]["candidate_index"].clone()}else{run["failover_state"]["candidate_index"].clone()}}),
+            json!({"id":run["id"],"session_id":run["session_id"],"provider_selection":selected,"candidate_index":cursor(run)}),
         )
     } else {
         None
     };
-    if system {
-        system_model_failure(run, error)?;
-    } else {
-        model_failure(run, error)?;
+    match role {
+        Some(role) => role_model_failure(run, role, error)?,
+        None => model_failure(run, error)?,
     }
     if let Some(evidence) = evidence {
-        let next = if system {
-            run["system_failover_state"]["candidate_index"].as_u64()
-        } else {
-            run["failover_state"]["candidate_index"].as_u64()
-        };
+        let next = cursor(run).as_u64();
         let action = if next.unwrap_or(0) > evidence["candidate_index"].as_u64().unwrap_or(0) {
             "backup"
         } else if run["status"] == "queued" {
@@ -626,6 +690,53 @@ mod tests {
             "Contact the administrator at ops@example.com."
         );
         assert_eq!(contact_administrator(None), "Contact the administrator.");
+    }
+
+    /// A run with a Compaction plan of two models, pinned as admission pins it.
+    fn compaction_run() -> Value {
+        let candidate = |entry: &str, model: &str| {
+            json!({"entry_id":entry,"entry_revision":1,"connection_id":"c",
+                "connection_revision":1,"credential_ref":"cred","transport":"deepseek",
+                "upstream_model":model})
+        };
+        json!({"id":"r","session_id":"s","agent_id":"a","status":"running","phase":"compacting",
+            "failover_state":model_selection::FailoverState::default(),
+            "compaction_selection_plan":{"version":2,"agent_id":"a","owner_id":"o",
+                "role":"compaction","candidates":[candidate("one","m-one"),candidate("two","m-two")]},
+            "compaction_failover_state":model_selection::FailoverState::default()})
+    }
+
+    /// A fold fails over along Compaction's own cursor; once it and every backup have failed,
+    /// the run pauses naming Compaction and a resume starts again from its first model (D12).
+    /// Without a Compaction plan the pause names the missing model (D8).
+    #[test]
+    fn a_compaction_failing_on_every_model_pauses_and_resumes_from_the_first() {
+        let mut run = compaction_run();
+        let compaction = model_selection::ModelRole::Compaction;
+        assert_eq!(
+            role_dispatch_run(&run, compaction).unwrap()["provider_selection"]["model"],
+            "m-one"
+        );
+        let error = webagent_models::transport::typed_failure(
+            model_selection::FailureKind::ModelUnavailable,
+            false,
+            "unavailable",
+        );
+        role_model_failure(&mut run, compaction, &error).unwrap();
+        assert_eq!(run["status"], "queued");
+        assert_eq!(run["compaction_failover_state"]["candidate_index"], 1);
+        assert_eq!(run["failover_state"]["candidate_index"], 0);
+        role_model_failure(&mut run, compaction, &error).unwrap();
+        let paused = run["error"].as_str().unwrap().to_owned();
+        assert_eq!(run["status"], "paused");
+        assert!(paused.starts_with(COMPACTION_FAILED), "{paused}");
+        assert_eq!(public_error(&paused), paused);
+        assert_eq!(run["compaction_failover_state"]["candidate_index"], 0);
+        assert!(run["provider_recovery"].is_null());
+        run["compaction_selection_plan"] = Value::Null;
+        let missing = role_dispatch_run(&run, compaction).unwrap_err().to_string();
+        assert_eq!(missing, COMPACTION_REQUIRED);
+        assert_eq!(public_error(&missing), missing);
     }
 
     /// A retried call that answers leaves no "retrying" error on a run that then completes

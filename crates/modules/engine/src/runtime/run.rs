@@ -1,6 +1,7 @@
 //! Engine-owned claimed-run execution, context reconstruction and first-poll/tool fences.
+use super::cache_estimate::Warmth;
 use super::failure::{
-    response_start, system_dispatch_run, terminal, validate_system_summary_input,
+    response_start, role_dispatch_run, system_dispatch_run, terminal, validate_system_summary_input,
 };
 use super::ports::{
     AgentPolicy, ChatAuthority, ContextDiagnostics, CredentialBindings, FollowupQueue,
@@ -24,6 +25,8 @@ use serde_json::{json, Value};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 use webagent_access as access;
+use webagent_models::compaction::ModelSummarizer;
+use webagent_models::model_selection::ModelRole;
 
 /// Number of the run's latest model turn. Unlike `turns`, the turn budget that a resume
 /// resets, it never repeats, so it keys the run's durable model steps.
@@ -336,8 +339,9 @@ fn assembly_failure_message(
     }
     let needed = tokens(overhead) + (compaction.tail_tokens + compaction.summary_tokens) as u64;
     text.push_str(&format!(
-        " Raise the compaction trigger to at least {} tokens (overhead + tail + summary) \
-         or load fewer skills and tools, then send a new message.",
+        " Raise this model's compaction trigger (its row on the agent's Model page) to at least \
+         {} tokens (overhead + tail + summary) or load fewer skills and tools, then send a new \
+         message.",
         grouped(needed)
     ));
     text
@@ -369,13 +373,14 @@ fn trigger_remedy(report: &Value, compaction: &context_compaction::Config) -> Op
 }
 
 /// Leave the agent's staff a message (the `staff_message_send` store) asking an operator to
-/// approve a proposed trigger. One message per run; a repeat failure does not add another.
+/// approve a proposed trigger for `model`. One message per run; a repeat failure does not add
+/// another.
 async fn notify_trigger_operators<S: ScopedStorage>(
     store: &S,
     run: &Value,
     agent: &str,
-    from: usize,
-    to: u64,
+    model: &str,
+    (from, to): (usize, u64),
 ) -> Result<()> {
     let rid = run["id"].as_str().unwrap_or("");
     let sid = run["session_id"].as_str().unwrap_or("");
@@ -385,10 +390,10 @@ async fn notify_trigger_operators<S: ScopedStorage>(
         return Ok(());
     }
     let message = format!(
-        "A chat with this agent stopped with a context error: the compaction trigger ({} \
-         tokens) is below the fixed instructions and tool overhead every model call resends. \
-         An agent operator can approve raising this agent's compaction trigger to {} tokens \
-         in the chat (/app?session_id={sid}) or set it in the agent's settings.",
+        "A chat with this agent stopped with a context error: the compaction trigger of {model} \
+         ({} tokens) is below the fixed instructions and tool overhead every model call resends. \
+         An agent operator can approve raising it to {} tokens in the chat \
+         (/app?session_id={sid}) or set it on the agent's Model page.",
         grouped(from as u64),
         grouped(to)
     );
@@ -477,6 +482,32 @@ mod assembly_failure_tests {
             ),
             "Context error: compaction_plan/no_safe_boundary; review this run"
         );
+    }
+}
+
+#[cfg(test)]
+mod compaction_usage_tests {
+    use super::*;
+
+    /// Each compaction call's usage also counts under the model that ran it (D19).
+    #[test]
+    fn compaction_calls_count_under_the_model_that_ran_them() {
+        let mut run = json!({"usage":{"latest":{"input_tokens":400,"output_tokens":40,
+            "cached_input_tokens":100,"cost_usd":0.5}}});
+        record_compaction_usage(&mut run, "flash", "deepseek-flash");
+        record_compaction_usage(&mut run, "flash", "deepseek-flash");
+        let row = &run["compaction_usage"]["flash"];
+        assert_eq!(row["model"], "deepseek-flash");
+        assert_eq!(row["calls"], 2);
+        assert_eq!(row["input_tokens"], 800);
+        assert_eq!(row["cached_input_tokens"], 200);
+        assert_eq!(row["cache_write_tokens"], 0);
+        assert_eq!(row["known_cost_usd"], 1.0);
+        let public = crate::output::public_compaction_usage(&run);
+        assert_eq!(public["flash"]["output_tokens"], 80);
+        // A model with no roster entry (a legacy run) is kept under its name.
+        record_compaction_usage(&mut run, "", "legacy-model");
+        assert_eq!(run["compaction_usage"]["legacy-model"]["calls"], 1);
     }
 }
 
@@ -939,12 +970,13 @@ impl<
             .await
     }
 
-    /// Start a background summary for `fold` beside the main call. The same-model summary
-    /// copies the running request and adds its message, so the provider reuses its cached
-    /// prefix; a bridge answers it from a fork of the chat's harness session. Muse (which
-    /// cannot fork), a bridge with no fork-capable client, a request that would not fit, or a
-    /// failed same-model summary use System. A summary that cannot be prepared is skipped:
-    /// the ceiling still folds.
+    /// Start a background summary for `fold` beside the main call. While its cache is warm
+    /// and its row allows it (D14), the running model summarizes itself: the summary copies
+    /// the running request and adds its message, so the provider reuses its cached prefix; a
+    /// bridge answers it from a fork of the chat's harness session. Every other summary (a
+    /// cold cache, a model that cannot fork, a request that would not fit, forks that keep
+    /// failing, a failed self-summary) is the Compaction model's. A summary that cannot be
+    /// prepared is skipped: the ceiling still folds.
     #[allow(clippy::too_many_arguments)]
     async fn start_background_compaction(
         app: &Self,
@@ -961,22 +993,15 @@ impl<
             reason,
             focus,
         } = fold;
-        // The Identity page's summarizer setting decides, for the trigger, a requested fold, a
-        // retry and the hard limit alike: same model forks the chat's (cached) session.
-        // On a bridge, after `fork_attempts` failed forks in a row the selected model gets a
-        // new session with the summary request instead of another fork.
+        // On a bridge, after `fork_attempts` failed forks in a row the next summary goes to
+        // Compaction instead of another fork.
         let forks_exhausted =
             request.selection.provider.is_bridge() && request.fork_failures >= config.fork_attempts;
-        let same_model = config.summarizer == context_compaction::Summarizer::SameModel
+        let same_model = request.self_summary
             && !forks_exhausted
-            && (!request.selection.provider.is_bridge()
-                || request.selection.provider.bridge_forks())
             && request.envelope_bytes + message.len() + config.token_bytes(config.summary_tokens)
                 <= request.ceiling;
-        let fresh_same_model = config.summarizer == context_compaction::Summarizer::SameModel
-            && !same_model
-            && forks_exhausted;
-        let (selection, input, tools, instructions, effort, token_run) = if same_model {
+        let (selection, input, tools, instructions, effort, token_run, entry_id) = if same_model {
             let mut input = request.input.to_vec();
             // The call's own note ends the request; the summary prompt replaces it, so a
             // bridge fork sees the same history its session recorded.
@@ -987,6 +1012,7 @@ impl<
                 "{message}\n\nDo not copy loaded skill texts, Main Notes updates or execution mode \
                  guidance into the summary: they are restored after compaction."
             )}));
+            // A self-summary keeps the chat's current effort so the cache matches (D13).
             (
                 request.selection.clone(),
                 input,
@@ -994,22 +1020,15 @@ impl<
                 request.instructions.to_owned(),
                 request.effort.map(str::to_owned),
                 run.clone(),
+                request.entry_id.to_owned(),
             )
         } else {
-            // The selected model: System, or the chat's own model in a new session once its
-            // forks keep failing.
-            let (system_run, selection) = if fresh_same_model {
-                (run.clone(), request.selection.clone())
-            } else {
-                let Ok(system_run) = system_dispatch_run(run) else {
-                    return Ok(());
-                };
-                let selection = provider::ProviderSelection::parse(
-                    &system_run["provider_selection"],
-                    X::default_model(),
-                )?;
-                (system_run, selection)
+            // Without a usable Compaction model the background summary is skipped; the fold at
+            // the ceiling then pauses naming Compaction.
+            let Ok(compaction) = CompactionCall::of(run, X::default_model()) else {
+                return Ok(());
             };
+            let selection = compaction.selection;
             let summary_source = app.dedup_summary_source(run, &plan.source).await?;
             let instructions = provider::Provider::instructions_for_snapshot(
                 provider::DEFAULT_INSTRUCTIONS,
@@ -1017,7 +1036,7 @@ impl<
                 app.abilities.source_root(),
             )?;
             let context = config::Config::<C>::read(&app.runtime_path)?.context;
-            // The System prompt carries the source, so keep it inside the model window.
+            // The Compaction prompt carries the source, so keep it inside that model's window.
             let ceiling = context
                 .ceiling(&selection)?
                 .min(workflow_policy.max_context_bytes);
@@ -1037,8 +1056,8 @@ impl<
                     if prompt.len() <= budget {
                         prompt
                     } else {
-                        // The System prompt carries the source; shorten tool outputs to the
-                        // model's own window instead of letting the provider reject the call.
+                        // Shorten tool outputs to the Compaction model's window instead of
+                        // letting the provider reject the call.
                         let mut prompt_config = config.clone();
                         prompt_config.max_source_bytes = prompt_config.max_source_bytes.min(budget);
                         render(&prompt_config)
@@ -1062,16 +1081,20 @@ impl<
             {
                 return Ok(());
             }
-            (selection, input, Vec::new(), instructions, None, system_run)
+            (
+                selection,
+                input,
+                Vec::new(),
+                instructions,
+                compaction.effort,
+                compaction.run,
+                compaction.entry_id,
+            )
         };
         if !app.run_model_authorized(&token_run).await {
             return Ok(());
         }
-        let summarizer = if same_model || fresh_same_model {
-            "self"
-        } else {
-            "system"
-        };
+        let summarizer = if same_model { "self" } else { "compaction" };
         let bridge_fork = same_model && selection.provider.is_bridge();
         let step = format!(
             "compaction:{}:{}",
@@ -1087,14 +1110,13 @@ impl<
             format!("{step}:call"),
             json!({"type":"compaction_call","model":selection.model,"input_bytes":input_bytes,
                 "reason":reason,"focus":focus,"mode":"background","summarizer":summarizer,
-                "new_session":fresh_same_model,
                 "fork":bridge_fork}),
         );
         app.save(run).await?;
         let sid = request.sid.to_owned();
         let mut job = json!({"state":"running","plan":plan,"step":step,"summarizer":summarizer,
             "fork":bridge_fork,"fork_failures":request.fork_failures,
-            "reason":reason});
+            "reason":reason,"model":selection.model,"entry_id":entry_id});
         app.store
             .put(&background_compaction::key(&sid), &job)
             .await?;
@@ -3131,9 +3153,11 @@ impl<
                         });
                     }
                 }
-                // COMPACTION CONFIG: reread the single external JSON at each call boundary.
-                // Agent Identity can override the two history thresholds. Hold the
-                // resolved settings through planning and summary validation for this call.
+                // COMPACTION CONFIG: reread the app file at each call boundary, then the agent's
+                // agent-wide settings (the Model page's card) and the running model's row there:
+                // its trigger, ceiling, output allowance, cache timeout and summarizer (D4, D5).
+                // Published changes apply from the next call (D23). Held through planning and
+                // summary validation for this call.
                 let defaults = match context_compaction::Config::read(&app.compaction_config_path) {
                     Ok(config) => config,
                     Err(error) => {
@@ -3145,62 +3169,126 @@ impl<
                 };
                 let thresholds =
                     context_compaction::agent_thresholds(app.store.records(), &agent_id).await;
-                // The agent's Identity setting wins over the model's provider setting.
-                let cache_timeout_override = thresholds
-                    .as_ref()
-                    .ok()
-                    .and_then(Option::as_ref)
-                    .and_then(|settings| settings.cache_timeout_minutes);
                 let keep_alive = thresholds
                     .as_ref()
                     .ok()
                     .and_then(Option::as_ref)
                     .and_then(|settings| settings.keep_alive)
                     .is_some_and(|settings| settings.enabled);
-                // Fold by tasks (Identity): how many finished tasks stay verbatim.
+                // Fold by tasks: how many finished tasks stay verbatim.
                 let fold_tasks = thresholds
                     .as_ref()
                     .ok()
                     .and_then(Option::as_ref)
                     .and_then(|settings| settings.fold_tasks_retained);
-                let mut compaction_config = match thresholds.and_then(|settings| match settings {
-                    Some(settings) => settings.apply(&defaults),
-                    None => Ok(defaults),
-                }) {
+                let fold_when_cache_lost = thresholds
+                    .as_ref()
+                    .ok()
+                    .and_then(Option::as_ref)
+                    .is_none_or(|settings| settings.fold_when_cache_lost);
+                let candidate_index = run["failover_state"]["candidate_index"]
+                    .as_u64()
+                    .unwrap_or(0) as usize;
+                let entry_id = run["selection_plan"]["candidates"][candidate_index]["entry_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let row = app
+                    .models()
+                    .model_catalog()
+                    .await?
+                    .agent_models
+                    .get(&agent_id)
+                    .and_then(|roster| roster.compaction.get(&entry_id).cloned())
+                    .unwrap_or_default();
+                let window = webagent_models::compaction::ModelWindow {
+                    name: selection.model.clone(),
+                    context_tokens: webagent_models::providers::context(
+                        selection.provider,
+                        &selection.model,
+                    ),
+                    max_output_tokens: webagent_models::providers::max_output(
+                        selection.provider,
+                        &selection.model,
+                    ),
+                };
+                let limits = webagent_models::compaction::limits(
+                    Some(&row),
+                    &window,
+                    defaults.output_tokens,
+                );
+                let applied = thresholds.and_then(|settings| {
+                    settings
+                        .unwrap_or_else(|| {
+                            context_compaction::AgentThresholds::from_defaults(&defaults)
+                        })
+                        .apply(&defaults, limits.as_ref())
+                });
+                let mut compaction_config = match applied {
                     Ok(config) => config,
+                    // A model whose window or row no longer holds the agent's tail and summary
+                    // pauses with a clear message (D18).
                     Err(_) => {
                         run["status"] = json!("paused");
-                        run["error"] =
-                            json!("Invalid agent compaction thresholds; review Identity settings");
+                        run["error"] = json!(format!(
+                            "Compaction settings do not fit {}: the verbatim tail plus the summary \
+                             allowance must stay below its summary trigger. An agent manager can \
+                             fix this on the agent's Model page; then resume",
+                            selection.model
+                        ));
                         app.save(&mut run).await?;
                         return Ok(());
                     }
                 };
                 // Thresholds count provider tokens: convert them with this model's measured ratio.
                 compaction_config.bytes_per_token = bytes_per_token(&run, &selection);
-                // A bridge that cannot fork its session cannot summarize itself, so its folds
-                // are System folds and are planned as such (including the System budget).
-                if compaction_config.summarizer == context_compaction::Summarizer::SameModel
-                    && selection.provider.is_bridge()
-                    && !selection.provider.bridge_forks()
-                {
-                    compaction_config.summarizer = context_compaction::Summarizer::System;
+                // The row's cache timeout wins over the model's provider setting.
+                let timeout = Duration::from_secs(
+                    60 * row.cache_timeout_minutes.unwrap_or_else(|| {
+                        webagent_models::providers::cache_timeout_minutes(
+                            selection.provider,
+                            &selection.model,
+                        )
+                    }),
+                );
+                // CACHE WARMTH (D14-D16): whether this model made the chat's last call within
+                // its cache timeout. The chat's stored last call decides, since every loop process
+                // writes and reads it; without one this process's calls do, and a chat older than
+                // that record falls back to its other runs' last activity.
+                let model_key = super::cache_estimate::model_key(&selection.value());
+                let stored_call = app
+                    .store
+                    .get(&super::cache_estimate::stored_key(&sid))
+                    .await?;
+                let mut warmth = super::cache_estimate::decide(
+                    stored_call.as_ref(),
+                    &sid,
+                    &model_key,
+                    crate::now(),
+                    timeout,
+                );
+                if warmth == Warmth::Unknown {
+                    let last_at = app.store.last_other_run_at(&sid, &id).await?;
+                    warmth =
+                        match super::cache_estimate::stored_idle(last_at, crate::now(), timeout) {
+                            Some(reason) => Warmth::Lost(reason),
+                            None => Warmth::Cold,
+                        };
                 }
-                // SYSTEM-COMPACTION-BUDGET: cap automatic/manual folds by the
-                // current pinned System candidate, including after backup selection.
-                // Missing System still pauses only when compaction is needed.
-                if let Ok(system_run) = system_dispatch_run(&run) {
-                    let system_selection = provider::ProviderSelection::parse(
-                        &system_run["provider_selection"],
-                        X::default_model(),
-                    )?;
-                    compaction_config.system_input_budget = Some(
-                        config::Config::<C>::read(&app.runtime_path)?
-                            .context
-                            .ceiling(&system_selection)?
-                            .min(workflow_policy.max_context_bytes),
-                    );
+                // CACHE LOST: record the loss once; with the agent's setting on, Compaction folds
+                // before this model's first call (D15), then the reorder below clears it. A
+                // compaction-only run makes no model call, so it has no cache to lose.
+                if let Warmth::Lost(reason) = warmth {
+                    if run["cache_lost"].is_null() && run["compaction_only"] != true {
+                        run["cache_lost"] = json!({"reason":reason,"fold":fold_when_cache_lost});
+                    }
                 }
+                // SUMMARIZER (D14): the running model writes a summary only from its warm cache,
+                // when its row allows it and it can fork its own session; every other fold is
+                // the Compaction model's.
+                let self_summary = warmth == Warmth::Warm
+                    && row.summarizer == ModelSummarizer::SelfWithinCache
+                    && (!selection.provider.is_bridge() || selection.provider.bridge_forks());
                 // Project replay only: retain the original journal/input and live policy authority.
                 let retention_policy =
                     match crate::tool_output::effective(app.store.records(), &agent_id).await {
@@ -3448,9 +3536,9 @@ impl<
                         json!({"error":job["error"],"summarizer":job["summarizer"],
                             "mode":"background"}),
                     );
-                    // After a same-model failure the next summary uses System. A requested
-                    // fold (the agent's task fold, `/compact`) is queued again so System retries it
-                    // now; the user sees a failure only when System fails too.
+                    // After a failed self-summary the next summary is Compaction's. A requested
+                    // fold (the agent's task fold, `/compact`) is queued again so Compaction retries
+                    // it now; the user sees a failure only when Compaction fails too.
                     let same_model = job["summarizer"] == "self";
                     let request_key = background_compaction::request_key(&sid);
                     let retried = same_model
@@ -3473,7 +3561,8 @@ impl<
                     // keeps the count as it was.
                     let failures =
                         job["fork_failures"].as_u64().unwrap_or(0) + u64::from(job["fork"] == true);
-                    job = json!({"state":"idle","system_next":same_model,"fork_failures":failures});
+                    job = json!({"state":"idle","compaction_next":same_model,
+                        "fork_failures":failures});
                     app.store.put(&job_key, &job).await?;
                 }
                 // BACKGROUND COMPACTION RESULT: history is append-only, so the plan made at
@@ -3500,6 +3589,11 @@ impl<
                             outcome["summary"] = json!(summary);
                             compaction_result(&mut run, &step, outcome);
                             X::record_usage(&mut run, &json!({"usage": job["usage"]}));
+                            record_compaction_usage(
+                                &mut run,
+                                job["entry_id"].as_str().unwrap_or_default(),
+                                job["model"].as_str().unwrap_or_default(),
+                            );
                             Self::ledger_turn(&app, &access, &run).await;
                             run["input"] = json!(compacted);
                             run["tool_result_projection"]["rebase"] = json!(true);
@@ -3602,16 +3696,18 @@ impl<
                             // Only an agent operator may approve; anyone else's chat says
                             // an operator was notified through the staff message store.
                             let operator = agent_operator(&access);
+                            // The fix raises the trigger of the model this run is on (its row).
                             run["context_remedy"] = json!({"kind":"raise_compaction_trigger",
-                                "agent_id":agent_id,"from_tokens":assembly_compaction.trigger_tokens,
+                                "agent_id":agent_id,"entry_id":entry_id,"model":selection.model,
+                                "from_tokens":assembly_compaction.trigger_tokens,
                                 "to_tokens":to,"state":"proposed","operator_notified":!operator});
                             if !operator {
                                 if let Err(error) = notify_trigger_operators(
                                     app.store.records(),
                                     &run,
                                     &agent_id,
-                                    assembly_compaction.trigger_tokens,
-                                    to,
+                                    &selection.model,
+                                    (assembly_compaction.trigger_tokens, to),
                                 )
                                 .await
                                 {
@@ -3623,6 +3719,44 @@ impl<
                         app.save(&mut run).await?;
                         return Ok(());
                     }
+                };
+                // CACHE-LOST FOLD (D15): before this model's first call after its cache was lost,
+                // Compaction folds everything before the verbatim tail. It never counts as the
+                // run's one emergency fold (D17). With too little to fold, the history stays and
+                // the reorder below clears the loss.
+                let mut fold_reason = if context_limit_fold {
+                    "context_limit"
+                } else {
+                    "automatic"
+                };
+                // The fold is an optimization: without a usable Compaction model it is skipped and
+                // the reorder still runs (only a fold the history needs pauses for Compaction).
+                // A history already over the limit folds once, to the tail, not twice.
+                let cache_lost_fold = run["cache_lost"]["fold"] == true
+                    && !context_limit_fold
+                    && background_compaction::running(&sid).is_none()
+                    && role_dispatch_run(&run, ModelRole::Compaction).is_ok();
+                let assembled = match assembled {
+                    assembled if cache_lost_fold => {
+                        let history = retention_input
+                            .as_deref()
+                            .unwrap_or(run["input"].as_array().expect("run input is an array"));
+                        match (
+                            context_compaction::plan_command(history, &compaction_config),
+                            assembled,
+                        ) {
+                            (Ok(Some(plan)), _) => {
+                                fold_reason = "cache_lost";
+                                context_assembly::Prepared::Compact(plan)
+                            }
+                            (_, context_assembly::Prepared::Compact(plan)) => {
+                                fold_reason = "cache_lost";
+                                context_assembly::Prepared::Compact(plan)
+                            }
+                            (_, ready) => ready,
+                        }
+                    }
+                    assembled => assembled,
                 };
                 // At the ceiling a running summary is awaited
                 // instead of starting a second one; its result applies on the next pass.
@@ -3638,12 +3772,13 @@ impl<
                         continue;
                     }
                 }
-                // With the same-model setting, the hard limit first tries a fork (next pass);
-                // past even the model's own limit, or when the fork could not start, the System
-                // fold below is the only way on.
+                // While the running model may summarize itself (D14), the ceiling first tries a
+                // fork (next pass); past even the model's own limit, or when the fork could not
+                // start, the Compaction fold below is the only way on. A provider's context-limit
+                // rejection folds on Compaction at once: the running request no longer fits.
                 if matches!(assembled, context_assembly::Prepared::Compact(_))
-                    && compaction_config.summarizer == context_compaction::Summarizer::SameModel
-                    && (!selection.provider.is_bridge() || selection.provider.bridge_forks())
+                    && self_summary
+                    && fold_reason == "automatic"
                     && run["hard_limit_fork"].is_null()
                 {
                     drop(assembled);
@@ -3657,8 +3792,9 @@ impl<
                     if let Some(report) = assembly_diagnostic {
                         run["latest_context_assembly"] = report;
                     }
-                    // Compaction dispatches only its admission-pinned System role and backup cursor.
-                    let system_run = match system_dispatch_run(&run) {
+                    // A fold dispatches only the admission-pinned Compaction role and its own
+                    // backup cursor; without a usable Compaction model the run pauses (D8, D12).
+                    let compaction = match CompactionCall::of(&run, X::default_model()) {
                         Ok(value) => value,
                         Err(error) => {
                             run["status"] = json!("paused");
@@ -3675,15 +3811,17 @@ impl<
                             return Ok(());
                         }
                     };
-                    let selection = provider::ProviderSelection::parse(
-                        &system_run["provider_selection"],
-                        X::default_model(),
-                    )?;
+                    let CompactionCall {
+                        run: compaction_run,
+                        selection,
+                        entry_id: compaction_entry,
+                        effort: compaction_effort,
+                    } = compaction;
                     let summary_source = app.dedup_summary_source(&run, &plan.source).await?;
-                    // The System prompt carries the source, so keep it inside the model window:
-                    // shorten tool outputs further than the planner's app-wide cap allowed.
+                    // The Compaction prompt carries the source, so keep it inside that model's
+                    // window: shorten tool outputs further than the planner's app-wide cap allowed.
                     let summary_context = config::Config::<C>::read(&app.runtime_path)?.context;
-                    let system_instructions = provider::Provider::instructions_for_snapshot(
+                    let summary_instructions = provider::Provider::instructions_for_snapshot(
                         provider::DEFAULT_INSTRUCTIONS,
                         crate::ports::AgentMetadata::root(app.store.records()),
                         app.abilities.source_root(),
@@ -3692,7 +3830,7 @@ impl<
                         .ceiling(&selection)?
                         .min(workflow_policy.max_context_bytes);
                     let budget = ceiling
-                        .saturating_sub(system_instructions.len())
+                        .saturating_sub(summary_instructions.len())
                         .saturating_sub(
                             compaction_config.token_bytes(compaction_config.summary_tokens),
                         )
@@ -3711,8 +3849,8 @@ impl<
                             if prompt.len() <= budget {
                                 prompt
                             } else {
-                                // The System prompt carries the source; shorten tool outputs to
-                                // the model's window instead of letting the provider reject it.
+                                // The Compaction prompt carries the source; shorten tool outputs
+                                // to its window instead of letting the provider reject it.
                                 let mut prompt_config = compaction_config.clone();
                                 prompt_config.max_source_bytes =
                                     prompt_config.max_source_bytes.min(budget);
@@ -3737,18 +3875,19 @@ impl<
                             return Ok(());
                         }
                     };
-                    // Validate the exact summary envelope against System, including on a backup retry.
+                    // Validate the exact summary envelope against Compaction, including on a backup
+                    // retry.
                     let summary_input = vec![json!({"role":"user","content":prompt})];
                     let validation = validate_system_summary_input(
                         &summary_context,
                         &selection,
                         &summary_input,
-                        &system_instructions,
+                        &summary_instructions,
                         workflow_policy.max_context_bytes,
                     );
                     let summary_request = context_input::Request {
                         history: &summary_input,
-                        base: &system_instructions,
+                        base: &summary_instructions,
                         guidance: "",
                         schemas: &[],
                         contributions: &[],
@@ -3791,8 +3930,8 @@ impl<
                         &mut run,
                         format!("{compaction_step}:call"),
                         json!({"type":"compaction_call","model":selection.model,
-                            "input_bytes":input_bytes,"reason":"automatic","mode":"hard_limit",
-                            "summarizer":"system","fork":false}),
+                            "input_bytes":input_bytes,"reason":fold_reason,"mode":"hard_limit",
+                            "summarizer":"compaction","fork":false}),
                     );
                     app.save(&mut run).await?;
                     let summary_output =
@@ -3806,13 +3945,14 @@ impl<
                         tokens_for(summary_prompt_bytes, &compaction_config),
                         summary_output,
                     );
-                    let prepared_system = match crate::provider::CallDraft::new(
+                    let prepared_summary = match crate::provider::CallDraft::new(
                         &selection,
                         summary_input,
                         Vec::new(),
                         &sid,
-                        &system_instructions,
+                        &summary_instructions,
                     )
+                    .with_reasoning_effort(compaction_effort.as_deref())
                     .with_output_cap(Some(summary_cap))
                     .prepare(
                         crate::ports::AgentMetadata::root(app.store.records()),
@@ -3839,7 +3979,7 @@ impl<
                         }
                     };
                     drop(_guard);
-                    let tokens = match app.tokens_for(&selection, &system_run).await {
+                    let tokens = match app.tokens_for(&selection, &compaction_run).await {
                         Ok(value) => value,
                         Err(error) => {
                             let _guard = app.handles.gate.lock().await;
@@ -3850,7 +3990,11 @@ impl<
                                     &compaction_step,
                                     json!({"error": error.to_string()}),
                                 );
-                                app.trusted_model_failure(&mut run, &error, true)?;
+                                app.trusted_model_failure(
+                                    &mut run,
+                                    &error,
+                                    Some(ModelRole::Compaction),
+                                )?;
                                 app.save(&mut run).await?;
                             }
                             return Ok(());
@@ -3882,7 +4026,7 @@ impl<
                         return Ok(());
                     }
                     if !app
-                        .run_model_authorized(&system_dispatch_run(&current)?)
+                        .run_model_authorized(&role_dispatch_run(&current, ModelRole::Compaction)?)
                         .await
                     {
                         compaction_result(
@@ -3942,7 +4086,8 @@ impl<
                         }
                         return Ok(());
                     }
-                    app.run_candidate(&system_dispatch_run(&current)?).await?;
+                    app.run_candidate(&role_dispatch_run(&current, ModelRole::Compaction)?)
+                        .await?;
                     if !app
                         .source_fence()
                         .is_ok_and(|key| key == prepared_source_fence)
@@ -3960,9 +4105,9 @@ impl<
                     let mut completion = Box::pin(async {
                         let tokens = &tokens;
                         let cancel = cancel.clone();
-                        let ready = prepared_system
+                        let ready = prepared_summary
                             .bind_credentials(tokens, &cancel)?
-                            .with_response_start(response_start(&system_run));
+                            .with_response_start(response_start(&compaction_run));
                         app.provider.dispatch(ready, sender, cancel).await
                     });
                     let mut immediate = None;
@@ -3995,7 +4140,10 @@ impl<
                     if run["generation"] != generation || status(&run) != "running" {
                         return Ok(());
                     }
-                    if !app.run_model_authorized(&system_dispatch_run(&run)?).await {
+                    if !app
+                        .run_model_authorized(&role_dispatch_run(&run, ModelRole::Compaction)?)
+                        .await
+                    {
                         compaction_result(
                             &mut run,
                             &compaction_step,
@@ -4026,12 +4174,13 @@ impl<
                             &compaction_step,
                             json!({"error": error.to_string()}),
                         );
-                        app.trusted_model_failure(&mut run, error, true)?;
+                        app.trusted_model_failure(&mut run, error, Some(ModelRole::Compaction))?;
                         app.save(&mut run).await?;
                         return Ok(());
                     }
                     if let Ok(value) = &response {
                         X::record_usage(&mut run, value);
+                        record_compaction_usage(&mut run, &compaction_entry, &selection.model);
                         Self::ledger_turn(&app, &access, &run).await;
                     }
                     let summary = response.ok().and_then(|value| {
@@ -4085,6 +4234,10 @@ impl<
                     // event and session checkpoint under its existing ownership fences.
                     // Original interactions stay intact; continue reassembles before dispatch.
                     compaction_result(&mut run, &compaction_step, json!({"summary": summary}));
+                    // Any fold done while the cache was lost is that loss's fold: no second one.
+                    if run["cache_lost"]["fold"] == true {
+                        run["cache_lost"]["fold"] = json!(false);
+                    }
                     run["input"] = json!(compacted);
                     run["tool_result_projection"]["rebase"] = json!(true);
                     context_accounting.reset();
@@ -4340,6 +4493,12 @@ impl<
                         envelope_bytes,
                         ceiling: model_ceiling,
                         fork_failures: job["fork_failures"].as_u64().unwrap_or(0),
+                        // `system_next`: the same flag in jobs stored before Compaction (read for
+                        // one release).
+                        self_summary: self_summary
+                            && job["compaction_next"] != true
+                            && job["system_next"] != true,
+                        entry_id: &entry_id,
                     };
                     Self::start_background_compaction(
                         &app,
@@ -4358,7 +4517,7 @@ impl<
                     .await?;
                 }
                 // A hard-limit fork holds the main call until its summary is done; it applies
-                // on the next pass. When it did not start, the next pass uses the System fold.
+                // on the next pass. When it did not start, the next pass uses the Compaction fold.
                 if hard_limit_fork {
                     run["hard_limit_fork"] = Value::Null;
                     if let Some(mut finished) = background_compaction::running(&sid) {
@@ -4370,7 +4529,7 @@ impl<
                             _ = finished.wait_for(|done| *done) => {}
                         }
                     } else {
-                        run["hard_limit_fork"] = json!("system");
+                        run["hard_limit_fork"] = json!("compaction");
                         app.save(&mut run).await?;
                     }
                     continue;
@@ -4441,41 +4600,39 @@ impl<
                         Err(error) => return Err(error),
                     }
                 }
-                // MAJOR REORDER: once the provider cache is gone (idle past the model's cache
-                // timeout, or changed tool definitions) moving things costs nothing, so the
-                // retained rows ahead of the blocks go to the instructions before this call.
-                let timeout = Duration::from_secs(
-                    60 * cache_timeout_override.unwrap_or_else(|| {
-                        webagent_models::providers::cache_timeout_minutes(
-                            selection.provider,
-                            &selection.model,
-                        )
-                    }),
-                );
-                let mut reason = super::cache_estimate::reorder_reason(&sid, &schemas, timeout);
-                // A restart forgets the last call, so the run's first pass judges idleness
-                // from the session's stored activity; once only, so a reorder cannot repeat.
-                if reason.is_none()
-                    && !super::cache_estimate::known(&sid)
-                    && run["restart_idle_checked"] != json!(true)
-                {
-                    run["restart_idle_checked"] = json!(true);
-                    let last_at = app.store.last_other_run_at(&sid, &id).await?;
-                    reason = super::cache_estimate::stored_idle(last_at, crate::now(), timeout);
-                }
+                // MAJOR REORDER: once the provider cache is gone (the model idle past its cache
+                // timeout, another model taking over, or changed tool definitions) moving things
+                // costs nothing, so the retained rows ahead of the blocks go to the instructions
+                // before this call.
+                let reason = match run["cache_lost"]["reason"].as_str() {
+                    Some(reason) => Some(reason.to_owned()),
+                    None => super::cache_estimate::tools_changed(&sid, &model_key, &schemas)
+                        .then(|| "tools".to_owned()),
+                };
                 if let Some(reason) = reason {
                     let input = run["input"].as_array().cloned().unwrap_or_default();
                     run["input"] = json!(context_compaction::reorder(&input, &compaction_config));
                     run["tool_result_projection"]["rebase"] = json!(true);
+                    run["cache_lost"] = Value::Null;
                     context_accounting.reset();
-                    super::cache_estimate::forget(&sid);
-                    super::cache_estimate::log_reorder(&sid, &id, reason);
-                    // No cache is left to lose, so a run on an alias tries its first model again.
-                    if super::failure::first_model_again(&mut run) {
+                    super::cache_estimate::log_reorder(&sid, &id, &reason);
+                    // No cache is left to lose, so a run on an alias tries its first model again;
+                    // a switch has just moved the run to the model it is on.
+                    if reason != "switch" && super::failure::first_model_again(&mut run) {
                         app.store
                             .put(&super::failure::stick_key(&sid), &Value::Null)
                             .await?;
                     }
+                    // The next call, on the model the run is now on, starts a fresh comparison and
+                    // cold, with no loss pending, in this process and in the stored record.
+                    let next_model = super::cache_estimate::model_key(&run["provider_selection"]);
+                    super::cache_estimate::reset(&sid, &next_model);
+                    app.store
+                        .put(
+                            &super::cache_estimate::stored_key(&sid),
+                            &super::cache_estimate::stored_reset(&next_model),
+                        )
+                        .await?;
                     app.store
                         .save_run_observed(
                             &mut run,
@@ -4559,7 +4716,7 @@ impl<
                         let _guard = app.handles.gate.lock().await;
                         let mut run = app.run(&id).await?;
                         if run["generation"] == generation && status(&run) == "running" {
-                            app.trusted_model_failure(&mut run, &error, false)?;
+                            app.trusted_model_failure(&mut run, &error, None)?;
                             app.save(&mut run).await?;
                         }
                         drop(_guard);
@@ -4710,7 +4867,7 @@ impl<
                 current["promotion_mode"] = json!(promotion_mode);
                 // Recorded at dispatch so the response's provider cache figures sit beside it.
                 current["usage"]["cache_estimate"] =
-                    super::cache_estimate::observe(&sid, fingerprint);
+                    super::cache_estimate::observe(&sid, &model_key, fingerprint);
                 app.save(&mut current).await?;
                 if !app
                     .source_fence()
@@ -4835,7 +4992,7 @@ impl<
                             drop(_guard);
                             continue;
                         } else {
-                            app.trusted_model_failure(&mut run, &error, false)?;
+                            app.trusted_model_failure(&mut run, &error, None)?;
                         }
                         let payload = json!({"run_id":id,
                         "failover_state":run["failover_state"],"error":run["error"]});
@@ -4853,6 +5010,13 @@ impl<
                         Self::ledger_turn(&app, &access, &run).await;
                         super::cache_estimate::log_call(&sid, &id, &run);
                         super::cache_estimate::reply_received(&sid);
+                        // The chat's last model call, kept across restarts (D16).
+                        app.store
+                            .put(
+                                &super::cache_estimate::stored_key(&sid),
+                                &super::cache_estimate::stored_call(&model_key, crate::now()),
+                            )
+                            .await?;
                         let usage_row = super::cache_estimate::activity_item(&run);
                         compaction_activity(
                             &mut run,
@@ -5184,6 +5348,71 @@ struct BackgroundRequest<'a> {
     ceiling: usize,
     /// Failed bridge forks in a row for this session (reset by a finished summary).
     fork_failures: u64,
+    /// The running model may write this summary from its warm cache (D14).
+    self_summary: bool,
+    /// The running model's roster entry, under which its own summaries' usage counts.
+    entry_id: &'a str,
+}
+
+/// The Compaction model's next call for a fold: the dispatch view of the run on that role's
+/// admission-pinned plan and cursor, its provider selection and roster entry, and the effort
+/// it runs at: its row's default effort, else the provider's (D13).
+struct CompactionCall {
+    run: Value,
+    selection: provider::ProviderSelection,
+    entry_id: String,
+    effort: Option<String>,
+}
+
+impl CompactionCall {
+    /// The call for `run`'s pinned Compaction plan; an error names a missing Compaction model.
+    fn of(run: &Value, default_model: &str) -> Result<Self> {
+        let dispatch = role_dispatch_run(run, ModelRole::Compaction)?;
+        let selection =
+            provider::ProviderSelection::parse(&dispatch["provider_selection"], default_model)?;
+        let index = dispatch["failover_state"]["candidate_index"]
+            .as_u64()
+            .unwrap_or(0) as usize;
+        let candidate = &dispatch["selection_plan"]["candidates"][index];
+        let effort = webagent_models::providers::supported(
+            selection.provider,
+            &selection.model,
+            candidate["default_effort"].as_str(),
+        );
+        Ok(Self {
+            entry_id: candidate["entry_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            run: dispatch,
+            selection,
+            effort,
+        })
+    }
+}
+
+/// Count a compaction call's usage, just recorded as the run's latest, under the model that
+/// ran it as well (D19): `compaction_usage` holds each model's share of the run's total, so
+/// the usage chart shows it under that model, marked as compaction.
+fn record_compaction_usage(run: &mut Value, entry_id: &str, model: &str) {
+    let latest = run["usage"]["latest"].clone();
+    let key = if entry_id.is_empty() { model } else { entry_id };
+    let row = &mut run["compaction_usage"][key];
+    row["entry_id"] = json!(entry_id);
+    row["model"] = json!(model);
+    for field in [
+        "input_tokens",
+        "output_tokens",
+        "cached_input_tokens",
+        "cache_write_tokens",
+    ] {
+        let total = row[field].as_u64().unwrap_or(0);
+        row[field] = json!(total.saturating_add(latest[field].as_u64().unwrap_or(0)));
+    }
+    row["calls"] = json!(row["calls"].as_u64().unwrap_or(0) + 1);
+    if let Some(cost) = latest["cost_usd"].as_f64() {
+        row["known_cost_usd"] = json!(row["known_cost_usd"].as_f64().unwrap_or(0.0) + cost);
+    }
 }
 
 /// One background summary to start: its plan, the private message a same-model fork adds,

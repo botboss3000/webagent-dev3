@@ -439,17 +439,17 @@ fn trusted_model_failure(
     store: &Store,
     run: &mut Value,
     error: &anyhow::Error,
-    system: bool,
+    role: Option<model_selection::ModelRole>,
 ) -> Result<()> {
     webagent_engine::runtime::failure::trusted_model_failure(
         &diagnostics::EngineModelDiagnostics,
         store,
         run,
         error,
-        system,
+        role,
     )
 }
-// Compaction has its own pinned System cursor. Failover must never rewrite the chat role.
+// System calls have their own pinned cursor. Failover must never rewrite the chat role.
 fn system_dispatch_run(run: &Value) -> Result<Value> {
     webagent_engine::runtime::failure::system_dispatch_run(run)
 }

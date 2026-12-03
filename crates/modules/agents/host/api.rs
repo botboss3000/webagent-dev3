@@ -148,10 +148,9 @@ async fn identity_get(
     let effective = override_settings
         .clone()
         .unwrap_or_else(|| crate::context_compaction::AgentThresholds::from_defaults(&defaults));
-    // Absent agent ceiling or summarizer means the app's.
-    let ceiling = effective.ceiling_tokens.unwrap_or(defaults.ceiling());
-    let summarizer = effective.summarizer.unwrap_or(defaults.summarizer);
-    let compaction_valid = effective.apply(&defaults).is_ok();
+    // Each model's trigger, ceiling, output allowance, cache timeout and summarizer are its
+    // Model page row; Identity keeps only the agent-wide settings.
+    let compaction_valid = effective.planning(&defaults).is_ok();
     let tool_output_defaults = crate::tool_output::Policy::live()?;
     let tool_output_override = crate::tool_output::agent_override(&store, &id).await?;
     let tool_output_overridden = tool_output_override.is_some();
@@ -170,7 +169,7 @@ async fn identity_get(
     // The default publishing guidance, which an agent's own guidance replaces.
     Ok(Json(
         json!({"member_access":store.access_repository().member_access(&id).await?,"owner_limits":owner_limits(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"capability_levels":store.capability_levels(&id).await?,"shared_chat":crate::shared_chat::policy(&store,&id).await?,"manager_incoming_message":manager,"closing_message":closing,"voice_output":voice_output.to_value(),"voice_catalog":webagent_media::speech::voice_catalog(),"dictation_cleanup_default":webagent_media::settings::VoiceSettings::live().dictation.editor,"closing_protocol":{"flags":closing_protocol.agent_flags(),"notification_target_words":closing_protocol.notification.target_words},"message_visibility":{"mode":settings.mode},"execution_modes":config["execution_modes"],"default_execution_mode":config["default_execution_mode"],"id":id,"name":owned["name"],"avatar_color":owned["avatar_color"],
-        "compaction_thresholds":{"trigger_tokens":effective.trigger_tokens,"tail_tokens":effective.tail_tokens,"ceiling_tokens":ceiling,"summarizer":summarizer,"output_tokens":effective.output_tokens,"summary_tokens":effective.summary_tokens,"max_source_bytes":effective.max_source_bytes,"max_summary_bytes":effective.max_summary_bytes,"summary_reserve_bytes":effective.summary_reserve_bytes,"merge_tokens":effective.merge_tokens,"min_fold_tokens":effective.min_fold_tokens,"tool_result_preview_bytes":effective.tool_result_preview_bytes,"cache_timeout_minutes":effective.cache_timeout_minutes,"keep_alive":effective.keep_alive,"fold_tasks_retained":effective.fold_tasks_retained},
+        "compaction_thresholds":{"tail_tokens":effective.tail_tokens,"summary_tokens":effective.summary_tokens,"max_source_bytes":effective.max_source_bytes,"max_summary_bytes":effective.max_summary_bytes,"summary_reserve_bytes":effective.summary_reserve_bytes,"merge_tokens":effective.merge_tokens,"min_fold_tokens":effective.min_fold_tokens,"tool_result_preview_bytes":effective.tool_result_preview_bytes,"keep_alive":effective.keep_alive,"fold_tasks_retained":effective.fold_tasks_retained},
         "compaction_defaults":{"trigger_tokens":defaults.trigger_tokens,"tail_tokens":defaults.tail_tokens,"summary_tokens":defaults.summary_tokens,"max_source_bytes":defaults.max_source_bytes,"max_summary_bytes":defaults.max_summary_bytes,"summary_reserve_bytes":defaults.summary_reserve_bytes,"merge_tokens":defaults.merge_tokens,"min_fold_tokens":defaults.min_fold_tokens,"tool_result_preview_bytes":defaults.tool_result_preview_bytes,"output_tokens":defaults.output_tokens,"ceiling_tokens":defaults.ceiling(),"summarizer":defaults.summarizer},
         "tool_result_deduplication":crate::tool_output::dedup_policy(&store,&id).await?,"tool_output_policy":tool_output_policy,"tool_output_defaults":tool_output_defaults,
         "tool_output_overridden":tool_output_overridden,"tool_output_eligible_tools":tool_output_eligible_tools,
@@ -351,9 +350,9 @@ async fn identity_put(
         thresholds.fold_when_cache_lost =
             metadata["compaction_thresholds"]["fold_when_cache_lost"] != false;
         let defaults = crate::context_compaction::Config::read(&app.compaction_config_path)?;
-        thresholds.apply(&defaults).map_err(|_| {
-            crate::bad("Invalid compaction thresholds: tail plus summary must be below trigger")
-        })?;
+        thresholds
+            .planning(&defaults)
+            .map_err(|_| crate::bad("Invalid compaction settings"))?;
         metadata["compaction_thresholds"] =
             serde_json::to_value(thresholds).map_err(anyhow::Error::from)?;
     } else if body.reset_compaction_thresholds == Some(true) {
@@ -445,34 +444,22 @@ async fn identity_put(
     identity_get(State(app.clone()), Extension(identity), Path(id)).await
 }
 
-/// Raise one agent's compaction trigger (and an agent ceiling below it) to at least `tokens`
-/// after an operator approved the fix in chat. The caller checks operator authority; the
-/// app-wide defaults never change.
-pub(crate) async fn raise_compaction_trigger(
+/// The agent's agent-wide compaction settings as stored (blank values are the app file's),
+/// which each model's row must fit.
+pub(crate) async fn agent_compaction(
     app: &App,
     id: &str,
-    tokens: usize,
-) -> Result<crate::context_compaction::AgentThresholds, ApiError> {
-    update_compaction_thresholds(app, id, |stored, defaults| {
-        let mut thresholds = if stored.is_object() {
-            serde_json::from_value(stored.clone()).map_err(anyhow::Error::from)?
-        } else {
-            crate::context_compaction::AgentThresholds::from_defaults(defaults)
-        };
-        thresholds.trigger_tokens = thresholds.trigger_tokens.max(tokens);
-        thresholds.ceiling_tokens = thresholds.ceiling_tokens.map(|c| c.max(tokens));
-        thresholds.apply(defaults).map_err(|_| {
-            crate::bad("Invalid compaction thresholds: tail plus summary must be below trigger")
-        })?;
-        *stored = serde_json::to_value(&thresholds).map_err(anyhow::Error::from)?;
-        Ok(thresholds)
-    })
-    .await
+) -> anyhow::Result<webagent_models::compaction::AgentCompaction> {
+    let store = app.store.for_agent(id).await?;
+    Ok(crate::context_compaction::agent_thresholds(&store, id)
+        .await?
+        .map(|thresholds| thresholds.agent_wide())
+        .unwrap_or_default())
 }
 
-/// Store the agent-wide compaction settings a Model page Publish carries, keeping the
-/// per-model values the run loop still reads from the same record. Returns the record as it
-/// was (null when the agent had none), so a Publish whose roster write fails can restore it.
+/// Store the agent-wide compaction settings a Model page Publish carries. Returns the record
+/// as it was (null when the agent had none), so a Publish whose roster write fails can
+/// restore it.
 /// An agent without stored thresholds and with all-blank settings stays without. The caller
 /// checks manager authority.
 pub(crate) async fn publish_compaction_settings(
@@ -490,12 +477,10 @@ pub(crate) async fn publish_compaction_settings(
             crate::context_compaction::AgentThresholds::from_defaults(defaults)
         };
         thresholds.set_agent_wide(settings, defaults);
-        thresholds.apply(defaults).map_err(|_| {
-            crate::bad(
-                "Invalid compaction settings: the verbatim tail plus the summary allowance must \
-                 be below the agent's summary trigger",
-            )
-        })?;
+        // How the tail and summary fit each model's trigger is a publish check of its row.
+        thresholds
+            .planning(defaults)
+            .map_err(|_| crate::bad("Invalid compaction settings"))?;
         *stored = serde_json::to_value(&thresholds).map_err(anyhow::Error::from)?;
         Ok(previous)
     })
@@ -1325,9 +1310,8 @@ mod tests {
         .unwrap();
         assert_eq!(before["compaction_overridden"], false);
         let defaults = &before["compaction_defaults"];
-        let trigger = defaults["trigger_tokens"].as_u64().unwrap() as usize + 1000;
-        let tail = defaults["tail_tokens"].as_u64().unwrap() as usize;
-        let update = |revision, trigger, tail| IdentityUpdate {
+        let tail = defaults["tail_tokens"].as_u64().unwrap() as usize + 1000;
+        let update = |revision, tail| IdentityUpdate {
             member_access: None,
             tool_result_deduplication: None,
             shared_chat: None,
@@ -1342,22 +1326,11 @@ mod tests {
             voice_output: None,
             manager_incoming_message: None,
             compaction_thresholds: Some(crate::context_compaction::AgentThresholds {
-                trigger_tokens: trigger,
                 tail_tokens: tail,
-                ceiling_tokens: None,
-                summarizer: None,
-                output_tokens: None,
-                summary_tokens: None,
-                max_source_bytes: None,
-                max_summary_bytes: None,
-                summary_reserve_bytes: None,
-                merge_tokens: None,
-                min_fold_tokens: None,
-                tool_result_preview_bytes: None,
-                cache_timeout_minutes: None,
-                keep_alive: None,
                 fold_tasks_retained: Some(1),
-                fold_when_cache_lost: true,
+                ..crate::context_compaction::AgentThresholds::from_defaults(
+                    &crate::context_compaction::Config::read(&app.compaction_config_path).unwrap(),
+                )
             }),
             tool_output_policy: None,
             reset_tool_output_policy: None,
@@ -1368,15 +1341,17 @@ mod tests {
             State(app.clone()),
             Extension(identity.clone()),
             Path("shared_default".into()),
-            Json(update(revision, trigger, tail)),
+            Json(update(revision, tail)),
         )
         .await
         .unwrap();
         assert_eq!(saved["compaction_overridden"], true);
         assert_eq!(
-            saved["compaction_thresholds"]["trigger_tokens"].as_u64(),
-            Some(trigger as u64)
+            saved["compaction_thresholds"]["tail_tokens"].as_u64(),
+            Some(tail as u64)
         );
+        // Per-model values are each model's Model page row, not Identity's.
+        assert!(saved["compaction_thresholds"]["trigger_tokens"].is_null());
         // The Identity page shows the saved Fold boundary.
         assert_eq!(saved["compaction_thresholds"]["fold_tasks_retained"], 1);
         let store = app.store.for_agent("shared_default").await.unwrap();
@@ -1385,29 +1360,26 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-        assert_eq!(override_settings.trigger_tokens, trigger);
+        assert_eq!(override_settings.tail_tokens, tail);
         assert_eq!(
             identity_put(
                 State(app.clone()),
                 Extension(identity.clone()),
                 Path("shared_default".into()),
-                Json(update(revision, trigger, tail))
+                Json(update(revision, tail))
             )
             .await
             .unwrap_err()
             .0,
             StatusCode::CONFLICT
         );
+        // An empty verbatim tail is refused.
         assert_eq!(
             identity_put(
                 State(app.clone()),
                 Extension(identity.clone()),
                 Path("shared_default".into()),
-                Json(update(
-                    saved["revision"].as_i64().unwrap(),
-                    trigger,
-                    trigger
-                ))
+                Json(update(saved["revision"].as_i64().unwrap(), 0))
             )
             .await
             .unwrap_err()
@@ -1415,7 +1387,7 @@ mod tests {
             StatusCode::BAD_REQUEST
         );
         // "Use app defaults" drops the override.
-        let mut reset = update(saved["revision"].as_i64().unwrap(), trigger, tail);
+        let mut reset = update(saved["revision"].as_i64().unwrap(), tail);
         reset.compaction_thresholds = None;
         reset.reset_compaction_thresholds = Some(true);
         let Json(restored) = identity_put(
@@ -1439,11 +1411,7 @@ mod tests {
                 State(app.clone()),
                 Extension(json!({"_user_id":outsider})),
                 Path("shared_default".into()),
-                Json(update(
-                    saved["revision"].as_i64().unwrap(),
-                    trigger + 1000,
-                    tail
-                ))
+                Json(update(saved["revision"].as_i64().unwrap(), tail + 1000))
             )
             .await
             .unwrap_err()

@@ -378,6 +378,9 @@ impl<
                     tokio::spawn(async move {
                         let response = app.keep_alive_ping(&session, &saved).await;
                         log_ping(&session, &run_id, visit, &response);
+                        if response.is_ok() {
+                            app.keep_alive_warmed(&session, &saved).await;
+                        }
                         // A bridge that cannot fork the chat (no harness session yet, or the
                         // chat's request has since changed) would fail every later ping too.
                         if let Err(error) = &response {
@@ -405,6 +408,18 @@ impl<
             self.store.delete(&key).await?;
         }
         Ok(())
+    }
+
+    /// A ping that answered kept its model's cache warm: it counts as the chat's last call, in
+    /// this process and in the stored record every loop process reads (D16).
+    async fn keep_alive_warmed(&self, session: &str, saved: &Value) {
+        let model = super::cache_estimate::model_key(&saved["selection"]);
+        super::cache_estimate::touch(session, &model);
+        let call = super::cache_estimate::stored_call(&model, crate::now());
+        let key = super::cache_estimate::stored_key(session);
+        if let Err(error) = self.store.put(&key, &call).await {
+            tracing::warn!(session_id = %session, error = %error, "keep-alive warmth not stored");
+        }
     }
 
     /// Send one ping; a bridge answers from a fork of the chat's session.

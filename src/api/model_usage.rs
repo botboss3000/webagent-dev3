@@ -81,12 +81,24 @@ async fn collect(
             }
         }
         let view = store.unseal(&raw)?;
-        let usage = webagent_usage::public(&view["usage"]);
+        let mut usage = webagent_usage::public(&view["usage"]);
         if !usage.is_object() {
             continue;
         }
+        let at = view["updated_at"].as_i64().unwrap_or(updated_at);
+        // Compaction calls count under the model that ran them, marked as compaction (D19).
+        for share in compaction_shares(&view["compaction_usage"], &mut usage) {
+            samples.push(Sample {
+                at,
+                session: session.clone(),
+                agent: agent_id.clone(),
+                entry: share["entry_id"].as_str().unwrap_or("").to_owned(),
+                model: share["model"].as_str().unwrap_or("").to_owned(),
+                usage: share,
+            });
+        }
         samples.push(Sample {
-            at: view["updated_at"].as_i64().unwrap_or(updated_at),
+            at,
             session,
             agent: agent_id.clone(),
             entry: view["model"]["entry_id"].as_str().unwrap_or("").to_owned(),
@@ -95,6 +107,65 @@ async fn collect(
         });
     }
     Ok(())
+}
+
+/// The run's compaction usage per model (its view's `compaction_usage`) as usage marked
+/// `compaction`, taken out of the run's own `usage` so nothing counts twice.
+fn compaction_shares(
+    compaction: &serde_json::Value,
+    usage: &mut serde_json::Value,
+) -> Vec<serde_json::Value> {
+    let mut shares = Vec::new();
+    for row in compaction
+        .as_object()
+        .into_iter()
+        .flat_map(|rows| rows.values())
+    {
+        let mut share = serde_json::json!({"entry_id":row["entry_id"],"model":row["model"],
+            "compaction":true});
+        for field in [
+            "input_tokens",
+            "output_tokens",
+            "cached_input_tokens",
+            "cache_write_tokens",
+        ] {
+            let tokens = row[field].as_u64().unwrap_or(0);
+            share[field] = serde_json::json!(tokens);
+            usage[field] =
+                serde_json::json!(usage[field].as_u64().unwrap_or(0).saturating_sub(tokens));
+        }
+        let cost = row["known_cost_usd"].as_f64().unwrap_or(0.0);
+        share["known_cost_usd"] = serde_json::json!(cost);
+        if let Some(total) = usage["known_cost_usd"].as_f64() {
+            usage["known_cost_usd"] = serde_json::json!((total - cost).max(0.0));
+        }
+        shares.push(share);
+    }
+    shares
+}
+
+#[cfg(test)]
+mod compaction_share_tests {
+    use super::compaction_shares;
+    use serde_json::json;
+
+    #[test]
+    fn compaction_usage_moves_to_the_model_that_ran_it() {
+        let mut usage = json!({"input_tokens":1000,"output_tokens":100,
+            "cached_input_tokens":0,"cache_write_tokens":0,"known_cost_usd":1.0});
+        let rows = json!({"flash":{"entry_id":"flash","model":"deepseek-flash","calls":1,
+            "input_tokens":400,"output_tokens":40,"cached_input_tokens":0,
+            "cache_write_tokens":0,"known_cost_usd":0.25}});
+        let shares = compaction_shares(&rows, &mut usage);
+        assert_eq!(shares.len(), 1);
+        assert_eq!(shares[0]["model"], "deepseek-flash");
+        assert_eq!(shares[0]["compaction"], true);
+        assert_eq!(shares[0]["input_tokens"], 400);
+        assert_eq!(usage["input_tokens"], 600);
+        assert_eq!(usage["output_tokens"], 60);
+        assert_eq!(usage["known_cost_usd"], 0.75);
+        assert!(compaction_shares(&serde_json::Value::Null, &mut usage).is_empty());
+    }
 }
 
 async fn respond(

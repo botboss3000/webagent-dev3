@@ -1,6 +1,17 @@
 //! Runtime acceptance tests: Context assembly, compaction, folds, mode guidance and lifetime-scoped memory.
 use super::*;
 
+/// Record `run`'s model as the chat's last call, just now: its cache is warm, so it writes
+/// its own summaries (D14).
+async fn warm_cache(app: &App, sid: &str, run: &Value) {
+    use webagent_engine::runtime::cache_estimate::{model_key, stored_call, stored_key};
+    let model = model_key(&run["provider_selection"]);
+    app.store
+        .put(&stored_key(sid), &stored_call(&model, now()))
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 /// Verify compaction preserves chat history, measures the dispatched envelope, and keeps call-scoped mode guidance outside durable history.
 async fn long_run_compacts_before_model_and_keeps_full_message_history() {
@@ -9,6 +20,9 @@ async fn long_run_compacts_before_model_and_keeps_full_message_history() {
     let config_path = app.compaction_config_path.clone();
     let mut config = context_compaction::Config::read(&config_path).unwrap();
     config.tail_tokens = 20000;
+    // Each summary's source must fit the Compaction model's window, which this fixture model
+    // does not publish; the agent's summary input limit keeps each fold within it.
+    config.max_source_bytes = 255_000;
     config.persist(&config_path).unwrap();
     let _saved = settings(State(app.clone()), Json(json!({"model":"summary-pinned"})))
         .await
@@ -166,6 +180,9 @@ async fn failed_context_summary_keeps_original_input_for_resume() {
     let config_path = app.compaction_config_path.clone();
     let mut config = context_compaction::Config::read(&config_path).unwrap();
     config.tail_tokens = 20000;
+    // Each summary's source must fit the Compaction model's window, which this fixture model
+    // does not publish; the agent's summary input limit keeps each fold within it.
+    config.max_source_bytes = 255_000;
     config.persist(&config_path).unwrap();
     let mock = Router::new().route(
         "/responses",
@@ -494,7 +511,7 @@ async fn completed_run_memory_is_scoped_and_frozen_for_next_message() {
 }
 
 #[tokio::test]
-async fn rolling_compaction_uses_explicit_system_model_and_persists_checkpoint() {
+async fn rolling_compaction_uses_the_compaction_model_and_persists_checkpoint() {
     use axum::routing::post;
     let (root, mut app) = fixture().await;
     let mut catalog = app.store.model_catalog().await.unwrap();
@@ -511,7 +528,7 @@ async fn rolling_compaction_uses_explicit_system_model_and_persists_checkpoint()
     let roster = catalog.agent_models.get_mut("shared_default").unwrap();
     roster.entry_ids.push("system-summary".into());
     roster.roles.insert(
-        model_selection::ModelRole::System,
+        model_selection::ModelRole::Compaction,
         model_selection::RoleAssignment::new("system-summary"),
     );
     app.store
@@ -532,14 +549,21 @@ async fn rolling_compaction_uses_explicit_system_model_and_persists_checkpoint()
         .save_agent_abilities(&visibility, revision)
         .await
         .unwrap();
-    config.trigger_tokens = 20_000;
-    // No background window: the summary runs on System before the main call.
-    config.ceiling_tokens = None;
     config.tail_tokens = 100;
     config.summary_tokens = 100;
-    // The explicit System model writes the summary: the setting picks that path.
-    config.summarizer = context_compaction::Summarizer::System;
     config.persist(&config_path).unwrap();
+    // No background window: the summary runs on Compaction before the main call, which the
+    // Standard model's row also asks for.
+    standard_compaction_row(
+        &app,
+        webagent_models::compaction::ModelCompaction {
+            trigger_tokens: Some(20_000),
+            ceiling_tokens: Some(20_000),
+            summarizer: webagent_models::compaction::ModelSummarizer::Compaction,
+            ..Default::default()
+        },
+    )
+    .await;
     let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
     let captured = requests.clone();
     let mock = Router::new().route("/responses", post(move |Json(body): Json<Value>| {
@@ -636,6 +660,182 @@ async fn rolling_compaction_uses_explicit_system_model_and_persists_checkpoint()
         .starts_with("compaction_")));
     server.abort();
 }
+/// D15: once the running model's cache is lost (idle past its cache timeout, or another model
+/// made the chat's last call), the Compaction model folds everything before the verbatim tail
+/// before the model's first call. It is not the run's emergency fold. With the agent's switch
+/// off, or no usable Compaction model, the history stays and only the reorder runs; a history
+/// already over the ceiling folds once, not twice.
+#[tokio::test]
+async fn a_lost_cache_folds_on_compaction_before_the_first_call() {
+    use axum::routing::post;
+    // (case, the agent's switch, a Compaction model appointed, history over the ceiling)
+    for (case, fold, appointed, over) in [
+        ("idle", true, true, false),
+        ("switch", true, true, false),
+        ("idle", false, true, false),
+        ("idle", true, false, false),
+        ("idle", true, true, true),
+    ] {
+        let (_root, mut app) = fixture().await;
+        let mut catalog = app.store.model_catalog().await.unwrap();
+        let standard_id = catalog.agent_models["shared_default"].roles
+            [&model_selection::ModelRole::Standard]
+            .entry_id
+            .clone();
+        let mut compaction = catalog.entries[&standard_id].clone();
+        compaction.id = "compaction-summary".into();
+        compaction.upstream_model = "compaction-summary-model".into();
+        compaction.revision = 1;
+        catalog.entries.insert(compaction.id.clone(), compaction);
+        let roster = catalog.agent_models.get_mut("shared_default").unwrap();
+        roster.entry_ids.push("compaction-summary".into());
+        if appointed {
+            roster.roles.insert(
+                model_selection::ModelRole::Compaction,
+                model_selection::RoleAssignment::new("compaction-summary"),
+            );
+        } else {
+            roster.roles.remove(&model_selection::ModelRole::Compaction);
+        }
+        app.store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+        // Over the ceiling: no background window, and a history past it needs a fold anyway.
+        // Only Base stays on, so the sent tool schemas stay small beside a 20k-token limit.
+        if over {
+            let mut visibility = app.store.agent_abilities().await.unwrap();
+            let revision = visibility["revision"].as_u64().unwrap();
+            for id in app.abilities.ids() {
+                if id != "base" {
+                    visibility["visibility"][id] = json!("off");
+                }
+            }
+            app.store
+                .save_agent_abilities(&visibility, revision)
+                .await
+                .unwrap();
+        }
+        let limit = over.then_some(20_000);
+        standard_compaction_row(
+            &app,
+            webagent_models::compaction::ModelCompaction {
+                cache_timeout_minutes: Some(5),
+                trigger_tokens: limit,
+                ceiling_tokens: limit,
+                ..Default::default()
+            },
+        )
+        .await;
+        let config_path = app.compaction_config_path.clone();
+        let mut config = context_compaction::Config::read(&config_path).unwrap();
+        config.tail_tokens = 100;
+        config.summary_tokens = 100;
+        config.min_fold_tokens = 100;
+        config.persist(&config_path).unwrap();
+        if !fold {
+            let store = app.store.for_agent("shared_default").await.unwrap();
+            let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
+                .bind("shared_default")
+                .fetch_one(&store.agent_pool)
+                .await
+                .unwrap();
+            let mut metadata = store.unseal_agent(&raw).unwrap();
+            metadata["compaction_thresholds"] =
+                json!({"tail_tokens":100,"fold_when_cache_lost":false});
+            sqlx::query("UPDATE agents SET metadata=? WHERE id=?")
+                .bind(store.seal_agent(&metadata).unwrap())
+                .bind("shared_default")
+                .execute(&store.agent_pool)
+                .await
+                .unwrap();
+        }
+        let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let captured = requests.clone();
+        let mock = Router::new().route("/responses", post(move |Json(body): Json<Value>| {
+            let captured = captured.clone();
+            async move {
+                let mut requests = captured.lock().await;
+                requests.push(body);
+                let text = if requests.len() == 1 { "Folded before the call" } else { "continued" };
+                let event = json!({"type":"response.completed","response":{"status":"completed",
+                    "output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}]}});
+                ([("content-type","text/event-stream")], format!("data: {event}\n\n"))
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, mock).await.unwrap();
+        });
+        app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
+        let sid = conversation(&app).await;
+        let id = queued(&app, &sid).await;
+        let mut run = app.run(&id).await.unwrap();
+        let old = "old ".repeat(if over { 30_000 } else { 4_000 });
+        run["input"] = json!([{"role":"user","content":old},
+            {"role":"assistant","content":"done"},{"role":"user","content":"latest"}]);
+        app.save(&mut run).await.unwrap();
+        // The chat's stored last call: this model an hour ago, or another model just now.
+        let own = webagent_engine::runtime::cache_estimate::model_key(&run["provider_selection"]);
+        let last = match case {
+            "idle" => webagent_engine::runtime::cache_estimate::stored_call(&own, now() - 3600),
+            _ => webagent_engine::runtime::cache_estimate::stored_call("deepseek/other", now()),
+        };
+        app.store
+            .put(
+                &webagent_engine::runtime::cache_estimate::stored_key(&sid),
+                &last,
+            )
+            .await
+            .unwrap();
+        running(&app, &id, "cache-lost").await;
+        execute_run(
+            app.clone(),
+            id.clone(),
+            "cache-lost".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let done = app.run(&id).await.unwrap();
+        assert_eq!(done["status"], "completed", "{case}: {}", done["error"]);
+        assert!(done["cache_lost"].is_null(), "{case}");
+        assert!(done["context_limit_folds"].is_null(), "{case}");
+        let requests = requests.lock().await;
+        let main = &catalog.entries[&standard_id].upstream_model;
+        if fold && appointed {
+            assert_eq!(done["compactions"], 1, "{case}");
+            assert_eq!(requests.len(), 2, "{case}");
+            assert_eq!(requests[0]["model"], "compaction-summary-model", "{case}");
+            assert_eq!(&requests[1]["model"], main, "{case}");
+            let activity = app.store.private_run_activity(&sid, &id, 0).await.unwrap();
+            let call = activity["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["kind"] == "compaction_call")
+                .cloned()
+                .unwrap();
+            assert_eq!(call["payload"]["reason"], "cache_lost", "{case}");
+            assert_eq!(call["payload"]["summarizer"], "compaction", "{case}");
+        } else {
+            assert!(done["compactions"].is_null(), "{case}");
+            assert_eq!(requests.len(), 1, "{case}");
+            assert_eq!(&requests[0]["model"], main, "{case}");
+        }
+        // The reply is the chat's last call now, kept for a restart (D16).
+        let stored = app
+            .store
+            .get(&webagent_engine::runtime::cache_estimate::stored_key(&sid))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored["model"], own, "{case}");
+        server.abort();
+    }
+}
+
 #[tokio::test]
 async fn experimental_lifetime_controls_stay_disabled_without_an_extra_call() {
     use axum::routing::post;
@@ -1208,23 +1408,30 @@ async fn same_model_fold_retried_with_system(finish_in_gap: bool) {
     let (_root, mut app) = fixture().await;
     let config_path = app.compaction_config_path.clone();
     let mut config = context_compaction::Config::read(&config_path).unwrap();
-    // Every enabled tool schema is sent, so the trigger leaves room for them.
-    config.trigger_tokens = 120_000;
-    config.ceiling_tokens = None;
     config.tail_tokens = 100;
     config.summary_tokens = 100;
     config.min_fold_tokens = 100;
-    config.summarizer = context_compaction::Summarizer::SameModel;
     config.persist(&config_path).unwrap();
+    // Every enabled tool schema is sent, so the trigger leaves room for them.
+    standard_compaction_row(
+        &app,
+        webagent_models::compaction::ModelCompaction {
+            trigger_tokens: Some(120_000),
+            ceiling_tokens: Some(120_000),
+            ..Default::default()
+        },
+    )
+    .await;
     let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
     let captured = requests.clone();
-    // The same-model summary comes back empty (as a refused bridge fork fails); System answers.
+    // The same-model summary comes back empty (as a refused bridge fork fails); Compaction
+    // answers.
     let mock = Router::new().route("/responses", post(move |Json(body): Json<Value>| {
         let captured = captured.clone();
         async move {
             let mut seen = captured.lock().await;
             seen.push(body);
-            let text = if seen.len() == 1 { "" } else { "Folded by System" };
+            let text = if seen.len() == 1 { "" } else { "Folded by Compaction" };
             let event = json!({"type":"response.completed","response":{"status":"completed",
                 "output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}]}});
             ([("content-type","text/event-stream")], format!("data: {event}\n\n"))
@@ -1253,6 +1460,8 @@ async fn same_model_fold_retried_with_system(finish_in_gap: bool) {
         )
         .await
         .unwrap();
+    // The chat's last call was this model's, a moment ago, so it writes the summary itself first.
+    warm_cache(&app, &sid, &run).await;
     running(&app, &id, "compact-retry").await;
     execute_run(
         app.clone(),
@@ -1268,10 +1477,10 @@ async fn same_model_fold_retried_with_system(finish_in_gap: bool) {
     assert_eq!(
         requests.lock().await.len(),
         2,
-        "same-model summary, then System"
+        "same-model summary, then Compaction"
     );
     let context = app.store.context(&sid).await.unwrap();
-    assert!(context[0].to_string().contains("Folded by System"));
+    assert!(context[0].to_string().contains("Folded by Compaction"));
     // The run's closing reply reports the fold, not the same-model failure.
     let note = done["compaction_only_note"].to_string();
     assert!(!note.contains("Compaction failed"), "{note}");
@@ -1286,13 +1495,10 @@ async fn compaction_only_run_folds_without_a_model_call() {
     let (_root, mut app) = fixture().await;
     let config_path = app.compaction_config_path.clone();
     let mut config = context_compaction::Config::read(&config_path).unwrap();
-    // Every enabled tool schema is sent, so the trigger leaves room for them.
-    config.trigger_tokens = 120_000;
-    config.ceiling_tokens = None;
+    // A new chat has no warm cache, so the Compaction model writes the summary (D14).
     config.tail_tokens = 100;
     config.summary_tokens = 100;
     config.min_fold_tokens = 100;
-    config.summarizer = context_compaction::Summarizer::System;
     config.persist(&config_path).unwrap();
     let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
     let captured = requests.clone();

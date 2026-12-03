@@ -706,7 +706,7 @@ async fn prepare_message_inner(
         }
         .map_err(|_| conflict("Text model required, or selected model is unavailable"))?,
     );
-    // Pin System separately now; compaction cannot borrow Standard or a later assignment.
+    // Pin System separately now; system jobs cannot borrow Standard or a later assignment.
     let mut system_plan = if catalog.agent_models.get(&agent_id).is_some_and(|models| {
         models
             .roles
@@ -737,6 +737,19 @@ async fn prepare_message_inner(
             .await
             .map_err(|_| conflict("Assigned model is no longer entitled or configured"))?;
     }
+    // Compaction is pinned beside System, keeping only the models this caller may use. Without
+    // a usable one the run still starts; it pauses only when a fold needs the Compaction model.
+    let compaction_plan = super::chat_controls::compaction_plan(app, &catalog, &agent_id)
+        .await
+        .map(|mut plan| {
+            plan.candidates.retain(|candidate| {
+                candidate.platform.is_some()
+                    || access
+                        .model_allowed(&candidate.upstream_model, &candidate.connection_owner_id)
+            });
+            plan
+        })
+        .filter(|plan| !plan.candidates.is_empty());
     let selection = match &plan {
         Some(plan) => provider::ProviderSelection {
             provider: plan.candidates[0].transport.provider_id(),
@@ -778,8 +791,10 @@ async fn prepare_message_inner(
         run["compaction_only"] = json!(true);
     }
     run["participation_generation"] = participation["generation"].clone();
-    // Both role cursors survive recovery without changing one another on failover.
+    // The role cursors survive recovery without changing one another on failover.
     run["system_selection_plan"] = json!(system_plan);
+    run["compaction_selection_plan"] = json!(compaction_plan);
+    run["compaction_failover_state"] = json!(model_selection::FailoverState::default());
     // Role changes on the Models page after this revision apply at the next model call.
     run["model_catalog_revision"] = json!(catalog.revision);
     run["chat_model_mode"] = mode;

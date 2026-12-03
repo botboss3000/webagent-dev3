@@ -188,6 +188,32 @@ mod tests {
 }
 
 /// Project only safe model identity fields for public run views.
+/// Each model's share of the run's usage that its compaction calls used (`compaction_usage`,
+/// keyed by roster entry), limited to numbers and the model's entry id and name, at most 16.
+pub fn public_compaction_usage(run: &Value) -> Value {
+    let Some(rows) = run["compaction_usage"].as_object() else {
+        return Value::Null;
+    };
+    let text =
+        |value: &Value| -> String { value.as_str().unwrap_or("").chars().take(128).collect() };
+    let mut result = serde_json::Map::new();
+    for (key, row) in rows.iter().take(16) {
+        let mut public = json!({"entry_id":text(&row["entry_id"]),"model":text(&row["model"]),
+            "calls":row["calls"].as_u64().unwrap_or(0),
+            "known_cost_usd":row["known_cost_usd"].as_f64().filter(|v| v.is_finite() && *v >= 0.0)});
+        for field in [
+            "input_tokens",
+            "output_tokens",
+            "cached_input_tokens",
+            "cache_write_tokens",
+        ] {
+            public[field] = json!(row[field].as_u64().unwrap_or(0));
+        }
+        result.insert(key.chars().take(128).collect(), public);
+    }
+    Value::Object(result)
+}
+
 pub fn public_run_model(run: &Value) -> Value {
     if run["model"].is_object() {
         return json!({"entry_id":run["model"]["entry_id"],"model":run["model"]["model"]});

@@ -67,6 +67,8 @@ pub fn plane_for(key: &str) -> Plane {
         || key.starts_with("keep_alive_request:")
         || key.starts_with("keep_alive_visit:")
         || key.starts_with("compaction_request:")
+        // A chat's last model call, which tells whether that model's cache is still warm.
+        || key.starts_with("model_cache:")
         || key.starts_with("compaction_panel:")
         || key.starts_with("compaction_asked:")
         || key.starts_with("panel_notes:")
@@ -170,6 +172,7 @@ mod tests {
             "keep_alive:s",
             "keep_alive_request:s",
             "keep_alive_visit:s",
+            "model_cache:s",
         ] {
             assert_eq!(plane_for(key), Plane::User, "{key}");
         }

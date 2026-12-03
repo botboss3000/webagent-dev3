@@ -243,14 +243,17 @@ pub(crate) async fn fixture() -> (TempDir, App) {
         .await
         .unwrap();
     // The default agent's subscription model is its Standard and, for compaction fixtures,
-    // its System role; capabilities alone never select a role.
+    // its System and Compaction roles; capabilities alone never select a role.
     let mut catalog = app.store.model_catalog().await.unwrap();
     default_subscription_roster(&app.store, &mut catalog).await;
     let roster = catalog.agent_models.get_mut("shared_default").unwrap();
-    roster.roles.insert(
-        model_selection::ModelRole::System,
-        roster.roles[&model_selection::ModelRole::Standard].clone(),
-    );
+    let standard = roster.roles[&model_selection::ModelRole::Standard].clone();
+    roster
+        .roles
+        .insert(model_selection::ModelRole::System, standard.clone());
+    roster
+        .roles
+        .insert(model_selection::ModelRole::Compaction, standard);
     app.store
         .save_model_catalog(&catalog, catalog.revision)
         .await
@@ -295,6 +298,23 @@ pub(crate) async fn grant_fixture_levels(store: &Store, agent: &str) {
             .await
             .unwrap();
     }
+}
+
+/// Give the default agent's Standard model this compaction row (its Model page limits).
+pub(crate) async fn standard_compaction_row(
+    app: &App,
+    row: webagent_models::compaction::ModelCompaction,
+) {
+    let mut catalog = app.store.model_catalog().await.unwrap();
+    let roster = catalog.agent_models.get_mut("shared_default").unwrap();
+    let entry = roster.roles[&model_selection::ModelRole::Standard]
+        .entry_id
+        .clone();
+    roster.compaction.insert(entry, row);
+    app.store
+        .save_model_catalog(&catalog, catalog.revision)
+        .await
+        .unwrap();
 }
 
 // Runtime assertions change the authoritative roster entry; legacy settings remain

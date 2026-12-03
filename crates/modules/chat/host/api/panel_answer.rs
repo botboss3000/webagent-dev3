@@ -51,15 +51,15 @@ async fn busy_after_settling(app: &App, sid: &str) -> Result<bool> {
 }
 
 /// The compaction settings `/compact` plans with: the app file plus the session agent's
-/// Identity override, as the run loop resolves them.
+/// agent-wide settings. It folds by the verbatim tail, so no model's trigger applies.
 async fn effective_compaction(app: &App, sid: &str) -> Result<crate::context_compaction::Config> {
     let defaults = crate::context_compaction::Config::read(&app.compaction_config_path)?;
     let agent = super::session_agent_id(app, sid).await?;
     let store = app.store.for_agent(&agent).await?;
-    match crate::context_compaction::agent_thresholds(&store, &agent).await? {
-        Some(thresholds) => thresholds.apply(&defaults),
-        None => Ok(defaults),
-    }
+    crate::context_compaction::agent_thresholds(&store, &agent)
+        .await?
+        .unwrap_or_else(|| crate::context_compaction::AgentThresholds::from_defaults(&defaults))
+        .planning(&defaults)
 }
 
 /// Refuses a second fold while one is requested or running.
@@ -318,7 +318,7 @@ mod tests {
             .is_none());
     }
 
-    /// `/compact` plans with the session agent's Identity override, not the app file alone.
+    /// `/compact` plans with the session agent's own verbatim tail, not the app file alone.
     #[tokio::test]
     async fn compact_uses_the_agents_compaction_override() {
         let (_root, app) = crate::runtime_tests::fixture().await;
@@ -331,6 +331,7 @@ mod tests {
             .await
             .unwrap();
         let mut metadata = store.unseal_agent(&raw).unwrap();
+        // A trigger saved before triggers moved to the model rows is dropped.
         metadata["compaction_thresholds"] = json!({"trigger_tokens":60000,"tail_tokens":1234});
         sqlx::query("UPDATE agents SET metadata=? WHERE id=?")
             .bind(store.seal_agent(&metadata).unwrap())
@@ -339,7 +340,8 @@ mod tests {
             .await
             .unwrap();
         let config = effective_compaction(&app, &sid).await.unwrap();
-        assert_eq!((config.trigger_tokens, config.tail_tokens), (60000, 1234));
+        assert_eq!(config.tail_tokens, 1234);
+        assert_ne!(config.trigger_tokens, 60000);
     }
 
     /// `/compact` on a short idle chat reports that nothing can fold; on a busy chat it is

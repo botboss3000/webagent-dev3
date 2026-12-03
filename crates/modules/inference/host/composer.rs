@@ -4,7 +4,9 @@
 //! `POST /config/apply` writes one value the user confirmed, through the owner's existing save:
 //! live configuration files through the administrator configuration save (validator, digest
 //! fence, broker write), agent settings through the agent identity update (its revision and
-//! management check), an agent's `chat.json`, model backup policy values and the web chat's
+//! management check), the per-model compaction limits (trigger, ceiling, output allowance)
+//! through the row of the model the agent's chats run on (the live roster's revision fence),
+//! an agent's `chat.json`, model backup policy values and the web chat's
 //! appearance through that agent's overlay of that document (the chat module's per-agent
 //! overrides, which `reset` removes so the app value applies again),
 //! and the display name through the profile update. Nothing else writes.
@@ -123,6 +125,105 @@ struct Current {
 
 /// Target of agent-layer values kept in an agent overlay of a live file.
 const OVERLAY: &str = "overlay";
+/// Target of agent-layer compaction values kept in a model's row on the agent's roster.
+const MODEL_ROW: &str = "model_row";
+
+/// The row field an agent-layer `/model_row/...` pointer sets: a per-model compaction limit
+/// of the model the agent's chats run on.
+fn model_row_field(pointer: &str) -> Option<&'static str> {
+    ["trigger_tokens", "ceiling_tokens", "output_tokens"]
+        .into_iter()
+        .find(|field| pointer.strip_prefix("/model_row/") == Some(*field))
+}
+
+/// The model the agent's chats run on: its default execution mode's model, else its Text model.
+fn running_model(
+    roster: &webagent_models::model_selection::AgentModels,
+    default_mode: Option<&str>,
+) -> Option<String> {
+    default_mode
+        .and_then(|mode| roster.mode_models.get(mode))
+        .or_else(|| {
+            roster
+                .roles
+                .get(&webagent_models::model_selection::ModelRole::Standard)
+                .map(|appointed| &appointed.entry_id)
+        })
+        .cloned()
+}
+
+/// One row limit as the composer shows it: its effective tokens (a blank row value shows the
+/// default for the model's window).
+fn row_value(
+    row: &webagent_models::compaction::ModelCompaction,
+    field: &str,
+    window: &webagent_models::compaction::ModelWindow,
+    output: Option<usize>,
+) -> Value {
+    webagent_models::compaction::limits(Some(row), window, output).map_or(Value::Null, |limits| {
+        json!(match field {
+            "trigger_tokens" => limits.trigger_tokens,
+            "ceiling_tokens" => limits.ceiling_tokens,
+            _ => limits.output_tokens,
+        })
+    })
+}
+
+/// `row` with `field` set to `value` tokens, or blank (its default) for `None`.
+fn with_row_value(
+    mut row: webagent_models::compaction::ModelCompaction,
+    field: &str,
+    value: Option<&Value>,
+) -> Result<webagent_models::compaction::ModelCompaction, ApiError> {
+    let tokens = value
+        .map(|value| {
+            value
+                .as_u64()
+                .and_then(|tokens| usize::try_from(tokens).ok())
+                .ok_or_else(|| bad("Invalid value"))
+        })
+        .transpose()?;
+    match field {
+        "trigger_tokens" => row.trigger_tokens = tokens,
+        "ceiling_tokens" => row.ceiling_tokens = tokens,
+        _ => row.output_tokens = tokens,
+    }
+    Ok(row)
+}
+
+/// A per-model compaction limit of the model the agent's chats run on, from its row on the live
+/// roster; a blank row value shows its default for the model's window.
+async fn model_row(
+    app: &App,
+    identity: &Value,
+    page: &str,
+    field: &str,
+) -> Result<Current, ApiError> {
+    let unsupported = || bad("This setting can't be changed here yet");
+    let agent = page.trim_start_matches("agent:").to_owned();
+    let Json(identity_doc) =
+        crate::agents_api::identity(app.clone(), identity.clone(), agent.clone()).await?;
+    let catalog = app.store.model_catalog().await?;
+    let roster = catalog.agent_models.get(&agent).ok_or_else(unsupported)?;
+    let entry = running_model(roster, identity_doc["default_execution_mode"].as_str())
+        .ok_or_else(unsupported)?;
+    let window = webagent_models::model_draft::windows(&catalog, roster)
+        .remove(&entry)
+        .ok_or_else(unsupported)?;
+    let output =
+        crate::context_compaction::Config::read(&app.compaction_config_path)?.output_tokens;
+    let row = roster.compaction.get(&entry).cloned().unwrap_or_default();
+    let blank = with_row_value(row.clone(), field, None)?;
+    let overridden = blank != row;
+    Ok(Current {
+        value: row_value(&row, field, &window, output),
+        document: Value::Null,
+        revision: json!({"roster_revision": roster.revision, "entry_id": entry}),
+        target: MODEL_ROW.into(),
+        source: Some(if overridden { "agent" } else { "app" }),
+        inherited: overridden.then(|| row_value(&blank, field, &window, output)),
+    })
+}
 /// The store owner of an agent's web chat appearance.
 const WEB_OWNER: &str = "agent_web_overlay";
 /// The web chat's overlay document for the agent-chat API.
@@ -256,6 +357,15 @@ async fn current(
                 target: OVERLAY.into(),
                 inherited,
             })
+        }
+        "agent" if model_row_field(pointer).is_some() => {
+            model_row(
+                app,
+                identity,
+                page,
+                model_row_field(pointer).unwrap_or_default(),
+            )
+            .await
         }
         "agent" => {
             let agent = page.trim_start_matches("agent:").to_owned();
@@ -780,9 +890,11 @@ pub(crate) async fn apply(
     // `null` (or `"reset"`) drops an agent's override; an app surface value resets so Common's
     // applies. Nothing else can be reset.
     let reset = body["reset"] == true
-        || (body.get("value").is_some_and(Value::is_null) && now.target == OVERLAY);
-    let resettable =
-        now.target == OVERLAY || (layer == "app" && inherit(descriptor, &pointer).is_some());
+        || (body.get("value").is_some_and(Value::is_null)
+            && (now.target == OVERLAY || now.target == MODEL_ROW));
+    let resettable = now.target == OVERLAY
+        || now.target == MODEL_ROW
+        || (layer == "app" && inherit(descriptor, &pointer).is_some());
     if reset && !resettable {
         return Err(bad("Only an agent override or surface value can be reset"));
     }
@@ -849,6 +961,31 @@ pub(crate) async fn apply(
             saved = Some(
                 crate::chat_config::patch(State(app), Path((agent, document)), Json(body)).await?,
             );
+        }
+        // A model row value saves through the live roster at the revision it was read at.
+        "agent" if now.target == MODEL_ROW => {
+            let agent = page.trim_start_matches("agent:").to_owned();
+            let field = model_row_field(&pointer).unwrap_or_default();
+            let entry = now.revision["entry_id"].as_str().unwrap_or_default();
+            let new_value = (!reset).then_some(&value);
+            // Checked here, so the change below cannot fail inside the roster write.
+            with_row_value(Default::default(), field, new_value)?;
+            let settings = crate::agents_api::agent_compaction(&app, &agent).await?;
+            app.store
+                .models_repository()
+                .update_model_compaction(
+                    &agent,
+                    entry,
+                    now.revision["roster_revision"].as_u64(),
+                    &settings,
+                    |row, _| {
+                        if let Ok(changed) = with_row_value(row.clone(), field, new_value) {
+                            *row = changed;
+                        }
+                    },
+                )
+                .await
+                .map_err(|error| conflict(&error.to_string()))?;
         }
         "agent" if now.target == OVERLAY => {
             let value = if setting.kind == "colour" {
@@ -969,6 +1106,56 @@ fn check_kind(setting: &Setting, value: &Value) -> Result<(), ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn per_model_compaction_values_set_the_running_models_row() {
+        use webagent_models::compaction::{ModelCompaction, ModelWindow};
+        assert_eq!(
+            model_row_field("/model_row/trigger_tokens"),
+            Some("trigger_tokens")
+        );
+        assert_eq!(model_row_field("/compaction_thresholds/tail_tokens"), None);
+        assert_eq!(model_row_field("/model_row/summarizer"), None);
+        let roster: webagent_models::model_selection::AgentModels = serde_json::from_value(
+            json!({"agent_id":"a","owner_id":"o","entry_ids":["text","plan"],
+                "roles":{"standard":{"entry_id":"text"}},"mode_models":{"plan":"plan"},
+                "revision":1}),
+        )
+        .unwrap();
+        assert_eq!(
+            running_model(&roster, Some("plan")).as_deref(),
+            Some("plan")
+        );
+        assert_eq!(running_model(&roster, Some("ask")).as_deref(), Some("text"));
+        let window = ModelWindow {
+            name: "Text".into(),
+            context_tokens: Some(200_000),
+            max_output_tokens: Some(16_000),
+        };
+        let row = ModelCompaction::default();
+        // A blank row shows the default for the window: 60% of 184,000 usable tokens.
+        assert_eq!(
+            row_value(&row, "trigger_tokens", &window, None),
+            json!(110_400)
+        );
+        let set = with_row_value(row.clone(), "output_tokens", Some(&json!(8_000))).unwrap();
+        assert_eq!(
+            row_value(&set, "output_tokens", &window, None),
+            json!(8_000)
+        );
+        let set = with_row_value(set, "trigger_tokens", Some(&json!(90_000))).unwrap();
+        assert_eq!(
+            row_value(&set, "trigger_tokens", &window, None),
+            json!(90_000)
+        );
+        assert_eq!(
+            with_row_value(set, "trigger_tokens", None)
+                .unwrap()
+                .trigger_tokens,
+            None
+        );
+        assert!(with_row_value(row, "trigger_tokens", Some(&json!("many"))).is_err());
+    }
 
     #[test]
     fn changes_resolve_against_current_values() {

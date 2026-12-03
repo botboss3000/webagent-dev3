@@ -107,6 +107,30 @@ envelope still cannot fit, it stops with a clear error instead of retrying.
 The configured allowance is per agent and model (Models page → the model's row →
 Compaction → Output allowance; edited as the model draft and applied by Publish).
 
+**Per-call limits (built, per-model compaction phase 2).** Each call's policy is the app file
+(`config/context/context-compaction.json`), the agent-wide settings of the Model page's
+Context compaction card, and the running model's row on that page: its trigger, ceiling,
+output allowance, cache timeout and summarizer. A blank trigger is 60% and a blank ceiling
+85% of the model's context window less its output allowance
+(`webagent_models::compaction::limits`, which the Model page uses too); a model with no
+known window and a blank row keeps the app file's trigger, ceiling and output allowance.
+Published changes apply from each chat's next call. A model whose limits no longer hold the
+agent's verbatim tail plus summary allowance pauses the run with a message naming it.
+
+**Summarizer (built).** The running model writes a summary itself only when it made the
+chat's last model call within its cache timeout, its row allows it ("Itself within its cache
+timeout", the default) and it can fork its own session. Every other fold, a provider
+context-limit rejection's emergency fold included, goes to the agent's Compaction model,
+pinned at admission like System (`compaction_selection_plan`, with its own backups and
+failover cursor `compaction_failover_state`). A self-summary keeps the chat's effort; a
+Compaction call uses its row's default effort, else the provider's. When Compaction and all
+its backups fail, the run pauses naming Compaction and a resume retries from its first
+model; with no usable Compaction model a fold pauses asking a manager to appoint one. The
+System role no longer limits folds: each summary's source is bounded by the agent's summary
+input limit, which must fit the Compaction model's window. Compaction calls' usage also
+counts under the model that ran them (the run's `compaction_usage`), marked as compaction in
+the Model page's usage chart.
+
 ## Compaction layout and cache reuse
 
 Providers cache a request from its first byte up to the first byte that changed,
@@ -217,8 +241,9 @@ history entry 0, with all 240,568 bytes of tools and instructions reused (63,488
 tokens cached by the provider); after fold 2 the first change was entry 5, right
 after R1 and B1 (252,932 bytes, 66,176 tokens).
 
-**Major reorder (built, commits 4b118d5, f9b7c50).** Triggered by the cache
-timeout (idle time since the session's last model call) or by a change to the tool
+**Major reorder (built, commits 4b118d5, f9b7c50).** Triggered when the running model's
+cache is lost (idle past its cache timeout since its last call, or another model made the
+chat's last call: a backup taking over, a mode change) or by a change to the tool
 definitions, which only a direct change makes (see below; agents have no activation
 tool).
 Retained rows move into the instructions and Main Notes becomes one current
@@ -227,9 +252,17 @@ snapshot with the diffs dropped. The current mode arrives as one fresh
 stay where they were loaded. Blocks keep their order unless they are over the
 merge limit. A summary is made only when the history is over the trigger. An idle
 session reorders at its next call; a running one at its next model call, with the
-new tools, pausing only when a summary is needed. The loop keeps each session's
-last call time in memory; after a restart the first pass of a run uses the
-session's latest stored run update instead. Each reorder logs `context reordered`
+new tools, pausing only when a summary is needed. Every loop process stores the chat's last
+call (model and time, `model_cache:<session>`; a reorder leaves a cold marker, and a keep-alive
+ping that answers counts as a call) and that record decides; a chat without one uses the
+process's memory of its calls per model, then its latest stored run update.
+
+**Fold when the cache is lost (built).** With the agent's setting on (the default), before
+a model's first call after its cache was lost, the Compaction model folds everything before
+the verbatim tail (as `/compact` plans it), then the reorder runs. It never counts as the
+run's one emergency fold, a history already over the limit folds once (to the tail), and an
+agent without a usable Compaction model skips it. Off, the history folds only above that
+model's trigger. Each reorder logs `context reordered`
 with its reason (`idle` or `tools`).
 
 **What the tool definitions depend on.** The tool list sent with each call is every
@@ -391,7 +424,7 @@ closed section after its next rebuild. There is no end-of-turn reminder and no e
 **Compaction.** A fold keeps every task list change from its range and the verbatim tail
 (agent writes and user-edit rows) as one combined `task_list_read` exchange among its
 retained rows, after the Main Notes one; summaries leave them out. A merge or major reorder
-drops them and rebuilds the snapshot. With Identity's **Fold boundary** set to tasks
+drops them and rebuilds the snapshot. With the Model page's **Fold boundary** set to tasks
 (`compaction_thresholds.fold_tasks_retained`, 0 to 9; absent is the verbatim limit), a task
 starting (its first step begins) folds, in the background, the task `retained + 1` behind it
 and everything before; `plan_tasks` cuts at the first user message after that task closed,
@@ -440,10 +473,11 @@ harness session, which it resumes while the history only grows.
   `evidence` should name result ids. Step times record the evidence window without ids.
 - A fold changes the history prefix, so the next call starts a fresh harness session with
   the compacted history (or a fork of a checkpoint session where the harness supports it).
-- Private requests never enter the chat's harness session: a background summary and the
-  run status call are answered from a throwaway fork on Claude, OpenCode and Codex, and by
-  the System model on Muse, Antigravity and Gemini, which cannot fork (Antigravity's CLI can
-  only resume or continue a conversation). See **Run status (flag and note) stays out of
+- Private requests never enter the chat's harness session: a background summary is answered
+  from a throwaway fork on Claude, OpenCode and Codex while that model's cache is warm, and
+  otherwise by the Compaction model; the run status call is answered from a throwaway fork
+  on Claude, OpenCode and Codex, and by the System model on Muse, Antigravity and Gemini,
+  which cannot fork (Antigravity's CLI can only resume or continue a conversation). See **Run status (flag and note) stays out of
   context**.
 - Every WebAgent tool reaches the harness model as a full native tool definition, so it can
   call any listed tool and load its skill by name. OpenCode runs its tool server with code

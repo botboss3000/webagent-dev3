@@ -1,7 +1,8 @@
-//! Estimate how much of a model request repeats the start of the session's previous one.
-//! Providers cache a request's leading bytes, so this shows what could have been cached;
-//! compared with the provider's reported cached tokens it tells a request that changed
-//! early apart from a provider that dropped its cache.
+//! Estimate how much of a model request repeats the start of the session's previous one on the
+//! same model. Providers cache a request's leading bytes, so this shows what could have been
+//! cached; compared with the provider's reported cached tokens it tells a request that changed
+//! early apart from a provider that dropped its cache. It also tells whether a model's cache is
+//! still warm: which model made the session's last call, and when.
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
@@ -91,59 +92,178 @@ impl Fingerprint {
     }
 }
 
-/// One session's last dispatched request and when it was sent.
+/// One model's last dispatched request in a session and when it was sent.
 struct LastCall {
     fingerprint: Fingerprint,
     at: Instant,
 }
 
-/// The last dispatched request per session, oldest session first.
-fn last_requests() -> &'static Mutex<(HashMap<String, LastCall>, VecDeque<String>)> {
-    static LAST: OnceLock<Mutex<(HashMap<String, LastCall>, VecDeque<String>)>> = OnceLock::new();
-    LAST.get_or_init(Default::default)
+/// A session's model calls this process has seen: each model's last request, and which model
+/// made the session's last call.
+struct SessionCalls {
+    last_model: String,
+    calls: HashMap<String, LastCall>,
 }
 
-/// Why this session's next call should reorder its context first: the provider cache has
-/// expired (`idle`, longer than `timeout` since the last call) or the tool definitions
-/// changed since it (`tools`). None before the first call this process has seen.
-pub fn reorder_reason(session: &str, schemas: &[Value], timeout: Duration) -> Option<&'static str> {
-    let guard = last_requests()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let last = guard.0.get(session)?;
-    if last.at.elapsed() > timeout {
-        Some("idle")
-    } else if last.fingerprint.tools != Some(part(&encoded(&schemas))) {
-        Some("tools")
-    } else {
-        None
+/// The calls of the sessions this process has seen, and those sessions oldest first.
+#[derive(Default)]
+struct Sessions {
+    known: HashMap<String, SessionCalls>,
+    order: VecDeque<String>,
+}
+
+fn sessions() -> &'static Mutex<Sessions> {
+    static SESSIONS: OnceLock<Mutex<Sessions>> = OnceLock::new();
+    SESSIONS.get_or_init(Default::default)
+}
+
+/// The key a model's calls are kept under (`provider/model`), from a provider selection's
+/// JSON (`{"provider", "model"}`).
+pub fn model_key(selection: &Value) -> String {
+    format!(
+        "{}/{}",
+        selection["provider"].as_str().unwrap_or(""),
+        selection["model"].as_str().unwrap_or("")
+    )
+}
+
+/// Whether the provider cache still holds a session's history for its next call on a model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Warmth {
+    /// That model made the session's last call, within its cache timeout.
+    Warm,
+    /// The cache is gone: `idle` (past the timeout) or `switch` (another model called last).
+    Lost(&'static str),
+    /// No call to lose: a new chat, or the first call after a reorder.
+    Cold,
+    /// Neither a stored last call nor one this process has seen.
+    Unknown,
+}
+
+/// The session's cache for its next call on `model`. Its stored last call decides when there
+/// is one, since every loop process writes and reads it; otherwise the calls this process has
+/// seen.
+pub fn decide(
+    stored: Option<&Value>,
+    session: &str,
+    model: &str,
+    now: u64,
+    timeout: Duration,
+) -> Warmth {
+    match stored {
+        Some(stored) => stored_warmth(stored, model, now, timeout),
+        None => warmth(session, model, timeout),
     }
 }
 
-/// Whether this process has seen a model call for the session; a restart forgets them.
-pub fn known(session: &str) -> bool {
-    last_requests()
+/// The session's cache for its next call on `model`, from the calls this process has seen.
+pub fn warmth(session: &str, model: &str, timeout: Duration) -> Warmth {
+    let guard = sessions()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .0
-        .contains_key(session)
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(known) = guard.known.get(session) else {
+        return Warmth::Unknown;
+    };
+    if known.last_model != model {
+        return Warmth::Lost("switch");
+    }
+    match known.calls.get(model) {
+        Some(last) if last.at.elapsed() > timeout => Warmth::Lost("idle"),
+        Some(_) => Warmth::Warm,
+        None => Warmth::Cold,
+    }
 }
 
-/// After a restart: a reorder is due when the session's last stored activity (Unix
-/// seconds) is older than the cache timeout.
+/// Store key of a session's last model call (`{"model", "at"}`), kept across restarts and
+/// shared by every loop process.
+pub fn stored_key(session: &str) -> String {
+    format!("model_cache:{session}")
+}
+
+/// The stored record of a model call made at `at` (Unix seconds).
+pub fn stored_call(model: &str, at: u64) -> Value {
+    json!({"model":model,"at":at})
+}
+
+/// The stored record after a reorder: the next call, on `model`, starts cold with no loss
+/// pending.
+pub fn stored_reset(model: &str) -> Value {
+    json!({ "model": model })
+}
+
+/// The session's cache for its next call on `model` from its stored last call.
+pub fn stored_warmth(stored: &Value, model: &str, now: u64, timeout: Duration) -> Warmth {
+    match (stored["model"].as_str(), stored["at"].as_u64()) {
+        (None, _) => Warmth::Cold,
+        (Some(last), _) if last != model => Warmth::Lost("switch"),
+        (Some(_), None) => Warmth::Cold,
+        (Some(_), Some(at)) if now.saturating_sub(at) > timeout.as_secs() => Warmth::Lost("idle"),
+        (Some(_), Some(_)) => Warmth::Warm,
+    }
+}
+
+/// For a session with no stored last call (a chat older than that record): the cache is gone
+/// when its other runs' last activity (Unix seconds) is older than the cache timeout.
 pub fn stored_idle(last_at: Option<i64>, now: u64, timeout: Duration) -> Option<&'static str> {
     let last_at = u64::try_from(last_at?).ok()?;
     (now.saturating_sub(last_at) > timeout.as_secs()).then_some("idle")
 }
 
-/// Forget a session's last request after a reorder, so the next call starts a fresh
-/// comparison instead of reordering again.
-pub fn forget(session: &str) {
-    let mut guard = last_requests()
+/// Whether the tool definitions changed since this session's last call on `model`, which
+/// loses the cache too.
+pub fn tools_changed(session: &str, model: &str, schemas: &[Value]) -> bool {
+    let guard = sessions()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    guard.0.remove(session);
-    guard.1.retain(|known| known != session);
+    guard
+        .known
+        .get(session)
+        .and_then(|known| known.calls.get(model))
+        .is_some_and(|last| last.fingerprint.tools != Some(part(&encoded(&schemas))))
+}
+
+/// After a reorder: the session's next call, on `model`, starts a fresh comparison with no
+/// loss pending.
+pub fn reset(session: &str, model: &str) {
+    let mut guard = sessions()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Sessions { known, order } = &mut *guard;
+    let fresh = SessionCalls {
+        last_model: model.to_owned(),
+        calls: HashMap::new(),
+    };
+    if known.insert(session.to_owned(), fresh).is_none() {
+        remember(order, known, session);
+    }
+}
+
+/// A keep-alive ping on `model` answered: the model's cache is warm as of now and it made the
+/// session's last call. Only a request this process already saw is refreshed.
+pub fn touch(session: &str, model: &str) {
+    let mut guard = sessions()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(known) = guard.known.get_mut(session) {
+        if let Some(last) = known.calls.get_mut(model) {
+            last.at = Instant::now();
+            known.last_model = model.to_owned();
+        }
+    }
+}
+
+/// Note a newly seen session, dropping the oldest beyond [`MAX_SESSIONS`].
+fn remember(
+    order: &mut VecDeque<String>,
+    known: &mut HashMap<String, SessionCalls>,
+    session: &str,
+) {
+    order.push_back(session.to_owned());
+    while order.len() > MAX_SESSIONS {
+        if let Some(oldest) = order.pop_front() {
+            known.remove(&oldest);
+        }
+    }
 }
 
 /// What the loop did between a session's model reply and its next request: when the reply
@@ -196,26 +316,32 @@ fn log_between(session: &str) {
     }
 }
 
-/// Estimate this session's request against its previous one and remember it for the next.
-pub fn observe(session: &str, current: Fingerprint) -> Value {
+/// Estimate this session's request on `model` against that model's previous one and remember
+/// it, and that `model` made the session's last call.
+pub fn observe(session: &str, model: &str, current: Fingerprint) -> Value {
     log_between(session);
-    let mut guard = last_requests()
+    let mut guard = sessions()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let (requests, order) = &mut *guard;
-    let estimate = current.estimate(requests.get(session).map(|last| &last.fingerprint));
-    let call = LastCall {
-        fingerprint: current,
-        at: Instant::now(),
-    };
-    if requests.insert(session.to_owned(), call).is_none() {
-        order.push_back(session.to_owned());
-        while order.len() > MAX_SESSIONS {
-            if let Some(oldest) = order.pop_front() {
-                requests.remove(&oldest);
-            }
-        }
+    let Sessions { known, order } = &mut *guard;
+    if !known.contains_key(session) {
+        remember(order, known, session);
     }
+    let calls = known
+        .entry(session.to_owned())
+        .or_insert_with(|| SessionCalls {
+            last_model: model.to_owned(),
+            calls: HashMap::new(),
+        });
+    let estimate = current.estimate(calls.calls.get(model).map(|last| &last.fingerprint));
+    calls.last_model = model.to_owned();
+    calls.calls.insert(
+        model.to_owned(),
+        LastCall {
+            fingerprint: current,
+            at: Instant::now(),
+        },
+    );
     estimate
 }
 
@@ -286,42 +412,114 @@ mod tests {
     }
 
     #[test]
-    fn a_reorder_is_due_after_the_timeout_or_a_tool_change() {
+    fn the_cache_is_lost_after_the_timeout_a_model_switch_or_a_tool_change() {
         let session = format!("cache-reorder-test-{}", uuid::Uuid::new_v4());
         let tools = [json!({"name":"file_read"})];
-        assert_eq!(reorder_reason(&session, &tools, Duration::ZERO), None);
-        observe(&session, request("p", &["a"]));
         let long = Duration::from_secs(3600);
-        assert_eq!(reorder_reason(&session, &tools, long), None);
-        assert_eq!(reorder_reason(&session, &[], long), Some("tools"));
+        assert_eq!(warmth(&session, "a/m", long), Warmth::Unknown);
+        observe(&session, "a/m", request("p", &["a"]));
+        assert_eq!(warmth(&session, "a/m", long), Warmth::Warm);
+        assert!(!tools_changed(&session, "a/m", &tools));
+        assert!(tools_changed(&session, "a/m", &[]));
+        // Another model, or the same one past its timeout, finds no cache.
+        assert_eq!(warmth(&session, "b/n", long), Warmth::Lost("switch"));
         std::thread::sleep(Duration::from_millis(5));
         assert_eq!(
-            reorder_reason(&session, &tools, Duration::from_millis(1)),
-            Some("idle")
+            warmth(&session, "a/m", Duration::from_millis(1)),
+            Warmth::Lost("idle")
         );
-        forget(&session);
-        assert_eq!(reorder_reason(&session, &tools, Duration::ZERO), None);
+        // After a reorder the next call starts cold, with no loss pending.
+        reset(&session, "b/n");
+        assert_eq!(warmth(&session, "b/n", Duration::ZERO), Warmth::Cold);
+        assert!(!tools_changed(&session, "b/n", &[]));
+        observe(&session, "b/n", request("p", &["a"]));
+        assert_eq!(warmth(&session, "b/n", long), Warmth::Warm);
+        assert_eq!(warmth(&session, "a/m", long), Warmth::Lost("switch"));
     }
 
     #[test]
-    fn after_a_restart_stored_activity_decides_idle() {
+    fn after_a_restart_the_stored_last_call_decides() {
         let hour = Duration::from_secs(3600);
+        let stored = stored_call("a/m", 1_000);
+        assert_eq!(
+            stored_warmth(&stored, "a/m", 1_000 + 3600, hour),
+            Warmth::Warm
+        );
+        assert_eq!(
+            stored_warmth(&stored, "a/m", 1_000 + 3601, hour),
+            Warmth::Lost("idle")
+        );
+        assert_eq!(
+            stored_warmth(&stored, "b/n", 1_000 + 1, hour),
+            Warmth::Lost("switch")
+        );
+        assert_eq!(stored_warmth(&json!({}), "a/m", 5_000, hour), Warmth::Cold);
+        // After a reorder the model starts cold; another model still finds the cache lost.
+        let reset = stored_reset("a/m");
+        assert_eq!(stored_warmth(&reset, "a/m", 5_000, hour), Warmth::Cold);
+        assert_eq!(
+            stored_warmth(&reset, "b/n", 5_000, hour),
+            Warmth::Lost("switch")
+        );
         assert_eq!(stored_idle(Some(1_000), 1_000 + 3601, hour), Some("idle"));
         assert_eq!(stored_idle(Some(1_000), 1_000 + 3600, hour), None);
         assert_eq!(stored_idle(None, 5_000, hour), None);
         assert_eq!(stored_idle(Some(-1), 5_000, hour), None);
-        assert!(!known(&format!("cache-unknown-{}", uuid::Uuid::new_v4())));
+        assert_eq!(
+            model_key(&json!({"provider":"deepseek","model":"flash"})),
+            "deepseek/flash"
+        );
+    }
+
+    /// With several loop processes, this process's memory of a session can be older than a
+    /// call another process made since: the stored last call decides whenever there is one.
+    #[test]
+    fn the_stored_last_call_wins_over_this_process_memory() {
+        let session = format!("cache-shared-test-{}", uuid::Uuid::new_v4());
+        let short = Duration::from_millis(1);
+        observe(&session, "a/m", request("p", &["a"]));
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(warmth(&session, "a/m", short), Warmth::Lost("idle"));
+        // Another process called the same model a moment ago.
+        let now = 10_000;
+        let other = stored_call("a/m", now);
+        let hour = Duration::from_secs(3600);
+        assert_eq!(
+            decide(Some(&other), &session, "a/m", now, hour),
+            Warmth::Warm
+        );
+        // ...or another model: this process still remembers a/m as the last caller.
+        let switched = stored_call("b/n", now);
+        assert_eq!(
+            decide(Some(&switched), &session, "a/m", now, hour),
+            Warmth::Lost("switch")
+        );
+        // A keep-alive ping refreshes this process's memory of the model's call.
+        touch(&session, "a/m");
+        assert_eq!(warmth(&session, "a/m", hour), Warmth::Warm);
+        // Without a stored record this process's memory decides.
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(
+            decide(None, &session, "a/m", now, short),
+            Warmth::Lost("idle")
+        );
+        let unseen = format!("cache-unseen-test-{}", uuid::Uuid::new_v4());
+        assert_eq!(decide(None, &unseen, "a/m", now, hour), Warmth::Unknown);
     }
 
     #[test]
-    fn observe_remembers_each_session_separately() {
+    fn observe_compares_each_model_with_its_own_previous_request() {
         let session = format!("cache-estimate-test-{}", uuid::Uuid::new_v4());
         assert_eq!(
-            observe(&session, request("p", &["a"]))["first_change"],
+            observe(&session, "a/m", request("p", &["a"]))["first_change"],
             "no_previous_call"
         );
         assert_eq!(
-            observe(&session, request("p", &["a", "b"]))["first_change"],
+            observe(&session, "b/n", request("p", &["a", "b"]))["first_change"],
+            "no_previous_call"
+        );
+        assert_eq!(
+            observe(&session, "a/m", request("p", &["a", "b"]))["first_change"],
             "appended"
         );
     }

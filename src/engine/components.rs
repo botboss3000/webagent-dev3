@@ -238,15 +238,20 @@ mod lifecycle_tests {
                     .unwrap();
                 let mut config =
                     context_compaction::Config::read(&app.compaction_config_path).unwrap();
-                config.trigger_tokens = 16000;
-                // No background window: the run folds before its model call.
-                config.ceiling_tokens = None;
                 config.tail_tokens = 50;
                 config.summary_tokens = 30;
                 config.summary_reserve_bytes = 300;
-                // This test covers the System fold's dispatch; the setting picks that path.
-                config.summarizer = context_compaction::Summarizer::System;
                 config.persist(&app.compaction_config_path).unwrap();
+                // No background window: the run folds on Compaction before its model call.
+                crate::runtime_tests::standard_compaction_row(
+                    &app,
+                    webagent_models::compaction::ModelCompaction {
+                        trigger_tokens: Some(16_000),
+                        ceiling_tokens: Some(16_000),
+                        ..Default::default()
+                    },
+                )
+                .await;
                 let mut history:Vec<Value>=(0..24).map(|index|json!({"role":if index%2==0{"user"}else{"assistant"},"content":"old".repeat(1400)})).collect();
                 history.push(json!({"role":"user","content":"latest"}));
                 run["input"] = Value::Array(history);
