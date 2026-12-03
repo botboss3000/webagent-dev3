@@ -120,9 +120,12 @@ impl<
             {
                 continue;
             }
-            let source = match app.run(origin).await {
-                Ok(v) => v,
-                Err(_) => continue,
+            // RUN-SAVE A6: two fields are checked, so the record is shared, not copied (a
+            // long chat checks up to 40 older runs per call). A missing run is skipped, as
+            // before.
+            let source = match app.store.get_shared(&format!("run:{origin}")).await {
+                Ok(Some(v)) => v,
+                Ok(None) | Err(_) => continue,
             };
             if source["session_id"] != sid
                 || source["agent_id"].as_str().unwrap_or("shared_default") != agent

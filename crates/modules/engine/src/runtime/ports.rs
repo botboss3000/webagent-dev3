@@ -30,6 +30,16 @@ pub trait ScopedStorage:
         None
     }
     fn get<'a>(&'a self, key: &'a str) -> impl Future<Output = Result<Option<Value>>> + Send + 'a;
+    /// [`Self::get`] for a reader that only looks at the document (RUN-SAVE A6): a counted
+    /// document that this process keeps at the counter now stored is shared, not copied. The
+    /// counter is still read fresh, so the answer is the same committed document `get` returns.
+    /// The default copies, as `get` does.
+    fn get_shared<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> impl Future<Output = Result<Option<std::sync::Arc<Value>>>> + Send + 'a {
+        async move { Ok(self.get(key).await?.map(std::sync::Arc::new)) }
+    }
     fn put<'a>(
         &'a self,
         key: &'a str,

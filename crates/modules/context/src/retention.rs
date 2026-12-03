@@ -1159,8 +1159,9 @@ pub async fn dedup_prepare(
             .cloned()
             .unwrap_or_else(|| json!({}));
     }
-    let before = run["tool_result_projection"].clone();
-    let mut document = before.clone();
+    // RUN-SAVE A5: one copy of the projection; the stored one stays in `run` (nothing below
+    // writes it before the final comparison) and is what `document` is compared with.
+    let mut document = run["tool_result_projection"].clone();
     if !document["origins"].is_object() {
         document["origins"] = json!({});
     }
@@ -1442,9 +1443,9 @@ pub async fn dedup_prepare(
             .context("Projection origins missing")?
             .retain(|id, _| present.contains(id.as_str()));
     }
-    let changed = document != before;
+    let changed = document != run["tool_result_projection"];
     if changed {
-        document["revision"] = json!(before["revision"]
+        document["revision"] = json!(run["tool_result_projection"]["revision"]
             .as_u64()
             .unwrap_or(0)
             .checked_add(1)

@@ -241,6 +241,22 @@ impl StoreCore {
         Ok(result)
     }
 
+    /// [`Self::get`] for a reader that only looks (RUN-SAVE A6). A counted document kept at the
+    /// counter read now (one statement, one committed snapshot, exactly as `counted_document`
+    /// checks it) is shared with the kept copy instead of copied. Anything else is read by
+    /// [`Self::get`], unchanged.
+    pub async fn get_shared(&self, key: &str) -> Result<Option<std::sync::Arc<Value>>> {
+        self.validate_agent_doc_key(key)?;
+        if revisions::counted(key).is_some() {
+            if let Some(counter) = revisions::document_counter(self.pool_for(key), key).await {
+                if let Some(value) = self.kept_document(key, counter) {
+                    return Ok(Some(value));
+                }
+            }
+        }
+        Ok(self.get(key).await?.map(std::sync::Arc::new))
+    }
+
     /// The session record `session:{sid}` (see [`Self::get`]).
     pub async fn session_record(&self, sid: &str) -> Result<Option<Value>> {
         self.counted_document(&format!("session:{sid}")).await
