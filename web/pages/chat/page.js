@@ -1,17 +1,41 @@
 // Chat page: the destination of the phone header's chat icon. It mounts the ported
 // chat shell — panel frame with an empty header, transcript and footer. The page frame paints
 // from the shell's surface block, which mountChat resolves for the mount's profile and agent.
+// The shell keeps this mount between visits, so the chat icon returns to the chat last open
+// instead of reopening the Main Chat; a session picked in the list attaches to the same mount.
 
 import { mountChat } from '../../chat/chat.js';
+import { api } from '../../shell/api.js';
 
 export const meta = {
   title: 'Chat',
   note: '',
 };
 
-export async function render(host) {
+export async function start(host) {
   const page = document.createElement('div');
   page.className = 'chat-page';
   host.append(page);
+  window.addEventListener('hashchange', () => {
+    if (window.location.hash.startsWith('#/chat') && window.__webagentOpenSession) void openRequested(page);
+  });
   await mountChat(page, 'mobile');
+}
+
+/* The session list asked for a session after the first mount: attach it, or remount for its agent. */
+async function openRequested(page) {
+  const id = window.__webagentOpenSession;
+  window.__webagentOpenSession = null;
+  if (id === page.dataset.session) return;
+  try {
+    const data = await api('/sessions/' + encodeURIComponent(id) + '?view=summary');
+    const row = { ...(data.session || {}), id };
+    if (row.agent_id && row.agent_id !== (page.dataset.chatAgent || 'shared_default')) {
+      await mountChat(page, 'mobile', row.agent_id, null, row);
+    } else {
+      page.attachChat?.(row);
+    }
+  } catch (error) {
+    console.warn('chat: the chosen session could not open', error);
+  }
 }
