@@ -472,7 +472,9 @@ async function boot() {
   // session shelf on the chat page, or the chat from any other page. Not while a drawer,
   // shelf or dialog is already open.
   installEdgeSwipe({
-    enabled: () => !document.body.classList.contains('menu-open') && !document.querySelector('[role="dialog"]'),
+    // Only a dialog on screen counts: the chat keeps hidden ones mounted after it closes.
+    enabled: () => !document.body.classList.contains('menu-open')
+      && ![...document.querySelectorAll('[role="dialog"]')].some((node) => node.getClientRects().length),
     onLeft: () => document.dispatchEvent(new CustomEvent('shell:sidebar')),
     onRight: () => {
       if (!currentRoute().startsWith('/chat')) { document.dispatchEvent(new CustomEvent('shell:chat')); return; }

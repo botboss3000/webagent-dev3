@@ -2,9 +2,9 @@
 // starts near the left or right screen edge and travels inward calls onLeft (from the left
 // edge, moving right) or onRight (from the right edge, moving left). The zone and distance are
 // edge_swipe in config/web/rubber-band.json. Listens in the capture phase so a page or chat handler
-// that stops a touch cannot hide it. A sideways move from the edge is claimed (preventDefault),
-// as a sideways-scrolling table claims it, so Chrome does not also go back. A vertical-dominant
-// gesture is ignored and scrolls as usual. The counterpart of
+// that stops a touch cannot hide it. After a few pixels the swipe's direction is decided once:
+// sideways (forgiving a diagonal) is claimed (preventDefault), as a sideways-scrolling table
+// claims it, so it neither scrolls nor lets Chrome go back; up-down is left to scroll as usual. The counterpart of
 // swipe-close.js. Returns a teardown.
 
 import { rubberBand } from './rubber-band/rubber-band.js';
@@ -14,6 +14,7 @@ export function installEdgeSwipe({ onLeft, onRight, mobileQuery = '(max-width: 9
   let startX = 0;
   let startY = 0;
   let threshold = 0;
+  let locked = false;
 
   const isMobile = () => {
     try { return window.matchMedia(mobileQuery).matches; } catch { return true; }
@@ -26,6 +27,7 @@ export function installEdgeSwipe({ onLeft, onRight, mobileQuery = '(max-width: 9
     const touch = event.touches[0];
     const { start_zone_px: edge, distance_px: distance } = rubberBand().edge_swipe;
     threshold = distance;
+    locked = false;
     if (touch.clientX <= edge) side = 'left';
     else if (touch.clientX >= window.innerWidth - edge) side = 'right';
     else return;
@@ -39,7 +41,12 @@ export function installEdgeSwipe({ onLeft, onRight, mobileQuery = '(max-width: 9
     const touch = event.touches[0];
     const dx = touch.clientX - startX;
     const dy = touch.clientY - startY;
-    if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) { side = null; return; }
+    if (!locked) {
+      const { lock_px: lock, horizontal_ratio: ratio } = rubberBand().edge_swipe;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < lock) return;
+      if (Math.abs(dx) < Math.abs(dy) * ratio) { side = null; return; }
+      locked = true;
+    }
     if (event.cancelable) event.preventDefault();
     const inward = side === 'left' ? dx : -dx;
     if (inward < threshold) return;

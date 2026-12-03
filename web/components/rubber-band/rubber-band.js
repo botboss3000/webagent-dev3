@@ -11,7 +11,7 @@ const DEFAULTS = {
   edge: { linear_px: 0, resistance_px: 60 },
   overswipe: { enabled: true, linear_px: 0, resistance_px: 40 },
   wheel_settle_ms: 2500,
-  edge_swipe: { start_zone_px: 24, distance_px: 56 },
+  edge_swipe: { start_zone_px: 24, distance_px: 56, lock_px: 10, horizontal_ratio: 0.7 },
 };
 
 let settings = DEFAULTS;
