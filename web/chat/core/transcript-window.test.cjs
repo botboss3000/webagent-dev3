@@ -82,3 +82,10 @@ test('a whole chat (nothing on the server) never asks',async()=>{
   const f=fixture(),calls={n:0};f.api.setOlder({has:()=>false,load:async()=>{calls.n++;return [];}});
   f.api.open('s',history(3));f.scroll(0);await tick();assert.equal(calls.n,0);assert.equal(f.api.hasEarlier(),false);
 });
+test('older pages from the server keep the drawn rows within the window size',async()=>{
+  const f=fixture(),{source}=server(31);f.api.setOlder(source);
+  f.api.open('s',Array.from({length:7},(_,i)=>msg(31+i)));
+  let most=0;
+  for(let i=0;i<40;i++){f.scroll(100);await tick();most=Math.max(most,f.rows.length);}
+  assert.equal(f.seqs()[0],1);assert.equal(most,9,'above 3 + below 2 + two steps of 2');
+});

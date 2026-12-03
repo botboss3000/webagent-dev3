@@ -1,7 +1,7 @@
 'use strict';
 // Renders only a window of a session's messages around the reader's saved position or the latest message, loading and dropping rows as the reader scrolls.
 /** Keeps the transcript DOM to a bounded slice of the session's messages. render(item) draws one row; paint() runs once after a batch. */
-export function mountTranscriptWindow({scroller,inner,getProfile,render,paint,storage=globalThis.localStorage}) {
+export function mountTranscriptWindow({scroller,inner,getProfile,render,paint,replaced=()=>[],storage=globalThis.localStorage}) {
   const abort=new AbortController();
   let id=null,all=[],start=0,end=0,busy=false,saveTimer=0,landing=null,landTimers=[];
   // Older messages that wait on the server (a chat opened by its tail): has() whether any do,
@@ -38,15 +38,30 @@ export function mountTranscriptWindow({scroller,inner,getProfile,render,paint,st
     draw(start,end);
     return index>=0&&end<all.length?rowFor(all[index])||null:null;
   }
+  /** Drops the messages past the window's size from the bottom of the drawn rows, after rows were added at the top. */
+  function trimBelow(c){const to=start+c.above+c.below+2*c.step;if(end>to){drop(to,end);end=to;paint();}}
+  /** Takes the messages `item` replaced on the server (replaced(all,item) names them) out of memory,
+   *  and their rows if drawn; true when a drawn row went. */
+  function supersede(item){
+    let drawn=false;
+    for(const old of replaced(all,item)){
+      const at=all.indexOf(old);if(at<0)continue;
+      if(at<start){start--;end--;}else if(at<end){rowFor(old)?.remove();end--;drawn=true;}
+      all.splice(at,1);
+    }
+    return drawn;
+  }
   /** Admits a live or recovered message; returns whether it belongs in the drawn window. */
   function accept(item){
     if(!id){early.set(item.id,item);return false;}
     const at=all.findIndex(row=>row.id===item.id);
     if(at>=0){all[at]=item;return at>=start&&at<end;}
+    const removed=supersede(item);
     let index=all.length;while(index>0&&all[index-1].seq>item.seq)index--;
     const atTail=end===all.length;all.splice(index,0,item);
     if(index<start){start++;end++;return false;}
     if(index<end||atTail){end++;return true;}
+    if(removed)paint();
     return false;
   }
   /** Reached the oldest loaded row with older ones on the server: fetch pages until one adds
@@ -66,7 +81,7 @@ export function mountTranscriptWindow({scroller,inner,getProfile,render,paint,st
       all=[...added,...all];start+=added.length;end+=added.length;
       const c=config();
       if(!c.enabled){keepOffset(()=>draw(0,start));start=0;return;}
-      const from=Math.max(0,start-c.step);keepOffset(()=>draw(from,start));start=from;
+      const from=Math.max(0,start-c.step);keepOffset(()=>draw(from,start));start=from;trimBelow(c);
     }catch{/* The next scroll asks again; a rewritten history reopens the chat. */}
     finally{loadingOlder=false;}
   }
@@ -79,7 +94,7 @@ export function mountTranscriptWindow({scroller,inner,getProfile,render,paint,st
     try{
       if(scroller.scrollTop<c.threshold&&start>0){
         const from=Math.max(0,start-c.step);keepOffset(()=>draw(from,start));start=from;
-        if(end-start>limit){const to=start+limit;drop(to,end);end=to;paint();}
+        trimBelow(c);
       }else if(scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<c.threshold&&end<all.length){
         const to=Math.min(all.length,end+c.step);draw(end,to);end=to;
         if(end-start>limit){const from=end-limit;keepOffset(()=>{drop(start,from);paint();});start=from;}

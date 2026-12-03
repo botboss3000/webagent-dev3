@@ -8,7 +8,7 @@ import { KINDS, kindOf, shown } from './row-kinds.js';
 import { createBubbleRow } from './bubble.js';
 import { noticeRow } from './notice-rows.js';
 import { insertRow, rowFor } from '../transcript/ordering.js';
-import { dropReplacedLive } from '../transcript/live-slot.js';
+import { replacedBy } from '../transcript/live-slot.js';
 import { placeCards } from '../transcript/placement.js';
 import { createAnswerFilter } from '../transcript/answers.js';
 import { startGutterClock } from '../gutter/actions/time.js';
@@ -94,6 +94,7 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     scroller: host, inner: list, header: surface?.querySelector('.chat-panel-head') || host,
     composer: surface?.querySelector('#composer') || host, config: await loadScrollConfig(profile),
     render: draw, paint: () => { place(); host.onBatch?.(); },
+    replaced: (held, message) => replacedBy(held, message, similarity),
   });
   const stopZoom = mountZoom({
     root: surface || host, scroller: host, inner: list, header: surface?.querySelector('.chat-panel-head') || host,
@@ -110,11 +111,11 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     else scroll.anchor.changed();
   };
   host.addMessage = (message) => {
-    if (!shown(message) || answers.hides(message)) return;
-    // Rows outside the drawn window wait; they are drawn when the reader scrolls to them.
-    if (!scroll.windowing.accept(message)) return;
+    if (!shown(message)) return;
+    // Every message enters the window's memory, a panel answer that draws no row too (it closes the
+    // run's live slot). Rows outside the drawn window wait until the reader scrolls to them.
+    if (!scroll.windowing.accept(message) || answers.hides(message)) return;
     const existing = rowFor(list, message.id);
-    if (!existing) dropReplacedLive(list, message, similarity);
     const row = createRow(message);
     if (!row) { existing?.remove(); return; }
     if (existing) existing.replaceWith(row);

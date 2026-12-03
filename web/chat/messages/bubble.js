@@ -27,8 +27,6 @@ export function createBubbleRow(message, { spec, how, paintSurface, host }) {
   if (message.run_id || message.turn_id) row.dataset.runId = message.run_id || message.turn_id;
   if (message.seq) row.dataset.seq = String(message.seq);
   const text = message.content ?? message.text ?? '';
-  // A kept closing message: the final reply may repeat it (transcript/live-slot.js).
-  if (typeof message.id === 'string' && message.id.includes(':kept:')) row.dataset.keptText = String(text);
   const bubble = document.createElement('div');
   bubble.className = `bubble bubble-${role}`;
   if (typeof side.max_width_pct === 'number') bubble.style.maxWidth = `${side.max_width_pct}%`;

@@ -18,11 +18,12 @@ export function loadScrollConfig(profile) {
 
 /**
  * Mounts anchor, window and gesture forwarding on the transcript `scroller`. `render(item)` draws
- * one message row, `paint()` runs once after a batch of rows. Returns { anchor, windowing, destroy }.
+ * one message row, `paint()` runs once after a batch of rows, `replaced(held, item)` names the held
+ * messages a new one removed. Returns { anchor, windowing, destroy }.
  */
-export function mountTranscriptScroll({ scroller, inner, header, composer, config, render, paint }) {
+export function mountTranscriptScroll({ scroller, inner, header, composer, config, render, paint, replaced }) {
   const anchor = mountTranscriptAnchor({ scroller, inner, header, getProfile: () => config, userSelector: '.bubble-row-user[data-public-id]' });
-  const windowing = mountTranscriptWindow({ scroller, inner, getProfile: () => config, render, paint });
+  const windowing = mountTranscriptWindow({ scroller, inner, getProfile: () => config, render, paint, replaced });
   const stopGestures = config.gesture_forward?.enabled === false ? () => {}
     : forwardFooterGestures({ targets: [header, composer], scroller, markIntent: anchor.intent });
   // Pulling past the oldest or newest message stretches the rows on the shared rubber band.

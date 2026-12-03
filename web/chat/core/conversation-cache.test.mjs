@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeDelta, readConversation, saveConversation, clearConversations, readActivity, saveActivity, forgetActivity } from './conversation-cache.js';
+import { mergeDelta, settledCopy, readConversation, saveConversation, clearConversations, readActivity, saveActivity, forgetActivity } from './conversation-cache.js';
 
 const message = (seq, text = 'm' + seq) => ({seq, id: 'id' + seq, text});
 
@@ -66,4 +66,30 @@ test('a partial saved copy plus cursor reads and older pages equals a fresh full
     while (copy[0].seq > chat[0].seq) copy = [...chat.filter((m) => m.seq < copy[0].seq).slice(-50), ...copy];
     assert.deepEqual(copy, chat, 'round ' + round);
   }
+});
+
+test('the saved copy leaves out a newest live or kept message and ends its cursor before it', () => {
+  const say = (seq, id, role = 'assistant') => ({seq, id, role});
+  for (const id of ['live:r:1:0', 'working:r:1:kept:echo:0']) {
+    const read = [say(1, 'user:q', 'user'), say(4, id), say(6, 'notice:r', 'notice')];
+    assert.deepEqual(settledCopy(read, 6), {messages: [read[0]], last_seq: 3});
+  }
+  // Followed by anything but a notice it can never be deleted again, so it is kept.
+  for (const read of [[say(1, 'live:r:1:0'), say(2, 'user:q', 'user')], [say(1, 'working:r:1:kept:echo:0'), say(2, 'assistant:p')],
+    [say(1, 'working:r:1:0')], []]) assert.deepEqual(settledCopy(read, 9), {messages: read, last_seq: 9});
+});
+
+// End to end at the merge level: save, let the server delete the live row and add more rows than a
+// cursor read resends, then merge that read into the saved copy.
+test('a live row deleted after the save does not survive the next cursor read', () => {
+  const row = (seq, id = 'id' + seq) => ({seq, id, role: 'assistant'});
+  const opened = [...Array.from({length: 40}, (_, i) => row(i + 1)), row(41, 'live:r:1:0')];
+  const saved = settledCopy(opened, 41);
+  const delta = (chat, since) => ({delta: true, messages: chat.filter((m) => m.seq > since || m.seq > chat.at(-1).seq - 50)});
+  // Replaced by the final reply, then 60 newer rows.
+  const later = [...opened.slice(0, 40), row(42, 'assistant:r'), ...Array.from({length: 60}, (_, i) => row(43 + i))];
+  assert.deepEqual(mergeDelta(saved.messages, delta(later, saved.last_seq)), later);
+  // Frozen by a later message instead: the same cursor brings it back.
+  const frozen = [...opened, ...Array.from({length: 60}, (_, i) => row(42 + i))];
+  assert.deepEqual(mergeDelta(saved.messages, delta(frozen, saved.last_seq)), frozen);
 });

@@ -7,6 +7,8 @@
 // Entries are per user, at most MAX_ENTRIES conversations, and expire after MAX_AGE_MS; signing
 // out clears them, a refused snapshot forgets that conversation and a rewritten history drops its
 // activity rows. Without IndexedDB every call is a no-op.
+import { newestSpoken, replaceable } from '../transcript/live-slot.js';
+
 const DB = 'webagent-chat-cache', VERSION = 2, SESSIONS = 'sessions', CHAT = 'chat', ACTIVITY = 'activity_summaries';
 const STORES = [SESSIONS, CHAT, ACTIVITY], MAX_ENTRIES = 30, MAX_AGE_MS = 7 * 86400000, MAX_REQUESTED = 5000;
 let opening = null, waiting = false;
@@ -82,14 +84,26 @@ export async function readConversation(user, id) {
 }
 
 /**
+ * What of a read is safe to keep: the server deletes a live or kept message without announcing it,
+ * and only while it is the newest that is not a run notice. Such a message and the notices after it
+ * stay out of the saved copy, and its last_seq ends just before them, so the next cursor read
+ * returns whatever of them still exists. `messages` are ordered by seq.
+ */
+export function settledCopy(messages, last_seq) {
+  const at = newestSpoken(messages);
+  if (at < 0 || !replaceable(messages[at])) return {messages, last_seq};
+  return {messages: messages.slice(0, at), last_seq: messages[at].seq - 1};
+}
+
+/**
  * Stores {history_revision, last_seq, messages, partial} and drops conversations past the cap or
- * age. `partial` marks a copy holding only the newest part (a tail read, then older pages added
+ * age. A message the server may still delete is left out (settledCopy). `partial` marks a copy holding only the newest part (a tail read, then older pages added
  * by extendConversation); its messages always run unbroken from their lowest seq to last_seq,
  * so the next cursor read (which depends only on last_seq and history_revision) stays correct.
  */
 export async function saveConversation(user, id, {history_revision = 0, last_seq = 0, messages = [], partial = false} = {}) {
   if (!user || !id) return;
-  const owner = key(user, id);
+  const owner = key(user, id), settled = settledCopy(messages, last_seq);
   await withStores('readwrite', stores => {
     const record = stores[SESSIONS].get(owner);
     record.onsuccess = () => {
@@ -98,9 +112,9 @@ export async function saveConversation(user, id, {history_revision = 0, last_seq
       const keep = old.history_revision === history_revision;
       if (!keep) stores[ACTIVITY].delete(rows(owner));
       const {activity_cursor, activity_requested} = keep ? old : {};
-      stores[SESSIONS].put({history_revision, last_seq, partial: !!partial, activity_cursor, activity_requested, saved_at: Date.now()}, owner);
+      stores[SESSIONS].put({history_revision, last_seq: settled.last_seq, partial: !!partial, activity_cursor, activity_requested, saved_at: Date.now()}, owner);
       stores[CHAT].delete(rows(owner));
-      for (const message of messages)
+      for (const message of settled.messages)
         if (Number.isSafeInteger(message?.seq)) stores[CHAT].put({owner, seq: message.seq, message});
     };
   });
