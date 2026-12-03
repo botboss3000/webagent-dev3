@@ -816,7 +816,7 @@ fn administrator_save_accepts_every_key_storage_reads_and_nothing_else() {
 }
 
 #[test]
-/// MEMORY-BOUND: `process.allocator` ships as 0 and 0 (glibc's own values); a save refuses a
+/// MEMORY-BOUND: `process.allocator` ships with trim 32 MiB and no arena limit; a save refuses a
 /// value out of range or an unknown key; at start an invalid value is an error the caller logs
 /// while keeping glibc's values, and reading the file for everything else is not affected.
 fn allocator_setting_is_validated_on_save_and_falls_back_at_start() {
@@ -826,7 +826,8 @@ fn allocator_setting_is_validated_on_save_and_falls_back_at_start() {
     ))
     .unwrap();
     let shipped = settings::parse(&bytes).unwrap();
-    assert_eq!(settings::allocator(&shipped).unwrap(), (0, 0));
+    // Shipped 12-03 (user decision): no arena limit, trim threshold 32 MiB.
+    assert_eq!(settings::allocator(&shipped).unwrap(), (0, 33_554_432));
     assert_eq!(settings::allocator(&json!({})).unwrap(), (0, 0));
     let processors = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
     let set = |allocator: Value| json!({"process": {"allocator": allocator}});
