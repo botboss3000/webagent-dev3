@@ -88,20 +88,10 @@ pub(crate) fn validate(id: &str, value: &Value) -> Result<()> {
         anyhow::bail!("Configuration must be an object");
     }
     match id {
-        "app_settings" => {
-            crate::store::admin_encryption_enabled(value)?;
-            // Only the encryption switch lives here; UI settings belong to `app_ui` and
-            // proxy trust to the accounts module.
-            let known = |key: &String| {
-                matches!(key.as_str(), "_instructions" | "admin_database_encryption")
-            };
-            if !value
-                .as_object()
-                .is_some_and(|object| object.keys().all(known))
-            {
-                anyhow::bail!("Unknown storage setting");
-            }
-        }
+        // `config/storage/storage-settings.json`: the storage module's own check of every key
+        // it reads (STORAGE-SETTINGS-SAVE); any other key, such as UI settings (`app_ui`) or
+        // proxy trust (accounts), is refused.
+        "app_settings" => webagent_storage::settings::validate(value)?,
         "app_ui" => webagent_webapp::configuration::validate_app_settings(value)?,
         "chat" => webagent_chat::configuration::validate_chat_config(value)
             .map_err(|_| anyhow::anyhow!("Invalid chat configuration"))?,
@@ -457,6 +447,81 @@ pub(crate) async fn publication(State(app): State<App>) -> Api {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// STORAGE-SETTINGS-SAVE: the shipped storage settings file passes its administrator
+    /// validator unchanged (it was refused as "Unknown storage setting"); an unknown key and an
+    /// invalid value are refused with the storage module's own message.
+    #[test]
+    fn storage_settings_save_uses_the_storage_check() {
+        let shipped: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/config/storage/storage-settings.json"
+        )))
+        .unwrap();
+        validate("app_settings", &shipped).unwrap();
+        let mut unknown = shipped.clone();
+        unknown["app_ui"] = json!({"theme": "dark"});
+        assert_eq!(
+            validate("app_settings", &unknown).unwrap_err().to_string(),
+            "Unknown storage setting app_ui"
+        );
+        let mut invalid = shipped.clone();
+        invalid["process"]["max_blocking_threads"] = json!(0);
+        assert_eq!(
+            validate("app_settings", &invalid).unwrap_err().to_string(),
+            webagent_storage::settings::max_blocking_threads(&invalid)
+                .unwrap_err()
+                .to_string()
+        );
+    }
+
+    /// STORAGE-SETTINGS-SAVE: saving the file stays an administrator route; an ordinary active
+    /// account with a valid sign-in and CSRF token is refused.
+    #[tokio::test]
+    async fn storage_settings_save_refuses_a_non_administrator() {
+        use axum::{body::Body, http::Request, http::StatusCode};
+        use tower::ServiceExt;
+        use webagent_accounts_host::AccountsStore;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let account = app
+            .store
+            .create_user_account("member-settings", "fixture-only-password-hash")
+            .await
+            .unwrap();
+        let id = account["user_id"].as_str().unwrap().to_owned();
+        app.store
+            .update_account_access(
+                &id,
+                1,
+                crate::access::AccountStatus::Active,
+                app.store.full_user_tier().await,
+            )
+            .await
+            .unwrap();
+        let generation = app.store.account_by_id(&id).await.unwrap().unwrap()["generation"].clone();
+        let token = uuid::Uuid::new_v4().to_string();
+        app.store
+            .put(
+                &format!("auth:{}", crate::digest(&json!(token))),
+                &json!({"user_id":id,"generation":generation,"csrf":"fixture-csrf",
+                    "expires":crate::now()+3600}),
+            )
+            .await
+            .unwrap();
+        let request = Request::builder()
+            .method("PUT")
+            .uri("/api/v3/admin/config-files/config/storage/storage-settings.json")
+            .header("content-type", "application/json")
+            .header("cookie", format!("v3_session={token}"))
+            .header("x-csrf-token", "fixture-csrf")
+            .body(Body::from(
+                json!({"text":"{}","expected_digest":"0".repeat(64)}).to_string(),
+            ))
+            .unwrap();
+        let response = crate::router(app).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
     #[test]
     fn globs_match_within_one_segment() {
         assert!(glob("config/ui/*.json", "config/ui/vibrate.json"));

@@ -52,18 +52,72 @@ pub fn read_settings(root: &Path) -> Result<Value> {
 /// A settings object whose encryption switch, when present, is a boolean.
 pub fn parse(bytes: &[u8]) -> Result<Value> {
     let value: Value = serde_json::from_slice(bytes)?;
+    check_values(&value)?;
+    Ok(value)
+}
+
+/// Every value this module reads, checked by its own reader.
+fn check_values(value: &Value) -> Result<()> {
     if !value.is_object() {
         return Err(anyhow!("storage-settings.json must be an object"));
     }
-    admin_encryption_enabled(&value)?;
-    max_connected_users(&value)?;
-    pool_connections(&value)?;
-    idle_seconds(&value)?;
-    connect_wait_ms(&value)?;
-    max_blocking_threads(&value)?;
-    deleted_session_retention_days(&value)?;
-    kept_record_limit(&value)?;
-    Ok(value)
+    admin_encryption_enabled(value)?;
+    max_connected_users(value)?;
+    pool_connections(value)?;
+    idle_seconds(value)?;
+    connect_wait_ms(value)?;
+    max_blocking_threads(value)?;
+    deleted_session_retention_days(value)?;
+    kept_record_limit(value)?;
+    Ok(())
+}
+
+/// STORAGE-SETTINGS-SAVE: the sections of the settings file and the keys this module reads in
+/// each. Extend it together with the reader of a new key.
+const KNOWN_KEYS: [(&str, &[&str]); 5] = [
+    ("admin_database_encryption", &["_instructions", "enabled"]),
+    (
+        "user_database_pools",
+        &[
+            "_instructions",
+            "max_connected",
+            "max_connections",
+            "idle_seconds",
+            "connect_wait_ms",
+        ],
+    ),
+    ("deleted_sessions", &["_instructions", "retention_days"]),
+    ("process", &["_instructions", "max_blocking_threads"]),
+    (
+        "kept_copies",
+        &["_instructions", "budget_bytes", "record_limit_bytes"],
+    ),
+];
+
+/// STORAGE-SETTINGS-SAVE: a whole settings file an administrator saves: every value valid as
+/// [`parse`] checks it, and no section or key this module does not read, so a misspelled
+/// setting is refused instead of being ignored. Reading the live file stays as lenient as
+/// [`parse`].
+pub fn validate(value: &Value) -> Result<()> {
+    check_values(value)?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| anyhow!("storage-settings.json must be an object"))?;
+    for (section, entries) in object {
+        if section == "_instructions" {
+            continue;
+        }
+        let Some((_, keys)) = KNOWN_KEYS.iter().find(|(name, _)| name == section) else {
+            return Err(anyhow!("Unknown storage setting {section}"));
+        };
+        let entries = entries
+            .as_object()
+            .ok_or_else(|| anyhow!("storage setting {section} must be an object"))?;
+        if let Some(key) = entries.keys().find(|key| !keys.contains(&key.as_str())) {
+            return Err(anyhow!("Unknown storage setting {section}.{key}"));
+        }
+    }
+    Ok(())
 }
 
 /// KEPT-COPIES: bytes of decoded, counter-checked documents one process keeps

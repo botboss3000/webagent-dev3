@@ -781,6 +781,41 @@ fn shipped_storage_settings_keep_encryption_on() {
 }
 
 #[test]
+/// STORAGE-SETTINGS-SAVE: an administrator save accepts the shipped file as it is and refuses
+/// an unknown section, an unknown key inside a known section and an invalid value, with the
+/// reader's own message; reading the live file stays lenient about unknown keys.
+fn administrator_save_accepts_every_key_storage_reads_and_nothing_else() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../config/storage/storage-settings.json"
+    ))
+    .unwrap();
+    let shipped = settings::parse(&bytes).unwrap();
+    settings::validate(&shipped).unwrap();
+    let mut section = shipped.clone();
+    section["proxy_trust"] = json!({"enabled": true});
+    let error = settings::validate(&section).unwrap_err().to_string();
+    assert_eq!(error, "Unknown storage setting proxy_trust");
+    assert!(settings::parse(&serde_json::to_vec(&section).unwrap()).is_ok());
+    let mut key = shipped.clone();
+    key["user_database_pools"]["max_conected"] = json!(64);
+    let error = settings::validate(&key).unwrap_err().to_string();
+    assert_eq!(
+        error,
+        "Unknown storage setting user_database_pools.max_conected"
+    );
+    let mut invalid = shipped.clone();
+    invalid["user_database_pools"]["max_connected"] = json!(1);
+    assert_eq!(
+        settings::validate(&invalid).unwrap_err().to_string(),
+        settings::max_connected_users(&invalid)
+            .unwrap_err()
+            .to_string()
+    );
+    assert!(settings::validate(&json!({"process": 4})).is_err());
+}
+
+#[test]
 /// API-TASK-BOUND: the account-pool width, idle lifetime, connect wait and runtime blocking
 /// pool are validated in the same file, with the documented defaults when absent.
 fn account_pool_and_runtime_bounds_are_validated() {
