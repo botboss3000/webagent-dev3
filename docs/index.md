@@ -14,7 +14,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [README.md](README.md) | Entry, run/deploy, API orientation | living | 2026-11-24 |
 | [AGENTS.md](AGENTS.md) | Checkout workflow rules | living | 2026-11-24 |
 | [docs/workflow-foundation.md](workflow-foundation.md) | Record ownership, workflow checks, storage | living | 2026-11-24 |
-| [docs/context-assembly.md](context-assembly.md) | Model-call context assembly, compaction, dedup | living | 2026-11-24 |
+| [docs/context-assembly.md](context-assembly.md) | Model-call context assembly, compaction, dedup | living | 2026-12-02 |
 | [docs/capacity.md](capacity.md) | Server capacity limits and how to choose values | living (maintained by codebase_admin skill) | 2026-11-27 |
 | [docs/security-spec.md](security-spec.md) | Security requirements with IDs, threat model, accepted risks | living (cite requirement IDs) | 2026-11-29 |
 | [docs/tool-policy.md](tool-policy.md) | Tool decisions, saved approvals, gates, history retention, tool guidance layers (intended design) | living | 2026-12-01 |
@@ -26,7 +26,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/direct-messages.md](direct-messages.md) | Direct-message contract (limits, 409 reuse) | contract | 2026-10-18 |
 | [docs/manager.md](manager.md) | Manager review states, claims, scheduler | product | 2026-10-30 |
 | [docs/orchestration-api.md](orchestration-api.md) | Admin/orchestration API routes and auth | API reference | 2026-11-24 |
-| [docs/ui-journeys.md](ui-journeys.md) | UI routes and acceptance journeys | living (route registry) | 2026-11-24 |
+| [docs/ui-journeys.md](ui-journeys.md) | UI routes and acceptance journeys | living (route registry) | 2026-12-02 |
 | [docs/web-chat-config.md](web-chat-config.md) | Web chat appearance and configuration: surface schema, styles, per-agent overrides | living (surface layer released) | 2026-11-26 |
 | [docs/web-chat-config.json](web-chat-config.json) | Machine-readable schema of the web chat configuration design | living (surface layer released) | 2026-11-26 |
 | [docs/ui-pages.md](ui-pages.md) | Page/descriptor authoring contract, incl. pages moved to web/ | contract | 2026-11-27 |

@@ -47,6 +47,11 @@ import { createEffortSlider, modelEfforts } from './effort-slider.js';
  *   opts.fetchFn   — fetch-like (default window.fetch); admin passes its _fetch
  *   opts.apiPath   — path mapper (default identity); admin passes apiPath
  *   opts.advancedExtra(bodyEl) — optional: append extra controls to the advanced body
+ *   opts.rowDetailExtra(bodyEl, row, save) — optional: append extra settings to an opened
+ *                                saved row's details, above its remove button; save()
+ *                                persists the roster after the row object is changed
+ *   opts.roleWarning(role, row) — optional: a warning shown under that role's toggle in the
+ *                                row's roles popover, read each time the popover opens
  *   opts.onModelChange()       — optional: fired after a model add/clear (e.g. refresh footer)
  *   opts.onRoster(providers)   — optional: fired after every roster load with the
  *                                normalised rows, so a sibling chart can label its
@@ -2677,6 +2682,7 @@ export function mountModelTable(host, opts = {}) {
         }
       });
     }
+    if (typeof opts.rowDetailExtra === 'function') opts.rowDetailExtra(body, p, saveRoster);
     const delWrap = document.createElement('div'); delWrap.className = 'ac-saved-del-row';
     const delBtn = document.createElement('button'); delBtn.className = 'ac-btn ac-btn-ghost ac-saved-del-btn';
     const removeLabel = agentLocalRoster ? 'Remove from agent' : 'Remove model';
@@ -2792,6 +2798,7 @@ export function mountModelTable(host, opts = {}) {
       ['V', 'Vision', 'vision'],
       ['I', 'Image', 'image'],
       ['⚙', 'System', 'system'],
+      ['⇊', 'Compaction', 'compaction'],
       ['🎤', 'Voice', 'voice'],
       ['✎', 'Dictation', 'dictation'],
     ].forEach(([symbol, title, role]) => {
@@ -2832,6 +2839,7 @@ export function mountModelTable(host, opts = {}) {
     if (hasRole(p, 'vision')) roleLabels.push('Vision');
     if (hasRole(p, 'image')) roleLabels.push('Image');
     if (hasRole(p, 'system')) roleLabels.push('System');
+    if (hasRole(p, 'compaction')) roleLabels.push('Compaction');
     if (hasRole(p, 'voice')) roleLabels.push('Voice');
     if (hasRole(p, 'dictation')) roleLabels.push('Dictation');
     const rolesBtn = document.createElement('button');
@@ -2893,8 +2901,21 @@ export function mountModelTable(host, opts = {}) {
       (v, cb) => persistRole('vision', v, cb), locked, lockHint);
     _buildRoleToggle(rolesSection, !!p.image_capable, hasRole(p, 'image'), 'Image', 'Use to generate images',
       (v, cb) => persistRole('image', v, cb), locked, lockHint);
-    _buildRoleToggle(rolesSection, p.text_capable !== false, hasRole(p, 'system'), 'System', 'App misc. LLM tasks (session naming, context mgmt, dictation cleanup)',
+    _buildRoleToggle(rolesSection, p.text_capable !== false, hasRole(p, 'system'), 'System', 'Simple app tasks (session naming, dictation cleanup)',
       (v, cb) => persistRole('system', v, cb), locked, lockHint);
+    // Compaction writes the summaries the running model may not write itself; it must hold the
+    // largest ceiling of every model on the agent, so its size warning shows under the toggle.
+    const roleWarning = typeof opts.roleWarning === 'function' ? opts.roleWarning : null;
+    let compactionWarning = null;
+    _buildRoleToggle(rolesSection, p.text_capable !== false, hasRole(p, 'compaction'), 'Compaction', 'Writes conversation summaries when the running model may not write its own',
+      (v, cb) => persistRole('compaction', v, cb), locked, lockHint);
+    if (roleWarning) {
+      compactionWarning = document.createElement('div');
+      compactionWarning.className = 'ac-saved-role-warning';
+      compactionWarning.setAttribute('role', 'note');
+      compactionWarning.hidden = true;
+      rolesSection.appendChild(compactionWarning);
+    }
     const liveVoiceCapable = !!p.voice_capable && !String(p.model || '').toLowerCase().endsWith(':batch');
     _buildRoleToggle(rolesSection, liveVoiceCapable, hasRole(p, 'voice'), 'Voice', 'Live voice input in chat',
       (v, cb) => persistRole('voice', v, cb), locked, lockHint,
@@ -2912,6 +2933,10 @@ export function mountModelTable(host, opts = {}) {
       // popover's containing block and push it off screen, so it lives on
       // <body> while open and returns to its row on close.
       document.body.appendChild(popover);
+      if (compactionWarning) {
+        compactionWarning.textContent = roleWarning('compaction', p) || '';
+        compactionWarning.hidden = !compactionWarning.textContent;
+      }
       popover.hidden = false;
       rolesBtn.classList.add('open');
       const reposition = () => _positionRolesPopover(rolesBtn, popover);

@@ -3,10 +3,36 @@ import { mountModelTable } from '../../../ui-components/shared/models/model-tabl
 import { initModelAnalytics } from '../../../ui-components/shared/models/model-analytics.js';
 import { createModelAdapter, usageFetch } from '../../../ui-components/shared/models/v3-adapter.js';
 import { showNotification } from '../../../chat/core/chat-action-panel.js';
+import { mountDraftBar } from './draft-bar.js';
+import { mountCompactionCard, createRowCompaction, compactionWarning } from './compaction.js';
 
-// Agent Models mount: analytics sibling + shared model table, through the agent catalog adapter.
+const LEAVE_PROMPT='This agent has unpublished model changes. They stay saved as a draft. Leave the page?';
+
+// Asks before leaving while the draft has unpublished changes: closing or reloading the tab,
+// and in-app links and sidebar items. Stops itself once the page is gone.
+function guardLeaving(host,unpublished){
+  const onUnload=event=>{if(!host.isConnected){stop();return;}if(unpublished()){event.preventDefault();event.returnValue='';}};
+  const onClick=event=>{
+    if(!host.isConnected){stop();return;}
+    const target=event.target.closest?.('a[href^="#"],[data-href]');
+    if(!target||!unpublished())return;
+    const next=target.getAttribute('href')||target.dataset.href||'';
+    if(next===location.hash)return;
+    if(!confirm(LEAVE_PROMPT)){event.preventDefault();event.stopPropagation();}
+  };
+  const stop=()=>{window.removeEventListener('beforeunload',onUnload);document.removeEventListener('click',onClick,true);};
+  window.addEventListener('beforeunload',onUnload);document.addEventListener('click',onClick,true);
+  return stop;
+}
+
+// Agent Models mount: draft bar, analytics, compaction card and the shared model table, through
+// the agent catalog adapter. Managers edit the shared model draft; Publish makes it live.
 export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
-  const bridge=createModelAdapter(request,agentId,onAssignment);
+  let bar=null,card=null,rowCompaction=null,table=null;
+  const bridge=createModelAdapter(request,agentId,onAssignment,{
+    onDraft:()=>{bar?.update();rowCompaction?.refresh();},
+    // Another manager saved the draft first: show theirs.
+    onConflict:()=>{card?.refresh();table?.reload();}});
   // BRIDGE-SHARING: an agent open to other people or visitors, or with the website widget on,
   // shows the bridge model warning more prominently. Reads a manager may make; refused ones count as not shared.
   const id=encodeURIComponent(agentId);
@@ -18,21 +44,34 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   host.replaceChildren();
   const css=document.createElement('link');css.rel='stylesheet';css.href='/web/ui-components/shared/models/reference.css';
   const pendingCss=document.createElement('link');pendingCss.rel='stylesheet';pendingCss.href='/web/ui-components/shared/models/pending.css';
+  const modelCss=document.createElement('link');modelCss.rel='stylesheet';modelCss.href='/web/pages/agent/model/model.css';
   const group=document.createElement('div');group.className='v3-reference-models';
+  const barHost=document.createElement('div');barHost.className='model-draft-host';
   const analyticsHost=document.createElement('div');analyticsHost.className='agent-model-analytics-host';
+  const compactionHost=document.createElement('div');compactionHost.className='model-compaction-host';
   const tableHost=document.createElement('div');tableHost.style.marginTop='8px';
   // Chat modes may each use their own text model; the agent's Text role is the fallback.
   const modesLink=document.createElement('p');modesLink.className='ac-hint';modesLink.style.margin='8px 0 0';
   const modesAnchor=document.createElement('a');modesAnchor.textContent='Choose a model per chat mode';
   modesAnchor.href='/app?tab=agents&agent='+encodeURIComponent(agentId)+'&agentView=identity&identitySection=chat-modes';
   modesLink.append(modesAnchor,' (Ask, Plan, Auto…). Modes without one use the model marked Text here.');
-  group.append(analyticsHost,modesLink,tableHost);host.append(css,pendingCss,group);
+  group.append(barHost,analyticsHost,compactionHost,modesLink,tableHost);host.append(css,pendingCss,modelCss,group);
+  const managed=!!bridge.draft.view();
+  let stopGuard=()=>{};
+  if(managed){
+    rowCompaction=createRowCompaction(bridge.draft);
+    // Publish and Discard replace the whole setup the page shows.
+    bar=mountDraftBar(barHost,bridge.draft,{onChanged:()=>{card.refresh();return table.reload();}});
+    card=mountCompactionCard(compactionHost,bridge.draft,{canManage:true});
+    stopGuard=guardLeaving(host,()=>bridge.draft.view()?.unpublished===true);
+  }
   // Clearing and resetting usage only records markers, so the latest one can be undone.
   const usageCleared=title=>{table.reload();showNotification({key:'usage-reset',title,message:'Earlier usage is hidden from the graph and the model table.',actions:[{label:'Undo',kind:'approve',run:async()=>{
     await request('/usage/models/undo?'+new URLSearchParams({agent_id:agentId}),'POST');await Promise.all([table.reload(),analytics.reload()]);
   }}]});};
   const analytics=initModelAnalytics(analyticsHost,{fetchFn:usageFetch('/usage/models'),apiPath:p=>p,scope:'user',agentId,description:'Compare the daily usage of every model used with this agent.',onHistoryCleared:model=>usageCleared('Usage history cleared for '+model)});
-  const table=mountModelTable(tableHost,{adapter:bridge.adapter,sharedAgent,agentLocalRoster:true,userCatalog:true,inlineCatalogAdd:true,subscriptionScope:'agent',manualModelEntry:true,
+  table=mountModelTable(tableHost,{adapter:bridge.adapter,
+    ...(managed?{rowDetailExtra:(body,row,save)=>rowCompaction.mount(body,row,save),roleWarning:(role,row)=>role==='compaction'?compactionWarning(bridge.draft,row):''}:{}),sharedAgent,agentLocalRoster:true,userCatalog:true,inlineCatalogAdd:true,subscriptionScope:'agent',manualModelEntry:true,
     fetchFn:bridge.blockedFetch,onRoster:p=>analytics?.setModelLabels(p),onModelFocus:m=>analytics?.setModelFocus(m),onModelChange:()=>{analytics?.reload();},
     advancedExtra:body=>{
       const row=document.createElement('div');row.className='ac-row';row.dataset.ownUsage='';row.innerHTML='<div class="ac-ability-row"><span class="ac-ability-label"><span class="ac-ability-name">Reset Usage Counters</span><span class="ac-ability-desc">Clear your own usage with this agent: the tokens and cost in the table and graph above. Other users\' usage is unchanged.</span></span></div><div class="ac-ability-body"><select class="ac-input"><option value="all">All (input + output + cost)</option><option value="input">Input Tokens only</option><option value="output">Output Tokens only</option><option value="cost">Cost only</option></select> <button type="button" class="ac-btn ac-btn-ghost" style="color:var(--danger)">Reset</button> <span class="ac-ability-desc" role="status"></span></div>';
@@ -67,5 +106,5 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   }
   // Rebuilt rows and expanded details keep their pending color after rerender.
   const observer=new MutationObserver(pending);observer.observe(group,{childList:true,subtree:true});pending();
-  return {reload:()=>table.reload(),getState:()=>table.getState(),destroy:()=>{stopped=true;observer.disconnect();bridge.destroy();table.destroy();analytics?.destroy?.();host.replaceChildren();}};
+  return {reload:()=>table.reload(),getState:()=>table.getState(),destroy:()=>{stopped=true;stopGuard();bar?.destroy();observer.disconnect();bridge.destroy();table.destroy();analytics?.destroy?.();host.replaceChildren();}};
 }

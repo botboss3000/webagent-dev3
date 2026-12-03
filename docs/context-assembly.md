@@ -104,8 +104,8 @@ rather than being published truncated. If a provider still rejects a request for
 its window (tokenizer drift, replayed reasoning, or a mid-run model change), the
 run performs **one** bounded emergency fold and resends; if the compacted
 envelope still cannot fit, it stops with a clear error instead of retrying.
-The configured allowance is per agent (Identity → Context compaction → Output
-allowance).
+The configured allowance is per agent and model (Models page → the model's row →
+Compaction → Output allowance; edited as the model draft and applied by Publish).
 
 ## Compaction layout and cache reuse
 
@@ -268,7 +268,7 @@ retries and then pauses the run instead of sending a call without the agent's ow
 
 **Cache timeout (built).** `cache_timeout_minutes` per model or provider in
 `config/models/providers/<provider>.json` (60 minutes when absent), and
-Identity → Context compaction → Cache timeout per agent (0 uses the model's).
+Models page → the model's row → Compaction → Cache timeout per agent and model (blank uses the provider's).
 The provider files are read live, so a change needs no rebuild. The OpenCode bridge
 file sets 15 minutes for its models (commit 50191a3); Claude bridge models use the
 60-minute default.
@@ -292,7 +292,7 @@ measure this: every session of an agent starts with the same instructions and to
 definitions, so one session's call warms the cache for the others.
 
 **Keep-alive (experimental, off by default; commits f2df9cf, 2f29738, 37d78ec,
-34adcd1).** Turned on per agent under Identity → Context compaction: one expandable
+34adcd1).** Turned on per agent in the Models page's Context compaction card: one expandable
 "Keep cache warm (experimental)" row whose switch turns it on and whose panel holds
 "Stop after (minutes)" and the four state switches. While it is on, each main model
 call saves its request in the session owner's database

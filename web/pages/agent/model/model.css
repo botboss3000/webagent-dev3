@@ -1,0 +1,47 @@
+/* Agent Model page: the draft bar, the Context compaction card and each row's Compaction
+   section. Cards use the shared card look (web/components/card). */
+.model-draft-host { margin-bottom: 8px; }
+.model-compaction-host { margin-top: 8px; }
+
+/* Draft bar: status pill, Publish and Discard on one wrapping row, like the catalog toolbar. */
+.model-draft-bar { display: grid; gap: 8px; }
+.model-draft-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.model-draft-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 9px;
+  border: var(--border-width) solid var(--border);
+  border-radius: 999px;
+  color: var(--fg-2);
+  background: var(--bg-1);
+  font-size: 12px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.model-draft-status.is-published { color: var(--success); border-color: currentColor; }
+.model-draft-status.is-unpublished { color: var(--warning); border-color: currentColor; }
+.model-draft-status.is-error { color: var(--danger); border-color: currentColor; }
+.model-draft-btn { -webkit-tap-highlight-color: transparent; }
+.model-draft-btn:disabled { opacity: 0.5; cursor: default; }
+/* An outlined ghost button keeps its outline in every state. */
+.model-draft-discard { border: var(--border-width) solid var(--border); }
+.model-draft-discard.warning { color: var(--danger); border-color: var(--danger); }
+.model-draft-problems { color: var(--warning); font-size: 12px; line-height: 1.4; }
+.model-draft-problems[hidden] { display: none; }
+.model-draft-problems-lead { margin: 0 0 4px; font-weight: 600; }
+.model-draft-problems ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; overflow-wrap: anywhere; }
+.model-draft-result { margin: 0; font-size: 12px; color: var(--fg-2); white-space: pre-line; overflow-wrap: anywhere; }
+.model-draft-result:empty { display: none; }
+@media (max-width: 620px) {
+  .model-draft-status { flex-basis: 100%; }
+  .model-draft-btn { flex: 1 1 auto; }
+}
+
+/* Context compaction card */
+.model-compaction-card { display: grid; gap: 10px; }
+.model-compaction-fixed { margin: 0; }
+.model-compaction-card .ac-row { -webkit-tap-highlight-color: transparent; }
+
+/* A model row's Compaction section, inside its opened details. */
+.model-row-compaction { display: grid; gap: 6px; margin: 10px 0 4px; }
+.model-row-compaction-title { font-size: 12px; font-weight: 650; color: var(--fg-2); }

@@ -30,8 +30,11 @@ export function usageFetch(base) {
 }
 export const usageQuery=({model,entry_id,include_unassigned},extra={})=>new URLSearchParams({model:model||'',entry_id:entry_id||'',include_unassigned:include_unassigned?'1':'',...extra});
 
-export function createModelAdapter(request, agentId, onAssignment) {
-  let data, catalog, account, destroyed=false;
+// The agent Model page edits a shared draft (models, roles, backups, mode models, efforts and
+// compaction); Publish applies it. Catalog records (connections, entries) and credentials still
+// save at once. onDraft(view) gets every new draft view from the server.
+export function createModelAdapter(request, agentId, onAssignment, {onDraft, onConflict}={}) {
+  let data, catalog, account, draftView=null, destroyed=false;
   // Provider names, models and effort scales come from the server's provider files
   // (config/models/providers/*.json), read once per page mount.
   let providerPresets=null;
@@ -50,24 +53,42 @@ export function createModelAdapter(request, agentId, onAssignment) {
   async function adopt(source,alias){
     const saved=await request('/models/agents/'+encodeURIComponent(agentId)+'/adoptions','POST',{
       client_request_id:crypto.randomUUID(),expected_roster_revision:catalog.agent_models?.[agentId]?.revision||0,source,alias});
-    await read();return saved.entry_id;
+    await readCatalog();return saved.entry_id;
   }
   const statuses=new Map();
   let queue=Promise.resolve();
+  // Draft writes run one at a time, each over the revision the one before returned.
+  const queued=work=>{const result=queue.then(work,work);queue=result.catch(()=>{});return result;};
   const drafts=new Map();
   const scope='/models/catalog?agent_id='+encodeURIComponent(agentId);
   const vault='/models/agents/'+encodeURIComponent(agentId)+'/credentials';
-  async function read(){
+  const draftPath='/models/agents/'+encodeURIComponent(agentId)+'/model-draft';
+  async function readCatalog(){
     if(!agentId) throw Error('Select an authorized agent first');
     data=await request(scope);catalog=data.catalog;return data;
   }
-  const rows=()=> (catalog.agent_models?.[agentId]?.entry_ids||[]).map(id=>catalog.entries[id]).filter(Boolean).map(e=>{
+  function setDraft(view){draftView=view;if(!destroyed)onDraft?.(view);return view;}
+  // Managers see the draft (the live setup when none is stored); others see the live roster.
+  async function read(){
+    await readCatalog();
+    if(data.can_manage)setDraft(await request(draftPath));
+    return data;
+  }
+  const roster=()=>draftView?.draft?.roster||catalog.agent_models?.[agentId];
+  // Saves the whole draft over the revision last seen. When another manager saved first (409)
+  // the page reloads their draft before the error is shown.
+  async function putDraft(next){
+    try{return setDraft(await request(draftPath,'PUT',{revision:draftView.revision,draft:next}));}
+    catch(error){if(error.status===409){await read().catch(()=>{});onConflict?.();}throw error;}
+  }
+  const rows=()=> (roster()?.entry_ids||[]).map(id=>catalog.entries[id]).filter(Boolean).map(e=>{
     const c=catalog.connections[e.connection_id];
     return {entry_id:e.id,connection_id:c.id,catalog_source_id:data.adoptions?.[e.id]?.source_id||(catalog.platform_sources?.[e.id]?'':'byo:'+e.id),provider:c.transport,model:e.upstream_model,display_name:data.adoptions?.[e.id]?.alias||e.display_name,
       base_url:c.transport==='deepseek'?'https://api.deepseek.com':'codex://chatgpt',api_key:'',
       ...catalogCapabilityFlags(e.capabilities,c.transport),
-      default_effort:catalog.agent_models?.[agentId]?.efforts?.[e.id]||'',
-      aliases:catalog.agent_models?.[agentId]?.aliases?.[e.id]||[],
+      default_effort:roster()?.efforts?.[e.id]||'',
+      aliases:roster()?.aliases?.[e.id]||[],
+      compaction:roster()?.compaction?.[e.id]||null,
       bridge_clients:e.bridge_clients||[],
       credential_configured:!!statuses.get(c.id)?.connected,
       credential_email:c.owner_id===data.caller_id ? (statuses.get(c.id)?.account_email||'') : '',
@@ -76,6 +97,10 @@ export function createModelAdapter(request, agentId, onAssignment) {
   async function save({providers,role_assignments={}}){
     if(destroyed)throw Error('Models page closed');
     if(!data.can_manage)throw Error('Agent model management is read-only');
+    // Adopting a pick grants this agent the model and adds it, unassigned, to the live roster.
+    // A draft that was current before then is rebased onto that new live revision below.
+    const ownDraft=draftView.revision>0&&!draftView.stale;
+    let adopted=false;
     for(const p of providers){
       // A fresh pick from either list is adopted first, even when the server already offers it in
       // this agent's catalog (published local models are offered to every agent unadopted).
@@ -83,17 +108,16 @@ export function createModelAdapter(request, agentId, onAssignment) {
         const choices=await accountChoices();const choice=((p.provider==='my_models'?choices.entries:choices.available_platform_models)||[]).find(c=>c.id===p.entry_id);
         if(!choice)throw Error('Model choice is no longer available');
         const alias=p.display_name||choices.aliases?.[choice.id]||choice.display_name;
-        p.entry_id=await adopt({origin:choice.origin,entry_id:choice.id},alias);
+        p.entry_id=await adopt({origin:choice.origin,entry_id:choice.id},alias);adopted=true;
         const entry=catalog.entries[p.entry_id];p.provider=catalog.connections[entry.connection_id].transport;p.model=entry.upstream_model;p.display_name=alias;
         p.catalog_origin=choice.origin;p.api_key='';
       } else if(data.adoptions?.[p.entry_id]&&p.display_name!==data.adoptions[p.entry_id].alias){
         const previous=data.adoptions[p.entry_id];
-        await adopt({origin:previous.origin,entry_id:previous.source_id},p.display_name||p.model);
+        await adopt({origin:previous.origin,entry_id:previous.source_id},p.display_name||p.model);adopted=true;
       }
     }
     const next=structuredClone(catalog);
     const rowIds=[],efforts={},known=await presets();
-    const cfg=next.agent_models[agentId]??={agent_id:agentId,owner_id:data.agent_owner_id,entry_ids:[],roles:{},revision:1};
     for(const p of providers){
       if(p.reference_cost_input!=null || p.reference_cost_output!=null)reject('reference pricing');
       if(!Object.hasOwn(known,p.provider))reject('provider transport');
@@ -123,7 +147,10 @@ export function createModelAdapter(request, agentId, onAssignment) {
       if(p.api_key && next.connections[e.connection_id].owner_id!==data.caller_id)throw Error('Connection credentials are owner-only');
       if(!/^[!-~]{1,200}$/.test(p.model))throw Error('Invalid upstream model ID');
     }
-    // Keep records when a row is removed; roster removal must not revoke a shared credential.
+    // Catalog records save at once; the live roster goes back unchanged. Keep records when a row
+    // is removed; roster removal must not revoke a shared credential.
+    if(JSON.stringify(next)!==JSON.stringify(catalog)){const saved=await request(scope,'PUT',next);data=saved;catalog=saved.catalog;}
+    const draft=structuredClone(draftView.draft),cfg=draft.roster;
     cfg.entry_ids=rowIds;
     cfg.efforts=efforts;
     // Each saved model's ordered aliases: other roster models, never itself.
@@ -137,12 +164,17 @@ export function createModelAdapter(request, agentId, onAssignment) {
     for(const [role,id] of Object.entries(role_assignments)){
       if(!id)continue;
       if(!cfg.entry_ids.includes(id))throw Error('Role is outside this agent roster');
-      roles[role]={entry_id:id};
+      roles[role]=cfg.roles?.[role]?.entry_id===id?cfg.roles[role]:{entry_id:id};
     }
     cfg.roles=roles;
-    const saved=await request(scope,'PUT',next);data=saved;catalog=saved.catalog;
-    providers.forEach((p,i)=>{p.entry_id=cfg.entry_ids[i];p.connection_id=catalog.entries[p.entry_id]?.connection_id||'';p.catalog_source_id=data.adoptions?.[p.entry_id]?.source_id||p.catalog_source_id||'';});
-    await onAssignment?.(agentId,catalog.agent_models?.[agentId]);
+    // Each model's own compaction limits (blank fields use the defaults the page shows).
+    const compaction={};
+    providers.forEach((p,i)=>{if(p.compaction&&Object.keys(p.compaction).length)compaction[rowIds[i]]=p.compaction;});
+    cfg.compaction=compaction;
+    if(adopted&&ownDraft)setDraft(await request(draftPath+'/discard','POST',{revision:draftView.revision}));
+    await putDraft(draft);
+    providers.forEach((p,i)=>{p.entry_id=rowIds[i];p.connection_id=catalog.entries[p.entry_id]?.connection_id||'';p.catalog_source_id=data.adoptions?.[p.entry_id]?.source_id||p.catalog_source_id||'';});
+    await onAssignment?.(agentId,cfg);
     for(const p of providers){
       if(p.api_key){
         const e=catalog.entries[p.entry_id];const c=catalog.connections[e.connection_id];
@@ -151,14 +183,14 @@ export function createModelAdapter(request, agentId, onAssignment) {
         p.api_key='';
       }
     }
-    // Credential writes advance revisions separately; refresh before the next roster write.
-    await read();return {providers};
+    // Credential writes advance revisions separately; refresh before the next catalog write.
+    await readCatalog();return {providers};
   }
   const adapter={
-    loadConfig:async()=>{await read();await Promise.all((catalog.agent_models?.[agentId]?.entry_ids||[]).map(async id=>{const c=catalog.connections[catalog.entries[id]?.connection_id];if(c)try{statuses.set(c.id,await request('/models/connections/'+encodeURIComponent(c.id)+'?agent_id='+encodeURIComponent(agentId)));}catch{statuses.delete(c.id);}}));return {provider:'webagent_catalog',roster:rows(),role_assignments:Object.fromEntries(Object.entries(catalog.agent_models?.[agentId]?.roles||{}).map(([r,a])=>[r,a.entry_id]))};},
+    loadConfig:async()=>{await read();await Promise.all((roster()?.entry_ids||[]).map(async id=>{const c=catalog.connections[catalog.entries[id]?.connection_id];if(c)try{statuses.set(c.id,await request('/models/connections/'+encodeURIComponent(c.id)+'?agent_id='+encodeURIComponent(agentId)));}catch{statuses.delete(c.id);}}));return {provider:'webagent_catalog',roster:rows(),role_assignments:Object.fromEntries(Object.entries(roster()?.roles||{}).map(([r,a])=>[r,a.entry_id]))};},
     // Owner-only: removes a saved model from My Models and every agent using it.
     deleteMyModel:id=>request('/models/me/catalog/entries/'+encodeURIComponent(id),'DELETE'),
-    saveRoster:payload=>{const work=()=>save(payload);const result=queue.then(work,work);queue=result.catch(()=>{});return result;},
+    saveRoster:payload=>queued(()=>save(payload)),
     loadPresets:async()=>({webagent_catalog:{name:'WebAgent Catalog',base_url:''},my_models:{name:'My Models',base_url:''},...await presets()}),
     fetchModels:async({provider,api_key,entry_id})=>{
       if(provider==='openai_subscription'){
@@ -260,5 +292,13 @@ export function createModelAdapter(request, agentId, onAssignment) {
       return response({detail:MISSING+': '+url.pathname},501);
     }
   };
-  return {adapter,ready:read,state:()=>data,destroy:()=>{destroyed=true;},blockedFetch:async()=>response({detail:MISSING},501)};
+  // The draft's agent-wide compaction settings, Publish and Discard.
+  const draftActions={
+    view:()=>draftView,
+    reload:()=>queued(read),
+    saveCompaction:settings=>queued(()=>{const next=structuredClone(draftView.draft);next.compaction=settings;return putDraft(next);}),
+    publish:()=>queued(async()=>{const view=setDraft(await request(draftPath+'/publish','POST',{revision:draftView.revision}));await readCatalog();return view;}),
+    discard:()=>queued(async()=>{const view=setDraft(await request(draftPath+'/discard','POST',{revision:draftView.revision}));await readCatalog();return view;}),
+  };
+  return {adapter,draft:draftActions,ready:read,state:()=>data,destroy:()=>{destroyed=true;},blockedFetch:async()=>response({detail:MISSING},501)};
 }

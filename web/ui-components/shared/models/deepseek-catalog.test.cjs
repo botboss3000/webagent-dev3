@@ -48,7 +48,7 @@ test('DeepSeek key uses live discovery and preserves provider additions and erro
   await assert.rejects(broken.fetchModels({provider:'deepseek',api_key:'fixture-key'}), /Provider unavailable/);
 });
 
-test('A catalog model the server already offers is adopted when added, not saved as WebAgent Catalog', async () => {
+test('A catalog model the server already offers is adopted when added and drafted, not saved as WebAgent Catalog', async () => {
   // Published local models are in the agent's catalog view before any adoption.
   const kev = {id:'platform:local_kev',owner_id:'platform_catalog',connection_id:'platform:local_kev',upstream_model:'kev-0.8b',
     display_name:'Kev 0.8B (sidekick)',capabilities:['decision'],allowed_agents:['shared_default'],revision:1};
@@ -56,6 +56,8 @@ test('A catalog model the server already offers is adopted when added, not saved
     connections:{'platform:local_kev':{id:'platform:local_kev',owner_id:'platform_catalog',transport:'local',credential_ref:'platform_key:local_kev',allowed_agents:['shared_default'],revision:1,revoked:false}},
     platform_sources:{'platform:local_kev':{}},agent_models:{shared_default:{agent_id:'shared_default',owner_id:'admin',entry_ids:[],roles:{},revision:2}}};
   const view = () => ({catalog:structuredClone(catalog),can_manage:true,caller_id:'admin',agent_owner_id:'admin',adoptions:{}});
+  const draft = {agent_id:'shared_default',revision:0,published_revision:2,unpublished:false,stale:false,problems:[],models:{},
+    draft:{roster:structuredClone(catalog.agent_models.shared_default),compaction:{fold_when_cache_lost:true}}};
   const calls = [];
   const models = await adapter(async (url, method, body) => {
     calls.push([url, method || 'GET']);
@@ -65,15 +67,19 @@ test('A catalog model the server already offers is adopted when added, not saved
       assert.deepEqual([body.source, body.alias], [{origin:'platform',entry_id:'platform:local_kev'}, 'Kev']);
       return {entry_id:'platform:local_kev'};
     }
-    if (url.startsWith('/models/catalog') && method === 'PUT') {
-      assert.deepEqual(body.agent_models.shared_default.entry_ids, ['platform:local_kev']);
-      return view();
-    }
+    // Roster edits go to the draft; the live catalog is not rewritten when no record changed.
+    if (url.startsWith('/models/catalog') && method === 'PUT') throw Error('Unchanged catalog records must not be saved');
     if (url.startsWith('/models/catalog')) return view();
+    if (url.endsWith('/model-draft') && method === 'PUT') {
+      assert.equal(body.revision, 0);
+      assert.deepEqual(body.draft.roster.entry_ids, ['platform:local_kev']);
+      return {...draft, revision:1, unpublished:true, draft:body.draft};
+    }
+    if (url.endsWith('/model-draft')) return draft;
     throw Error('Unexpected request ' + url);
   });
   await models.loadConfig();
   await models.saveRoster({providers:[{provider:'webagent_catalog',entry_id:'platform:local_kev',model:'platform:local_kev',display_name:'Kev',decision_capable:true}]});
   assert.ok(calls.some(([url]) => url.endsWith('/adoptions')));
-  assert.ok(calls.some(([url, method]) => url.startsWith('/models/catalog') && method === 'PUT'));
+  assert.ok(calls.some(([url, method]) => url.endsWith('/model-draft') && method === 'PUT'));
 });

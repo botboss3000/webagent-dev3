@@ -562,6 +562,15 @@ body.light-mode .ac-saved-roles-popover {
 }
 .ac-saved-role-row:hover { background: rgba(var(--brand-rgb),0.08); }
 .ac-saved-role-row + .ac-saved-role-row { border-top: 1px solid var(--border); }
+/* The Compaction size warning under its toggle in the roles popover. */
+.ac-saved-role-warning {
+  padding: 2px 4px 6px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--warning);
+  overflow-wrap: anywhere;
+}
+.ac-saved-role-warning[hidden] { display: none; }
 .ac-saved-role-label {
   font-size: 12px;
   font-weight: 500;

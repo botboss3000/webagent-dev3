@@ -6,7 +6,6 @@ import { renderEmbedSettings } from './embed.js';
 import { renderClosing } from './closing.js';
 import { renderVoiceOutput } from './voice.js';
 import { renderManager } from './manager.js';
-import { renderCompaction } from './compaction.js';
 import { renderToolOutputPolicy } from './tool-output-policy.js';
 import { renderChatCustomization } from './chat-customization.js';
 import { renderAppearance } from './appearance.js';
@@ -19,7 +18,6 @@ const ICONS = {
   'website-chat-widget': '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"/>',
   'shared-conversations': '<path d="M20 14a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/>',
   'main-chat': '<path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.9 8.9 0 0 1-3.8-.9L3 21l1.9-5.6a8.3 8.3 0 0 1-.9-3.9A8.4 8.4 0 0 1 12.5 3 8.4 8.4 0 0 1 21 11.5z"/>',
-  'context-compaction': '<path d="m12 2 9 5-9 5-9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/>',
   'duplicate-tool-results': '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"/>',
   'lifetime-budget-retention': '<ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
   'chat-modes': '<path d="M4 7h16"/><circle cx="9" cy="7" r="2.5"/><path d="M4 17h16"/><circle cx="15" cy="17" r="2.5"/>',
@@ -36,7 +34,6 @@ const HINTS = {
   'website-chat-widget': 'Embed this agent on your own website.',
   'shared-conversations': 'Inviting others and letting people ask for help.',
   'main-chat': 'Coordination settings and Main Notes skill overrides.',
-  'context-compaction': 'Summarize older history before it fills the context.',
   'duplicate-tool-results': 'Reference repeated tool results instead of sending them again.',
   'lifetime-budget-retention': 'Experimental lifetime and size budgets for tool results.',
   'chat-modes': 'Default mode and the instructions each mode adds.',
@@ -128,7 +125,6 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   if(agent.can_manage)await renderEmbedSettings(stage,request,{agentId});
   renderSharedChat(stage, agent, persist);
   await renderMainChat(stage, request, {agentId,canManage:agent.can_manage});
-  renderCompaction(stage, agent, persist, request);
   renderToolOutputPolicy(stage, agent, persist);
   const {body:modeBody}=createSubpage(stage,{id:'chat-modes',title:'Chat modes'});
   const hint = document.createElement('p'); hint.className = 'ac-hint';
@@ -143,19 +139,19 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   const fill = () => { select.replaceChildren(...choices().map(([id,label])=>{ const option=document.createElement('option'); option.value=id; option.textContent=label; return option; })); defaultRow.setValue(agent.default_execution_mode); };
   modeBody.append(notice);
   // Each saved mode may use its own text model from the agent's roster; a mode
-  // without one uses the agent's Text model (Models page). Saved in the roster.
-  const catalogPath='/models/catalog?agent_id='+encodeURIComponent(agentId);
+  // without one uses the agent's Text model (Models page). Saved in the Model page's draft,
+  // which managers publish there; only managers can read the draft.
+  const draftPath='/models/agents/'+encodeURIComponent(agentId)+'/model-draft';
   let models=null;
-  try { models=await request(catalogPath); } catch { models=null; }
-  const roster=()=>models?.catalog?.agent_models?.[agentId];
-  const textModels=()=>(roster()?.entry_ids||[]).map(id=>models.catalog.entries[id])
-    .filter(entry=>entry&&entry.capabilities.includes('text')).map(entry=>[entry.id,entry.display_name||entry.upstream_model]);
+  try { models=await request(draftPath); } catch { models=null; }
+  const roster=()=>models?.draft?.roster;
+  const textModels=()=>(roster()?.entry_ids||[]).filter(id=>models.models?.[id]).map(id=>[id,models.models[id].name]);
   const saveModeModel=async(modeId,entryId)=>{
-    const next=structuredClone((await request(catalogPath)).catalog);
-    const own=next.agent_models[agentId];
-    own.mode_models={...(own.mode_models||{})};
-    if(entryId)own.mode_models[modeId]=entryId;else delete own.mode_models[modeId];
-    models=await request(catalogPath,'PUT',next);
+    const current=await request(draftPath);
+    const next=structuredClone(current.draft);
+    next.roster.mode_models={...(next.roster.mode_models||{})};
+    if(entryId)next.roster.mode_models[modeId]=entryId;else delete next.roster.mode_models[modeId];
+    models=await request(draftPath,'PUT',{revision:current.revision,draft:next});
   };
   const editor=document.createElement('div'); editor.style.cssText='display:flex;flex-direction:column;gap:8px;padding:10px 0';modeBody.append(editor);
   const renderModes=()=>{
@@ -182,9 +178,9 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
         rows.push(row);
       }
       if(!mode._new&&roster()){
-        const picker=createSelectRow(list,{title:'Model',hint:'The text model chats use in this mode. Unset uses the agent\u2019s Text model.',
+        const picker=createSelectRow(list,{title:'Model',hint:'The text model chats use in this mode. Unset uses the agent\u2019s Text model. Saved in the Models page draft: publish it there.',
           options:[['','Agent\u2019s Text model'],...textModels()],value:roster().mode_models?.[mode.id]||'',
-          disabled:!agent.can_manage||!models.can_manage,onSave:value=>saveModeModel(mode.id,value)});
+          disabled:!agent.can_manage,onSave:value=>saveModeModel(mode.id,value)});
         picker.control.dataset.modeField='model';
       }
       if(!mode.builtin&&agent.can_manage){const remove=document.createElement('button');remove.type='button';remove.className='ac-btn ac-btn-ghost';remove.textContent='Remove mode';remove.addEventListener('click',()=>{mode._deleted=true;rows.forEach(row=>row.setDisabled(true));save.disabled=false;remove.disabled=true;updateSummary();});fields.append(remove);}
