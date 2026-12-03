@@ -61,7 +61,7 @@ function hold(spec, startClosed) {
   // The edge side of the panel, filled with its own background as far as it can stretch.
   const style = getComputedStyle(panel);
   const base = style.boxShadow === 'none' ? '' : `, ${style.boxShadow}`;
-  panel.style.boxShadow = `${-sign * Math.max(width, 200)}px 0 0 0 ${style.backgroundColor}${base}`;
+  panel.style.boxShadow = `${sign * Math.max(width, 200)}px 0 0 0 ${style.backgroundColor}${base}`;
   return { spec, panel, backdrop, sign, width, from: startClosed ? sign * width : 0, at: 0 };
 }
 
