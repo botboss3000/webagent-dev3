@@ -37,6 +37,17 @@
   .model-draft-btn { flex: 1 1 auto; }
 }
 
+/* Compaction settings show their whole title and hint, wrapping instead of the shared
+   one-line clip, and their fields shrink to fit a phone-width row. */
+.model-compaction-card .ac-ability-name,
+.model-row-compaction .ac-ability-name { white-space: normal; overflow-wrap: anywhere; }
+.model-compaction-card .ac-ability-desc,
+.model-row-compaction .ac-ability-desc { -webkit-line-clamp: unset; overflow: visible; }
+.model-compaction-card .ac-config-control,
+.model-row-compaction .ac-config-control { flex-shrink: 1; min-width: 0; max-width: 100%; }
+.model-compaction-card .ac-config-control > .ac-input,
+.model-row-compaction .ac-config-control > .ac-input { min-width: 0; max-width: 100%; }
+
 /* Context compaction card */
 .model-compaction-card { display: grid; gap: 10px; }
 .model-compaction-fixed { margin: 0; }
