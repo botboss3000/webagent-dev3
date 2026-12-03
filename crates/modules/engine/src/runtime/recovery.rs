@@ -1272,6 +1272,12 @@ fn job_title(follow: &Value) -> String {
 fn next_step(follow: &Value, output: &Value) -> Option<String> {
     match output["status"].as_str()? {
         "completed" => passed_check_next(follow),
+        // No downloaded dependencies for these inputs: no test ran, so none can be named.
+        "failed" if output["failure_kind"] == "dependency" => Some(
+            "The check never compiled or ran a test, and the task stays open. Follow the next \
+             step in this result's reason, then rerun the same check."
+                .to_owned(),
+        ),
         "failed" => Some(
             "The job failed and the task stays open. Read failing_tests and failure_line in this \
              result (never the log tail), fix those named tests and rerun each with \
@@ -1891,6 +1897,9 @@ mod tests {
         assert!(next_step(&follow, &json!({"status":"stale"})).is_none());
         let failed = next_step(&follow, &json!({"status":"failed"})).unwrap();
         assert!(failed.contains("failing_tests") && failed.contains("check=test"));
+        let missed = json!({"status":"failed","failure_kind":"dependency"});
+        let next = next_step(&follow, &missed).unwrap();
+        assert!(next.contains("this result's reason") && !next.contains("failing_tests"));
         for (state, word) in [
             ("uncertain", "Reconcile"),
             ("needs_decision", "decide"),
