@@ -4,6 +4,11 @@
    The chat column is deliberately gone: this shell is the frame only, and
    components are ported back one at a time. */
 
+/* Chrome's swipe-to-go-back would take the phone edge swipes that open the sidebar, chat and
+   session shelf (components/edge-swipe.js); the app's own back button and history stay. */
+html,
+body { overscroll-behavior-x: none; }
+
 /* Controls carry no padding of their own: this removes the browser's default button
    padding so every inset comes from config. */
 /* The browser gives buttons and text fields a box of their own; nothing in this UI wants

@@ -2,7 +2,9 @@
 // starts near the left or right screen edge and travels inward calls onLeft (from the left
 // edge, moving right) or onRight (from the right edge, moving left). The zone and distance are
 // edge_swipe in config/web/rubber-band.json. Listens in the capture phase so a page or chat handler
-// that stops a touch cannot hide it. A vertical-dominant gesture is ignored. The counterpart of
+// that stops a touch cannot hide it. A sideways move from the edge is claimed (preventDefault),
+// as a sideways-scrolling table claims it, so Chrome does not also go back. A vertical-dominant
+// gesture is ignored and scrolls as usual. The counterpart of
 // swipe-close.js. Returns a teardown.
 
 import { rubberBand } from './rubber-band/rubber-band.js';
@@ -38,6 +40,7 @@ export function installEdgeSwipe({ onLeft, onRight, mobileQuery = '(max-width: 9
     const dx = touch.clientX - startX;
     const dy = touch.clientY - startY;
     if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) { side = null; return; }
+    if (event.cancelable) event.preventDefault();
     const inward = side === 'left' ? dx : -dx;
     if (inward < threshold) return;
     const fire = side === 'left' ? onLeft : onRight;
@@ -48,14 +51,15 @@ export function installEdgeSwipe({ onLeft, onRight, mobileQuery = '(max-width: 9
   const onEnd = () => { side = null; };
 
   const options = { passive: true, capture: true };
+  const claiming = { passive: false, capture: true };
   document.addEventListener('touchstart', onStart, options);
-  document.addEventListener('touchmove', onMove, options);
+  document.addEventListener('touchmove', onMove, claiming);
   document.addEventListener('touchend', onEnd, options);
   document.addEventListener('touchcancel', onEnd, options);
 
   return () => {
     document.removeEventListener('touchstart', onStart, options);
-    document.removeEventListener('touchmove', onMove, options);
+    document.removeEventListener('touchmove', onMove, claiming);
     document.removeEventListener('touchend', onEnd, options);
     document.removeEventListener('touchcancel', onEnd, options);
   };
