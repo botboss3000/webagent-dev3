@@ -16,6 +16,7 @@ import { installPress } from '../components/press/press.js';
 import { loadSharedStyles } from '../components/appearance/appearance.js';
 import { mountAccountPanel } from './account-panel.js';
 import { installSwipeClose } from '../components/swipe-close.js';
+import { installEdgeSwipe } from '../components/edge-swipe.js';
 import { installLayoutDebug } from './layout-debug.js';
 
 // The phone header switch shows a chat bubble on the panel and a back chevron on chat.
@@ -467,6 +468,18 @@ async function boot() {
   document.getElementById('sidebar-backdrop')?.addEventListener('click', closeMenu);
   const sidebar = document.getElementById('sidebar');
   if (sidebar) installSwipeClose(sidebar, closeMenu, { direction: 'left' });
+  // Phone edge swipes: from the left edge opens the sidebar; from the right edge opens the
+  // session shelf on the chat page, or the chat from any other page. Not while a drawer,
+  // shelf or dialog is already open.
+  installEdgeSwipe({
+    enabled: () => !document.body.classList.contains('menu-open') && !document.querySelector('[role="dialog"]'),
+    onLeft: () => document.dispatchEvent(new CustomEvent('shell:sidebar')),
+    onRight: () => {
+      if (!currentRoute().startsWith('/chat')) { document.dispatchEvent(new CustomEvent('shell:chat')); return; }
+      const title = [...document.querySelectorAll('.chat-session-title')].find((button) => button.offsetParent);
+      title?.click();
+    },
+  });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       closeMenu();
