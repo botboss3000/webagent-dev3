@@ -1518,8 +1518,11 @@ impl<
         let calls = run["calls"].as_array().expect("run calls are an array");
         if idx >= calls.len() {
             run["phase"] = json!("model");
-            app.save(&mut run).await?;
-            return Ok(std::ops::ControlFlow::Continue(None));
+            // LONG-RUN S3: the next step's read can reuse this copy (A4 rule).
+            let counter = app.save_counted(&mut run).await?;
+            return Ok(std::ops::ControlFlow::Continue(super::HeldRun::after_save(
+                run, counter,
+            )));
         }
         let call = calls[idx].clone();
         let name = call["name"].as_str().unwrap_or("").to_owned();
@@ -2049,7 +2052,9 @@ impl<
             app.save(&mut run).await?;
             return Ok(std::ops::ControlFlow::Break(()));
         }
-        app.save(&mut run).await?;
+        // LONG-RUN S3: the counter of this save; the read after the call below reuses `run`
+        // (not written to in between) while the run's counter is still this one (A4 rule).
+        let executing_counter = app.save_counted(&mut run).await?;
         let pending_id = run["pending"]["id"]
             .as_str()
             .expect("a pending call has an id")
@@ -2139,7 +2144,9 @@ impl<
             None => Err(tools::failure::task_error(None, tool_started)),
         };
         let _guard = app.handles.gate.lock().await;
-        let mut run = app.run(&id).await?;
+        let mut run = app
+            .run_reusing(&id, super::HeldRun::after_save(run, executing_counter))
+            .await?;
         if run["generation"] != *generation
             || run["pending"]["id"] != pending_id
             || run["pending"]["state"] != "executing"
@@ -5147,13 +5154,16 @@ impl<
                                 {
                                     run["reasoning_only_completions"] = json!(continuations + 1);
                                     run["phase"] = json!("model");
-                                    app.store
-                                        .save_run_observed(
+                                    let counter = app
+                                        .store
+                                        .save_run_observed_counted(
                                             &mut run,
                                             "model_output",
                                             &json!({"output":output}),
                                         )
                                         .await?;
+                                    // LONG-RUN S3: the next step reuses this copy (A4 rule).
+                                    held_run = super::HeldRun::after_save(run, counter);
                                     continue;
                                 }
                                 let kinds = output
@@ -5262,8 +5272,10 @@ impl<
                                 .await?;
                             if app.apply_steering(&mut run).await? {
                                 run["phase"] = json!("model");
-                                app.save(&mut run).await?;
+                                let counter = app.save_counted(&mut run).await?;
                                 context_accounting.reset();
+                                // LONG-RUN S3: the next step reuses this copy (A4 rule).
+                                held_run = super::HeldRun::after_save(run, counter);
                                 continue;
                             }
                             match publication::terminal(
@@ -5293,7 +5305,9 @@ impl<
                                     ) =>
                                 {
                                     run["phase"] = json!("model");
-                                    app.save(&mut run).await?;
+                                    let counter = app.save_counted(&mut run).await?;
+                                    // LONG-RUN S3: the next step reuses this copy (A4 rule).
+                                    held_run = super::HeldRun::after_save(run, counter);
                                     continue;
                                 }
                                 Err(error) => return Err(error),
@@ -5314,14 +5328,18 @@ impl<
                                 .await?;
                             return Ok(());
                         }
-                        app.store
-                            .save_run_observed(
+                        let counter = app
+                            .store
+                            .save_run_observed_counted(
                                 &mut run,
                                 "model_output",
                                 &json!({"output":output,
                             "auto_promote":auto_promote}),
                             )
                             .await?;
+                        // LONG-RUN S3: the model asked for tools; the next step (the tool
+                        // step) reuses this copy while the run's counter is still this one.
+                        held_run = super::HeldRun::after_save(run, counter);
                     }
                 }
             } else {

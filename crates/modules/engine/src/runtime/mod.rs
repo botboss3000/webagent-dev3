@@ -169,6 +169,15 @@ impl<
             .unwrap_or(true))
     }
     pub async fn save(&self, run: &mut Value) -> Result<()> {
+        self.save_as(run, false).await.map(|_| ())
+    }
+    /// LONG-RUN S3: [`Self::save`], returning the counter of the committed write when the
+    /// caller's copy equals what was stored and the run is not finished
+    /// (`Repository::save_run_counted`), for [`HeldRun::after_save`].
+    pub async fn save_counted(&self, run: &mut Value) -> Result<Option<i64>> {
+        self.save_as(run, true).await
+    }
+    async fn save_as(&self, run: &mut Value, counted: bool) -> Result<Option<i64>> {
         // A notice that sends the user to the agent administrator names their contact, read
         // once when the run stops on it. A failed read leaves the notice without an address.
         if run["error"].as_str().is_some_and(failure::needs_admin)
@@ -190,10 +199,16 @@ impl<
         }
         let public = self.store.records().present_run(run);
         let started = std::time::Instant::now();
-        let saved = self
-            .store
-            .save_run_observed(run, "run_status", &public)
-            .await;
+        let saved = if counted {
+            self.store
+                .save_run_observed_counted(run, "run_status", &public)
+                .await
+        } else {
+            self.store
+                .save_run_observed(run, "run_status", &public)
+                .await
+                .map(|_| None)
+        };
         if let Some(session) = run["session_id"].as_str() {
             cache_estimate::run_saved(session, started.elapsed());
         }

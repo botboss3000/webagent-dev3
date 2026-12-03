@@ -359,3 +359,45 @@ async fn a_counted_save_holds_only_an_exact_unfinished_copy() {
     assert!(counter.is_none(), "a finished run's save holds nothing");
     assert_eq!(run, fresh(&root, "run:r").await);
 }
+
+/// LONG-RUN S3 (review): through the engine runtime itself, a copy held from
+/// `Runtime::save_counted` is reused by `run_reusing` while nobody else wrote the run; after
+/// another writer's save, `run_reusing` returns that writer's run (a fresh read), not the held
+/// copy.
+#[tokio::test]
+async fn a_runtime_counted_save_gives_way_to_another_writers_save() {
+    use webagent_engine::runtime::HeldRun;
+    let (root, app) = crate::runtime_tests::fixture().await;
+    let sid = crate::runtime_tests::conversation(&app).await;
+    let rid = crate::runtime_tests::queued(&app, &sid).await;
+    let engine = app.engine();
+    let mut run = engine.run(&rid).await.unwrap();
+    assert!(app
+        .store
+        .claim_run(&mut run, "s3-loop", "s3-generation")
+        .await
+        .unwrap());
+    run["phase"] = json!("model");
+    let counter = engine.save_counted(&mut run).await.unwrap();
+    assert!(counter.is_some(), "an unfinished counted save holds");
+    // Nobody else wrote: the held copy is returned, equal to a fresh read.
+    let reused = engine
+        .run_reusing(&rid, HeldRun::after_save(run.clone(), counter))
+        .await
+        .unwrap();
+    assert_eq!(reused, fresh(&root, &format!("run:{rid}")).await);
+    // Another writer saves: run_reusing reads afresh and returns that writer's run.
+    let other = Store::open(root.path()).await.unwrap();
+    let mut theirs = other.get(&format!("run:{rid}")).await.unwrap().unwrap();
+    theirs["s3_written_elsewhere"] = json!(true);
+    other
+        .save_run(&mut theirs, "run_status", &json!({}))
+        .await
+        .unwrap();
+    let read = engine
+        .run_reusing(&rid, HeldRun::after_save(run, counter))
+        .await
+        .unwrap();
+    assert_eq!(read["s3_written_elsewhere"], true);
+    assert_eq!(read, fresh(&root, &format!("run:{rid}")).await);
+}
