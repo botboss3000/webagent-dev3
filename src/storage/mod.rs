@@ -177,6 +177,10 @@ impl Store {
         webagent_storage::pool::set_connect_wait_ms(webagent_storage::settings::connect_wait_ms(
             &settings,
         )?);
+        // DICTIONARY-BOUND: bytes of loaded compression dictionaries this process keeps.
+        webagent_storage::dictionary::set_budget(webagent_storage::settings::dictionary_budget(
+            &settings,
+        )?);
         // KEPT-COPIES: the counter-checked document cache's budget and per-record limit, given
         // to the one cache this Store family shares (made with the administrator's plane below).
         let kept_limits = (

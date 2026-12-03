@@ -10,9 +10,10 @@
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -40,11 +41,116 @@ impl std::error::Error for Missing {}
 struct Loaded {
     raw: Arc<Vec<u8>>,
     decoder: Arc<zstd::dict::DecoderDictionary<'static>>,
+    /// Bytes this entry holds ([`weight_of`]).
+    weight: usize,
+    /// Last use, from [`Map::clock`]; atomic so readers under the read lock can update it.
+    stamp: AtomicU64,
 }
 
-fn loaded() -> &'static RwLock<HashMap<Id, Loaded>> {
-    static LOADED: OnceLock<RwLock<HashMap<Id, Loaded>>> = OnceLock::new();
+/// DICTIONARY-BOUND (API memory build M2): the loaded dictionaries and the bytes they hold.
+/// Past the budget the least recently used ones are dropped, never one in use, one that is an
+/// account's current dictionary, or the one just loaded; an evicted one is read again from its
+/// sealed file at its next use (`load`, through `Missing` in the codec).
+#[derive(Default)]
+struct Map {
+    entries: HashMap<Id, Loaded>,
+    bytes: usize,
+    clock: AtomicU64,
+}
+
+/// Default bytes of loaded dictionaries one process keeps
+/// (`storage-settings.json` `dictionaries.budget_bytes`).
+pub const DEFAULT_BUDGET: usize = 64 * 1024 * 1024;
+static BUDGET: AtomicUsize = AtomicUsize::new(DEFAULT_BUDGET);
+static HITS: AtomicU64 = AtomicU64::new(0);
+static RELOADS: AtomicU64 = AtomicU64::new(0);
+static EVICTIONS: AtomicU64 = AtomicU64::new(0);
+static OVER_BUDGET: AtomicU64 = AtomicU64::new(0);
+
+/// Set the process's dictionary budget (read once at `Store::open`).
+pub fn set_budget(bytes: usize) {
+    BUDGET.store(bytes, Ordering::Relaxed);
+}
+
+/// Bytes one loaded dictionary holds: its raw bytes, the decoder's copy of them and the
+/// decoder's entropy tables (about 27 KiB in zstd 1.5.7, `ZSTD_entropyDTables_t`). A formula,
+/// since the zstd crate does not expose the decoder's own size.
+pub fn weight_of(raw_len: usize) -> usize {
+    raw_len.saturating_mul(2).saturating_add(27 * 1024)
+}
+
+impl Map {
+    fn tick(&self) -> u64 {
+        self.clock.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Mark `id` used now; its dictionary, if loaded.
+    fn get(&self, id: &Id) -> Option<&Loaded> {
+        let entry = self.entries.get(id)?;
+        entry.stamp.store(self.tick(), Ordering::Relaxed);
+        Some(entry)
+    }
+
+    /// Add `raw` (if new), then drop least recently used entries until `budget` holds, sparing
+    /// the new one, those `protected` and those still shared (a read in progress). Returns
+    /// (evicted, over budget with only spared entries left).
+    fn insert(&mut self, raw: Vec<u8>, budget: usize, protected: &HashSet<Id>) -> (u64, bool) {
+        let id = id_of(&raw);
+        if !self.entries.contains_key(&id) {
+            let weight = weight_of(raw.len());
+            let stamp = AtomicU64::new(self.tick());
+            self.entries.insert(
+                id,
+                Loaded {
+                    decoder: Arc::new(zstd::dict::DecoderDictionary::copy(&raw)),
+                    raw: Arc::new(raw),
+                    weight,
+                    stamp,
+                },
+            );
+            self.bytes += weight;
+        }
+        let mut evicted = 0;
+        while self.bytes > budget {
+            let victim = self
+                .entries
+                .iter()
+                .filter(|(key, entry)| {
+                    **key != id
+                        && !protected.contains(*key)
+                        && Arc::strong_count(&entry.raw) == 1
+                        && Arc::strong_count(&entry.decoder) == 1
+                })
+                .min_by_key(|(_, entry)| entry.stamp.load(Ordering::Relaxed))
+                .map(|(key, _)| *key);
+            let Some(victim) = victim else {
+                return (evicted, true);
+            };
+            if let Some(entry) = self.entries.remove(&victim) {
+                self.bytes -= entry.weight;
+                evicted += 1;
+            }
+        }
+        (evicted, false)
+    }
+}
+
+fn loaded() -> &'static RwLock<Map> {
+    static LOADED: OnceLock<RwLock<Map>> = OnceLock::new();
     LOADED.get_or_init(Default::default)
+}
+
+/// DICTIONARY-BOUND counters since this process started: `hits` (a compress or decompress
+/// found its dictionary loaded), `reloads` (a dictionary file was read and unsealed),
+/// `evictions`, `over_budget` (a load left the map over budget because only spared entries
+/// remained), and `loaded` / `bytes` held now against `budget_bytes`.
+pub fn counters() -> Value {
+    let map = loaded().read().unwrap_or_else(|e| e.into_inner());
+    let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+    json!({"loaded": map.entries.len(), "bytes": map.bytes,
+        "budget_bytes": BUDGET.load(Ordering::Relaxed), "hits": load(&HITS),
+        "reloads": load(&RELOADS), "evictions": load(&EVICTIONS),
+        "over_budget": load(&OVER_BUDGET)})
 }
 
 fn current_cache() -> &'static Mutex<HashMap<PathBuf, (Instant, Option<Id>)>> {
@@ -86,20 +192,31 @@ pub fn aad(user: &str) -> Vec<u8> {
 /// Make `raw` usable in this process; returns its id.
 pub fn register(raw: Vec<u8>) -> Id {
     let id = id_of(&raw);
+    // Every account's current dictionary is spared: `compress` takes its id from the current
+    // cache and has no reload path. (Lock order: LOADED, then CURRENT; nothing takes them the
+    // other way round.)
     let mut map = loaded().write().unwrap_or_else(|e| e.into_inner());
-    map.entry(id).or_insert_with(|| Loaded {
-        decoder: Arc::new(zstd::dict::DecoderDictionary::copy(&raw)),
-        raw: Arc::new(raw),
-    });
+    let current: HashSet<Id> = current_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .filter_map(|(_, id)| *id)
+        .collect();
+    let (evicted, over) = map.insert(raw, BUDGET.load(Ordering::Relaxed), &current);
+    EVICTIONS.fetch_add(evicted, Ordering::Relaxed);
+    if over {
+        OVER_BUDGET.fetch_add(1, Ordering::Relaxed);
+    }
     id
 }
 
 fn raw(id: &Id) -> Option<Arc<Vec<u8>>> {
-    loaded()
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(id)
-        .map(|entry| entry.raw.clone())
+    let map = loaded().read().unwrap_or_else(|e| e.into_inner());
+    let raw = map.get(id).map(|entry| entry.raw.clone());
+    if raw.is_some() {
+        HITS.fetch_add(1, Ordering::Relaxed);
+    }
+    raw
 }
 
 /// Load the account's dictionary `id` from its sealed file; `open` unseals the file bytes.
@@ -115,6 +232,7 @@ pub fn load(
     let sealed = std::fs::read(folder(root, user).join(format!("{}.zdict", hex(id))))
         .map_err(|_| anyhow!("Compression dictionary {} is missing", hex(id)))?;
     let bytes = open(&sealed)?;
+    RELOADS.fetch_add(1, Ordering::Relaxed);
     if id_of(&bytes) != *id {
         return Err(anyhow!(
             "Compression dictionary {} does not match its name",
@@ -222,6 +340,7 @@ pub fn decompress(packed: &[u8], max: usize) -> Result<Vec<u8>> {
         .get(&id)
         .map(|entry| entry.decoder.clone())
         .ok_or(Missing(id))?;
+    HITS.fetch_add(1, Ordering::Relaxed);
     let mut reader =
         zstd::stream::read::Decoder::with_prepared_dictionary(&packed[12..], &decoder)?;
     let mut out = Vec::new();
@@ -269,6 +388,73 @@ mod tests {
             .unwrap_err()
             .downcast_ref::<Missing>()
             .is_some());
+    }
+
+    /// DICTIONARY-BOUND: past the budget the least recently used entry goes; a protected one,
+    /// one still shared and the one just added stay; with only those left the map stays over
+    /// budget and says so. Uses its own map, so other tests' dictionaries are untouched.
+    #[test]
+    fn the_map_evicts_least_recently_used_and_spares_protected_entries() {
+        let dictionary = |n: usize| train(&samples()[n * 100..n * 100 + 300], 2048).unwrap();
+        let (a, b, c) = (dictionary(0), dictionary(5), dictionary(10));
+        let (ia, ib, ic) = (id_of(&a), id_of(&b), id_of(&c));
+        let budget = weight_of(a.len()) + weight_of(b.len()) + weight_of(c.len()) / 2;
+        let mut map = Map::default();
+        let none = HashSet::new();
+        assert_eq!(map.insert(a.clone(), budget, &none), (0, false));
+        assert_eq!(map.insert(b.clone(), budget, &none), (0, false));
+        assert!(map.get(&ia).is_some()); // a is now newer than b
+        assert_eq!(map.insert(c.clone(), budget, &none), (1, false));
+        assert!(map.entries.contains_key(&ia) && map.entries.contains_key(&ic));
+        assert!(!map.entries.contains_key(&ib), "b was used least recently");
+        assert!(map.bytes <= budget);
+        // b again, with a protected (an account's current one) and c held by a reader: nothing
+        // can go, so the map stays over budget and reports it.
+        let reader = map.entries[&ic].decoder.clone();
+        let protected: HashSet<Id> = [ia].into_iter().collect();
+        assert_eq!(map.insert(b.clone(), budget, &protected), (0, true));
+        assert!(map.bytes > budget);
+        drop(reader);
+        // Once the reader is done, the next load can evict c.
+        let d = dictionary(15);
+        let (evicted, over) = map.insert(d, budget, &protected);
+        assert!(evicted >= 1 && !over, "{evicted} {over}");
+        assert!(map.entries.contains_key(&ia), "protected entry kept");
+    }
+
+    /// DICTIONARY-BOUND: a record packed with a dictionary that was evicted decodes to the same
+    /// plaintext once the dictionary is read again from its sealed file; counters are at-least.
+    #[test]
+    fn an_evicted_dictionary_is_reloaded_from_its_file_and_decodes_the_same() {
+        let root = tempfile::tempdir().unwrap();
+        let seal = |bytes: &[u8]| Ok(bytes.iter().map(|b| b ^ 0x33).collect::<Vec<_>>());
+        let raw = train(&samples()[700..1000], 2048).unwrap();
+        let id = install(root.path(), "evicted", raw, 300, 9, seal).unwrap();
+        let record =
+            br#"{"type":"function_call_output","call_id":"call_9","output":"ok"}"#.to_vec();
+        let packed = compress(&record, &id, 3).unwrap();
+        let before = counters();
+        // Evict it as the budget would (the current-cache entry is cleared first, as when the
+        // account's newer dictionary replaced it).
+        current_cache()
+            .lock()
+            .unwrap()
+            .remove(&folder(root.path(), "evicted"));
+        {
+            let mut map = loaded().write().unwrap();
+            if let Some(entry) = map.entries.remove(&id) {
+                map.bytes -= entry.weight;
+            }
+        }
+        assert!(decompress(&packed, 1 << 20)
+            .unwrap_err()
+            .downcast_ref::<Missing>()
+            .is_some());
+        load(root.path(), "evicted", &id, seal).unwrap();
+        assert_eq!(decompress(&packed, 1 << 20).unwrap(), record);
+        let after = counters();
+        let grew = |k: &str| after[k].as_u64().unwrap() > before[k].as_u64().unwrap();
+        assert!(grew("reloads") && grew("hits"), "{before} {after}");
     }
 
     #[test]

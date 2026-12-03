@@ -32,5 +32,9 @@
         "min_free_bytes": 268435456
       }
     }
+  },
+  "dictionaries": {
+    "_instructions": "budget_bytes: bytes of loaded compression dictionaries one process (API and each loop) keeps in memory, 1048576 to 1073741824 (default 67108864 = 64 MiB). Each account's dictionary takes about 251 KiB loaded (raw bytes, the decoder's copy and its tables), so 64 MiB holds about 260 accounts' dictionaries. Past the budget the least recently used one is dropped and read again from its sealed file (one file read and unseal) at its next use; one in use, an account's current one and the one just loaded are never dropped, and when only those remain the process goes over the budget rather than refuse. Counters: Capacity answer, storage_in_force counters.dictionaries. Read at process start.",
+    "budget_bytes": 67108864
   }
 }

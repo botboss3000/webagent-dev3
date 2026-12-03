@@ -69,12 +69,14 @@ fn check_values(value: &Value) -> Result<()> {
     max_blocking_threads(value)?;
     deleted_session_retention_days(value)?;
     kept_record_limit(value)?;
+    dictionary_budget(value)?;
     Ok(())
 }
 
 /// STORAGE-SETTINGS-SAVE: the sections of the settings file and the keys this module reads in
 /// each. Extend it together with the reader of a new key.
-const KNOWN_KEYS: [(&str, &[&str]); 5] = [
+const KNOWN_KEYS: [(&str, &[&str]); 6] = [
+    ("dictionaries", &["_instructions", "budget_bytes"]),
     ("admin_database_encryption", &["_instructions", "enabled"]),
     (
         "user_database_pools",
@@ -131,6 +133,22 @@ pub fn validate(value: &Value) -> Result<()> {
 /// (`kept_copies.budget_bytes`, from [`crate::cache::DEFAULT_KEPT_RECORD_LIMIT`] up to
 /// [`crate::cache::MAX_KEPT_BUDGET`]); absence keeps [`crate::cache::DEFAULT_KEPT_BUDGET`].
 /// Serialized JSON bytes, not real memory: a decoded document takes several times that.
+/// DICTIONARY-BOUND: bytes of loaded compression dictionaries one process keeps
+/// (`dictionaries.budget_bytes`, 1 MiB to 1 GiB); absence keeps
+/// [`crate::dictionary::DEFAULT_BUDGET`].
+pub fn dictionary_budget(settings: &Value) -> Result<usize> {
+    let Some(value) = settings.pointer("/dictionaries/budget_bytes") else {
+        return Ok(crate::dictionary::DEFAULT_BUDGET);
+    };
+    value
+        .as_u64()
+        .and_then(|bytes| usize::try_from(bytes).ok())
+        .filter(|bytes| ((1 << 20)..=(1 << 30)).contains(bytes))
+        .ok_or_else(|| {
+            anyhow!("storage-settings.json dictionaries.budget_bytes must be a whole number from 1048576 to 1073741824")
+        })
+}
+
 pub fn kept_budget(settings: &Value) -> Result<usize> {
     let Some(value) = settings.pointer("/kept_copies/budget_bytes") else {
         return Ok(crate::cache::DEFAULT_KEPT_BUDGET);

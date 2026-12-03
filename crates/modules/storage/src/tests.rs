@@ -875,6 +875,29 @@ fn allocator_setting_is_validated_on_save_and_falls_back_at_start() {
 }
 
 #[test]
+/// DICTIONARY-BOUND: the budget ships at 64 MiB, absence keeps it, a save refuses an
+/// out-of-range value or an unknown key in the section.
+fn dictionary_budget_ships_at_64_mib_and_is_validated() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../config/storage/storage-settings.json"
+    ))
+    .unwrap();
+    let shipped = settings::parse(&bytes).unwrap();
+    assert_eq!(settings::dictionary_budget(&shipped).unwrap(), 64 << 20);
+    assert_eq!(
+        settings::dictionary_budget(&json!({})).unwrap(),
+        crate::dictionary::DEFAULT_BUDGET
+    );
+    for bad in [json!(1_048_575), json!(1_073_741_825u64), json!("64")] {
+        let value = json!({"dictionaries": {"budget_bytes": bad}});
+        assert!(settings::dictionary_budget(&value).is_err(), "{value}");
+        assert!(settings::validate(&value).is_err(), "{value}");
+    }
+    assert!(settings::validate(&json!({"dictionaries": {"budget": 1}})).is_err());
+}
+
+#[test]
 /// MEMORY-BOUND M1b: the automatic release ships off; absence is off; a save refuses an
 /// out-of-range value, a non-boolean switch or an unknown key; at start an invalid value is an
 /// error the caller logs while the release stays off.

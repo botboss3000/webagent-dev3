@@ -853,6 +853,8 @@ pub fn counters() -> serde_json::Value {
         "wait_timeouts": queue.timeouts(),
         // KEPT-COPIES: the counter-checked document cache, beside the slot counters.
         "kept_copies": crate::cache::kept_counters(),
+        // DICTIONARY-BOUND: loaded compression dictionaries against their budget.
+        "dictionaries": crate::dictionary::counters(),
         "at": at,
     })
 }
