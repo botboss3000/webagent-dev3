@@ -1440,6 +1440,22 @@ impl Store {
     pub async fn recent_runs(&self, sid: Option<&str>) -> Result<Vec<Value>> {
         self.engine_repository().recent_runs(sid).await
     }
+    /// The session's newest run view (redacted stored view), or `None`.
+    pub async fn newest_run_view(&self, sid: &str) -> Result<Option<Value>> {
+        self.engine_repository().newest_run_view(sid).await
+    }
+    /// This database copy's run-change value and clock; `None` before the change tables exist.
+    pub async fn run_clock(&self) -> Result<Option<(String, i64)>> {
+        self.engine_repository().run_clock().await
+    }
+    /// The session's newest 100 run ids and the views of only those written after `after`.
+    pub async fn changed_runs(
+        &self,
+        sid: &str,
+        after: i64,
+    ) -> Result<Option<webagent_engine::repository::ChangedRuns>> {
+        self.engine_repository().changed_runs(sid, after).await
+    }
     /// Stored run views carrying a run-health record (newest first, bounded) for a session's
     /// conversation tree, or for all of this user's runs.
     pub async fn issue_views(&self, session: Option<&str>, since: i64) -> Result<Vec<Value>> {

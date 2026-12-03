@@ -561,6 +561,160 @@ async fn summary_snapshot_returns_only_the_session_row_under_the_snapshot_guards
 }
 
 #[tokio::test]
+async fn a_cursor_read_sends_only_the_runs_written_since_and_falls_back_to_all() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let token = uuid();
+    app.store
+        .put(
+            &format!("auth:{}", digest(&json!(token))),
+            &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
+        )
+        .await
+        .unwrap();
+    let cookie = format!("v3_session={token}");
+    let save = |id: &'static str, at: i64| {
+        let (app, sid) = (app.clone(), sid.clone());
+        async move {
+            app.store
+                .put(
+                    &format!("run:{id}"),
+                    &json!({"id":id,"session_id":sid,"status":"completed","updated_at":at,
+                        "model":{"provider":"fixture","model":"fixture"},"input":[]}),
+                )
+                .await
+                .unwrap();
+        }
+    };
+    save("run-a", 1).await;
+    save("run-b", 2).await;
+    let (status, full) = read_json(&app, &format!("/api/v3/sessions/{sid}"), Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(full["runs_delta"], false);
+    assert_eq!(full["runs"].as_array().unwrap().len(), 2);
+    let cursor = full["run_cursor"].as_str().unwrap().to_owned();
+    assert!(cursor.ends_with(".p"), "{cursor}");
+    let delta = |runs_after: &str| {
+        format!(
+            "/api/v3/sessions/{sid}?since={}&history_revision={}&runs_after={runs_after}",
+            full["last_seq"].as_i64().unwrap_or(0),
+            full["session"]["history_revision"].as_u64().unwrap_or(0)
+        )
+    };
+    // Nothing written since: no run is sent, and the window lists both, newest first.
+    let (_, idle) = read_json(&app, &delta(&cursor), Some(&cookie)).await;
+    assert_eq!(idle["runs_delta"], true);
+    assert_eq!(idle["runs"], json!([]));
+    assert_eq!(idle["run_window"], json!(["run-b", "run-a"]));
+    assert_eq!(idle["run_cursor"], json!(cursor));
+    // One run written again: only it, exactly as a full read projects it.
+    save("run-a", 3).await;
+    let (_, one) = read_json(&app, &delta(&cursor), Some(&cookie)).await;
+    assert_eq!(one["runs_delta"], true);
+    assert_eq!(one["run_window"], json!(["run-a", "run-b"]));
+    let (_, latest) = read_json(&app, &format!("/api/v3/sessions/{sid}"), Some(&cookie)).await;
+    assert_eq!(one["runs"], json!([latest["runs"][0].clone()]));
+    assert_ne!(one["run_cursor"], json!(cursor));
+    // Every other case is the full read.
+    let (instance, clock) = {
+        let mut parts = cursor.split('.');
+        (
+            parts.next().unwrap().to_owned(),
+            parts.next().unwrap().parse::<i64>().unwrap(),
+        )
+    };
+    for token in [
+        "garbage".to_owned(),
+        format!("{instance}.{clock}"),
+        format!("{instance}.{clock}.o"),
+        format!("{instance}.{}.p", clock + 1_000_000),
+        format!("{instance}.-1.p"),
+        format!("0000.{clock}.p"),
+    ] {
+        let (_, body) = read_json(&app, &delta(&token), Some(&cookie)).await;
+        assert_eq!(body["runs_delta"], false, "{token}");
+        assert_eq!(body["runs"].as_array().unwrap().len(), 2, "{token}");
+        assert!(body["run_window"].is_null(), "{token}");
+    }
+    // Without a valid message delta the runs are full too.
+    let stale = format!(
+        "/api/v3/sessions/{sid}?since={}&history_revision=999&runs_after={cursor}",
+        full["last_seq"].as_i64().unwrap_or(0)
+    );
+    assert_eq!(
+        read_json(&app, &stale, Some(&cookie)).await.1["runs_delta"],
+        false
+    );
+    let alone = format!("/api/v3/sessions/{sid}?runs_after={cursor}");
+    assert_eq!(
+        read_json(&app, &alone, Some(&cookie)).await.1["runs_delta"],
+        false
+    );
+    // A participant and an observer: each sent row equals that caller's own full-read row, and
+    // the other view's cursor is refused (their rows differ).
+    let scoped = |kind| {
+        let mut caller = app.clone();
+        caller.chat_actor = Some("someone-else".into());
+        caller.chat_access = Some(crate::shared_chat::SessionAccess {
+            actor_id: "someone-else".into(),
+            owner_id: app.store.current_user_id().into(),
+            session_id: sid.clone(),
+            agent_id: "shared_default".into(),
+            kind,
+        });
+        caller
+    };
+    let read =
+        |caller: App, runs_after: Option<String>, since: Option<i64>, revision: Option<u64>| {
+            let sid = sid.clone();
+            async move {
+                let args = SnapshotArgs {
+                    since,
+                    history_revision: revision,
+                    runs_after,
+                    ..SnapshotArgs::default()
+                };
+                let Json(body) = snapshot_query(State(caller), Path(sid), Query(args))
+                    .await
+                    .unwrap();
+                body
+            }
+        };
+    for (kind, view, other, at) in [
+        (crate::shared_chat::AccessKind::Participant, ".p", ".o", 10),
+        (crate::shared_chat::AccessKind::Observer, ".o", ".p", 20),
+    ] {
+        let first = read(scoped(kind.clone()), None, None, None).await;
+        let token = first["run_cursor"].as_str().unwrap().to_owned();
+        assert!(token.ends_with(view), "{token}");
+        let since = first["last_seq"].as_i64().unwrap_or(0);
+        let revision = first["session"]["history_revision"].as_u64().or(Some(0));
+        save("run-b", at).await;
+        let sent = read(
+            scoped(kind.clone()),
+            Some(token.clone()),
+            Some(since),
+            revision,
+        )
+        .await;
+        assert_eq!(sent["runs_delta"], true, "{view}");
+        let after = read(scoped(kind.clone()), None, None, None).await;
+        let row = after["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|run| run["id"] == "run-b")
+            .unwrap()
+            .clone();
+        assert_eq!(sent["runs"], json!([row]), "{view}");
+        let swapped = format!("{}{other}", token.strip_suffix(view).unwrap());
+        let refused = read(scoped(kind.clone()), Some(swapped), Some(since), revision).await;
+        assert_eq!(refused["runs_delta"], false, "{view}");
+        assert_eq!(refused["runs"], after["runs"], "{view}");
+    }
+}
+
+#[tokio::test]
 async fn state_inspection_is_authenticated_policy_controlled_and_session_bounded() {
     let (_root, app) = fixture().await;
     let sid = conversation(&app).await;

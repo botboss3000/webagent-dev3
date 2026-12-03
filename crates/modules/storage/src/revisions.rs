@@ -21,6 +21,14 @@
 //!   `doc_owner`: the plain ownership ids of a document (which session or run it belongs to),
 //!   recorded by a session deletion that decrypted it; every write or delete of the document
 //!   removes the row in the writing statement, so a row exists only for an unchanged document.
+//! - User database: `run_changes`, one row per run whose view (`run_view:`) was written since
+//!   these triggers were installed; every write of the view deletes and re-inserts the run's
+//!   row (an update counts even when the stored bytes are equal: a run row can come from the
+//!   full run record), so its `seq` (AUTOINCREMENT: never reused, never lower) is the newest of all. The
+//!   database's clock is the table's `sqlite_sequence` value, and `run_changes_instance`
+//!   holds a random value made with the table, so a clock from another copy of the database
+//!   is never taken for this one. A chat read sends only the runs whose `seq` passed the
+//!   reader's clock ([`run_window`]).
 //! - Application database: `plain_revisions` rows `model_catalog` and `platform_catalog` (the
 //!   platform roster `platform_catalog:v1` and every `platform_credential:v1:` record: a
 //!   withdrawn or unpublished platform model, or a rotated key, refuses the model grant).
@@ -109,6 +117,8 @@ fn user_script() -> String {
     let input_old = run_bump("OLD.run_id", "1");
     let input_old_if = run_bump("OLD.run_id", "OLD.run_id IS NOT NEW.run_id");
     let recovery_table = RECOVERY_TABLE;
+    let change = "DELETE FROM run_changes WHERE run_id=substr(NEW.key,10);
+            INSERT INTO run_changes(run_id) VALUES(substr(NEW.key,10));";
     let new_matches = session_matches("NEW");
     let old_matches = session_matches("OLD");
     let new_bump = session_bump("NEW", "1");
@@ -160,6 +170,16 @@ fn user_script() -> String {
             BEGIN {input_new} {input_old_if} END;
         CREATE TRIGGER IF NOT EXISTS rev_run_input_delete AFTER DELETE ON recovery_input
             BEGIN {input_old} END;
+        CREATE TABLE IF NOT EXISTS run_changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id TEXT NOT NULL UNIQUE);
+        CREATE TABLE IF NOT EXISTS run_changes_instance(singleton INTEGER PRIMARY KEY
+            CHECK(singleton=1), instance TEXT NOT NULL);
+        INSERT OR IGNORE INTO run_changes_instance(singleton,instance)
+            VALUES(1,lower(hex(randomblob(16))));
+        CREATE TRIGGER IF NOT EXISTS rev_run_change_insert AFTER INSERT ON docs
+            WHEN NEW.key GLOB 'run_view:*' BEGIN {change} END;
+        CREATE TRIGGER IF NOT EXISTS rev_run_change_update AFTER UPDATE ON docs
+            WHEN NEW.key GLOB 'run_view:*' BEGIN {change} END;
         INSERT OR IGNORE INTO session_revisions(session_id)
             SELECT substr(key,9) FROM docs WHERE key GLOB 'session:*';
         INSERT OR IGNORE INTO session_revisions(session_id)
@@ -342,7 +362,7 @@ fn texts(
     })
 }
 
-const USER_TRIGGERS: [&str; 16] = [
+const USER_TRIGGERS: [&str; 20] = [
     "rev_session_insert",
     "rev_session_update",
     "rev_session_delete",
@@ -359,6 +379,10 @@ const USER_TRIGGERS: [&str; 16] = [
     "rev_owner_insert",
     "rev_owner_update",
     "rev_owner_delete",
+    "run_changes",
+    "run_changes_instance",
+    "rev_run_change_insert",
+    "rev_run_change_update",
 ];
 const AGENT_TRIGGERS: [&str; 13] = [
     "agent_instance",
@@ -451,6 +475,57 @@ pub async fn document_counter<'c, E: sqlx::SqliteExecutor<'c>>(
         .fetch_optional(executor)
         .await
         .ok()?
+}
+
+/// A chat's newest runs as the change table sees them, read without decrypting anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunWindow {
+    /// The database copy's random value (`run_changes_instance`).
+    pub instance: String,
+    /// The newest `seq` ever given out, read before the rows below.
+    pub clock: i64,
+    /// The chat's newest `limit` runs that have a view, newest first (the order of the full
+    /// read's run list), each with the `seq` of its last view write; `None` when the view was
+    /// not written since the change triggers were installed.
+    pub rows: Vec<(String, Option<i64>)>,
+}
+
+/// The database copy's value and clock; `None` when the change tables are missing.
+pub async fn run_clock(conn: &mut sqlx::SqliteConnection) -> Option<(String, i64)> {
+    sqlx::query_as(
+        "SELECT i.instance,COALESCE((SELECT seq FROM sqlite_sequence WHERE name='run_changes'),0)
+        FROM run_changes_instance i WHERE i.singleton=1",
+    )
+    .fetch_optional(conn)
+    .await
+    .ok()?
+}
+
+/// [`RunWindow`] for session `sid`. Run it inside one read transaction with the views it
+/// leads to, so the clock and the rows come from the same snapshot; the clock is read first,
+/// so a write that lands later has a larger `seq` and is sent by the next read.
+pub async fn run_window(
+    conn: &mut sqlx::SqliteConnection,
+    sid: &str,
+    limit: i64,
+) -> Option<RunWindow> {
+    let (instance, clock) = run_clock(&mut *conn).await?;
+    let rows = sqlx::query_as(
+        "SELECT w.id,c.seq FROM (SELECT r.id AS id,r.updated_at AS updated_at FROM run_index r
+            JOIN docs d ON d.key='run_view:'||r.id WHERE r.session_id=?
+            ORDER BY r.updated_at DESC LIMIT ?) w
+        LEFT JOIN run_changes c ON c.run_id=w.id ORDER BY w.updated_at DESC",
+    )
+    .bind(sid)
+    .bind(limit)
+    .fetch_all(conn)
+    .await
+    .ok()?;
+    Some(RunWindow {
+        instance,
+        clock,
+        rows,
+    })
 }
 
 /// The counter query and id for a counted document key (see [`document_counter`]).

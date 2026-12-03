@@ -25,7 +25,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/session-creation.md](session-creation.md) | Session-creation contract and status codes, including the optional callback | contract | 2026-12-02 |
 | [docs/direct-messages.md](direct-messages.md) | Direct-message contract (limits, 409 reuse) | contract | 2026-10-18 |
 | [docs/manager.md](manager.md) | Manager review states, claims, scheduler | product | 2026-10-30 |
-| [docs/orchestration-api.md](orchestration-api.md) | Admin/orchestration API routes and auth | API reference | 2026-11-24 |
+| [docs/orchestration-api.md](orchestration-api.md) | Admin/orchestration API routes and auth | API reference | 2026-12-02 |
 | [docs/ui-journeys.md](ui-journeys.md) | UI routes and acceptance journeys | living (route registry) | 2026-12-02 |
 | [docs/web-chat-config.md](web-chat-config.md) | Web chat appearance and configuration: surface schema, styles, per-agent overrides | living (surface layer released) | 2026-11-26 |
 | [docs/web-chat-config.json](web-chat-config.json) | Machine-readable schema of the web chat configuration design | living (surface layer released) | 2026-11-26 |

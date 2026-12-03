@@ -225,7 +225,11 @@ async fn principals_read_owner_and_both_epochs_or_nothing() {
 
 /// Statements that would write a revision outside its triggers, or remove the triggers or the
 /// tables they watch. Only `revisions.rs` may contain them outside tests.
-const FORBIDDEN: [&str; 47] = [
+const FORBIDDEN: [&str; 51] = [
+    "INTO run_changes",
+    "UPDATE run_changes",
+    "DELETE FROM run_changes",
+    "DROP TABLE run_changes",
     "INTO agent_instance",
     "UPDATE agent_instance",
     "DELETE FROM agent_instance",
@@ -512,6 +516,98 @@ async fn the_run_counter_covers_the_document_and_its_input_rows() {
     assert!(document_counter(&user, "session_mode:s").await.is_none());
     run(&user, "INSERT INTO docs VALUES('session_mode:s',x'01')").await;
     assert!(document_counter(&user, "session_mode:s").await.is_some());
+}
+
+/// Every write of a run's view gives it the newest change number, in the writing transaction;
+/// nothing else does.
+#[tokio::test]
+async fn every_run_view_write_moves_the_change_clock() {
+    let root = tempfile::tempdir().unwrap();
+    let user = pool(root.path(), "user.db").await;
+    install_user(&user).await.unwrap();
+    run(&user, "CREATE TABLE IF NOT EXISTS run_index(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,status TEXT NOT NULL,updated_at INTEGER NOT NULL)").await;
+    let other = pool(root.path(), "user.db").await;
+    let seq = |run: &'static str| {
+        let user = user.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT seq FROM run_changes WHERE run_id=?")
+                .bind(run)
+                .fetch_optional(&user)
+                .await
+                .unwrap()
+        }
+    };
+    let clock = || {
+        let user = user.clone();
+        async move {
+            let mut conn = user.acquire().await.unwrap();
+            run_clock(&mut conn).await.unwrap()
+        }
+    };
+    let (instance, start) = clock().await;
+    assert_eq!(start, 0);
+    assert_eq!(instance.len(), 32);
+    let mut last = start;
+    for sql in [
+        "INSERT INTO docs VALUES('run_view:a',x'01')",
+        "INSERT INTO docs VALUES('run_view:b',x'01')",
+        "UPDATE docs SET value=x'02' WHERE key='run_view:a'",
+        "INSERT INTO docs VALUES('run_view:a',x'03') ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        "INSERT OR REPLACE INTO docs VALUES('run_view:b',x'04')",
+        "UPDATE docs SET key='run_view:c' WHERE key='run_view:b'",
+    ] {
+        run(&other, sql).await;
+        let (same, now) = clock().await;
+        assert_eq!(same, instance);
+        assert!(now > last, "{sql}");
+        last = now;
+    }
+    // The written run holds the newest number.
+    assert_eq!(seq("c").await, Some(last));
+    assert!(seq("a").await < Some(last));
+    // Every write of a view counts, even one that stores the same bytes.
+    run(&other, "UPDATE docs SET value=value WHERE key='run_view:a'").await;
+    let (_, now) = clock().await;
+    assert!(now > last);
+    last = now;
+    assert_eq!(seq("a").await, Some(last));
+    // Rolled-back writes, the run record and other keys move nothing.
+    for sql in [
+        "BEGIN; UPDATE docs SET value=x'09' WHERE key='run_view:a'; ROLLBACK;",
+        "INSERT INTO docs VALUES('run:a',x'01')",
+        "INSERT INTO docs VALUES('session:a',x'01')",
+    ] {
+        run(&other, sql).await;
+        assert_eq!(clock().await.1, last, "{sql}");
+    }
+    // A second install keeps the instance and the clock.
+    install_user(&user).await.unwrap();
+    assert_eq!(clock().await, (instance.clone(), last));
+    // The window: newest first, only runs with a view, each with its last change number.
+    run(&user, "INSERT INTO run_index VALUES('a','s','completed',1),('c','s','running',3),('d','s','completed',2),('e','t','completed',9)").await;
+    run(&user, "INSERT INTO docs VALUES('run_view:d',x'01')").await;
+    sqlx::query("DELETE FROM run_changes WHERE run_id='d'")
+        .execute(&user)
+        .await
+        .unwrap();
+    let mut conn = user.acquire().await.unwrap();
+    let window = run_window(&mut conn, "s", 100).await.unwrap();
+    assert_eq!(window.clock, last + 1);
+    let ids: Vec<_> = window.rows.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["c", "d", "a"]);
+    assert_eq!(window.rows[1].1, None);
+    assert_eq!(window.rows[0].1, seq("c").await);
+    assert_eq!(run_window(&mut conn, "s", 1).await.unwrap().rows.len(), 1);
+}
+
+/// A database without the change tables (an older install) reads as unknown, never as zero.
+#[tokio::test]
+async fn a_missing_change_table_reads_as_unknown() {
+    let root = tempfile::tempdir().unwrap();
+    let user = pool(root.path(), "user.db").await;
+    let mut conn = user.acquire().await.unwrap();
+    assert!(run_clock(&mut conn).await.is_none());
+    assert!(run_window(&mut conn, "s", 100).await.is_none());
 }
 
 /// B6: recorded document owners exist only while the document is unchanged.

@@ -25,6 +25,19 @@ fn index_status(run: &Value) -> &str {
 /// A loop member row younger than this (seconds) is live; the heartbeat writes every 2 s.
 pub const MEMBER_FRESH_SECONDS: i64 = 10;
 
+/// [`Repository::changed_runs`]: a chat's newest runs, with only the changed ones decrypted.
+#[derive(Clone, Debug, Default)]
+pub struct ChangedRuns {
+    /// The database copy's change value (`run_changes_instance`).
+    pub instance: String,
+    /// The change clock the window was read at.
+    pub clock: i64,
+    /// The newest 100 run ids, newest first.
+    pub window: Vec<String>,
+    /// The views of the window's runs written after the reader's clock, in window order.
+    pub views: Vec<Value>,
+}
+
 /// A claimed run's lease as the plain run index records it (`None` when the run has no row).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunLease {
@@ -399,6 +412,52 @@ impl<
         rows.iter()
             .map(|r| self.records.unseal(&r.get::<Vec<u8>, _>("value")))
             .collect()
+    }
+
+    /// The session's newest run view, or `None` (the single run the chat controls show).
+    pub async fn newest_run_view(&self, sid: &str) -> Result<Option<Value>> {
+        let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT d.value FROM run_index r JOIN docs d ON d.key='run_view:'||r.id WHERE r.session_id=? ORDER BY r.updated_at DESC LIMIT 1")
+            .bind(sid)
+            .fetch_optional(self.pool)
+            .await?;
+        raw.map(|raw| self.records.unseal(&raw)).transpose()
+    }
+
+    /// The database copy's change value and clock (`webagent_storage::revisions::run_clock`),
+    /// read before a full run read so that run's cursor never runs ahead of what it sent.
+    pub async fn run_clock(&self) -> Result<Option<(String, i64)>> {
+        let mut conn = self.pool.acquire().await?;
+        Ok(webagent_storage::revisions::run_clock(&mut conn).await)
+    }
+
+    /// What changed among session `sid`'s newest 100 runs since `after` (a clock this
+    /// database gave out): the window's ids in [`Self::recent_runs`] order, and the views of
+    /// only the runs written since, decrypted in the same read transaction as the window.
+    /// `None` when the change tables are missing.
+    pub async fn changed_runs(&self, sid: &str, after: i64) -> Result<Option<ChangedRuns>> {
+        let mut tx = self.pool.begin().await?;
+        let Some(window) = webagent_storage::revisions::run_window(&mut *tx, sid, 100).await else {
+            return Ok(None);
+        };
+        let mut views = Vec::new();
+        for (id, seq) in &window.rows {
+            if seq.is_some_and(|seq| seq > after) {
+                let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+                    .bind(format!("run_view:{id}"))
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                if let Some(raw) = raw {
+                    views.push(self.records.unseal(&raw)?);
+                }
+            }
+        }
+        tx.commit().await?;
+        Ok(Some(ChangedRuns {
+            instance: window.instance,
+            clock: window.clock,
+            window: window.rows.into_iter().map(|(id, _)| id).collect(),
+            views,
+        }))
     }
 
     /// When this session's other runs last changed (Unix seconds); after a restart this

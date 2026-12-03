@@ -37,6 +37,43 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
   }
   // Rejects callbacks from any connection or session superseded by disconnect/open.
   function valid(state) { return current === state && state.epoch === epoch; }
+  // A tab shown again starts its runs over with one full read (a safety net; the cursor
+  // itself cannot miss a change).
+  globalThis.document?.addEventListener?.('visibilitychange', () => {
+    if (current && globalThis.document.visibilityState === 'visible') current.runCursor = null;
+  });
+  // The run part of a snapshot query: the previous answer's run cursor, so the server sends
+  // only the runs written since (it does so only together with a message delta).
+  function runsAfter(state) {
+    return state?.runCursor ? '&runs_after=' + encodeURIComponent(state.runCursor) : '';
+  }
+  /**
+   * Keeps the open session's newest runs whole: an answer with `runs_delta` carries only the
+   * runs written since the cursor, and `run_window` the ids of the newest 100 in order. Returns
+   * the answer with `runs` set to the whole list, or null when the window names a run this
+   * tab never received (a gap: the caller reads every run once more).
+   */
+  function mergeRuns(state, data) {
+    const sent = Array.isArray(data?.runs) ? data.runs : [];
+    if (data?.runs_delta === true && Array.isArray(data.run_window) && state.runCursor) {
+      const known = new Map(state.runList);
+      for (const run of sent) known.set(run.id, run);
+      const window = data.run_window.map((id) => known.get(id));
+      if (window.some((run) => !run)) { state.runCursor = null; return null; }
+      state.runList = new Map(window.map((run) => [run.id, run]));
+    } else {
+      state.runList = new Map(sent.map((run) => [run.id, run]));
+    }
+    // An answer without a cursor (an older server) starts the next read over with every run.
+    state.runCursor = typeof data?.run_cursor === 'string' ? data.run_cursor : null;
+    return { ...data, runs: [...state.runList.values()] };
+  }
+  /** Reads `path` (a session snapshot) with the run cursor and merges its runs; a gap reads once more without it. */
+  async function readRuns(state, path) {
+    const data = await request(path + runsAfter(state));
+    if (!valid(state)) return data;
+    return mergeRuns(state, data) || mergeRuns(state, await request(path));
+  }
   // Validates and deduplicates one sequenced event before publishing it to the panel.
   // Invalid events or a rejected render throw so the caller can request snapshot recovery.
   function deliver(state, item, recovered = false) {
@@ -59,7 +96,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
         do {
           state.again = false;
           // Recovery only needs what is past state.last (plus recent in-place changes).
-          const data = await request('/sessions/' + encodeURIComponent(state.id) +
+          const data = await readRuns(state, '/sessions/' + encodeURIComponent(state.id) +
             '?since=' + state.last + '&history_revision=' + state.historyRevision);
           if (!valid(state)) return;
           const historyRevision=data.session?.history_revision||0;
@@ -126,7 +163,8 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     render(data);
     const state = current = {id, epoch:turn, publish, metadataChanged, snapshotChanged, historyRevision:data.session?.history_revision||0,historyChanged:false,last:data.last_seq || 0,
       componentRevision:data.component_revision||0,appViewRevision:data.app_view?.revision||0,lookVersion:data.look_version||'',liveUpdate:data.live_update||null,lookChanged,seen:new Set(data.messages.map(item => item.id)), runs:new Map((data.runs || []).map(run => [run.id,run.status])),
-      inFlight:null, again:false, retry:null, failures:0};
+      runList:new Map(), runCursor:null, inFlight:null, again:false, retry:null, failures:0};
+    mergeRuns(state, data);
     administratorNotices.start(id);
     // Opening counts as a visit for the experimental keep-alive; reconnects do not.
     void request('/sessions/' + encodeURIComponent(id) + '/visit', 'POST', {}).catch(() => {});
@@ -156,7 +194,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     // Clears the connection indicator and, on a reconnect, checks for messages missed while
     // disconnected. The first open needs no check: the stream resumes after the snapshot's last_seq.
     let opened = false;
-    source.onopen = () => { if (valid(state)) {setConnecting(false); if (opened) {void recover(state); announceActivity({session_id:state.id,reconnect:true});} opened = true;} };
+    source.onopen = () => { if (valid(state)) {setConnecting(false); if (opened) {state.runCursor = null; void recover(state); announceActivity({session_id:state.id,reconnect:true});} opened = true;} };
   }
   return {
     open, disconnect, updateRuns,
@@ -191,14 +229,17 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     /** Saves administrator context-compaction settings with PUT. */
     saveContextConfig:body=>request("/admin/context-compaction","PUT",body),
     /** Reads one session snapshot containing public messages and run state. */
-    snapshot:id=>request('/sessions/'+encodeURIComponent(id)),
+    snapshot:async id=>{const state=current;const data=await request('/sessions/'+encodeURIComponent(id));
+      return state&&state.id===id&&valid(state)?mergeRuns(state,data):data;},
     /** The run-progress read: for the open session, only what changed since its drawn transcript
      *  (messages past its last seq plus the newest 50, with runs, panels and the session row);
      *  otherwise, once its history was rewritten, or while it holds no message yet (an empty or
      *  not yet drawn chat), the full snapshot. Its messages are not drawn: the stream and
-     *  recover() own the transcript. */
+     *  recover() own the transcript. Its runs are always the whole newest list: a delta answer's
+     *  changed runs are merged into the tab's copy (mergeRuns). */
     poll:id=>{const state=current;const held=state&&state.id===id&&!state.historyChanged&&Number.isSafeInteger(state.last)&&state.last>0&&Number.isSafeInteger(state.historyRevision)&&state.historyRevision>=0;
-      return request('/sessions/'+encodeURIComponent(id)+(held?'?since='+state.last+'&history_revision='+state.historyRevision:''));},
+      if(held)return readRuns(state,'/sessions/'+encodeURIComponent(id)+'?since='+state.last+'&history_revision='+state.historyRevision);
+      return request('/sessions/'+encodeURIComponent(id)).then(data=>state&&state.id===id&&valid(state)?mergeRuns(state,data):data);},
     /** Uploads a staged attachment to the selected session. */
     upload:(id,body)=>request('/sessions/'+encodeURIComponent(id)+'/attachments','POST',body),
     /** Requests a server-generated description for an uploaded attachment. */

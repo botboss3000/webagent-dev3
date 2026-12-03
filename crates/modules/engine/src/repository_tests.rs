@@ -611,6 +611,55 @@ async fn command_acknowledgement_waits_for_a_concurrent_writer_instead_of_failin
     assert_eq!(f.repo().acknowledge_loop_commands().await.unwrap(), 0);
 }
 
+/// A chat read after a clock decrypts only the runs whose view was written since, and lists
+/// the window in the full read's order.
+#[tokio::test]
+async fn changed_runs_decrypt_only_views_written_after_the_clock() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    // A shared reference, copied into each save's future (the fixture itself stays here).
+    let fixture = &f;
+    let save = |id: &'static str, at: i64| {
+        let run = json!({"id":id,"session_id":"s","status":"completed","updated_at":at});
+        async move {
+            let mut tx = fixture.pool.begin().await.unwrap();
+            fixture.repo().index_run(&mut tx, &run).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+    };
+    let (instance, start) = r.run_clock().await.unwrap().unwrap();
+    for (id, at) in [("a", 1), ("b", 2), ("c", 3)] {
+        save(id, at).await;
+    }
+    let all = r.changed_runs("s", start).await.unwrap().unwrap();
+    assert_eq!(all.instance, instance);
+    assert_eq!(all.window, ["c", "b", "a"]);
+    let ids: Vec<_> = all.views.iter().map(|view| view["id"].clone()).collect();
+    assert_eq!(ids, [json!("c"), json!("b"), json!("a")]);
+    // Nothing written since: no view is read.
+    let idle = r.changed_runs("s", all.clock).await.unwrap().unwrap();
+    assert_eq!(idle.window, all.window);
+    assert!(idle.views.is_empty());
+    assert_eq!(idle.clock, all.clock);
+    // One run written again: only it, and it moves to the front of the window.
+    save("a", 4).await;
+    let one = r.changed_runs("s", all.clock).await.unwrap().unwrap();
+    assert_eq!(one.window, ["a", "c", "b"]);
+    assert_eq!(one.views.len(), 1);
+    assert_eq!(one.views[0]["id"], "a");
+    assert!(one.clock > all.clock);
+    // Another chat's runs are not in the window; the newest-run read sees the same front.
+    assert!(r
+        .changed_runs("t", start)
+        .await
+        .unwrap()
+        .unwrap()
+        .window
+        .is_empty());
+    assert_eq!(r.newest_run_view("s").await.unwrap().unwrap()["id"], "a");
+    assert!(r.newest_run_view("t").await.unwrap().is_none());
+}
+
 #[tokio::test]
 async fn failed_or_error_stopped_runs_keep_one_notice_row_until_they_move_on() {
     let f = Fixture::new().await;

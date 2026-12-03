@@ -81,8 +81,9 @@ pub(crate) async fn chat_usage_get(State(app): State<App>, Path(sid): Path<Strin
             .await?
             .unwrap_or(Value::Null),
     );
-    let views = app.store.recent_runs(Some(&sid)).await?;
-    let runs = public_runs(&app, views.into_iter().take(1).collect()).await?;
+    // Only the newest run is shown, so only its view is read and decrypted.
+    let views = app.store.newest_run_view(&sid).await?;
+    let runs = public_runs(&app, views.into_iter().collect()).await?;
     let latest=runs.first().map(|run|json!({"id":run["id"],"status":run["status"],"error":run["error"],"model":run["model"],
         "context_summary":run["context_summary"],"context_controls":run["context_controls"],"usage":run["usage"],"compactions":run["compactions"]}));
     Ok(Json(json!({"usage":totals,"latest":latest})))

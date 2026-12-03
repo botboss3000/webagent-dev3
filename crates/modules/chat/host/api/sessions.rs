@@ -424,6 +424,61 @@ pub(crate) struct SnapshotArgs {
     pub history_revision: Option<u64>,
     #[serde(default)]
     pub view: SnapshotView,
+    /// The `run_cursor` of the reader's previous answer: with a valid message delta, only the
+    /// runs written since are sent ([`snapshot_runs`]).
+    pub runs_after: Option<String>,
+}
+/// The newest runs a snapshot carries; a cursor read sends only those written since.
+const SNAPSHOT_RUNS: usize = 100;
+/// A run cursor: `<instance>.<clock>.<view>`, where view is `o` for a shared-chat observer and
+/// `p` otherwise (the run projection differs between them).
+fn run_cursor(instance: &str, clock: i64, observer: bool) -> String {
+    format!("{instance}.{clock}.{}", if observer { "o" } else { "p" })
+}
+/// The parts of a run cursor: instance, clock and observer view.
+fn parse_run_cursor(token: &str) -> Option<(&str, i64, bool)> {
+    let mut parts = token.split('.');
+    let (instance, clock, view) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() || instance.is_empty() {
+        return None;
+    }
+    let clock = clock.parse::<i64>().ok().filter(|clock| *clock >= 0)?;
+    let observer = match view {
+        "o" => true,
+        "p" => false,
+        _ => return None,
+    };
+    Some((instance, clock, observer))
+}
+/// The snapshot's run part: `(runs, runs_delta, run_cursor, run_window)`. With `after` (the
+/// reader's cursor, offered only together with a valid message delta) from this database copy,
+/// for the same projection view and not ahead of the clock, only the runs whose view was
+/// written since are read, decrypted and projected; `run_window` then lists the newest 100 ids
+/// so the reader can rebuild the list and detect a gap. Anything else is the full read, as
+/// before, with the clock read first so its cursor never runs ahead of what it sent.
+async fn snapshot_runs(
+    app: &App,
+    id: &str,
+    after: Option<&str>,
+) -> std::result::Result<(Vec<Value>, bool, Option<String>, Option<Vec<String>>), ApiError> {
+    let observer = crate::shared_projection::observer(app);
+    if let Some((instance, clock, view)) = after.and_then(parse_run_cursor) {
+        if view == observer {
+            if let Some(changed) = app.store.changed_runs(id, clock).await? {
+                if changed.instance == instance && clock <= changed.clock {
+                    let runs = public_runs(app, changed.views).await?;
+                    let cursor = run_cursor(&changed.instance, changed.clock, observer);
+                    return Ok((runs, true, Some(cursor), Some(changed.window)));
+                }
+            }
+        }
+    }
+    let clock = app.store.run_clock().await?;
+    let mut views = app.store.recent_runs(Some(id)).await?;
+    views.truncate(SNAPSHOT_RUNS);
+    let runs = public_runs(app, views).await?;
+    let cursor = clock.map(|(instance, clock)| run_cursor(&instance, clock, observer));
+    Ok((runs, false, cursor, None))
 }
 /// How much of the conversation a snapshot read returns.
 #[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
@@ -513,7 +568,12 @@ pub(crate) async fn snapshot_query(
             .await?
             .unwrap_or(Value::Null),
     );
-    let runs = public_runs(&app, app.store.recent_runs(Some(&id)).await?).await?;
+    let (runs, runs_delta, run_cursor, run_window) = snapshot_runs(
+        &app,
+        &id,
+        args.runs_after.as_deref().filter(|_| delta.is_some()),
+    )
+    .await?;
     let components = app.store.base_chat_components(&id).await?;
     let artifacts = app.store.session_artifacts(&id).await?;
     // Everyone in the chat sees the session task list's progress and the requests it must
@@ -538,7 +598,7 @@ pub(crate) async fn snapshot_query(
     Ok(Json(
         json!({"access":{"observer":crate::shared_projection::observer(&app),"operator_reply":crate::shared_projection::observer(&app)&&_session["conversation_privacy"]=="operator_reviewable"&&_session["operator_joined"][crate::shared_chat::actor(&app)]==true,
         "can_send":!crate::shared_projection::observer(&app)||(_session["conversation_privacy"]=="operator_reviewable"&&_session["operator_joined"][crate::shared_chat::actor(&app)]==true),"can_control":!crate::shared_projection::observer(&app),"can_manage_queue":crate::shared_chat::actor(&app)==app.store.current_user_id(),"agent_operator":agent_operator},"usage":usage,"session":app.store.session_read_summary(&id).await?,
-        "conversation_privacy":_session["conversation_privacy"],"messages":messages,"runs":runs,"components":components,"artifacts":artifacts,"task_list":task_list,"component_revision":component_revision,"look_version":look["version"],"live_update":look["live_update"],"app_view":app_view,"last_seq":last_seq,"delta":delta.is_some(),"queue":queue["queue"],"queue_state":queue["queue_state"],"repeat_similarity":webagent_engine::gates::repeat_similarity()}),
+        "conversation_privacy":_session["conversation_privacy"],"messages":messages,"runs":runs,"runs_delta":runs_delta,"run_cursor":run_cursor,"run_window":run_window,"components":components,"artifacts":artifacts,"task_list":task_list,"component_revision":component_revision,"look_version":look["version"],"live_update":look["live_update"],"app_view":app_view,"last_seq":last_seq,"delta":delta.is_some(),"queue":queue["queue"],"queue_state":queue["queue_state"],"repeat_similarity":webagent_engine::gates::repeat_similarity()}),
     ))
 }
 /// Characters of a first message returned for the Spawns panel preview.
