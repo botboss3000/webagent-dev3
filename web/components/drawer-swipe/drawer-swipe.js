@@ -12,7 +12,8 @@
 //     close: () => void,
 //     open: () => void,                     optional: also opens from the edge; afterwards an
 //                                           open drawer on that side (this one, or one that
-//                                           registers as it opens) follows the finger
+//                                           registers as it opens, even a moment later while
+//                                           the finger is still down) follows the finger
 //     trigger: () => void,                  instead of open, for a page with no drawer (the
 //                                           chat on a phone): fires after distance_px inward
 //     enabled: () => bool }                 whether the edge may open it now
@@ -37,6 +38,12 @@ const openDrawer = (side) => [...drawers].reverse()
 export function addDrawer(spec) {
   drawers.push(spec);
   if (drawers.length === 1) listen();
+  // A drawer that loads its code first arrives after the swipe began: it joins under the finger.
+  if (gesture?.waiting && spec.side === gesture.opener.side) {
+    gesture.waiting = false;
+    gesture.held = hold(spec, true);
+    place(gesture.held, gesture.dx);
+  }
   return () => {
     const index = drawers.indexOf(spec);
     if (index >= 0) drawers.splice(index, 1);
@@ -117,16 +124,18 @@ function onMove(event) {
     else if (gesture.opener.open) {
       gesture.opener.open();
       const opened = openDrawer(gesture.opener.side);
-      if (!opened) { gesture = null; return; }
-      gesture.held = hold(opened, true);
+      if (opened) gesture.held = hold(opened, true);
+      else gesture.waiting = true;
     }
   }
   if (event.cancelable) event.preventDefault();
+  gesture.dx = dx;
   // The way the finger is going, once it has gone reverse_px that way.
   const step = touch.clientX - gesture.lastX;
   if (Math.abs(step) >= reverse) { gesture.dir = Math.sign(step); gesture.lastX = touch.clientX; }
   else if (Math.sign(step) === gesture.dir) gesture.lastX = touch.clientX;
   if (gesture.held) { place(gesture.held, dx); return; }
+  if (gesture.waiting) return;
   // A page switch has nothing to drag: it fires once the swipe has come far enough in.
   const inward = gesture.opener.side === 'left' ? dx : -dx;
   if (inward >= distance) { const fire = gesture.opener.trigger; gesture = null; fire(); }
