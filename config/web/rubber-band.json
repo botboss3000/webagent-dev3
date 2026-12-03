@@ -1,8 +1,27 @@
 {
-  "_instructions": "Rubber-band feel for every stretchy surface in web/ (web/components/rubber-band/). A pull moves 1:1 for linear_px, then past it each extra pixel moves less and less (resistance_px: higher = looser), so a surface never stops dead. On release it springs back over release_ms with easing (an overshooting curve bounces once). Profiles: handle = grab handles (chat footer, editor toolbar); edge = a carousel pulled past its first or last item; overswipe = an open sidebar, shelf or details panel pulled further open. tap_ms and tap_kick_px are a grab handle's tap bounce. wheel_settle_ms keeps trackpad momentum from bouncing a carousel twice.",
-  "spring": { "release_ms": 350, "tap_ms": 750, "tap_kick_px": 24, "easing": "cubic-bezier(.34,1.56,.64,1)" },
-  "handle": { "linear_px": 80, "resistance_px": 40 },
-  "edge": { "linear_px": 0, "resistance_px": 60 },
-  "overswipe": { "enabled": true, "linear_px": 0, "resistance_px": 40 },
-  "wheel_settle_ms": 2500
+  "_instructions": "Rubber-band feel for every stretchy surface in web/ (web/components/rubber-band/). A pull moves 1:1 for linear_px, then past it each extra pixel moves less and less (resistance_px: higher = looser), so a surface never stops dead. On release it springs back over release_ms with easing (an overshooting curve bounces once). Profiles: handle = grab handles (chat footer, editor toolbar); edge = a carousel pulled past its first or last item; overswipe = an open sidebar, shelf or details panel pulled further open. tap_ms and tap_kick_px are a grab handle's tap bounce. wheel_settle_ms keeps trackpad momentum from bouncing a carousel twice. edge_swipe = opening the sidebar, chat or session shelf on a phone by swiping in from a screen edge: the swipe must start within start_zone_px of the edge and travel distance_px inward.",
+  "spring": {
+    "release_ms": 350,
+    "tap_ms": 750,
+    "tap_kick_px": 24,
+    "easing": "cubic-bezier(.34,1.56,.64,1)"
+  },
+  "handle": {
+    "linear_px": 80,
+    "resistance_px": 40
+  },
+  "edge": {
+    "linear_px": 0,
+    "resistance_px": 60
+  },
+  "overswipe": {
+    "enabled": true,
+    "linear_px": 0,
+    "resistance_px": 40
+  },
+  "wheel_settle_ms": 2500,
+  "edge_swipe": {
+    "start_zone_px": 24,
+    "distance_px": 56
+  }
 }

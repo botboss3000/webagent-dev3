@@ -7,7 +7,9 @@
 //              'right' -> close when the finger moves right (right-edge shelf)
 //
 // Pulled the other way (further open) the surface stretches on the shared rubber band's
-// overswipe profile (config/web/rubber-band.json) and springs back on release.
+// overswipe profile (config/web/rubber-band.json) and springs back on release. While it
+// stretches, a copy of its background (a box shadow) fills the space it leaves at the screen
+// edge, so the panel looks longer instead of pulling away from the edge.
 
 import { band, rubberBand, springTransition } from './rubber-band/rubber-band.js';
 
@@ -45,6 +47,11 @@ export function installSwipeClose(element, close, { direction = 'right', thresho
       if (Math.abs(dy) > Math.abs(dx)) { tracking = false; return; }
       dragging = true;
       element.style.transition = 'none';
+      // The edge side of the panel, filled with its own background as far as it can stretch.
+      const style = getComputedStyle(element);
+      const reach = (direction === 'left' ? -1 : 1) * Math.max(element.offsetWidth, 200);
+      const base = style.boxShadow === 'none' ? '' : `, ${style.boxShadow}`;
+      element.style.boxShadow = `${reach}px 0 0 0 ${style.backgroundColor}${base}`;
     }
     lastX = touch.clientX;
     const delta = touch.clientX - startX;
@@ -65,7 +72,8 @@ export function installSwipeClose(element, close, { direction = 'right', thresho
       const stretched = direction === 'left' ? dx > 0 : dx < 0;
       element.style.transition = stretched ? springTransition() : '';
       element.style.transform = '';
-      if (stretched) setTimeout(() => { element.style.transition = ''; }, rubberBand().spring.release_ms);
+      if (stretched) setTimeout(() => { element.style.transition = ''; element.style.boxShadow = ''; }, rubberBand().spring.release_ms);
+      else element.style.boxShadow = '';
       if (shouldClose) close();
     } else {
       element.style.transition = '';

@@ -1,12 +1,17 @@
 // Edge-swipe-to-open touch gesture for the phone layout. A one-finger horizontal drag that
-// starts within `edge` px of the left or right screen edge and travels `threshold` px inward
-// calls onLeft (from the left edge, moving right) or onRight (from the right edge, moving left).
-// A vertical-dominant gesture is ignored. The counterpart of swipe-close.js. Returns a teardown.
+// starts near the left or right screen edge and travels inward calls onLeft (from the left
+// edge, moving right) or onRight (from the right edge, moving left). The zone and distance are
+// edge_swipe in config/web/rubber-band.json. Listens in the capture phase so a page or chat handler
+// that stops a touch cannot hide it. A vertical-dominant gesture is ignored. The counterpart of
+// swipe-close.js. Returns a teardown.
 
-export function installEdgeSwipe({ onLeft, onRight, edge = 24, threshold = 56, mobileQuery = '(max-width: 900px)', enabled = () => true } = {}) {
+import { rubberBand } from './rubber-band/rubber-band.js';
+
+export function installEdgeSwipe({ onLeft, onRight, mobileQuery = '(max-width: 900px)', enabled = () => true } = {}) {
   let side = null;
   let startX = 0;
   let startY = 0;
+  let threshold = 0;
 
   const isMobile = () => {
     try { return window.matchMedia(mobileQuery).matches; } catch { return true; }
@@ -17,6 +22,8 @@ export function installEdgeSwipe({ onLeft, onRight, edge = 24, threshold = 56, m
     if (!isMobile() || !enabled()) return;
     if (!event.touches || event.touches.length !== 1) return;
     const touch = event.touches[0];
+    const { start_zone_px: edge, distance_px: distance } = rubberBand().edge_swipe;
+    threshold = distance;
     if (touch.clientX <= edge) side = 'left';
     else if (touch.clientX >= window.innerWidth - edge) side = 'right';
     else return;
@@ -40,15 +47,16 @@ export function installEdgeSwipe({ onLeft, onRight, edge = 24, threshold = 56, m
 
   const onEnd = () => { side = null; };
 
-  document.addEventListener('touchstart', onStart, { passive: true });
-  document.addEventListener('touchmove', onMove, { passive: true });
-  document.addEventListener('touchend', onEnd, { passive: true });
-  document.addEventListener('touchcancel', onEnd, { passive: true });
+  const options = { passive: true, capture: true };
+  document.addEventListener('touchstart', onStart, options);
+  document.addEventListener('touchmove', onMove, options);
+  document.addEventListener('touchend', onEnd, options);
+  document.addEventListener('touchcancel', onEnd, options);
 
   return () => {
-    document.removeEventListener('touchstart', onStart);
-    document.removeEventListener('touchmove', onMove);
-    document.removeEventListener('touchend', onEnd);
-    document.removeEventListener('touchcancel', onEnd);
+    document.removeEventListener('touchstart', onStart, options);
+    document.removeEventListener('touchmove', onMove, options);
+    document.removeEventListener('touchend', onEnd, options);
+    document.removeEventListener('touchcancel', onEnd, options);
   };
 }
