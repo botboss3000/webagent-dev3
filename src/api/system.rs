@@ -10,6 +10,7 @@ mod memory_watch;
 // MEMORY-BOUND: the API's memory watch (started with the API's services) and the Capacity
 // thresholds check the configuration files route uses for `config/system/capacity.json`.
 pub(crate) use capacity::check_settings as check_capacity_settings;
+pub(crate) use memory_watch::auto_release as release_memory_automatically;
 pub(crate) use memory_watch::watch as watch_memory;
 
 #[derive(Deserialize, Default)]

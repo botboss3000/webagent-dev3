@@ -875,6 +875,61 @@ fn allocator_setting_is_validated_on_save_and_falls_back_at_start() {
 }
 
 #[test]
+/// MEMORY-BOUND M1b: the automatic release ships off; absence is off; a save refuses an
+/// out-of-range value, a non-boolean switch or an unknown key; at start an invalid value is an
+/// error the caller logs while the release stays off.
+fn auto_release_setting_ships_off_and_is_validated() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../config/storage/storage-settings.json"
+    ))
+    .unwrap();
+    let shipped = settings::parse(&bytes).unwrap();
+    assert_eq!(
+        settings::auto_release(&shipped).unwrap(),
+        (false, 60, 268_435_456)
+    );
+    settings::validate(&shipped).unwrap();
+    assert_eq!(
+        settings::auto_release(&json!({})).unwrap(),
+        (false, 60, 268_435_456)
+    );
+    let set = |release: Value| json!({"process": {"allocator": {"auto_release": release}}});
+    assert_eq!(
+        settings::auto_release(&set(json!({"enabled": true, "interval_seconds": 15,
+            "min_free_bytes": 16_777_216u64})))
+        .unwrap(),
+        (true, 15, 16_777_216)
+    );
+    assert_eq!(
+        settings::auto_release(&set(json!({"enabled": true}))).unwrap(),
+        (true, 60, 268_435_456)
+    );
+    for bad in [
+        json!({"enabled": "yes"}),
+        json!({"interval_seconds": 14}),
+        json!({"interval_seconds": 3601}),
+        json!({"min_free_bytes": 1_048_576}),
+        json!({"min_free_bytes": 4_294_967_297u64}),
+        json!({"every": 60}),
+        json!(true),
+    ] {
+        let value = set(bad.clone());
+        assert!(settings::auto_release(&value).is_err(), "{bad}");
+        assert!(settings::validate(&value).is_err(), "{bad}");
+        assert!(
+            settings::parse(&serde_json::to_vec(&value).unwrap()).is_ok(),
+            "{bad}"
+        );
+    }
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join(settings::LIVE_SETTINGS);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, set(json!({"interval_seconds": 1})).to_string()).unwrap();
+    assert!(settings::start_auto_release(&[root.path().to_path_buf()]).is_err());
+}
+
+#[test]
 /// API-TASK-BOUND: the account-pool width, idle lifetime, connect wait and runtime blocking
 /// pool are validated in the same file, with the documented defaults when absent.
 fn account_pool_and_runtime_bounds_are_validated() {

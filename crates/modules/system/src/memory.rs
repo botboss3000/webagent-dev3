@@ -5,6 +5,7 @@
 //! The allocator figures come from glibc (`mallinfo2`) and exist only on Linux with glibc (the
 //! release images); elsewhere they are `None` and the setting is not applied.
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -117,6 +118,7 @@ pub fn container() -> Container {
 pub fn report(container: Container, allocator: Option<Allocator>, at: u64) -> Value {
     json!({"container": container.to_value(),
         "allocator": allocator.map(Allocator::to_value),
+        "auto_release": auto_release_report(),
         "at": at})
 }
 
@@ -181,18 +183,141 @@ pub fn apply(setting: AllocatorSetting) -> Result<(), String> {
 /// Walks every arena (tens of milliseconds): call off the async executor, never automatically.
 pub fn release_free() -> Value {
     let before = (container().anon, allocator());
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: `malloc_trim` takes a padding size and only returns free pages of the arenas to
-    // the system under the allocator's own locks; memory in use is not touched.
-    let released = unsafe { libc::malloc_trim(0) } == 1;
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-    let released = false;
+    let released = trim();
     let after = (container().anon, allocator());
     json!({
         "released": released,
         "before": {"anon": before.0, "allocator": before.1.map(Allocator::to_value)},
         "after": {"anon": after.0, "allocator": after.1.map(Allocator::to_value)},
     })
+}
+
+/// `malloc_trim(0)`: give the arenas' free pages back to the system; true when some were.
+fn trim() -> bool {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `malloc_trim` takes a padding size and only returns free pages of the arenas to
+    // the system under the allocator's own locks; memory in use is not touched.
+    let released = unsafe { libc::malloc_trim(0) } == 1;
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let released = false;
+    released
+}
+
+/// MEMORY-BOUND M1b: `process.allocator.auto_release` in the storage settings, read once at
+/// process start. Off unless the file switches it on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AutoRelease {
+    pub enabled: bool,
+    /// How often the kept free memory is looked at (15-3600 s).
+    pub interval_seconds: u64,
+    /// Program memory minus the allocator's memory in use from which free memory is given back.
+    pub min_free_bytes: u64,
+}
+
+/// The setting when the file has none, or an invalid one: off.
+pub const AUTO_RELEASE_OFF: AutoRelease = AutoRelease {
+    enabled: false,
+    interval_seconds: 60,
+    min_free_bytes: 256 << 20,
+};
+
+static AUTO_RELEASE: Mutex<AutoRelease> = Mutex::new(AUTO_RELEASE_OFF);
+static AUTO_RELEASE_TASK: AtomicBool = AtomicBool::new(false);
+static RELEASES: AtomicU64 = AtomicU64::new(0);
+static LAST_RELEASE_AT: AtomicU64 = AtomicU64::new(0);
+static LAST_GIVEN_BACK: AtomicU64 = AtomicU64::new(0);
+static LONGEST_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Record the setting read at start (`main`).
+pub fn set_auto_release(setting: AutoRelease) {
+    *AUTO_RELEASE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = setting;
+}
+
+/// The setting in force in this process.
+pub fn auto_release() -> AutoRelease {
+    *AUTO_RELEASE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// True for the first caller only: a process that runs both the API and a loop starts one
+/// release task, so two releases never run at once.
+pub fn claim_auto_release_task() -> bool {
+    !AUTO_RELEASE_TASK.swap(true, Ordering::AcqRel)
+}
+
+/// When the automatic release gives free memory back, driven by the caller's clock (seconds)
+/// so tests use a fake one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Releaser {
+    last_check: Option<u64>,
+}
+
+impl Releaser {
+    /// Whether to release now: on, at least `interval_seconds` since the last check, and
+    /// program memory (`anon`) minus the allocator's memory in use at or above
+    /// `min_free_bytes`. A missing number never releases.
+    pub fn decide(
+        &mut self,
+        now: u64,
+        setting: AutoRelease,
+        anon: Option<u64>,
+        in_use: Option<u64>,
+    ) -> bool {
+        if !setting.enabled {
+            return false;
+        }
+        if self
+            .last_check
+            .is_some_and(|last| now.saturating_sub(last) < setting.interval_seconds)
+        {
+            return false;
+        }
+        self.last_check = Some(now);
+        match (anon, in_use) {
+            (Some(anon), Some(in_use)) => anon.saturating_sub(in_use) >= setting.min_free_bytes,
+            _ => false,
+        }
+    }
+}
+
+/// One automatic check at `now` (blocking: reads the cgroup, takes the arenas' locks; call it
+/// off the async executor, from the one release task). Releases when `releaser` says so and
+/// records the counters.
+pub fn auto_release_step(releaser: &mut Releaser, now: u64) {
+    let setting = auto_release();
+    if !setting.enabled {
+        return;
+    }
+    let anon = container().anon;
+    let in_use = allocator().map(|figures| figures.in_use);
+    if !releaser.decide(now, setting, anon, in_use) {
+        return;
+    }
+    let started = Instant::now();
+    trim();
+    let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let after = container().anon;
+    RELEASES.fetch_add(1, Ordering::Relaxed);
+    LAST_RELEASE_AT.store(now, Ordering::Relaxed);
+    LAST_GIVEN_BACK.store(
+        anon.zip(after)
+            .map_or(0, |(before, after)| before.saturating_sub(after)),
+        Ordering::Relaxed,
+    );
+    LONGEST_MS.fetch_max(took, Ordering::Relaxed);
+}
+
+/// The automatic release's setting and counters since this process started.
+pub fn auto_release_report() -> Value {
+    let setting = auto_release();
+    let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+    json!({"enabled": setting.enabled, "interval_seconds": setting.interval_seconds,
+        "min_free_bytes": setting.min_free_bytes, "releases": load(&RELEASES),
+        "last_release_at": load(&LAST_RELEASE_AT), "last_given_back_bytes": load(&LAST_GIVEN_BACK),
+        "longest_ms": load(&LONGEST_MS)})
 }
 
 /// When the memory alert is raised and cleared (`config/system/capacity.json`).
@@ -388,6 +513,38 @@ mod tests {
         assert_eq!(report["allocator"]["in_use"], json!(figures.in_use));
         assert_eq!(report["container"]["anon"], Value::Null);
         assert_eq!(report["at"], 7);
+    }
+
+    /// M1b: off never releases; below the threshold nothing; the interval holds between
+    /// checks; a missing number never releases.
+    #[test]
+    fn automatic_release_follows_its_setting_and_interval() {
+        const MIB: u64 = 1 << 20;
+        let on = AutoRelease {
+            enabled: true,
+            interval_seconds: 60,
+            min_free_bytes: 256 * MIB,
+        };
+        let mut releaser = Releaser::default();
+        assert!(!releaser.decide(0, AUTO_RELEASE_OFF, Some(4096 * MIB), Some(MIB)));
+        assert!(!releaser.decide(0, on, Some(300 * MIB), Some(100 * MIB)));
+        // The check at 0 counts: 59 s later is too early even with plenty kept free.
+        assert!(!releaser.decide(59, on, Some(2000 * MIB), Some(100 * MIB)));
+        assert!(releaser.decide(60, on, Some(2000 * MIB), Some(100 * MIB)));
+        assert!(!releaser.decide(100, on, Some(2000 * MIB), Some(100 * MIB)));
+        assert!(!releaser.decide(120, on, None, Some(100 * MIB)));
+        assert!(!releaser.decide(180, on, Some(2000 * MIB), None));
+        assert!(releaser.decide(240, on, Some(356 * MIB), Some(100 * MIB)));
+        assert!(!releaser.decide(300, on, Some(50 * MIB), Some(100 * MIB)));
+    }
+
+    #[test]
+    fn the_release_task_is_claimed_once_and_reported_off_by_default() {
+        assert_eq!(auto_release(), AUTO_RELEASE_OFF);
+        assert_eq!(auto_release_report()["enabled"], false);
+        let first = claim_auto_release_task();
+        assert!(!claim_auto_release_task());
+        let _ = first;
     }
 
     #[test]

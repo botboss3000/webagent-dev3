@@ -1188,6 +1188,9 @@ async fn serve_loop(app: App, lock: Option<std::fs::File>, stop: CancellationTok
         }
     }
     webagent_engine::partition::set_member_owner(&owner);
+    // MEMORY-BOUND M1b: this loop process's automatic release of kept free memory (off unless
+    // the storage settings switch it on; one task per process).
+    tokio::spawn(api::release_memory_automatically(stop.clone()));
     // SLOT-COUNTERS: this loop's slot counters reach the Capacity answer every 10 s.
     let counters = (app.store.clone(), owner.clone(), stop.clone());
     tokio::spawn(async move {
@@ -1357,6 +1360,7 @@ async fn serve_api(app: App, close_pools: bool, stop: CancellationToken) -> Resu
     tokio::spawn(api::host_admin::production_watch(app.clone()));
     tokio::spawn(api::supply_chain::watch(app.clone()));
     tokio::spawn(api::watch_memory(app.clone()));
+    tokio::spawn(api::release_memory_automatically(app.stop.clone()));
     let shutdown = app.clone();
     serve_http(listener, router(app.clone()), async move {
         let mut signal = webagent_platform::signal::terminate().expect("signal handler");

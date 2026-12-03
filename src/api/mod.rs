@@ -117,7 +117,7 @@ pub(crate) mod storage_cleanup;
 #[path = "../../crates/modules/administration/host/api/supply_chain.rs"]
 pub(crate) mod supply_chain;
 mod system;
-pub(crate) use system::watch_memory;
+pub(crate) use system::{release_memory_automatically, watch_memory};
 #[path = "../../crates/modules/chat/host/api/task_list.rs"]
 pub(crate) mod task_list;
 #[path = "../../crates/modules/chat/host/api/tool_approval.rs"]

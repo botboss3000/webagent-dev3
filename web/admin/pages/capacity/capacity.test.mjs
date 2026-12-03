@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readCapacity, capacityModel, bytes, memoryFields } from './capacity.js';
+import { readCapacity, capacityModel, bytes, memoryFields, keptFree } from './capacity.js';
 
 const later=release=>({measured:false,arrives_in:release});
 const gauge=(now,max,level='normal')=>({now,max,level});
@@ -89,7 +89,7 @@ test('memory rows show program memory against the limit and the allocator, never
   const row=label=>fields.find(f=>f.label===label);
   assert.equal(row('API program memory (container limit)').value,'1.7 GiB of 2.0 GiB');
   assert.equal(row('API program memory (container limit)').level,'watch');
-  assert.equal(row('API allocator').value,'400 MiB in use · 1.2 GiB free');
+  assert.equal(row('API allocator').value,'400 MiB in use · 1.3 GiB kept free');
   assert.equal(row('Loop 0 program memory (container limit)').value,'512 MiB (no limit) · as of 10 s ago');
   assert.equal(row('Loop 0 allocator').level,'unavailable');
   assert.equal(row('Loop 1 program memory').value,'Unavailable');
@@ -97,4 +97,18 @@ test('memory rows show program memory against the limit and the allocator, never
   const none=memoryFields(view());
   assert.equal(none.find(f=>f.label==='API program memory').level,'unavailable');
   assert.ok(capacityModel(view({memory}),{nowMs:0}).sections.some(s=>s.id==='memory'));
+});
+
+test('kept free is program memory minus in use, never below zero, and the automatic release reads plainly', () => {
+  const mib=n=>n*1048576;
+  assert.equal(keptFree(mib(1304),mib(104)),mib(1200));
+  assert.equal(keptFree(mib(100),mib(120)),0);
+  assert.equal(keptFree(null,mib(1)),null);
+  const report=(auto)=>({container:{anon:mib(1304),max:mib(2048)},allocator:{taken:mib(1300),in_use:mib(104),free:mib(1197),mapped:0},auto_release:auto,at:1000});
+  const on={enabled:true,interval_seconds:60,min_free_bytes:mib(256),releases:3,last_release_at:990,last_given_back_bytes:mib(820),longest_ms:45};
+  const rows=memoryFields(view({memory:{api:report(on),loops:[{index:0,memory:report({...on,enabled:false,releases:0})}]}}));
+  const row=label=>rows.find(f=>f.label===label);
+  assert.equal(row('API allocator').value,'104 MiB in use · 1.2 GiB kept free');
+  assert.equal(row('API automatic release').value,'on every 60 s from 256 MiB kept · 3 releases, last 820 MiB given back, longest 45 ms');
+  assert.equal(row('Loop 0 automatic release').value,'off');
 });

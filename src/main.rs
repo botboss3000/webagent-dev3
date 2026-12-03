@@ -300,6 +300,18 @@ fn main() -> Result<()> {
     if let Err(error) = allocator {
         eprintln!("process.allocator ignored, glibc defaults kept: {error:#}");
     }
+    // MEMORY-BOUND M1b: the automatic release of kept free memory, read once; an invalid value
+    // leaves it off and is reported here, once.
+    match webagent_storage::settings::start_auto_release(&roots) {
+        Ok((enabled, interval_seconds, min_free_bytes)) => {
+            webagent_system::memory::set_auto_release(webagent_system::memory::AutoRelease {
+                enabled,
+                interval_seconds,
+                min_free_bytes,
+            });
+        }
+        Err(error) => eprintln!("process.allocator.auto_release ignored, left off: {error:#}"),
+    }
     let blocking_threads = webagent_storage::settings::start_blocking_threads(&roots);
     webagent_storage::pool::set_max_blocking_threads(blocking_threads);
     tokio::runtime::Builder::new_multi_thread()

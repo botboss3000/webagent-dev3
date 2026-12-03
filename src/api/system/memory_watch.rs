@@ -67,6 +67,34 @@ async fn raise(app: &App, container: &str, (anon, max): (u64, u64)) {
     }
 }
 
+/// MEMORY-BOUND M1b: the automatic release of kept free memory, one task per process (API and
+/// each loop; the first caller in a process starts it). It sleeps `interval_seconds` between
+/// checks and runs each check off the async executor, waiting for it, so two releases never
+/// overlap and none runs on a request's path.
+pub(crate) async fn auto_release(stop: tokio_util::sync::CancellationToken) {
+    let setting = memory::auto_release();
+    if !setting.enabled || !memory::claim_auto_release_task() {
+        return;
+    }
+    let mut releaser = memory::Releaser::default();
+    loop {
+        tokio::select! {
+            () = stop.cancelled() => return,
+            () = tokio::time::sleep(std::time::Duration::from_secs(setting.interval_seconds)) => {}
+        }
+        let now = crate::now();
+        releaser = match tokio::task::spawn_blocking(move || {
+            memory::auto_release_step(&mut releaser, now);
+            releaser
+        })
+        .await
+        {
+            Ok(releaser) => releaser,
+            Err(_) => return,
+        };
+    }
+}
+
 /// The API process's memory watch: every [`WATCH_SECONDS`], this container's program memory
 /// from its own cgroup files and the loop container's from a fresh loop counters row, each
 /// against its limit with the rule in `config/system/capacity.json`. A missing or stale

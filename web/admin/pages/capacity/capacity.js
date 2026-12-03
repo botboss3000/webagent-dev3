@@ -39,6 +39,9 @@ function gaugeField(label,gauge,format=String){
 const plain=(label,value)=>({label,value:value===null||value===undefined?'—':String(value),level:null});
 const later=(label,section)=>({label,value:'Not measured yet (release '+(section?.arrives_in||'R2')+')',level:'unmeasured'});
 
+/** Program memory the allocator keeps without using it: `anon` minus in use, never below 0. */
+export function keptFree(anon,inUse){return count(anon)&&count(inUse)?Math.max(0,anon-inUse):null;}
+
 /** Memory rows: each process's program memory against its container's limit (Watch from the
  * memory alert's percent), then the allocator's in use and free; a loop's figures are as of its
  * last counters row. Missing figures read Unavailable, never zero. */
@@ -54,7 +57,10 @@ export function memoryFields(view){
   const max=count(c.max)?c.max:null;
   const level=max&&c.anon*100>=max*alert?'watch':'normal';
   fields.push({label:name+' program memory (container limit)',value:bytes(c.anon)+(max?' of '+bytes(max):' (no limit)')+old,level,bar:max?Math.min(1,c.anon/max):null});
-  fields.push(object(a)&&count(a.in_use)&&count(a.free)?plain(name+' allocator',bytes(a.in_use)+' in use · '+bytes(a.free)+' free'):{label:name+' allocator',value:'Unavailable',level:'unavailable'});
+  // glibc keeps counting pages it has given back as free, so what is kept is program memory minus in use.
+  fields.push(object(a)&&count(a.in_use)?plain(name+' allocator',bytes(a.in_use)+' in use · '+bytes(keptFree(c.anon,a.in_use))+' kept free'):{label:name+' allocator',value:'Unavailable',level:'unavailable'});
+  const r=report?.auto_release;
+  if(object(r))fields.push(plain(name+' automatic release',!r.enabled?'off':'on every '+r.interval_seconds+' s from '+bytes(r.min_free_bytes)+' kept · '+plural(r.releases,'release')+(r.releases?', last '+bytes(r.last_given_back_bytes)+' given back, longest '+r.longest_ms+' ms':'')));
  }
  fields.push(plain('Memory alert from','program memory at '+alert+' % of the limit'));
  return fields;

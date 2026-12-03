@@ -103,8 +103,10 @@ const KNOWN_KEYS: [(&str, &[&str]); 5] = [
 /// [`parse`].
 pub fn validate(value: &Value) -> Result<()> {
     check_values(value)?;
-    // Checked on save only: at start an invalid value keeps glibc's own (`start_allocator`).
+    // Checked on save only: at start an invalid value keeps glibc's own (`start_allocator`)
+    // and leaves the automatic release off (`start_auto_release`).
     allocator(value)?;
+    auto_release(value)?;
     let object = value
         .as_object()
         .ok_or_else(|| anyhow!("storage-settings.json must be an object"))?;
@@ -264,7 +266,7 @@ pub fn allocator(settings: &Value) -> Result<(u64, u64)> {
         .ok_or_else(|| anyhow!("storage-settings.json process.allocator must be an object"))?;
     if let Some(key) = entries
         .keys()
-        .find(|key| !["arena_max", "trim_threshold_bytes"].contains(&key.as_str()))
+        .find(|key| !["arena_max", "trim_threshold_bytes", "auto_release"].contains(&key.as_str()))
     {
         return Err(anyhow!("Unknown storage setting process.allocator.{key}"));
     }
@@ -286,6 +288,56 @@ pub fn allocator(settings: &Value) -> Result<(u64, u64)> {
         number("arena_max", 1, 8 * processors)?,
         number("trim_threshold_bytes", 64 * 1024, 1 << 30)?,
     ))
+}
+
+/// MEMORY-BOUND M1b: `process.allocator.auto_release` as (enabled, interval_seconds,
+/// min_free_bytes); absence, of the section or of a key, is (false, 60, 256 MiB): off.
+/// interval_seconds is 15-3600, min_free_bytes 16 MiB-4 GiB; any other key is refused.
+pub fn auto_release(settings: &Value) -> Result<(bool, u64, u64)> {
+    let Some(section) = settings.pointer("/process/allocator/auto_release") else {
+        return Ok((false, 60, 256 << 20));
+    };
+    let entries = section.as_object().ok_or_else(|| {
+        anyhow!("storage-settings.json process.allocator.auto_release must be an object")
+    })?;
+    if let Some(key) = entries
+        .keys()
+        .find(|key| !["enabled", "interval_seconds", "min_free_bytes"].contains(&key.as_str()))
+    {
+        return Err(anyhow!(
+            "Unknown storage setting process.allocator.auto_release.{key}"
+        ));
+    }
+    let enabled = match section.get("enabled") {
+        None => false,
+        Some(value) => value.as_bool().ok_or_else(|| {
+            anyhow!("storage-settings.json process.allocator.auto_release.enabled must be true or false")
+        })?,
+    };
+    let number = |key: &str, low: u64, high: u64, absent: u64| {
+        match section.get(key) {
+        None => Ok(absent),
+        Some(value) => value
+            .as_u64()
+            .filter(|n| (low..=high).contains(n))
+            .ok_or_else(|| {
+                anyhow!(
+                    "storage-settings.json process.allocator.auto_release.{key} must be a whole number from {low} to {high}"
+                )
+            }),
+    }
+    };
+    Ok((
+        enabled,
+        number("interval_seconds", 15, 3600, 60)?,
+        number("min_free_bytes", 16 << 20, 4 << 30, 256 << 20)?,
+    ))
+}
+
+/// MEMORY-BOUND M1b: the automatic release setting at process start; an error to log (the
+/// release then stays off) when the file or the value is invalid.
+pub fn start_auto_release(roots: &[PathBuf]) -> Result<(bool, u64, u64)> {
+    auto_release(&read_live_settings_from(roots)?)
 }
 
 /// MEMORY-BOUND: the allocator setting at process start, read like
