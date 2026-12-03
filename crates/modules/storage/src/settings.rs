@@ -87,7 +87,10 @@ const KNOWN_KEYS: [(&str, &[&str]); 5] = [
         ],
     ),
     ("deleted_sessions", &["_instructions", "retention_days"]),
-    ("process", &["_instructions", "max_blocking_threads"]),
+    (
+        "process",
+        &["_instructions", "max_blocking_threads", "allocator"],
+    ),
     (
         "kept_copies",
         &["_instructions", "budget_bytes", "record_limit_bytes"],
@@ -100,6 +103,8 @@ const KNOWN_KEYS: [(&str, &[&str]); 5] = [
 /// [`parse`].
 pub fn validate(value: &Value) -> Result<()> {
     check_values(value)?;
+    // Checked on save only: at start an invalid value keeps glibc's own (`start_allocator`).
+    allocator(value)?;
     let object = value
         .as_object()
         .ok_or_else(|| anyhow!("storage-settings.json must be an object"))?;
@@ -245,6 +250,49 @@ pub fn max_blocking_threads(settings: &Value) -> Result<usize> {
                 "storage-settings.json process.max_blocking_threads must be an integer from 8 to 256"
             )),
     }
+}
+
+/// MEMORY-BOUND: `process.allocator` as (arena_max, trim_threshold_bytes); absence, or 0 in
+/// either, keeps glibc's own value. `arena_max` is 1 to 8 x this machine's processors (glibc's
+/// own default), `trim_threshold_bytes` 64 KiB to 1 GiB; any other key in the section is refused.
+pub fn allocator(settings: &Value) -> Result<(u64, u64)> {
+    let Some(section) = settings.pointer("/process/allocator") else {
+        return Ok((0, 0));
+    };
+    let entries = section
+        .as_object()
+        .ok_or_else(|| anyhow!("storage-settings.json process.allocator must be an object"))?;
+    if let Some(key) = entries
+        .keys()
+        .find(|key| !["arena_max", "trim_threshold_bytes"].contains(&key.as_str()))
+    {
+        return Err(anyhow!("Unknown storage setting process.allocator.{key}"));
+    }
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
+    let number = |key: &str, low: u64, high: u64| {
+        match section.get(key) {
+        None => Ok(0),
+        Some(value) => value
+            .as_u64()
+            .filter(|n| *n == 0 || (low..=high).contains(n))
+            .ok_or_else(|| {
+                anyhow!(
+                    "storage-settings.json process.allocator.{key} must be 0 (glibc default) or a whole number from {low} to {high}"
+                )
+            }),
+    }
+    };
+    Ok((
+        number("arena_max", 1, 8 * processors)?,
+        number("trim_threshold_bytes", 64 * 1024, 1 << 30)?,
+    ))
+}
+
+/// MEMORY-BOUND: the allocator setting at process start, read like
+/// [`start_blocking_threads`]: (0, 0) when the file is missing, and an error to log when the
+/// file or the value is invalid (the process then keeps glibc's values).
+pub fn start_allocator(roots: &[PathBuf]) -> Result<(u64, u64)> {
+    allocator(&read_live_settings_from(roots)?)
 }
 
 /// Runtime blocking threads unless the settings say otherwise.

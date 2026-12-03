@@ -16,7 +16,9 @@ const MAX_BYTES: u64 = 16 * 1024;
 /// The `supply_chain_*` kinds come from the dependency scan watch (administration module):
 /// new high or critical findings with a fix, a failed or unreadable scan, a stale scan.
 /// `opt_in_tests_failed` comes from the nightly opt-in test watch: a new set of failed tests.
-pub const KINDS: [&str; 8] = [
+/// `memory_high` comes from the API's memory watch: a container's program memory stayed at or
+/// above its alert value (`config/system/capacity.json`).
+pub const KINDS: [&str; 9] = [
     "login_failed",
     "login_blocked",
     "rate_limited",
@@ -25,6 +27,7 @@ pub const KINDS: [&str; 8] = [
     "supply_chain_failed",
     "supply_chain_stale",
     "opt_in_tests_failed",
+    "memory_high",
 ];
 /// Delivery channels; only `in_app` is implemented.
 pub const CHANNELS: [&str; 4] = ["in_app", "ntfy", "email", "twilio"];
@@ -267,6 +270,10 @@ impl Raised {
             ),
             "opt_in_tests_failed" => format!(
                 "The nightly opt-in tests failed{}; see the Dashboard's opt-in tests card",
+                self.detail()
+            ),
+            "memory_high" => format!(
+                "A container's program memory is near its limit{}; see the Capacity page",
                 self.detail()
             ),
             other => format!("{} {other} events within {minutes} min", self.count),

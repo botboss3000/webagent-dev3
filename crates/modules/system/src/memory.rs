@@ -1,0 +1,397 @@
+//! MEMORY-BOUND (API memory build M1): this process's allocator and container memory, the
+//! allocator setting applied at process start, the administrator's release of free allocator
+//! memory, and the rule of the memory alert. Content-free numbers only.
+//!
+//! The allocator figures come from glibc (`mallinfo2`) and exist only on Linux with glibc (the
+//! release images); elsewhere they are `None` and the setting is not applied.
+use serde_json::{json, Value};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// glibc's own figures for this process, in bytes, summed over every arena.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Allocator {
+    /// Taken from the system by the arenas (`arena`).
+    pub taken: u64,
+    /// In use by the program (`uordblks`).
+    pub in_use: u64,
+    /// Free inside the arenas, kept by the allocator (`fordblks`).
+    pub free: u64,
+    /// Large blocks mapped on their own (`hblkhd`).
+    pub mapped: u64,
+}
+
+impl Allocator {
+    fn to_value(self) -> Value {
+        json!({"taken": self.taken, "in_use": self.in_use, "free": self.free, "mapped": self.mapped})
+    }
+}
+
+/// glibc's figures now. Takes each arena's lock briefly: call it from the Capacity answer, the
+/// administrator's release or [`allocator_every`], never per request.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn allocator() -> Option<Allocator> {
+    // SAFETY: `mallinfo2` takes no argument and returns a plain struct by value; it only reads
+    // the allocator's statistics under the allocator's own locks (glibc 2.33 or later; the
+    // release images run 2.36).
+    let info = unsafe { libc::mallinfo2() };
+    let bytes = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+    Some(Allocator {
+        taken: bytes(info.arena),
+        in_use: bytes(info.uordblks),
+        free: bytes(info.fordblks),
+        mapped: bytes(info.hblkhd),
+    })
+}
+
+/// No glibc: no allocator figures.
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+pub fn allocator() -> Option<Allocator> {
+    None
+}
+
+/// [`allocator`] at most once per `interval`; the figures of the last read in between.
+pub fn allocator_every(interval: Duration) -> Option<Allocator> {
+    static LAST: OnceLock<Mutex<Option<(Instant, Option<Allocator>)>>> = OnceLock::new();
+    let mut last = LAST
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((at, figures)) = *last {
+        if at.elapsed() < interval {
+            return figures;
+        }
+    }
+    let figures = allocator();
+    *last = Some((Instant::now(), figures));
+    figures
+}
+
+/// This process's container memory from its own cgroup files, in bytes; `None` where a file
+/// could not be read (or `memory.max` says `max`, no limit).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Container {
+    pub current: Option<u64>,
+    pub max: Option<u64>,
+    /// Program memory (`anon` in `memory.stat`): what the alert compares with the limit.
+    pub anon: Option<u64>,
+    /// File pages the kernel can drop first (`inactive_file`).
+    pub inactive_file: Option<u64>,
+}
+
+impl Container {
+    fn to_value(self) -> Value {
+        json!({"current": self.current, "max": self.max, "anon": self.anon,
+            "inactive_file": self.inactive_file})
+    }
+}
+
+/// The value of `key` in a `memory.stat` text ("key value" lines).
+pub fn stat_value(text: &str, key: &str) -> Option<u64> {
+    text.lines().find_map(|line| {
+        let (name, value) = line.split_once(' ')?;
+        (name == key).then(|| value.trim().parse().ok()).flatten()
+    })
+}
+
+/// A cgroup number file's value; `max` (no limit) and unreadable text are `None`.
+pub fn limit_value(text: &str) -> Option<u64> {
+    text.trim().parse().ok()
+}
+
+/// Read this process's container memory (the container's cgroup namespace shows it at
+/// `/sys/fs/cgroup`). Blocking file reads: call off the async executor.
+pub fn container() -> Container {
+    let read = |name: &str| std::fs::read_to_string(format!("/sys/fs/cgroup/{name}")).ok();
+    let stat = read("memory.stat").unwrap_or_default();
+    Container {
+        current: read("memory.current").as_deref().and_then(limit_value),
+        max: read("memory.max").as_deref().and_then(limit_value),
+        anon: stat_value(&stat, "anon"),
+        inactive_file: stat_value(&stat, "inactive_file"),
+    }
+}
+
+/// The memory part of a counters row or the Capacity answer: container figures, allocator
+/// figures (or `null`) and when they were read (seconds since the epoch).
+pub fn report(container: Container, allocator: Option<Allocator>, at: u64) -> Value {
+    json!({"container": container.to_value(),
+        "allocator": allocator.map(Allocator::to_value),
+        "at": at})
+}
+
+/// `process.allocator` in the storage settings: 0 keeps glibc's own value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AllocatorSetting {
+    /// Most allocator arenas (`M_ARENA_MAX`); 0 = glibc default (8 x processors).
+    pub arena_max: u64,
+    /// Free bytes at the top of an arena before it is given back (`M_TRIM_THRESHOLD`); 0 =
+    /// glibc's dynamic default.
+    pub trim_threshold_bytes: u64,
+}
+
+/// Apply `setting` with `mallopt`. Call it first in `main`, before any thread or runtime
+/// exists (arenas made earlier keep glibc's values). Returns what could not be applied.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn apply(setting: AllocatorSetting) -> Result<(), String> {
+    let mut refused = Vec::new();
+    for (name, parameter, value) in [
+        ("arena_max", libc::M_ARENA_MAX, setting.arena_max),
+        (
+            "trim_threshold_bytes",
+            libc::M_TRIM_THRESHOLD,
+            setting.trim_threshold_bytes,
+        ),
+    ] {
+        if value == 0 {
+            continue;
+        }
+        let Ok(value) = libc::c_int::try_from(value) else {
+            refused.push(name);
+            continue;
+        };
+        // SAFETY: `mallopt` only changes the allocator's tuning parameters; it is called here
+        // from `main` before any other thread exists, as glibc requires for these two.
+        if unsafe { libc::mallopt(parameter, value) } != 1 {
+            refused.push(name);
+        }
+    }
+    if refused.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "allocator setting not applied: {}",
+            refused.join(", ")
+        ))
+    }
+}
+
+/// No glibc: nothing to apply; a non-zero setting is reported as not applied.
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+pub fn apply(setting: AllocatorSetting) -> Result<(), String> {
+    if setting == AllocatorSetting::default() {
+        Ok(())
+    } else {
+        Err("allocator setting not applied: no glibc on this platform".into())
+    }
+}
+
+/// The administrator's release: give free allocator memory back to the system
+/// (`malloc_trim(0)`) and report program memory and allocator figures before and after.
+/// Walks every arena (tens of milliseconds): call off the async executor, never automatically.
+pub fn release_free() -> Value {
+    let before = (container().anon, allocator());
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `malloc_trim` takes a padding size and only returns free pages of the arenas to
+    // the system under the allocator's own locks; memory in use is not touched.
+    let released = unsafe { libc::malloc_trim(0) } == 1;
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let released = false;
+    let after = (container().anon, allocator());
+    json!({
+        "released": released,
+        "before": {"anon": before.0, "allocator": before.1.map(Allocator::to_value)},
+        "after": {"anon": after.0, "allocator": after.1.map(Allocator::to_value)},
+    })
+}
+
+/// When the memory alert is raised and cleared (`config/system/capacity.json`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AlertRule {
+    /// Program memory as a percent of the container limit at which the alert is raised.
+    pub alert_percent: u64,
+    /// The percent below which a raised alert is cleared (and can be raised again).
+    pub clear_percent: u64,
+    /// How long memory must stay at or above `alert_percent` before the alert is raised.
+    pub alert_seconds: u64,
+}
+
+/// The shipped values, used when the live file cannot be read.
+pub const SHIPPED_ALERT: AlertRule = AlertRule {
+    alert_percent: 80,
+    clear_percent: 70,
+    alert_seconds: 60,
+};
+
+impl AlertRule {
+    /// The three values from the Capacity thresholds file; a missing key keeps the shipped
+    /// value. Refused: a value outside its range, or a clear value not below the alert value.
+    pub fn parse(settings: &Value) -> Result<Self, String> {
+        let number = |key: &str, low: u64, high: u64, shipped: u64| match settings.get(key) {
+            None => Ok(shipped),
+            Some(value) => value
+                .as_u64()
+                .filter(|n| (low..=high).contains(n))
+                .ok_or_else(|| format!("{key} must be a whole number from {low} to {high}")),
+        };
+        let rule = Self {
+            alert_percent: number("memory_alert_percent", 50, 99, SHIPPED_ALERT.alert_percent)?,
+            clear_percent: number("memory_clear_percent", 10, 98, SHIPPED_ALERT.clear_percent)?,
+            alert_seconds: number(
+                "memory_alert_seconds",
+                15,
+                3600,
+                SHIPPED_ALERT.alert_seconds,
+            )?,
+        };
+        if rule.clear_percent >= rule.alert_percent {
+            return Err("memory_clear_percent must be below memory_alert_percent".into());
+        }
+        Ok(rule)
+    }
+}
+
+/// What one observation changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// Raise one alert now.
+    Raise,
+    /// A raised alert cleared; the next crossing raises again.
+    Clear,
+}
+
+/// The memory alert of one container (API or loop), driven by observations with their time,
+/// so tests use a fake clock. A missing sample (unreadable file, no limit, a missing or stale
+/// loop row) raises nothing and clears nothing; it only restarts the time above the limit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Watch {
+    above_since: Option<u64>,
+    raised: bool,
+}
+
+impl Watch {
+    /// One observation at `now` (seconds): program memory `anon` against the limit `max`.
+    pub fn observe(
+        &mut self,
+        sample: Option<(u64, u64)>,
+        now: u64,
+        rule: AlertRule,
+    ) -> Option<Change> {
+        let Some((anon, max)) = sample.filter(|(_, max)| *max > 0) else {
+            self.above_since = None;
+            return None;
+        };
+        let percent = u128::from(anon) * 100 / u128::from(max);
+        if self.raised {
+            if percent < u128::from(rule.clear_percent) {
+                self.raised = false;
+                self.above_since = None;
+                return Some(Change::Clear);
+            }
+            return None;
+        }
+        if percent < u128::from(rule.alert_percent) {
+            self.above_since = None;
+            return None;
+        }
+        let since = *self.above_since.get_or_insert(now);
+        if now.saturating_sub(since) >= rule.alert_seconds {
+            self.raised = true;
+            return Some(Change::Raise);
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RULE: AlertRule = SHIPPED_ALERT;
+    const GIB: u64 = 1 << 30;
+
+    #[test]
+    fn alert_is_raised_after_the_time_above_and_cleared_below_the_clear_value() {
+        let mut watch = Watch::default();
+        let high = Some((GIB * 85 / 100, GIB));
+        assert_eq!(watch.observe(high, 1000, RULE), None);
+        assert_eq!(watch.observe(high, 1059, RULE), None);
+        assert_eq!(watch.observe(high, 1060, RULE), Some(Change::Raise));
+        // Raised once: staying high raises nothing more; 75 % is above the clear value.
+        assert_eq!(watch.observe(high, 2000, RULE), None);
+        assert_eq!(watch.observe(Some((GIB * 75 / 100, GIB)), 2015, RULE), None);
+        assert_eq!(
+            watch.observe(Some((GIB * 60 / 100, GIB)), 2030, RULE),
+            Some(Change::Clear)
+        );
+        // Re-armed: a new crossing needs its own 60 s.
+        assert_eq!(watch.observe(high, 2045, RULE), None);
+        assert_eq!(watch.observe(high, 2105, RULE), Some(Change::Raise));
+    }
+
+    #[test]
+    fn a_dip_or_a_missing_sample_restarts_the_time_and_never_raises() {
+        let mut watch = Watch::default();
+        let high = Some((GIB * 90 / 100, GIB));
+        assert_eq!(watch.observe(high, 0, RULE), None);
+        assert_eq!(watch.observe(Some((GIB / 2, GIB)), 30, RULE), None);
+        assert_eq!(watch.observe(high, 45, RULE), None);
+        assert_eq!(watch.observe(None, 60, RULE), None);
+        assert_eq!(watch.observe(Some((GIB, 0)), 75, RULE), None);
+        assert_eq!(watch.observe(high, 90, RULE), None);
+        assert_eq!(watch.observe(high, 149, RULE), None);
+        assert_eq!(watch.observe(high, 150, RULE), Some(Change::Raise));
+        // A missing sample while raised neither clears nor raises again.
+        assert_eq!(watch.observe(None, 160, RULE), None);
+        assert_eq!(watch.observe(high, 400, RULE), None);
+    }
+
+    #[test]
+    fn alert_rule_bounds_and_order_are_checked() {
+        assert_eq!(AlertRule::parse(&json!({})), Ok(SHIPPED_ALERT));
+        let rule = AlertRule::parse(
+            &json!({"memory_alert_percent": 90, "memory_clear_percent": 80,
+            "memory_alert_seconds": 120}),
+        )
+        .unwrap();
+        assert_eq!(
+            (rule.alert_percent, rule.clear_percent, rule.alert_seconds),
+            (90, 80, 120)
+        );
+        for bad in [
+            json!({"memory_alert_percent": 70}),
+            json!({"memory_alert_percent": 80, "memory_clear_percent": 80}),
+            json!({"memory_alert_percent": 100}),
+            json!({"memory_clear_percent": 5}),
+            json!({"memory_alert_seconds": 10}),
+            json!({"memory_alert_percent": "80"}),
+        ] {
+            assert!(AlertRule::parse(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn cgroup_files_parse() {
+        let stat = "anon 1453000000\nfile 500\ninactive_file 120\nanon_thp 0\n";
+        assert_eq!(stat_value(stat, "anon"), Some(1_453_000_000));
+        assert_eq!(stat_value(stat, "inactive_file"), Some(120));
+        assert_eq!(stat_value(stat, "active_file"), None);
+        assert_eq!(limit_value("2147483648\n"), Some(2_147_483_648));
+        assert_eq!(limit_value("max\n"), None);
+    }
+
+    /// The allocator figures of this test process are real numbers; the reads are cached.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn allocator_figures_are_read() {
+        let kept: Vec<Vec<u8>> = (0..64).map(|_| vec![1u8; 4096]).collect();
+        let figures = allocator().unwrap();
+        assert!(figures.in_use > 0 && figures.taken > 0, "{figures:?}");
+        assert!(
+            figures.in_use <= figures.taken + figures.mapped,
+            "{figures:?}"
+        );
+        let first = allocator_every(Duration::from_secs(3600));
+        assert_eq!(allocator_every(Duration::from_secs(3600)), first);
+        drop(kept);
+        let report = report(Container::default(), Some(figures), 7);
+        assert_eq!(report["allocator"]["in_use"], json!(figures.in_use));
+        assert_eq!(report["container"]["anon"], Value::Null);
+        assert_eq!(report["at"], 7);
+    }
+
+    #[test]
+    fn a_zero_setting_applies_nothing() {
+        assert_eq!(apply(AllocatorSetting::default()), Ok(()));
+    }
+}

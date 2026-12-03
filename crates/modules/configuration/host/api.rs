@@ -371,7 +371,9 @@ fn check_file(app: &App, path: &str, value: &Value) -> Result<()> {
         return validate(id, value);
     }
     let bytes = serde_json::to_vec(value)?;
-    if path == webagent_browser::pages::LIVE_PAGES {
+    if path == "config/system/capacity.json" {
+        super::system::check_capacity_settings(value)?;
+    } else if path == webagent_browser::pages::LIVE_PAGES {
         webagent_browser::pages::Pages::parse(&bytes)?;
     } else if let Some(name) = path.strip_prefix("config/models/providers/") {
         // The provider loader validates a folder; check this file alone in a scratch one.

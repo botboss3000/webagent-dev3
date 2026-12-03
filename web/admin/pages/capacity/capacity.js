@@ -39,6 +39,27 @@ function gaugeField(label,gauge,format=String){
 const plain=(label,value)=>({label,value:value===null||value===undefined?'—':String(value),level:null});
 const later=(label,section)=>({label,value:'Not measured yet (release '+(section?.arrives_in||'R2')+')',level:'unmeasured'});
 
+/** Memory rows: each process's program memory against its container's limit (Watch from the
+ * memory alert's percent), then the allocator's in use and free; a loop's figures are as of its
+ * last counters row. Missing figures read Unavailable, never zero. */
+export function memoryFields(view){
+ const alert=count(view.thresholds?.memory_alert_percent)?view.thresholds.memory_alert_percent:80;
+ const rows=[['API',view.memory?.api,null]];
+ for(const loop of Array.isArray(view.memory?.loops)?view.memory.loops:[])rows.push(['Loop '+loop.index,loop.memory,loop.memory?.at]);
+ const fields=[];
+ for(const [name,report,at] of rows){
+  const c=report?.container,a=report?.allocator;
+  const old=count(at)&&count(view.sampled_at)?' · as of '+Math.max(0,view.sampled_at-at)+' s ago':'';
+  if(!object(c)||!count(c.anon)){fields.push({label:name+' program memory',value:'Unavailable',level:'unavailable'});continue;}
+  const max=count(c.max)?c.max:null;
+  const level=max&&c.anon*100>=max*alert?'watch':'normal';
+  fields.push({label:name+' program memory (container limit)',value:bytes(c.anon)+(max?' of '+bytes(max):' (no limit)')+old,level,bar:max?Math.min(1,c.anon/max):null});
+  fields.push(object(a)&&count(a.in_use)&&count(a.free)?plain(name+' allocator',bytes(a.in_use)+' in use · '+bytes(a.free)+' free'):{label:name+' allocator',value:'Unavailable',level:'unavailable'});
+ }
+ fields.push(plain('Memory alert from','program memory at '+alert+' % of the limit'));
+ return fields;
+}
+
 /** The page model: verdict, tiles and sections from a checked answer (or a read error). */
 export function capacityModel(view,{nowMs=Date.now(),fetchedAtMs=nowMs}={}){
  if(!view||view.read_error){
@@ -100,6 +121,7 @@ export function capacityModel(view,{nowMs=Date.now(),fetchedAtMs=nowMs}={}){
   plain('Server load average (1, 5, 15 min)',api.load_average),
   later('Wait for the API lock',api.lock_wait),
  ]});
+ sections.push({id:'memory',title:'Memory',fields:memoryFields(view)});
  sections.push({id:'refusals',title:'Refusals',fields:[later('503, 429 and 500 answers by cause',view.refusals)]});
  sections.push({id:'worker',title:'Tool worker',fields:[later('Worker reachable, round trip, commands, terminals, browsers',view.worker)]});
  const kinds=object(access?.kinds)?Object.entries(access.kinds):[];

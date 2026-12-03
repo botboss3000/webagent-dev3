@@ -51,7 +51,8 @@
           "supply_chain_fixable",
           "supply_chain_failed",
           "supply_chain_stale",
-          "opt_in_tests_failed"
+          "opt_in_tests_failed",
+          "memory_high"
         ]
       }
     },
@@ -87,7 +88,8 @@
           "supply_chain_fixable",
           "supply_chain_failed",
           "supply_chain_stale",
-          "opt_in_tests_failed"
+          "opt_in_tests_failed",
+          "memory_high"
         ]
       },
       "bounds": "validator"
@@ -256,6 +258,8 @@
     "/events/supply_chain_stale/threshold": "Dependency scan alerts are raised once per new finding set or state change; threshold does not apply.",
     "/events/supply_chain_stale/window_seconds": "Dependency scan alerts are raised once per new finding set or state change; window does not apply.",
     "/events/opt_in_tests_failed/threshold": "The nightly opt-in test alert is raised once per new set of failed tests; threshold does not apply.",
-    "/events/opt_in_tests_failed/window_seconds": "The nightly opt-in test alert is raised once per new set of failed tests; window does not apply."
+    "/events/opt_in_tests_failed/window_seconds": "The nightly opt-in test alert is raised once per new set of failed tests; window does not apply.",
+    "/events/memory_high/threshold": "The memory alert is raised once per crossing of memory_alert_percent (config/system/capacity.json); threshold does not apply.",
+    "/events/memory_high/window_seconds": "The memory alert is raised once per crossing and re-armed below memory_clear_percent (config/system/capacity.json); window does not apply."
   }
 }

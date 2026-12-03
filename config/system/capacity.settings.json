@@ -47,6 +47,79 @@
       "max": 600,
       "bounds": "validator",
       "notes": "The page uses 15 when the file is unreadable or the value is outside 5-600."
+    },
+    {
+      "id": "system.capacity.memory_alert_percent",
+      "description": "Percent of a container's memory limit that its program memory must stay at or above before the administrator gets a memory alert.",
+      "type": "integer",
+      "pointer": "/memory_alert_percent",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "alert me when the API uses 90 percent of its memory",
+        "warn earlier about memory",
+        "memory warning level",
+        "tell me before the app runs out of memory"
+      ],
+      "areas": [
+        "capacity",
+        "memory",
+        "alerts"
+      ],
+      "unit": "%",
+      "min": 50,
+      "max": 99,
+      "bounds": "validator",
+      "notes": "Must stay above memory_clear_percent; the save is refused otherwise. 80 is used when the file is unreadable."
+    },
+    {
+      "id": "system.capacity.memory_clear_percent",
+      "description": "Percent of a container's memory limit below which a raised memory alert clears, so a new crossing alerts again.",
+      "type": "integer",
+      "pointer": "/memory_clear_percent",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "clear the memory alert below 60 percent",
+        "re-arm the memory warning sooner",
+        "memory alert reset level"
+      ],
+      "areas": [
+        "capacity",
+        "memory",
+        "alerts"
+      ],
+      "unit": "%",
+      "min": 10,
+      "max": 98,
+      "bounds": "validator",
+      "notes": "Must stay below memory_alert_percent; the save is refused otherwise. 70 is used when the file is unreadable."
+    },
+    {
+      "id": "system.capacity.memory_alert_seconds",
+      "description": "Seconds a container's program memory must stay at or above the alert percent before the memory alert is raised.",
+      "type": "integer",
+      "pointer": "/memory_alert_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "only alert if memory stays high for 5 minutes",
+        "alert on memory spikes faster",
+        "how long memory must be high before warning"
+      ],
+      "areas": [
+        "capacity",
+        "memory",
+        "alerts"
+      ],
+      "unit": "s",
+      "min": 15,
+      "max": 3600,
+      "bounds": "validator",
+      "notes": "Memory is sampled every 15 s. 60 is used when the file is unreadable."
     }
   ],
   "excluded": {

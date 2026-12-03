@@ -816,6 +816,65 @@ fn administrator_save_accepts_every_key_storage_reads_and_nothing_else() {
 }
 
 #[test]
+/// MEMORY-BOUND: `process.allocator` ships as 0 and 0 (glibc's own values); a save refuses a
+/// value out of range or an unknown key; at start an invalid value is an error the caller logs
+/// while keeping glibc's values, and reading the file for everything else is not affected.
+fn allocator_setting_is_validated_on_save_and_falls_back_at_start() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../config/storage/storage-settings.json"
+    ))
+    .unwrap();
+    let shipped = settings::parse(&bytes).unwrap();
+    assert_eq!(settings::allocator(&shipped).unwrap(), (0, 0));
+    assert_eq!(settings::allocator(&json!({})).unwrap(), (0, 0));
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
+    let set = |allocator: Value| json!({"process": {"allocator": allocator}});
+    assert_eq!(
+        settings::allocator(&set(
+            json!({"arena_max": 2, "trim_threshold_bytes": 33554432})
+        ))
+        .unwrap(),
+        (2, 33_554_432)
+    );
+    assert_eq!(
+        settings::allocator(&set(json!({"arena_max": 8 * processors}))).unwrap(),
+        (8 * processors, 0)
+    );
+    for bad in [
+        json!({"arena_max": 8 * processors + 1}),
+        json!({"trim_threshold_bytes": 4096}),
+        json!({"trim_threshold_bytes": 2_147_483_648u64}),
+        json!({"arena_max": -1}),
+        json!({"arenas": 2}),
+        json!(4),
+    ] {
+        let value = set(bad.clone());
+        assert!(settings::allocator(&value).is_err(), "{bad}");
+        assert!(settings::validate(&value).is_err(), "{bad}");
+        // The rest of the file is still read: a bad allocator value never stops a process.
+        assert!(
+            settings::parse(&serde_json::to_vec(&value).unwrap()).is_ok(),
+            "{bad}"
+        );
+    }
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join(settings::LIVE_SETTINGS);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        set(json!({"arena_max": 0, "trim_threshold_bytes": 1})).to_string(),
+    )
+    .unwrap();
+    assert!(settings::start_allocator(&[root.path().to_path_buf()]).is_err());
+    let missing = tempfile::tempdir().unwrap();
+    assert_eq!(
+        settings::start_allocator(&[missing.path().to_path_buf()]).unwrap(),
+        (0, 0)
+    );
+}
+
+#[test]
 /// API-TASK-BOUND: the account-pool width, idle lifetime, connect wait and runtime blocking
 /// pool are validated in the same file, with the documented defaults when absent.
 fn account_pool_and_runtime_bounds_are_validated() {

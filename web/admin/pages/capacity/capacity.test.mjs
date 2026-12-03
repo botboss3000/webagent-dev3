@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readCapacity, capacityModel, bytes } from './capacity.js';
+import { readCapacity, capacityModel, bytes, memoryFields } from './capacity.js';
 
 const later=release=>({measured:false,arrives_in:release});
 const gauge=(now,max,level='normal')=>({now,max,level});
@@ -79,4 +79,22 @@ test('refused, failed or malformed reads never look healthy', async () => {
   assert.equal(model.verdict.state,'unavailable');
   assert.equal(model.tiles.length,0);
   assert.equal(bytes(undefined),'—');
+});
+
+test('memory rows show program memory against the limit and the allocator, never zeros', () => {
+  const mib=n=>n*1048576;
+  const memory={api:{container:{anon:mib(1700),max:mib(2048),current:mib(1900),inactive_file:0},allocator:{taken:mib(1600),in_use:mib(400),free:mib(1200),mapped:0},at:1000},
+    loops:[{index:0,memory:{container:{anon:mib(512),max:null},allocator:null,at:990}},{index:1,memory:null}]};
+  const fields=memoryFields(view({memory,thresholds:{...view().thresholds,memory_alert_percent:80}}));
+  const row=label=>fields.find(f=>f.label===label);
+  assert.equal(row('API program memory (container limit)').value,'1.7 GiB of 2.0 GiB');
+  assert.equal(row('API program memory (container limit)').level,'watch');
+  assert.equal(row('API allocator').value,'400 MiB in use · 1.2 GiB free');
+  assert.equal(row('Loop 0 program memory (container limit)').value,'512 MiB (no limit) · as of 10 s ago');
+  assert.equal(row('Loop 0 allocator').level,'unavailable');
+  assert.equal(row('Loop 1 program memory').value,'Unavailable');
+  assert.equal(row('Memory alert from').value,'program memory at 80 % of the limit');
+  const none=memoryFields(view());
+  assert.equal(none.find(f=>f.label==='API program memory').level,'unavailable');
+  assert.ok(capacityModel(view({memory}),{nowMs:0}).sections.some(s=>s.id==='memory'));
 });

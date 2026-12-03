@@ -5,6 +5,12 @@ use serde::Deserialize;
 use webagent_system_host::{DashboardHost, Pending};
 
 mod capacity;
+mod memory_watch;
+
+// MEMORY-BOUND: the API's memory watch (started with the API's services) and the Capacity
+// thresholds check the configuration files route uses for `config/system/capacity.json`.
+pub(crate) use capacity::check_settings as check_capacity_settings;
+pub(crate) use memory_watch::watch as watch_memory;
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -209,6 +215,7 @@ pub(crate) fn router() -> Router<App> {
     Router::new()
         .route("/loops", get(loops))
         .route("/capacity", get(capacity::capacity))
+        .route("/memory/release", post(memory_watch::release))
         .route("/summary", get(summary))
         .route("/revision-shadow", get(revision_shadow))
         .route("/admission", get(admission))

@@ -213,6 +213,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/system/capacity"),
     none("/api/v3/admin/system/dashboard"),
     none("/api/v3/admin/system/loops"),
+    none("/api/v3/admin/system/memory/release"),
     none("/api/v3/admin/system/dashboard/{section}"),
     none("/api/v3/admin/system/{metric}"),
     none("/api/v3/admin/system/revision-shadow"),

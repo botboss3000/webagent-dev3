@@ -21,7 +21,11 @@
     "record_limit_bytes": 1048576
   },
   "process": {
-    "_instructions": "max_blocking_threads: threads the runtime may add for blocking work (file calls, password hashing, database setup; 8-256, default 64, the shipped file 256). Each is one task against the container's limit; read before the runtime starts. The sidekick tester at 400 users, 2026-11-24: 64 queued sign-ins behind password hashing (401s and dropped connections); 256 keeps that path parallel and stays far below 1,024 tasks.",
-    "max_blocking_threads": 256
+    "_instructions": "max_blocking_threads: threads the runtime may add for blocking work (file calls, password hashing, database setup; 8-256, default 64, the shipped file 256). Each is one task against the container's limit; read before the runtime starts. The sidekick tester at 400 users, 2026-11-24: 64 queued sign-ins behind password hashing (401s and dropped connections); 256 keeps that path parallel and stays far below 1,024 tasks. allocator: the C allocator (glibc) of each process, applied when it starts (API and each loop): arena_max is how many separate memory pools (arenas) it may make, 0 = glibc's own default of 8 x processors, otherwise 1 to 8 x processors; fewer pools let freed memory be reused instead of staying spread over many pools (measured 12-02 on the tester: 96-97 % of the API's program memory sat in 95-101 pools). trim_threshold_bytes: free bytes at the top of a pool before they go back to the system, 0 = glibc's own (it grows after large frees), otherwise 65536 to 1073741824. 0 and 0 change nothing. An invalid value keeps glibc's values and is logged once at start; a save refuses it. The Capacity page shows each process's allocator memory in use and free.",
+    "max_blocking_threads": 256,
+    "allocator": {
+      "arena_max": 0,
+      "trim_threshold_bytes": 0
+    }
   }
 }

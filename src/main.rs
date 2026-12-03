@@ -284,8 +284,23 @@ fn main() -> Result<()> {
     // pool is bounded by `process.max_blocking_threads` from the live settings file (read
     // before the runtime exists; a malformed file is refused by Store::open with its own
     // message).
-    let blocking_threads =
-        webagent_storage::settings::start_blocking_threads(&webagent_configuration::live::roots());
+    let roots = webagent_configuration::live::roots();
+    // MEMORY-BOUND: `process.allocator` before any thread or runtime exists (arenas made
+    // before it keep glibc's values). An invalid or unreadable value keeps glibc's own values
+    // and is reported here, once.
+    let allocator = webagent_storage::settings::start_allocator(&roots).and_then(
+        |(arena_max, trim_threshold_bytes)| {
+            webagent_system::memory::apply(webagent_system::memory::AllocatorSetting {
+                arena_max,
+                trim_threshold_bytes,
+            })
+            .map_err(|reason| anyhow!(reason))
+        },
+    );
+    if let Err(error) = allocator {
+        eprintln!("process.allocator ignored, glibc defaults kept: {error:#}");
+    }
+    let blocking_threads = webagent_storage::settings::start_blocking_threads(&roots);
     webagent_storage::pool::set_max_blocking_threads(blocking_threads);
     tokio::runtime::Builder::new_multi_thread()
         .max_blocking_threads(blocking_threads)

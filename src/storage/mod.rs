@@ -1601,6 +1601,18 @@ impl Store {
         counters["steps"] = webagent_engine::runtime::step_counters::snapshot();
         // HELD-WRITE timer setting and counts (diagnostics; all zero while it is off).
         counters["held_writes"] = webagent_engine::runtime::held_write::snapshot();
+        // MEMORY-BOUND: this loop container's memory and this process's allocator figures (read
+        // at most once a minute: they take each arena's lock), for the Capacity page and the
+        // API's memory watch, which judges only a row younger than a minute.
+        counters["memory"] = tokio::task::spawn_blocking(|| {
+            webagent_system::memory::report(
+                webagent_system::memory::container(),
+                webagent_system::memory::allocator_every(std::time::Duration::from_secs(60)),
+                crate::now(),
+            )
+        })
+        .await
+        .unwrap_or(Value::Null);
         sqlx::query("UPDATE loop_members SET counters=? WHERE idx=? AND owner=?")
             .bind(counters.to_string())
             .bind(member.index)

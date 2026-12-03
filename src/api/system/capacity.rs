@@ -22,12 +22,15 @@ struct Thresholds {
     watch_percent: u64,
     /// Age in seconds after which the page says its numbers are stale.
     stale_after_seconds: u64,
+    /// MEMORY-BOUND: when the memory alert is raised and cleared.
+    memory: webagent_system::memory::AlertRule,
 }
 
 /// Used only when the live file cannot be read or holds an invalid value (the answer says so).
 const SHIPPED: Thresholds = Thresholds {
     watch_percent: 70,
     stale_after_seconds: 15,
+    memory: webagent_system::memory::SHIPPED_ALERT,
 };
 
 fn parse_thresholds(bytes: &[u8]) -> anyhow::Result<Thresholds> {
@@ -41,7 +44,19 @@ fn parse_thresholds(bytes: &[u8]) -> anyhow::Result<Thresholds> {
     Ok(Thresholds {
         watch_percent: number("watch_percent", 1, 99)?,
         stale_after_seconds: number("stale_after_seconds", 5, 600)?,
+        memory: webagent_system::memory::AlertRule::parse(&value).map_err(anyhow::Error::msg)?,
     })
+}
+
+/// The administrator save's check of `config/system/capacity.json` (the configuration
+/// files route): the same rules the page and the memory watch read it with.
+pub(crate) fn check_settings(value: &Value) -> anyhow::Result<()> {
+    parse_thresholds(&serde_json::to_vec(value)?).map(|_| ())
+}
+
+/// MEMORY-BOUND: the memory alert's rule in force (shipped values when the file is unreadable).
+pub(crate) fn memory_rule() -> webagent_system::memory::AlertRule {
+    thresholds().0.memory
 }
 
 /// The thresholds and whether they came from the live file.
@@ -91,6 +106,9 @@ struct Inputs {
     thresholds: (Thresholds, bool),
     /// The storage values in force in this API process and in each loop process.
     storage: Value,
+    /// MEMORY-BOUND: `{"api": report, "loops": [{"index", "memory"}]}`, each report from
+    /// `webagent_system::memory::report` (a loop's as of its last counters row).
+    memory: Value,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
@@ -261,6 +279,30 @@ fn capacity_view(inputs: &Inputs, now: i64) -> Value {
         "lock_wait": not_measured("R2"),
     });
 
+    // MEMORY-BOUND: program memory (anon) against each container's limit, judged with the
+    // memory alert's value; the alert itself is the watch's (`memory_watch`).
+    let alert_percent = thresholds.memory.alert_percent;
+    let api_report = &inputs.memory["api"];
+    let loop_reports = inputs.memory["loops"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for (what, report) in std::iter::once(("API".to_owned(), api_report)).chain(
+        loop_reports
+            .iter()
+            .map(|row| (format!("loop {}", row["index"]), &row["memory"])),
+    ) {
+        let container = &report["container"];
+        if let (Some(anon), Some(max)) = (container["anon"].as_u64(), container["max"].as_u64()) {
+            let percent = u128::from(anon) * 100 / u128::from(max.max(1));
+            if percent >= u128::from(alert_percent) {
+                verdict.note(Level::Watch, || {
+                    format!("{what} program memory at {percent} % of its container limit")
+                });
+            }
+        }
+    }
+
     let access = match inputs.access["kinds"].as_object() {
         Some(kinds) => {
             let mut total = 0;
@@ -298,6 +340,9 @@ fn capacity_view(inputs: &Inputs, now: i64) -> Value {
         "thresholds": {
             "watch_percent": thresholds.watch_percent,
             "stale_after_seconds": thresholds.stale_after_seconds,
+            "memory_alert_percent": thresholds.memory.alert_percent,
+            "memory_clear_percent": thresholds.memory.clear_percent,
+            "memory_alert_seconds": thresholds.memory.alert_seconds,
             "source": if live_thresholds { "live" } else { "shipped" },
         },
         "limits": inputs.limits.as_ref().ok().map(|l| json!({
@@ -316,6 +361,7 @@ fn capacity_view(inputs: &Inputs, now: i64) -> Value {
         "worker": not_measured("R3"),
         "access_checks": access,
         "storage_in_force": inputs.storage,
+        "memory": inputs.memory,
     })
 }
 
@@ -404,10 +450,16 @@ async fn fill(app: &App) -> Value {
     let bound = u64::try_from(webagent_storage::pool::max_connected_users()).unwrap_or(0);
     let free = u64::try_from(slots.available()).unwrap_or(0);
     let waiting = u64::try_from(slots.waiting()).unwrap_or(0);
-    let (process, mut api_storage) =
-        tokio::task::spawn_blocking(|| (process(), webagent_storage::pool::in_force()))
-            .await
-            .unwrap_or_default();
+    let (process, mut api_storage, api_memory) = tokio::task::spawn_blocking(|| {
+        let memory = webagent_system::memory::report(
+            webagent_system::memory::container(),
+            webagent_system::memory::allocator(),
+            crate::now(),
+        );
+        (process(), webagent_storage::pool::in_force(), memory)
+    })
+    .await
+    .unwrap_or_default();
     api_storage["counters"] = webagent_storage::pool::counters();
     // KEPT-COPIES: the limits this process's cache keeps to, beside its counters.
     let (budget, record_limit) = app.store.kept_copy_limits();
@@ -436,6 +488,14 @@ async fn fill(app: &App) -> Value {
         }
         Err(error) => json!(reason(error.into())),
     };
+    let loop_memory: Vec<Value> = loop_storage
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .map(|row| json!({"index": row["index"], "memory": row["counters"]["memory"]}))
+                .collect()
+        })
+        .unwrap_or_default();
     let inputs = Inputs {
         loops,
         limits: limits(app).map_err(reason),
@@ -445,6 +505,7 @@ async fn fill(app: &App) -> Value {
         access: webagent_engine::runtime::revision_shadow::report(&app.store.app_pool).await,
         thresholds: thresholds(),
         storage: json!({"api": api_storage, "loops": loop_storage}),
+        memory: json!({"api": api_memory, "loops": loop_memory}),
     };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -511,6 +572,10 @@ mod tests {
             thresholds: (SHIPPED, true),
             storage: json!({"api": {"max_connected": 256, "max_connections": 4, "tasks_max": 2048},
                 "loops": [{"index": 0, "settings": {"max_connected": 256, "max_connections": 4}}]}),
+            memory: json!({"api": {"container": {"current": 600, "max": 2000, "anon": 500,
+                "inactive_file": 10}, "allocator": {"taken": 450, "in_use": 300, "free": 150,
+                "mapped": 20}, "at": 999},
+                "loops": [{"index": 0, "memory": null}]}),
         }
     }
 
@@ -627,9 +692,33 @@ mod tests {
             parse_thresholds(br#"{"watch_percent":80,"stale_after_seconds":20}"#).unwrap(),
             Thresholds {
                 watch_percent: 80,
-                stale_after_seconds: 20
+                stale_after_seconds: 20,
+                memory: webagent_system::memory::SHIPPED_ALERT,
             }
         );
+        // MEMORY-BOUND: the memory values are checked here too, so a save refuses them.
+        let memory = br#"{"watch_percent":80,"stale_after_seconds":20,"memory_alert_percent":70,
+            "memory_clear_percent":70}"#;
+        assert!(parse_thresholds(memory).is_err());
+        assert!(check_settings(&serde_json::from_slice(memory).unwrap()).is_err());
+    }
+
+    /// MEMORY-BOUND: each process's memory is reported as read; program memory at or above the
+    /// alert value turns the verdict to Watch; a loop with no memory figures is not judged.
+    #[test]
+    fn memory_is_reported_and_judged_against_the_alert_value() {
+        let view = capacity_view(&inputs(), 0);
+        assert_eq!(view["memory"]["api"]["allocator"]["free"], 150);
+        assert_eq!(view["memory"]["loops"][0]["memory"], Value::Null);
+        assert_eq!(view["thresholds"]["memory_alert_percent"], 80);
+        assert_eq!(view["verdict"]["state"], "normal", "{view}");
+        let mut high = inputs();
+        high.memory["api"]["container"]["anon"] = json!(1700);
+        let view = capacity_view(&high, 0);
+        assert_eq!(view["verdict"]["state"], "watch", "{view}");
+        assert!(view["verdict"]["reasons"]
+            .to_string()
+            .contains("API program memory at 85 %"));
     }
 
     #[test]

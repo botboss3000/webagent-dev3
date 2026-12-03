@@ -1,6 +1,9 @@
 {
-  "_instructions": "Administrator Capacity page (App → Capacity), read live by the API on each fill of GET /api/v3/admin/system/capacity. watch_percent: a number shows Watch from this percent of its own limit and Problem at the limit (1-99). stale_after_seconds: the page says its numbers are stale once they are older than this (5-600). An unreadable or invalid file makes the page use 70 and 15 and say so.",
+  "_instructions": "Administrator Capacity page (App → Capacity), read live by the API on each fill of GET /api/v3/admin/system/capacity. watch_percent: a number shows Watch from this percent of its own limit and Problem at the limit (1-99). stale_after_seconds: the page says its numbers are stale once they are older than this (5-600). An unreadable or invalid file makes the page use 70 and 15 and say so. memory_alert_percent: the administrator gets one memory_high alert (Notifications page) when a container's program memory (anon) stays at or above this percent of the container's limit for memory_alert_seconds (50-99; the API and the loop container are watched every 15 s; a loop container is judged only from a loop's counters row younger than 60 s). memory_clear_percent: the alert is raised again only after memory fell below this percent (10-98, below memory_alert_percent). memory_alert_seconds: 15-3600. An unreadable or invalid file uses 80, 70 and 60.",
   "schema_version": 1,
   "watch_percent": 70,
-  "stale_after_seconds": 15
+  "stale_after_seconds": 15,
+  "memory_alert_percent": 80,
+  "memory_clear_percent": 70,
+  "memory_alert_seconds": 60
 }
