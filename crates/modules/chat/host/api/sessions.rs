@@ -427,6 +427,14 @@ pub(crate) struct SnapshotArgs {
     /// The `run_cursor` of the reader's previous answer: with a valid message delta, only the
     /// runs written since are sent ([`snapshot_runs`]).
     pub runs_after: Option<String>,
+    /// `tail=1`: without a valid message delta, only the newest [`SNAPSHOT_RECENT`] messages are
+    /// sent (not the whole history), and the answer carries `first_seq`, the chat's lowest
+    /// sequence, so the reader knows whether older messages exist.
+    pub tail: Option<u8>,
+    /// An older page: only the newest `limit` (1 to [`SNAPSHOT_RECENT`]) messages below this
+    /// sequence, for a reader holding history `history_revision`; nothing else is read.
+    pub before: Option<i64>,
+    pub limit: Option<i64>,
 }
 /// The newest runs a snapshot carries; a cursor read sends only those written since.
 const SNAPSHOT_RUNS: usize = 100;
@@ -524,44 +532,42 @@ pub(crate) async fn snapshot_query(
             json!({"session":app.store.session_read_summary(&id).await?}),
         ));
     }
-    let delta = args.since.filter(|_| {
-        args.history_revision == Some(_session["history_revision"].as_u64().unwrap_or(0))
-    });
+    let history_revision = _session["history_revision"].as_u64().unwrap_or(0);
+    // An older page: the same session lookup, gate and observer audit as above, and the same
+    // message projection as the full read below, over only the rows below `before`.
+    if let Some(before) = args.before {
+        if args.history_revision != Some(history_revision) {
+            return Err(ApiError(StatusCode::CONFLICT, "History changed".into()));
+        }
+        let limit = args
+            .limit
+            .unwrap_or(SNAPSHOT_RECENT)
+            .clamp(1, SNAPSHOT_RECENT);
+        let (mut messages, first_seq) = app.store.chat_snapshot_before(&id, before, limit).await?;
+        public_messages(&app, &_session, &mut messages).await?;
+        return Ok(Json(
+            json!({"messages":messages,"first_seq":first_seq,"history_revision":history_revision}),
+        ));
+    }
+    let tail = args.tail == Some(1);
+    let delta = args
+        .since
+        .filter(|_| args.history_revision == Some(history_revision));
     let (mut messages, last_seq) = match delta {
         Some(since) => {
             app.store
                 .chat_snapshot_since(&id, since, SNAPSHOT_RECENT)
                 .await?
         }
+        // Past every sequence: only the newest SNAPSHOT_RECENT rows.
+        None if tail => {
+            app.store
+                .chat_snapshot_since(&id, i64::MAX, SNAPSHOT_RECENT)
+                .await?
+        }
         None => app.store.chat_snapshot(&id).await?,
     };
-    uploads::message_files(&app, &mut messages).await?;
-    crate::shared_projection::messages(&app, &mut messages).await?;
-    crate::manager::decorate(&app, &mut messages).await?;
-    crate::api::context_remedy::decorate(&app, &mut messages).await?;
-    // Agent operators decide fixes such as raising the compaction trigger after a context error.
-    let rights = app
-        .store
-        .agent_authority(
-            crate::shared_chat::actor(&app),
-            _session["agent_id"].as_str().unwrap_or("shared_default"),
-        )
-        .await
-        .ok();
-    let agent_operator = rights
-        .as_ref()
-        .is_some_and(|rights| rights["can_manage"] == true);
-    // A notice's full cause is for agent operators and installation administrators only.
-    let installation_admin = rights
-        .as_ref()
-        .is_some_and(|rights| rights["installation_administrator"] == true);
-    if !agent_operator && !installation_admin {
-        for item in messages.iter_mut().filter(|item| item["role"] == "notice") {
-            if let Some(content) = item["content"].as_object_mut() {
-                content.remove("detail");
-            }
-        }
-    }
+    let agent_operator = public_messages(&app, &_session, &mut messages).await?;
     let usage = crate::usage::public(
         &app.store
             .get(&format!("session_usage:{id}"))
@@ -595,11 +601,53 @@ pub(crate) async fn snapshot_query(
     // change (the push is the stream's `config_updated`).
     let agent_id = _session["agent_id"].as_str().unwrap_or("shared_default");
     let look = crate::chat_config::look(&app.store, agent_id).await?;
-    Ok(Json(
-        json!({"access":{"observer":crate::shared_projection::observer(&app),"operator_reply":crate::shared_projection::observer(&app)&&_session["conversation_privacy"]=="operator_reviewable"&&_session["operator_joined"][crate::shared_chat::actor(&app)]==true,
+    let mut body = json!({"access":{"observer":crate::shared_projection::observer(&app),"operator_reply":crate::shared_projection::observer(&app)&&_session["conversation_privacy"]=="operator_reviewable"&&_session["operator_joined"][crate::shared_chat::actor(&app)]==true,
         "can_send":!crate::shared_projection::observer(&app)||(_session["conversation_privacy"]=="operator_reviewable"&&_session["operator_joined"][crate::shared_chat::actor(&app)]==true),"can_control":!crate::shared_projection::observer(&app),"can_manage_queue":crate::shared_chat::actor(&app)==app.store.current_user_id(),"agent_operator":agent_operator},"usage":usage,"session":app.store.session_read_summary(&id).await?,
-        "conversation_privacy":_session["conversation_privacy"],"messages":messages,"runs":runs,"runs_delta":runs_delta,"run_cursor":run_cursor,"run_window":run_window,"components":components,"artifacts":artifacts,"task_list":task_list,"component_revision":component_revision,"look_version":look["version"],"live_update":look["live_update"],"app_view":app_view,"last_seq":last_seq,"delta":delta.is_some(),"queue":queue["queue"],"queue_state":queue["queue_state"],"repeat_similarity":webagent_engine::gates::repeat_similarity()}),
-    ))
+        "conversation_privacy":_session["conversation_privacy"],"messages":messages,"runs":runs,"runs_delta":runs_delta,"run_cursor":run_cursor,"run_window":run_window,"components":components,"artifacts":artifacts,"task_list":task_list,"component_revision":component_revision,"look_version":look["version"],"live_update":look["live_update"],"app_view":app_view,"last_seq":last_seq,"delta":delta.is_some(),"queue":queue["queue"],"queue_state":queue["queue_state"],"repeat_similarity":webagent_engine::gates::repeat_similarity()});
+    // Only a tail reader is told where the history starts; every other answer is unchanged.
+    if tail {
+        body["first_seq"] = json!(app.store.chat_first_seq(&id).await?);
+    }
+    Ok(Json(body))
+}
+
+/// The per-caller message projection every chat read applies (full, delta, tail and older
+/// page): attachment links, shared-chat authorship, manager and context-remedy decorations,
+/// and notice causes kept for agent operators and installation administrators only. Returns
+/// whether the caller is an agent operator.
+async fn public_messages(
+    app: &App,
+    session: &Value,
+    messages: &mut [Value],
+) -> std::result::Result<bool, ApiError> {
+    uploads::message_files(app, messages).await?;
+    crate::shared_projection::messages(app, messages).await?;
+    crate::manager::decorate(app, messages).await?;
+    crate::api::context_remedy::decorate(app, messages).await?;
+    // Agent operators decide fixes such as raising the compaction trigger after a context error.
+    let rights = app
+        .store
+        .agent_authority(
+            crate::shared_chat::actor(app),
+            session["agent_id"].as_str().unwrap_or("shared_default"),
+        )
+        .await
+        .ok();
+    let agent_operator = rights
+        .as_ref()
+        .is_some_and(|rights| rights["can_manage"] == true);
+    // A notice's full cause is for agent operators and installation administrators only.
+    let installation_admin = rights
+        .as_ref()
+        .is_some_and(|rights| rights["installation_administrator"] == true);
+    if !agent_operator && !installation_admin {
+        for item in messages.iter_mut().filter(|item| item["role"] == "notice") {
+            if let Some(content) = item["content"].as_object_mut() {
+                content.remove("detail");
+            }
+        }
+    }
+    Ok(agent_operator)
 }
 /// Characters of a first message returned for the Spawns panel preview.
 const FIRST_MESSAGE_PREVIEW: usize = 600;

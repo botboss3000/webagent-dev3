@@ -81,8 +81,13 @@ export async function readConversation(user, id) {
   });
 }
 
-/** Stores {history_revision, last_seq, messages} and drops conversations past the cap or age. */
-export async function saveConversation(user, id, {history_revision = 0, last_seq = 0, messages = []} = {}) {
+/**
+ * Stores {history_revision, last_seq, messages, partial} and drops conversations past the cap or
+ * age. `partial` marks a copy holding only the newest part (a tail read, then older pages added
+ * by extendConversation); its messages always run unbroken from their lowest seq to last_seq,
+ * so the next cursor read (which depends only on last_seq and history_revision) stays correct.
+ */
+export async function saveConversation(user, id, {history_revision = 0, last_seq = 0, messages = [], partial = false} = {}) {
   if (!user || !id) return;
   const owner = key(user, id);
   await withStores('readwrite', stores => {
@@ -93,7 +98,7 @@ export async function saveConversation(user, id, {history_revision = 0, last_seq
       const keep = old.history_revision === history_revision;
       if (!keep) stores[ACTIVITY].delete(rows(owner));
       const {activity_cursor, activity_requested} = keep ? old : {};
-      stores[SESSIONS].put({history_revision, last_seq, activity_cursor, activity_requested, saved_at: Date.now()}, owner);
+      stores[SESSIONS].put({history_revision, last_seq, partial: !!partial, activity_cursor, activity_requested, saved_at: Date.now()}, owner);
       stores[CHAT].delete(rows(owner));
       for (const message of messages)
         if (Number.isSafeInteger(message?.seq)) stores[CHAT].put({owner, seq: message.seq, message});
@@ -108,6 +113,26 @@ export async function saveConversation(user, id, {history_revision = 0, last_seq
       entries.forEach(([stale, savedAt], index) => {
         if (index >= MAX_ENTRIES || Date.now() - savedAt > MAX_AGE_MS) forget(stores, stale);
       });
+    };
+  });
+}
+
+/**
+ * Adds an older page below a saved copy: its rows and whether still older ones exist. Refused
+ * (nothing written) when the copy is gone, expired or holds another history, so a page from a
+ * rewritten history is never mixed in. last_seq is left alone.
+ */
+export async function extendConversation(user, id, {history_revision = 0, messages = [], partial = false} = {}) {
+  if (!user || !id) return;
+  const owner = key(user, id);
+  await withStores('readwrite', stores => {
+    const record = stores[SESSIONS].get(owner);
+    record.onsuccess = () => {
+      const session = record.result;
+      if (!fresh(session) || session.history_revision !== history_revision) return;
+      stores[SESSIONS].put({...session, partial: !!partial, saved_at: Date.now()}, owner);
+      for (const message of messages)
+        if (Number.isSafeInteger(message?.seq)) stores[CHAT].put({owner, seq: message.seq, message});
     };
   });
 }

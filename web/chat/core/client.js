@@ -1,5 +1,5 @@
 import { createAdministratorNotices } from './administrator-notices.js';
-import { readConversation, saveConversation, forgetConversation, mergeDelta } from './conversation-cache.js';
+import { readConversation, saveConversation, extendConversation, forgetConversation, mergeDelta } from './conversation-cache.js';
 
 // V3 transport only: cookie/CSRF request policy is supplied by the shell.
 /**
@@ -16,6 +16,18 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
   setTimeoutFn = globalThis.setTimeout, clearTimeoutFn = globalThis.clearTimeout, cacheUser = () => ''}) {
   const administratorNotices = createAdministratorNotices({ request });
   let source = null, epoch = 0, current = null;
+  // How much of the open session's history this tab holds: its lowest loaded seq and the
+  // chat's first seq (from the server). Set before the first draw, so the transcript knows at
+  // once whether older messages wait on the server.
+  let loaded = null;
+  /** Records the loaded part from an answer's messages and first_seq (0 when it has none). */
+  function holdLoaded(id, messages, firstSeq, historyRevision) {
+    const seqs = (messages || []).map((item) => item.seq).filter(Number.isSafeInteger);
+    const first = seqs.length ? Math.min(...seqs) : 0;
+    loaded = {id, first, firstSeq: Number.isSafeInteger(firstSeq) ? firstSeq : first, historyRevision};
+  }
+  // Whether the open session has messages older than the loaded part.
+  const olderWaiting = (id) => !!loaded && loaded.id === id && loaded.first > 0 && loaded.first > loaded.firstSeq;
   // Reflects connection state in the chat toggle when the shell control exists.
   function setConnecting(connecting) {
     const button = document.getElementById('chat-toggle-btn');
@@ -27,7 +39,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
   function disconnect() {
     ++epoch;
     if (current && current.retry !== null) clearTimeoutFn(current.retry);
-    current = null;
+    current = null; loaded = null;
     administratorNotices.stop(); source?.close(); source = null; setConnecting(false);
   }
   // Tells the chat elements the newest activity seq, or that the stream reconnected, so activity
@@ -97,7 +109,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
           state.again = false;
           // Recovery only needs what is past state.last (plus recent in-place changes).
           const data = await readRuns(state, '/sessions/' + encodeURIComponent(state.id) +
-            '?since=' + state.last + '&history_revision=' + state.historyRevision);
+            '?since=' + state.last + '&history_revision=' + state.historyRevision + '&tail=1');
           if (!valid(state)) return;
           const historyRevision=data.session?.history_revision||0;
           if(historyRevision!==state.historyRevision){
@@ -151,13 +163,17 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     step('reading the saved copy');
     const user = cacheUser(), cached = await readConversation(user, id).catch(() => null);
     step('asking the server');
-    const query = cached ? '?since=' + cached.last_seq + '&history_revision=' + cached.history_revision : '';
+    // Without a saved copy only the newest part is read (tail=1), as if the reader's place
+    // were at the end; older messages load as the reader scrolls up (older()).
+    const query = (cached ? '?since=' + cached.last_seq + '&history_revision=' + cached.history_revision + '&' : '?') + 'tail=1';
     let data;
     try { data = await request('/sessions/' + encodeURIComponent(id) + query); }
     catch (error) { if ([401, 403, 404].includes(error?.status)) void forgetConversation(user, id); throw error; }
     if (data.delta) data = {...data, messages: mergeDelta(cached?.messages || [], data)};
+    holdLoaded(id, data.messages, data.first_seq, data.session?.history_revision || 0);
+    // A saved copy holding only the newest part is marked partial; older pages extend it.
     void saveConversation(user, id, {history_revision: data.session?.history_revision || 0,
-      last_seq: data.last_seq || 0, messages: data.messages}).catch(() => {});
+      last_seq: data.last_seq || 0, messages: data.messages, partial: olderWaiting(id)}).catch(() => {});
     if (turn !== epoch) { step('replaced by a newer open'); return; }
     step('drawing');
     render(data);
@@ -196,8 +212,40 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     let opened = false;
     source.onopen = () => { if (valid(state)) {setConnecting(false); if (opened) {state.runCursor = null; void recover(state); announceActivity({session_id:state.id,reconnect:true});} opened = true;} };
   }
+  /** The next older page of the open session (up to 50 messages below the loaded part), stored in
+   *  the saved copy; [] when nothing older exists. A rewritten history (409) is left to recover(),
+   *  which reopens the chat. */
+  async function older(id) {
+    const state = current;
+    if (!state || state.id !== id || !olderWaiting(id)) return [];
+    const hold = loaded;
+    let page;
+    try {
+      page = await request('/sessions/' + encodeURIComponent(id) + '?before=' + hold.first + '&history_revision=' + hold.historyRevision);
+    } catch (error) {
+      if (error?.status === 409 && valid(state)) void recover(state);
+      throw error;
+    }
+    if (!valid(state) || loaded !== hold) return [];
+    const messages = (page.messages || []).filter((item) => Number.isSafeInteger(item.seq) && item.seq < hold.first);
+    holdLoaded(id, messages.length ? messages : [{seq: hold.first}], page.first_seq, hold.historyRevision);
+    if (!messages.length) loaded.firstSeq = loaded.first;
+    void extendConversation(cacheUser(), id, {history_revision: hold.historyRevision, messages, partial: olderWaiting(id)}).catch(() => {});
+    return messages;
+  }
   return {
-    open, disconnect, updateRuns,
+    open, disconnect, updateRuns, older,
+    /** Whether the open session has messages older than the loaded part, on the server. */
+    hasOlder: (id) => olderWaiting(id),
+    /** The open session's newest message seq, as the stream and snapshots delivered it. */
+    lastSeq: (id) => (current && current.id === id ? current.last : 0),
+    /** One message by seq, for Refresh message: a one-row older page, not the whole history. */
+    message: async (id, seq) => {
+      const revision = current && current.id === id ? current.historyRevision : null;
+      if (revision === null || !Number.isSafeInteger(seq)) return null;
+      const page = await request('/sessions/' + encodeURIComponent(id) + '?before=' + (seq + 1) + '&history_revision=' + revision + '&limit=1');
+      return (page.messages || []).find((item) => item.seq === seq) || null;
+    },
     /** Applies one revision-fenced queued-message delivery choice. */
     delivery:(id,mid,body)=>request('/sessions/'+encodeURIComponent(id)+'/messages/'+encodeURIComponent(mid)+'/delivery','PATCH',body),
     /** Resumes a held delivery queue with its expected revision and request ID. */
@@ -229,7 +277,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     /** Saves administrator context-compaction settings with PUT. */
     saveContextConfig:body=>request("/admin/context-compaction","PUT",body),
     /** Reads one session snapshot containing public messages and run state. */
-    snapshot:async id=>{const state=current;const data=await request('/sessions/'+encodeURIComponent(id));
+    snapshot:async id=>{const state=current;const data=await request('/sessions/'+encodeURIComponent(id)+'?tail=1');
       return state&&state.id===id&&valid(state)?mergeRuns(state,data):data;},
     /** The run-progress read: for the open session, only what changed since its drawn transcript
      *  (messages past its last seq plus the newest 50, with runs, panels and the session row);
@@ -238,8 +286,8 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
      *  recover() own the transcript. Its runs are always the whole newest list: a delta answer's
      *  changed runs are merged into the tab's copy (mergeRuns). */
     poll:id=>{const state=current;const held=state&&state.id===id&&!state.historyChanged&&Number.isSafeInteger(state.last)&&state.last>0&&Number.isSafeInteger(state.historyRevision)&&state.historyRevision>=0;
-      if(held)return readRuns(state,'/sessions/'+encodeURIComponent(id)+'?since='+state.last+'&history_revision='+state.historyRevision);
-      return request('/sessions/'+encodeURIComponent(id)).then(data=>state&&state.id===id&&valid(state)?mergeRuns(state,data):data);},
+      if(held)return readRuns(state,'/sessions/'+encodeURIComponent(id)+'?since='+state.last+'&history_revision='+state.historyRevision+'&tail=1');
+      return request('/sessions/'+encodeURIComponent(id)+'?tail=1').then(data=>state&&state.id===id&&valid(state)?mergeRuns(state,data):data);},
     /** Uploads a staged attachment to the selected session. */
     upload:(id,body)=>request('/sessions/'+encodeURIComponent(id)+'/attachments','POST',body),
     /** Requests a server-generated description for an uploaded attachment. */

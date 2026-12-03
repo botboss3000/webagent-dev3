@@ -24,7 +24,7 @@ test('the run-progress poll reads only what changed since the open transcript', 
     await client.open('s1', () => {}, () => true);
     calls.length = 0;
     await client.poll('s1');
-    assert.deepEqual(calls, ['/sessions/s1?since=7&history_revision=3']);
+    assert.deepEqual(calls, ['/sessions/s1?since=7&history_revision=3&tail=1']);
   } finally { client.disconnect(); }
 });
 
@@ -39,7 +39,7 @@ test('an empty chat, or one whose answer carries no cursor, polls the full snaps
       await client.open('s1', () => {}, () => true);
       calls.length = 0;
       await client.poll('s1');
-      assert.deepEqual(calls, ['/sessions/s1'], JSON.stringify(answer));
+      assert.deepEqual(calls, ['/sessions/s1?tail=1'], JSON.stringify(answer));
     } finally { client.disconnect(); }
   }
 });
@@ -52,7 +52,7 @@ test('a poll for another session, or after the chat closed, reads the full snaps
     await client.poll('s2');
     client.disconnect();
     await client.poll('s1');
-    assert.deepEqual(calls, ['/sessions/s2', '/sessions/s1']);
+    assert.deepEqual(calls, ['/sessions/s2?tail=1', '/sessions/s1?tail=1']);
   } finally { client.disconnect(); }
 });
 
@@ -79,11 +79,11 @@ test('a poll sends the run cursor and rebuilds the whole run list from the chang
   try {
     await client.open('s1', () => {}, () => true);
     const first = await client.poll('s1');
-    assert.equal(calls[1], '/sessions/s1?since=7&history_revision=3&runs_after=i.5.p');
+    assert.equal(calls[1], '/sessions/s1?since=7&history_revision=3&tail=1&runs_after=i.5.p');
     assert.deepEqual(ids(first), ['a:running', 'b:completed']);
     // An idle answer keeps every run, in window order.
     const second = await client.poll('s1');
-    assert.equal(calls[2], '/sessions/s1?since=7&history_revision=3&runs_after=i.6.p');
+    assert.equal(calls[2], '/sessions/s1?since=7&history_revision=3&tail=1&runs_after=i.6.p');
     assert.deepEqual(ids(second), ['a:running', 'b:completed']);
   } finally { client.disconnect(); }
 });
@@ -94,7 +94,7 @@ test('a window naming a run this tab never got reads every run once more', async
   try {
     await client.open('s1', () => {}, () => true);
     const data = await client.poll('s1');
-    assert.deepEqual(calls.slice(1), ['/sessions/s1?since=7&history_revision=3&runs_after=i.5.p', '/sessions/s1?since=7&history_revision=3']);
+    assert.deepEqual(calls.slice(1), ['/sessions/s1?since=7&history_revision=3&tail=1&runs_after=i.5.p', '/sessions/s1?since=7&history_revision=3&tail=1']);
     assert.deepEqual(ids(data), ['c:queued', 'b:completed']);
   } finally { client.disconnect(); }
 });
@@ -105,14 +105,14 @@ test('an answer without a cursor, or a stream reconnect, starts the runs over', 
     await client.open('s1', () => {}, () => true);
     await client.poll('s1');
     await client.poll('s1');
-    assert.equal(calls[2], '/sessions/s1?since=7&history_revision=3');
+    assert.equal(calls[2], '/sessions/s1?since=7&history_revision=3&tail=1');
     await client.poll('s1');
-    assert.equal(calls[3], '/sessions/s1?since=7&history_revision=3&runs_after=i.5.p');
+    assert.equal(calls[3], '/sessions/s1?since=7&history_revision=3&tail=1&runs_after=i.5.p');
     // A reconnect (the second open of the stream) drops the cursor before its recovery read.
     source().onopen();
     source().onopen();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.equal(calls[4], '/sessions/s1?since=7&history_revision=3');
+    assert.equal(calls[4], '/sessions/s1?since=7&history_revision=3&tail=1');
   } finally { client.disconnect(); }
 });
 
@@ -123,8 +123,86 @@ test('opening another session never sends the previous session cursor', async ()
     await client.open('s2', () => {}, () => true);
     await client.poll('s2');
     // Its open reads every run; only the poll after it carries s2's own cursor.
-    assert.deepEqual(calls.slice(1), ['/sessions/s2', '/sessions/s2?since=7&history_revision=3&runs_after=i.5.p']);
+    assert.deepEqual(calls.slice(1), ['/sessions/s2?tail=1', '/sessions/s2?since=7&history_revision=3&tail=1&runs_after=i.5.p']);
     // The stop path's full read hands on the whole list too.
     assert.deepEqual(ids(await client.snapshot('s2')), ['b:completed', 'a:completed']);
+  } finally { client.disconnect(); }
+});
+
+/** A client over an in-memory chat of `count` messages, answering the server's tail, delta and older-page reads. */
+function chatServer(count, revision = 3) {
+  const chat = Array.from({ length: count }, (_, i) => ({ id: 'm' + (i + 1), seq: i + 1 }));
+  const box = { revision };
+  const calls = [];
+  const request = async (path) => {
+    if (path.endsWith('/visit') || path.endsWith('/administrator/notices')) return {};
+    calls.push(path);
+    const query = new URLSearchParams(path.split('?')[1] || '');
+    const first = chat.length ? chat[0].seq : 0, last = chat.length ? chat.at(-1).seq : 0;
+    if (query.has('before')) {
+      if (Number(query.get('history_revision')) !== box.revision) throw Object.assign(new Error('History changed'), { status: 409 });
+      const limit = Math.min(50, Math.max(1, Number(query.get('limit') || 50)));
+      return { messages: chat.filter((m) => m.seq < Number(query.get('before'))).slice(-limit), first_seq: first, history_revision: box.revision };
+    }
+    const delta = query.has('since') && Number(query.get('history_revision')) === box.revision;
+    const messages = delta ? chat.filter((m) => m.seq > Number(query.get('since')) || m.seq > last - 50) : query.get('tail') === '1' ? chat.slice(-50) : chat;
+    return { session: { history_revision: box.revision }, messages, last_seq: last, runs: [], delta, ...(query.get('tail') === '1' ? { first_seq: first } : {}) };
+  };
+  const client = createChatClient({ request, note() {}, createStream: () => ({ addEventListener() {}, close() {} }), EventSourceClass: class {}, cacheUser: () => '' });
+  return { client, calls, chat, box };
+}
+
+test('a cold open reads only the tail, and older pages walk down to the first message', async () => {
+  const { client, calls } = chatServer(120);
+  try {
+    let drawn = null;
+    await client.open('s1', (data) => { drawn = data; }, () => true);
+    assert.equal(calls[0], '/sessions/s1?tail=1');
+    assert.deepEqual([drawn.messages[0].seq, drawn.messages.length], [71, 50]);
+    assert.equal(client.hasOlder('s1'), true);
+    const pages = [];
+    while (client.hasOlder('s1')) pages.push(await client.older('s1'));
+    assert.deepEqual(calls.slice(1), ['/sessions/s1?before=71&history_revision=3', '/sessions/s1?before=21&history_revision=3']);
+    // Together with the tail: every message once, in order.
+    assert.deepEqual([...pages.reverse().flat(), ...drawn.messages].map((m) => m.seq), Array.from({ length: 120 }, (_, i) => i + 1));
+    assert.deepEqual(await client.older('s1'), []);
+    assert.equal(calls.length, 3, 'nothing older: no request');
+  } finally { client.disconnect(); }
+});
+
+test('a chat shorter than the tail behaves as a whole chat', async () => {
+  const { client, calls } = chatServer(12);
+  try {
+    await client.open('s1', () => {}, () => true);
+    assert.equal(client.hasOlder('s1'), false);
+    assert.deepEqual(await client.older('s1'), []);
+    assert.deepEqual(calls, ['/sessions/s1?tail=1']);
+  } finally { client.disconnect(); }
+});
+
+test('an older page of a rewritten history is refused and the chat recovers', async () => {
+  const { client, calls, box } = chatServer(80);
+  const changed = [];
+  try {
+    await client.open('s1', () => {}, () => true, (summary) => changed.push(summary));
+    box.revision = 4;
+    await assert.rejects(client.older('s1'), (error) => error.status === 409);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // recover() read the chat again and reported the newer history; nothing was merged.
+    assert.ok(calls.at(-1).startsWith('/sessions/s1?since=80&history_revision=3'), calls.at(-1));
+    assert.equal(changed.at(-1)?.history_revision, 4);
+    assert.equal(client.hasOlder('s1'), true, 'the loaded part is unchanged');
+  } finally { client.disconnect(); }
+});
+
+test('Refresh message reads one message by seq, and undo uses the stream last seq', async () => {
+  const { client, calls } = chatServer(90);
+  try {
+    await client.open('s1', () => {}, () => true);
+    const one = await client.message('s1', 12);
+    assert.deepEqual(one, { id: 'm12', seq: 12 });
+    assert.equal(calls.at(-1), '/sessions/s1?before=13&history_revision=3&limit=1');
+    assert.equal(client.lastSeq('s1'), 90);
+    assert.equal(client.lastSeq('s2'), 0);
   } finally { client.disconnect(); }
 });

@@ -48,3 +48,37 @@ test('rows that arrive before open wait for the window instead of drawing everyt
   const f=fixture();for(const item of history(12))assert.equal(f.api.accept(item),false);assert.equal(f.rows.length,0);
   f.api.open('s',history(10));assert.deepEqual(f.seqs(),[10,11,12]);
 });
+// A chat opened by its tail: the server holds messages 1..(first-1); each load() returns the next 10 below.
+function server(first){
+  const calls={n:0};let below=first;
+  const source={has:()=>below>1,load:async()=>{calls.n++;const from=Math.max(1,below-10),rows=[];for(let s=from;s<below;s++)rows.push(msg(s));below=from;return rows;}};
+  return {source,calls};
+}
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+test('at the oldest loaded row, scrolling up asks the server once and keeps the reading place',async()=>{
+  const f=fixture(),{source,calls}=server(31);f.api.setOlder(source);
+  const tail=Array.from({length:3},(_,i)=>msg(31+i));f.api.open('s',tail);assert.deepEqual(f.seqs(),[31,32,33]);
+  assert.equal(f.api.hasEarlier(),true,'older rows on the server count as earlier');
+  f.scroll(100);f.scroll(100);await tick();
+  assert.equal(calls.n,1,'one request at a time');
+  assert.deepEqual(f.seqs(),[29,30,31,32,33]);assert.equal(f.scroller.scrollTop,300,'the first visible row stays in place');
+  // The rest of the page is in memory: the next steps draw from it without asking again.
+  f.scroll(100);await tick();assert.equal(calls.n,1);assert.equal(f.seqs()[0],27);
+});
+test('a saved place older than the loaded part opens at the end; one inside it is honoured',()=>{
+  const tail=Array.from({length:10},(_,i)=>msg(31+i));
+  const f=fixture({},new Map([['webagent.chat.position.s','5']]));f.api.setOlder(server(31).source);
+  assert.equal(f.api.open('s',tail),null);assert.deepEqual(f.seqs(),[38,39,40]);
+  assert.equal(f.saved.get('webagent.chat.position.s'),'5','the saved place is kept until the reader scrolls');
+  const g=fixture({},new Map([['webagent.chat.position.s','35']]));g.api.setOlder(server(31).source);
+  assert.equal(g.api.open('s',tail).dataset.seq,'35');
+});
+test('with the window off, the top of the history loads the next page and draws it all',async()=>{
+  const f=fixture({enabled:false}),{source,calls}=server(21);f.api.setOlder(source);
+  f.api.open('s',Array.from({length:5},(_,i)=>msg(21+i)));assert.equal(f.rows.length,5);
+  f.scroll(0);await tick();assert.equal(calls.n,1);assert.deepEqual(f.seqs(),[11,12,13,14,15,16,17,18,19,20,21,22,23,24,25]);
+});
+test('a whole chat (nothing on the server) never asks',async()=>{
+  const f=fixture(),calls={n:0};f.api.setOlder({has:()=>false,load:async()=>{calls.n++;return [];}});
+  f.api.open('s',history(3));f.scroll(0);await tick();assert.equal(calls.n,0);assert.equal(f.api.hasEarlier(),false);
+});

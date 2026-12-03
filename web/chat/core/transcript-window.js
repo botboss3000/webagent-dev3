@@ -4,6 +4,9 @@
 export function mountTranscriptWindow({scroller,inner,getProfile,render,paint,storage=globalThis.localStorage}) {
   const abort=new AbortController();
   let id=null,all=[],start=0,end=0,busy=false,saveTimer=0,landing=null,landTimers=[];
+  // Older messages that wait on the server (a chat opened by its tail): has() whether any do,
+  // load() the next page (oldest first). Without it the window holds the whole history.
+  let older={has:()=>false,load:async()=>[]},loadingOlder=false;
   // Rows that arrive (for example from a queue refresh) before open() are merged into its window.
   let early=new Map();
   /** Reads the live profile; a missing or disabled section renders every message as before. */
@@ -27,7 +30,9 @@ export function mountTranscriptWindow({scroller,inner,getProfile,render,paint,st
     const merged=new Map([...early.values(),...messages].map(item=>[item.id,item]));early=new Map();
     id=sessionId;all=[...merged.values()].sort((a,b)=>a.seq-b.seq);const c=config();
     if(!c.enabled){start=0;end=all.length;draw(start,end);return null;}
-    const saved=c.remember?readSaved():0,index=saved?all.findIndex(item=>item.seq>=saved):-1;
+    // A saved place older than the loaded part opens at the end, as if it were there.
+    const below=older.has()&&all.length&&readSaved()<all[0].seq;
+    const saved=c.remember&&!below?readSaved():0,index=saved?all.findIndex(item=>item.seq>=saved):-1;
     if(index>=0){start=Math.max(0,index-c.above);end=Math.min(all.length,index+c.below+1);}
     else{end=all.length;start=Math.max(0,end-c.above);}
     draw(start,end);
@@ -44,9 +49,32 @@ export function mountTranscriptWindow({scroller,inner,getProfile,render,paint,st
     if(index<end||atTail){end++;return true;}
     return false;
   }
+  /** Reached the oldest loaded row with older ones on the server: fetch pages until one adds
+   *  rows (or none are left), put them in front, and draw toward the reader with the first
+   *  visible row kept in place. One request at a time. */
+  async function loadOlder(){
+    if(loadingOlder||!id)return;loadingOlder=true;const session=id;
+    try{
+      let added=[];
+      while(!added.length&&older.has()){
+        const rows=await older.load();if(id!==session)return;
+        const known=new Set(all.map(item=>item.id));
+        added=(rows||[]).filter(item=>!known.has(item.id)&&(!all.length||item.seq<all[0].seq)).sort((a,b)=>a.seq-b.seq);
+        if(!rows?.length)break;
+      }
+      if(!added.length)return;
+      all=[...added,...all];start+=added.length;end+=added.length;
+      const c=config();
+      if(!c.enabled){keepOffset(()=>draw(0,start));start=0;return;}
+      const from=Math.max(0,start-c.step);keepOffset(()=>draw(from,start));start=from;
+    }catch{/* The next scroll asks again; a rewritten history reopens the chat. */}
+    finally{loadingOlder=false;}
+  }
   /** Extends the window toward the reader and trims the far side to its configured size. */
   function update(){
-    if(!id||busy)return;const c=config();if(!c.enabled)return;
+    if(!id||busy)return;const c=config();
+    if(scroller.scrollTop<c.threshold&&start===0&&older.has()){void loadOlder();return;}
+    if(!c.enabled)return;
     const limit=c.above+c.below+2*c.step;busy=true;
     try{
       if(scroller.scrollTop<c.threshold&&start>0){
@@ -70,8 +98,10 @@ export function mountTranscriptWindow({scroller,inner,getProfile,render,paint,st
   for(const type of ['wheel','touchstart','pointerdown','keydown'])scroller.addEventListener(type,stopLanding,{passive:true,signal:abort.signal});
   scroller.addEventListener('scroll',()=>{update();clearTimeout(saveTimer);saveTimer=setTimeout(save,250);},{passive:true,signal:abort.signal});
   return {open,accept,update,
-    /** Whether older messages exist above the drawn window. */
-    hasEarlier:()=>start>0,
+    /** Whether older messages exist above the drawn window, in memory or on the server. */
+    hasEarlier:()=>start>0||older.has(),
+    /** Where older messages come from when the history is only partly loaded (see `older`). */
+    setOlder(source){older=source&&typeof source.has==='function'&&typeof source.load==='function'?source:{has:()=>false,load:async()=>[]};},
     /** Lands a restored row at the top and re-lands it while late layout (images, activity groups) settles, until the reader scrolls. */
     land(row){stopLanding();landing=row;const go=()=>{if(landing===row&&row.isConnected)row.scrollIntoView({block:'start'});};go();landTimers=[100,300,700,1200].map(ms=>setTimeout(go,ms));landTimers.push(setTimeout(stopLanding,1300));},
     /** Forgets the session; the next open starts a fresh window. */

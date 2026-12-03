@@ -103,6 +103,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     cacheUser: () => me.user_id || me.user || '',
   });
   let runs = new Map();
+  // A chat opened by its tail loads older pages from the server as the reader scrolls up; set
+  // before the first draw so a saved place older than the loaded part opens at the end.
+  transcript.setOlder?.({ has: () => client.hasOlder(session.id), load: () => client.older(session.id) });
   // Keeps a phone's screen on (dimmed) while a run works, as the old chat did; default policy.
   const awake = mountScreenAwake(surface);
   awake.select(session.id);
@@ -234,12 +237,16 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // Rows the window brings in repaint the activity groups once.
   transcript.onBatch = () => progress.paint();
   surface.chatRefreshMessage = async (item) => {
-    const snapshot = await client.snapshot(session.id);
-    const fresh = (snapshot.messages || []).find((row) => row.id === item.id);
+    // One message by its seq; a full read only when the history is unknown.
+    let fresh = await client.message(session.id, item.seq).catch(() => null);
+    if (fresh && fresh.id !== item.id) fresh = null;
+    if (!fresh) fresh = ((await client.snapshot(session.id)).messages || []).find((row) => row.id === item.id);
     if (!fresh) throw new Error('Message unavailable');
     transcript.addMessage(fresh);
   };
-  const lastSeq = () => Math.max(0, ...[...transcript.querySelectorAll('#chat-messages-inner > [data-seq]')].map((row) => Number(row.dataset.seq) || 0));
+  // The newest seq the stream delivered; the drawn rows can stop short of it when the window
+  // dropped its bottom rows (the reader scrolled far up), which undo and fork must not send.
+  const lastSeq = () => client.lastSeq(session.id) || Math.max(0, ...[...transcript.querySelectorAll('#chat-messages-inner > [data-seq]')].map((row) => Number(row.dataset.seq) || 0));
   surface.chatHistory = createHistoryActions({
     client, keys, composer, getSession: () => session.id, getLastSeq: lastSeq, note,
     reopen: openClient,

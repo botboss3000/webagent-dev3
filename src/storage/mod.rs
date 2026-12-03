@@ -1041,6 +1041,46 @@ impl Store {
         tx.commit().await?;
         Ok((self.chat_rows(&rows)?, cursor))
     }
+    /// The newest `limit` public messages below `before`, oldest first, and the chat's lowest
+    /// sequence (0 when it has none), from one consistent transaction: an older page for a
+    /// reader that holds the newer part. Only those rows are decrypted.
+    pub async fn chat_snapshot_before(
+        &self,
+        sid: &str,
+        before: i64,
+        limit: i64,
+    ) -> Result<(Vec<Value>, i64)> {
+        let mut tx = self.pool.begin().await?;
+        let first = sqlx::query_scalar::<_, i64>(
+            "SELECT COALESCE(MIN(seq),0) FROM chat WHERE session_id=?",
+        )
+        .bind(sid)
+        .fetch_one(&mut *tx)
+        .await?;
+        let mut rows = sqlx::query(
+            "SELECT seq,id,run_id,role,content,created_at FROM chat WHERE session_id=? AND seq<? \
+             ORDER BY seq DESC LIMIT ?",
+        )
+        .bind(sid)
+        .bind(before)
+        .bind(limit.max(1))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        rows.reverse();
+        Ok((self.chat_rows(&rows)?, first))
+    }
+    /// The chat's lowest public message sequence, 0 when it has none.
+    pub async fn chat_first_seq(&self, sid: &str) -> Result<i64> {
+        Ok(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COALESCE(MIN(seq),0) FROM chat WHERE session_id=?",
+            )
+            .bind(sid)
+            .fetch_one(&self.pool)
+            .await?,
+        )
+    }
     fn chat_rows(&self, rows: &[sqlx::sqlite::SqliteRow]) -> Result<Vec<Value>> {
         rows.iter()
             .map(|row| {

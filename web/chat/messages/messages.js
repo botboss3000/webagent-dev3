@@ -126,6 +126,8 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
   };
   host.updateRuns = (runs) => scroll.anchor.updateRuns(runs);
   host.hasEarlier = () => scroll.windowing.hasEarlier();
+  /* Older messages of a chat opened by its tail: has() whether the server holds more, load() the next page. */
+  host.setOlder = ({ has, load }) => scroll.windowing.setOlder({ has, load: async () => ((await load()) || []).filter(shown) });
   /* The server's repeat_similarity: how alike a kept closing message and the final reply may be before one is dropped. */
   host.setRepeatSimilarity = (value) => { similarity = typeof value === 'number' ? value : 0; };
   /* Runs whose user message is a panel's answer: those rows are removed and later ones skipped. */

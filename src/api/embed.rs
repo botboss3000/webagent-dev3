@@ -1146,6 +1146,44 @@ mod tests {
                 .status(),
             StatusCode::OK
         );
+        // The widget's tail and older-page reads go through the same route and rules as its
+        // full read: the same rows, and a page of another history refused.
+        let widget_read = |path: String| {
+            let app = app.clone();
+            let request = request("GET", &path, Value::Null);
+            async move {
+                let response = router(app).oneshot(request).await.unwrap();
+                let status = response.status();
+                let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap();
+                (
+                    status,
+                    serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
+                )
+            }
+        };
+        let (_, widget_full) = widget_read(format!("/api/v3/sessions/{sid}")).await;
+        let widget_revision = widget_full["session"]["history_revision"]
+            .as_u64()
+            .unwrap_or(0);
+        let (status, widget_tail) = widget_read(format!("/api/v3/sessions/{sid}?tail=1")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(widget_tail["messages"], widget_full["messages"]);
+        assert!(widget_tail["first_seq"].is_i64());
+        let (status, widget_page) = widget_read(format!(
+            "/api/v3/sessions/{sid}?before={}&history_revision={widget_revision}",
+            widget_full["last_seq"].as_i64().unwrap_or(0) + 1
+        ))
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(widget_page["messages"], widget_full["messages"]);
+        let (status, _) = widget_read(format!(
+            "/api/v3/sessions/{sid}?before=1&history_revision={}",
+            widget_revision + 1
+        ))
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(
             router(app.clone())
                 .oneshot(request(

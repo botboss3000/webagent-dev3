@@ -714,6 +714,171 @@ async fn a_cursor_read_sends_only_the_runs_written_since_and_falls_back_to_all()
     }
 }
 
+/// A tail read sends only the newest SNAPSHOT_RECENT messages and an older page only rows below
+/// its `before`, both through the full read's gate and projection, for every caller; the full
+/// read without `tail` keeps exactly its keys.
+#[tokio::test]
+async fn tail_and_older_page_reads_send_part_of_the_history_under_the_full_read_rules() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    for i in 0..60 {
+        let content = if i == 30 {
+            json!({"text":"stopped","detail":"private cause"})
+        } else {
+            json!(format!("message {i}"))
+        };
+        sqlx::query(
+            "INSERT INTO chat(id,session_id,run_id,role,content,created_at) VALUES(?,?,?,?,?,?)",
+        )
+        .bind(format!("m{i:02}"))
+        .bind(&sid)
+        .bind(format!("run-{}", i / 2))
+        .bind(match i {
+            30 => "notice",
+            _ if i % 2 == 0 => "user",
+            _ => "assistant",
+        })
+        .bind(app.store.seal(&content).unwrap())
+        .bind(1_i64)
+        .execute(&app.store.pool)
+        .await
+        .unwrap();
+    }
+    let read = |caller: App, args: Value| {
+        let sid = sid.clone();
+        async move {
+            let args: SnapshotArgs = serde_json::from_value(args).unwrap();
+            snapshot_query(State(caller), Path(sid), Query(args)).await
+        }
+    };
+    let body = |caller: App, args: Value| {
+        let read = read.clone();
+        async move { read(caller, args).await.unwrap().0 }
+    };
+    let full = body(app.clone(), json!({})).await;
+    // The full read for existing callers: exactly its keys, every message, no first_seq.
+    let mut keys: Vec<_> = full.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "access",
+            "app_view",
+            "artifacts",
+            "component_revision",
+            "components",
+            "conversation_privacy",
+            "delta",
+            "last_seq",
+            "live_update",
+            "look_version",
+            "messages",
+            "queue",
+            "queue_state",
+            "repeat_similarity",
+            "run_cursor",
+            "run_window",
+            "runs",
+            "runs_delta",
+            "session",
+            "task_list",
+            "usage",
+        ]
+    );
+    let all = full["messages"].as_array().unwrap().clone();
+    assert_eq!(all.len(), 60);
+    let revision = full["session"]["history_revision"].as_u64().unwrap_or(0);
+    let first = all[0]["seq"].as_i64().unwrap();
+    // A tail read: the newest 50, where the history starts, nothing else changed.
+    let tail = body(app.clone(), json!({"tail":1})).await;
+    assert_eq!(tail["messages"], json!(all[10..]));
+    assert_eq!(tail["first_seq"], first);
+    assert_eq!(tail["delta"], false);
+    assert_eq!(tail["last_seq"], full["last_seq"]);
+    // A stale cursor with tail gets the tail too; a valid one the delta, plus first_seq.
+    let stale = body(
+        app.clone(),
+        json!({"tail":1,"since":5,"history_revision":revision + 7}),
+    )
+    .await;
+    assert_eq!(stale["messages"], tail["messages"]);
+    let since = json!({"since":full["last_seq"],"history_revision":revision});
+    let delta = body(app.clone(), since.clone()).await;
+    let mut tailed = since.clone();
+    tailed["tail"] = json!(1);
+    let delta_tail = body(app.clone(), tailed).await;
+    assert_eq!(delta_tail["delta"], true);
+    assert_eq!(delta_tail["messages"], delta["messages"]);
+    assert_eq!(delta_tail["first_seq"], first);
+    assert!(delta.get("first_seq").is_none());
+    // Older pages walk down to the start without gaps or repeats; each answer is only that.
+    let below = tail["messages"][0]["seq"].as_i64().unwrap();
+    let page = body(
+        app.clone(),
+        json!({"before":below,"history_revision":revision}),
+    )
+    .await;
+    let mut page_keys: Vec<_> = page.as_object().unwrap().keys().cloned().collect();
+    page_keys.sort();
+    assert_eq!(page_keys, ["first_seq", "history_revision", "messages"]);
+    assert_eq!(page["messages"], json!(all[..10]));
+    assert_eq!(page["first_seq"], first);
+    let end = body(
+        app.clone(),
+        json!({"before":first,"history_revision":revision}),
+    )
+    .await;
+    assert_eq!(end["messages"], json!([]));
+    // The page size is clamped on the server.
+    let after_last = full["last_seq"].as_i64().unwrap() + 1;
+    for (limit, rows) in [(0, 1), (-3, 1), (2, 2), (500, 50)] {
+        let page = body(
+            app.clone(),
+            json!({"before":after_last,"history_revision":revision,"limit":limit}),
+        )
+        .await;
+        assert_eq!(page["messages"].as_array().unwrap().len(), rows, "{limit}");
+        assert_eq!(page["messages"], json!(all[60 - rows..]), "{limit}");
+    }
+    // A page of another history is refused, never mixed in.
+    let refused = read(
+        app.clone(),
+        json!({"before":below,"history_revision":revision + 1}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.0, StatusCode::CONFLICT);
+    // Each caller's page rows equal the same rows of that caller's own full read.
+    let scoped = |kind: crate::shared_chat::AccessKind| {
+        let mut caller = app.clone();
+        caller.chat_actor = Some("someone-else".into());
+        caller.chat_access = Some(crate::shared_chat::SessionAccess {
+            actor_id: "someone-else".into(),
+            owner_id: app.store.current_user_id().into(),
+            session_id: sid.clone(),
+            agent_id: "shared_default".into(),
+            kind,
+        });
+        caller
+    };
+    for kind in [
+        crate::shared_chat::AccessKind::Owner,
+        crate::shared_chat::AccessKind::Participant,
+        crate::shared_chat::AccessKind::Observer,
+    ] {
+        let own = body(scoped(kind.clone()), json!({})).await;
+        let rows = own["messages"].as_array().unwrap().clone();
+        let page = body(
+            scoped(kind.clone()),
+            json!({"before":after_last,"history_revision":revision}),
+        )
+        .await;
+        assert_eq!(page["messages"], json!(rows[10..]), "{kind:?}");
+        let tail = body(scoped(kind.clone()), json!({"tail":1})).await;
+        assert_eq!(tail["messages"], json!(rows[10..]), "{kind:?}");
+    }
+}
+
 #[tokio::test]
 async fn state_inspection_is_authenticated_policy_controlled_and_session_bounded() {
     let (_root, app) = fixture().await;
