@@ -30,6 +30,12 @@ pub trait ScopedStorage:
         None
     }
     fn get<'a>(&'a self, key: &'a str) -> impl Future<Output = Result<Option<Value>>> + Send + 'a;
+    /// RUN-SAVE A4: run `id`'s write counter read from the database now (one statement), or
+    /// `None` when it cannot be read. The default reads nothing, so a store without counters
+    /// never lets a step reuse its own copy.
+    fn run_counter<'a>(&'a self, _id: &'a str) -> impl Future<Output = Option<i64>> + Send + 'a {
+        async { None }
+    }
     /// [`Self::get`] for a reader that only looks at the document (RUN-SAVE A6): a counted
     /// document that this process keeps at the counter now stored is shared, not copied. The
     /// counter is still read fresh, so the answer is the same committed document `get` returns.

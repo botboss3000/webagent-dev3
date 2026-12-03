@@ -403,6 +403,15 @@ impl webagent_engine::runtime::ports::ScopedStorage for Store {
     ) -> impl std::future::Future<Output = Result<Option<Value>>> + Send + 'a {
         StoreCore::get(self, key)
     }
+    fn run_counter<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> impl std::future::Future<Output = Option<i64>> + Send + 'a {
+        async move {
+            let key = format!("run:{id}");
+            webagent_storage::revisions::document_counter(self.pool_for(&key), &key).await
+        }
+    }
     fn get_shared<'a>(
         &'a self,
         key: &'a str,

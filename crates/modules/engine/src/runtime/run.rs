@@ -1441,11 +1441,13 @@ impl<
         generation: &String,
         cancel: &CancellationToken,
         agent_id: &str,
-    ) -> Result<std::ops::ControlFlow<()>> {
+    ) -> Result<std::ops::ControlFlow<(), Option<super::HeldRun>>> {
         // A write a loop restart cut off: its outcome comes from the worker, never a rerun.
         if super::resume::marked(&run) {
             drop(_guard);
-            return Self::resume_cut_off(app, run, id, generation, cancel).await;
+            return Self::resume_cut_off(app, run, id, generation, cancel)
+                .await
+                .map(held_none);
         }
         // A user message arrived before these calls started: skip every remaining call so
         // the model sees the message first and re-issues whatever still applies.
@@ -1469,7 +1471,7 @@ impl<
                     .await?;
             }
             if idx < calls.len() {
-                return Ok(std::ops::ControlFlow::Continue(()));
+                return Ok(std::ops::ControlFlow::Continue(None));
             }
         }
         if run["calls"].as_array().is_some_and(|calls| {
@@ -1508,7 +1510,7 @@ impl<
                 _guard,
             )
             .await?;
-            return Ok(std::ops::ControlFlow::Continue(()));
+            return Ok(std::ops::ControlFlow::Continue(None));
         }
         let idx = run["call_index"]
             .as_u64()
@@ -1517,7 +1519,7 @@ impl<
         if idx >= calls.len() {
             run["phase"] = json!("model");
             app.save(&mut run).await?;
-            return Ok(std::ops::ControlFlow::Continue(()));
+            return Ok(std::ops::ControlFlow::Continue(None));
         }
         let call = calls[idx].clone();
         let name = call["name"].as_str().unwrap_or("").to_owned();
@@ -1612,7 +1614,7 @@ impl<
                     )
                     .await?;
             }
-            return Ok(std::ops::ControlFlow::Continue(()));
+            return Ok(std::ops::ControlFlow::Continue(None));
         }
         let (mode_revision, mut visibility, ability_state) = app
             .ability_controls_for(
@@ -1703,7 +1705,7 @@ impl<
                         &json!({"run_id":id,"name":name,"result":result}),
                     )
                     .await?;
-                return Ok(std::ops::ControlFlow::Continue(()));
+                return Ok(std::ops::ControlFlow::Continue(None));
             }
         }
         // Entering Auto waives later approvals, so the switch itself crosses a human
@@ -1736,7 +1738,7 @@ impl<
                     &json!({"run_id":id,"name":name,"result":result}),
                 )
                 .await?;
-            return Ok(std::ops::ControlFlow::Continue(()));
+            return Ok(std::ops::ControlFlow::Continue(None));
         }
         if run["pending"]["access_revision"] != json!(access.revision)
             || run["pending"]["mode_revision"].as_u64().unwrap_or(0) != mode_revision
@@ -1788,7 +1790,7 @@ impl<
                     &json!({"run_id":id,"name":name,"result":result}),
                 )
                 .await?;
-            return Ok(std::ops::ControlFlow::Continue(()));
+            return Ok(std::ops::ControlFlow::Continue(None));
         }
         // A call that does not match the tool's schema is returned to the agent with a
         // precise error; it never reaches the tool or asks the user to approve it.
@@ -1815,7 +1817,7 @@ impl<
                             &json!({"run_id":id,"name":name,"result":result}),
                         )
                         .await?;
-                    return Ok(std::ops::ControlFlow::Continue(()));
+                    return Ok(std::ops::ControlFlow::Continue(None));
                 }
             }
         }
@@ -1843,7 +1845,7 @@ impl<
                         &json!({"run_id":id,"name":name,"result":result}),
                     )
                     .await?;
-                return Ok(std::ops::ControlFlow::Continue(()));
+                return Ok(std::ops::ControlFlow::Continue(None));
             }
         }
         // Whether the policy itself asks, before the guards below may add a confirmation:
@@ -1881,7 +1883,7 @@ impl<
                             &json!({"run_id":id,"name":name,"result":result}),
                         )
                         .await?;
-                    return Ok(std::ops::ControlFlow::Continue(()));
+                    return Ok(std::ops::ControlFlow::Continue(None));
                 }
                 Ok(None) => {}
                 Err(_) => {
@@ -1894,7 +1896,7 @@ impl<
                             &json!({"run_id":id,"name":name,"result":result}),
                         )
                         .await?;
-                    return Ok(std::ops::ControlFlow::Continue(()));
+                    return Ok(std::ops::ControlFlow::Continue(None));
                 }
             }
             let retry = A::retry(&name);
@@ -1941,7 +1943,7 @@ impl<
                             &json!({"run_id":id,"name":name,"result":result}),
                         )
                         .await?;
-                    return Ok(std::ops::ControlFlow::Continue(()));
+                    return Ok(std::ops::ControlFlow::Continue(None));
                 }
             }
             if tools::retry_guard::needs_specific_approval(&run["pending"]) {
@@ -2039,7 +2041,7 @@ impl<
                 // Only permissions changed: decide this call again under them, so a revoked
                 // tool is refused like a disabled one and the run continues.
                 app.save(&mut run).await?;
-                return Ok(std::ops::ControlFlow::Continue(()));
+                return Ok(std::ops::ControlFlow::Continue(None));
             }
             run["status"] = json!("stopped");
             run["error"] =
@@ -2120,7 +2122,8 @@ impl<
                     Some(task_id) => {
                         app.background_follow_detached(task_id.clone(), tool_task, call_cancel);
                         return Self::detached_result(app, current, &name, &args, id, &task_id)
-                            .await;
+                            .await
+                            .map(held_none);
                     }
                     // No task capacity: keep waiting for the call as before.
                     None => {
@@ -2197,6 +2200,7 @@ impl<
             }
             return Ok(std::ops::ControlFlow::Break(()));
         }
+        let mut held = None;
         match result {
             Ok(value) => {
                 if matches!(name.as_str(), "file_edit" | "file_write") {
@@ -2276,7 +2280,7 @@ impl<
                                 &json!({"run_id":id,"name":name,"result":result}),
                             )
                             .await?;
-                        return Ok(std::ops::ControlFlow::Continue(()));
+                        return Ok(std::ops::ControlFlow::Continue(None));
                     }
                     // No task capacity: wait on the job as before.
                     run["status"] = json!("waiting_external");
@@ -2296,13 +2300,17 @@ impl<
                     &A::retry(&name),
                 );
                 Self::append_tool(&mut run, &value)?;
-                app.store
-                    .save_run_observed(
+                let counter = app
+                    .store
+                    .save_run_observed_counted(
                         &mut run,
                         "tool_result",
                         &json!({"run_id":id,"name":name,"result":value}),
                     )
                     .await?;
+                // RUN-SAVE A4: the step's next read can reuse this copy while the counter its
+                // save read is still the run's counter.
+                held = super::HeldRun::after_save(run, counter);
             }
             Err(_) => {
                 if Self::preserve_restart_interruption(&app, &mut run).await? {
@@ -2336,7 +2344,7 @@ impl<
                             &json!({"run_id":id,"name":name,"result":result}),
                         )
                         .await?;
-                    return Ok(std::ops::ControlFlow::Continue(()));
+                    return Ok(std::ops::ControlFlow::Continue(None));
                 }
                 // The model receives the failure and continues: a read returned nothing, and
                 // a write's unknown outcome is recorded so an identical repeat is held.
@@ -2359,13 +2367,13 @@ impl<
                             &json!({"run_id":id,"name":name,"result":result}),
                         )
                         .await?;
-                    return Ok(std::ops::ControlFlow::Continue(()));
+                    return Ok(std::ops::ControlFlow::Continue(None));
                 }
                 Self::commit_tool_transport_failure(&app, &mut run, &name).await?;
                 return Ok(std::ops::ControlFlow::Break(()));
             }
         }
-        Ok(std::ops::ControlFlow::Continue(()))
+        Ok(std::ops::ControlFlow::Continue(held))
     }
 
     /// Advance one claimed run generation, rebuilding current context before model calls and retaining host authority over tool execution and publication.
@@ -2412,9 +2420,12 @@ impl<
         app.chat_actor = Some(requester);
         app.chat_access = Some(access);
         let mut context_accounting = context_accounting::ContextAccounting::default();
+        // RUN-SAVE A4: the copy a tool step saved last, reused by the next read only while the
+        // run's counter, read afresh there, still equals that save's.
+        let mut held_run: Option<super::HeldRun> = None;
         loop {
             let _guard = app.handles.gate.lock().await;
-            let mut run = app.run(&id).await?;
+            let mut run = app.run_reusing(&id, held_run.take()).await?;
             if run["generation"] != generation || status(&run) != "running" {
                 return Ok(());
             }
@@ -5328,7 +5339,10 @@ impl<
                 )
                 .await?
                 {
-                    std::ops::ControlFlow::Continue(()) => continue,
+                    std::ops::ControlFlow::Continue(held) => {
+                        held_run = held;
+                        continue;
+                    }
                     std::ops::ControlFlow::Break(()) => return Ok(()),
                 }
             }
@@ -5499,4 +5513,12 @@ fn compaction_result(run: &mut Value, step: &str, mut outcome: Value) {
     run["phase"] = json!("model");
     outcome["type"] = json!("compaction_result");
     compaction_activity(run, format!("{step}:result"), outcome);
+}
+
+/// A tool-step result that holds no copy of the run (RUN-SAVE A4).
+fn held_none(flow: std::ops::ControlFlow<()>) -> std::ops::ControlFlow<(), Option<super::HeldRun>> {
+    match flow {
+        std::ops::ControlFlow::Continue(()) => std::ops::ControlFlow::Continue(None),
+        std::ops::ControlFlow::Break(()) => std::ops::ControlFlow::Break(()),
+    }
 }

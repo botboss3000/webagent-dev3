@@ -544,7 +544,24 @@ impl<
 
     pub async fn save_run(&self, run: &mut Value, kind: &str, payload: &Value) -> Result<()> {
         self.prepare_context_assets_operation(run).await?;
-        self.save_run_inner(run, kind, payload, false).await
+        self.save_run_inner(run, kind, payload, false, false)
+            .await
+            .map(|_| ())
+    }
+
+    /// [`Self::save_run`], returning the run counter the save's transaction read right after
+    /// its write (RUN-SAVE A4), but only when the caller's `run`, as the save leaves it, is
+    /// equal to the document committed at that counter (compared once, after the save, with
+    /// the value it keeps) and the run is not finished. `None` in every other case: nothing
+    /// was written, the counter was unreadable, the run finished, or the two differ.
+    pub async fn save_run_counted(
+        &self,
+        run: &mut Value,
+        kind: &str,
+        payload: &Value,
+    ) -> Result<Option<i64>> {
+        self.prepare_context_assets_operation(run).await?;
+        self.save_run_inner(run, kind, payload, false, true).await
     }
 
     pub async fn save_run_override(
@@ -568,13 +585,15 @@ impl<
                 .as_object_mut()
                 .unwrap()
                 .remove("_context_assets_write");
-            self.save_run_inner(&mut closing, kind, payload, true)
+            self.save_run_inner(&mut closing, kind, payload, true, false)
                 .await?;
             *run = closing;
             return Ok(());
         }
         self.prepare_context_assets_operation(run).await?;
-        self.save_run_inner(run, kind, payload, true).await
+        self.save_run_inner(run, kind, payload, true, false)
+            .await
+            .map(|_| ())
     }
 
     fn save_run_inner<'s>(
@@ -583,7 +602,8 @@ impl<
         kind: &'s str,
         payload: &'s Value,
         allow_expired: bool,
-    ) -> impl std::future::Future<Output = Result<()>> + Send + 's {
+        counted: bool,
+    ) -> impl std::future::Future<Output = Result<Option<i64>>> + Send + 's {
         async move {
             let rid = run["id"]
                 .as_str()
@@ -695,7 +715,7 @@ impl<
                     return Err(anyhow!("Run fence rejected stale transition"));
                 }
                 if previous == *run && run["status"] == "completed" {
-                    return Ok(());
+                    return Ok(None);
                 }
                 if !allow_expired
                     && previous["status"] == "running"
@@ -1188,19 +1208,6 @@ impl<
             drop(held);
             let committed_assets_revision = persisted.get("context_assets_revision").cloned();
             let committed_tool_metadata = persisted.get("_tool_execution_metadata").cloned();
-            // T3: only a committed save is kept; the next run read costs one counter statement
-            // while no other writer has moved the counter. RUN-SAVE A2: the kept value is
-            // `persisted` itself, moved, not a copy of it: the stored document is `persisted` (a
-            // finished run is stored as `finished_record` of it, an identity on a record that is
-            // already one; applied again here so the kept copy is exactly what is stored).
-            if let Some(counter) = saved {
-                let kept = if is_finished(&persisted) {
-                    finished_record(&persisted)
-                } else {
-                    persisted
-                };
-                self.records.keep_saved_document(&run_key, counter, kept);
-            }
             self.records.invalidate(&[
                 format!("run:{}", run["id"].as_str().unwrap()),
                 format!("session:{}", run["session_id"].as_str().unwrap()),
@@ -1226,6 +1233,26 @@ impl<
             // for any other run it is a whole copy of the history that changes nothing.
             if is_finished(run) {
                 *run = finished_record(run);
+            }
+            // T3: only a committed save is kept; the next run read costs one counter statement
+            // while no other writer has moved the counter. RUN-SAVE A2: the kept value is
+            // `persisted` itself, moved, not a copy of it: the stored document is `persisted` (a
+            // finished run is stored as `finished_record` of it, an identity on a record that is
+            // already one; applied again here so the kept copy is exactly what is stored).
+            // RUN-SAVE A4: a counted save returns its counter only when the caller's copy, now
+            // final, equals what was stored (one comparison, no allocation) and the run is not
+            // finished; otherwise the step holds nothing and reads the run afresh.
+            let mut committed = None;
+            if let Some(counter) = saved {
+                let kept = if is_finished(&persisted) {
+                    finished_record(&persisted)
+                } else {
+                    persisted
+                };
+                if counted && !is_finished(&kept) && *run == kept {
+                    committed = Some(counter);
+                }
+                self.records.keep_saved_document(&run_key, counter, kept);
             }
             // The run's usage feed (plus tier 8.6): what it used since its last flush. The save
             // has committed, so a failed flush is logged; the next flush adds the difference.
@@ -1257,7 +1284,7 @@ impl<
             // Evidence after authority: the review log is copied from the committed run
             // and can never fail or stall the save.
             crate::send_future(self.records.review_log(run)).await;
-            Ok(())
+            Ok(committed)
         }
     }
 

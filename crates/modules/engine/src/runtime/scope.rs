@@ -146,6 +146,24 @@ impl<
         }
         Ok(())
     }
+    /// [`Self::save_run_observed`], returning the counter of the committed write
+    /// ([`crate::repository::Repository::save_run_counted`], RUN-SAVE A4).
+    pub async fn save_run_observed_counted(
+        &self,
+        run: &mut Value,
+        kind: &str,
+        payload: &Value,
+    ) -> Result<Option<i64>> {
+        let before = run["run_revision"].clone();
+        let counter = self
+            .repository()
+            .save_run_counted(run, kind, payload)
+            .await?;
+        if run["run_revision"] != before {
+            self.records.committed(run, kind, false);
+        }
+        Ok(counter)
+    }
     pub async fn save_run_override_observed(
         &self,
         run: &mut Value,

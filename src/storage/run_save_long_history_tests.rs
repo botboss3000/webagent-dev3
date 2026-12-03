@@ -272,3 +272,90 @@ fn equal_json_objects_serialize_to_the_same_bytes() {
         serde_json::to_vec(&two).unwrap()
     );
 }
+
+/// A4 (`HeldRun`, `Runtime::run_reusing`): a step's own copy, held from its counted save, is
+/// reused only while the run's counter, read afresh, is the one that save read; the reused
+/// copy is exactly what a fresh read returns (the result is the same with reuse on or off);
+/// another writer's save, or a counter that cannot be read, means a fresh read.
+#[tokio::test]
+async fn a_held_run_is_reused_only_while_its_counter_is_current() {
+    use webagent_engine::runtime::{ports::ScopedStorage, HeldRun};
+    let (root, store, other, mut run) = claim_fixture(6).await;
+    assert!(store.claim_run(&mut run, "loop-a", "gen-1").await.unwrap());
+    run["input"].as_array_mut().unwrap().push(
+        json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"step"}]}),
+    );
+    let counter = store
+        .engine_repository()
+        .save_run_counted(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    assert!(counter.is_some(), "a committed save returns its counter");
+    // Counter unchanged: the held copy is reused, and it is what a fresh read decodes.
+    let held = HeldRun::after_save(run.clone(), counter).unwrap();
+    let reused = held
+        .if_current(ScopedStorage::run_counter(&store, "r").await)
+        .expect("counter unchanged: reused");
+    assert_eq!(reused, fresh(&root, "run:r").await);
+    assert_eq!(reused, store.get("run:r").await.unwrap().unwrap());
+    // Another writer saves between: the counter moved, so the held copy is not used.
+    let held = HeldRun::after_save(run.clone(), counter).unwrap();
+    let mut theirs = other.get("run:r").await.unwrap().unwrap();
+    theirs["phase"] = json!("written elsewhere");
+    other
+        .save_run(&mut theirs, "run_status", &json!({}))
+        .await
+        .unwrap();
+    assert!(held
+        .if_current(ScopedStorage::run_counter(&store, "r").await)
+        .is_none());
+    // A counter that cannot be read (here: no such run) is never a match.
+    assert_eq!(ScopedStorage::run_counter(&store, "missing").await, None);
+    let held = HeldRun::after_save(run.clone(), counter).unwrap();
+    assert!(held.if_current(None).is_none());
+    // A save that wrote nothing returns no counter, so nothing is held.
+    assert!(HeldRun::after_save(run, None).is_none());
+}
+
+/// A4 (review 12-02): a counted save hands back a counter only when the caller's copy, as the
+/// save leaves it, equals what was stored and the run is not finished. A save that also commits
+/// a staged context-assets write (whose staging keys the save strips and whose revision it
+/// records) either holds nothing or holds exactly what a fresh read decodes; a finished run's
+/// save never holds a copy.
+#[tokio::test]
+async fn a_counted_save_holds_only_an_exact_unfinished_copy() {
+    use webagent_engine::runtime::{ports::ScopedStorage, HeldRun};
+    let (root, store, _, mut run) = claim_fixture(4).await;
+    assert!(store.claim_run(&mut run, "loop-a", "gen-1").await.unwrap());
+    run["_context_assets_write"] = json!({
+        "scope": super::context_assets::scope_key("shared_default", "admin"),
+        "expected_revision": 0,
+        "state": {"revision":1,"selectors":[],"placements":[],"schema_order":[],
+            "history_basis":"","receipts":[]}});
+    let counter = store
+        .engine_repository()
+        .save_run_counted(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    assert!(
+        run.get("_context_assets_write").is_none(),
+        "staging cleared"
+    );
+    assert_eq!(run["context_assets_revision"], 1, "revision recorded");
+    if let Some(held) = HeldRun::after_save(run.clone(), counter) {
+        let reused = held
+            .if_current(ScopedStorage::run_counter(&store, "r").await)
+            .expect("counter unchanged");
+        assert_eq!(reused, fresh(&root, "run:r").await);
+    }
+    // A finished run: stored and kept without its input, and never held.
+    run["status"] = json!("failed");
+    run["error"] = json!("fixture failure");
+    let counter = store
+        .engine_repository()
+        .save_run_counted(&mut run, "run_status", &json!({}))
+        .await
+        .unwrap();
+    assert!(counter.is_none(), "a finished run's save holds nothing");
+    assert_eq!(run, fresh(&root, "run:r").await);
+}

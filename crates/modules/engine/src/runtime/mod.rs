@@ -43,6 +43,34 @@ pub mod scope;
 pub mod shadow_sampling;
 pub mod step_counters;
 pub mod watchdog;
+
+/// RUN-SAVE A4: a step's own copy of its run, held from the moment its save committed, with
+/// the run counter that save's transaction read right after the write. Only
+/// [`HeldRun::after_save`] makes one, from the value the save just left in the caller's hands
+/// (exactly the committed document), and the value cannot be changed while held. Spent only by
+/// [`Runtime::run_reusing`], which checks the counter afresh.
+pub struct HeldRun {
+    value: Value,
+    counter: i64,
+}
+
+impl HeldRun {
+    /// Hold `run` right after a counted save that returned `counter`
+    /// (`Repository::save_run_counted`: `Some` only when `run` equals the stored document and
+    /// the run is not finished; `None`: nothing to hold).
+    pub fn after_save(run: Value, counter: Option<i64>) -> Option<Self> {
+        counter.map(|counter| Self {
+            value: run,
+            counter,
+        })
+    }
+
+    /// The held copy when `counter`, the run's counter read afresh, is the one its save read;
+    /// `None` (the copy is dropped) for any other counter or an unreadable one.
+    pub fn if_current(self, counter: Option<i64>) -> Option<Value> {
+        (counter == Some(self.counter)).then_some(self.value)
+    }
+}
 pub use scope::Scope;
 /// These are the existing shared identities, created once by root composition.
 #[derive(Clone)]
@@ -103,6 +131,23 @@ impl<
             .get(&format!("run:{id}"))
             .await?
             .ok_or_else(|| anyhow!("Run not found"))
+    }
+    /// RUN-SAVE A4: [`Self::run`] for a step that may hold its own copy from its last save.
+    /// The run's counter is read from the database now; only when it equals the counter that
+    /// save's transaction read right after its write (so nobody has written the run since) is
+    /// the held copy returned, without copying the stored run. Any other counter, an
+    /// unreadable one, or no held copy reads the run fresh exactly as [`Self::run`]. The held
+    /// copy is run data the step already had; access, permissions and tool availability are
+    /// read fresh by the checks that follow, as before.
+    pub async fn run_reusing(&self, id: &str, held: Option<HeldRun>) -> Result<Value> {
+        if let Some(held) = held {
+            if let Some(run) = held.if_current(self.store.run_counter(id).await) {
+                step_counters::note(step_counters::Event::RunReused);
+                return Ok(run);
+            }
+            step_counters::note(step_counters::Event::RunReread);
+        }
+        self.run(id).await
     }
     pub async fn shutoff(&self) -> Result<bool> {
         Ok(self

@@ -23,9 +23,14 @@ pub enum Event {
     PreparationPaused,
     /// A queued run's claim was refused (a limit held it back).
     ClaimRefused,
+    /// RUN-SAVE A4: a step reused its own copy of the run (the fresh counter matched its save).
+    RunReused,
+    /// RUN-SAVE A4: a step held its own copy but read the run again (the counter had moved or
+    /// could not be read).
+    RunReread,
 }
 
-const EVENTS: usize = 7;
+const EVENTS: usize = 9;
 const NAMES: [&str; EVENTS] = [
     "preparations",
     "dispatches",
@@ -34,6 +39,8 @@ const NAMES: [&str; EVENTS] = [
     "config_restarts",
     "preparations_paused",
     "claims_refused",
+    "runs_reused",
+    "runs_reread",
 ];
 
 /// A set of counters; the process has one ([`note`], [`snapshot`]).
@@ -96,6 +103,8 @@ mod tests {
         Event::ConfigRestart,
         Event::PreparationPaused,
         Event::ClaimRefused,
+        Event::RunReused,
+        Event::RunReread,
     ];
 
     /// Each event moves its own counter exactly once and no other (own instance, so tests
