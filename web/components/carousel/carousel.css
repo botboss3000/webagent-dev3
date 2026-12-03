@@ -1,0 +1,3 @@
+/* Horizontal carousel strip (carousel.js): scrolls sideways, no scrollbar, no native bounce. */
+.carousel { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: none; scrollbar-width: none; }
+.carousel::-webkit-scrollbar { display: none; }

@@ -22,7 +22,7 @@
 // KEEP breadcrumb comments; see docs/claude/ui-guidance.md.
 
 import { copyText, _refreshLucideIcons, openFloatingMenu, closeFloatingMenu,
-  applyRubberBand, authHeaders, isAdmin, kvRead, kvWrite, kvDelete } from './files-shims.js';
+  makeCarousel, authHeaders, isAdmin, kvRead, kvWrite, kvDelete } from './files-shims.js';
 import { mountTerminal, showTerminal, disposeTerminal } from './files-terminal.js';
 import {
   streamCopy, streamPush, streamRelease, restartServerAndReload, _RELEASE_PHASE_LABELS,
@@ -2049,7 +2049,7 @@ function initTabCarousel() {
     prev.addEventListener('click', () => { bar.scrollBy({ left: -SCROLL_STEP, behavior: 'smooth' }); });
     next.addEventListener('click', () => { bar.scrollBy({ left:  SCROLL_STEP, behavior: 'smooth' }); });
     bar.addEventListener('scroll', updateTabCarousel, { passive: true });
-    applyRubberBand(bar);
+    makeCarousel(bar);
 
     // Auto-scroll while dragging a tab past either edge
     [c.prev, c.next].forEach((id) => {

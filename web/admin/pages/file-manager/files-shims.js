@@ -3,7 +3,7 @@
 import { pushBackHandler } from '../../../ui-components/shared/history-back/history-back.js';
 // The shared copy falls back to a hidden textarea on plain-HTTP pages (phones on the LAN).
 export { copyText } from '../../../ui-components/shared/models/clipboard.js';
-export { applyRubberBand } from '../../../ui-components/shared/rubber-band/rubber-band.js';
+export { makeCarousel } from '../../../components/carousel/carousel.js';
 
 let menu = null;
 let cleanup = null;

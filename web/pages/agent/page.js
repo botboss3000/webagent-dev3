@@ -4,6 +4,7 @@
 // agent's managers, owner pages ("owner": true) to its owner and administrators; the server
 // refuses everyone else as well.
 
+import { makeCarousel } from '../../components/carousel/carousel.js';
 import { api } from '../../shell/api.js';
 import { mountPageAssets } from '../../shell/page-assets.js';
 import { loadAgentPages } from './catalog.js';
@@ -102,6 +103,7 @@ async function show(host, ctx) {
 
   const tabs = document.createElement('nav');
   tabs.className = 'agent-page-tabs';
+  makeCarousel(tabs);
   tabs.setAttribute('aria-label', (agent?.name || agentId) + ' pages');
   for (const page of tabbed) {
     const link = document.createElement('a');

@@ -1,4 +1,5 @@
 'use strict';
+import { makeCarousel } from '../../../components/carousel/carousel.js';
 import {schedulerPanel} from './scheduler.js';
 import {readLoops, paintLoopsStrip} from '../dashboard/loops.js';
 
@@ -945,6 +946,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     stripWrap.className = 'qstrip-wrap';
     const strip = document.createElement('div');
     strip.className = 'qstrip';
+    makeCarousel(strip);
     strip.setAttribute('aria-label', 'Build queue');
     const leftChevron = chevronButton('‹', 'Scroll the queue left', 'left');
     const rightChevron = chevronButton('›', 'Scroll the queue right', 'right');

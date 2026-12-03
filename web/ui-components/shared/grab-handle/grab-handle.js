@@ -6,9 +6,11 @@
 // pointer and the panel edge stretches with it on a rubber band; both spring
 // back on release. Closed, the line sits just outside the edge; open, it moves
 // just inside. The chat composer's footer handle and the rich text editor's
-// toolbar handle both use this.
+// toolbar handle both use this. The stretch curve and spring are the shared rubber band's
+// handle profile (config/web/rubber-band.json); this file only knows how a handle behaves.
 
 import { requestTouchVibration } from '../vibrate/vibrate.js';
+import { band, rubberBand, springTransition } from '../../../components/rubber-band/rubber-band.js';
 
 const STYLE_ID = 'grab-handle-styles';
 const CSS = `
@@ -35,20 +37,7 @@ if (!document.getElementById(STYLE_ID)) {
 }
 
 const THRESHOLD = 48;    // px of drag that opens or closes
-const LIMIT = 80;        // px of linear travel before the rubber band kicks in
-const RESIST = 40;       // higher = stiffer band past the limit
 const PANEL_SHARE = 0.2; // part of the banded offset applied to the panel edge
-const IMPULSE = 24;      // px a tap kicks both toward their new place before the bounce
-const SPRING = 'cubic-bezier(.34,1.56,.64,1)'; // overshoots, then settles
-const RELEASE_SECONDS = 0.35;
-const TAP_SECONDS = 0.75;
-
-/* Asymptotic rubber band: past the limit the offset grows ever slower instead of stopping dead. */
-function band(value) {
-  const abs = Math.abs(value);
-  if (abs <= LIMIT) return value;
-  return Math.sign(value) * (LIMIT + (abs - LIMIT) * RESIST / ((abs - LIMIT) + RESIST));
-}
 
 /** Turn an element on a panel edge into a grab handle.
  *  edge is the panel edge it sits on ('top' or 'bottom'); the panel must be positioned
@@ -76,12 +65,12 @@ export function attachGrabHandle(handle, { panel = handle.parentElement, edge = 
     clearTimeout(springTimer);
     for (const el of parts) el.style.removeProperty('transition');
   };
-  const spring = seconds => {
+  const spring = ms => {
     clearTimeout(springTimer);
-    for (const el of parts) el.style.transition = `transform ${seconds}s ${SPRING}`;
+    for (const el of parts) el.style.transition = springTransition('transform', ms);
     handle.style.removeProperty('--grab-drag-y');
     panel.style.removeProperty('--grab-panel-y');
-    springTimer = setTimeout(unspring, seconds * 1000);
+    springTimer = setTimeout(unspring, ms);
   };
 
   handle.addEventListener('pointerdown', event => {
@@ -95,7 +84,7 @@ export function attachGrabHandle(handle, { panel = handle.parentElement, edge = 
   handle.addEventListener('pointermove', event => {
     if (!handle.hasPointerCapture(event.pointerId)) return;
     const dy = event.clientY - startY;
-    const offset = band(dy);
+    const offset = band(dy, 'handle');
     travel = Math.max(travel, Math.abs(event.clientY - downY));
     // The handle sits inside the panel, so the two shares add up to the full offset.
     shift(offset * (1 - PANEL_SHARE), offset * PANEL_SHARE);
@@ -106,7 +95,7 @@ export function attachGrabHandle(handle, { panel = handle.parentElement, edge = 
   const release = event => {
     if (!handle.hasPointerCapture(event.pointerId)) return;
     handle.releasePointerCapture(event.pointerId);
-    spring(RELEASE_SECONDS);
+    spring(rubberBand().spring.release_ms);
   };
   handle.addEventListener('pointerup', release);
   handle.addEventListener('pointercancel', release);
@@ -121,10 +110,10 @@ export function attachGrabHandle(handle, { panel = handle.parentElement, edge = 
     const opening = !isExpanded();
     setExpanded(opening, event);
     unspring();
-    const kick = (opening ? sign : -sign) * IMPULSE;
+    const kick = (opening ? sign : -sign) * rubberBand().spring.tap_kick_px;
     shift(kick, kick);
     handle.getBoundingClientRect(); // commit the kicked position so the spring starts from it
-    spring(TAP_SECONDS);
+    spring(rubberBand().spring.tap_ms);
   });
 }
 

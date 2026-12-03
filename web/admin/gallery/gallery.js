@@ -4,6 +4,8 @@
 // The chat components were removed with the chat panel, so the specimens here are
 // the frame primitives; a ported component adds its specimen when it lands.
 
+import { makeCarousel } from '../../components/carousel/carousel.js';
+import { stretchable } from '../../components/rubber-band/rubber-band.js';
 import { components, chatComponents } from '../../components/components.js';
 import { agentAvatarHtml } from '../../components/agent-avatar/agent-avatar.js';
 import { icon, iconNames } from '../../components/icon/icon.js';
@@ -152,6 +154,36 @@ const SPECIMENS = {
       </div>
       <div class="card" style="height: 96px; width: 160px; overflow-y: auto">Fits: the gutter is kept.</div>
     </div>`,
+  // A strip wider than its card: scroll it, wheel it, pull it past either end.
+  carousel: (body) => {
+    const strip = document.createElement('div');
+    strip.style.cssText = 'display: flex; gap: 6px; width: 100%; min-width: 0; max-width: 100%';
+    for (let i = 1; i <= 12; i += 1) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'btn';
+      chip.style.flex = 'none';
+      chip.textContent = `Tab ${i}`;
+      strip.append(chip);
+    }
+    body.append(strip);
+    makeCarousel(strip);
+  },
+  // Drag the card sideways: it follows on the edge profile and springs back on release.
+  'rubber-band': (body) => {
+    const box = document.createElement('div');
+    box.className = 'card';
+    box.style.cssText = 'width: max-content; touch-action: none; cursor: grab';
+    box.textContent = 'Drag me sideways';
+    const stretch = stretchable(box);
+    let startX = null;
+    box.addEventListener('pointerdown', (event) => { startX = event.clientX; box.setPointerCapture(event.pointerId); });
+    box.addEventListener('pointermove', (event) => { if (startX !== null) stretch.pull(event.clientX - startX, 'edge'); });
+    const end = () => { startX = null; stretch.release(); };
+    box.addEventListener('pointerup', end);
+    box.addEventListener('pointercancel', end);
+    body.append(box);
+  },
   refresh: `
     <div class="g-row">
       <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">

@@ -18,6 +18,13 @@ export const components = [
     js: 'appearance/appearance.js',
   },
   {
+    id: 'carousel',
+    title: 'Carousel',
+    summary: 'Sideways-scrolling strip of tabs or chips; mouse wheel scrolls it sideways, pulling past an end rubber-bands.',
+    css: 'carousel/carousel.css',
+    js: 'carousel/carousel.js',
+  },
+  {
     id: 'chat-config',
     title: 'Chat configuration',
     summary: 'The one browser reader of the chat\'s config files: asks the server for a file resolved for an agent and a mount profile, revalidates by ETag, keeps the last few in memory, and settles { light, dark } pairs by theme.',
@@ -85,6 +92,12 @@ export const components = [
     title: 'List',
     summary: 'Rows of one thing each, with an optional hint and trailing slot.',
     css: 'list/list.css',
+  },
+  {
+    id: 'rubber-band',
+    title: 'Rubber band',
+    summary: 'Shared stretch curve and spring for handles, carousels and open drawers; tuned in config/web/rubber-band.json.',
+    js: 'rubber-band/rubber-band.js',
   },
   {
     id: 'scrollbars',

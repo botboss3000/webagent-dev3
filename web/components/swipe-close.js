@@ -5,6 +5,11 @@
 //
 //   direction: 'left'  -> close when the finger moves left  (left-edge drawer)
 //              'right' -> close when the finger moves right (right-edge shelf)
+//
+// Pulled the other way (further open) the surface stretches on the shared rubber band's
+// overswipe profile (config/web/rubber-band.json) and springs back on release.
+
+import { band, rubberBand, springTransition } from './rubber-band/rubber-band.js';
 
 export function installSwipeClose(element, close, { direction = 'right', threshold = 44, mobileQuery = '(max-width: 900px)' } = {}) {
   if (!element) return () => {};
@@ -43,7 +48,9 @@ export function installSwipeClose(element, close, { direction = 'right', thresho
     }
     lastX = touch.clientX;
     const delta = touch.clientX - startX;
-    const offset = direction === 'left' ? Math.min(0, delta) : Math.max(0, delta);
+    const closing = direction === 'left' ? delta < 0 : delta > 0;
+    const stretch = rubberBand().overswipe.enabled ? band(delta, 'overswipe') : 0;
+    const offset = closing ? delta : stretch;
     element.style.transform = `translateX(${offset}px)`;
     if (event.cancelable) event.preventDefault();
   };
@@ -54,8 +61,11 @@ export function installSwipeClose(element, close, { direction = 'right', thresho
     tracking = false;
     if (dragging) {
       const shouldClose = direction === 'left' ? dx <= -threshold : dx >= threshold;
-      element.style.transition = '';
+      // A stretch further open springs back; a short close drag returns as before.
+      const stretched = direction === 'left' ? dx > 0 : dx < 0;
+      element.style.transition = stretched ? springTransition() : '';
       element.style.transform = '';
+      if (stretched) setTimeout(() => { element.style.transition = ''; }, rubberBand().spring.release_ms);
       if (shouldClose) close();
     } else {
       element.style.transition = '';
