@@ -13,7 +13,7 @@ pub(crate) mod embed;
 mod optional_auth;
 pub(crate) mod sessions;
 pub(crate) use conversation_history::*;
-mod ability_admin;
+pub(crate) mod ability_admin;
 mod ability_drift;
 #[path = "../../crates/modules/models/host/api/account_catalog.rs"]
 mod account_models;

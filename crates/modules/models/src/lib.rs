@@ -12,8 +12,10 @@ pub fn valid_model(model: &str) -> bool {
 
 pub mod account_catalog;
 pub mod backup_policy;
+pub mod compaction;
 pub mod decision;
 pub mod discovery;
+pub mod model_draft;
 #[path = "selection.rs"]
 pub mod model_selection;
 pub mod platform_catalog;

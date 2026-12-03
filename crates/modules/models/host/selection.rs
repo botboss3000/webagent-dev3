@@ -92,6 +92,7 @@ mod tests {
                 roles: BTreeMap::from([(ModelRole::Standard, RoleAssignment::new("a"))]),
                 mode_models: Default::default(),
                 aliases: BTreeMap::from([("a".into(), vec!["c".into(), "b".into()])]),
+                compaction: BTreeMap::new(),
                 revision: 1,
             },
         );

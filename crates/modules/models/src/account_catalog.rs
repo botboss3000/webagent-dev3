@@ -587,6 +587,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                 roles: BTreeMap::new(),
                 mode_models: Default::default(),
                 aliases: BTreeMap::new(),
+                compaction: BTreeMap::new(),
                 revision: 0,
             }),
         };

@@ -105,6 +105,7 @@ pub async fn response<C: RuntimeStorage>(
                 aliases.retain(|id| available.contains(id));
             }
             a.aliases.retain(|_, aliases| !aliases.is_empty());
+            a.compaction.retain(|id, _| available.contains(id));
         }
     }
     let adoptions = app
@@ -226,9 +227,37 @@ pub async fn save<C: RuntimeStorage>(
     input: Catalog,
 ) -> Api {
     let agent = selected(&params);
+    let saved = save_catalog(app, &identity, agent, input).await?;
+    response(app, &identity, agent, &saved).await
+}
+/// The catalog as the Model page shows it to a manager of `agent` and accepts it back: the
+/// caller's scoped view, with the published local and catalog models it is offered.
+pub async fn manager_view<C: RuntimeStorage>(
+    app: &Runtime<'_, C>,
+    identity: &Value,
+    agent: &str,
+) -> Result<Catalog, ApiError> {
+    let rights = authority(app, identity, agent, true).await?;
+    let caller = principal(app, identity).await?;
+    let access = app.store.live_access(&caller.user_id, agent).await.ok();
+    let mut offered = app.store.model_catalog().await?;
+    app.store
+        .with_local_sources(&caller.user_id, agent, &mut offered)
+        .await?;
+    catalog_offers(app, &caller, &rights, access.as_ref(), agent, &mut offered).await?;
+    Ok(scoped(&offered, &caller.user_id, agent))
+}
+/// Merge a manager's edited catalog view (`input`, as `manager_view` showed it) into the
+/// stored catalog under every ownership, grant, tier and revision rule, and save it.
+pub async fn save_catalog<C: RuntimeStorage>(
+    app: &Runtime<'_, C>,
+    identity: &Value,
+    agent: &str,
+    input: Catalog,
+) -> Result<Catalog, ApiError> {
     let _guard = app.gate.lock().await;
-    let rights = authority(&app, &identity, agent, true).await?;
-    let caller = principal(&app, &identity).await?;
+    let rights = authority(app, identity, agent, true).await?;
+    let caller = principal(app, identity).await?;
     let stored = app.store.model_catalog().await?;
     let access = app
         .store
@@ -438,7 +467,7 @@ pub async fn save<C: RuntimeStorage>(
         .map_err(|_| {
             super::bad("Catalog update rejected: check roster, roles, grants and revisions")
         })?;
-    response(&app, &identity, agent, &saved).await
+    Ok(saved)
 }
 pub async fn connection_status<C: RuntimeStorage>(
     app: &Runtime<'_, C>,

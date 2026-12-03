@@ -230,6 +230,7 @@ pub(crate) async fn default_subscription_roster(
             roles: BTreeMap::from([(ModelRole::Standard, RoleAssignment::new(id))]),
             mode_models: Default::default(),
             aliases: BTreeMap::new(),
+            compaction: BTreeMap::new(),
             revision: 1,
         },
     );
@@ -647,6 +648,7 @@ pub(crate) async fn selection_fixture(app: &App) -> model_selection::Catalog {
                     (ModelRole::System, RoleAssignment::new("one")),
                 ]),
                 mode_models: Default::default(),
+                compaction: BTreeMap::new(),
                 aliases: aliases
                     .into_iter()
                     .map(|(id, alias)| (id.to_owned(), vec![alias.to_owned()]))

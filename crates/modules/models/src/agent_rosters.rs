@@ -100,7 +100,13 @@ impl<C: RuntimeStorage> Repository<'_, C> {
             .bind(KEY).bind(self.seal(&serde_json::to_value(stored)?)?).execute(&mut *connection).await?;
         Ok(())
     }
+    /// Startup upkeep of the model catalog: stage a pre-roster catalog's rosters in their
+    /// agents' stores, then run the one-time System-to-Compaction starting copy.
     pub async fn ensure_agent_roster_storage(&self) -> Result<()> {
+        self.stage_unversioned_catalog().await?;
+        self.appoint_compaction_from_system().await
+    }
+    async fn stage_unversioned_catalog(&self) -> Result<()> {
         let mut tx = self.app_pool.begin().await?;
         sqlx::query("UPDATE docs SET value=value WHERE key=?")
             .bind(KEY)

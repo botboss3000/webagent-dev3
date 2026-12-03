@@ -90,6 +90,11 @@ impl Catalog {
                     bail!("Invalid default effort for the agent roster");
                 }
             }
+            for (id, row) in &roster.compaction {
+                if !roster.entry_ids.contains(id) || row.validate().is_err() {
+                    bail!("Invalid model compaction limits for the agent roster");
+                }
+            }
             for (role, appointment) in &roster.roles {
                 let entry = self
                     .entries
@@ -546,6 +551,9 @@ pub enum ModelRole {
     /// Transcribes voice dictation audio: a speech-to-text provider model. With none assigned
     /// the local recognizer transcribes.
     Dictation,
+    /// Writes the history summaries the running model may not write itself. A bridge that
+    /// cannot fork may serve: each summary is a new session, not a fork.
+    Compaction,
 }
 impl ModelRole {
     pub fn label(self) -> &'static str {
@@ -557,11 +565,12 @@ impl ModelRole {
             Self::Voice => "Voice",
             Self::Decision => "Decision",
             Self::Dictation => "Dictation",
+            Self::Compaction => "Compaction",
         }
     }
     pub fn supported_by(self, entry: &ModelEntry) -> bool {
         entry.capabilities.contains(match self {
-            Self::Standard | Self::System => "text",
+            Self::Standard | Self::System | Self::Compaction => "text",
             Self::Vision => "vision",
             Self::Image => "image",
             Self::Voice => "voice",
@@ -604,6 +613,10 @@ pub struct AgentModels {
     /// backup policy allows. Every alias is another entry of this roster.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub aliases: BTreeMap<String, Vec<String>>,
+    /// Compaction limits per roster entry for this agent; an entry without a row uses the
+    /// defaults in `compaction::limits`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub compaction: BTreeMap<String, crate::compaction::ModelCompaction>,
     pub revision: u64,
 }
 /// Saved rosters may still appoint the retired Premium role; it is dropped on load.
@@ -637,7 +650,8 @@ impl AgentModels {
         }
         Ok(())
     }
-    /// Drop aliases, alias lists and mode models naming entries no longer in the roster.
+    /// Drop aliases, alias lists, mode models and compaction rows naming entries no longer in
+    /// the roster, and compaction rows that set nothing.
     pub fn prune_references(&mut self) {
         let roster = &self.entry_ids;
         self.aliases.retain(|id, aliases| {
@@ -645,6 +659,8 @@ impl AgentModels {
             roster.contains(id) && !aliases.is_empty()
         });
         self.mode_models.retain(|_, id| roster.contains(id));
+        self.compaction
+            .retain(|id, row| roster.contains(id) && !row.is_blank());
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -970,6 +986,7 @@ mod tests {
             roles: BTreeMap::from([(ModelRole::Standard, role("a"))]),
             mode_models: Default::default(),
             aliases: BTreeMap::from([("a".into(), vec!["c".into(), "b".into()])]),
+            compaction: BTreeMap::new(),
             revision: 1,
         };
         Catalog {
@@ -1135,6 +1152,47 @@ mod tests {
         roster.efforts.clear();
         roster.efforts.insert("outside".into(), "low".into());
         assert!(c.validate().is_err());
+    }
+    #[test]
+    fn compaction_rows_and_role_stay_inside_the_roster_and_need_text() {
+        let mut c = catalog_fixture();
+        let roster = c.agent_models.get_mut("agent-a").unwrap();
+        let row = crate::compaction::ModelCompaction {
+            trigger_tokens: Some(50_000),
+            ..Default::default()
+        };
+        roster.compaction.insert("a".into(), row.clone());
+        roster
+            .roles
+            .insert(ModelRole::Compaction, RoleAssignment::new("b"));
+        c.validate().unwrap();
+        assert_eq!(
+            c.resolve_role("agent-a", ModelRole::Compaction)
+                .unwrap()
+                .role,
+            ModelRole::Compaction
+        );
+        let roster = c.agent_models.get_mut("agent-a").unwrap();
+        roster.compaction.insert("outside".into(), row.clone());
+        assert!(c.validate().is_err());
+        // Pruning drops rows of removed models and rows that set nothing.
+        let roster = c.agent_models.get_mut("agent-a").unwrap();
+        roster.compaction.insert("c".into(), Default::default());
+        roster.entry_ids.retain(|id| id != "a");
+        roster.prune_references();
+        assert!(roster.compaction.is_empty());
+        roster.compaction.insert(
+            "b".into(),
+            crate::compaction::ModelCompaction {
+                output_tokens: Some(0),
+                ..Default::default()
+            },
+        );
+        assert!(c.validate().is_err());
+        c.entries.get_mut("b").unwrap().capabilities.remove("text");
+        let roster = c.agent_models.get_mut("agent-a").unwrap();
+        roster.compaction.clear();
+        assert!(c.validate().is_err(), "Compaction needs a text model");
     }
     #[test]
     fn decision_requires_an_explicit_compatible_role() {

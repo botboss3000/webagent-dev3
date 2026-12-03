@@ -828,6 +828,7 @@ mod independent_runtime_io {
                     revision: 1,
                     mode_models: Default::default(),
                     aliases: BTreeMap::new(),
+                    compaction: BTreeMap::new(),
                     roles: BTreeMap::from([
                         (ModelRole::Standard, RoleAssignment::new("fixture-model")),
                         (ModelRole::System, RoleAssignment::new("fixture-model")),

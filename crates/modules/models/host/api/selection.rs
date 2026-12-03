@@ -14,6 +14,8 @@ use std::collections::HashMap;
 #[cfg(test)]
 use webagent_accounts_host::AccountsStore;
 pub use webagent_models::api::selection::{ApiKey, Discovery};
+#[path = "model_draft.rs"]
+mod model_draft;
 
 // MODEL-IDENTITY: reload account status before trusting the authenticated identity.
 async fn principal(app: &App, identity: &Value) -> Result<Principal, ApiError> {
@@ -297,6 +299,18 @@ pub fn router() -> Router<App> {
         .route("/discovery", axum::routing::post(discover))
         .route("/providers", get(providers))
         .route("/agents/{id}/members", get(members).put(member_set))
+        .route(
+            "/agents/{id}/model-draft",
+            get(model_draft::read).put(model_draft::save),
+        )
+        .route(
+            "/agents/{id}/model-draft/publish",
+            axum::routing::post(model_draft::publish),
+        )
+        .route(
+            "/agents/{id}/model-draft/discard",
+            axum::routing::post(model_draft::discard),
+        )
         .route(
             "/agents/{id}/credentials",
             get(credentials)

@@ -145,26 +145,9 @@ async fn identity_get(
     let defaults = crate::context_compaction::Config::read(&app.compaction_config_path)?;
     let override_settings = crate::context_compaction::agent_thresholds(&store, &id).await?;
     // Keep Identity readable if a later app-default edit invalidates an override.
-    let effective =
-        override_settings
-            .clone()
-            .unwrap_or(crate::context_compaction::AgentThresholds {
-                trigger_tokens: defaults.trigger_tokens,
-                tail_tokens: defaults.tail_tokens,
-                ceiling_tokens: None,
-                summarizer: None,
-                output_tokens: None,
-                summary_tokens: None,
-                max_source_bytes: None,
-                max_summary_bytes: None,
-                summary_reserve_bytes: None,
-                merge_tokens: None,
-                min_fold_tokens: None,
-                tool_result_preview_bytes: None,
-                cache_timeout_minutes: None,
-                keep_alive: None,
-                fold_tasks_retained: None,
-            });
+    let effective = override_settings
+        .clone()
+        .unwrap_or_else(|| crate::context_compaction::AgentThresholds::from_defaults(&defaults));
     // Absent agent ceiling or summarizer means the app's.
     let ceiling = effective.ceiling_tokens.unwrap_or(defaults.ceiling());
     let summarizer = effective.summarizer.unwrap_or(defaults.summarizer);
@@ -363,7 +346,10 @@ async fn identity_put(
     own_update
         .apply(&mut metadata)
         .map_err(|e| crate::bad(&e.to_string()))?;
-    if let Some(thresholds) = body.compaction_thresholds {
+    if let Some(mut thresholds) = body.compaction_thresholds {
+        // The Model page owns this switch; Identity saves keep its published value.
+        thresholds.fold_when_cache_lost =
+            metadata["compaction_thresholds"]["fold_when_cache_lost"] != false;
         let defaults = crate::context_compaction::Config::read(&app.compaction_config_path)?;
         thresholds.apply(&defaults).map_err(|_| {
             crate::bad("Invalid compaction thresholds: tail plus summary must be below trigger")
@@ -467,6 +453,75 @@ pub(crate) async fn raise_compaction_trigger(
     id: &str,
     tokens: usize,
 ) -> Result<crate::context_compaction::AgentThresholds, ApiError> {
+    update_compaction_thresholds(app, id, |stored, defaults| {
+        let mut thresholds = if stored.is_object() {
+            serde_json::from_value(stored.clone()).map_err(anyhow::Error::from)?
+        } else {
+            crate::context_compaction::AgentThresholds::from_defaults(defaults)
+        };
+        thresholds.trigger_tokens = thresholds.trigger_tokens.max(tokens);
+        thresholds.ceiling_tokens = thresholds.ceiling_tokens.map(|c| c.max(tokens));
+        thresholds.apply(defaults).map_err(|_| {
+            crate::bad("Invalid compaction thresholds: tail plus summary must be below trigger")
+        })?;
+        *stored = serde_json::to_value(&thresholds).map_err(anyhow::Error::from)?;
+        Ok(thresholds)
+    })
+    .await
+}
+
+/// Store the agent-wide compaction settings a Model page Publish carries, keeping the
+/// per-model values the run loop still reads from the same record. Returns the record as it
+/// was (null when the agent had none), so a Publish whose roster write fails can restore it.
+/// An agent without stored thresholds and with all-blank settings stays without. The caller
+/// checks manager authority.
+pub(crate) async fn publish_compaction_settings(
+    app: &App,
+    id: &str,
+    settings: &webagent_models::compaction::AgentCompaction,
+) -> Result<Value, ApiError> {
+    update_compaction_thresholds(app, id, |stored, defaults| {
+        let previous = stored.clone();
+        let mut thresholds = if stored.is_object() {
+            serde_json::from_value(stored.clone()).map_err(anyhow::Error::from)?
+        } else if *settings == webagent_models::compaction::AgentCompaction::default() {
+            return Ok(previous);
+        } else {
+            crate::context_compaction::AgentThresholds::from_defaults(defaults)
+        };
+        thresholds.set_agent_wide(settings, defaults);
+        thresholds.apply(defaults).map_err(|_| {
+            crate::bad(
+                "Invalid compaction settings: the verbatim tail plus the summary allowance must \
+                 be below the agent's summary trigger",
+            )
+        })?;
+        *stored = serde_json::to_value(&thresholds).map_err(anyhow::Error::from)?;
+        Ok(previous)
+    })
+    .await
+}
+
+/// Put back the compaction record `publish_compaction_settings` returned.
+pub(crate) async fn restore_compaction_thresholds(
+    app: &App,
+    id: &str,
+    previous: Value,
+) -> Result<(), ApiError> {
+    update_compaction_thresholds(app, id, |stored, _| {
+        *stored = previous;
+        Ok(())
+    })
+    .await
+}
+
+/// Change one agent's stored compaction thresholds (null when it has none) under the app gate
+/// and the agent record's revision; `change` also gets the app file's defaults.
+async fn update_compaction_thresholds<T>(
+    app: &App,
+    id: &str,
+    change: impl FnOnce(&mut Value, &crate::context_compaction::Config) -> Result<T, ApiError>,
+) -> Result<T, ApiError> {
     let _guard = app.gate.lock().await;
     let store = app.store.for_agent(id).await?;
     let (blob, revision): (Vec<u8>, i64) =
@@ -477,35 +532,14 @@ pub(crate) async fn raise_compaction_trigger(
             .map_err(anyhow::Error::from)?;
     let mut metadata = store.unseal(&blob)?;
     let defaults = crate::context_compaction::Config::read(&app.compaction_config_path)?;
-    let mut thresholds = if metadata["compaction_thresholds"].is_object() {
-        serde_json::from_value(metadata["compaction_thresholds"].clone())
-            .map_err(anyhow::Error::from)?
-    } else {
-        crate::context_compaction::AgentThresholds {
-            trigger_tokens: defaults.trigger_tokens,
-            tail_tokens: defaults.tail_tokens,
-            ceiling_tokens: None,
-            summarizer: None,
-            output_tokens: None,
-            summary_tokens: None,
-            max_source_bytes: None,
-            max_summary_bytes: None,
-            summary_reserve_bytes: None,
-            merge_tokens: None,
-            min_fold_tokens: None,
-            tool_result_preview_bytes: None,
-            cache_timeout_minutes: None,
-            keep_alive: None,
-            fold_tasks_retained: None,
+    let mut stored = metadata["compaction_thresholds"].take();
+    let result = change(&mut stored, &defaults)?;
+    match (metadata.as_object_mut(), stored.is_null()) {
+        (Some(fields), true) => {
+            fields.remove("compaction_thresholds");
         }
-    };
-    thresholds.trigger_tokens = thresholds.trigger_tokens.max(tokens);
-    thresholds.ceiling_tokens = thresholds.ceiling_tokens.map(|c| c.max(tokens));
-    thresholds.apply(&defaults).map_err(|_| {
-        crate::bad("Invalid compaction thresholds: tail plus summary must be below trigger")
-    })?;
-    metadata["compaction_thresholds"] =
-        serde_json::to_value(&thresholds).map_err(anyhow::Error::from)?;
+        _ => metadata["compaction_thresholds"] = stored,
+    }
     let update = webagent_agents::IdentityUpdate {
         revision,
         name: None,
@@ -523,7 +557,7 @@ pub(crate) async fn raise_compaction_trigger(
         .await
         .map_err(|_| crate::conflict("Agent settings changed; try again"))?;
     transaction.commit().await.map_err(anyhow::Error::from)?;
-    Ok(thresholds)
+    Ok(result)
 }
 
 #[derive(serde::Deserialize)]
@@ -1323,6 +1357,7 @@ mod tests {
                 cache_timeout_minutes: None,
                 keep_alive: None,
                 fold_tasks_retained: Some(1),
+                fold_when_cache_lost: true,
             }),
             tool_output_policy: None,
             reset_tool_output_policy: None,
@@ -2088,6 +2123,7 @@ mod tests {
                 )]),
                 mode_models: Default::default(),
                 aliases: BTreeMap::new(),
+                compaction: BTreeMap::new(),
             },
         );
         let revision = catalog.revision;
