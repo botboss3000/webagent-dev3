@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { legacyRoute } from './legacy-url.js';
+import { legacyRoute, startHash } from './legacy-url.js';
 
 const at = (query) => legacyRoute('https://dev.webagent.live/app' + query);
 
@@ -20,4 +20,26 @@ test('a session id and an invitation are carried, a malformed id is dropped', ()
   assert.deepEqual(at('?session_id=24e7e508-ff12-4dd1-94a6-55e586897b46'), { hash: '', sessionId: '24e7e508-ff12-4dd1-94a6-55e586897b46', invite: '' });
   assert.equal(at('?session_id=../x').sessionId, '');
   assert.equal(at('?chat_invite=tok').invite, 'tok');
+});
+
+test('the first page: a phone link with a session opens its chat, desktop shows the list beside the column', () => {
+  const sid = '24e7e508-ff12-4dd1-94a6-55e586897b46';
+  const start = (query, hash, narrow) => startHash({ legacy: at(query), hash, narrow });
+  // Phone, a session id and no page named: the chat page, not the list.
+  assert.equal(start('?session_id=' + sid, '', true), '#/chat');
+  assert.equal(start('?session_id=' + sid, '#', true), '#/chat');
+  assert.equal(start('?session_id=' + sid, '#/chat', true), '#/chat');
+  // Phone, a session id and another page: that page; the chat is one tap away.
+  assert.equal(start('?tab=builds&session_id=' + sid, '', true), '#/admin/builds');
+  assert.equal(start('?session_id=' + sid, '#/wiki', true), '#/wiki');
+  // Desktop: #/chat is the list (the column holds the chat); a session id keeps the list.
+  assert.equal(start('', '#/chat', false), '#/sessions');
+  assert.equal(start('?session_id=' + sid, '#/chat', false), '#/sessions');
+  assert.equal(start('?session_id=' + sid, '', false), '#/sessions');
+  assert.equal(start('?tab=builds&session_id=' + sid, '', false), '#/admin/builds');
+  // No session id: as before.
+  assert.equal(start('', '', true), '#/sessions');
+  assert.equal(start('', '#/wiki', false), '#/wiki');
+  assert.equal(start('', '#/chat', true), '#/chat');
+  assert.equal(start('?session_id=../x', '', true), '#/sessions', 'a malformed id opens nothing');
 });

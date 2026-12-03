@@ -39,6 +39,12 @@ async function openInChat(id) {
   const panel = document.getElementById('chat-panel');
   if (window.matchMedia('(max-width: 800px)').matches || typeof panel?.openSession !== 'function') {
     window.__webagentOpenSession = id;
+    // The address bar carries the open chat from the tap on, so a reload keeps it.
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('session_id', id);
+      history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+    } catch { /* The chat still opens; its attach writes the same parameter. */ }
     window.location.hash = '#/chat';
     return;
   }

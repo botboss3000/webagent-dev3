@@ -9,7 +9,7 @@ import { icon } from '../components/icon/icon.js';
 import { agentColor, agentInitial } from '../components/agent-avatar/agent-avatar.js';
 import { installPullToRefresh, wireRefreshButton } from '../components/refresh/refresh.js';
 import { consumeBack } from './history-back.js';
-import { legacyRoute } from './legacy-url.js';
+import { legacyRoute, startHash } from './legacy-url.js';
 import { installEnvironment } from './environment.js';
 import { installViewport } from './viewport.js';
 import { installPress } from '../components/press/press.js';
@@ -429,17 +429,19 @@ async function boot() {
   // An old /app link (or a deep link) becomes this shell's route; its session or invitation waits for
   // the chat. The session id and any invitation stay in the address bar so a reload restores them.
   const legacy = legacyRoute(window.location.href);
+  // The page to show (startHash): a phone link with a session opens its chat page, a desktop
+  // shows the list beside the chat column for #/chat; the same 800 px line as the column.
+  const hash = startHash({ legacy, hash: window.location.hash, narrow: window.matchMedia('(max-width: 800px)').matches });
   if (legacy) {
     if (legacy.sessionId) window.__webagentOpenSession = legacy.sessionId;
     if (legacy.invite) window.__webagentInvite = legacy.invite;
     const url = new URL(window.location.href);
     if (legacy.sessionId) url.searchParams.set('session_id', legacy.sessionId);
     if (legacy.invite) url.searchParams.set('chat_invite', legacy.invite);
-    const hash = legacy.hash || window.location.hash || '#/sessions';
     history.replaceState(history.state, '', url.pathname + url.search + hash);
-  } else if (!window.location.hash) {
+  } else if (hash !== window.location.hash) {
     // A bare /app keeps its default page in the address bar so the route survives a reload.
-    history.replaceState(history.state, '', window.location.pathname + window.location.search + '#/sessions');
+    history.replaceState(history.state, '', window.location.pathname + window.location.search + hash);
   }
   drawLucideIcons();
   void installPress();

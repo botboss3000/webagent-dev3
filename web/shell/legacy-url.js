@@ -43,3 +43,18 @@ export function legacyRoute(url) {
   }
   return { hash: route ? '#' + route : '', sessionId: /^[A-Za-z0-9-]{1,64}$/.test(sessionId) ? sessionId : '', invite };
 }
+
+/**
+ * The page a fresh load shows, from its old-style query (`legacy`, from legacyRoute), its hash
+ * and whether the screen is narrow (the phone layout). `?session_id=` is the one carrier of the
+ * open chat at every width: a page named by the link wins; otherwise a phone with a session id
+ * opens its chat page (#/chat) rather than the list, and a desktop, whose chat is the column
+ * beside the list, shows the list for #/chat instead of drawing the same chat twice.
+ */
+export function startHash({ legacy = null, hash = '', narrow = false } = {}) {
+  if (legacy?.hash) return legacy.hash;
+  const chatPage = /^#\/chat(\/|$)/.test(hash);
+  if (!narrow && chatPage) return '#/sessions';
+  if (narrow && legacy?.sessionId && (!hash || hash === '#')) return '#/chat';
+  return hash && hash !== '#' ? hash : '#/sessions';
+}
