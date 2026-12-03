@@ -467,9 +467,10 @@ async function boot() {
       button.setAttribute('aria-expanded', String(!open));
     }
   });
-  document.getElementById('sidebar-backdrop')?.addEventListener('click', closeMenu);
+  const sidebarBackdrop = document.getElementById('sidebar-backdrop');
+  sidebarBackdrop?.addEventListener('click', closeMenu);
   const sidebar = document.getElementById('sidebar');
-  if (sidebar) installSwipeClose(sidebar, closeMenu, { direction: 'left' });
+  if (sidebar) installSwipeClose(sidebar, closeMenu, { direction: 'left', areas: [sidebarBackdrop] });
   // Phone edge swipes: from the left edge opens the sidebar; from the right edge opens the
   // session shelf on the chat page, or the chat from any other page. Not while a drawer,
   // shelf or dialog is already open.

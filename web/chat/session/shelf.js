@@ -158,7 +158,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     trigger?.focus();
   }
   open = done;
-  installSwipeClose(shelf, done, { direction: 'right' });
+  installSwipeClose(shelf, done, { direction: 'right', areas: [backdrop] });
   document.addEventListener('keydown', onKey);
   backdrop.addEventListener('click', done);
   close.addEventListener('click', done);

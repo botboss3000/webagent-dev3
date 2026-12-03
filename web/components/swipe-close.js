@@ -5,6 +5,8 @@
 //
 //   direction: 'left'  -> close when the finger moves left  (left-edge drawer)
 //              'right' -> close when the finger moves right (right-edge shelf)
+//   areas:     further elements (the backdrop) where a drag also moves the surface, so an open
+//              surface can be swiped closed from anywhere on screen
 //
 // Pulled the other way (further open) the surface stretches on the shared rubber band's
 // overswipe profile (config/web/rubber-band.json) and springs back on release. While it
@@ -13,7 +15,7 @@
 
 import { band, rubberBand, springTransition } from './rubber-band/rubber-band.js';
 
-export function installSwipeClose(element, close, { direction = 'right', threshold = 44, mobileQuery = '(max-width: 900px)' } = {}) {
+export function installSwipeClose(element, close, { direction = 'right', threshold = 44, mobileQuery = '(max-width: 900px)', areas = [] } = {}) {
   if (!element) return () => {};
   let startX = 0;
   let startY = 0;
@@ -82,15 +84,20 @@ export function installSwipeClose(element, close, { direction = 'right', thresho
     dragging = false;
   };
 
-  element.addEventListener('touchstart', onStart, { passive: true });
-  element.addEventListener('touchmove', onMove, { passive: false });
-  element.addEventListener('touchend', onEnd, { passive: true });
-  element.addEventListener('touchcancel', onEnd, { passive: true });
+  const targets = [element, ...areas.filter(Boolean)];
+  for (const target of targets) {
+    target.addEventListener('touchstart', onStart, { passive: true });
+    target.addEventListener('touchmove', onMove, { passive: false });
+    target.addEventListener('touchend', onEnd, { passive: true });
+    target.addEventListener('touchcancel', onEnd, { passive: true });
+  }
 
   return () => {
-    element.removeEventListener('touchstart', onStart);
-    element.removeEventListener('touchmove', onMove);
-    element.removeEventListener('touchend', onEnd);
-    element.removeEventListener('touchcancel', onEnd);
+    for (const target of targets) {
+      target.removeEventListener('touchstart', onStart);
+      target.removeEventListener('touchmove', onMove);
+      target.removeEventListener('touchend', onEnd);
+      target.removeEventListener('touchcancel', onEnd);
+    }
   };
 }
