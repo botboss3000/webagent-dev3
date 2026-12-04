@@ -240,7 +240,8 @@ impl Provider {
                         "Provider discovery interrupted",
                     )
                 })?;
-                if bytes.len() + chunk.len() > 1024 * 1024 {
+                // OpenRouter's full listing is about 1 MB and growing.
+                if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
                     return Err(typed_failure(
                         FailureKind::Protocol,
                         false,
@@ -519,11 +520,11 @@ data: [DONE]
             .is_err());
         server.abort();
     }
-    /// Exercise the one-MiB compatible discovery body limit through a real local response.
+    /// Exercise the four-MiB compatible discovery body limit through a real local response.
     #[tokio::test]
     async fn discovery_rejects_oversized_response() {
         use axum::{routing::get, Router};
-        let app = Router::new().route("/models", get(|| async { "x".repeat(1024 * 1024 + 1) }));
+        let app = Router::new().route("/models", get(|| async { "x".repeat(4 * 1024 * 1024 + 1) }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {

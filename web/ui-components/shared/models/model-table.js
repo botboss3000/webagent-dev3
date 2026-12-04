@@ -775,6 +775,35 @@ export function mountModelTable(host, opts = {}) {
   addEffortWrap.appendChild(addEffort.element);
   addEffortWrap.addEventListener('click', (event) => event.stopPropagation());
   if (inlineCatalogAdd) inlineNameForm.append(addEffortWrap);
+  // A manual model ID has no listing to read capabilities from, so the person adding it
+  // says what it accepts; the saved entry keeps these like a listed model's.
+  const manualCaps = document.createElement('div');
+  manualCaps.className = 'ac-model-manual-caps';
+  manualCaps.setAttribute('role', 'group');
+  manualCaps.setAttribute('aria-label', 'Model capabilities');
+  const manualCapsLabel = document.createElement('label');
+  manualCapsLabel.textContent = 'Capabilities';
+  manualCaps.appendChild(manualCapsLabel);
+  const manualCapButtons = [['text', 'Text'], ['vision', 'Vision'], ['image', 'Image'], ['voice', 'Voice'], ['video', 'Video']]
+    .map(([key, label]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ac-cap-badge ac-model-manual-cap';
+      button.textContent = label;
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        S.selCaps = { ...S.selCaps, [key]: !S.selCaps[key] };
+        syncManualCaps();
+      });
+      manualCaps.appendChild(button);
+      return [key, button];
+    });
+  const syncManualCaps = () => manualCapButtons.forEach(([key, button]) => {
+    button.classList.toggle('on', !!S.selCaps[key]);
+    button.setAttribute('aria-pressed', String(!!S.selCaps[key]));
+  });
+  manualCaps.hidden = true;
+  if (inlineCatalogAdd) inlineNameForm.append(manualCaps);
   const updateAddEffort = () => {
     const { levels, providerDefault } = modelEfforts(S.presets?.[S.currentProvider], S.selectedModel);
     pendingEffort = null;
@@ -1066,9 +1095,10 @@ export function mountModelTable(host, opts = {}) {
 
   function renderModelDropdown(filter) {
     modelDd.innerHTML = '';
-    const manualId = inlineCatalogAdd && opts.manualModelEntry && !listProvider()
-      && !isSubscriptionProvider() ? modelSearch.value.trim() : '';
-    if (!S.allModels.length && !manualId) {
+    const manualRow = inlineCatalogAdd && opts.manualModelEntry && !listProvider()
+      && !isSubscriptionProvider() && !!S.currentProvider && S.currentProvider !== '_custom';
+    const manualId = manualRow ? modelSearch.value.trim() : '';
+    if (!S.allModels.length && !manualRow) {
       modelDd.innerHTML = '<div class="ac-model-results-empty">Models will appear here when available.</div>';
       return;
     }
@@ -1079,11 +1109,10 @@ export function mountModelTable(host, opts = {}) {
       const matchesText = !filter || m.id.toLowerCase().includes(filter) || (m.name || '').toLowerCase().includes(filter);
       return matchesText && selectedCaps.every((cap) => cap.matches(m));
     });
-    // Providers without a list endpoint still need an explicit row for a
-    // caller-entered upstream ID now that the old Add button is gone.
-    if (manualId && !S.allModels.some(m => m.id.toLowerCase() === manualId.toLowerCase())
-        && selectedCaps.every(cap => cap.matches({id:manualId,text_capable:true}))) {
-      filtered.unshift({id:manualId,name:'Manual model ID',text_capable:true});
+    // Always offer a model the list does not have: its ID is the search text, and the
+    // person adding it sets its capabilities. Capability chips never hide this row.
+    if (manualRow && !S.allModels.some(m => m.id.toLowerCase() === manualId.toLowerCase())) {
+      filtered.unshift({id:manualId,name:'Manual model ID',text_capable:true,manual:true});
     }
     if (!filtered.length) {
       modelDd.innerHTML = '<div class="ac-model-results-empty">No models match your search.</div>';
@@ -1108,12 +1137,15 @@ export function mountModelTable(host, opts = {}) {
       const badges = [ctx, out, price, free].filter(Boolean).map(t => `<span class="ac-model-badge">${esc(t)}</span>`).join('');
       // MODEL-CATALOG-IDENTITY: catalog items are labelled by the catalog name only —
       // never the real "provider / model" string.
-      const visibleModelName = isPlatformCatalogModel
+      const visibleModelName = m.manual && !m.id ? 'Manual model ID'
+        : isPlatformCatalogModel
         ? (m.display_name || 'WebAgent Catalog model')
         : (listProvider() ? (m.name || m.id) : m.id);
       // List-provider ids are opaque (platform:/byo:), so their rows show the saved name only.
-      const secondaryModelName = isPlatformCatalogModel || listProvider() ? '' : (m.name || '');
-      const capBadges = [
+      const secondaryModelName = m.manual
+        ? (m.id ? 'Manual model ID' : 'Type the provider’s model ID in the search box, then choose this row')
+        : isPlatformCatalogModel || listProvider() ? '' : (m.name || '');
+      const capBadges = m.manual ? '' : [
         ['Decision', !!m.decision_capable],
         ['Text', m.text_capable !== false],
         ['Vision', !!m.vision_capable],
@@ -1159,10 +1191,17 @@ export function mountModelTable(host, opts = {}) {
         item.setAttribute('aria-label', visibleModelName);
         const choose = () => {
           if (catalogReadOnly || catalogAddBusy) return;
+          if (m.manual && !m.id) {
+            setModelStatus('Type the model ID in the search box first.');
+            modelSearch.focus();
+            return;
+          }
           S.selectedModel = S.selectedModel === m.id ? '' : m.id;
           displayNameInput.value = '';
           updateAddEffort();
           S.selCaps = { text: m.text_capable !== false, vision: !!m.vision_capable, image: !!m.image_capable, voice: !!m.voice_capable, video: !!m.video_capable };
+          manualCaps.hidden = !m.manual;
+          syncManualCaps();
           setModelStatus('');
           renderModelDropdown(modelSearch.value.toLowerCase());
           if (S.selectedModel) displayNameInput.focus();

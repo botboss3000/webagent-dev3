@@ -24,7 +24,7 @@ impl ModelDiscovery for Discovery {
     }
 }
 
-/// At most 256 unique valid model ids, in listing order, enriched from the public catalogs.
+/// At most 1024 unique valid model ids, in listing order, enriched from the public catalogs.
 fn provider_models(
     provider: ProviderId,
     rows: &[Value],
@@ -44,7 +44,7 @@ fn provider_models(
                 &lookup(id, provider, models_dev, openrouter),
             ))
         })
-        .take(256)
+        .take(1024)
         .collect()
 }
 
@@ -148,6 +148,17 @@ fn normalize(id: &str, row: &Value, fallback: &Value) -> Value {
         "voice_capable": row["voice_capable"].as_bool().unwrap_or(false) || has(&input,"audio") || has(&output,"audio"),
         "video_capable": row["video_capable"].as_bool().unwrap_or(false) || has(&input,"video") || has(&output,"video"),
         "modality_known":known,"capabilities_verified":false});
+    // A listing that prices a model at zero for both input and output (OpenRouter's `:free`
+    // models) marks it usable without credit; the model picker labels it "limited free usage".
+    let zero = |v: &Value| {
+        v.as_str()
+            .and_then(|s| s.parse::<f64>().ok())
+            .or_else(|| v.as_f64())
+            == Some(0.0)
+    };
+    if zero(&row["pricing"]["prompt"]) && zero(&row["pricing"]["completion"]) {
+        result["free"] = json!(true);
+    }
     for (key, live, cached) in [
         (
             "context",
@@ -288,11 +299,23 @@ mod tests {
         assert_eq!(models[0]["id"], "vendor/model");
         assert_eq!(models[1]["id"], "valid");
         assert!(!json!(models).to_string().contains("must-not-project"));
-        let many: Vec<Value> = (0..300).map(|n| json!({"id":format!("m{n}")})).collect();
+        let many: Vec<Value> = (0..1100).map(|n| json!({"id":format!("m{n}")})).collect();
         assert_eq!(
             provider_models(ProviderId::Openrouter, &many, &Value::Null, &Value::Null).len(),
-            256
+            1024
         );
+    }
+    #[test]
+    fn zero_priced_models_are_marked_free() {
+        let rows = [
+            json!({"id":"a/free","pricing":{"prompt":"0","completion":"0"}}),
+            json!({"id":"a/paid","pricing":{"prompt":"0.000001","completion":"0"}}),
+            json!({"id":"a/unpriced"}),
+        ];
+        let models = provider_models(ProviderId::Openrouter, &rows, &Value::Null, &Value::Null);
+        assert_eq!(models[0]["free"], true);
+        assert!(models[1].get("free").is_none());
+        assert!(models[2].get("free").is_none());
     }
     #[test]
     fn public_catalogs_enrich_by_provider_hint_and_unique_bare_match() {
