@@ -26,35 +26,42 @@
 #     to the handoff's reply_file within 25 minutes (Muse's queue watcher wakes the agent).
 #   - Outbound HTTPS to the WebAgent server (default https://dev.webagent.live).
 #
-# Install:
-#   1. Make a folder for it, e.g.  mkdir -p ~/webagent-bridge/bin
-#      and save this file there:   ~/webagent-bridge/bin/harness-bridge.py
-#      The client keeps its state in ../work/harness-bridge/ next to that folder
-#      (here ~/webagent-bridge/work/harness-bridge/): client secret, per-chat sessions, timing log.
-#   2. Pair it: on WebAgent's Models page start adding a model, choose the bridge provider (for
-#      example OpenCode Bridge), press "Pair a client" and run the command it shows within 10 minutes:
-#        python3 ~/webagent-bridge/bin/harness-bridge.py pair https://dev.webagent.live ABCD-EFGH --name "My laptop"
-#      The code works once. The client saves its own secret to work/harness-bridge/client.json
-#      (mode 0600); treat that file like a password. Revoke a client from the same Models page.
-#   3. Check the install:  python3 ~/webagent-bridge/bin/harness-bridge.py selftest
-#   4. Run it and keep it running (it long-polls forever; WebAgent shows the bridge offline
-#      within about a minute of it stopping):
-#        python3 ~/webagent-bridge/bin/harness-bridge.py auto
-#      For a permanent install use a user service, e.g. systemd (Linux):
-#        ~/.config/systemd/user/harness-bridge.service
-#          [Service]
-#          WorkingDirectory=%h/webagent-bridge
-#          ExecStart=/usr/bin/python3 -B %h/webagent-bridge/bin/harness-bridge.py auto
-#          Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-#          Environment=PYTHONUNBUFFERED=1
-#          Restart=always
-#          RestartSec=10
-#          [Install]
-#          WantedBy=default.target
-#        systemctl --user daemon-reload && systemctl --user enable --now harness-bridge.service
-#      On macOS use a launchd agent or run it in a persistent terminal/tmux session.
-#   5. Verify: send a message in WebAgent with the bridge model; the reply should arrive and
-#      `python3 harness-bridge.py stats` should count the call.
+# Install (one client per OS user per computer; every harness and agent uses the same place):
+#   The script decides the folder itself:
+#     Linux    $XDG_DATA_HOME/webagent-bridge   (default ~/.local/share/webagent-bridge)
+#     macOS    ~/Library/Application Support/WebAgent Bridge
+#     Windows  %LOCALAPPDATA%\WebAgent\Bridge
+#   The script lives in <folder>/bin/harness-bridge.py and keeps its state in
+#   <folder>/work/harness-bridge/ (pairings in client.json, routes.json, timing log). An older copy
+#   elsewhere still works: its state is always ../work/harness-bridge/ next to its own bin/ folder.
+#   Setup flow for any person or agent (run each with python3 <this file> ...):
+#   1. `status` prints JSON: installed path, version, pairings (never secrets), routes, service
+#      state and whether the sandbox is available. Read it before changing anything.
+#   2. Not installed: `install` copies this file into <folder>/bin/, creates the folders (0700) and
+#      registers a user service that runs `auto` at login (Linux: systemd --user unit
+#      webagent-bridge.service; macOS: LaunchAgent live.webagent.bridge; Windows: Task Scheduler
+#      task "WebAgent Bridge" at logon). Running it again updates the copy; `--no-service` skips the
+#      service. From then on use the installed copy: <folder>/bin/harness-bridge.py.
+#   3. No pairing for that server and owner yet: on WebAgent's Models page start adding a model,
+#      choose the bridge provider, press "Pair a client" and run within 10 minutes:
+#        python3 <folder>/bin/harness-bridge.py pair https://dev.webagent.live ABCD-EFGH --name "My laptop" [--label personal]
+#      Each code works once and adds one pairing; a second code (for example the administrator Model
+#      Catalog and a personal one) adds a second pairing to the same install. The secrets live in
+#      work/harness-bridge/client.json (mode 0600); treat it like a password. `unpair CLIENT_ID`
+#      forgets one; revoke it on the Models page too.
+#   4. `add-route ID --provider opencode_bridge [--pairing CLIENT_ID]... [--agent AGENT_ID]... [--home PATH]`
+#      says which harness answers which pairing's calls (all pairings when none is named; only the
+#      listed WebAgent agents when --agent is given). Each route keeps its own chat folders and
+#      harness work folders, so two routes of one harness never share sessions; --home gives the
+#      harness its own sign-in home. `routes` lists them, `remove-route ID` deletes one.
+#   5. The human signs in to each harness themselves (`claude`, `opencode auth login`, `codex login`,
+#      ...; with --home: HOME=<that path> <cli> login). Never type, copy or print their credentials.
+#   6. Restart the service (or run `auto`), run `selftest`, then verify: send a message in WebAgent
+#      with the bridge model; the reply should arrive and `stats` should count the call.
+#
+#   Without a service: `python3 <folder>/bin/harness-bridge.py auto` in a persistent terminal. It
+#   long-polls forever, one connection per pairing; WebAgent shows the bridge offline within about a
+#   minute of it stopping.
 #
 # Isolation (enforced by this script since bridge hardening, 2026-11-24):
 #   WebAgent never runs its tools here: this client only returns the model's reply and the tool
@@ -65,7 +72,8 @@
 #      which shows it only the chat's own folder, the harness's own home (sign-in and session
 #      store) and the system read-only: no rest of /home, no /var, no Docker socket, a private /tmp
 #      and process list. Install it first: Debian/Ubuntu `sudo apt install bubblewrap`. `auto`
-#      refuses to start, naming what is missing, when the sandbox does not work.
+#      refuses to start, naming what is missing, when a route with "sandbox": "on" (the default on
+#      Linux with bubblewrap) cannot be sandboxed.
 #      (systemd's ProtectHome=/PrivateTmp= have no effect in --user units and DynamicUser= is
 #      refused there: measured on systemd 261, so they are not used.)
 #   b. The harness's own tools stay off: Codex by its feature switches (shell_tool and the other
@@ -79,8 +87,14 @@
 #      as before. WebAgent then sends this client only its link owner's own chats (it reports no
 #      sandbox), and the client itself refuses any other. Claude, Gemini and Muse are never
 #      sandboxed by this script, so they always answer only the owner's chats.
-#   e. A dedicated home per bridge keeps the harness store apart from your own sessions:
-#        mkdir -p ~/webagent-bridge/home   and set Environment=HOME=%h/webagent-bridge/home
+#   e. macOS, Windows, and Linux without bubblewrap have NO sandbox. A route can then only be added
+#      with `add-route ... --no-sandbox-acknowledged`, which first prints this warning: the harness runs
+#      without any sandbox; its own tools are still switched off by command-line settings where it has
+#      them, but nothing else contains it; it can read everything this OS user can; and other people's
+#      chats on agents that use this route pass through it. Such routes are reported to WebAgent as
+#      "sandbox": "off-acknowledged". Tell the user this before adding one.
+#   f. A dedicated home per bridge keeps the harness store apart from your own sessions:
+#        add-route ID --provider ... --home ~/webagent-bridge-home
 #      then sign the harness in inside that home (the user types their own login; never copy or
 #      print credentials for them), e.g. HOME=~/webagent-bridge/home opencode auth login.
 #
@@ -92,11 +106,10 @@
 #     - One WebAgent message gets a reply.
 #   If a check fails, stop and tell the user before serving calls.
 #
-# Options: HARNESS_BRIDGE_URL=<origin> overrides the paired server. Any number of clients, and
-# processes of one client, may serve the same bridge provider: each call runs on exactly one of them.
-# To serve two bridge providers (for example Claude Bridge and OpenCode Bridge), pair a copy in its
-# own folder for each, so their work/harness-bridge/ state stays separate.
-# Updating: download the file again from the Models page and restart the client.
+# Options: HARNESS_BRIDGE_URL=<origin> overrides the server of a single pairing. Any number of clients,
+# and processes of one client, may serve the same bridge provider: each call runs on exactly one of them.
+# One install serves every bridge provider and pairing through its routes.
+# Updating: download the file again from the Models page, run `install` with it, and restart the service.
 # ============================================================================================
 """Harness bridge client: answer WebAgent v3 model calls for one paired bridge provider.
 
@@ -109,7 +122,12 @@ and the bridge provider it is for; this client saves it, works out what is new
 since the previous call of the same WebAgent chat, and runs that provider's
 harness (HARNESSES below).
 
-    pair  URL CODE [--name NAME]  pair this client with a bridge provider (all of its models) using the Models page's code
+    status                        JSON: install path, version, pairings (no secrets), routes, service, sandbox
+    install [--no-service]        copy this file to the per-OS install folder and register the user service
+    pair  URL CODE [--name NAME] [--label LABEL]  add a pairing using the Models page's code
+    unpair CLIENT_ID              forget one pairing
+    add-route ID --provider P [--pairing CLIENT_ID]... [--agent AGENT_ID]... [--home PATH] [--no-sandbox-acknowledged]
+    remove-route ID | routes      delete one route | list them
     next  [--session ID]          wait for the next call; save it, print the delta
     reply CALL_ID FILE|-          post {"content": str, "tool_calls": [{"name", "arguments": {..}}]}
     auto  [--session ID]          answer every call with its provider's harness, resumed per WebAgent chat:
@@ -140,22 +158,46 @@ next session starts from a checkpoint session holding the summary blocks it shar
 call, so a later fold forks that checkpoint instead of resending them. Muse never forks.
 
 Files live in ../work/harness-bridge/ relative to this script's folder (below: work/harness-bridge/).
-Client secret and server: work/harness-bridge/client.json (mode 0600), written by `pair`.
+Pairings: work/harness-bridge/client.json (mode 0600), {"pairings": [{url, client_id, secret, name, label}]},
+written by `pair` (the older single {url, client_id, secret} form is still read). Routes: routes.json.
 Server override: $HARNESS_BRIDGE_URL.
 Per-chat files: work/harness-bridge/sessions/<webagent-session>/. `usage [--json]` reports what the
 bridge keeps on this computer (per-chat folders and the harnesses' session stores); `cleanup [--dry-run]`
 runs the clean-up that also runs on its schedule (cleanup.json; daily 03:00 by default).
 """
-import base64, calendar, ctypes, difflib, hashlib, hmac, http.client, json, os, pwd, re, resource, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import base64, calendar, ctypes, difflib, hashlib, hmac, http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from pathlib import Path
 
+try:  # POSIX only; Windows has neither
+    import pwd, resource
+except ImportError:
+    pwd = resource = None
+
 ROOT = Path(__file__).resolve().parent.parent / "work" / "harness-bridge"
+LINUX = sys.platform.startswith("linux")
+VERSION = "3"  # client protocol: several pairings and routes
+
+
+def install_dir(platform=None, env=None, home=None):
+    """The fixed per-OS install folder, so every harness or agent that sets the bridge up lands in
+    the same place: <folder>/bin/harness-bridge.py and <folder>/work/harness-bridge/."""
+    platform = platform or sys.platform
+    env = os.environ if env is None else env
+    home = Path(home or Path.home())
+    if platform == "darwin":
+        return home / "Library" / "Application Support" / "WebAgent Bridge"
+    if platform.startswith("win"):
+        return Path(env.get("LOCALAPPDATA") or home / "AppData" / "Local") / "WebAgent" / "Bridge"
+    return Path(env.get("XDG_DATA_HOME") or home / ".local" / "share") / "webagent-bridge"
 
 
 def runtime_dir():
     """Memory-backed folder for everything about chats (their folders, tool files, OpenCode work
     folders): the user's runtime folder (a tmpfs) or /dev/shm, so nothing about a chat is written to
-    disk and a reboot or a disk copy yields nothing. One per client folder."""
+    disk and a reboot or a disk copy yields nothing. One per client folder. Elsewhere than Linux: a
+    0700 folder inside the install folder."""
+    if not LINUX:
+        return ROOT / "runtime"
     base = os.environ.get("XDG_RUNTIME_DIR") or ""
     if not base or not os.path.isdir(base):
         base = "/dev/shm"
@@ -166,8 +208,47 @@ RUNTIME = runtime_dir()
 SESSIONS = RUNTIME / "sessions"
 TIMING = ROOT / "timing.jsonl"
 CLIENT = ROOT / "client.json"
-SAVED = json.loads(CLIENT.read_text()) if CLIENT.exists() else {}
-URL = (os.environ.get("HARNESS_BRIDGE_URL") or SAVED.get("url") or "https://dev.webagent.live").rstrip("/")
+ROUTES_FILE = ROOT / "routes.json"
+DEFAULT_URL = "https://dev.webagent.live"
+ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def parse_pairings(data):
+    """client.json -> list of pairings. Reads the new {"pairings": [...]} form and the older single
+    {url, client_id, secret} form."""
+    data = data or {}
+    rows = data.get("pairings") if isinstance(data.get("pairings"), list) else ([data] if data.get("secret") else [])
+    out = []
+    for row in rows:
+        if not (isinstance(row, dict) and row.get("secret") and row.get("client_id") and row.get("url")):
+            raise ValueError("client.json: each pairing needs url, client_id and secret")
+        out.append({"url": str(row["url"]).rstrip("/"), "client_id": str(row["client_id"]), "secret": row["secret"],
+                    "name": row.get("name") or "", "label": row.get("label") or ""})
+    return out
+
+
+def load_pairings():
+    pairings = parse_pairings(json.loads(CLIENT.read_text()) if CLIENT.exists() else {})
+    if len(pairings) == 1 and os.environ.get("HARNESS_BRIDGE_URL"):
+        pairings[0]["url"] = os.environ["HARNESS_BRIDGE_URL"].rstrip("/")
+    return pairings
+
+
+def write_private(path, value):
+    """Write JSON atomically with mode 0600."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as file:
+        json.dump(value, file, indent=1)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(temp, path)
+
+
+PAIRINGS = load_pairings()
+SAVED = PAIRINGS[0] if PAIRINGS else {}
+URL = (os.environ.get("HARNESS_BRIDGE_URL") or SAVED.get("url") or DEFAULT_URL).rstrip("/")
 # Names this process to WebAgent: only the process a call was offered to can take and answer it.
 INSTANCE = str(uuid.uuid4())
 # WebAgent fails an acknowledged call at 30 minutes; a harness stops at 28 and reports it.
@@ -214,22 +295,132 @@ MCP_PREFIX = "webagent_"
 # --personal-own-tools: then nothing is sandboxed, the harnesses keep their own tools as before, and
 # WebAgent (and this client) answer only the link owner's own chats.
 SANDBOXED = ("opencode_bridge", "codex_bridge", "antigravity_bridge", "grok_bridge", "copilot_bridge")
+HARNESS_NAMES = ("claude_bridge", "opencode_bridge", "muse_bridge", "codex_bridge", "antigravity_bridge",
+                 "gemini_bridge", "grok_bridge", "copilot_bridge")
 SANDBOX = None  # the bwrap path, once check_sandbox() proved it
 PERSONAL = False
-REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
+REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir) if pwd else Path.home()
 # Session-bus, agent and display sockets the sandbox must not name (their paths are hidden anyway).
 SCRUB_ENV = ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "GPG_AGENT_INFO",
              "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "GNOME_KEYRING_CONTROL")
 
 
-def confined():
-    """Bridge providers this process runs inside the sandbox (reported to WebAgent with each poll)."""
-    return [] if PERSONAL or not SANDBOX else list(SANDBOXED)
+def confined(routes=None):
+    """Bridge providers this process runs inside the sandbox (reported to WebAgent with each poll).
+    With routes: the sandboxed providers of those routes whose sandbox is "on"."""
+    if PERSONAL or not SANDBOX:
+        return []
+    if routes is None:
+        return list(SANDBOXED)
+    return sorted({r["provider"] for r in routes if r["sandbox"] == "on" and r["provider"] in SANDBOXED})
+
+
+# Routes (routes.json): which harness answers which pairing's calls, for which agents, sandboxed or not.
+# Each route has its own chat and work folders under <runtime>/routes/<id>/. The call a thread answers
+# carries its route in CURRENT.route (None: an old server's call with no route of its provider here).
+SANDBOX_MODES = ("on", "off-acknowledged")
+NO_SANDBOX_WARNING = (
+    "WARNING: this route runs the harness WITHOUT ANY SANDBOX. Its own tools are still switched off by "
+    "command-line settings where it has them, but nothing else contains it: it can read everything this OS "
+    "user can read, and other people's chats on agents that use this route pass through it.")
+
+
+def validate_routes(data):
+    """routes.json -> list of routes; raises ValueError naming the first problem."""
+    if not isinstance(data, list):
+        raise ValueError("routes.json must be a list")
+    seen, out = set(), []
+    for row in data:
+        if not isinstance(row, dict) or not ID_RE.fullmatch(str(row.get("id", ""))):
+            raise ValueError(f"route id must match [A-Za-z0-9_-]{{1,64}}: {row!r}"[:200])
+        rid = row["id"]
+        if rid in seen:
+            raise ValueError(f"duplicate route id {rid}")
+        seen.add(rid)
+        if row.get("provider") not in HARNESS_NAMES:
+            raise ValueError(f"route {rid}: unknown provider {row.get('provider')!r}")
+        pairings = row.get("pairings", "all")
+        if pairings != "all" and not (isinstance(pairings, list) and all(isinstance(p, str) for p in pairings)):
+            raise ValueError(f"route {rid}: pairings must be \"all\" or a list of client ids")
+        agents = row.get("agents") or []
+        if not (isinstance(agents, list) and all(isinstance(a, str) and ID_RE.fullmatch(a) for a in agents)):
+            raise ValueError(f"route {rid}: agents must be a list of agent ids")
+        if row.get("sandbox") not in SANDBOX_MODES:
+            raise ValueError(f"route {rid}: sandbox must be one of {SANDBOX_MODES}")
+        home = row.get("home")
+        if home is not None and not (isinstance(home, str) and home):
+            raise ValueError(f"route {rid}: home must be a path")
+        out.append({"id": rid, "provider": row["provider"], "pairings": pairings, "agents": agents,
+                    "sandbox": row["sandbox"], **({"home": home} if home else {})})
+    return out
+
+
+def load_routes():
+    return validate_routes(json.loads(ROUTES_FILE.read_text())) if ROUTES_FILE.exists() else []
+
+
+def routes_of(pairing, routes):
+    return [r for r in routes if r["pairings"] == "all" or pairing.get("client_id") in r["pairings"]]
+
+
+def route_for(call, routes):
+    """(route, refusal). A call naming a route is answered only by that route, for its provider and
+    (when the route lists agents) one of its agents; a call without one (an older server) uses the
+    first route of its provider, or none."""
+    name = call.get("route")
+    if name is None:
+        return next((r for r in routes if r["provider"] == call.get("provider")), None), None
+    route = next((r for r in routes if r["id"] == name), None)
+    if not route:
+        return None, f"unknown route {str(name)[:64]!r}"
+    if route["provider"] != call.get("provider"):
+        return None, f"route {name} serves {route['provider']}, not {call.get('provider')}"
+    if route["agents"] and call.get("agent_id") not in route["agents"]:
+        return None, f"route {name} does not serve agent {str(call.get('agent_id'))[:64]!r}"
+    return route, None
+
+
+def current_route():
+    return getattr(CURRENT, "route", None)
+
+
+def route_root():
+    route = current_route()
+    return RUNTIME / "routes" / route["id"] if route else None
+
+
+def sessions_dir():
+    root = route_root()
+    return root / "sessions" if root else SESSIONS
+
+
+def opencode_dir():
+    root = route_root()
+    return root / "opencode" if root else OPENCODE_HOME
+
+
+def harness_home():
+    """The harness's sign-in home: the route's `home` when given, else this user's home."""
+    route = current_route()
+    return Path(route["home"]).expanduser() if route and route.get("home") else Path.home()
+
+
+def sandbox_active(provider):
+    route = current_route()
+    if route:
+        return route["sandbox"] == "on" and provider in confined([route])
+    return provider in confined()
 
 
 def may_answer(call):
-    """Someone else's chat is answered only inside the sandbox; the link owner's own chat anywhere."""
-    return call.get("owner_chat") is True or call.get("provider") in confined()
+    """Someone else's chat is answered only inside the sandbox, or through a route whose owner
+    acknowledged it runs unsandboxed; the link owner's own chat anywhere."""
+    if call.get("owner_chat") is True:
+        return True
+    route = current_route()
+    if route and route["sandbox"] == "off-acknowledged" and not PERSONAL:
+        return True
+    return sandbox_active(call.get("provider"))
 
 
 def real_cli(path):
@@ -271,7 +462,7 @@ def sandbox_args(rw=(), ro=(), home=None, cwd=None, bwrap=None):
             args += ["--ro-bind", str(path), str(path)]
     for name in SCRUB_ENV:
         args += ["--unsetenv", name]
-    args += ["--setenv", "HOME", str(home or Path.home())]
+    args += ["--setenv", "HOME", str(home or harness_home())]
     if cwd:
         args += ["--chdir", str(cwd)]
     return args + ["--"]
@@ -279,7 +470,7 @@ def sandbox_args(rw=(), ro=(), home=None, cwd=None, bwrap=None):
 
 def sandboxed(command, provider, rw=(), ro=(), home=None, cwd=None):
     """`command` wrapped in the sandbox when this process sandboxes `provider`, else unchanged."""
-    if provider not in confined():
+    if not sandbox_active(provider):
         return command
     script = Path(__file__).resolve()
     return sandbox_args(rw, [script, real_cli(command[0]), *ro], home, cwd) + [real_cli(command[0]), *command[1:]]
@@ -300,12 +491,22 @@ def check_sandbox():
     """Refuse to serve unless the sandbox really hides the account (or --personal-own-tools); the
     message names what is missing. Also checks that each installed harness can switch its own tools
     off where it has a setting for it."""
-    global SANDBOX, CODEX_FEATURES
+    global SANDBOX
     if PERSONAL:
         print("personal-use mode: harnesses run unsandboxed with their own tools as before; WebAgent sends this "
               "client only its owner's own chats", file=sys.stderr)
         return
-    bwrap = shutil.which("bwrap")
+    routes = load_routes()
+    unsandboxed = bool(routes) and all(r["sandbox"] == "off-acknowledged" for r in routes)
+    bwrap = shutil.which("bwrap") if LINUX else None
+    if not bwrap and unsandboxed:
+        codex_check()
+        print("no sandbox: every route is acknowledged to run unsandboxed (" + NO_SANDBOX_WARNING + ")",
+              file=sys.stderr)
+        return
+    if not LINUX:
+        sys.exit("refusing to start: a route has \"sandbox\": \"on\" but the bubblewrap sandbox exists only on "
+                 "Linux. Re-add it with --no-sandbox-acknowledged, or start with --personal-own-tools.")
     if not bwrap:
         sys.exit("refusing to start: bubblewrap (bwrap) is not installed, so the harnesses cannot be sandboxed. "
                  "Install it (Debian/Ubuntu: sudo apt install bubblewrap), or start with --personal-own-tools to "
@@ -324,15 +525,21 @@ def check_sandbox():
     if result != "ok" or not written:
         sys.exit(f"refusing to start: the sandbox check failed ({result}). Fix bubblewrap (on Ubuntu the "
                  "bwrap-userns-restrict AppArmor profile must allow it), or start with --personal-own-tools.")
+    codex_check()
+    SANDBOX = bwrap
+    print(f"sandbox on for {', '.join(SANDBOXED)}; other bridge providers answer only their owner's chats",
+          file=sys.stderr)
+
+
+def codex_check():
+    """Codex's own tools can be switched off only by names this codex lists; refuse without shell_tool."""
+    global CODEX_FEATURES
     if Path(CODEX).exists() or shutil.which("codex"):
         features = subprocess.run([CODEX, "features", "list"], capture_output=True, text=True, timeout=60).stdout
         CODEX_FEATURES = [line.split()[0] for line in features.splitlines() if line.split()]
         if "shell_tool" not in CODEX_FEATURES:
             sys.exit("refusing to start: this codex has no shell_tool feature to switch its own shell off; update "
                      "codex, or start with --personal-own-tools.")
-    SANDBOX = bwrap
-    print(f"sandbox on for {', '.join(SANDBOXED)}; other bridge providers answer only their owner's chats",
-          file=sys.stderr)
 
 
 def ensure_runtime():
@@ -344,10 +551,13 @@ def ensure_runtime():
 def no_core_dumps():
     """No core files from this client or the harnesses it starts (they inherit the limit), and this
     process cannot be read through ptrace by other processes of the same account."""
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if resource:
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if not LINUX:
+        return
     try:
         ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE = 4
-    except (OSError, AttributeError):
+    except (OSError, AttributeError, TypeError):
         pass
 
 
@@ -378,10 +588,10 @@ def opencode_binds(work, stub=None):
     """What one OpenCode process sees: the chat's work (and fork stub) folder, the chat's folder for
     images, and the bridge home's OpenCode store (its sign-in lives in the same database, so it is one
     store per bridge, not per chat)."""
-    home = Path.home()
+    home = harness_home()
     store = [home / ".local/share/opencode", home / ".local/state/opencode", home / ".config/opencode",
              home / ".cache/opencode"]
-    return [work, *([stub] if stub else []), *store], [SESSIONS / Path(work).name]
+    return [work, *([stub] if stub else []), *store], [sessions_dir() / Path(work).name]
 
 
 FORK_SUPPORT = None
@@ -557,7 +767,7 @@ def start_server(work, model, port, stub=None):
             started = subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={name}",
                                       f"--working-directory={work}", "--property=KillMode=control-group",
                                       "--property=LimitCORE=0", f"--property=EnvironmentFile={env_file}",
-                                      f"--setenv=HOME={Path.home()}", f"--setenv=OPENCODE_CONFIG_CONTENT={config}",
+                                      f"--setenv=HOME={harness_home()}", f"--setenv=OPENCODE_CONFIG_CONTENT={config}",
                                       *command], capture_output=True, text=True, timeout=30)
         except subprocess.TimeoutExpired:
             started = None
@@ -565,7 +775,7 @@ def start_server(work, model, port, stub=None):
             return Unit(name)
     return Child(subprocess.Popen(command, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL, start_new_session=True,
-                                  env={**os.environ, "OPENCODE_CONFIG_CONTENT": config,
+                                  env={**os.environ, "HOME": str(harness_home()), "OPENCODE_CONFIG_CONTENT": config,
                                        "OPENCODE_SERVER_PASSWORD": password}))
 
 
@@ -669,6 +879,9 @@ def warm_up(url, work, model, stub=None):
 
 def stop_server(process):
     try:
+        if not hasattr(os, "killpg"):
+            process.terminate()
+            return
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
         pass
@@ -686,10 +899,18 @@ def reap_servers():
             save_registry()
 
 
-def secret():
-    if not SAVED.get("secret"):
+def default_pairing():
+    """The pairing a request without one uses: the calling thread's, else the first one."""
+    pairing = getattr(CURRENT, "pairing", None) or (PAIRINGS[0] if PAIRINGS else None)
+    if not pairing:
         sys.exit("not paired: run `harness-bridge.py pair URL CODE` with the code from the Models page")
-    return SAVED["secret"]
+    return pairing
+
+
+def pairing_of(call):
+    """The pairing a call arrived through (saved as its client id, never its secret)."""
+    found = next((p for p in PAIRINGS if p["client_id"] == call.get("_client_id")), None)
+    return found or getattr(CURRENT, "pairing", None) or (PAIRINGS[0] if PAIRINGS else None)
 
 
 class Transient(Exception):
@@ -726,13 +947,16 @@ def drop_connection():
     CONNECTIONS.held = None
 
 
-def post(path, body, timeout=60, url=None):
-    headers = {"Content-Type": "application/json", "User-Agent": "harness-bridge/2"}
+def post(path, body, timeout=60, url=None, pairing=None):
+    """POST as `pairing` (its server and secret); `url` alone posts unauthenticated (pairing)."""
+    headers = {"Content-Type": "application/json", "User-Agent": "harness-bridge/" + VERSION}
     if url is None:
-        headers["Authorization"] = "Bearer " + secret()
+        pairing = pairing or default_pairing()
+        headers["Authorization"] = "Bearer " + pairing["secret"]
+        url = pairing["url"]
     # A manual `reply` answers as the process that fetched the call (saved with it).
     data = json.dumps({"instance": INSTANCE, **body}).encode()
-    base = (url or URL).rstrip("/")
+    base = url.rstrip("/")
     prefix = urllib.parse.urlsplit(base).path
     for attempt in (1, 2):
         conn = connection(base, timeout)
@@ -823,6 +1047,9 @@ def interrupt(process, grace=None):
     """Ctrl-C the harness, as its own stop key would; kill it if it is still running after the grace period."""
     def signal_group(sig):
         try:
+            if not hasattr(os, "killpg"):  # Windows: no process groups by signal
+                process.kill()
+                return
             os.killpg(process.pid, sig)
         except ProcessLookupError:
             pass
@@ -832,7 +1059,11 @@ def interrupt(process, grace=None):
 
 
 def start_harness(command, **options):
-    """Start a harness process in its own process group, registered under the call this thread answers."""
+    """Start a harness process in its own process group, registered under the call this thread answers.
+    A route with its own `home` gives the harness that HOME (the sandbox sets it itself)."""
+    route = current_route()
+    if route and route.get("home") and "env" not in options:
+        options["env"] = {**os.environ, "HOME": str(harness_home())}
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                text=True, start_new_session=True, **options)
     call = getattr(CURRENT, "call", None)
@@ -851,7 +1082,7 @@ def stop_calls(ids):
             interrupt(RUNNING[call])
 
 
-def fetch(session=None, forks=()):
+def fetch(session=None, forks=(), pairing=None, routes=None):
     """Long-poll until a call arrives and this process takes it; ride out gateway restarts and network blips.
     An unacknowledged call returns to WebAgent's queue after a minute, so a lost response or ack only delays it.
     `forks` names the providers this process can fork sessions for; only those get fork calls."""
@@ -859,10 +1090,16 @@ def fetch(session=None, forks=()):
     if forks:
         request["fork"] = list(forks)
     # The providers this process sandboxes: WebAgent sends other people's chats only for these.
-    request["confined"] = confined()
+    # With routes.json, the routes attached to this pairing (an older server ignores the field).
+    attached = None
+    if routes:
+        attached = routes_of(pairing or {}, routes)
+        request["routes"] = [{"id": r["id"], "provider": r["provider"], "sandbox": r["sandbox"],
+                              "agents": r["agents"]} for r in attached]
+    request["confined"] = confined(attached)
     while True:
         try:
-            response = post("/api/v3/harness-bridge/next", request, timeout=POLL_TIMEOUT)
+            response = post("/api/v3/harness-bridge/next", request, timeout=POLL_TIMEOUT, pairing=pairing)
             stop_calls(response.get("cancelled") or [])
             apply_settings(response.get("settings"))
             call = response["call"]
@@ -871,30 +1108,56 @@ def fetch(session=None, forks=()):
             time.sleep(2)
             continue
         if call:
+            route, refusal = route_for(call, attached or [])
+            if refusal:
+                # Not acknowledged and not answered: WebAgent offers it elsewhere after a minute.
+                print(f"{call.get('id')}: refused ({refusal}); not answered", file=sys.stderr)
+                continue
             call["fetched_at"] = time.time()
             call["instance"] = INSTANCE
+            call["_route"] = route
+            call["_client_id"] = (pairing or {}).get("client_id")
             # The ack goes out while the harness starts. A call WebAgent no longer offers to this process
             # (taken back, or the ack lost) is stopped here and never replied to; WebAgent offers it again.
-            threading.Thread(target=acknowledge, args=(call["id"],), daemon=True).start()
+            threading.Thread(target=acknowledge, args=(call["id"], pairing), daemon=True).start()
             return call
 
 
-def acknowledge(call_id):
+def acknowledge(call_id, pairing=None):
     try:
-        post("/api/v3/harness-bridge/ack", {"id": call_id})
+        post("/api/v3/harness-bridge/ack", {"id": call_id}, pairing=pairing)
     except (Transient, Gone) as error:
         print(f"{call_id}: not acknowledged ({error}); stopping it", file=sys.stderr)
         GONE.add(call_id)
         stop_calls([call_id])
 
 
-def cmd_pair(url, code, name):
+def cmd_pair(url, code, name, label=""):
+    """Add a pairing; a second code for the same server adds a second one (for example the Model
+    Catalog's and a personal one)."""
     reply = post("/api/v3/harness-bridge/pair", {"code": code, "name": name}, url=url.rstrip("/"))
-    ROOT.mkdir(parents=True, exist_ok=True)
-    fd = os.open(CLIENT, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as file:
-        json.dump({"url": url.rstrip("/"), "client_id": reply["client_id"], "secret": reply["secret"]}, file)
-    print(f"paired as client {reply['client_id']}; run `harness-bridge.py auto` to answer calls")
+    pairings = parse_pairings(json.loads(CLIENT.read_text()) if CLIENT.exists() else {})
+    pairings = [p for p in pairings if p["client_id"] != reply["client_id"]]
+    pairings.append({"url": url.rstrip("/"), "client_id": reply["client_id"], "secret": reply["secret"],
+                     "name": name, "label": label})
+    write_private(CLIENT, {"pairings": pairings})
+    print(f"paired as client {reply['client_id']} ({len(pairings)} pairing(s)); next: `add-route`, then "
+          "restart the service or run `auto`")
+
+
+def cmd_unpair(client_id):
+    pairings = parse_pairings(json.loads(CLIENT.read_text()) if CLIENT.exists() else {})
+    kept = [p for p in pairings if p["client_id"] != client_id]
+    if len(kept) == len(pairings):
+        sys.exit(f"no pairing {client_id}")
+    write_private(CLIENT, {"pairings": kept})
+    routes = load_routes()
+    for route in routes:
+        if route["pairings"] != "all":
+            route["pairings"] = [p for p in route["pairings"] if p != client_id]
+    if routes:
+        write_private(ROUTES_FILE, routes)
+    print(f"forgot pairing {client_id}; revoke it on WebAgent's Models page too")
 
 
 def digest(value):
@@ -961,7 +1224,7 @@ def remember(call, keep_copy=False):
     if not call.get("session"):
         raise RuntimeError("call without a WebAgent chat id; refused")
     ensure_runtime()
-    folder = SESSIONS / call["session"]
+    folder = sessions_dir() / call["session"]
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     state = load_state(folder)
     count = state.get("calls", 0) + 1
@@ -985,7 +1248,7 @@ def fork_delta(call):
     state is read, never written: the session it describes stays the chat's."""
     wait_idle(call.get("session"))
     check_stopped()
-    folder = SESSIONS / str(call.get("session"))
+    folder = sessions_dir() / str(call.get("session"))
     state = load_state(folder)
     return folder, state, changes(folder, dict(state), call["body"], 0)
 
@@ -1156,7 +1419,7 @@ def cmd_reply(call_id, source):
     raw = sys.stdin.read() if source == "-" else Path(source).read_text()
     call = find_call(call_id)
     print(post("/api/v3/harness-bridge/reply", {"id": call_id, "instance": call.get("instance"),
-                                                "message": parse_reply(raw, call["body"])}))
+                                                "message": parse_reply(raw, call["body"])}, pairing=pairing_of(call)))
 
 
 def prompt_for(call, delta, fresh, listed=True):
@@ -1557,7 +1820,7 @@ def answer_opencode(call, folder, state, delta):
     body = call["body"]
     model = body.get("model", "")
     fresh = not resumable(state, "opencode_session", delta)
-    work = OPENCODE_HOME / folder.name
+    work = opencode_dir() / folder.name
     work.mkdir(parents=True, exist_ok=True)
     (work / "tools.json").write_text(json.dumps([t["function"] for t in tools_of(body).values()]))
     server = opencode_server(work, model)
@@ -1605,7 +1868,7 @@ def answer_opencode(call, folder, state, delta):
     ended = time.time()
     calls = opencode_calls(work)
     message = parse_reply(json.dumps({"content": text, "tool_calls": calls}), body)
-    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": opencode_usage(usage)})
+    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": opencode_usage(usage)}, pairing=pairing_of(call))
     record(call, state, delta, started, ended)
     replaced = state.get("opencode_session")
     state["opencode_session"] = session
@@ -1636,8 +1899,8 @@ def fork_opencode(call):
     model = body.get("model", "")
     session = state.get("opencode_session")
     delta = fork_plan(state, delta, body, session)
-    work = OPENCODE_HOME / folder.name
-    stub = OPENCODE_HOME / (folder.name + ".fork")
+    work = opencode_dir() / folder.name
+    stub = opencode_dir() / (folder.name + ".fork")
     work.mkdir(parents=True, exist_ok=True)
     stub.mkdir(parents=True, exist_ok=True)
     (stub / "tools.json").write_text(json.dumps([t["function"] for t in tools_of(body).values()]))
@@ -1651,7 +1914,7 @@ def fork_opencode(call):
     forked, text, usage = opencode_turn(with_images(command, prompt), prompt, work, model, stub)
     calls = opencode_calls(stub)
     message = parse_reply(json.dumps({"content": text, "tool_calls": calls}), body)
-    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": opencode_usage(usage)})
+    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": opencode_usage(usage)}, pairing=pairing_of(call))
     print(f"{call['id']}: answered a fork of chat {tag(call.get('session'))} (session {session} -> {forked})")
     # WebAgent accepted the summary; the fork is spent.
     if forked and forked != session:
@@ -1663,12 +1926,12 @@ def check_stopped():
         raise Stopped()
 
 
-def heartbeat(call, done):
+def heartbeat(call, done, pairing=None):
     """Tell WebAgent this call is still running, now and every HEARTBEAT_SECS. A server without the
     endpoint, or one that no longer holds the call, answers 404 and ends the beating."""
     while not done.is_set():
         try:
-            post("/api/v3/harness-bridge/progress", {"id": call})
+            post("/api/v3/harness-bridge/progress", {"id": call}, pairing=pairing)
         except Gone:
             GONE.add(call)
             return
@@ -1680,8 +1943,10 @@ def heartbeat(call, done):
 def answer(call):
     """Run the call's harness; on any failure tell WebAgent at once, so the run retries instead of waiting."""
     CURRENT.call = call["id"]
+    CURRENT.route = call.get("_route")
+    CURRENT.pairing = pairing_of(call)
     done = threading.Event()
-    threading.Thread(target=heartbeat, args=(call["id"], done), daemon=True).start()
+    threading.Thread(target=heartbeat, args=(call["id"], done, CURRENT.pairing), daemon=True).start()
     try:
         if call.get("fork"):
             forker = FORKERS.get(call.get("provider"))
@@ -1717,7 +1982,7 @@ def answer(call):
             print(f"{call['id']}: WebAgent no longer waits for this call; failure not reported", file=sys.stderr)
         else:
             try:
-                post("/api/v3/harness-bridge/reply", {"id": call["id"], "error": detail, **source})
+                post("/api/v3/harness-bridge/reply", {"id": call["id"], "error": detail, **source}, pairing=pairing_of(call))
             except Gone:
                 print(f"{call['id']}: WebAgent no longer waits for this call; failure not reported", file=sys.stderr)
             except Transient as failure:
@@ -1869,7 +2134,7 @@ def answer_claude(call, folder, state, delta):
                             prompt_for(call, delta, True, listed=False), folder)
     ended = time.time()
     message = parse_reply(json.dumps({"content": output.get("result") or "", "tool_calls": stub_calls(folder)}), body)
-    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": claude_usage(output, folder)})
+    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": claude_usage(output, folder)}, pairing=pairing_of(call))
     record(call, state, delta, started, ended, output)
     state["claude_session"] = output.get("session_id") or session
     save_state(folder, state)
@@ -1906,7 +2171,7 @@ def delete_claude_session(session, folder):
 
 def claude_project(folder):
     """Where `claude` stores the sessions of runs started in `folder` (it names the folder after the path)."""
-    return Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(folder))
+    return harness_home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(folder))
 
 
 def prune_claude_sessions(folder, state, project=None, now=None):
@@ -1944,7 +2209,7 @@ def fork_claude(call):
     finally:
         shutil.rmtree(stub, ignore_errors=True)
     message = parse_reply(json.dumps({"content": output.get("result") or "", "tool_calls": calls}), body)
-    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": claude_usage(output, folder)})
+    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": claude_usage(output, folder)}, pairing=pairing_of(call))
     print(f"{call['id']}: answered a fork of chat {tag(call.get('session'))} (session {session} -> {output.get('session_id')})")
     # WebAgent accepted the summary; the fork is spent.
     forked = output.get("session_id")
@@ -2003,7 +2268,7 @@ def answer_muse(call, folder, state, delta):
         raise RuntimeError("muse reply failed validation against the call's tools")
     # The Muse runtime does not expose per-turn token counts to the answering agent, so
     # usage is None (the reply endpoint accepts that) rather than invented numbers.
-    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": None})
+    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": None}, pairing=pairing_of(call))
     record(call, state, delta, started, ended)
     state["muse_session"] = state.get("muse_session") or f"muse-{call.get('session') or 'unknown'}"
     save_state(folder, state)
@@ -2037,7 +2302,7 @@ CODEX_FEATURES = None
 
 def codex_off():
     """`--disable` flags and settings turning Codex's own tools off; none in personal-use mode."""
-    if "codex_bridge" not in confined():
+    if PERSONAL or (not current_route() and "codex_bridge" not in confined()):
         return []
     names = [f for f in CODEX_OFF if CODEX_FEATURES is None or f in CODEX_FEATURES]
     return [flag for name in names for flag in ("--disable", name)] + \
@@ -2045,6 +2310,9 @@ def codex_off():
 
 
 def codex_home():
+    route = current_route()
+    if route and route.get("home"):
+        return harness_home() / ".codex"
     return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 
 
@@ -2113,7 +2381,7 @@ def answer_codex(call, folder, state, delta):
     thread, text, usage = run_codex(codex_command(body, folder, then), prompt, folder)
     ended = time.time()
     message = parse_reply(json.dumps({"content": text, "tool_calls": stub_calls(folder)}), body)
-    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage})
+    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage}, pairing=pairing_of(call))
     record(call, state, delta, started, ended)
     state["codex_session"] = thread or state.get("codex_session")
     save_state(folder, state)
@@ -2136,7 +2404,7 @@ def fork_codex(call):
     finally:
         shutil.rmtree(stub, ignore_errors=True)
     message = parse_reply(json.dumps({"content": text, "tool_calls": calls}), body)
-    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage})
+    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage}, pairing=pairing_of(call))
     print(f"{call['id']}: answered a fork of chat {tag(call.get('session'))} (thread {session} -> {forked})")
     if forked and forked != session:
         subprocess.run([CODEX, "delete", forked], capture_output=True, timeout=60)
@@ -2157,7 +2425,7 @@ ANTIGRAVITY_SETTINGS = {"toolPermission": "request-review", "permissions": {"all
 def run_antigravity(command, prompt, folder):
     """Run one `agy --print`; the prompt goes on stdin as one stream-json user message. Returns
     (conversation id, final text, usage) from the closing result event."""
-    store = Path.home() / ".gemini" / "antigravity-cli"
+    store = harness_home() / ".gemini" / "antigravity-cli"
     process = start_harness(sandboxed(command, "antigravity_bridge", [folder, store], cwd=folder), cwd=folder)
     message = json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
     try:
@@ -2209,7 +2477,7 @@ def answer_antigravity(call, folder, state, delta):
     conversation, text, usage = run_antigravity(command, prompt, folder)
     ended = time.time()
     message = parse_reply(json.dumps({"content": text, "tool_calls": stub_calls(folder)}), body)
-    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage})
+    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage}, pairing=pairing_of(call))
     record(call, state, delta, started, ended)
     state["antigravity_session"] = conversation or state.get("antigravity_session")
     save_state(folder, state)
@@ -2283,7 +2551,7 @@ def answer_gemini(call, folder, state, delta):
     text, usage = run_gemini(command, prompt_for(call, delta, fresh, listed=False), folder)
     ended = time.time()
     message = parse_reply(json.dumps({"content": text, "tool_calls": stub_calls(folder)}), body)
-    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage})
+    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage}, pairing=pairing_of(call))
     record(call, state, delta, started, ended)
     state["gemini_session"] = session
     save_state(folder, state)
@@ -2303,7 +2571,7 @@ GROK_PROMPT = CODEX_PROMPT
 def run_grok(command, folder):
     """Run one `grok -p --output-format stream-json`; return (session id, final text, usage) from
     the closing result event."""
-    process = start_harness(sandboxed(command, "grok_bridge", [folder, Path.home() / ".grok"], cwd=folder), cwd=folder)
+    process = start_harness(sandboxed(command, "grok_bridge", [folder, harness_home() / ".grok"], cwd=folder), cwd=folder)
     try:
         stdout, stderr = process.communicate(timeout=HARNESS_SECS)
     except subprocess.TimeoutExpired:
@@ -2356,7 +2624,7 @@ def answer_grok(call, folder, state, delta):
         (folder / "prompt.txt").unlink(missing_ok=True)
     ended = time.time()
     message = parse_reply(json.dumps({"content": text, "tool_calls": stub_calls(folder)}), body)
-    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage})
+    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage}, pairing=pairing_of(call))
     record(call, state, delta, started, ended)
     state["grok_session"] = session or state.get("grok_session")
     save_state(folder, state)
@@ -2375,6 +2643,9 @@ COPILOT_ARG_BYTES = 120_000
 
 
 def copilot_home():
+    route = current_route()
+    if route and route.get("home"):
+        return harness_home() / ".copilot"
     return Path(os.environ.get("COPILOT_HOME") or Path.home() / ".copilot")
 
 
@@ -2458,7 +2729,7 @@ def answer_copilot(call, folder, state, delta):
         (folder / "prompt.txt").unlink(missing_ok=True)
     ended = time.time()
     message = parse_reply(json.dumps({"content": text, "tool_calls": stub_calls(folder)}), body)
-    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage})
+    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage}, pairing=pairing_of(call))
     record(call, state, delta, started, ended)
     state["copilot_session"] = session
     save_state(folder, state)
@@ -2482,9 +2753,23 @@ def cmd_auto(session):
     threading.Thread(target=reap_servers, daemon=True).start()
     threading.Thread(target=cleanup_scheduler, daemon=True).start()
     forks = fork_support()
-    # One thread per call, no cap: each call already holds its own harness process.
+    if not PAIRINGS:
+        sys.exit("not paired: run `harness-bridge.py pair URL CODE` with the code from the Models page")
+    routes = load_routes()
+    if routes and not LINUX and any(r["sandbox"] == "on" for r in routes) and not PERSONAL:
+        sys.exit("refusing to start: a sandboxed route cannot run without bubblewrap")
+
+    def serve(pairing):
+        # One long-poll thread and connection per pairing; one thread per call, no cap: each call
+        # already holds its own harness process.
+        CURRENT.pairing = pairing
+        while True:
+            threading.Thread(target=answer, args=(fetch(session, forks, pairing, routes),), daemon=True).start()
+
+    for pairing in PAIRINGS:
+        threading.Thread(target=serve, args=(pairing,), daemon=True).start()
     while True:
-        threading.Thread(target=answer, args=(fetch(session, forks),), daemon=True).start()
+        time.sleep(3600)
 
 
 def selftest():
@@ -2677,7 +2962,7 @@ def selftest():
     # Muse: a stand-in agent answers the handoff (a partial write first); the reply is posted.
     global post
     posted, real_post = [], post
-    post = lambda path, payload, timeout=60, url=None: posted.append((path, payload))
+    post = lambda path, payload, timeout=60, url=None, pairing=None: posted.append((path, payload))
     muse_call = {"id": "m", "session": "s", "provider": "muse_bridge", "body": body, "fetched_at": time.time(),
                  "owner_chat": True}
     reply = folder / "s" / "muse-inbox" / "m.reply.json"
@@ -2767,6 +3052,77 @@ def selftest():
     global SERVER_PASSWORD
     SERVER_PASSWORD = SERVER_PASSWORD or "selftest-master"
     assert password_for("/a") != password_for("/b") and password_for("/a") == password_for("/a")
+    # client.json: the older single pairing and the new list both parse; a pairing without a secret is refused.
+    old = parse_pairings({"url": "https://a/", "client_id": "c1", "secret": "x"})
+    assert old == [{"url": "https://a", "client_id": "c1", "secret": "x", "name": "", "label": ""}]
+    new = parse_pairings({"pairings": [{"url": "https://a", "client_id": "c1", "secret": "x", "name": "n"},
+                                       {"url": "https://a", "client_id": "c2", "secret": "y", "label": "personal"}]})
+    assert [p["client_id"] for p in new] == ["c1", "c2"] and new[1]["label"] == "personal" and parse_pairings({}) == []
+    for bad in ({"pairings": [{"url": "u", "client_id": "c"}]},):
+        try:
+            parse_pairings(bad)
+            raise AssertionError("pairing without a secret accepted")
+        except ValueError:
+            pass
+    written = folder / "client-test.json"
+    write_private(written, {"pairings": new})
+    assert parse_pairings(json.loads(written.read_text())) == new and (os.name == "nt" or written.stat().st_mode & 0o777 == 0o600)
+    # routes.json validation.
+    good = validate_routes([{"id": "oc-1", "provider": "opencode_bridge", "pairings": ["c1"], "agents": ["a_1"],
+                             "sandbox": "on"},
+                            {"id": "grok", "provider": "grok_bridge", "sandbox": "off-acknowledged", "home": "/h"}])
+    assert good[1]["pairings"] == "all" and good[1]["agents"] == [] and good[1]["home"] == "/h"
+    for bad in ({"id": "x y", "provider": "grok_bridge", "sandbox": "on"},
+                {"id": "x", "provider": "nope", "sandbox": "on"},
+                {"id": "x", "provider": "grok_bridge", "sandbox": "off"},
+                {"id": "x", "provider": "grok_bridge", "sandbox": "on", "pairings": "some"},
+                {"id": "x", "provider": "grok_bridge", "sandbox": "on", "agents": ["bad agent"]}):
+        try:
+            validate_routes([bad])
+            raise AssertionError(f"invalid route accepted: {bad}")
+        except ValueError:
+            pass
+    try:
+        validate_routes([good[0], good[0]])
+        raise AssertionError("duplicate route id accepted")
+    except ValueError:
+        pass
+    assert [r["id"] for r in routes_of({"client_id": "c2"}, good)] == ["grok"]
+    # A call names a route this pairing has, for its provider and (when listed) its agent; else refused.
+    call = {"provider": "opencode_bridge", "route": "oc-1", "agent_id": "a_1"}
+    assert route_for(call, good) == (good[0], None)
+    assert route_for({**call, "route": "missing"}, good)[1].startswith("unknown route")
+    assert "does not serve agent" in route_for({**call, "agent_id": "other"}, good)[1]
+    assert "serves opencode_bridge" in route_for({**call, "provider": "grok_bridge"}, good)[1]
+    assert route_for({"provider": "grok_bridge"}, good) == (good[1], None)  # older server: first of its provider
+    assert route_for({"provider": "codex_bridge"}, good) == (None, None)
+    # Per-route folders and sandbox modes.
+    saved = SANDBOX, PERSONAL
+    try:
+        SANDBOX, PERSONAL = "bwrap", False
+        assert confined(good) == ["opencode_bridge"]
+        CURRENT.route = good[1]
+        assert sessions_dir() == RUNTIME / "routes" / "grok" / "sessions" and harness_home() == Path("/h")
+        assert sandboxed(["x"], "grok_bridge") == ["x"] and may_answer({"provider": "grok_bridge"})
+        CURRENT.route = good[0]
+        assert opencode_dir() == RUNTIME / "routes" / "oc-1" / "opencode" and sandbox_active("opencode_bridge")
+    finally:
+        CURRENT.route = None
+        SANDBOX, PERSONAL = saved
+    assert sessions_dir() == SESSIONS
+    # The fixed per-OS install folder.
+    real_platform = sys.platform
+    try:
+        sys.platform = "linux"
+        assert install_dir(env={}, home="/u") == Path("/u/.local/share/webagent-bridge")
+        assert install_dir(env={"XDG_DATA_HOME": "/x"}, home="/u") == Path("/x/webagent-bridge")
+        sys.platform = "darwin"
+        assert install_dir(env={}, home="/u") == Path("/u/Library/Application Support/WebAgent Bridge")
+        sys.platform = "win32"
+        assert install_dir(env={"LOCALAPPDATA": "/L"}, home="/u") == Path("/L/WebAgent/Bridge")
+        assert install_dir(env={}, home="/u") == Path("/u/AppData/Local/WebAgent/Bridge")
+    finally:
+        sys.platform = real_platform
     print("selftest ok")
 
 
@@ -2814,13 +3170,22 @@ def cleanup_due(schedule, last, now):
     return False
 
 
+def chat_folders():
+    """(chat folder, its OpenCode work folder) for the default folders and every route's."""
+    roots = [(SESSIONS, OPENCODE_HOME)]
+    routes = RUNTIME / "routes"
+    if routes.is_dir():
+        roots += [(r / "sessions", r / "opencode") for r in sorted(routes.iterdir()) if r.is_dir()]
+    return [(chat, home) for sessions, home in roots if sessions.is_dir() for chat in sorted(sessions.iterdir())]
+
+
 def cleanup(dry_run=False):
     """Run the clean-up once; returns (and logs) what it removed and the sizes before and after."""
     settings = cleanup_settings()
     now = time.time()
     before = usage_report()["total_bytes"]
     removed, trimmed, sessions = [], 0, 0
-    for chat in sorted(SESSIONS.iterdir()) if SESSIONS.is_dir() else []:
+    for chat, opencode_home in chat_folders():
         if not chat.is_dir():
             continue
         with BUSY_LOCK:
@@ -2834,7 +3199,7 @@ def cleanup(dry_run=False):
             if dry_run:
                 continue
             for session in filter(None, ids):
-                sessions += delete_opencode_session(session, OPENCODE_HOME / chat.name)
+                sessions += delete_opencode_session(session, opencode_home / chat.name)
             # Codex keeps every thread in its own store; a removed chat's thread goes with it.
             if state.get("codex_session") and (Path(CODEX).exists() or shutil.which("codex")):
                 try:
@@ -2846,7 +3211,7 @@ def cleanup(dry_run=False):
             if project.is_dir():
                 sessions += len(list(project.glob("*.jsonl")))
                 shutil.rmtree(project, ignore_errors=True)
-            for path in (chat, OPENCODE_HOME / chat.name, OPENCODE_HOME / (chat.name + ".fork")):
+            for path in (chat, opencode_home / chat.name, opencode_home / (chat.name + ".fork")):
                 shutil.rmtree(path, ignore_errors=True)
             continue
         copies = sorted((chat / "requests").glob("*.json")) if (chat / "requests").is_dir() else []
@@ -2895,7 +3260,7 @@ def usage_report():
     """What this bridge keeps on this computer: its per-chat folders (saved request copies,
     extracted images, state) and the harnesses' own session stores."""
     chats, requests, images, other, idle = 0, 0, 0, 0, []
-    for chat in SESSIONS.iterdir() if SESSIONS.is_dir() else []:
+    for chat, _ in chat_folders():
         if not chat.is_dir():
             continue
         chats += 1
@@ -2949,6 +3314,222 @@ def cmd_usage(as_json=False):
         print(f"{key:28} {shown}")
 
 
+# Install, status and routes (one client per OS user per computer; see the SETUP GUIDE).
+SERVICE_NAME = "webagent-bridge.service"
+LAUNCHD_LABEL = "live.webagent.bridge"
+WINDOWS_TASK = "WebAgent Bridge"
+
+
+def cli_of(provider):
+    """The provider's CLI path when installed, "" for Muse (no CLI), None when missing."""
+    path = {"claude_bridge": shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude"),
+            "opencode_bridge": OPENCODE, "codex_bridge": CODEX, "antigravity_bridge": AGY,
+            "gemini_bridge": GEMINI, "grok_bridge": GROK, "copilot_bridge": COPILOT}.get(provider)
+    if path is None:
+        return ""
+    return path if Path(path).exists() or shutil.which(Path(path).name) else None
+
+
+def installed_script():
+    return install_dir() / "bin" / "harness-bridge.py"
+
+
+def service_files():
+    if LINUX:
+        config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        return config / "systemd" / "user" / SERVICE_NAME
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "LaunchAgents" / (LAUNCHD_LABEL + ".plist")
+    return None
+
+
+def run_quiet(command, timeout=30):
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return subprocess.CompletedProcess(command, 1, "", str(error))
+
+
+def service_state():
+    if LINUX:
+        if not shutil.which("systemctl"):
+            return "no systemctl"
+        active = run_quiet(["systemctl", "--user", "is-active", SERVICE_NAME]).stdout.strip()
+        enabled = run_quiet(["systemctl", "--user", "is-enabled", SERVICE_NAME]).stdout.strip()
+        return f"{active or 'unknown'} ({enabled or 'not installed'})"
+    if sys.platform == "darwin":
+        return "loaded" if run_quiet(["launchctl", "list", LAUNCHD_LABEL]).returncode == 0 else "not loaded"
+    if sys.platform.startswith("win"):
+        return "registered" if run_quiet(["schtasks", "/Query", "/TN", WINDOWS_TASK]).returncode == 0 else "not registered"
+    return "unsupported"
+
+
+def install_service(script):
+    """Register a user service running `auto` at login; idempotent. Returns what was done."""
+    python = sys.executable
+    if LINUX:
+        unit = service_files()
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        path = os.pathsep.join([str(Path.home() / ".local" / "bin"), str(Path.home() / ".opencode" / "bin"),
+                                "/usr/local/bin", "/usr/bin", "/bin"])
+        unit.write_text(f"""[Unit]
+Description=WebAgent harness bridge client
+After=network-online.target
+
+[Service]
+WorkingDirectory={script.parent.parent}
+ExecStart={python} -B {script} auto
+Environment=PATH={path}
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+""")
+        if not shutil.which("systemctl"):
+            return f"wrote {unit}; no systemctl here, start `{python} -B {script} auto` yourself"
+        run_quiet(["systemctl", "--user", "daemon-reload"])
+        done = run_quiet(["systemctl", "--user", "enable", "--now", SERVICE_NAME])
+        run_quiet(["systemctl", "--user", "restart", SERVICE_NAME])
+        return f"wrote {unit}; systemctl --user enable --now {SERVICE_NAME}: " + \
+            ("ok" if done.returncode == 0 else done.stderr.strip()[:200])
+    if sys.platform == "darwin":
+        plist = service_files()
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        log = script.parent.parent / "work" / "harness-bridge" / "service.log"
+        plist.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>{LAUNCHD_LABEL}</string>
+  <key>ProgramArguments</key><array><string>{python}</string><string>-B</string><string>{script}</string><string>auto</string></array>
+  <key>EnvironmentVariables</key><dict><key>PYTHONUNBUFFERED</key><string>1</string>
+    <key>PATH</key><string>{Path.home()}/.local/bin:{Path.home()}/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>{log}</string>
+  <key>StandardErrorPath</key><string>{log}</string>
+</dict></plist>
+""")
+        run_quiet(["launchctl", "unload", str(plist)])
+        done = run_quiet(["launchctl", "load", "-w", str(plist)])
+        return f"wrote {plist}; launchctl load: " + ("ok" if done.returncode == 0 else done.stderr.strip()[:200])
+    if sys.platform.startswith("win"):
+        pythonw = Path(python).with_name("pythonw.exe")
+        runner = pythonw if pythonw.exists() else Path(python)
+        done = run_quiet(["schtasks", "/Create", "/F", "/SC", "ONLOGON", "/RL", "LIMITED", "/TN", WINDOWS_TASK,
+                          "/TR", f'"{runner}" -B "{script}" auto'])
+        return f"Task Scheduler task {WINDOWS_TASK!r} at logon: " + \
+            ("ok" if done.returncode == 0 else (done.stderr or done.stdout).strip()[:200])
+    return f"no service support on {sys.platform}; run `{python} -B {script} auto` yourself"
+
+
+def cmd_install(service=True):
+    target_dir = install_dir()
+    for folder in (target_dir, target_dir / "bin", target_dir / "work", target_dir / "work" / "harness-bridge"):
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(folder, 0o700)
+    target = installed_script()
+    source = Path(__file__).resolve()
+    if source != target.resolve():
+        temp = target.with_name(target.name + ".tmp")
+        shutil.copyfile(source, temp)
+        os.chmod(temp, 0o700)
+        os.replace(temp, target)
+    print(f"installed {target}")
+    command = f"{sys.executable} -B {target} auto"
+    print("service: " + (install_service(target) if service else f"skipped; run `{command}` to serve calls"))
+    print(f"next: `{sys.executable} {target} status`, `pair`, `add-route`")
+
+
+def cmd_status():
+    target = installed_script()
+    digest_of = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()[:12] if path.exists() else None
+    bwrap = shutil.which("bwrap") if LINUX else None
+    try:
+        routes, routes_error = load_routes(), None
+    except (ValueError, OSError) as error:
+        routes, routes_error = [], str(error)
+    print(json.dumps({
+        "installed": target.exists(), "install_path": str(target), "running_from": str(Path(__file__).resolve()),
+        "state": str(ROOT), "version": VERSION, "file_sha256": digest_of(Path(__file__).resolve()),
+        "installed_sha256": digest_of(target), "platform": sys.platform,
+        "pairings": [{"url": p["url"], "client_id": p["client_id"], "name": p["name"], "label": p["label"]}
+                     for p in PAIRINGS],
+        "routes": routes, **({"routes_error": routes_error} if routes_error else {}),
+        "service": service_state(),
+        "sandbox": {"available": bool(bwrap), "bwrap": bwrap,
+                    "note": "bubblewrap (Linux only); `selftest` runs the real probe" if LINUX else
+                            "no sandbox on this OS: routes need --no-sandbox-acknowledged"},
+    }, indent=1))
+
+
+def cmd_add_route(rid, provider, pairings, agents, home, acknowledged):
+    if not ID_RE.fullmatch(rid or ""):
+        sys.exit("route id must match [A-Za-z0-9_-]{1,64}")
+    if provider not in HARNESS_NAMES:
+        sys.exit(f"unknown provider {provider!r}; one of {', '.join(HARNESS_NAMES)}")
+    for agent in agents:
+        if not ID_RE.fullmatch(agent):
+            sys.exit(f"agent id must match [A-Za-z0-9_-]{{1,64}}: {agent!r}")
+    known = {p["client_id"] for p in PAIRINGS}
+    for client in pairings:
+        if client not in known:
+            sys.exit(f"no pairing {client}; `status` lists them")
+    if cli_of(provider) is None:
+        sys.exit(f"the CLI for {provider} is not installed on this computer; install it and sign in first")
+    routes = load_routes()
+    if any(r["id"] == rid for r in routes):
+        sys.exit(f"route {rid} exists; `remove-route {rid}` first")
+    if acknowledged:
+        print(NO_SANDBOX_WARNING, file=sys.stderr)
+        sandbox = "off-acknowledged"
+    elif LINUX and shutil.which("bwrap"):
+        sandbox = "on"
+    else:
+        sys.exit("no sandbox here (" + ("bubblewrap is not installed" if LINUX else f"none on {sys.platform}") +
+                 "). Re-run with --no-sandbox-acknowledged only after telling the user: " + NO_SANDBOX_WARNING)
+    route = {"id": rid, "provider": provider, "pairings": pairings or "all", "agents": agents, "sandbox": sandbox}
+    if home:
+        route["home"] = str(Path(home).expanduser().resolve())
+    write_private(ROUTES_FILE, validate_routes(routes + [route]))
+    print(json.dumps(route))
+    if sandbox == "on" and provider not in SANDBOXED:
+        print(f"note: {provider} is never sandboxed by this script, so this route answers only the link owner's "
+              "own chats", file=sys.stderr)
+    print("restart the service (or `auto`) to use it", file=sys.stderr)
+
+
+def cmd_remove_route(rid):
+    routes = load_routes()
+    kept = [r for r in routes if r["id"] != rid]
+    if len(kept) == len(routes):
+        sys.exit(f"no route {rid}")
+    write_private(ROUTES_FILE, kept)
+    print(f"removed route {rid}; restart the service (or `auto`) to apply it")
+
+
+def options(args, flags, repeated=(), switches=()):
+    """Parse --flag VALUE options; exits on anything unknown."""
+    found = {name: [] for name in repeated}
+    found.update({name: False for name in switches})
+    index = 0
+    while index < len(args):
+        name = args[index]
+        if name in switches:
+            found[name] = True
+            index += 1
+        elif (name in flags or name in repeated) and index + 1 < len(args):
+            if name in repeated:
+                found[name].append(args[index + 1])
+            else:
+                found[name] = args[index + 1]
+            index += 2
+        else:
+            sys.exit(f"unexpected argument {name!r}\n" + __doc__)
+    return found
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     session = None
@@ -2956,8 +3537,23 @@ if __name__ == "__main__":
         index = args.index("--session")
         session = args[index + 1]
         del args[index:index + 2]
-    if args[:1] == ["pair"] and len(args) in (3, 5) and (len(args) == 3 or args[3] == "--name"):
-        cmd_pair(args[1], args[2], args[4] if len(args) == 5 else "")
+    if args[:1] == ["pair"] and len(args) >= 3:
+        found = options(args[3:], ("--name", "--label"))
+        cmd_pair(args[1], args[2], found.get("--name", ""), found.get("--label", ""))
+    elif args[:1] == ["unpair"] and len(args) == 2:
+        cmd_unpair(args[1])
+    elif args[:1] == ["install"] and args[1:] in ([], ["--no-service"]):
+        cmd_install(service=args[1:] != ["--no-service"])
+    elif args == ["status"]:
+        cmd_status()
+    elif args[:1] == ["add-route"] and len(args) >= 2:
+        found = options(args[2:], ("--provider", "--home"), ("--pairing", "--agent"), ("--no-sandbox-acknowledged",))
+        cmd_add_route(args[1], found.get("--provider"), found["--pairing"], found["--agent"], found.get("--home"),
+                      found["--no-sandbox-acknowledged"])
+    elif args[:1] == ["remove-route"] and len(args) == 2:
+        cmd_remove_route(args[1])
+    elif args == ["routes"]:
+        print(json.dumps(load_routes(), indent=1))
     elif args[:1] == ["next"]:
         cmd_next(session)
     elif args[:1] == ["reply"] and len(args) == 3:
