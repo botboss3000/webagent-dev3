@@ -5,20 +5,22 @@
    Pages that still write this markup by hand get the same look from these class names. */
 
 /* One height for every control (switch box, fields, stepper, choice rows), set by the dropdown. */
-:root { --ctl-h: 36px; }
+/* Every control takes a 36px row; the fields inside are drawn 30px tall (the dropdown's
+   height) with 3px above and below making up the row. */
+:root { --ctl-h: 36px; --ctl-field-h: 30px; }
 /* No browser tap flash on any control primitive; the controls draw their own states. */
 .ac-input, .ac-num-step, .conn-toggle-wrap, .ctl-choice, .ac-btn { -webkit-tap-highlight-color: transparent; }
 
 /* ── Text field and dropdown ── */
-.ac-input { height: var(--ctl-h); width: 100%; padding: 9px 12px; background: var(--bg-base, var(--bg-0)); border: var(--border-width) solid var(--border); border-radius: 6px; color: var(--fg-1, var(--fg-1)); font-size: 13px; font-family: inherit; box-sizing: border-box; transition: border-color 0.15s; }
+.ac-input { height: var(--ctl-field-h); margin-block: calc((var(--ctl-h) - var(--ctl-field-h)) / 2); width: 100%; padding: 0 12px; background: var(--bg-base, var(--bg-0)); border: var(--border-width) solid var(--border); border-radius: 6px; color: var(--fg-1, var(--fg-1)); font-size: 13px; font-family: inherit; box-sizing: border-box; transition: border-color 0.15s; }
 .ac-input:focus { outline: none; border-color: var(--accent); }
-.ac-input-sm { height: auto; padding: 6px 9px; font-size: 12px; }
+.ac-input-sm { padding: 0 9px; font-size: 12px; }
 body.light-mode .ac-input { background: var(--bg-1); border-color: var(--border-strong); color: var(--fg-1); }
 body.light-mode .ac-input:focus { border-color: var(--brand); }
 
 /* ── Number stepper: a back and forward arrow inside the field, the value centred between ── */
-.ac-num-stepper { position: relative; display: inline-flex; height: var(--ctl-h); align-items: center; }
-.ac-num-stepper > input.ac-config-num { width: 100%; box-sizing: border-box; text-align: center; padding-left: 20px; padding-right: 20px; }
+.ac-num-stepper { position: relative; display: inline-flex; height: var(--ctl-field-h); margin-block: calc((var(--ctl-h) - var(--ctl-field-h)) / 2); align-items: center; }
+.ac-num-stepper > input.ac-config-num { width: 100%; box-sizing: border-box; height: 100%; margin: 0; text-align: center; padding-left: 20px; padding-right: 20px; }
 /* The arrows replace the browser's own spin buttons. */
 .ac-config-num::-webkit-inner-spin-button, .ac-config-num::-webkit-outer-spin-button { -webkit-appearance: none; appearance: none; margin: 0; }
 .ac-config-num { -moz-appearance: textfield; appearance: textfield; }
@@ -33,10 +35,10 @@ body.light-mode .ac-input:focus { border-color: var(--brand); }
 /* ── On/off switch: a label wrapping a hidden checkbox and the drawn track ── */
 .conn-toggle-wrap { position: relative; display: inline-flex; min-height: var(--ctl-h); align-items: center; cursor: pointer; flex-shrink: 0; }
 .conn-toggle { position: absolute; opacity: 0; width: 0; height: 0; }
-.conn-toggle-track { display: block; width: 36px; height: 20px; background: var(--border-soft); border-radius: 10px; border: var(--border-width) solid var(--border); position: relative; transition: background 0.2s, border-color 0.2s; }
-.conn-toggle-track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; background: var(--fg-3); border-radius: 50%; transition: left 0.2s, background 0.2s; }
+.conn-toggle-track { display: block; width: 42px; height: 24px; background: var(--border-soft); border-radius: 12px; border: var(--border-width) solid var(--border); position: relative; transition: background 0.2s, border-color 0.2s; }
+.conn-toggle-track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; background: var(--fg-3); border-radius: 50%; transition: left 0.2s, background 0.2s; }
 .conn-toggle:checked + .conn-toggle-track { background: rgba(var(--brand-rgb), 0.4); border-color: var(--accent); }
-.conn-toggle:checked + .conn-toggle-track::after { left: 18px; background: var(--accent); }
+.conn-toggle:checked + .conn-toggle-track::after { left: 20px; background: var(--accent); }
 
 /* ── Choice rows: one shared card, one row per option, the hint beside the title
    (it wraps under only when the row is too narrow); the picked row is tinted ── */
