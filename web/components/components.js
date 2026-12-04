@@ -161,6 +161,7 @@ export const chatComponents = [
   { id: 'attach', title: 'Attach', summary: 'The plus that adds files and media to the message.', js: 'controls/attach/attach.js', css: 'composer/composer.css' },
   { id: 'input', title: 'Message input', summary: 'The composer\'s text field; behaviour comes from config.', js: 'controls/input/input.js', css: 'controls/input/input.css' },
   { id: 'mode', title: 'Mode', summary: 'The chat mode picker button and its list.', js: 'controls/mode/mode.js', css: 'controls/mode/mode.css' },
+  { id: 'context-summary', title: 'Context summary', summary: 'The ring that fills with the share of the model\'s context this session has used.', js: 'controls/context-summary/context-summary.js', css: 'composer/composer.css' },
   { id: 'sidebar', title: 'Sidebar (chat control)', summary: 'The shared sidebar button, placeable by id in any header cell.', js: 'controls/sidebar/sidebar.js' },
   { id: 'more', title: 'More', summary: 'The header ellipsis that opens the session details shelf.', js: 'controls/more/more.js', css: 'controls/more/more.css' },
   { id: 'session-title', title: 'Session title', summary: 'The header control that names the open session and opens the session shelf.', js: 'controls/session-title/session-title.js', css: 'controls/session-title/session-title.css' },

@@ -12,6 +12,7 @@ const CONTROLS = {
   input: () => import('../controls/input/input.js'),
   attach: () => import('../controls/attach/attach.js'),
   mode: () => import('../controls/mode/mode.js'),
+  'context-summary': () => import('../controls/context-summary/context-summary.js'),
   stop: () => import('../controls/stop/stop.js'),
   mic: () => import('../controls/mic/mic.js'),
   send: () => import('../controls/send/send.js'),

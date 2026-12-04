@@ -18,7 +18,7 @@
     "active": {
       "rows": {
         "1": { "left": [], "center": ["input"], "right": [] },
-        "2": { "left": ["attach", "mode"], "center": [], "right": ["stop", "mic", "send"] },
+        "2": { "left": ["attach", "mode", "context-summary"], "center": [], "right": ["stop", "mic", "send"] },
         "3": { "left": [], "center": [], "right": [] }
       }
     },
