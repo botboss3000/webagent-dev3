@@ -3486,6 +3486,7 @@ impl<
                     schemas: ordered_schemas,
                     extra_json_bytes,
                     contributions_projected,
+                    instruction_parts,
                 } = projection;
                 gate_schemas = ordered_schemas;
                 context_accounting.projection_extra_bytes = extra_json_bytes;
@@ -4423,9 +4424,15 @@ impl<
                 run["attempt"] =
                     json!(run["attempt"].as_u64().expect("run counters are numbers") + 1);
                 run["context_assembly_report"] = report;
+                // The context panel's split of the instructions (content-free kinds and sizes).
+                run["context_assembly_report"]["instruction_parts"] = json!(instruction_parts
+                    .iter()
+                    .map(|(kind, bytes)| json!({"kind":kind,"bytes":bytes}))
+                    .collect::<Vec<_>>());
                 run["dispatch_mode"] =
                     json!({"execution_mode":mode["execution_mode"],"revision":mode["revision"]});
-                run["context_controls"] = json!({"trigger_tokens":compaction_config.trigger_tokens,"tail_tokens":compaction_config.tail_tokens,"characters_per_token":compaction_config.characters_per_token,"bytes_per_token":compaction_config.bytes_per_token});
+                run["context_controls"] = json!({"trigger_tokens":compaction_config.trigger_tokens,"tail_tokens":compaction_config.tail_tokens,"characters_per_token":compaction_config.characters_per_token,"bytes_per_token":compaction_config.bytes_per_token,
+                    "output_reserve_tokens":output_reserve,"context_tokens":context_tokens});
                 // Pair this request's size with the usage its reply reports (see bytes_per_token).
                 run["token_calibration"] = json!({"model":selection.model,"envelope_bytes":envelope_bytes,
                     "reported_calls":run["usage"]["reported_calls"].as_u64().unwrap_or(0)});

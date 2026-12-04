@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
 use webagent_assets_contracts::{Operation, Plan, Request, State};
-use webagent_capability_contracts::{Guidance, PrepareRequest, PreparedCapability};
+use webagent_capability_contracts::{Guidance, GuidanceKind, PrepareRequest, PreparedCapability};
 use webagent_provider_contracts::ProfileV1;
 
 pub struct Working {
@@ -16,6 +16,8 @@ pub struct Working {
     pub schemas: Vec<Value>,
     pub extra_json_bytes: usize,
     pub contributions_projected: bool,
+    /// Kind and byte size of each part of `instructions` + `guidance`, in order.
+    pub instruction_parts: Vec<(String, usize)>,
 }
 
 /// Normalize only identity fields from trusted native producers; old hashes never pin guidance.
@@ -352,6 +354,26 @@ pub async fn project_context(
         .collect::<Vec<_>>()
         .join("");
     guidance.push_str(&cap.temporary_menu);
+    // Content-free sizes of the instructions' parts in order, for the context panel.
+    let mut parts = vec![("prompt", cap.main.len())];
+    for id in &definitions {
+        let kind = match cap.definitions.iter().find(|d| &d.id == id).map(|d| d.kind) {
+            Some(GuidanceKind::Ability | GuidanceKind::Tool) => "ability_guidance",
+            Some(_) => "skills",
+            None if id.starts_with("main-notes") => "main_notes",
+            None if id.starts_with("session-tasks") => "task_list",
+            None => "other",
+        };
+        parts.push((kind, bodies[id].len()));
+    }
+    parts.push(("skill_menu", cap.temporary_menu.len()));
+    let mut instruction_parts: Vec<(String, usize)> = Vec::new();
+    for (kind, bytes) in parts.into_iter().filter(|(_, bytes)| *bytes > 0) {
+        match instruction_parts.last_mut() {
+            Some(last) if last.0 == kind => last.1 += bytes,
+            _ => instruction_parts.push((kind.into(), bytes)),
+        }
+    }
     // The call's notes follow the history as one message, for this call only, so the cached
     // instructions and history stay unchanged.
     let mut input = history.to_vec();
@@ -368,6 +390,7 @@ pub async fn project_context(
         schemas,
         extra_json_bytes,
         contributions_projected: true,
+        instruction_parts,
     })
 }
 #[cfg(test)]

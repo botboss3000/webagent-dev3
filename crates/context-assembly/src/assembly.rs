@@ -130,6 +130,12 @@ pub fn prepare_incremental<'a>(
                 })
             })
             .collect::<Result<Vec<_>>>()?,
+        // Reuses the cached per-item sizes; nothing is serialized again.
+        history_layout: context_compaction::history_layout(
+            request.history,
+            state.measurements().0,
+            request.compaction,
+        ),
     };
     Ok(Prepared::Ready(Envelope {
         input: request.history,

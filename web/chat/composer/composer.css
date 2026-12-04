@@ -168,9 +168,9 @@
 }
 
 /* Context summary: a ring that fills with the session's used context (controls/context-summary). */
-.composer-btn-context-summary { cursor: default; }
+.composer-btn-context-summary { cursor: pointer; }
 .composer-btn-context-summary .context-ring-track,
-.composer-btn-context-summary .context-ring-fill { fill: none; stroke-width: 3; }
+.composer-btn-context-summary .context-ring-fill { fill: none; stroke-width: 1.75; }
 .composer-btn-context-summary .context-ring-track { stroke: currentColor; opacity: 0.18; }
 .composer-btn-context-summary .context-ring-fill { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 0.4s cubic-bezier(0.22, 1, 0.36, 1); }
 .composer-btn-context-summary.is-high .context-ring-fill { stroke: var(--danger); }

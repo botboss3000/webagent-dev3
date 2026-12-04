@@ -2,7 +2,7 @@
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 /// The external JSON owns app defaults and safety limits; Identity may override history thresholds.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -527,6 +527,65 @@ pub fn leading_blocks(input: &[Value], config: &Config) -> usize {
     summary_blocks(input, config)
         .last()
         .map_or(0, |last| last + 1)
+}
+
+/// One run of adjacent history items of the same kind, in request order, for the context
+/// panel. Content-free: a kind, a byte count and whether it sits after the summary blocks.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Segment {
+    pub kind: String,
+    pub bytes: usize,
+    pub tail: bool,
+}
+
+/// Lay out `input` as segments: each summary block on its own, and the rows a fold kept ahead
+/// of it and everything after the blocks grouped by tool (`skill`, `main_notes`, `task_list`,
+/// `mode`), the rest as `history`. `sizes` are the accounting's per-item JSON sizes, so this
+/// pass serializes nothing.
+pub fn history_layout(input: &[Value], sizes: &[usize], config: &Config) -> Vec<Segment> {
+    let leading = leading_blocks(input, config);
+    let mut names = HashMap::new();
+    let mut segments: Vec<Segment> = Vec::new();
+    for (index, item) in input.iter().enumerate() {
+        let name = if item["type"] == "function_call" {
+            let name = item["name"].as_str().unwrap_or("");
+            if let Some(id) = call_id(item) {
+                names.insert(id, name);
+            }
+            name
+        } else if item["type"] == "function_call_output" {
+            call_id(item)
+                .and_then(|id| names.get(id).copied())
+                .unwrap_or("")
+        } else {
+            ""
+        };
+        let kind = if index < leading && is_summary(item, config) {
+            "summary"
+        } else {
+            match name {
+                "load_skill" => "skill",
+                "main_notes_read" | "main_notes_write" => "main_notes",
+                "task_list_read" | "task_list_write" => "task_list",
+                "set_execution_mode" => "mode",
+                _ => "history",
+            }
+        };
+        let tail = index >= leading;
+        // Each item after the first adds its separating comma.
+        let bytes = sizes.get(index).copied().unwrap_or(0) + usize::from(index > 0);
+        match segments.last_mut() {
+            Some(last) if kind != "summary" && last.kind == kind && last.tail == tail => {
+                last.bytes += bytes
+            }
+            _ => segments.push(Segment {
+                kind: kind.into(),
+                bytes,
+                tail,
+            }),
+        }
+    }
+    segments
 }
 
 /// Require usable exchange identities before treating a tool call or result as a safe boundary.
@@ -1460,6 +1519,42 @@ mod tests {
         assert!(parsed.validate().is_err());
         parsed.output_tokens = Some(1_000_001);
         assert!(parsed.validate().is_err());
+    }
+
+    /// The layout keeps each block apart, groups a fold's kept rows by tool and marks the tail.
+    #[test]
+    fn history_layout_places_blocks_rows_and_tail_skills() {
+        let config: super::Config = serde_json::from_value(json!({
+            "schema_version": 1, "trigger_tokens": 10000, "tail_tokens": 40, "summary_tokens": 20,
+            "characters_per_token": 4, "summary_reserve_bytes": 300, "max_source_bytes": 9000,
+            "max_summary_bytes": 300, "summary_prefix": "S:", "active_summary_prefix": "A:",
+            "summary_prompt": "Summarize under {summary_characters} characters. Conversation JSON: {source}"
+        }))
+        .unwrap();
+        let input = [
+            json!({"type":"function_call","call_id":"a","name":"load_skill"}),
+            json!({"type":"function_call_output","call_id":"a","output":"x"}),
+            json!({"role":"user","content":"S: one"}),
+            json!({"role":"user","content":"S: two"}),
+            json!({"role":"user","content":"hi"}),
+            json!({"type":"function_call","call_id":"b","name":"load_skill"}),
+            json!({"type":"function_call_output","call_id":"b","output":"y"}),
+        ];
+        let layout = super::history_layout(&input, &[10; 7], &config);
+        let kinds: Vec<_> = layout
+            .iter()
+            .map(|s| (s.kind.as_str(), s.bytes, s.tail))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("skill", 21, false),
+                ("summary", 11, false),
+                ("summary", 11, false),
+                ("history", 11, true),
+                ("skill", 22, true)
+            ]
+        );
     }
 
     /// A summary call has a time limit: ten minutes when the policy omits it, 30 s to an hour.

@@ -107,6 +107,15 @@ envelope still cannot fit, it stops with a clear error instead of retrying.
 The configured allowance is per agent and model (Models page → the model's row →
 Compaction → Output allowance; edited as the model draft and applied by Publish).
 
+**Context panel (built).** Each call's stored size report also carries the request's layout,
+content-free: `instruction_parts` (prompt, ability guidance, skills, Main Notes, task list,
+skill menu, in order, from the projection) and `history_layout` (each summary block, the rows a
+fold kept ahead of it and the verbatim tail, with loaded skills, notes and mode rows marked;
+built from the accounting's cached item sizes). `context_controls` adds the call's
+`output_reserve_tokens` and the model's `context_tokens`. Only `GET /sessions/{id}/usage`
+returns it (`latest.context_layout`), so the composer's context ring fetches it when its panel
+opens; the run snapshots stream only the totals.
+
 **Per-call limits (built, per-model compaction phase 2).** Each call's policy is the app file
 (`config/context/context-compaction.json`), the agent-wide settings of the Model page's
 Context compaction card, and the running model's row on that page: its trigger, ceiling,

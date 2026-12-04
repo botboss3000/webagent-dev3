@@ -115,6 +115,9 @@ pub struct Report {
     pub history: HistoryReport,
     pub overlays: Vec<Overlay>,
     pub schemas: Vec<Schema>,
+    /// The history in request order, for the context panel (see `history_layout`).
+    #[serde(default)]
+    pub history_layout: Vec<context_compaction::Segment>,
 }
 /// Keep existing base/slot ordering when pinning a run's prompt.
 pub fn pinned_instructions(base: &str, slots: &[Value]) -> Result<String> {

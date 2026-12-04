@@ -1,0 +1,39 @@
+/* Context panel: the popover the composer's context ring opens (context-summary.js). A stacked bar
+   of the newest call's context in request order, a legend grouped by where each part sits, and
+   Compact now. Colours are theme tokens mixed per kind so both themes keep contrast. */
+.context-panel { display: flex; flex-direction: column; gap: 10px; padding: 8px 8px 4px; }
+.context-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--fg-2); }
+.context-panel-title { font-size: var(--font-body); font-weight: 600; color: var(--fg-1); }
+
+.context-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: color-mix(in oklab, var(--fg-1) 8%, transparent); margin-top: 8px; }
+.context-seg { flex: 0 0 auto; min-width: 2px; box-shadow: inset -1px 0 0 var(--bg-elev, var(--bg-0)); }
+.context-seg.is-reserved, .context-swatch.is-reserved {
+  background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--accent) 45%, transparent) 0 2px, transparent 2px 5px); }
+
+.context-legend { display: grid; gap: 2px; margin-top: 4px; }
+.context-legend-group { margin-top: 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: var(--fg-2); }
+.context-legend-row { display: grid; grid-template-columns: 10px 1fr auto 46px; align-items: center; gap: 8px; font-size: 12px; line-height: 1.6; }
+.context-legend-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.context-legend-value, .context-legend-share { text-align: right; font-variant-numeric: tabular-nums; color: var(--fg-2); }
+.context-swatch { width: 10px; height: 10px; border-radius: 3px; }
+
+/* One colour per kind; a folded (kept-ahead) copy of a kind is lighter. */
+.context-panel .is-tools { background: color-mix(in oklab, var(--fg-1) 45%, transparent); }
+.context-panel .is-prompt { background: oklch(0.6 0.15 255); }
+.context-panel .is-ability_guidance { background: oklch(0.7 0.1 230); }
+.context-panel .is-skills, .context-panel .is-skill { background: oklch(0.65 0.16 150); }
+.context-panel .is-main_notes { background: oklch(0.72 0.15 75); }
+.context-panel .is-task_list { background: oklch(0.68 0.16 40); }
+.context-panel .is-skill_menu { background: oklch(0.75 0.08 150); }
+.context-panel .is-other, .context-panel .is-mode { background: oklch(0.65 0.12 300); }
+.context-panel .is-summary { background: oklch(0.55 0.18 320); }
+.context-panel .is-history { background: var(--accent); }
+.context-panel .is-per_step { background: oklch(0.7 0.12 190); }
+.context-seg.is-folded, .context-swatch.is-folded { opacity: 0.6; }
+
+.context-compact { appearance: none; margin-top: 6px; padding: 10px 12px; border: 1px solid color-mix(in oklab, var(--fg-1) 14%, transparent); border-radius: 14px;
+  background: none; color: var(--fg-1); font: inherit; font-weight: 600; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background 0.15s ease, border-color 0.15s ease; }
+.context-compact:hover, .context-compact:focus-visible { background: var(--bg-tint); border-color: color-mix(in oklab, var(--fg-1) 24%, transparent); outline: none; }
+.context-compact:active { background: color-mix(in oklab, var(--accent) 14%, transparent); }
+.context-compact:disabled { opacity: 0.6; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .context-compact { transition: none; } }

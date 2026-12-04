@@ -74,6 +74,47 @@ async fn choices(app: &App, sid: &str) -> Result<Value, ApiError> {
         "execution_modes":modes,"confirm_auto_mode":chat.confirm_auto_mode}),
     )
 }
+/// The newest call's context in request order for the context panel: tool schemas, each
+/// part of the instructions, the history segments and the call-only guidance message. Only
+/// known kinds and byte counts leave the stored report; null before any measured call.
+fn context_layout(report: &Value) -> Value {
+    const KINDS: [&str; 11] = [
+        "prompt",
+        "ability_guidance",
+        "skills",
+        "main_notes",
+        "task_list",
+        "skill_menu",
+        "other",
+        "skill",
+        "summary",
+        "mode",
+        "history",
+    ];
+    let Some(schemas) = report["schemas_json_bytes"].as_u64() else {
+        return Value::Null;
+    };
+    let parts = |field: &str| -> Vec<Value> {
+        report[field]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|part| {
+                let kind = part["kind"].as_str().filter(|kind| KINDS.contains(kind))?;
+                let bytes = part["bytes"].as_u64()?;
+                let tail = part["tail"].as_bool().unwrap_or(false);
+                Some(json!({"kind":kind,"bytes":bytes,"tail":tail}))
+            })
+            .take(512)
+            .collect()
+    };
+    json!({"schemas_bytes":schemas,
+        "instruction_bytes":report["instruction_json_bytes"].as_u64(),
+        "instructions":parts("instruction_parts"),
+        "history_bytes":report["history_json_bytes"].as_u64(),
+        "history":parts("history_layout"),
+        "per_step_bytes":report["projection_extra_bytes"].as_u64()})
+}
 pub(crate) async fn chat_usage_get(State(app): State<App>, Path(sid): Path<String>) -> Api {
     let totals = usage::public(
         &app.store
@@ -83,9 +124,13 @@ pub(crate) async fn chat_usage_get(State(app): State<App>, Path(sid): Path<Strin
     );
     // Only the newest run is shown, so only its view is read and decrypted.
     let views = app.store.newest_run_view(&sid).await?;
+    let layout = views.as_ref().map_or(Value::Null, |view| {
+        context_layout(&view["context_assembly_report"])
+    });
     let runs = public_runs(&app, views.into_iter().collect()).await?;
     let latest=runs.first().map(|run|json!({"id":run["id"],"status":run["status"],"error":run["error"],"model":run["model"],
-        "context_summary":run["context_summary"],"context_controls":run["context_controls"],"usage":run["usage"],"compactions":run["compactions"]}));
+        "context_summary":run["context_summary"],"context_controls":run["context_controls"],"usage":run["usage"],"compactions":run["compactions"],
+        "context_layout":layout}));
     Ok(Json(json!({"usage":totals,"latest":latest})))
 }
 pub(crate) async fn chat_controls_get(State(app): State<App>, Path(sid): Path<String>) -> Api {
