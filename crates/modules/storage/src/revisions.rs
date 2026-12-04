@@ -961,6 +961,7 @@ pub struct ApplicationParts {
 /// handling.
 pub async fn application_parts(
     app: &SqlitePool,
+    models: &SqlitePool,
     caller: &str,
     agent: &str,
     sid: &str,
@@ -972,9 +973,7 @@ pub async fn application_parts(
             (SELECT instance FROM account_instance WHERE user_id=?1) AS caller_instance,
             (SELECT instance FROM account_instance WHERE user_id=d.owner_id) AS owner_instance,
             EXISTS(SELECT 1 FROM shared_participants WHERE session_id=?3 AND user_id=?1)
-                AS participant,
-            (SELECT revision FROM plain_revisions WHERE name='model_catalog') AS model_catalog,
-            (SELECT revision FROM plain_revisions WHERE name='platform_catalog') AS platform
+                AS participant
         FROM (SELECT 1) LEFT JOIN agent_directory d ON d.id=?2",
     )
     .bind(caller)
@@ -986,10 +985,11 @@ pub async fn application_parts(
         return ApplicationParts {
             principals: principals(app, caller, agent).await,
             participant: shared_participant(app, sid, caller).await,
-            model_catalog: model_catalog(app).await,
-            platform: platform_catalog(app).await,
+            model_catalog: model_catalog(models).await,
+            platform: platform_catalog(models).await,
         };
     };
+    let (model_catalog, platform) = model_parts(models).await;
     let principals = (|| {
         Some(Principals {
             owner_id: row.try_get::<Option<String>, _>("owner_id").ok()??,
@@ -1005,12 +1005,27 @@ pub async fn application_parts(
             .try_get::<i64, _>("participant")
             .ok()
             .map(|found| found != 0),
-        model_catalog: row
-            .try_get::<Option<i64>, _>("model_catalog")
-            .ok()
-            .flatten(),
-        platform: row.try_get::<Option<i64>, _>("platform").ok().flatten(),
+        model_catalog,
+        platform,
     }
+}
+
+/// The model catalog's and the platform roster's plain revisions, from the Model Catalog
+/// database in one statement; each `None` when unreadable (read as changed).
+pub async fn model_parts(models: &SqlitePool) -> (Option<i64>, Option<i64>) {
+    let Ok(row) = sqlx::query(
+        "SELECT (SELECT revision FROM plain_revisions WHERE name='model_catalog') AS model_catalog,
+            (SELECT revision FROM plain_revisions WHERE name='platform_catalog') AS platform",
+    )
+    .fetch_one(models)
+    .await
+    else {
+        return (None, None);
+    };
+    (
+        row.try_get::<Option<i64>, _>("model_catalog").ok().flatten(),
+        row.try_get::<Option<i64>, _>("platform").ok().flatten(),
+    )
 }
 
 /// [`session`] and [`session_header`] together. While the stored header was checked at the

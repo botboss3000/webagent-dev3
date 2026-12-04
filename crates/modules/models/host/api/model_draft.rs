@@ -566,7 +566,7 @@ mod tests {
             .await
             .unwrap();
         sqlx::query("DELETE FROM docs WHERE key='model_selection:compaction_from_system:v1'")
-            .execute(&app.store.app_pool)
+            .execute(&app.store.models_pool)
             .await
             .unwrap();
         let repository = app.store.models_repository();

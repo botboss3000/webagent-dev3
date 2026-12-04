@@ -49,6 +49,8 @@ pub async fn migrate_legacy_split<C: ScopedCodec>(
                 let key: String = row.get("key");
                 last_key = Some(key.clone());
                 if key == MARKER { continue; }
+                // Model records start fresh in the Model Catalog database (2026-12-04).
+                if crate::routing::is_model_key(&key) { continue; }
                 let raw: Vec<u8> = row.get("value");
                 let mut value = codec.unseal(&raw)?;
                 if key.starts_with("session:") && value["checkpoint_input"].is_null() {

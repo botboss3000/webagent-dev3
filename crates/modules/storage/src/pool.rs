@@ -1247,3 +1247,19 @@ mod registry_tests {
         assert_eq!(states.len(), 1000);
     }
 }
+
+/// Open the Model Catalog's database: `docs`, its own audit `events` (catalog changes record
+/// who changed what there, beside the records), the `plain_revisions` counters of the catalog
+/// and the platform roster, and its data key.
+pub async fn open_models_pool(
+    path: &Path,
+    codec: &crate::codec::Codec,
+) -> Result<(SqlitePool, crate::codec::ModelCipher)> {
+    let pool = open_pool(path, false, false).await?;
+    sqlx::query("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, kind TEXT NOT NULL, payload BLOB NOT NULL)")
+        .execute(&pool)
+        .await?;
+    crate::revisions::install_app(&pool).await?;
+    let cipher = crate::codec::initialize_model_key(&pool, codec, "catalog").await?;
+    Ok((pool, cipher))
+}

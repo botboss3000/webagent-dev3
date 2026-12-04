@@ -217,7 +217,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         use sqlx::Row;
         let row = sqlx::query("SELECT value FROM docs WHERE key=?")
             .bind(KEY)
-            .fetch_optional(self.app_pool)
+            .fetch_optional(self.models_pool())
             .await?;
         let Some(row) = row else {
             return Ok(None);
@@ -237,7 +237,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         if !webagent_access::valid_id(actor) {
             bail!("Invalid platform catalog actor");
         }
-        let mut tx = self.app_pool.begin().await?;
+        let mut tx = self.models_pool().begin().await?;
         // Take SQLite's write reservation even for first creation.
         sqlx::query("UPDATE docs SET value=value WHERE key=?")
             .bind(KEY)
@@ -333,7 +333,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         {
             bail!("Invalid platform credential input");
         }
-        let mut tx = self.app_pool.begin().await?;
+        let mut tx = self.models_pool().begin().await?;
         sqlx::query("UPDATE docs SET value=value WHERE key=?")
             .bind(KEY)
             .execute(&mut *tx)
@@ -396,7 +396,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         }
         let row = sqlx::query("SELECT value FROM docs WHERE key=?")
             .bind(format!("platform_credential:v1:{}", entry.id))
-            .fetch_optional(self.app_pool)
+            .fetch_optional(self.models_pool())
             .await?
             .ok_or_else(|| anyhow::anyhow!("Platform credential unavailable"))?;
         let credential: Credential =
@@ -440,7 +440,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         }
         let row = sqlx::query("SELECT value FROM docs WHERE key=?")
             .bind(format!("platform_credential:v1:{}", entry.id))
-            .fetch_optional(self.app_pool)
+            .fetch_optional(self.models_pool())
             .await?
             .ok_or_else(|| anyhow::anyhow!("Platform credential unavailable"))?;
         let credential: Credential =
@@ -464,7 +464,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         }
         let row = sqlx::query("SELECT value FROM docs WHERE key=?")
             .bind(format!("platform_credential:v1:{}", entry.id))
-            .fetch_optional(self.app_pool)
+            .fetch_optional(self.models_pool())
             .await?;
         let Some(row) = row else { return Ok(false) };
         let credential: Credential =

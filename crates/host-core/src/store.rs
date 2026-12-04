@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::sync::RwLock;
 use webagent_storage::cache::ContextCache;
-use webagent_storage::codec::{AgentCipher, AgentKeys, Codec};
+use webagent_storage::codec::{AgentCipher, AgentKeys, Codec, ModelCipher};
 use webagent_storage::pool::UserPlane;
 use webagent_storage::routing::Planes;
 
@@ -24,6 +24,9 @@ pub struct StoreCore {
     pub app_pool: SqlitePool,
     pub pool: SqlitePool,
     pub agent_pool: SqlitePool,
+    /// The Model Catalog's own database (`db/models.db`) and its data key.
+    pub models_pool: SqlitePool,
+    pub models_cipher: ModelCipher,
     /// Shared administrator review log (`diagnostics/agent-review.db`). Evidence only.
     pub review_pool: SqlitePool,
     pub root: PathBuf,
@@ -86,6 +89,8 @@ impl StoreCore {
             self.seal_agent(value)
         } else if std::ptr::eq(pool, &self.pool) {
             self.encode_user_record(value)
+        } else if std::ptr::eq(pool, &self.models_pool) {
+            self.models_cipher.seal(value)
         } else {
             self.seal(value)
         }
@@ -101,6 +106,9 @@ impl StoreCore {
     pub fn unseal(&self, data: &[u8]) -> Result<Value> {
         if webagent_storage::codec::is_agent_envelope(data) {
             return self.unseal_agent(data);
+        }
+        if webagent_storage::codec::is_model_envelope(data) {
+            return self.models_cipher.unseal(data);
         }
         self.codec.unseal_for(&self.root, &self.user_id, data)
     }
@@ -150,6 +158,7 @@ impl StoreCore {
             application: &self.app_pool,
             user: &self.pool,
             agent: &self.agent_pool,
+            models: &self.models_pool,
         }
     }
 

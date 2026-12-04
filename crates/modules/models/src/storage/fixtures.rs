@@ -46,6 +46,16 @@ impl RecordCodec for Storage {
     }
 }
 impl RuntimeStorage for Storage {
+    // The fixture keeps model records beside the application ones, under its one key.
+    fn models_pool(&self) -> &SqlitePool {
+        &self.app
+    }
+    fn models_seal(&self, value: &Value) -> Result<Vec<u8>> {
+        self.seal(value)
+    }
+    fn models_unseal(&self, data: &[u8]) -> Result<Value> {
+        self.unseal(data)
+    }
     fn credential_get<'a>(
         &'a self,
         key: &'a str,

@@ -9,6 +9,8 @@ pub trait ScopedStorage:
 {
     fn user_pool(&self) -> &SqlitePool;
     fn application_pool(&self) -> &SqlitePool;
+    /// The Model Catalog database (`db/models.db`).
+    fn models_pool(&self) -> &SqlitePool;
     fn agent_id(&self) -> &str;
     fn configure_cache(&self, contexts: usize);
     fn for_user<'a>(&'a self, user: &'a str) -> impl Future<Output = Result<Self>> + Send + 'a;

@@ -34,8 +34,15 @@ pub async fn store_core(root: &Path, user: &str) -> StoreCore {
     webagent_notifications::schema(&pool, webagent_notifications::Plane::User)
         .await
         .expect("fixture staging tables");
+    let codec = Codec::new(&[7; 32]).expect("fixture key");
+    let (models_pool, models_cipher) =
+        webagent_storage::pool::open_models_pool(&root.join("models.db"), &codec)
+            .await
+            .expect("fixture models database");
     StoreCore {
         app_pool,
+        models_pool,
+        models_cipher,
         pool,
         agent_pool,
         review_pool: open("review.db", false, false).await,
@@ -44,7 +51,7 @@ pub async fn store_core(root: &Path, user: &str) -> StoreCore {
         agent_id: "shared_default".to_owned(),
         user_states: Arc::default(),
         agent_states: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
-        codec: Codec::new(&[7; 32]).expect("fixture key"),
+        codec,
         agent_cipher: None,
         agent_keys: AgentKeys::default(),
         context_cache: Arc::new(Mutex::new(ContextCache::new(16))),

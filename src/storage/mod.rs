@@ -209,9 +209,28 @@ impl Store {
         let mut agent_states = HashMap::new();
         agent_states.insert("shared_default".to_owned(), shared_agent_pool.clone());
         let review_pool = review::open_review_pool(root).await?;
+        let app_pool = open_pool(&root.join("db/app.db"), true, false).await?;
+        // The Model Catalog's own database: catalog, platform roster, model keys and the
+        // catalog's bridge link, sealed with its own data key and counted by the same
+        // `plain_revisions` triggers app.db used to carry.
+        let (models_pool, models_cipher) =
+            webagent_storage::pool::open_models_pool(&root.join("db/models.db"), &codec).await?;
+        // Model records left in app.db by earlier releases are dropped, not moved (fresh start,
+        // user decision 2026-12-04); nothing reads them there any more.
+        sqlx::query(
+            "DELETE FROM docs WHERE key GLOB 'model_selection:*' OR key GLOB 'platform_catalog:*'
+                OR key GLOB 'platform_credential:*' OR key GLOB 'harness_bridge_platform:*'
+                OR key GLOB 'provider_credential:*' OR key='provider_tokens'
+                OR key GLOB 'credential:*' OR key GLOB 'account_models:*'
+                OR key GLOB 'model_adoption:*' OR key GLOB 'receipt:model-adoption:*'",
+        )
+        .execute(&app_pool)
+        .await?;
         let mut store = Self {
             core: StoreCore {
-                app_pool: open_pool(&root.join("db/app.db"), true, false).await?,
+                app_pool,
+                models_pool,
+                models_cipher,
                 pool: admin_state.pool.clone(),
                 agent_pool: shared_agent_pool,
                 review_pool,
@@ -386,6 +405,8 @@ impl Store {
         let handle = Self {
             core: StoreCore {
                 app_pool: self.app_pool.clone(),
+                models_pool: self.models_pool.clone(),
+                models_cipher: self.models_cipher.clone(),
                 pool: state.pool,
                 agent_pool: self.agent_pool.clone(),
                 review_pool: self.review_pool.clone(),
@@ -464,6 +485,8 @@ impl Store {
         let mut view = Self {
             core: StoreCore {
                 app_pool: self.app_pool.clone(),
+                models_pool: self.models_pool.clone(),
+                models_cipher: self.models_cipher.clone(),
                 pool: self.pool.clone(),
                 agent_pool: pool,
                 review_pool: self.review_pool.clone(),
@@ -4091,7 +4114,7 @@ mod admin_storage_policy_tests {
         store.put("credential:fixture", &value).await.unwrap();
         let secret: Vec<u8> =
             sqlx::query_scalar("SELECT value FROM docs WHERE key='credential:fixture'")
-                .fetch_one(&store.app_pool)
+                .fetch_one(&store.models_pool)
                 .await
                 .unwrap();
         assert!(serde_json::from_slice::<Value>(&secret).is_err());
@@ -4197,6 +4220,15 @@ impl Store {
 }
 
 impl webagent_models::storage::RuntimeStorage for Store {
+    fn models_pool(&self) -> &SqlitePool {
+        &self.models_pool
+    }
+    fn models_seal(&self, value: &Value) -> Result<Vec<u8>> {
+        self.models_cipher.seal(value)
+    }
+    fn models_unseal(&self, data: &[u8]) -> Result<Value> {
+        self.models_cipher.unseal(data)
+    }
     fn credential_get<'a>(
         &'a self,
         key: &'a str,

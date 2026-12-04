@@ -2,17 +2,36 @@
 use anyhow::{anyhow, Result};
 use sqlx::SqlitePool;
 
-/// The three storage authorities.
+/// The storage authorities.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Plane {
     Application,
     User,
     Agent,
+    /// The Model Catalog's own database (`db/models.db`), sealed with its own key.
+    Models,
+}
+
+/// Whether `key` is a Model Catalog record: the catalog, the platform roster and its keys,
+/// the catalog's bridge link, and the model connections' credentials.
+pub fn is_model_key(key: &str) -> bool {
+    key.starts_with("model_selection:")
+        || key.starts_with("platform_catalog:")
+        || key.starts_with("platform_credential:")
+        || key.starts_with("harness_bridge_platform:")
+        || key.starts_with("provider_credential:")
+        || key == "provider_tokens"
+        || key.starts_with("credential:")
+        || key.starts_with("account_models:")
+        || key.starts_with("model_adoption:")
+        || key.starts_with("receipt:model-adoption:")
 }
 
 /// Route each known namespace to its user, agent or application authority; conversation assets stay user-owned.
 pub fn plane_for(key: &str) -> Plane {
-    if key.starts_with("agent:") || key.starts_with("agent_abilities:") {
+    if is_model_key(key) {
+        Plane::Models
+    } else if key.starts_with("agent:") || key.starts_with("agent_abilities:") {
         Plane::Agent
     } else if key == "migration:conversation_privacy_v1"
         || key.starts_with("module_state:")
@@ -143,6 +162,7 @@ pub struct Planes<'a> {
     pub application: &'a SqlitePool,
     pub user: &'a SqlitePool,
     pub agent: &'a SqlitePool,
+    pub models: &'a SqlitePool,
 }
 
 impl<'a> Planes<'a> {
@@ -152,6 +172,7 @@ impl<'a> Planes<'a> {
             Plane::Agent => self.agent,
             Plane::User => self.user,
             Plane::Application => self.application,
+            Plane::Models => self.models,
         }
     }
 }
@@ -176,5 +197,23 @@ mod tests {
         ] {
             assert_eq!(plane_for(key), Plane::User, "{key}");
         }
+    }
+
+    /// Catalog records and connection keys live in the Model Catalog database, never app.db.
+    #[test]
+    fn model_records_route_to_the_model_catalog_database() {
+        for key in [
+            "model_selection:catalog:v1",
+            "platform_catalog:v1",
+            "platform_credential:v1:e",
+            "harness_bridge_platform:grok_bridge",
+            "provider_credential:x",
+            "provider_tokens",
+        ] {
+            assert_eq!(plane_for(key), Plane::Models, "{key}");
+        }
+        assert_eq!(plane_for("agent:a:model_roster:h"), Plane::Agent);
+        assert_eq!(plane_for("session:s"), Plane::User);
+        assert_eq!(plane_for("agent_directory"), Plane::Application);
     }
 }

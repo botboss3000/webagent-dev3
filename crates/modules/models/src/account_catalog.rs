@@ -146,7 +146,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         }
         let row = sqlx::query("SELECT value FROM docs WHERE key=?")
             .bind(format!("account_models:v1:{user}"))
-            .fetch_optional(self.app_pool)
+            .fetch_optional(self.models_pool())
             .await?;
         let preferences: Preferences = match row {
             Some(row) => serde_json::from_value(self.unseal(&row.get::<Vec<u8>, _>("value"))?)?,
@@ -234,7 +234,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             bail!("Model choice is not available to this account");
         }
         let key = format!("account_models:v1:{user}");
-        let mut tx = self.app_pool.begin().await?;
+        let mut tx = self.models_pool().begin().await?;
         sqlx::query("UPDATE docs SET value=value WHERE key=?")
             .bind(&key)
             .execute(&mut *tx)
@@ -268,7 +268,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             .strip_prefix("byo:")
             .ok_or_else(|| anyhow::anyhow!("Invalid BYO source"))?;
         let catalog_key = "model_selection:catalog:v1";
-        let mut tx = self.app_pool.begin().await?;
+        let mut tx = self.models_pool().begin().await?;
         sqlx::query("UPDATE docs SET value=value WHERE key=?")
             .bind(catalog_key)
             .execute(&mut *tx)
@@ -407,7 +407,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                 }
                 let row = sqlx::query("SELECT value FROM docs WHERE key=?")
                     .bind(format!("model_adoption:v1:{agent}:{id}"))
-                    .fetch_optional(self.app_pool)
+                    .fetch_optional(self.models_pool())
                     .await?;
                 if let Some(row) = row {
                     let value = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
@@ -505,7 +505,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         );
         let digest = webagent_configuration::digest(&serde_json::to_value(input)?);
         let catalog_key = "model_selection:catalog:v1";
-        let mut tx = self.app_pool.begin().await?;
+        let mut tx = self.models_pool().begin().await?;
         sqlx::query("UPDATE docs SET value=value WHERE key=?")
             .bind(catalog_key)
             .execute(&mut *tx)

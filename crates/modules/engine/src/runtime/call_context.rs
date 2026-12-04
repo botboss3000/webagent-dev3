@@ -122,6 +122,7 @@ impl<
         let agent = AgentMetadata::for_agent(records, agent_id).await.ok();
         let mut vector = super::revision_shadow::RevisionVector::read(
             records.application_pool(),
+            records.models_pool(),
             records.user_pool(),
             agent
                 .as_ref()

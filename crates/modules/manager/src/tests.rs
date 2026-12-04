@@ -380,6 +380,15 @@ mod independent_runtime_io {
         }
     }
     impl RuntimeStorage for Storage {
+        fn models_pool(&self) -> &sqlx::SqlitePool {
+            &self.app
+        }
+        fn models_seal(&self, value: &Value) -> Result<Vec<u8>> {
+            self.seal(value)
+        }
+        fn models_unseal(&self, data: &[u8]) -> Result<Value> {
+            RecordCodec::unseal(self, data)
+        }
         async fn credential_get<'a>(&'a self, key: &'a str) -> Result<Option<Value>> {
             let bytes: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
                 .bind(key)

@@ -207,7 +207,7 @@ impl<C: RuntimeStorage> Repository<'_, C> {
             .tail_tokens
             .unwrap_or(defaults.tail_tokens)
             .saturating_add(settings.summary_tokens.unwrap_or(defaults.summary_tokens));
-        let mut tx = self.app_pool.begin().await?;
+        let mut tx = self.models_pool().begin().await?;
         sqlx::query("UPDATE docs SET value=value WHERE key=?")
             .bind(CATALOG_KEY)
             .execute(&mut *tx)
@@ -360,12 +360,12 @@ impl<C: RuntimeStorage> Repository<'_, C> {
         // Once recorded, skip the catalog write lock: it would advance the catalog revision.
         let recorded: Option<i64> = sqlx::query_scalar("SELECT 1 FROM docs WHERE key=?")
             .bind(COMPACTION_COPY_KEY)
-            .fetch_optional(self.app_pool)
+            .fetch_optional(self.models_pool())
             .await?;
         if recorded.is_some() {
             return Ok(());
         }
-        let mut tx = self.app_pool.begin().await?;
+        let mut tx = self.models_pool().begin().await?;
         sqlx::query("UPDATE docs SET value=value WHERE key=?")
             .bind(CATALOG_KEY)
             .execute(&mut *tx)

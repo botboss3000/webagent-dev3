@@ -354,6 +354,9 @@ impl webagent_engine::runtime::ports::ScopedStorage for Store {
     fn application_pool(&self) -> &SqlitePool {
         &self.app_pool
     }
+    fn models_pool(&self) -> &SqlitePool {
+        &self.models_pool
+    }
     fn agent_id(&self) -> &str {
         &self.agent_id
     }

@@ -107,7 +107,7 @@ impl<C: RuntimeStorage> Repository<'_, C> {
         self.appoint_compaction_from_system().await
     }
     async fn stage_unversioned_catalog(&self) -> Result<()> {
-        let mut tx = self.app_pool.begin().await?;
+        let mut tx = self.models_pool().begin().await?;
         sqlx::query("UPDATE docs SET value=value WHERE key=?")
             .bind(KEY)
             .execute(&mut *tx)

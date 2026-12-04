@@ -236,7 +236,7 @@ mod tests {
             .is_err());
         let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
             .bind(CATALOG_KEY)
-            .fetch_one(&store.app_pool)
+            .fetch_one(&store.models_pool)
             .await
             .unwrap();
         assert!(!raw
@@ -252,6 +252,7 @@ mod tests {
         assert_eq!(updated.entries["a"].revision, 2);
         assert_eq!(updated.entries["b"].revision, 1);
         store.app_pool.close().await;
+        store.models_pool.close().await;
         store.pool.close().await;
         store.agent_pool.close().await;
         let reopened = crate::store::Store::open(root.path()).await.unwrap();

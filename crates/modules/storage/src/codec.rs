@@ -414,3 +414,111 @@ pub async fn initialize_agent_key(
     tx.commit().await?;
     Ok(cipher)
 }
+
+const MODEL_ENVELOPE: &[u8] = b"WAMODEL1";
+
+/// Whether `data` was sealed by a [`ModelCipher`].
+pub fn is_model_envelope(data: &[u8]) -> bool {
+    data.starts_with(MODEL_ENVELOPE)
+}
+
+/// The random data key of one model database (the Model Catalog's `db/models.db`). The
+/// database's scope is bound as associated data, so a record copied into another model
+/// database, or into an agent's, does not open.
+#[derive(Clone)]
+pub struct ModelCipher {
+    key: Arc<Aes256Gcm>,
+    scope: Arc<str>,
+}
+
+impl ModelCipher {
+    /// Seal a value under this database's key and scope.
+    pub fn seal(&self, value: &Value) -> Result<Vec<u8>> {
+        let mut nonce = [0; 12];
+        rand::thread_rng().fill_bytes(&mut nonce);
+        let mut result = MODEL_ENVELOPE.to_vec();
+        result.extend(nonce);
+        result.extend(
+            self.key
+                .encrypt(
+                    Nonce::from_slice(&nonce),
+                    Payload {
+                        msg: &serde_json::to_vec(value)?,
+                        aad: self.scope.as_bytes(),
+                    },
+                )
+                .map_err(|_| anyhow!("Model record encryption failed"))?,
+        );
+        Ok(result)
+    }
+    /// Authenticate a model envelope against this key and scope.
+    pub fn unseal(&self, data: &[u8]) -> Result<Value> {
+        if data.len() < 36 || !is_model_envelope(data) {
+            return Err(anyhow!("Invalid model record envelope"));
+        }
+        let plain = self
+            .key
+            .decrypt(
+                Nonce::from_slice(&data[8..20]),
+                Payload {
+                    msg: &data[20..],
+                    aad: self.scope.as_bytes(),
+                },
+            )
+            .map_err(|_| anyhow!("Model record authentication failed"))?;
+        Ok(serde_json::from_slice(&plain)?)
+    }
+}
+
+/// Load a model database's data key from its own `model_key_envelope` row, wrapped by the
+/// master key, or create it on the database's first open. A database that already holds
+/// model records but lost its envelope is refused rather than given a new key.
+pub async fn initialize_model_key(
+    pool: &SqlitePool,
+    codec: &Codec,
+    scope: &str,
+) -> Result<ModelCipher> {
+    sqlx::query("CREATE TABLE IF NOT EXISTS model_key_envelope(id INTEGER PRIMARY KEY CHECK(id=1),envelope BLOB NOT NULL)")
+        .execute(pool).await?;
+    let mut tx = pool.begin().await?;
+    // Take the write lock first, so two processes opening a new database make one key.
+    sqlx::query("DELETE FROM model_key_envelope WHERE 0")
+        .execute(&mut *tx)
+        .await?;
+    let envelope: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT envelope FROM model_key_envelope WHERE id=1")
+            .fetch_optional(&mut *tx)
+            .await?;
+    let key: Vec<u8> = match envelope {
+        Some(bytes) => {
+            let value = codec.unseal(&bytes)?;
+            if value["version"] != 1 || value["scope"] != scope {
+                return Err(anyhow!("Model key identity mismatch"));
+            }
+            serde_json::from_value(value["key"].clone())?
+        }
+        None => {
+            let sealed: Option<i64> = sqlx::query_scalar(
+                "SELECT 1 FROM docs WHERE substr(value,1,8)=? LIMIT 1",
+            )
+            .bind(MODEL_ENVELOPE)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if sealed.is_some() {
+                return Err(anyhow!("Model key missing for existing encrypted data"));
+            }
+            let mut key = vec![0; 32];
+            rand::thread_rng().fill_bytes(&mut key);
+            sqlx::query("INSERT INTO model_key_envelope VALUES(1,?)")
+                .bind(codec.seal(&json!({"version":1,"scope":scope,"key":key}))?)
+                .execute(&mut *tx)
+                .await?;
+            key
+        }
+    };
+    tx.commit().await?;
+    Ok(ModelCipher {
+        key: Arc::new(Aes256Gcm::new_from_slice(&key).map_err(|_| anyhow!("Invalid model key"))?),
+        scope: Arc::from(scope),
+    })
+}

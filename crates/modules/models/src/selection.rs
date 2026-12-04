@@ -314,7 +314,7 @@ const CATALOG_KEY: &str = "model_selection:catalog:v1";
 impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
     pub async fn model_catalog(&self) -> Result<Catalog> {
         use sqlx::Row;
-        let mut connection = self.app_pool.acquire().await?;
+        let mut connection = self.models_pool().acquire().await?;
         self.read_catalog_connection(&mut connection).await
     }
 
@@ -333,7 +333,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         }
         let catalog = &catalog;
         catalog.validate()?;
-        let mut tx = self.app_pool.begin().await?;
+        let mut tx = self.models_pool().begin().await?;
         sqlx::query("UPDATE docs SET value=value WHERE key=?")
             .bind(CATALOG_KEY)
             .execute(&mut *tx)
@@ -408,7 +408,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
     /// to drop an agent's record. Returns the saved catalog, or `None` when nothing named the
     /// agent (no write, no new revision).
     pub async fn remove_agent_from_catalog(&self, agent: &str) -> Result<Option<Catalog>> {
-        let mut tx = self.app_pool.begin().await?;
+        let mut tx = self.models_pool().begin().await?;
         sqlx::query("UPDATE docs SET value=value WHERE key=?")
             .bind(CATALOG_KEY)
             .execute(&mut *tx)

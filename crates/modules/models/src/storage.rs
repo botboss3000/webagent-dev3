@@ -26,6 +26,11 @@ pub trait RuntimeStorage: RecordCodec + Clone + Send + Sync + 'static {
         &'a self,
         user: &'a str,
     ) -> impl Future<Output = Result<SqlitePool>> + Send + 'a;
+    /// The Model Catalog's own database (`db/models.db`).
+    fn models_pool(&self) -> &SqlitePool;
+    /// Seal and open records of the Model Catalog database with its own key.
+    fn models_seal(&self, value: &Value) -> Result<Vec<u8>>;
+    fn models_unseal(&self, data: &[u8]) -> Result<Value>;
     /// One decoded document from the named agent's own database, read as that agent.
     fn agent_document<'a>(
         &'a self,
@@ -68,11 +73,15 @@ impl<'a, C: RuntimeStorage> Repository<'a, C> {
             storage,
         }
     }
+    /// Model records live in the Model Catalog database under its own key.
     pub(crate) fn seal(&self, value: &Value) -> Result<Vec<u8>> {
-        self.storage.seal(value)
+        self.storage.models_seal(value)
     }
     pub(crate) fn unseal(&self, value: &[u8]) -> Result<Value> {
-        self.storage.unseal(value)
+        self.storage.models_unseal(value)
+    }
+    pub(crate) fn models_pool(&self) -> &SqlitePool {
+        self.storage.models_pool()
     }
     pub(crate) fn access(&self) -> AccessRepository<'_, C> {
         AccessRepository::new(

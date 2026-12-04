@@ -947,7 +947,7 @@ async fn the_application_parts_equal_the_separate_reads_in_one_statement() {
     // No tables yet: the one statement fails and every part is read on its own, as before.
     for (caller, agent, sid) in cases {
         assert_eq!(
-            application_parts(&app, caller, agent, sid).await,
+            application_parts(&app, &app, caller, agent, sid).await,
             separate_application_parts(&app, caller, agent, sid).await
         );
     }
@@ -960,7 +960,7 @@ async fn the_application_parts_equal_the_separate_reads_in_one_statement() {
     // Owner account missing, then instances installed, then complete.
     for (caller, agent, sid) in cases {
         assert_eq!(
-            application_parts(&app, caller, agent, sid).await,
+            application_parts(&app, &app, caller, agent, sid).await,
             separate_application_parts(&app, caller, agent, sid).await
         );
     }
@@ -968,22 +968,23 @@ async fn the_application_parts_equal_the_separate_reads_in_one_statement() {
     run(&app, "INSERT INTO user_accounts VALUES('owner',7)").await;
     for (caller, agent, sid) in cases {
         assert_eq!(
-            application_parts(&app, caller, agent, sid).await,
+            application_parts(&app, &app, caller, agent, sid).await,
             separate_application_parts(&app, caller, agent, sid).await
         );
     }
-    let complete = application_parts(&app, "caller", "a", "s").await;
+    let complete = application_parts(&app, &app, "caller", "a", "s").await;
     assert!(complete.principals.is_some());
     assert_eq!(complete.participant, Some(true));
     assert!(complete.model_catalog.is_some() && complete.platform.is_some());
-    // One statement where the separate reads take four.
+    // One statement per database (app.db, then the Model Catalog's models.db) where the
+    // separate reads take four.
     let (counted, counter) = counted_pool(root.path(), "app.db").await;
     taken(counter);
     assert_eq!(
-        application_parts(&counted, "caller", "a", "s").await,
+        application_parts(&counted, &counted, "caller", "a", "s").await,
         complete
     );
-    assert_eq!(taken(counter), 1);
+    assert_eq!(taken(counter), 2);
     separate_application_parts(&counted, "caller", "a", "s").await;
     assert_eq!(taken(counter), 4);
 }
