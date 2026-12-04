@@ -32,7 +32,9 @@ function _fitSaveOverlay(container, ov) {
   ov.style.top = top - box.top - container.clientTop + 'px';
   ov.style.width = right - left + 'px';
   ov.style.height = bottom - top + 'px';
-  ov.style.borderRadius = getComputedStyle(shapes[0]).borderRadius;
+  // A wrapper such as the stepper is unrounded; its drawn field inside carries the radius.
+  const rounded = [shapes[0], ...shapes[0].querySelectorAll('*')].find(el => parseFloat(getComputedStyle(el).borderTopLeftRadius) > 0);
+  ov.style.borderRadius = rounded ? getComputedStyle(rounded).borderRadius : '';
 }
 
 // Minimum time the spinner stays visible, so even an instant save/failure shows
