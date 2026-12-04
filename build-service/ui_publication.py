@@ -701,7 +701,7 @@ class UIPublication:
             if not self.broker.runner.checkout_matches(before,job.get("changed_paths",())):raise ValueError("Checkout effects need reconciliation")
         else:
             host_only=job["operation"]=="host_service_deploy"and job.get("hot_assets")and job.get("publication_policy_version")==1
-            if not host_only and(job["operation"]!="ui_deploy"or any(not path.startswith(("v3/ui/","v3/web/"))for path in job.get("changed_paths",()))):raise ValueError("Only retained-runtime UI or installed-host activation can be restored")
+            if not host_only and(job["operation"]!="ui_deploy"or any(not path.startswith(("v3/ui/","v3/web/","v3/tools/"))for path in job.get("changed_paths",()))):raise ValueError("Only retained-runtime UI or installed-host activation can be restored")
             # A retry may observe the pointer already restored by this same durable intent.
             if active!=job["job_id"]and not(previous and active==predecessor):raise ValueError("Active pointer advanced; use a compensating release")
             if not legacy:self.release.verify_publication(self.assets/"releases"/job["job_id"],job["job_id"],job["inputs_sha256"])
@@ -751,7 +751,7 @@ class UIPublication:
             merged,changed=self.release.compensating_candidate(before,after,snapshot,target.get("changed_paths",()),self.validate)
             current=self.release.entries(snapshot,self.validate);wanted=self.release.entries(merged,self.validate);patches=[]
             for path in changed:
-                if not path.startswith(("v3/ui/","v3/web/")):raise ValueError("Only UI source can use this rollback preview")
+                if not path.startswith(("v3/ui/","v3/web/","v3/tools/")):raise ValueError("Only UI source can use this rollback preview")
                 old=current.get(path);new=wanted.get(path)
                 if old==new:continue
                 logical=path.removeprefix("v3/")

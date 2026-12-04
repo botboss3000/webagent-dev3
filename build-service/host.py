@@ -130,13 +130,16 @@ BRIDGE_SOCKET = Path(CONFIG["runtime_root"])/"python.sock"
 BRIDGE_WORKSPACE = "94c353d5-70bd-44b2-9af0-757c4a979fc9"
 CONTEXT = (
     "v3/Dockerfile", "v3/Cargo.toml", "v3/Cargo.lock", "v3/build.rs", "v3/.gitignore",
-    "v3/src", "v3/crates", "v3/services/system-monitoring", "v3/ui", "v3/web", "v3/plugins/engine", "v3/abilities", "v3/plugins/gates",
+    "v3/src", "v3/crates", "v3/services/system-monitoring", "v3/ui", "v3/web", "v3/tools", "v3/plugins/engine", "v3/abilities", "v3/plugins/gates",
     "v3/sandbox.py", "v3/live-files.json", "v3/rustfmt.toml", "v3/tests",
     "v3/README.md", "v3/docs", "v3/deploy.sh", "v3/config", "v3/build-service")
 UI_SOURCE_PREFIX = "v3/ui/"
 # The new UI, built beside ui/ and served at /web/; it releases, tests and rolls back like ui/.
 WEB_SOURCE_PREFIX = "v3/web/"
 UI_SOURCE_PREFIXES = (UI_SOURCE_PREFIX, WEB_SOURCE_PREFIX)
+# Downloadable tools the app serves from a route (the harness bridge client); they release on
+# the no-compile lane like web/, but are not UI: no fixture tests and not served as /web files.
+TOOLS_SOURCE_PREFIX = "v3/tools/"
 # Folders only a signed-in administrator is served (compared lower-cased).
 ADMINISTRATOR_UI_PREFIXES = (UI_SOURCE_PREFIX + "main-panel/administrator/", WEB_SOURCE_PREFIX + "admin/")
 def checked_git_modes(patch):
@@ -160,7 +163,7 @@ def checked_git_modes(patch):
     return "".join(out)
 
 ABILITY_ROOTS=("v3/abilities/",)
-OPTIONAL_CONTEXT={"v3/abilities","v3/web"}
+OPTIONAL_CONTEXT={"v3/abilities","v3/web","v3/tools"}
 def ability_rest(path):
     """The ability root a path is under and the path below it, or (None, None)."""
     root=next((r for r in ABILITY_ROOTS if path.startswith(r)),None)
@@ -219,7 +222,7 @@ def native_package_migration(path,baseline):
     return declaration.get("readiness")in("ready","partial")or declaration.get("kind")in("virtual_core","service")or bool(declaration.get("required_module"))
 HOT_OPERATIONS={"ui_deploy","index_deploy","plugin_deploy"}
 # Limit no-compile publication to UI assets and ability metadata paths.
-def hot_source_path(path):return path.startswith(UI_SOURCE_PREFIXES)or ability_asset_path(path) or (path.startswith("v3/config/") and path.endswith(".json")) or path=="v3/src/engine/tools/administrator-schemas.json" or path=="v3/tests/test_codebase_plugin.py"
+def hot_source_path(path):return path.startswith(UI_SOURCE_PREFIXES)or path.startswith(TOOLS_SOURCE_PREFIX)or ability_asset_path(path) or (path.startswith("v3/config/") and path.endswith(".json")) or path=="v3/src/engine/tools/administrator-schemas.json" or path=="v3/tests/test_codebase_plugin.py"
 
 ASSET_ROOT = STATE / "ui-assets"
 TARGETS = (CONFIG["api_container"], CONFIG["loop_container"])
@@ -1052,7 +1055,7 @@ def prepare_new_source_files(files):
 MAX_TEXT_EDITS = 20
 
 # The top-level folders and files of a task tree that source listing shows.
-SOURCE_LIST_DIRS = frozenset({"crates", "src", "abilities", "plugins", "tests", "ui", "web", "docs",
+SOURCE_LIST_DIRS = frozenset({"crates", "src", "abilities", "plugins", "tests", "ui", "web", "tools", "docs",
                               "config", "build-service"})
 SOURCE_LIST_FILES = frozenset({"Cargo.toml", "Cargo.lock", "build.rs", "Dockerfile", ".gitignore",
                                "README.md", "deploy.sh", "sandbox.py", "live-files.json",
@@ -1188,7 +1191,7 @@ def inspect_source_patch_corrected(root, patch):
     allowed_files = {"Cargo.toml", "Cargo.lock", "build.rs", "Dockerfile",
                      ".gitignore", "README.md", "deploy.sh",
                      "sandbox.py", "live-files.json", "rustfmt.toml"}
-    allowed_dirs = {"crates", "src", "abilities", "plugins", "tests", "ui", "web", "docs", "config", "build-service"}
+    allowed_dirs = {"crates", "src", "abilities", "plugins", "tests", "ui", "web", "tools", "docs", "config", "build-service"}
     for record in records:
         fields = record.split(b"\t", 2)
         binary = len(fields) == 3 and fields[:2] == [b"-", b"-"]
@@ -7532,7 +7535,7 @@ class Broker:
                 matches = []
                 scanned = skipped = 0
                 # A path narrows the walk to one file or folder; otherwise every source folder.
-                folders = (scope,) if scope else ("src", "crates", "abilities", "plugins", "tests", "ui", "web", "docs", "config", "build-service")
+                folders = (scope,) if scope else ("src", "crates", "abilities", "plugins", "tests", "ui", "web", "tools", "docs", "config", "build-service")
                 for folder in folders:
                     top = source
                     for part in folder.split("/"):

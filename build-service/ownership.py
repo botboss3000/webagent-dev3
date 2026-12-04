@@ -197,7 +197,7 @@ class Components:
             elif path.startswith("services/system-monitoring/"):output.add("module:service:system-monitoring")
             elif path.startswith(("ui/","web/")):
                 if not self.ui_file_reservations:output.add("module:"+parts[0]+":"+(parts[1]if len(parts)>1 else"shell"))
-            elif path.startswith("docs/")or(path.startswith("config/")and path.endswith(".json")):output.add("module:asset:"+path)
+            elif path.startswith(("docs/","tools/"))or(path.startswith("config/")and path.endswith(".json")):output.add("module:asset:"+path)
             # Shared build files (Cargo.toml/lock, build.rs, Dockerfile, ...) and unknown paths fence only each other.
             else:output.add("module:workspace")
         return sorted(output)

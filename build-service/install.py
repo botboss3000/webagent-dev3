@@ -405,7 +405,7 @@ def snapshot_context(context):
                 # Preserve archive names while reading V3 from its independent root.
                 inspection = name in INSPECTION_CONTEXT
                 source = V3 / name.removeprefix("v3/")
-                if name in {"v3/build-service","v3/crates","v3/plugins/engine","v3/services/system-monitoring","v3/abilities","v3/web","v3/ui"} and not source.exists()and not source.is_symlink():continue
+                if name in {"v3/build-service","v3/crates","v3/plugins/engine","v3/services/system-monitoring","v3/abilities","v3/web","v3/tools","v3/ui"} and not source.exists()and not source.is_symlink():continue
                 parent_path, leaf = source.parent, source.name
                 try:
                     parent = directory(parent_path)

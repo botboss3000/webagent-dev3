@@ -265,6 +265,9 @@ class CargoModuleReservationTests(unittest.TestCase):
             self.assertTrue(result['acquired'])
         self.assertEqual(m.Components(self.root).scopes(['crates/modules/models/src/public.rs','src/app.rs']),
             ['module:backend:models','module:general','path:crates/modules/models/src/public.rs','path:src/app.rs'])
+    def test_tools_files_reserve_only_their_own_asset(self):
+        self.assertEqual(self.scopes('tools/harness-bridge/harness-bridge.py'),
+            ['module:asset:tools/harness-bridge/harness-bridge.py','path:tools/harness-bridge/harness-bridge.py'])
     def test_patch_exports_in_other_files_do_not_contaminate_claims(self):
         self.assertEqual(self.scopes('crates/modules/models/src/private.rs','+pub struct Elsewhere;\n'),
             ['module:backend:models','path:crates/modules/models/src/private.rs'])

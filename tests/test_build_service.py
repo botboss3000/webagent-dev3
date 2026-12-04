@@ -2444,6 +2444,9 @@ class EngineModulePathTests(unittest.TestCase):
   self.assertFalse(fixtures.host.hot_source_path("v3/src/engine/tools/dispatch.rs"))
   # The new web/ UI publishes without a compile, like ui/.
   self.assertTrue(fixtures.host.hot_source_path("v3/web/chat/a.js"))
+  # Downloadable tools under tools/ (the harness bridge client) publish the same way.
+  self.assertTrue(fixtures.host.hot_source_path("v3/tools/harness-bridge/harness-bridge.py"))
+  self.assertFalse(fixtures.host.hot_source_path("v3/toolset/a.py"))
 
 class ExternalDefaultRoutingTests(unittest.TestCase):
  """Real isolated finish classification requires installed compiler evidence for external defaults."""
