@@ -10,7 +10,7 @@ export const meta = { title: 'All settings', legacyIds: ['tab-app', 'app-all-set
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url, {
-    css: [`${SHARED}controls/controls.css`, `${SHARED}subpage-list/subpage-list.css`, `${SHARED}config-rows/config-rows.css`],
+    css: [`${SHARED}config-controls/config-controls.css`, `${SHARED}subpage-list/subpage-list.css`, `${SHARED}config-rows/config-rows.css`],
   });
   return mountSettingsPage(mount, { page: 'app' });
 }

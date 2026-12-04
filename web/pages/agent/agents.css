@@ -3410,7 +3410,7 @@ body.light-mode .lv-edit-save-btn.dirty { background: var(--bg-elev); border-col
   border: var(--border-width) solid var(--border);
 }
 
-/* Toggle switch — MOVED to the globally-loaded legacy shared/controls/controls.css (search
+/* Toggle switch — MOVED to the globally-loaded web/components/config-controls/config-controls.css (search
    "Toggle switch (SISTER-PANEL: AGENT-ABILITY-TABLE)") so the admin config pages
    (App Settings / Agent Settings), which don't load this per-page sheet, render
    the same `.conn-toggle` switch. The dark + light + saving-state rules and the
@@ -3473,7 +3473,7 @@ body.light-mode .lv-edit-save-btn.dirty { background: var(--bg-elev); border-col
    shared `.ac-*` light-mode rules in legacy shared/option-list/option-list.css). */
 body.light-mode .conn-section-label { color: var(--fg-3); }
 body.light-mode .conn-section-hint  { color: var(--fg-3); }
-/* (light-mode .conn-toggle-track rules moved to legacy shared/controls/controls.css with the switch) */
+/* (light-mode .conn-toggle-track rules moved to web/components/config-controls/config-controls.css with the switch) */
 body.light-mode .conn-field-label   { color: var(--fg-3); }
 body.light-mode .conn-field-hint    { color: var(--fg-3); }
 body.light-mode .conn-badge.coming-soon { background: var(--bg-tint); color: var(--fg-3); border-color: var(--border); }

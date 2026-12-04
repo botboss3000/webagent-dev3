@@ -166,16 +166,16 @@ export const components = [
   {
     id: 'config-rows',
     title: 'Config rows',
-    summary: 'The setting row around a control (switch, menu, text, number, choice, long text, actions) with its error line and saving; also the All Settings page builder.',
+    summary: 'The setting row around a config control, with its title, hint, error line and saving; rows save as you go or collect into a form with Save and Reset. Also the All Settings page builder.',
     css: 'config-rows/config-rows.css',
     js: 'config-rows/config-rows.js',
   },
   {
-    id: 'controls',
-    title: 'Controls',
-    summary: 'The bare inputs every setting uses: switch, dropdown, text field, number stepper and choice cards.',
-    css: 'controls/controls.css',
-    js: 'controls/controls.js',
+    id: 'config-controls',
+    title: 'Config controls',
+    summary: 'The bare inputs every setting uses: switch, dropdown, text field, number stepper and choice cards. Config rows wrap them.',
+    css: 'config-controls/config-controls.css',
+    js: 'config-controls/config-controls.js',
   },
   {
     id: 'expand-list',

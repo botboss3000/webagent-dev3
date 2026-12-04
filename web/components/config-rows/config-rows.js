@@ -2,7 +2,7 @@
 
 // Shared configuration rows: one look and one save behaviour for every setting on a
 // config page. A row is the app's option-row frame (.ac-list / .ac-ability-row, styled in
-// legacy shared/option-list/option-list.css) around one control from legacy shared/controls/controls.js, in the
+// legacy shared/option-list/option-list.css) around one control from web/components/config-controls/config-controls.js, in the
 // .ac-config-control slot. What the rows add is styled in config-rows.css.
 //
 // Saving. A row either saves as you go (pass onSave: it gets the new value and returns a
@@ -14,7 +14,7 @@ import { _markSaving, _flashSaveCheck } from '../models/dom-utils.js';
 import { tipBadge } from '../models/field-tip.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 import { createRichTextEditor } from '../rich-text-editor/rich-text-editor.js';
-import { createSwitch, createSelect, createTextField, createStepper, createChoiceCards } from '../controls/controls.js';
+import { createSwitch, createSelect, createTextField, createStepper, createChoiceCards } from '../config-controls/config-controls.js';
 
 const node = (tag, className = '', text = '') => {
   const element = document.createElement(tag);

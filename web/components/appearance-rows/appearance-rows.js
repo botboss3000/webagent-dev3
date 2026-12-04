@@ -10,7 +10,7 @@
 // failure is shown under the row (a 400's reason) and the row goes back to what it held.
 
 import { _markSaving, _flashSaveCheck } from '../models/dom-utils.js';
-import { createSelect, createStepper, createSwitch, createTextField } from '../controls/controls.js';
+import { createSelect, createStepper, createSwitch, createTextField } from '../config-controls/config-controls.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 import { TONES, boxText, colourOf, describeValue, makePair, parseBox, pickerHex } from './appearance-model.js';
 

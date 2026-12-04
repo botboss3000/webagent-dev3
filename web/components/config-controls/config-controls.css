@@ -1,4 +1,4 @@
-/* Shared form controls, drawn by legacy shared/controls/controls.js: the switch, text field
+/* Shared form controls, drawn by web/components/config-controls/config-controls.js: the switch, text field
    and dropdown, number stepper and choice cards, plus the app's buttons, labels and hints. Loaded once by index.html for every page.
    Restyle a control here only; how it sits in a setting row (width, slot) is in
    legacy shared/option-list/option-list.css under .ac-config-control, and the row itself in config-rows.css.

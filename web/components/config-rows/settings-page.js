@@ -12,7 +12,7 @@
 import { createSubpage, createSubpageList } from '../subpage-list/subpage-list.js';
 import { createColourRow, createConfigForm, createConfigList, createLengthRow, createLongTextRow, createNumberRow,
   createSelectRow, createTextRow, createToggleRow } from './config-rows.js';
-import { createTextField } from '../controls/controls.js';
+import { createTextField } from '../config-controls/config-controls.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 
 const node = (tag, className = '', text = '') => {

@@ -22,7 +22,7 @@ export const meta = { title: 'Agent' };
 const SHARED = '../../components/';
 const CSS = [
   'agent-page.css', 'agents.css', 'identity/identity.css', 'abilities/ability-table.css', 'dashboard/dashboard.css',
-  ...['controls/controls.css', 'config-rows/config-rows.css', 'subpage-list/subpage-list.css', 'option-list/option-list.css',
+  ...['config-controls/config-controls.css', 'config-rows/config-rows.css', 'subpage-list/subpage-list.css', 'option-list/option-list.css',
     'skeleton/skeleton.css', 'plan-panel/plan-panel.css', 'models/models-base.css', 'models/model-table.css',
     'models/model-analytics.css', 'models/model-menu.css', 'models/save-indicator.css', 'models/field-tip.css',
     'models/delete-control.css'].map((name) => SHARED + name),

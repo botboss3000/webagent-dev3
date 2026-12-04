@@ -26,7 +26,7 @@
 /* Right-aligned controls keep their natural width inside the slot (the shared
    `.ac-input` is width:100%, which would blow out the row). */
 .ac-config-control > .ac-input { width: auto; }
-/* A number stepper's width in a setting row; the stepper itself is in legacy shared/controls/controls.css. */
+/* A number stepper's width in a setting row; the stepper itself is in web/components/config-controls/config-controls.css. */
 .ac-config-control > .ac-num-stepper { width: 96px; }
 /* Inline config dropdown — kept COMPACT (shorter than the two-line label) so a
    dropdown row sits at the exact same height as a toggle row. Without this the

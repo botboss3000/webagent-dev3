@@ -221,13 +221,34 @@ const SPECIMENS = {
       <span class="apr-badge">tint</span>
     </div></div>
     <p class="card-note">The live rows edit an agent's appearance file on Agents → Identity → Appearance.</p>`,
-  'config-rows': (body) => live(body, '../../components/config-rows/config-rows.js', ({ createConfigList, createToggleRow, createSelectRow, createNumberRow }) => {
-    const list = createConfigList(body, { label: 'Specimen settings' });
-    createToggleRow(list, { title: 'Show tool calls', hint: 'In the transcript', value: true, onSave: async () => {} });
-    createSelectRow(list, { title: 'Theme', options: [['dark', 'Dark'], ['light', 'Light']], value: 'dark', onSave: async () => {} });
-    createNumberRow(list, { title: 'History kept', value: 30, min: 1, max: 365, unit: 'days', onSave: async () => {} });
+  // Every row type, first saving as you go, then collected into a form with Save and Reset.
+  // Saving does nothing here, so every row can be tried.
+  'config-rows': (body) => live(body, '../../components/config-rows/config-rows.js', (rows) => {
+    const saved = async () => {};
+    const list = rows.createConfigList(body, { label: 'Rows that save as you go' });
+    rows.createToggleRow(list, { title: 'Toggle row', hint: 'createToggleRow: a switch', value: true, onSave: saved });
+    rows.createSelectRow(list, { title: 'Select row', hint: 'createSelectRow: a dropdown', options: [['dark', 'Dark'], ['light', 'Light']], value: 'dark', onSave: saved });
+    rows.createTextRow(list, { title: 'Text row', hint: 'createTextRow: one line of text', value: 'WebAgent', maxLength: 40, onSave: saved });
+    rows.createNumberRow(list, { title: 'Number row', hint: 'createNumberRow: a stepper with a unit', value: 30, min: 1, max: 365, unit: 'days', onSave: saved });
+    rows.createColourRow(list, { title: 'Colour row', hint: 'createColourRow: a theme tone, none, or a light and dark pair', value: 'accent', tones: ['page', 'elev', 'tint', 'accent'], onSave: saved });
+    rows.createLengthRow(list, { title: 'Length row', hint: 'createLengthRow: a size in px or %', value: { width: 640, unit: 'px' }, min: 0, max: 2000, onSave: saved });
+    rows.createChoiceRow(list, { title: 'Choice row', hint: 'createChoiceRow: radio cards',
+      options: [{ value: 'ask', title: 'Ask', hint: 'Investigate and recommend' }, { value: 'plan', title: 'Plan', hint: 'Agree the plan first' }], value: 'ask', onSave: saved });
+    rows.createLongTextRow(list, { title: 'Long text row', hint: 'createLongTextRow: the rich-text editor', value: 'Be brief and **plain**.', minHeight: 80, onSave: saved });
+    rows.createReadTextRow(list, { title: 'Read text row', hint: 'createReadTextRow: read-only text', value: 'Assembled by the server; not editable here.', minHeight: 40 });
+    rows.createActionRow(list, { title: 'Action row', hint: 'createActionRow: buttons', actions: [{ label: 'Test', onClick: () => {} }, { label: 'Apply', kind: 'primary', onClick: () => {} }, { label: 'Remove', kind: 'danger', onClick: () => {} }] });
+    const heading = document.createElement('p');
+    heading.className = 'card-note';
+    heading.textContent = 'createConfigForm: rows that collect into one Save, with Reset.';
+    body.append(heading);
+    const form = rows.createConfigForm(body, { onSave: saved, onReset: saved, resetLabel: 'Reset' });
+    const formList = rows.createConfigList(body, { label: 'Rows in a form' });
+    rows.createTextRow(formList, { title: 'Display name', value: 'WebAgent', key: 'name', form });
+    rows.createToggleRow(formList, { title: 'Show tool calls', value: false, key: 'tools', form });
+    form.attach();
   }),
-  controls: (body) => live(body, '../../components/controls/controls.js', ({ createSwitch, createSelect, createTextField, createStepper, createChoiceCards }) => {
+  // The bare inputs on their own; Config rows above wraps each of them in a setting row.
+  'config-controls': (body) => live(body, '../../components/config-controls/config-controls.js', ({ createSwitch, createSelect, createTextField, createStepper, createChoiceCards }) => {
     const row = document.createElement('div');
     row.className = 'g-row';
     row.append(
