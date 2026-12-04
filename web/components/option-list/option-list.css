@@ -28,6 +28,8 @@
 .ac-config-control > .ac-input { width: auto; }
 /* A number stepper's width in a setting row; the stepper itself is in web/components/config-controls/config-controls.css. */
 .ac-config-control > .ac-num-stepper { width: 96px; }
+/* A stepper with a unit or currency inside grows by its text */
+.ac-config-control .ac-num-stepper.has-unit, .ac-config-control .ac-num-stepper.has-prefix { width: calc(96px + (var(--ctl-unit-ch, 0) + var(--ctl-prefix-ch, 0)) * 1ch); }
 /* Inline config dropdown — kept COMPACT (shorter than the two-line label) so a
    dropdown row sits at the exact same height as a toggle row. Without this the
    default `.ac-input` (9px/13px) is taller than the label and makes choice rows

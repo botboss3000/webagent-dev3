@@ -129,12 +129,12 @@ export function createTextRow(list, {title, hint, tip, value = '', placeholder =
 }
 
 /** A number row drawn as the shared stepper (arrows inside the field, clamped to min/max);
- *  unit, when given, is shown after the field. */
-export function createNumberRow(list, {title, hint, tip, value = 0, min, max, step = 1, unit = '', disabled = false, key, form, onSave} = {}) {
+ *  unit (or a currency's prefix), when given, is drawn inside the field. */
+export function createNumberRow(list, {title, hint, tip, value = 0, min, max, step = 1, unit = '', prefix = '', disabled = false, key, form, onSave} = {}) {
   const {row, control, error} = shell(list, {title, hint, tip});
   const commit = saver({key, form, onSave, control, error});
   let saved = Number(value);
-  const stepper = createStepper({label: title, value, min, max, step, disabled,
+  const stepper = createStepper({label: title, value, min, max, step, unit, prefix, disabled,
     // In a form, typing marks the draft changed at once so Save is ready before the field is left.
     onInput: number => { if (form && key) form.set(key, number); },
     onChange: number => {
@@ -144,7 +144,6 @@ export function createNumberRow(list, {title, hint, tip, value = 0, min, max, st
       commit(number, previous, prior => { stepper.setValue(prior); saved = prior; });
     }});
   control.append(stepper.element);
-  if (unit) control.append(node('span', 'cfr-unit', unit));
   if (form && key) form.set(key, saved, true);
   return {row, control: stepper.input, getValue: stepper.getValue,
     setValue: next => { stepper.setValue(next); saved = Number(next); }, setDisabled: stepper.setDisabled};

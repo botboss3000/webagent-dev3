@@ -20,6 +20,20 @@ button, input, select, textarea, label, summary, a, [role="button"], [role="tab"
 body.light-mode .ac-input { background: var(--bg-1); border-color: var(--border-strong); color: var(--fg-1); }
 body.light-mode .ac-input:focus { border-color: var(--brand); }
 
+/* ── Dropdown: a native select whose list is drawn by the app; open, the field and list join as one piece ── */
+.ctl-select { cursor: pointer; }
+.ctl-select[data-open] { border-color: var(--accent); }
+.ctl-select[data-open="below"] { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.ctl-select[data-open="above"] { border-top-left-radius: 0; border-top-right-radius: 0; }
+.ctl-select-panel { position: fixed; z-index: 10060; box-sizing: border-box; overflow-y: auto; padding: 3px; border: var(--border-width) solid var(--accent); border-radius: 0 0 6px 6px; background: var(--bg-elev, var(--bg-1)); color: var(--fg-1); font-size: 13px; box-shadow: 0 12px 24px -12px color-mix(in oklab, #000 35%, transparent); animation: ctl-select-in .14s ease-out; transform-origin: top; }
+.ctl-select-panel[data-placement="above"] { border-radius: 6px 6px 0 0; transform-origin: bottom; }
+.ctl-select-panel-sm { font-size: 12px; }
+.ctl-select-option { padding: 6px 9px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ctl-select-option[aria-selected="true"] { font-weight: 600; }
+.ctl-select-option.is-active { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+@keyframes ctl-select-in { from { opacity: 0; transform: scaleY(.9); } }
+@media (prefers-reduced-motion: reduce) { .ctl-select-panel { animation: none; } }
+
 /* ── Number stepper: a back and forward arrow inside the field, the value centred between ── */
 .ac-num-stepper { position: relative; display: inline-flex; height: var(--ctl-field-h); margin-block: calc((var(--ctl-h) - var(--ctl-field-h)) / 2); align-items: center; }
 .ac-num-stepper > input.ac-config-num { width: 100%; box-sizing: border-box; height: 100%; margin: 0; text-align: center; padding-left: 20px; padding-right: 20px; }
@@ -32,6 +46,12 @@ body.light-mode .ac-input:focus { border-color: var(--brand); }
 .ac-num-step:hover, .ac-num-step:active { color: var(--accent); }
 .ac-num-step:disabled { color: var(--fg-3); opacity: .3; cursor: default; }
 .ac-num-step svg { display: block; pointer-events: none; }
+/* Unit or currency inside the field, beside the number; the input pads to clear it. */
+.ac-num-affix { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; font-size: 12px; color: var(--fg-3); pointer-events: none; white-space: nowrap; }
+.ac-num-prefix { left: 20px; }
+.ac-num-unit { right: 20px; }
+.ac-num-stepper.has-prefix > input.ac-config-num { padding-left: calc(22px + var(--ctl-prefix-ch) * 1ch); }
+.ac-num-stepper.has-unit > input.ac-config-num { padding-right: calc(22px + var(--ctl-unit-ch) * 1ch); }
 .ac-num-stepper.ac-num-at-max:hover .ac-num-limit-tip, .ac-num-stepper.ac-num-at-max:focus-within .ac-num-limit-tip { opacity: 1; }
 
 /* ── On/off switch: a label wrapping a hidden checkbox and the drawn track ── */

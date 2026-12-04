@@ -37,9 +37,13 @@ export function createSwitch({label = '', value = false, disabled = false, onCha
     setValue: next => { input.checked = !!next; }, setDisabled: off => { input.disabled = !!off; }};
 }
 
-/** A dropdown; options are [value, label] pairs. small is the compact size rows use. onChange(value). */
+/** A dropdown; options are [value, label] pairs. small is the compact size rows use. onChange(value).
+ *  It stays a native <select> (callers and tests may set its value or refill its options), but
+ *  pressing it opens the app's own list instead of the device picker: the list grows out of the
+ *  field's bottom edge (or top, when there is no room below). Typing a letter, open or closed,
+ *  highlights the next option starting with what was typed. */
 export function createSelect({label = '', options = [], value = '', disabled = false, small = true, onChange} = {}) {
-  const input = node('select', 'ac-input' + (small ? ' ac-input-sm' : ''));
+  const input = node('select', 'ac-input ctl-select' + (small ? ' ac-input-sm' : ''));
   for (const [optionValue, optionLabel] of options) {
     const option = node('option', '', optionLabel);
     option.value = optionValue;
@@ -48,9 +52,117 @@ export function createSelect({label = '', options = [], value = '', disabled = f
   input.value = value;
   input.disabled = disabled;
   if (label) input.setAttribute('aria-label', label);
+  input.setAttribute('aria-haspopup', 'listbox');
+  input.setAttribute('aria-expanded', 'false');
+
+  let panel = null;
+  let active = -1;
+  let typed = '';
+  let typedAt = 0;
+  const items = () => [...input.options];
+  const highlight = index => {
+    active = index;
+    if (!panel) return;
+    [...panel.children].forEach((row, i) => row.classList.toggle('is-active', i === index));
+    panel.children[index]?.scrollIntoView({block: 'nearest'});
+  };
+  const choose = index => {
+    const option = items()[index];
+    close(true);
+    if (!option || option.value === input.value) return;
+    input.value = option.value;
+    input.dispatchEvent(new Event('change', {bubbles: true}));
+  };
+  // Type-ahead: letters typed within 0.7 s add up; a fresh letter moves to the next match.
+  const typeAhead = key => {
+    const now = Date.now();
+    typed = now - typedAt < 700 ? typed + key.toLowerCase() : key.toLowerCase();
+    typedAt = now;
+    const list = items();
+    const from = panel ? active : input.selectedIndex;
+    const start = typed.length === 1 ? from + 1 : Math.max(from, 0);
+    for (let step = 0; step < list.length; step += 1) {
+      const index = (start + step) % list.length;
+      if (list[index].textContent.trim().toLowerCase().startsWith(typed)) {
+        if (panel) highlight(index); else choose(index);
+        return;
+      }
+    }
+  };
+  const place = () => {
+    const rect = input.getBoundingClientRect();
+    const below = window.innerHeight - rect.bottom - 8;
+    const up = below < Math.min(panel.scrollHeight, 200) && rect.top > below;
+    panel.dataset.placement = input.dataset.open = up ? 'above' : 'below';
+    panel.style.left = rect.left + 'px';
+    panel.style.width = rect.width + 'px';
+    panel.style.maxHeight = Math.max(120, (up ? rect.top : below) - 8) + 'px';
+    panel.style.top = up ? '' : rect.bottom - 1 + 'px';
+    panel.style.bottom = up ? window.innerHeight - rect.top - 1 + 'px' : '';
+  };
+  const outside = event => { if (event.target !== input && !panel?.contains(event.target)) close(); };
+  const reflow = event => { if (!panel?.contains(event.target)) close(); };
+  function open() {
+    if (panel || input.disabled) return;
+    panel = node('div', 'ctl-select-panel' + (small ? ' ctl-select-panel-sm' : ''));
+    panel.setAttribute('role', 'listbox');
+    if (label) panel.setAttribute('aria-label', label);
+    items().forEach((option, index) => {
+      const row = node('div', 'ctl-select-option', option.textContent);
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(option.selected));
+      row.addEventListener('pointerdown', event => event.preventDefault());
+      row.addEventListener('click', event => { requestTouchVibration(event); choose(index); });
+      row.addEventListener('pointermove', () => highlight(index));
+      panel.append(row);
+    });
+    document.body.append(panel);
+    place();
+    highlight(input.selectedIndex);
+    input.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', outside, true);
+    window.addEventListener('scroll', reflow, true);
+    window.addEventListener('resize', close);
+  }
+  function close(keepFocus = false) {
+    if (!panel) return;
+    panel.remove();
+    panel = null;
+    delete input.dataset.open;
+    input.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', outside, true);
+    window.removeEventListener('scroll', reflow, true);
+    window.removeEventListener('resize', close);
+    if (keepFocus) input.focus();
+  }
+  // Stop the device picker: pressing the field opens (or closes) the app's list instead.
+  const press = event => {
+    if (event.button > 0 || input.disabled) return;
+    event.preventDefault();
+    input.focus();
+    requestTouchVibration(event);
+    if (panel) close(); else open();
+  };
+  input.addEventListener('mousedown', press);
+  input.addEventListener('touchstart', press, {passive: false});
+  input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) close(); }));
+  input.addEventListener('keydown', event => {
+    const count = items().length;
+    if (event.key === 'Escape' && panel) { close(true); event.preventDefault(); }
+    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (!panel) { open(); return; }
+      highlight((active + (event.key === 'ArrowDown' ? 1 : count - 1)) % count);
+    } else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (panel) choose(active); else open(); }
+    else if (event.key === 'Tab') close();
+    else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      typeAhead(event.key);
+    }
+  });
   input.addEventListener('change', () => onChange?.(input.value));
   return {element: input, input, getValue: () => input.value,
-    setValue: next => { input.value = next; }, setDisabled: off => { input.disabled = !!off; }};
+    setValue: next => { input.value = next; }, setDisabled: off => { input.disabled = !!off; if (off) close(); }};
 }
 
 /** A one-line text field. onInput(value) on every keystroke, onChange(value) when it is left. */
@@ -69,9 +181,10 @@ export function createTextField({label = '', value = '', placeholder = '', maxLe
     setValue: next => { input.value = next; }, setDisabled: off => { input.disabled = !!off; }};
 }
 
-/** A number field drawn as a stepper: arrows inside the field, clamped to min/max.
+/** A number field drawn as a stepper: arrows inside the field, clamped to min/max. unit (or a
+ *  currency symbol) is drawn inside the field after the number, prefix before it.
  *  onChange(number) after an arrow press or when a typed value is settled; onInput(number) while typing. */
-export function createStepper({label = '', value = 0, min, max, step = 1, disabled = false, onInput, onChange} = {}) {
+export function createStepper({label = '', value = 0, min, max, step = 1, unit = '', prefix = '', disabled = false, onInput, onChange} = {}) {
   const element = node('span', 'ac-num-stepper');
   const input = node('input', 'ac-input ac-config-num');
   input.type = 'number';
@@ -90,6 +203,13 @@ export function createStepper({label = '', value = 0, min, max, step = 1, disabl
   down.setAttribute('aria-label', 'Decrease' + (label ? ' ' + label : ''));
   up.setAttribute('aria-label', 'Increase' + (label ? ' ' + label : ''));
   element.append(down, input, up);
+  // The affixes sit in the field beside the number; the input pads by their width in characters.
+  for (const [text, side] of [[prefix, 'prefix'], [unit, 'unit']]) {
+    if (!text) continue;
+    element.classList.add('has-' + side);
+    element.style.setProperty('--ctl-' + side + '-ch', String([...text].length));
+    input.before(node('span', 'ac-num-affix ac-num-' + side, text));
+  }
   const clamp = number => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, number));
   const paint = () => {
     down.disabled = disabled || (min != null && Number(input.value) <= min);
