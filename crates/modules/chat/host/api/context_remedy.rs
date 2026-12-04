@@ -113,8 +113,12 @@ mod tests {
 
     /// The default agent's Standard model, which the failed run was on.
     async fn standard_entry(app: &App) -> String {
-        app.store.model_catalog().await.unwrap().agent_models["shared_default"].roles
-            [&webagent_models::model_selection::ModelRole::Standard]
+        app.store
+            .model_catalog_of("admin")
+            .await
+            .unwrap()
+            .agent_models["shared_default"]
+            .roles[&webagent_models::model_selection::ModelRole::Standard]
             .entry_id
             .clone()
     }
@@ -135,7 +139,7 @@ mod tests {
             .execute(&store.agent_pool)
             .await
             .unwrap();
-        let mut catalog = app.store.model_catalog().await.unwrap();
+        let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
         let entry = standard_entry(app).await;
         let row = webagent_models::compaction::ModelCompaction {
             trigger_tokens: Some(60_000),
@@ -155,7 +159,7 @@ mod tests {
 
     /// The Standard model's row as the agent's live roster holds it.
     async fn agent_trigger(app: &App, agent: &str) -> Value {
-        let catalog = app.store.model_catalog().await.unwrap();
+        let catalog = app.store.model_catalog_of("admin").await.unwrap();
         json!(catalog.agent_models[agent].compaction[&standard_entry(app).await])
     }
 
@@ -175,7 +179,13 @@ mod tests {
         );
         assert!(bad_body.await.is_err());
         // A manager's draft started from the live roster takes the same change (no 409 later).
-        let live = app.store.model_catalog().await.unwrap().agent_models[&agent].clone();
+        let live = app
+            .store
+            .model_catalog_of("admin")
+            .await
+            .unwrap()
+            .agent_models[&agent]
+            .clone();
         let draft = webagent_models::compaction::ModelDraft {
             roster: live.clone(),
             compaction: Default::default(),
@@ -211,7 +221,12 @@ mod tests {
         );
         assert_eq!(
             rebased.published_revision,
-            app.store.model_catalog().await.unwrap().agent_models[&agent].revision
+            app.store
+                .model_catalog_of("admin")
+                .await
+                .unwrap()
+                .agent_models[&agent]
+                .revision
         );
         assert_eq!(rebased.revision, 2);
         let again = decide(

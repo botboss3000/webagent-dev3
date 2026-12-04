@@ -1263,3 +1263,21 @@ pub async fn open_models_pool(
     let cipher = crate::codec::initialize_model_key(&pool, codec, "catalog").await?;
     Ok((pool, cipher))
 }
+
+/// Open one account's own model database (`user_data/<uid>/models.db`): `docs`, the same
+/// `plain_revisions` counters as the Model Catalog (its `model_catalog` row moves with the
+/// account's model partition), and its own data key bound to the scope `user:<uid>`, so a
+/// record sealed for one account opens neither with another account's key nor the catalog's.
+pub async fn open_user_models_pool(
+    path: &Path,
+    codec: &crate::codec::Codec,
+    user: &str,
+) -> Result<(SqlitePool, crate::codec::ModelCipher)> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let pool = open_pool(path, false, false).await?;
+    crate::revisions::install_app(&pool).await?;
+    let cipher = crate::codec::initialize_model_key(&pool, codec, &format!("user:{user}")).await?;
+    Ok((pool, cipher))
+}

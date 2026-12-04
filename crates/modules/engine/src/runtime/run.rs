@@ -3213,7 +3213,7 @@ impl<
                     .to_owned();
                 let row = app
                     .models()
-                    .model_catalog()
+                    .agent_model_catalog(&agent_id)
                     .await?
                     .agent_models
                     .get(&agent_id)

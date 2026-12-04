@@ -483,7 +483,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         let name = serde_json::to_value(provider)?;
         let key = format!("{BRIDGE_LINK}{}", name.as_str().unwrap_or(""));
         if let Some(secret) = self
-            .get(&key)
+            .catalog_get(&key)
             .await?
             .and_then(|v| v["secret"].as_str().map(str::to_owned))
         {
@@ -497,7 +497,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             uuid::Uuid::new_v4().simple(),
             uuid::Uuid::new_v4().simple()
         );
-        self.put(&key, &serde_json::json!({"secret":secret}))
+        self.catalog_put(&key, &serde_json::json!({"secret":secret}))
             .await?;
         Ok(Some(secret))
     }

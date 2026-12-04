@@ -11,6 +11,14 @@ pub trait ScopedStorage:
     fn application_pool(&self) -> &SqlitePool;
     /// The Model Catalog database (`db/models.db`).
     fn models_pool(&self) -> &SqlitePool;
+    /// `owner`'s own model database (`user_data/<uid>/models.db`), for its revision counter;
+    /// `None` when it cannot be opened (read as changed).
+    fn owner_models_pool<'a>(
+        &'a self,
+        _owner: &'a str,
+    ) -> impl Future<Output = Option<SqlitePool>> + Send + 'a {
+        async { None }
+    }
     fn agent_id(&self) -> &str;
     fn configure_cache(&self, contexts: usize);
     fn for_user<'a>(&'a self, user: &'a str) -> impl Future<Output = Result<Self>> + Send + 'a;

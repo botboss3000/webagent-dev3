@@ -224,7 +224,7 @@ async fn each_access_record_family_moves_the_vector_without_a_disagreement() {
 
     // Model catalog.
     let baseline = step(&app, &sid, "admin").await;
-    let catalog = app.store.model_catalog().await.unwrap();
+    let catalog = app.store.model_catalog_of("admin").await.unwrap();
     app.store
         .save_model_catalog(&catalog, catalog.revision)
         .await
@@ -351,11 +351,11 @@ async fn a_platform_catalog_change_moves_the_vector_and_a_rotation_changes_the_g
         .mutate_platform_roster(2, Mutation::Publish { rollback: None }, "admin")
         .await
         .unwrap();
-    let before = app.store.model_catalog().await.unwrap();
+    let before = app.store.model_catalog_of("admin").await.unwrap();
     let adopted = app
         .store
         .adopt_byo_source(
-            &user,
+            "admin",
             AGENT,
             &Adoption {
                 client_request_id: "platform_shadow".into(),
@@ -369,7 +369,7 @@ async fn a_platform_catalog_change_moves_the_vector_and_a_rotation_changes_the_g
         )
         .await
         .unwrap();
-    let mut catalog = app.store.model_catalog().await.unwrap();
+    let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
     let id = adopted["entry_id"].as_str().unwrap();
     catalog.agent_models.get_mut(AGENT).unwrap().roles.insert(
         crate::model_selection::ModelRole::Standard,

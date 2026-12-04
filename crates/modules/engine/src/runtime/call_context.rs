@@ -123,6 +123,7 @@ impl<
         let mut vector = super::revision_shadow::RevisionVector::read(
             records.application_pool(),
             records.models_pool(),
+            |owner: String| async move { records.owner_models_pool(&owner).await },
             records.user_pool(),
             agent
                 .as_ref()

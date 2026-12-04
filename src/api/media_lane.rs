@@ -187,7 +187,7 @@ mod tests {
     #[tokio::test]
     async fn typed_media_call_preserves_request_and_does_not_publish_chat() {
         let (_root, mut app) = crate::runtime_tests::fixture().await;
-        let mut catalog = app.store.model_catalog().await.unwrap();
+        let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
         let roster = catalog.agent_models.get_mut("shared_default").unwrap();
         let assignment = roster.roles[&model_selection::ModelRole::Standard].clone();
         roster

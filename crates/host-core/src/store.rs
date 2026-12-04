@@ -27,6 +27,9 @@ pub struct StoreCore {
     /// The Model Catalog's own database (`db/models.db`) and its data key.
     pub models_pool: SqlitePool,
     pub models_cipher: ModelCipher,
+    /// Each account's own model database (`user_data/<uid>/models.db`) and its own data key,
+    /// opened on first use and kept, like agent pools.
+    pub user_models: Arc<RwLock<HashMap<String, (SqlitePool, ModelCipher)>>>,
     /// Shared administrator review log (`diagnostics/agent-review.db`). Evidence only.
     pub review_pool: SqlitePool,
     pub root: PathBuf,
@@ -111,6 +114,24 @@ impl StoreCore {
             return self.models_cipher.unseal(data);
         }
         self.codec.unseal_for(&self.root, &self.user_id, data)
+    }
+
+    /// `user`'s own model database and its key (scope `user:<uid>`), opened once and cached.
+    pub async fn user_models_db(&self, user: &str) -> Result<(SqlitePool, ModelCipher)> {
+        if !webagent_access::valid_id(user) {
+            return Err(anyhow!("Invalid account identity"));
+        }
+        if let Some(found) = self.user_models.read().await.get(user).cloned() {
+            return Ok(found);
+        }
+        let mut open = self.user_models.write().await;
+        if let Some(found) = open.get(user).cloned() {
+            return Ok(found);
+        }
+        let path = self.root.join("user_data").join(user).join("models.db");
+        let found = webagent_storage::pool::open_user_models_pool(&path, &self.codec, user).await?;
+        open.insert(user.to_owned(), found.clone());
+        Ok(found)
     }
 
     /// Reset the shared disposable context cache, applying the limit to existing and future

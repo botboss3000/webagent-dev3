@@ -182,7 +182,7 @@ where
 
 /// The default agent answers with the server-scripted `loadtest` model (no network).
 async fn scripted_model(app: &App) {
-    let mut catalog = app.store.model_catalog().await.unwrap();
+    let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
     // The loadtest provider ignores its link value, but a connection needs a stored one.
     let reference = "provider_credential:multi-loop-test";
     let mut link = serde_json::Map::new();

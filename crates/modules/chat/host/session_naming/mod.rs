@@ -66,7 +66,7 @@ async fn prepare_plan(app: &App, session: &Value) -> Result<Value> {
         .ok_or_else(|| anyhow!("Missing naming agent"))?;
     let mut plan = app
         .store
-        .model_catalog()
+        .agent_model_catalog(agent)
         .await?
         .resolve_role(agent, settings.model_role)?;
     app.pin_model_plan(&mut plan).await?;
@@ -903,7 +903,7 @@ mod acceptance_tests {
         assert_eq!(saved(&app, &sid).await["title"], "My Garden");
         assert_eq!(saved(&app, &sid).await["last_active_at"], activity);
         assert_eq!(app.store.chat_snapshot(&sid).await.unwrap(), before);
-        let mut catalog = app.store.model_catalog().await.unwrap();
+        let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
         catalog
             .agent_models
             .get_mut("shared_default")

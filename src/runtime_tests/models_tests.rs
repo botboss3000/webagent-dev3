@@ -281,7 +281,7 @@ async fn image_generation_stays_off_without_an_image_out_model() {
     };
     assert!(!offered(app.clone(), "role-missing").await);
 
-    let mut catalog = app.store.model_catalog().await.unwrap();
+    let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
     let standard = catalog.agent_models["shared_default"].roles
         [&model_selection::ModelRole::Standard]
         .entry_id
@@ -581,7 +581,8 @@ async fn an_agents_bridge_model_answers_everyone_the_agent_admits() {
     }
     assert!(!owner_chat(guest.clone()).await);
     assert!(answering(outsider.clone()).await.is_err());
-    // The member's own link for the same model on this agent answers the member only.
+    // A member's own link is never used (owner decision 2026-12-04): the agent owner's
+    // partition cannot even hold it, so the agent's link keeps answering the member.
     let mut own = catalog.clone();
     let mut connection = own.connections["one"].clone();
     connection.id = "mine".into();
@@ -600,17 +601,14 @@ async fn an_agents_bridge_model_answers_everyone_the_agent_admits() {
         .unwrap()
         .entry_ids
         .push("mine".into());
-    let mut own = app
+    assert!(app
         .store
         .save_model_catalog(&own, own.revision)
         .await
-        .unwrap();
-    assert_eq!(answering(member.clone()).await.unwrap(), "mine");
-    // On their own link the member is the owner; the visitor still is not.
-    assert!(owner_chat(member.clone()).await);
-    assert!(!owner_chat(guest.clone()).await);
-    assert_eq!(answering(guest.clone()).await.unwrap(), "one");
-    assert_eq!(answering("admin".into()).await.unwrap(), "one");
+        .is_err());
+    assert_eq!(answering(member.clone()).await.unwrap(), "one");
+    assert!(!owner_chat(member.clone()).await);
+    let mut own = app.store.model_catalog_of("admin").await.unwrap();
     // A revoked agent link is refused for everyone, as for any model.
     own.connections.get_mut("one").unwrap().revoked = true;
     app.store
@@ -688,7 +686,7 @@ async fn model_roles_custom_uses_roster_without_reassigning_standard() {
         .map(|c| c["entry_id"].as_str().unwrap())
         .collect();
     assert_eq!(candidates, ["one", "two"]);
-    assert_eq!(app.store.model_catalog().await.unwrap(), catalog);
+    assert_eq!(app.store.model_catalog_of("admin").await.unwrap(), catalog);
     assert_eq!(
         catalog.resolve("agent-a").unwrap().candidates[0].entry_id,
         "two"
@@ -776,7 +774,7 @@ async fn model_roles_system_is_pinned_and_failover_is_separate_after_recovery() 
         run["system_failover_state"]
     );
     assert_eq!(restored["selection_plan"], standard);
-    catalog = app.store.model_catalog().await.unwrap();
+    catalog = app.store.model_catalog_of("admin").await.unwrap();
     catalog.connections.get_mut("two").unwrap().credential_ref = "rotated-system-credential".into();
     app.store
         .save_model_catalog(&catalog, catalog.revision)
@@ -980,7 +978,11 @@ async fn deepseek_pins_transport_and_mixed_provider_backup() {
     catalog.connections.get_mut("two").unwrap().transport = model_selection::Transport::Deepseek;
     catalog.entries.get_mut("two").unwrap().upstream_model = "deepseek-chat".into();
     app.store
-        .put("credential:two", &json!({"api_key":"test-key-no-network"}))
+        .put_model_credential(
+            "admin",
+            "credential:two",
+            &json!({"api_key":"test-key-no-network"}),
+        )
         .await
         .unwrap();
     app.store
@@ -1079,11 +1081,12 @@ async fn platform_adoption_pins_independent_credentials_and_denies_rotation() {
         .mutate_platform_roster(2, Mutation::Publish { rollback: None }, "admin")
         .await
         .unwrap();
-    let before = app.store.model_catalog().await.unwrap();
+    let before = app.store.model_catalog_of("admin").await.unwrap();
     let adopted = app
         .store
+        // Only the agent's owner adds models; the member then runs on them.
         .adopt_byo_source(
-            user,
+            "admin",
             "shared_default",
             &Adoption {
                 client_request_id: "platform_once".into(),
@@ -1097,14 +1100,14 @@ async fn platform_adoption_pins_independent_credentials_and_denies_rotation() {
         )
         .await
         .unwrap();
-    let mut catalog = app.store.model_catalog().await.unwrap();
+    let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
     assert_eq!(
         catalog.agent_models["shared_default"].roles,
         before.agent_models["shared_default"].roles
     );
     assert!(app
         .store
-        .account_model_preferences(user)
+        .account_model_preferences("admin")
         .await
         .unwrap()
         .selected_platform_ids

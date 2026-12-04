@@ -676,7 +676,8 @@ async fn prepare_message_inner(
         (stop_key, record)
     });
     let agent_store = app.store.for_agent(&agent_id).await?;
-    let catalog = app.store.model_catalog().await?;
+    // The agent owner's models, whoever chats (`agent_rosters`).
+    let catalog = app.store.agent_model_catalog(&agent_id).await?;
     // The requested entry is a call-scoped override; it never appoints Standard.
     if body.get("model_role").is_some() && body["model_role"] != "standard" {
         return Err(bad("Chat supports only the Standard role"));
@@ -779,7 +780,11 @@ async fn prepare_message_inner(
     if plan
         .as_ref()
         .is_none_or(|p| p.candidates[0].platform.is_none())
-        && app.store.get(credential_ref).await?.is_none()
+        && app
+            .store
+            .model_credential(&catalog.owner_id, credential_ref)
+            .await?
+            .is_none()
     {
         return Err(conflict("Assigned provider connection is not authorized"));
     }

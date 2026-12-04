@@ -75,7 +75,7 @@ impl webagent_engine::runtime::ports::AgentPolicy<Store> for NativePolicy {
         roles: &'a [String],
     ) -> impl std::future::Future<Output = Result<Vec<String>>> + Send + 'a {
         async move {
-            let catalog = store.model_catalog().await?;
+            let catalog = store.agent_model_catalog(agent).await?;
             // Unknown role keys fail closed: the ability stays hidden.
             Ok(roles
                 .iter()

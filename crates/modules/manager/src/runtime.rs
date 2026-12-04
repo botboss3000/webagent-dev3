@@ -214,7 +214,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
         }
         let mut plan = self
             .model_repository()
-            .model_catalog()
+            .agent_model_catalog(agent)
             .await?
             .resolve_role(agent, model_selection::ModelRole::System)?;
         self.models()
@@ -258,7 +258,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             // A role removal/reassignment withdraws the pending gate even if its connection survives.
             let live = self
                 .model_repository()
-                .model_catalog()
+                .agent_model_catalog(&agent)
                 .await?
                 .resolve_role(&agent, model_selection::ModelRole::System)?;
             let pinned_plan: model_selection::SelectionPlan =
@@ -322,7 +322,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
                         settings::snapshot(&self.repository(), &agent).await?;
                     let current_role = self
                         .model_repository()
-                        .model_catalog()
+                        .agent_model_catalog(&agent)
                         .await?
                         .resolve_role(&agent, model_selection::ModelRole::System)?;
                     if self.shutoff().await?
@@ -405,7 +405,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             self.run_candidate(&proxy).await?;
             let current = self
                 .model_repository()
-                .model_catalog()
+                .agent_model_catalog(&agent)
                 .await?
                 .resolve_role(&agent, model_selection::ModelRole::System)?;
             if current.roster_revision != live.roster_revision

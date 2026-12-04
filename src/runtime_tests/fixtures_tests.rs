@@ -123,8 +123,10 @@ pub(crate) async fn fixture_uninitialized() -> (TempDir, App) {
         .put("control", &json!({"shutoff":false}))
         .await
         .unwrap();
+    // The administrator's subscription tokens, in their own model database.
     store
-        .put(
+        .put_model_credential(
+            "admin",
             "provider_tokens",
             &json!({"access_token":"fixture-only","expires_at":now()+3600}),
         )
@@ -244,7 +246,7 @@ pub(crate) async fn fixture() -> (TempDir, App) {
         .unwrap();
     // The default agent's subscription model is its Standard and, for compaction fixtures,
     // its System and Compaction roles; capabilities alone never select a role.
-    let mut catalog = app.store.model_catalog().await.unwrap();
+    let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
     default_subscription_roster(&app.store, &mut catalog).await;
     let roster = catalog.agent_models.get_mut("shared_default").unwrap();
     let standard = roster.roles[&model_selection::ModelRole::Standard].clone();
@@ -305,7 +307,7 @@ pub(crate) async fn standard_compaction_row(
     app: &App,
     row: webagent_models::compaction::ModelCompaction,
 ) {
-    let mut catalog = app.store.model_catalog().await.unwrap();
+    let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
     let roster = catalog.agent_models.get_mut("shared_default").unwrap();
     let entry = roster.roles[&model_selection::ModelRole::Standard]
         .entry_id
@@ -320,7 +322,7 @@ pub(crate) async fn standard_compaction_row(
 // Runtime assertions change the authoritative roster entry; legacy settings remain
 // independently covered by their own API tests.
 pub(crate) async fn fixture_model(app: &App, model: &str) {
-    let mut catalog = app.store.model_catalog().await.unwrap();
+    let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
     let entry = catalog.agent_models["shared_default"].roles[&model_selection::ModelRole::Standard]
         .entry_id
         .clone();
@@ -606,11 +608,12 @@ pub(crate) async fn selection_fixture(app: &App) -> model_selection::Catalog {
         .set_agent_membership("admin", "agent-a", crate::access::Relationship::Owner, 0)
         .await
         .unwrap();
-    let mut catalog = app.store.model_catalog().await.unwrap();
+    let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
     for (id, model) in [("one", "model-one"), ("two", "model-two")] {
         let credential_ref = format!("credential:{id}");
         app.store
-            .put(
+            .put_model_credential(
+                "admin",
                 &credential_ref,
                 &json!({"access_token":format!("token-{id}"),"expires_at":now()+3600}),
             )

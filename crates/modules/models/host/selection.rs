@@ -14,8 +14,46 @@ impl Store {
             .save_model_catalog(catalog, expected_revision)
             .await
     }
-    pub async fn model_catalog(&self) -> Result<Catalog> {
-        self.models_repository().model_catalog().await
+    /// Save `owner`'s partition (see `webagent_models::agent_rosters`).
+    pub async fn save_owner_catalog(
+        &self,
+        owner: &str,
+        catalog: &Catalog,
+        expected_revision: u64,
+    ) -> Result<Catalog> {
+        self.models_repository()
+            .save_owner_catalog(owner, catalog, expected_revision)
+            .await
+    }
+    /// `owner`'s own models: their partition and the rosters of every agent they own.
+    pub async fn model_catalog_of(&self, owner: &str) -> Result<Catalog> {
+        self.models_repository().model_catalog_of(owner).await
+    }
+    /// Credential `reference` of a model connection, read only from `owner`'s own model
+    /// database. Callers pass the owner of the partition the connection came from.
+    pub async fn model_credential(&self, owner: &str, reference: &str) -> Result<Option<Value>> {
+        self.models_repository()
+            .user_models(owner)
+            .await?
+            .get(reference)
+            .await
+    }
+    /// Write credential `reference` into `owner`'s own model database.
+    pub async fn put_model_credential(
+        &self,
+        owner: &str,
+        reference: &str,
+        value: &Value,
+    ) -> Result<()> {
+        self.models_repository()
+            .user_models(owner)
+            .await?
+            .put(reference, value)
+            .await
+    }
+    /// The models `agent` can use: its owner's partition and its own roster.
+    pub async fn agent_model_catalog(&self, agent: &str) -> Result<Catalog> {
+        self.models_repository().agent_model_catalog(agent).await
     }
     /// Takes a deleted agent's roster and grants out of the catalog (agent deletion only).
     pub async fn remove_agent_from_catalog(&self, agent: &str) -> Result<Option<Catalog>> {
@@ -52,7 +90,10 @@ mod tests {
 
     /// Roster a, b, c; Standard is a with aliases c then b.
     fn catalog_fixture() -> Catalog {
-        let mut catalog = Catalog::default();
+        let mut catalog = Catalog {
+            owner_id: "owner".into(),
+            ..Catalog::default()
+        };
         for id in ["a", "b", "c"] {
             catalog.connections.insert(
                 id.into(),
@@ -136,7 +177,11 @@ mod tests {
             .await
             .is_err());
         assert_eq!(
-            prepared(&store).await.model_catalog().await.unwrap(),
+            prepared(&store)
+                .await
+                .model_catalog_of("owner")
+                .await
+                .unwrap(),
             catalog
         );
         catalog
@@ -209,7 +254,11 @@ mod tests {
             .unwrap();
         assert_eq!(catalog.agent_models["agent-a"].aliases["a"], vec!["c"]);
         assert_eq!(
-            prepared(&store).await.model_catalog().await.unwrap(),
+            prepared(&store)
+                .await
+                .model_catalog_of("owner")
+                .await
+                .unwrap(),
             catalog
         );
     }
@@ -219,8 +268,15 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = crate::store::Store::open(root.path()).await.unwrap();
         assert_eq!(
-            prepared(&store).await.model_catalog().await.unwrap(),
-            Catalog::default()
+            prepared(&store)
+                .await
+                .model_catalog_of("owner")
+                .await
+                .unwrap(),
+            Catalog {
+                owner_id: "owner".into(),
+                ..Catalog::default()
+            }
         );
         let saved = prepared(&store)
             .await
@@ -228,15 +284,23 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(saved.revision, 1);
-        assert_eq!(prepared(&store).await.model_catalog().await.unwrap(), saved);
+        assert_eq!(
+            prepared(&store)
+                .await
+                .model_catalog_of("owner")
+                .await
+                .unwrap(),
+            saved
+        );
         assert!(prepared(&store)
             .await
             .save_model_catalog(&catalog_fixture(), 0)
             .await
             .is_err());
+        // The partition lives in the owner's own model database, sealed with its key.
         let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
             .bind(CATALOG_KEY)
-            .fetch_one(&store.models_pool)
+            .fetch_one(&store.user_models_db("owner").await.unwrap().0)
             .await
             .unwrap();
         assert!(!raw
@@ -257,7 +321,11 @@ mod tests {
         store.agent_pool.close().await;
         let reopened = crate::store::Store::open(root.path()).await.unwrap();
         assert_eq!(
-            prepared(&reopened).await.model_catalog().await.unwrap(),
+            prepared(&reopened)
+                .await
+                .model_catalog_of("owner")
+                .await
+                .unwrap(),
             updated
         );
     }
@@ -297,7 +365,7 @@ mod tests {
         assert_eq!(
             prepared(&store)
                 .await
-                .model_catalog()
+                .model_catalog_of("owner")
                 .await
                 .unwrap()
                 .revision,

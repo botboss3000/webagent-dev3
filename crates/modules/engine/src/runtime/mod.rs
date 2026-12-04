@@ -350,8 +350,8 @@ impl<
     ) -> Result<Value> {
         self.models().tokens_for(selection, run).await
     }
-    pub async fn tokens_at(&self, reference: &str) -> Result<Value> {
-        self.models().tokens_at(reference).await
+    pub async fn tokens_at(&self, owner: &str, reference: &str) -> Result<Value> {
+        self.models().tokens_at(owner, reference).await
     }
     pub async fn selection(&self) -> Result<webagent_models::provider::ProviderSelection> {
         self.native.selection(self.store.records()).await

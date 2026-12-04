@@ -225,8 +225,15 @@ impl NativeHost for Host<'_> {
     fn live_access<'a>(&'a self, user: &'a str, agent: &'a str) -> Pending<'a, Result<LiveAccess>> {
         Box::pin(self.0.store.live_access(user, agent))
     }
-    fn model_catalog(&self) -> Pending<'_, Result<Catalog>> {
-        Box::pin(self.0.store.model_catalog())
+    fn agent_model_catalog<'a>(&'a self, agent: &'a str) -> Pending<'a, Result<Catalog>> {
+        Box::pin(self.0.store.agent_model_catalog(agent))
+    }
+    fn model_credential<'a>(
+        &'a self,
+        owner: &'a str,
+        reference: &'a str,
+    ) -> Pending<'a, Result<Option<Value>>> {
+        Box::pin(self.0.store.model_credential(owner, reference))
     }
     fn pin_model_plan<'a>(&'a self, plan: &'a mut SelectionPlan) -> Pending<'a, Result<()>> {
         Box::pin(self.0.pin_model_plan(plan))

@@ -233,7 +233,11 @@ async fn voice_composer_audio_stays_ephemeral_and_describes_uploads_in_place() {
         .await
         .unwrap();
     app.store
-        .put("credential:one", &json!({"api_key":"fixture-audio-key"}))
+        .put_model_credential(
+            "admin",
+            "credential:one",
+            &json!({"api_key":"fixture-audio-key"}),
+        )
         .await
         .unwrap();
     let captured = Arc::new(Mutex::new(Vec::<Value>::new()));

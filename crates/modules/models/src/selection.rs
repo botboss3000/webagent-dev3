@@ -23,6 +23,10 @@ pub struct Catalog {
     pub retired_assignments: Retired,
     #[serde(default)]
     pub agent_models: BTreeMap<String, AgentModels>,
+    /// The owner whose partition this is (`agent_rosters`); set by the scoped reads, never
+    /// stored or accepted from a client.
+    #[serde(skip)]
+    pub owner_id: String,
 }
 
 impl Catalog {
@@ -309,36 +313,41 @@ impl Catalog {
     }
 }
 
-const CATALOG_KEY: &str = "model_selection:catalog:v1";
-
 impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
-    pub async fn model_catalog(&self) -> Result<Catalog> {
-        use sqlx::Row;
-        let mut connection = self.models_pool().acquire().await?;
-        self.read_catalog_connection(&mut connection).await
-    }
-
-    /// Administrator API must authorize the caller before invoking this method.
-    /// Acquire a database write lock BEFORE reading the revision, including first insert.
+    /// Save `catalog` as its owner's partition (`catalog.owner_id`, set by the scoped reads).
     pub async fn save_model_catalog(
         &self,
         catalog: &Catalog,
         expected_revision: u64,
     ) -> Result<Catalog> {
-        use sqlx::Row;
+        if catalog.owner_id.is_empty() {
+            bail!("Model catalog owner required");
+        }
+        self.save_owner_catalog(&catalog.owner_id.clone(), catalog, expected_revision)
+            .await
+    }
+    /// Save `owner`'s partition and the rosters `catalog` carries, optimistic on the partition
+    /// revision. The API must authorize the caller first; storage still refuses every record
+    /// and roster that is not `owner`'s (see `agent_rosters::check_owner`).
+    /// Takes the partition's write lock BEFORE reading the revision, including first insert.
+    pub async fn save_owner_catalog(
+        &self,
+        owner: &str,
+        catalog: &Catalog,
+        expected_revision: u64,
+    ) -> Result<Catalog> {
         // Removing a model from a roster also removes it from that roster's aliases.
         let mut catalog = catalog.clone();
+        catalog.owner_id = owner.to_owned();
         for roster in catalog.agent_models.values_mut() {
             roster.prune_references();
         }
         let catalog = &catalog;
         catalog.validate()?;
-        let mut tx = self.models_pool().begin().await?;
-        sqlx::query("UPDATE docs SET value=value WHERE key=?")
-            .bind(CATALOG_KEY)
-            .execute(&mut *tx)
+        let locked = self
+            .lock_partition(owner, Some(catalog.agent_models.keys().cloned().collect()))
             .await?;
-        let previous = self.read_catalog_connection(&mut tx).await?;
+        let previous = locked.previous.clone();
         if previous.revision != expected_revision || catalog.revision != expected_revision {
             bail!("Model catalog revision changed");
         }
@@ -365,13 +374,6 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         revisions!(connections);
         revisions!(entries);
         revisions!(agent_models);
-        for id in previous.agent_models.keys() {
-            if !saved.agent_models.contains_key(id) {
-                bail!(
-                    "Clear roles and roster explicitly instead of removing the agent model record"
-                );
-            }
-        }
         // Catalog writes authorize newly appointed uses while allowing grants to be
         // revoked from existing appointments. Dispatch checks that live revocation.
         for (id, roster) in &saved.agent_models {
@@ -397,24 +399,28 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         saved.revision = expected_revision
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("Model catalog revision exhausted"))?;
-        self.stage_catalog_connection(&mut tx, &saved).await?;
-        tx.commit().await?;
+        self.commit_partition(locked, &saved).await?;
         Ok(saved)
     }
 
-    /// Takes a deleted agent out of the catalog: its roster record (roles and models) and its
-    /// grants on model entries and connections, as one catalog revision. Only agent deletion
-    /// calls this, after the agent owner was authorized; `save_model_catalog` keeps refusing
-    /// to drop an agent's record. Returns the saved catalog, or `None` when nothing named the
-    /// agent (no write, no new revision).
+    /// Takes a deleted agent out of its owner's partition: its roster record (roles and models)
+    /// and its grants on model entries and connections, as one partition revision. Only agent
+    /// deletion calls this, after the agent owner was authorized. Returns the saved partition,
+    /// or `None` when nothing named the agent (no write, no new revision).
     pub async fn remove_agent_from_catalog(&self, agent: &str) -> Result<Option<Catalog>> {
-        let mut tx = self.models_pool().begin().await?;
-        sqlx::query("UPDATE docs SET value=value WHERE key=?")
-            .bind(CATALOG_KEY)
-            .execute(&mut *tx)
+        // An agent already gone from the directory has nothing left in any partition.
+        let found: Option<String> =
+            sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+                .bind(agent)
+                .fetch_optional(self.app_pool)
+                .await?;
+        let Some(owner) = found else {
+            return Ok(None);
+        };
+        let locked = self
+            .lock_partition(&owner, Some([agent.to_owned()].into()))
             .await?;
-        let previous = self.read_catalog_connection(&mut tx).await?;
-        let mut saved = previous.clone();
+        let mut saved = locked.previous.clone();
         let mut changed = saved.agent_models.remove(agent).is_some();
         let bump = |revision: &mut u64| -> Result<()> {
             *revision = revision
@@ -439,8 +445,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         }
         saved.validate()?;
         bump(&mut saved.revision)?;
-        self.stage_catalog_connection(&mut tx, &saved).await?;
-        tx.commit().await?;
+        self.commit_partition(locked, &saved).await?;
         Ok(Some(saved))
     }
 }
@@ -721,57 +726,6 @@ impl Candidate {
     pub fn owner_chat(&self, requester: &str) -> bool {
         !requester.is_empty() && requester == self.connection_owner_id
     }
-
-    /// For a bridge candidate on someone else's link: the same model on `requester`'s own link
-    /// in this agent's roster, usable for `role`, so their chats run on their own account.
-    /// `None` when the candidate is not a bridge, is already theirs, or they have no such link;
-    /// the candidate then answers every caller the agent admits.
-    pub fn own_bridge_link(
-        &self,
-        requester: &str,
-        role: ModelRole,
-        roster: &AgentModels,
-        entries: &BTreeMap<String, ModelEntry>,
-        connections: &BTreeMap<String, Connection>,
-    ) -> Option<Candidate> {
-        // A catalog bridge model stays on the catalog's link: an account's own link is separate.
-        if !self.transport.provider_id().is_bridge()
-            || self.platform.is_some()
-            || connections
-                .get(&self.connection_id)
-                .is_some_and(|c| c.owner_id == requester)
-        {
-            return None;
-        }
-        roster.entry_ids.iter().find_map(|id| {
-            let entry = entries.get(id)?;
-            let connection = connections.get(&entry.connection_id)?;
-            let own = entry.id == *id
-                && connection.id == entry.connection_id
-                && connection.owner_id == requester
-                && connection.transport == self.transport
-                && entry.upstream_model == self.upstream_model
-                && role.supported_by(entry)
-                && entry.revision != 0
-                && connection.revision != 0
-                && !connection.revoked
-                && entry.allowed_agents.contains(&roster.agent_id)
-                && connection.allowed_agents.contains(&roster.agent_id);
-            own.then(|| Candidate {
-                default_effort: roster.efforts.get(id).cloned(),
-                platform: None,
-                entry_id: id.clone(),
-                entry_revision: entry.revision,
-                connection_id: connection.id.clone(),
-                connection_revision: connection.revision,
-                connection_owner_id: connection.owner_id.clone(),
-                credential_ref: connection.credential_ref.clone(),
-                vision: entry.capabilities.contains("vision"),
-                bridge_clients: entry.bridge_clients.clone(),
-                ..self.clone()
-            })
-        })
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1001,6 +955,7 @@ mod tests {
             retired_groups: Retired,
             retired_assignments: Retired,
             agent_models: BTreeMap::from([("agent-a".into(), roster)]),
+            owner_id: String::new(),
         }
     }
     fn ids(plan: &SelectionPlan) -> Vec<&str> {
@@ -1030,57 +985,6 @@ mod tests {
             serde_json::from_value::<SelectionPlan>(saved).unwrap(),
             plan
         );
-    }
-    /// Bridge rule (owner decision 2026-11-23): the agent's link answers anyone; a caller's own
-    /// link for the same model on the agent answers that caller.
-    #[test]
-    fn a_callers_own_bridge_link_for_the_same_model_answers_them() {
-        let mut c = catalog_fixture();
-        for connection in c.connections.values_mut() {
-            connection.transport = Transport::OpencodeBridge;
-        }
-        // b is the member's own link for the same model; c is theirs for another model.
-        c.connections.get_mut("b").unwrap().owner_id = "member".into();
-        c.connections.get_mut("c").unwrap().owner_id = "member".into();
-        c.entries.get_mut("c").unwrap().upstream_model = "other".into();
-        let plan = c.resolve("agent-a").unwrap();
-        let roster = &c.agent_models["agent-a"];
-        let pick = |who: &str, c: &Catalog| {
-            plan.candidates[0].own_bridge_link(
-                who,
-                ModelRole::Standard,
-                roster,
-                &c.entries,
-                &c.connections,
-            )
-        };
-        let own = pick("member", &c).expect("member's own link");
-        assert_eq!(
-            (own.entry_id.as_str(), own.credential_ref.as_str()),
-            ("b", "credential:b")
-        );
-        // The link owner and a visitor without a link keep the agent's link.
-        assert!(pick("owner", &c).is_none());
-        assert!(pick("visitor", &c).is_none());
-        // A revoked own link, or one not granted to this agent, is not used.
-        c.connections.get_mut("b").unwrap().revoked = true;
-        assert!(pick("member", &c).is_none());
-        c.connections.get_mut("b").unwrap().revoked = false;
-        c.entries.get_mut("b").unwrap().allowed_agents.clear();
-        assert!(pick("member", &c).is_none());
-        // Other transports never switch links.
-        let mut c = catalog_fixture();
-        c.connections.get_mut("b").unwrap().owner_id = "member".into();
-        let plan = c.resolve("agent-a").unwrap();
-        assert!(plan.candidates[0]
-            .own_bridge_link(
-                "member",
-                ModelRole::Standard,
-                &c.agent_models["agent-a"],
-                &c.entries,
-                &c.connections,
-            )
-            .is_none());
     }
     #[test]
     fn aliases_follow_the_selected_entry_in_order() {

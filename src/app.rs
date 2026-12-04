@@ -743,8 +743,8 @@ impl App {
             .await
     }
 
-    pub(crate) async fn tokens_at(&self, reference: &str) -> Result<Value> {
-        self.models_runtime().tokens_at(reference).await
+    pub(crate) async fn tokens_at(&self, owner: &str, reference: &str) -> Result<Value> {
+        self.models_runtime().tokens_at(owner, reference).await
     }
 }
 // Exit fixed offline smoke before state initialization; otherwise initialize the selected role at the shared v3 root.

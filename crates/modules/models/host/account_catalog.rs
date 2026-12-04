@@ -122,7 +122,7 @@ mod tests {
     #[tokio::test]
     async fn deleting_a_saved_model_unassigns_it_from_every_agent() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let catalog = app.store.model_catalog().await.unwrap();
+        let catalog = app.store.model_catalog_of("admin").await.unwrap();
         let owned = catalog
             .entries
             .values()
@@ -138,7 +138,7 @@ mod tests {
             .is_err());
         assert!(app.store.delete_byo_entry("admin", &owned).await.is_err());
         app.store.delete_byo_entry("admin", &source).await.unwrap();
-        let catalog = app.store.model_catalog().await.unwrap();
+        let catalog = app.store.model_catalog_of("admin").await.unwrap();
         assert!(!catalog.entries.contains_key(&owned));
         for roster in catalog.agent_models.values() {
             assert!(!roster.entry_ids.contains(&owned));
@@ -159,7 +159,7 @@ mod source_tests {
     #[tokio::test]
     async fn sources_rehydrate_live_identity_and_never_trust_client_transport() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let catalog = app.store.model_catalog().await.unwrap();
+        let catalog = app.store.model_catalog_of("admin").await.unwrap();
         let owned = catalog
             .entries
             .values()
@@ -304,7 +304,7 @@ mod adoption_tests {
             .register_agent("adoption_agent", "admin")
             .await
             .unwrap();
-        let catalog = app.store.model_catalog().await.unwrap();
+        let catalog = app.store.model_catalog_of("admin").await.unwrap();
         let entry = catalog
             .entries
             .values()
@@ -324,7 +324,7 @@ mod adoption_tests {
             .adopt_byo_source("admin", "adoption_agent", &input)
             .await
             .unwrap();
-        let catalog = app.store.model_catalog().await.unwrap();
+        let catalog = app.store.model_catalog_of("admin").await.unwrap();
         assert!(catalog.agent_models["adoption_agent"].roles.is_empty());
         assert_eq!(
             catalog.agent_models["adoption_agent"].entry_ids,
@@ -351,7 +351,7 @@ mod adoption_tests {
                 .unwrap(),
             saved
         );
-        assert_eq!(app.store.model_catalog().await.unwrap(), catalog);
+        assert_eq!(app.store.model_catalog_of("admin").await.unwrap(), catalog);
         let mut changed = input.clone();
         changed.alias = "Different".into();
         assert!(app

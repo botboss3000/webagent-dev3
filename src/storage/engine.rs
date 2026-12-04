@@ -357,6 +357,17 @@ impl webagent_engine::runtime::ports::ScopedStorage for Store {
     fn models_pool(&self) -> &SqlitePool {
         &self.models_pool
     }
+    fn owner_models_pool<'a>(
+        &'a self,
+        owner: &'a str,
+    ) -> impl std::future::Future<Output = Option<SqlitePool>> + Send + 'a {
+        async move {
+            StoreCore::user_models_db(self, owner)
+                .await
+                .ok()
+                .map(|(pool, _)| pool)
+        }
+    }
     fn agent_id(&self) -> &str {
         &self.agent_id
     }

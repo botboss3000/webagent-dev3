@@ -1,22 +1,71 @@
 //! Concrete existing application records and owner-supplied codec/resources.
 use anyhow::{anyhow, Result};
-use serde_json::{json, Value};
+use serde_json::Value;
 use sqlx::SqlitePool;
-use std::{future::Future, path::Path};
+use std::{future::Future, path::Path, sync::Arc};
 use webagent_access::{
     authority::LiveAccess,
     storage::{RecordCodec, Repository as AccessRepository},
 };
+/// One account's own model database (`user_data/<uid>/models.db`) with its own data key.
+///
+/// It holds that owner's model partition (`model_selection:catalog:v1`: their connections,
+/// entries and adopted platform entries), `account_models:v1:<uid>`, adoption records and
+/// receipts, their credentials (`provider_credential:*`, `provider_tokens`, `credential:*`,
+/// `model_credential:*`) and their bridge link secrets (`harness_bridge_provider:*`). Its key
+/// is bound to the scope `user:<uid>`: a record sealed for one account opens neither with
+/// another account's key nor with the Model Catalog's.
+#[derive(Clone)]
+pub struct UserModels {
+    pub owner: String,
+    pub pool: SqlitePool,
+    seal: Arc<dyn Fn(&Value) -> Result<Vec<u8>> + Send + Sync>,
+    unseal: Arc<dyn Fn(&[u8]) -> Result<Value> + Send + Sync>,
+}
+impl UserModels {
+    pub fn new(
+        owner: &str,
+        pool: SqlitePool,
+        seal: impl Fn(&Value) -> Result<Vec<u8>> + Send + Sync + 'static,
+        unseal: impl Fn(&[u8]) -> Result<Value> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            owner: owner.to_owned(),
+            pool,
+            seal: Arc::new(seal),
+            unseal: Arc::new(unseal),
+        }
+    }
+    pub fn seal(&self, value: &Value) -> Result<Vec<u8>> {
+        (self.seal)(value)
+    }
+    pub fn unseal(&self, data: &[u8]) -> Result<Value> {
+        (self.unseal)(data)
+    }
+    /// One decoded record of this owner's model database.
+    pub async fn get(&self, key: &str) -> Result<Option<Value>> {
+        let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await?;
+        raw.map(|raw| self.unseal(&raw)).transpose()
+    }
+    pub async fn put(&self, key: &str, value: &Value) -> Result<()> {
+        sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+            .bind(key)
+            .bind(self.seal(value)?)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+}
 pub trait RuntimeStorage: RecordCodec + Clone + Send + Sync + 'static {
-    fn credential_get<'a>(
+    /// `user`'s own model database, opened on first use. Credentials are read only through
+    /// it, for the owner a caller has already decided (see `runtime::run_candidate`).
+    fn user_models<'a>(
         &'a self,
-        key: &'a str,
-    ) -> impl Future<Output = Result<Option<Value>>> + Send + 'a;
-    fn credential_put<'a>(
-        &'a self,
-        key: &'a str,
-        value: &'a Value,
-    ) -> impl Future<Output = Result<()>> + Send + 'a;
+        user: &'a str,
+    ) -> impl Future<Output = Result<UserModels>> + Send + 'a;
     fn agent_pool<'a>(
         &'a self,
         agent: &'a str,
@@ -113,17 +162,32 @@ impl<C: RuntimeStorage> Repository<'_, C> {
     pub(crate) fn current_user_id(&self) -> &str {
         self.actor
     }
-    pub(crate) async fn get(&self, key: &str) -> Result<Option<Value>> {
-        self.storage.credential_get(key).await
+    /// One record of the Model Catalog database (`db/models.db`): platform keys and the
+    /// catalog's bridge link only; account model records live in each owner's database.
+    pub(crate) async fn catalog_get(&self, key: &str) -> Result<Option<Value>> {
+        let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+            .bind(key)
+            .fetch_optional(self.models_pool())
+            .await?;
+        raw.map(|raw| self.unseal(&raw)).transpose()
     }
-    pub(crate) async fn put(&self, key: &str, value: &Value) -> Result<()> {
-        self.storage.credential_put(key, value).await
+    pub(crate) async fn catalog_put(&self, key: &str, value: &Value) -> Result<()> {
+        sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+            .bind(key)
+            .bind(self.seal(value)?)
+            .execute(self.models_pool())
+            .await?;
+        Ok(())
+    }
+    /// `owner`'s own model database: the only way to their model records and credentials.
+    pub async fn user_models(&self, owner: &str) -> Result<UserModels> {
+        if !webagent_access::valid_id(owner) {
+            return Err(anyhow!("Invalid account identity"));
+        }
+        self.storage.user_models(owner).await
     }
     pub(crate) async fn for_agent(&self, agent: &str) -> Result<SqlitePool> {
         self.storage.agent_pool(agent).await
-    }
-    pub(crate) async fn for_user(&self, user: &str) -> Result<SqlitePool> {
-        self.storage.user_pool(user).await
     }
     pub(crate) async fn account_by_id(&self, user: &str) -> Result<Option<Value>> {
         self.access().account_by_id(user).await

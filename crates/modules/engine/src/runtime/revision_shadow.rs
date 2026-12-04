@@ -81,9 +81,10 @@ fn differ<T: PartialEq>(before: &Option<T>, now: &Option<T>) -> bool {
 
 impl RevisionVector {
     #[allow(clippy::too_many_arguments)]
-    pub async fn read(
+    pub async fn read<F, Fut>(
         app: &sqlx::SqlitePool,
         models: &sqlx::SqlitePool,
+        owner_models: F,
         user: &sqlx::SqlitePool,
         agent: &sqlx::SqlitePool,
         root: &std::path::Path,
@@ -91,10 +92,16 @@ impl RevisionVector {
         agent_id: &str,
         sid: &str,
         unseal: impl Fn(&[u8]) -> anyhow::Result<Value>,
-    ) -> Self {
+    ) -> Self
+    where
+        F: FnOnce(String) -> Fut,
+        Fut: std::future::Future<Output = Option<sqlx::SqlitePool>>,
+    {
         // One statement per database where the parts share one (statement reduction S2 item
-        // 1): the same parts, each still `None` when unreadable.
-        let application = revisions::application_parts(app, models, requester, agent_id, sid).await;
+        // 1): the same parts, each still `None` when unreadable. `owner_models` opens the agent
+        // owner's model database, whose counter moves with the partition the run uses.
+        let application =
+            revisions::application_parts(app, models, owner_models, requester, agent_id, sid).await;
         let (session, header) = revisions::session_parts(user, sid, unseal).await;
         Self {
             principals: application.principals,

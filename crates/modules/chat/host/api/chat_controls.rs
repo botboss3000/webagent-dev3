@@ -2,7 +2,7 @@
 use super::*;
 async fn choices(app: &App, sid: &str) -> Result<Value, ApiError> {
     let agent = session_agent_id(app, sid).await?;
-    let catalog = app.store.model_catalog().await?;
+    let catalog = app.store.agent_model_catalog(&agent).await?;
     let saved = app
         .store
         .get(&format!("session_chat_controls:{sid}"))
@@ -26,8 +26,12 @@ async fn choices(app: &App, sid: &str) -> Result<Value, ApiError> {
         let Some(first) = plan.candidates.first() else {
             continue;
         };
-        let connected =
-            first.platform.is_some() || app.store.get(&first.credential_ref).await?.is_some();
+        let connected = first.platform.is_some()
+            || app
+                .store
+                .model_credential(&catalog.owner_id, &first.credential_ref)
+                .await?
+                .is_some();
         let display = catalog
             .entries
             .get(&first.entry_id)
@@ -233,7 +237,10 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
     let revision = saved["revision"]
         .as_u64()
         .ok_or_else(|| anyhow!("Invalid model revision"))?;
-    let catalog = app.store.model_catalog().await?;
+    let catalog = app
+        .store
+        .agent_model_catalog(run["agent_id"].as_str().unwrap_or(""))
+        .await?;
     let composer_changed = revision != run["chat_model_revision"].as_u64().unwrap_or(0);
     let roles_changed = catalog.revision != run["model_catalog_revision"].as_u64().unwrap_or(0);
     // A mode change picks that mode's text model at the next call, unless the chat chose one.
@@ -280,7 +287,13 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
         return Ok(changed);
     }
     let candidate = &plan.candidates[0];
-    if candidate.platform.is_none() && app.store.get(&candidate.credential_ref).await?.is_none() {
+    if candidate.platform.is_none()
+        && app
+            .store
+            .model_credential(&catalog.owner_id, &candidate.credential_ref)
+            .await?
+            .is_none()
+    {
         return Err(anyhow!("Selected model connection is unavailable"));
     }
     run["provider_selection"] = provider::ProviderSelection {
@@ -421,7 +434,12 @@ mod tests {
         assert_eq!(run["selection_plan"]["custom_entry_id"], "two");
         assert_eq!(run["provider_selection"]["model"], "model-two");
         assert_eq!(
-            app.store.model_catalog().await.unwrap().agent_models["shared_default"].roles,
+            app.store
+                .model_catalog_of("admin")
+                .await
+                .unwrap()
+                .agent_models["shared_default"]
+                .roles,
             catalog.agent_models["shared_default"].roles
         );
     }
@@ -539,7 +557,12 @@ mod tests {
         assert!(!apply_chat_model_preference(&app, &mut run).await.unwrap());
         assert_eq!(app.store.chat_snapshot(&sid).await.unwrap().0.len(), 1);
         assert_eq!(
-            app.store.model_catalog().await.unwrap().agent_models["shared_default"].roles,
+            app.store
+                .model_catalog_of("admin")
+                .await
+                .unwrap()
+                .agent_models["shared_default"]
+                .roles,
             catalog.agent_models["shared_default"].roles
         );
     }

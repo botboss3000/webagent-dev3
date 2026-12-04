@@ -400,7 +400,7 @@ async fn identity_put(
             scoped.store = store.clone();
             // Validate the actual judge appointment before accepting an enabled gate.
             let mut plan = store
-                .model_catalog()
+                .agent_model_catalog(&id)
                 .await?
                 .resolve_role(&id, crate::model_selection::ModelRole::System)
                 .map_err(|_| {
@@ -2036,20 +2036,9 @@ mod tests {
         .await
         .unwrap();
         let id = created["id"].as_str().unwrap().to_owned();
-        // A catalog model granted to it, and the owner's own model.
-        let mut catalog = app.store.model_catalog().await.unwrap();
-        catalog
-            .connections
-            .get_mut("one")
-            .unwrap()
-            .allowed_agents
-            .insert(id.clone());
-        catalog
-            .entries
-            .get_mut("one")
-            .unwrap()
-            .allowed_agents
-            .insert(id.clone());
+        // The owner's own model, in the owner's partition; other owners' models stay apart.
+        let admin_before = app.store.model_catalog_of("admin").await.unwrap();
+        let mut catalog = app.store.model_catalog_of(&owner_id).await.unwrap();
         catalog.connections.insert(
             "own".into(),
             Connection {
@@ -2083,11 +2072,11 @@ mod tests {
                 efforts: BTreeMap::new(),
                 agent_id: id.clone(),
                 owner_id: owner_id.clone(),
-                entry_ids: vec!["one".into(), "own".into()],
+                entry_ids: vec!["own".into()],
                 revision: 1,
                 roles: BTreeMap::from([(
                     ModelRole::Standard,
-                    crate::model_selection::RoleAssignment::new("one"),
+                    crate::model_selection::RoleAssignment::new("own"),
                 )]),
                 mode_models: Default::default(),
                 aliases: BTreeMap::new(),
@@ -2219,7 +2208,7 @@ mod tests {
             "{}",
             response.status()
         );
-        assert_eq!(app.store.model_catalog().await.unwrap(), before);
+        assert_eq!(app.store.model_catalog_of(&owner_id).await.unwrap(), before);
 
         // Allowed: the owner. The roster and its grants go; other agents' records stay.
         // Adding the member and the visitor moved the agent's revision.
@@ -2234,20 +2223,14 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(deleted["deleted"], true);
-        let after = app.store.model_catalog().await.unwrap();
+        let after = app.store.model_catalog_of(&owner_id).await.unwrap();
         assert_eq!(after.revision, before.revision + 1);
         assert!(!after.agent_models.contains_key(&id));
-        for record in ["one", "own"] {
-            assert!(!after.entries[record].allowed_agents.contains(&id));
-            assert!(!after.connections[record].allowed_agents.contains(&id));
-        }
-        for agent in ["shared_default", "agent-a"] {
-            assert_eq!(after.agent_models[agent], before.agent_models[agent]);
-        }
-        assert_eq!(after.entries["two"], before.entries["two"]);
+        assert!(!after.entries["own"].allowed_agents.contains(&id));
+        assert!(!after.connections["own"].allowed_agents.contains(&id));
         assert_eq!(
-            after.entries["one"].allowed_agents,
-            BTreeSet::from(["shared_default".to_owned(), "agent-a".to_owned()])
+            app.store.model_catalog_of("admin").await.unwrap(),
+            admin_before
         );
         // Nothing left to remove: no new revision.
         assert!(app
@@ -2362,7 +2345,7 @@ mod manager_disabled_prompt_tests {
     async fn save_criteria_while_off_without_system_model_and_reload_from_the_agent_record() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let identity = json!({"_user_id":"admin"});
-        let mut catalog = app.store.model_catalog().await.unwrap();
+        let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
         catalog
             .agent_models
             .get_mut("shared_default")

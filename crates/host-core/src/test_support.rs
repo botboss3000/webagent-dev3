@@ -43,6 +43,7 @@ pub async fn store_core(root: &Path, user: &str) -> StoreCore {
         app_pool,
         models_pool,
         models_cipher,
+        user_models: Arc::default(),
         pool,
         agent_pool,
         review_pool: open("review.db", false, false).await,

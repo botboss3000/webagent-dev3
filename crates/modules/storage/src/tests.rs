@@ -1139,3 +1139,58 @@ async fn a_save_runs_the_tail_delete_only_when_the_input_got_shorter() {
     // Shorter: the delete runs and removes the tail.
     assert_eq!(save(1).await, (3, 1));
 }
+
+/// Each account's model database has its own key bound to `user:<uid>`: a record sealed for
+/// one account opens neither for another account nor with the Model Catalog's key, and its
+/// partition document moves that database's `model_catalog` counter.
+#[tokio::test]
+async fn account_model_databases_have_separate_keys_and_counters() {
+    let root = tempfile::tempdir().unwrap();
+    let codec = Codec::new(&[5u8; 32]).unwrap();
+    let (alice, alice_key) = crate::pool::open_user_models_pool(
+        &root.path().join("user_data/alice/models.db"),
+        &codec,
+        "alice",
+    )
+    .await
+    .unwrap();
+    let (_, bob_key) = crate::pool::open_user_models_pool(
+        &root.path().join("user_data/bob/models.db"),
+        &codec,
+        "bob",
+    )
+    .await
+    .unwrap();
+    let (_, catalog_key) = crate::pool::open_models_pool(&root.path().join("db/models.db"), &codec)
+        .await
+        .unwrap();
+    let sealed = alice_key.seal(&json!({"api_key":"fixture-only"})).unwrap();
+    assert_eq!(
+        alice_key.unseal(&sealed).unwrap()["api_key"],
+        "fixture-only"
+    );
+    assert!(bob_key.unseal(&sealed).is_err());
+    assert!(catalog_key.unseal(&sealed).is_err());
+    let before = crate::revisions::model_catalog(&alice).await.unwrap();
+    sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
+        .bind(crate::revisions::MODEL_CATALOG_KEY)
+        .bind(sealed)
+        .execute(&alice)
+        .await
+        .unwrap();
+    assert_eq!(
+        crate::revisions::model_catalog(&alice).await.unwrap(),
+        before + 1
+    );
+    // Reopening keeps the same key.
+    alice.close().await;
+    let (_, again) = crate::pool::open_user_models_pool(
+        &root.path().join("user_data/alice/models.db"),
+        &codec,
+        "alice",
+    )
+    .await
+    .unwrap();
+    let probe = again.seal(&json!(1)).unwrap();
+    assert!(alice_key.unseal(&probe).is_ok());
+}

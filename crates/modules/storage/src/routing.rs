@@ -12,8 +12,11 @@ pub enum Plane {
     Models,
 }
 
-/// Whether `key` is a Model Catalog record: the catalog, the platform roster and its keys,
-/// the catalog's bridge link, and the model connections' credentials.
+/// Whether `key` is a model record. The platform roster, its keys and the catalog's bridge link
+/// live in the Model Catalog database; each account's model partition, credentials, adoption
+/// records and preferences live in that account's own model database
+/// (`user_data/<uid>/models.db`, reached through `webagent_models::storage::UserModels`), so a
+/// generic read of those keys here finds nothing.
 pub fn is_model_key(key: &str) -> bool {
     key.starts_with("model_selection:")
         || key.starts_with("platform_catalog:")

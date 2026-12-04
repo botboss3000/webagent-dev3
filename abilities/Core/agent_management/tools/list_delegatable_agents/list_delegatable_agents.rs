@@ -10,12 +10,16 @@ pub(super) async fn run(host: &dyn NativeHost, sid: &str) -> Result<Value> {
     let all = host
         .agent_request("GET", "/models/agents".into(), json!({}))
         .await?;
-    let catalog = host.model_catalog().await?;
     let mut eligible = Vec::new();
     for row in all["agents"].as_array().into_iter().flatten() {
         if let Some(id) = row["id"].as_str() {
             if private_admitted(host, id, true).await? {
-                eligible.push(json!({"id":id,"name":row["name"],"description":row["description"],"standard_model_assigned":catalog.resolve_role(id,ModelRole::Standard).is_ok()}));
+                // Each agent's models are its owner's: read that agent's own view.
+                let assigned = host
+                    .agent_model_catalog(id)
+                    .await
+                    .is_ok_and(|catalog| catalog.resolve_role(id, ModelRole::Standard).is_ok());
+                eligible.push(json!({"id":id,"name":row["name"],"description":row["description"],"standard_model_assigned":assigned}));
             }
         }
     }

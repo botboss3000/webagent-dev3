@@ -203,7 +203,7 @@ async fn model_row(
     let agent = page.trim_start_matches("agent:").to_owned();
     let Json(identity_doc) =
         crate::agents_api::identity(app.clone(), identity.clone(), agent.clone()).await?;
-    let catalog = app.store.model_catalog().await?;
+    let catalog = app.store.agent_model_catalog(&agent).await?;
     let roster = catalog.agent_models.get(&agent).ok_or_else(unsupported)?;
     let entry = running_model(roster, identity_doc["default_execution_mode"].as_str())
         .ok_or_else(unsupported)?;

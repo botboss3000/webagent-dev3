@@ -919,6 +919,12 @@ fn taken(counter: &std::sync::atomic::AtomicU64) -> u64 {
     counter.swap(0, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The owner's model database, here the same file as everything else.
+fn owner(pool: &SqlitePool) -> impl FnOnce(String) -> std::future::Ready<Option<SqlitePool>> {
+    let pool = pool.clone();
+    move |_| std::future::ready(Some(pool))
+}
+
 async fn separate_application_parts(
     app: &SqlitePool,
     caller: &str,
@@ -928,7 +934,10 @@ async fn separate_application_parts(
     ApplicationParts {
         principals: principals(app, caller, agent).await,
         participant: shared_participant(app, sid, caller).await,
-        model_catalog: model_catalog(app).await,
+        model_catalog: match agent_owner(app, agent).await {
+            Some(_) => model_catalog(app).await,
+            None => None,
+        },
         platform: platform_catalog(app).await,
     }
 }
@@ -947,7 +956,7 @@ async fn the_application_parts_equal_the_separate_reads_in_one_statement() {
     // No tables yet: the one statement fails and every part is read on its own, as before.
     for (caller, agent, sid) in cases {
         assert_eq!(
-            application_parts(&app, &app, caller, agent, sid).await,
+            application_parts(&app, &app, owner(&app), caller, agent, sid).await,
             separate_application_parts(&app, caller, agent, sid).await
         );
     }
@@ -960,7 +969,7 @@ async fn the_application_parts_equal_the_separate_reads_in_one_statement() {
     // Owner account missing, then instances installed, then complete.
     for (caller, agent, sid) in cases {
         assert_eq!(
-            application_parts(&app, &app, caller, agent, sid).await,
+            application_parts(&app, &app, owner(&app), caller, agent, sid).await,
             separate_application_parts(&app, caller, agent, sid).await
         );
     }
@@ -968,25 +977,25 @@ async fn the_application_parts_equal_the_separate_reads_in_one_statement() {
     run(&app, "INSERT INTO user_accounts VALUES('owner',7)").await;
     for (caller, agent, sid) in cases {
         assert_eq!(
-            application_parts(&app, &app, caller, agent, sid).await,
+            application_parts(&app, &app, owner(&app), caller, agent, sid).await,
             separate_application_parts(&app, caller, agent, sid).await
         );
     }
-    let complete = application_parts(&app, &app, "caller", "a", "s").await;
+    let complete = application_parts(&app, &app, owner(&app), "caller", "a", "s").await;
     assert!(complete.principals.is_some());
     assert_eq!(complete.participant, Some(true));
     assert!(complete.model_catalog.is_some() && complete.platform.is_some());
-    // One statement per database (app.db, then the Model Catalog's models.db) where the
-    // separate reads take four.
+    // One statement per database (app.db, the agent owner's models.db, the Model Catalog's
+    // models.db; here one file) where the separate reads take five.
     let (counted, counter) = counted_pool(root.path(), "app.db").await;
     taken(counter);
     assert_eq!(
-        application_parts(&counted, &counted, "caller", "a", "s").await,
+        application_parts(&counted, &counted, owner(&counted), "caller", "a", "s").await,
         complete
     );
-    assert_eq!(taken(counter), 2);
+    assert_eq!(taken(counter), 3);
     separate_application_parts(&counted, "caller", "a", "s").await;
-    assert_eq!(taken(counter), 4);
+    assert_eq!(taken(counter), 5);
 }
 
 #[tokio::test]

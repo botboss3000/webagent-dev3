@@ -1,16 +1,16 @@
 //! Personal vault of named provider API keys and bridge link tokens. Records are sealed in the saving
-//! user's own database, so a key saved from one agent loads on any agent that user manages; the key
+//! user's own model database (`user_data/<uid>/models.db`, its own key), so a key saved from one agent loads on any agent that user manages; the key
 //! value is returned only to that owner on an explicit load.
 use super::{
     bad, conflict,
     selection::{authority, byo_credential_permission, principal},
     Api, ApiError,
 };
+use crate::storage::UserModels;
 use crate::{provider::ProviderId, runtime::Runtime, storage::RuntimeStorage};
 use axum::{http::StatusCode, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::SqlitePool;
 use webagent_access::Principal;
 
 const PREFIX: &str = "model_credential:";
@@ -57,42 +57,33 @@ async fn caller<C: RuntimeStorage>(
     app: &Runtime<'_, C>,
     identity: &Value,
     agent: &str,
-) -> Result<(Principal, SqlitePool), ApiError> {
+) -> Result<(Principal, UserModels), ApiError> {
     authority(app, identity, agent, true).await?;
     let caller = principal(app, identity).await?;
-    let pool = app.store.for_user(&caller.user_id).await?;
+    let pool = app.store.user_models(&caller.user_id).await?;
     Ok((caller, pool))
 }
-async fn read<C: RuntimeStorage>(
-    app: &Runtime<'_, C>,
-    pool: &SqlitePool,
-    owner: &str,
-    label: &str,
-) -> anyhow::Result<Option<Value>> {
+async fn read(pool: &UserModels, owner: &str, label: &str) -> anyhow::Result<Option<Value>> {
     let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
         .bind(key(owner, label))
-        .fetch_optional(pool)
+        .fetch_optional(&pool.pool)
         .await?;
     Ok(raw
-        .map(|bytes| app.store.unseal(&bytes))
+        .map(|bytes| pool.unseal(&bytes))
         .transpose()?
         .filter(|r| r["owner_id"] == owner))
 }
-async fn owned<C: RuntimeStorage>(
-    app: &Runtime<'_, C>,
-    pool: &SqlitePool,
-    owner: &str,
-) -> anyhow::Result<Vec<Value>> {
+async fn owned(pool: &UserModels, owner: &str) -> anyhow::Result<Vec<Value>> {
     let prefix = owner_prefix(owner);
     let rows: Vec<Vec<u8>> =
         sqlx::query_scalar("SELECT value FROM docs WHERE substr(key,1,length(?))=?")
             .bind(&prefix)
             .bind(&prefix)
-            .fetch_all(pool)
+            .fetch_all(&pool.pool)
             .await?;
     let mut records = Vec::new();
     for raw in rows {
-        let record = app.store.unseal(&raw)?;
+        let record = pool.unseal(&raw)?;
         if record["owner_id"] == owner {
             records.push(public(&record));
         }
@@ -101,15 +92,10 @@ async fn owned<C: RuntimeStorage>(
     Ok(records)
 }
 // Returns false when a new record would exceed the user's vault quota.
-async fn upsert<C: RuntimeStorage>(
-    app: &Runtime<'_, C>,
-    pool: &SqlitePool,
-    key: &str,
-    record: &Value,
-) -> anyhow::Result<bool> {
+async fn upsert(pool: &UserModels, key: &str, record: &Value) -> anyhow::Result<bool> {
     // Read-then-write: take the write lock first, so a concurrent writer makes this wait
     // (busy_timeout) instead of failing with 'database is locked'.
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let mut tx = pool.pool.begin_with("BEGIN IMMEDIATE").await?;
     let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM docs WHERE key=?")
         .bind(key)
         .fetch_optional(&mut *tx)
@@ -126,7 +112,7 @@ async fn upsert<C: RuntimeStorage>(
         }
     }
     sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-        .bind(key).bind(app.store.seal(record)?).execute(&mut *tx).await?;
+        .bind(key).bind(pool.seal(record)?).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(true)
 }
@@ -134,7 +120,7 @@ async fn upsert<C: RuntimeStorage>(
 pub async fn list<C: RuntimeStorage>(app: &Runtime<'_, C>, identity: Value, agent: String) -> Api {
     let (caller, pool) = caller(app, &identity, &agent).await?;
     Ok(Json(
-        json!({"credentials":owned(app,&pool,&caller.user_id).await?}),
+        json!({"credentials":owned(&pool,&caller.user_id).await?}),
     ))
 }
 pub async fn save<C: RuntimeStorage>(
@@ -168,7 +154,7 @@ pub async fn save<C: RuntimeStorage>(
     }
     let record = json!({"owner_id":caller.user_id,"label":label,"provider":body.provider,"base_url":body.base_url,"api_key":body.api_key});
     let _guard = app.gate.lock().await;
-    if !upsert(app, &pool, &key(&caller.user_id, label), &record).await? {
+    if !upsert(&pool, &key(&caller.user_id, label), &record).await? {
         return Err(conflict("Saved key limit reached"));
     }
     Ok(Json(json!({"saved":true,"credential":public(&record)})))
@@ -180,7 +166,7 @@ pub async fn load<C: RuntimeStorage>(
     body: Label,
 ) -> Api {
     let (caller, pool) = caller(app, &identity, &agent).await?;
-    let record = read(app, &pool, &caller.user_id, body.label.trim())
+    let record = read(&pool, &caller.user_id, body.label.trim())
         .await?
         .ok_or_else(not_found)?;
     Ok(Json(
@@ -197,7 +183,7 @@ pub async fn delete<C: RuntimeStorage>(
     let _guard = app.gate.lock().await;
     let deleted = sqlx::query("DELETE FROM docs WHERE key=?")
         .bind(key(&caller.user_id, body.label.trim()))
-        .execute(&pool)
+        .execute(&pool.pool)
         .await
         .map_err(anyhow::Error::from)?
         .rows_affected()
@@ -307,7 +293,7 @@ mod tests {
         // Stored in the account's database, not the agent's, so any agent the owner manages can load it.
         let raw: Vec<Vec<u8>> =
             sqlx::query_scalar("SELECT value FROM docs WHERE key LIKE 'model_credential:%'")
-                .fetch_all(&f.storage.user)
+                .fetch_all(&f.storage.user_models("admin").await.unwrap().pool)
                 .await
                 .unwrap();
         assert_eq!(raw.len(), 1);

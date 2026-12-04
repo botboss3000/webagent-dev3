@@ -24,9 +24,6 @@ fn draft_key(agent: &str) -> String {
     format!("agent:{agent}:model_draft")
 }
 
-const CATALOG_KEY: &str = "model_selection:catalog:v1";
-/// Recorded once the System-to-Compaction starting copy has run.
-const COMPACTION_COPY_KEY: &str = "model_selection:compaction_from_system:v1";
 /// The live compaction policy file, read for its output allowance.
 const LIVE_COMPACTION: &str = "config/context/context-compaction.json";
 
@@ -207,12 +204,11 @@ impl<C: RuntimeStorage> Repository<'_, C> {
             .tail_tokens
             .unwrap_or(defaults.tail_tokens)
             .saturating_add(settings.summary_tokens.unwrap_or(defaults.summary_tokens));
-        let mut tx = self.models_pool().begin().await?;
-        sqlx::query("UPDATE docs SET value=value WHERE key=?")
-            .bind(CATALOG_KEY)
-            .execute(&mut *tx)
+        let owner = self.agent_owner_id(agent).await?;
+        let locked = self
+            .lock_partition(&owner, Some([agent.to_owned()].into()))
             .await?;
-        let mut catalog = self.read_catalog_connection(&mut tx).await?;
+        let mut catalog = locked.previous.clone();
         let Some(mut roster) = catalog.agent_models.get(agent).cloned() else {
             bail!("Agent model roster required");
         };
@@ -273,8 +269,7 @@ impl<C: RuntimeStorage> Repository<'_, C> {
             .revision
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("Model catalog revision exhausted"))?;
-        self.stage_catalog_connection(&mut tx, &catalog).await?;
-        tx.commit().await?;
+        self.commit_partition(locked, &catalog).await?;
         // A second write, like Publish's: the live change stands even when the draft's fails.
         if let Err(error) = self
             .rebase_model_draft(agent, entry, (previous, revision), &window, output, &change)
@@ -346,83 +341,6 @@ impl<C: RuntimeStorage> Repository<'_, C> {
         sqlx::query("UPDATE docs SET value=? WHERE key=?")
             .bind(self.storage.seal_agent_for(agent, &value)?)
             .bind(draft_key(agent))
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        Ok(())
-    }
-
-    /// One-time starting copy for the Compaction role: each agent without one gets its System
-    /// appointment when that model and its backups can hold the largest ceiling on the agent
-    /// plus the summary allowance.
-    /// Others stay unassigned (the Model page warns). Runs once per app, at startup.
-    pub async fn appoint_compaction_from_system(&self) -> Result<()> {
-        // Once recorded, skip the catalog write lock: it would advance the catalog revision.
-        let recorded: Option<i64> = sqlx::query_scalar("SELECT 1 FROM docs WHERE key=?")
-            .bind(COMPACTION_COPY_KEY)
-            .fetch_optional(self.models_pool())
-            .await?;
-        if recorded.is_some() {
-            return Ok(());
-        }
-        let mut tx = self.models_pool().begin().await?;
-        sqlx::query("UPDATE docs SET value=value WHERE key=?")
-            .bind(CATALOG_KEY)
-            .execute(&mut *tx)
-            .await?;
-        let done: Option<i64> = sqlx::query_scalar("SELECT 1 FROM docs WHERE key=?")
-            .bind(COMPACTION_COPY_KEY)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if done.is_some() {
-            tx.commit().await?;
-            return Ok(());
-        }
-        let mut catalog = self.read_catalog_connection(&mut tx).await?;
-        // Without a readable app file the copy waits for the next start (no marker yet).
-        let Ok(defaults) = app_defaults() else {
-            tx.commit().await?;
-            return Ok(());
-        };
-        let mut copied = Vec::new();
-        for (agent, roster) in &catalog.agent_models {
-            if roster.roles.contains_key(&ModelRole::Compaction) {
-                continue;
-            }
-            let Some(system) = roster.roles.get(&ModelRole::System) else {
-                continue;
-            };
-            let draft = ModelDraft {
-                roster: roster.clone(),
-                compaction: Default::default(),
-            };
-            let windows = windows(&catalog, roster);
-            if compaction_fits(&draft, &system.entry_id, &windows, &defaults) {
-                copied.push((agent.clone(), system.clone()));
-            }
-        }
-        for (agent, system) in &copied {
-            let roster = catalog
-                .agent_models
-                .get_mut(agent)
-                .ok_or_else(|| anyhow::anyhow!("Agent roster missing"))?;
-            roster.roles.insert(ModelRole::Compaction, system.clone());
-            roster.revision = roster
-                .revision
-                .checked_add(1)
-                .ok_or_else(|| anyhow::anyhow!("Model record revision exhausted"))?;
-        }
-        if !copied.is_empty() {
-            catalog.revision = catalog
-                .revision
-                .checked_add(1)
-                .ok_or_else(|| anyhow::anyhow!("Model catalog revision exhausted"))?;
-            self.stage_catalog_connection(&mut tx, &catalog).await?;
-        }
-        let agents: Vec<&str> = copied.iter().map(|(agent, _)| agent.as_str()).collect();
-        sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
-            .bind(COMPACTION_COPY_KEY)
-            .bind(self.seal(&serde_json::json!({ "copied": agents }))?)
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;

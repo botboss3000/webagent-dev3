@@ -389,25 +389,19 @@ mod independent_runtime_io {
         fn models_unseal(&self, data: &[u8]) -> Result<Value> {
             RecordCodec::unseal(self, data)
         }
-        async fn credential_get<'a>(&'a self, key: &'a str) -> Result<Option<Value>> {
-            let bytes: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
-                .bind(key)
-                .fetch_optional(&self.app)
-                .await?;
-            bytes
-                .as_deref()
-                .map(|bytes| RecordCodec::unseal(self, bytes))
-                .transpose()
-        }
-        async fn credential_put<'a>(&'a self, key: &'a str, value: &'a Value) -> Result<()> {
-            sqlx::query(
-                "INSERT INTO docs VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            )
-            .bind(key)
-            .bind(self.seal(value)?)
-            .execute(&self.app)
-            .await?;
-            Ok(())
+        // Every account's model database is the application pool here, under the one key.
+        async fn user_models<'a>(
+            &'a self,
+            user: &'a str,
+        ) -> Result<webagent_models::storage::UserModels> {
+            let sealing = self.clone();
+            let opening = self.clone();
+            Ok(webagent_models::storage::UserModels::new(
+                user,
+                self.app.clone(),
+                move |value| sealing.seal(value),
+                move |data| RecordCodec::unseal(&opening, data),
+            ))
         }
         async fn agent_pool<'a>(&'a self, id: &'a str) -> Result<SqlitePool> {
             if !matches!(id, AGENT | DEFAULT_AGENT) {
@@ -799,12 +793,16 @@ mod independent_runtime_io {
                 .unwrap();
             storage.put_user(&format!("session:{SESSION}"), &json!({"id":SESSION,"status":"active","owner_id":OWNER,"writer":REQUESTER,"agent_id":AGENT})).await.unwrap();
             let shared = BTreeSet::from([AGENT.to_owned()]);
-            let mut catalog = Catalog::default();
+            // The agent owner's own model: everyone using the agent uses it.
+            let mut catalog = Catalog {
+                owner_id: OWNER.into(),
+                ..Catalog::default()
+            };
             catalog.connections.insert(
                 "fixture-connection".into(),
                 Connection {
                     id: "fixture-connection".into(),
-                    owner_id: REQUESTER.into(),
+                    owner_id: OWNER.into(),
                     transport: Transport::OpenaiSubscription,
                     credential_ref: "provider_credential:fixture".into(),
                     allowed_agents: shared.clone(),
@@ -816,7 +814,7 @@ mod independent_runtime_io {
                 "fixture-model".into(),
                 ModelEntry {
                     id: "fixture-model".into(),
-                    owner_id: REQUESTER.into(),
+                    owner_id: OWNER.into(),
                     connection_id: "fixture-connection".into(),
                     upstream_model: "fixture-model".into(),
                     display_name: "Fixture".into(),
@@ -849,7 +847,7 @@ mod independent_runtime_io {
                 .save_model_catalog(&catalog, 0)
                 .await
                 .unwrap();
-            storage.credential_put("provider_credential:fixture", &json!({"access_token":concat!("synthetic-loc", "al-only-token"),"expires_at":crate::runtime::now()+3600})).await.unwrap();
+            storage.user_models(OWNER).await.unwrap().put("provider_credential:fixture", &json!({"access_token":concat!("synthetic-loc", "al-only-token"),"expires_at":crate::runtime::now()+3600})).await.unwrap();
             let authority = Authority {
                 storage: storage.clone(),
                 actor: REQUESTER.into(),
@@ -902,7 +900,7 @@ mod independent_runtime_io {
             let mut plan = self
                 .storage
                 .models()
-                .model_catalog()
+                .model_catalog_of(OWNER)
                 .await
                 .unwrap()
                 .resolve_role(AGENT, ModelRole::Standard)

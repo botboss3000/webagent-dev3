@@ -514,7 +514,7 @@ async fn completed_run_memory_is_scoped_and_frozen_for_next_message() {
 async fn rolling_compaction_uses_the_compaction_model_and_persists_checkpoint() {
     use axum::routing::post;
     let (root, mut app) = fixture().await;
-    let mut catalog = app.store.model_catalog().await.unwrap();
+    let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
     let standard_id = catalog.agent_models["shared_default"].roles
         [&model_selection::ModelRole::Standard]
         .entry_id
@@ -677,7 +677,7 @@ async fn a_lost_cache_folds_on_compaction_before_the_first_call() {
         ("idle", true, true, true),
     ] {
         let (_root, mut app) = fixture().await;
-        let mut catalog = app.store.model_catalog().await.unwrap();
+        let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
         let standard_id = catalog.agent_models["shared_default"].roles
             [&model_selection::ModelRole::Standard]
             .entry_id

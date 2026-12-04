@@ -17,9 +17,10 @@ async fn first_catalog_write_is_revision_fenced_and_credentials_remain_separate(
     let f = Fixture::new().await;
     let repo = f.repo();
     let catalog = byo_catalog();
+    let alice = f.storage.user_models("alice").await.unwrap();
     let secret = json!({"api_key":concat!("synthetic-","private-key")});
-    f.storage
-        .credential_put("provider_credential:synthetic", &secret)
+    alice
+        .put("provider_credential:synthetic", &secret)
         .await
         .unwrap();
     let (one, two) = tokio::join!(
@@ -27,37 +28,118 @@ async fn first_catalog_write_is_revision_fenced_and_credentials_remain_separate(
         repo.save_model_catalog(&catalog, 0)
     );
     assert_eq!(one.is_ok() as u8 + two.is_ok() as u8, 1);
-    let saved = repo.model_catalog().await.unwrap();
+    let saved = repo.model_catalog_of("alice").await.unwrap();
     assert_eq!(saved.revision, 1);
     assert!(!serde_json::to_string(&saved)
         .unwrap()
         .contains("synthetic-private-key"));
+    // The partition lives in alice's own model database, sealed with her key, not in the
+    // application or Model Catalog database.
     let encrypted: Vec<u8> =
         sqlx::query_scalar("SELECT value FROM docs WHERE key='model_selection:catalog:v1'")
-            .fetch_one(&f.storage.app)
+            .fetch_one(&alice.pool)
             .await
             .unwrap();
     assert!(serde_json::from_slice::<Value>(&encrypted).is_err());
+    let shared: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT value FROM docs WHERE key='model_selection:catalog:v1'")
+            .fetch_optional(&f.storage.app)
+            .await
+            .unwrap();
+    assert!(shared.is_none());
     assert_eq!(
-        f.storage
-            .credential_get("provider_credential:synthetic")
+        alice
+            .get("provider_credential:synthetic")
             .await
             .unwrap()
             .unwrap(),
         secret
     );
+    // Another owner's record is refused in alice's partition.
     let mut forged = saved.clone();
     forged.connections.get_mut("connection").unwrap().owner_id = "admin".into();
     assert!(repo
         .save_model_catalog(&forged, saved.revision)
         .await
         .is_err());
-    assert_eq!(repo.model_catalog().await.unwrap(), saved);
+    assert_eq!(repo.model_catalog_of("alice").await.unwrap(), saved);
+    // Admin's partition is separate and empty.
+    assert!(repo
+        .model_catalog_of("admin")
+        .await
+        .unwrap()
+        .entries
+        .is_empty());
+}
+
+/// A record sealed with one account's model key opens neither with another account's.
+#[tokio::test]
+async fn one_accounts_model_record_does_not_open_for_another() {
+    let f = Fixture::new().await;
+    let alice = f.storage.user_models("alice").await.unwrap();
+    let admin = f.storage.user_models("admin").await.unwrap();
+    let sealed = alice.seal(&json!({"api_key":"fixture-only"})).unwrap();
+    assert_eq!(alice.unseal(&sealed).unwrap()["api_key"], "fixture-only");
+    assert!(admin.unseal(&sealed).is_err());
+    assert!(f.storage.models_unseal(&sealed).is_err());
+}
+
+/// An agent's roster may name only its owner's models: alice's model on admin's agent, or
+/// admin's roster in alice's partition, is refused.
+#[tokio::test]
+async fn a_roster_naming_another_owners_model_is_refused() {
+    use crate::model_selection::{AgentModels, ModelRole, RoleAssignment};
+    let f = Fixture::new().await;
+    let repo = f.repo();
+    let mut catalog = byo_catalog();
+    // Alice grants her model to admin's agent: refused, it is not her agent.
+    catalog
+        .connections
+        .get_mut("connection")
+        .unwrap()
+        .allowed_agents
+        .insert("shared_default".into());
+    catalog
+        .entries
+        .get_mut("model")
+        .unwrap()
+        .allowed_agents
+        .insert("shared_default".into());
+    assert!(repo.save_model_catalog(&catalog, 0).await.is_err());
+    // A roster for admin's agent in alice's partition is refused too.
+    let mut catalog = byo_catalog();
+    catalog.agent_models.insert(
+        "shared_default".into(),
+        AgentModels {
+            retired_limits: Default::default(),
+            efforts: BTreeMap::new(),
+            agent_id: "shared_default".into(),
+            owner_id: "admin".into(),
+            entry_ids: vec!["model".into()],
+            roles: BTreeMap::from([(ModelRole::Standard, RoleAssignment::new("model"))]),
+            mode_models: Default::default(),
+            aliases: BTreeMap::new(),
+            compaction: BTreeMap::new(),
+            revision: 1,
+        },
+    );
+    assert!(repo.save_model_catalog(&catalog, 0).await.is_err());
+    // Admin's partition cannot carry alice's model either.
+    let mut forged = byo_catalog();
+    forged.owner_id = "admin".into();
+    assert!(repo.save_model_catalog(&forged, 0).await.is_err());
+    assert!(repo
+        .agent_model_catalog("shared_default")
+        .await
+        .unwrap()
+        .agent_models
+        .is_empty());
 }
 
 #[tokio::test]
 async fn adoption_rolls_back_every_record_and_replay_cannot_change_the_request() {
     let f = Fixture::new().await;
+    f.add_agent("alice-agent", "alice").await;
     let repo = f.repo();
     let saved = repo.save_model_catalog(&byo_catalog(), 0).await.unwrap();
     let input = Adoption {
@@ -69,50 +151,61 @@ async fn adoption_rolls_back_every_record_and_replay_cannot_change_the_request()
         },
         alias: "Chosen".into(),
     };
-    let original_rows: Vec<(String, Vec<u8>)> =
-        sqlx::query_as("SELECT key,value FROM docs ORDER BY key")
-            .fetch_all(&f.storage.app)
-            .await
-            .unwrap();
-    sqlx::raw_sql("CREATE TRIGGER reject_adoption_receipt BEFORE INSERT ON events WHEN NEW.kind='model_adopted' BEGIN SELECT RAISE(ABORT,'test late event failure'); END;").execute(&f.storage.app).await.unwrap();
+    // Only the agent's owner adds models: alice manages admin's agent but does not own it.
     assert!(repo
         .adopt_byo_source("alice", "shared_default", &input)
         .await
         .is_err());
-    assert_eq!(repo.model_catalog().await.unwrap(), saved);
+    let alice = f.storage.user_models("alice").await.unwrap();
+    let original_rows: Vec<(String, Vec<u8>)> =
+        sqlx::query_as("SELECT key,value FROM docs ORDER BY key")
+            .fetch_all(&alice.pool)
+            .await
+            .unwrap();
+    sqlx::raw_sql("CREATE TRIGGER reject_adoption_receipt BEFORE INSERT ON events WHEN NEW.kind='model_adopted' BEGIN SELECT RAISE(ABORT,'test late event failure'); END;").execute(&f.storage.app).await.unwrap();
+    assert!(repo
+        .adopt_byo_source("alice", "alice-agent", &input)
+        .await
+        .is_err());
+    assert_eq!(repo.model_catalog_of("alice").await.unwrap(), saved);
     let restored_rows: Vec<(String, Vec<u8>)> =
         sqlx::query_as("SELECT key,value FROM docs ORDER BY key")
-            .fetch_all(&f.storage.app)
+            .fetch_all(&alice.pool)
             .await
             .unwrap();
     assert_eq!(restored_rows, original_rows);
-    let extras:i64=sqlx::query_scalar("SELECT COUNT(*) FROM docs WHERE key LIKE 'receipt:model-adoption:%' OR key LIKE 'model_adoption:v1:%'").fetch_one(&f.storage.app).await.unwrap();
+    let extras:i64=sqlx::query_scalar("SELECT COUNT(*) FROM docs WHERE key LIKE 'receipt:model-adoption:%' OR key LIKE 'model_adoption:v1:%'").fetch_one(&alice.pool).await.unwrap();
     assert_eq!(extras, 0);
     sqlx::query("DROP TRIGGER reject_adoption_receipt")
         .execute(&f.storage.app)
         .await
         .unwrap();
     let accepted = repo
-        .adopt_byo_source("alice", "shared_default", &input)
+        .adopt_byo_source("alice", "alice-agent", &input)
         .await
         .unwrap();
-    let stable = repo.model_catalog().await.unwrap();
+    let stable = repo.model_catalog_of("alice").await.unwrap();
     assert_eq!(accepted["roster_revision"], 1);
-    assert!(stable.agent_models["shared_default"].roles.is_empty());
+    assert!(stable.agent_models["alice-agent"].roles.is_empty());
     assert_eq!(
-        repo.adopt_byo_source("alice", "shared_default", &input)
+        repo.adopt_byo_source("alice", "alice-agent", &input)
             .await
             .unwrap(),
         accepted
     );
-    assert_eq!(repo.model_catalog().await.unwrap(), stable);
+    assert_eq!(repo.model_catalog_of("alice").await.unwrap(), stable);
     let mut reused = input.clone();
     reused.alias = "Different".into();
     assert!(repo
-        .adopt_byo_source("alice", "shared_default", &reused)
+        .adopt_byo_source("alice", "alice-agent", &reused)
         .await
         .is_err());
-    assert_eq!(repo.model_catalog().await.unwrap(), stable);
+    assert_eq!(repo.model_catalog_of("alice").await.unwrap(), stable);
+    // Deleting the model unassigns it from every one of alice's agents.
+    repo.delete_byo_entry("alice", "byo:model").await.unwrap();
+    let after = repo.agent_model_catalog("alice-agent").await.unwrap();
+    assert!(after.agent_models["alice-agent"].entry_ids.is_empty());
+    assert!(!after.entries.contains_key("model"));
 }
 
 #[tokio::test]

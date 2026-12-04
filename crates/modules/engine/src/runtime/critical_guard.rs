@@ -126,7 +126,7 @@ impl<
         let (state, messages) = guard_input(&definition, name, args, &messages, &policy);
         let mut plan = self
             .models()
-            .model_catalog()
+            .agent_model_catalog(&agent)
             .await?
             .resolve_guard_entry(&agent, entry_id)?;
         self.pin_model_plan(&mut plan).await?;
@@ -152,7 +152,11 @@ impl<
         policy: &Policy,
     ) -> Result<Verdict> {
         let agent = run["agent_id"].as_str().unwrap_or("");
-        let plans = self.models().model_catalog().await?.resolve_guard(agent)?;
+        let plans = self
+            .models()
+            .agent_model_catalog(agent)
+            .await?
+            .resolve_guard(agent)?;
         let started = Instant::now();
         let total = Duration::from_secs(policy.total_seconds);
         let mut last = anyhow!("No guard model answered");

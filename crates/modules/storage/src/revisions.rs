@@ -53,7 +53,8 @@ const SESSION_FAMILIES: [(&str, &str); 3] = [
     ("session_ability_state:", "abilities"),
 ];
 
-/// The key of the model catalog document in the application database.
+/// The key of an owner's model partition, in that owner's own model database
+/// (`user_data/<uid>/models.db`); its `model_catalog` counter moves with the partition.
 pub const MODEL_CATALOG_KEY: &str = "model_selection:catalog:v1";
 /// The agent database's main-chat state document (its schedule approval decides modes).
 pub const MAIN_CHAT_KEY: &str = "main_chat";
@@ -953,19 +954,35 @@ pub struct ApplicationParts {
     pub platform: Option<i64>,
 }
 
-/// [`principals`], [`shared_participant`], [`model_catalog`] and [`platform_catalog`] in one
-/// statement (one committed snapshot) instead of four. Each part keeps its own answer: a
-/// missing directory row, account, epoch or instance leaves `principals` `None`, a missing
-/// catalog row leaves that revision `None`. When the statement itself fails (for example no
-/// `shared_participants` table yet) every part is read on its own as before, with its own
-/// handling.
-pub async fn application_parts(
+/// The agent owner from the directory; `None` when unreadable or missing.
+pub async fn agent_owner(app: &SqlitePool, agent: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+        .bind(agent)
+        .fetch_optional(app)
+        .await
+        .ok()?
+}
+
+/// [`principals`] and [`shared_participant`] in one application-database statement (one
+/// committed snapshot) instead of two, then [`model_catalog`] from the agent owner's own model
+/// database (`owner_models` opens it; the run's models live in the agent owner's partition) and
+/// [`platform_catalog`] from the Model Catalog database: one statement per database. Each part
+/// keeps its own answer: a missing directory row, account, epoch or instance leaves
+/// `principals` `None`, a missing catalog row or owner database leaves that revision `None`.
+/// When the application statement itself fails (for example no `shared_participants` table
+/// yet) every part is read on its own as before, with its own handling.
+pub async fn application_parts<F, Fut>(
     app: &SqlitePool,
     models: &SqlitePool,
+    owner_models: F,
     caller: &str,
     agent: &str,
     sid: &str,
-) -> ApplicationParts {
+) -> ApplicationParts
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = Option<SqlitePool>>,
+{
     let read = sqlx::query(
         "SELECT d.owner_id AS owner_id,
             (SELECT auth_epoch FROM user_accounts WHERE user_id=?1) AS caller_epoch,
@@ -982,17 +999,32 @@ pub async fn application_parts(
     .fetch_one(app)
     .await;
     let Ok(row) = read else {
+        let owner = agent_owner(app, agent).await;
+        let model_catalog = match owner {
+            Some(owner) => match owner_models(owner).await {
+                Some(pool) => model_catalog(&pool).await,
+                None => None,
+            },
+            None => None,
+        };
         return ApplicationParts {
             principals: principals(app, caller, agent).await,
             participant: shared_participant(app, sid, caller).await,
-            model_catalog: model_catalog(models).await,
+            model_catalog,
             platform: platform_catalog(models).await,
         };
     };
-    let (model_catalog, platform) = model_parts(models).await;
+    let owner = row.try_get::<Option<String>, _>("owner_id").ok().flatten();
+    let model_catalog = match owner.clone() {
+        Some(owner) => match owner_models(owner).await {
+            Some(pool) => model_catalog(&pool).await,
+            None => None,
+        },
+        None => None,
+    };
     let principals = (|| {
         Some(Principals {
-            owner_id: row.try_get::<Option<String>, _>("owner_id").ok()??,
+            owner_id: owner?,
             caller_epoch: row.try_get::<Option<i64>, _>("caller_epoch").ok()??,
             owner_epoch: row.try_get::<Option<i64>, _>("owner_epoch").ok()??,
             caller_instance: row.try_get::<Option<i64>, _>("caller_instance").ok()??,
@@ -1006,26 +1038,8 @@ pub async fn application_parts(
             .ok()
             .map(|found| found != 0),
         model_catalog,
-        platform,
+        platform: platform_catalog(models).await,
     }
-}
-
-/// The model catalog's and the platform roster's plain revisions, from the Model Catalog
-/// database in one statement; each `None` when unreadable (read as changed).
-pub async fn model_parts(models: &SqlitePool) -> (Option<i64>, Option<i64>) {
-    let Ok(row) = sqlx::query(
-        "SELECT (SELECT revision FROM plain_revisions WHERE name='model_catalog') AS model_catalog,
-            (SELECT revision FROM plain_revisions WHERE name='platform_catalog') AS platform",
-    )
-    .fetch_one(models)
-    .await
-    else {
-        return (None, None);
-    };
-    (
-        row.try_get::<Option<i64>, _>("model_catalog").ok().flatten(),
-        row.try_get::<Option<i64>, _>("platform").ok().flatten(),
-    )
 }
 
 /// [`session`] and [`session_header`] together. While the stored header was checked at the

@@ -461,7 +461,11 @@ mod tests {
         assert_eq!(refused.0, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(refused.1.contains("Compaction model"), "{}", refused.1);
         assert_eq!(
-            app.store.model_catalog().await.unwrap().agent_models[AGENT],
+            app.store
+                .model_catalog_of("admin")
+                .await
+                .unwrap()
+                .agent_models[AGENT],
             live_roster
         );
         // The 1M model without its 256k backup can compact for every model.
@@ -475,7 +479,12 @@ mod tests {
         let published = send(&app, 2, publish_action).await.unwrap();
         assert_eq!(published["revision"], 0);
         assert_eq!(published["unpublished"], false);
-        let roster = &app.store.model_catalog().await.unwrap().agent_models[AGENT];
+        let roster = &app
+            .store
+            .model_catalog_of("admin")
+            .await
+            .unwrap()
+            .agent_models[AGENT];
         assert_eq!(
             roster.roles[&ModelRole::Compaction],
             RoleAssignment::new("one")
@@ -546,50 +555,5 @@ mod tests {
             }
             assert!(!agent_browser_may_read(Some(path)), "{path}");
         }
-    }
-
-    /// The release-time copy appoints System as Compaction only where that model and its
-    /// backups hold every ceiling, once.
-    #[tokio::test]
-    async fn system_becomes_compaction_only_where_it_fits() {
-        let (_root, app) = fixture().await;
-        let mut catalog = windowed(&app).await;
-        // agent-a's System model "one" has no backup; shared_default's has the 256k "two".
-        catalog
-            .agent_models
-            .get_mut("agent-a")
-            .unwrap()
-            .aliases
-            .remove("one");
-        app.store
-            .save_model_catalog(&catalog, catalog.revision)
-            .await
-            .unwrap();
-        sqlx::query("DELETE FROM docs WHERE key='model_selection:compaction_from_system:v1'")
-            .execute(&app.store.models_pool)
-            .await
-            .unwrap();
-        let repository = app.store.models_repository();
-        repository.appoint_compaction_from_system().await.unwrap();
-        let copied = app.store.model_catalog().await.unwrap();
-        assert_eq!(
-            copied.agent_models["agent-a"]
-                .roles
-                .get(&ModelRole::Compaction),
-            Some(&RoleAssignment::new("one"))
-        );
-        assert!(!copied.agent_models[AGENT]
-            .roles
-            .contains_key(&ModelRole::Compaction));
-        // Recorded: a second run changes nothing, even after the roster would now fit.
-        let mut cleared = copied.clone();
-        cleared.agent_models.get_mut(AGENT).unwrap().aliases.clear();
-        let cleared = app
-            .store
-            .save_model_catalog(&cleared, cleared.revision)
-            .await
-            .unwrap();
-        repository.appoint_compaction_from_system().await.unwrap();
-        assert_eq!(app.store.model_catalog().await.unwrap(), cleared);
     }
 }

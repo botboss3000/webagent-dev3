@@ -39,7 +39,7 @@ pub fn process<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engi
                     serde_json::from_value(record["selection_plan"].clone())?;
                 let live = app
                     .model_repository()
-                    .model_catalog()
+                    .agent_model_catalog(agent)
                     .await?
                     .resolve_role(agent, model_selection::ModelRole::System);
                 let (current_settings, current_revision) =

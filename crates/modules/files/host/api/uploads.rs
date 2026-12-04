@@ -551,7 +551,10 @@ pub(crate) async fn upload_describe(
         Err(_) => {
             let run =
                 media_lane::lane_run(&app, &sid, model_selection::ModelRole::Standard).await?;
-            let catalog = app.store.model_catalog().await?;
+            let catalog = app
+                .store
+                .agent_model_catalog(run["agent_id"].as_str().unwrap_or(""))
+                .await?;
             let entry = run["selection_plan"]["candidates"][0]["entry_id"]
                 .as_str()
                 .unwrap_or("");

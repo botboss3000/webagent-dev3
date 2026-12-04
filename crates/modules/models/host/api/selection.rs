@@ -410,7 +410,12 @@ mod tests {
         let (_root, app) = fixture().await;
         selection_fixture(&app).await;
         let identity = json!({"_user_id":"admin"});
-        let before = app.store.model_catalog().await.unwrap().connections["one"]
+        let before = app
+            .store
+            .model_catalog_of("admin")
+            .await
+            .unwrap()
+            .connections["one"]
             .credential_ref
             .clone();
         *app.login.write().await = Some(json!({"connection_id":"one","status":"pending",
@@ -434,7 +439,12 @@ mod tests {
         assert_eq!(pending["connection_id"], "one");
         assert_eq!(pending["user_code"], "FIXTURE");
         assert_eq!(
-            app.store.model_catalog().await.unwrap().connections["one"].credential_ref,
+            app.store
+                .model_catalog_of("admin")
+                .await
+                .unwrap()
+                .connections["one"]
+                .credential_ref,
             before
         );
         app.login.write().await.as_mut().unwrap()["connection_id"] = json!("two");
@@ -446,7 +456,12 @@ mod tests {
             StatusCode::CONFLICT
         );
         assert_eq!(
-            app.store.model_catalog().await.unwrap().connections["one"].credential_ref,
+            app.store
+                .model_catalog_of("admin")
+                .await
+                .unwrap()
+                .connections["one"]
+                .credential_ref,
             before
         );
     }
@@ -456,7 +471,7 @@ mod tests {
         selection_fixture(&app).await;
         let admin = json!({"_user_id":"admin"});
         let other = json!({"_user_id":"other"});
-        let before = app.store.model_catalog().await.unwrap();
+        let before = app.store.model_catalog_of("admin").await.unwrap();
         *app.login.write().await =
             Some(json!({"connection_id":"two","status":"pending","device_auth_id":"fixture"}));
         assert!(subscription_credentials_reset(
@@ -467,7 +482,12 @@ mod tests {
         .await
         .is_err());
         assert_eq!(
-            app.store.model_catalog().await.unwrap().connections["one"].credential_ref,
+            app.store
+                .model_catalog_of("admin")
+                .await
+                .unwrap()
+                .connections["one"]
+                .credential_ref,
             before.connections["one"].credential_ref
         );
         let Json(result) = subscription_credentials_reset(
@@ -478,7 +498,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(result["connection_ids"], json!(["one", "two"]));
-        let after = app.store.model_catalog().await.unwrap();
+        let after = app.store.model_catalog_of("admin").await.unwrap();
         for id in ["one", "two"] {
             assert_ne!(
                 after.connections[id].credential_ref,
@@ -506,7 +526,8 @@ mod tests {
         let catalog = selection_fixture(&app).await;
         let reference = &catalog.connections["one"].credential_ref;
         app.store
-            .put(
+            .put_model_credential(
+                "admin",
                 reference,
                 &json!({"access_token":"fixture-token","email":"owner@example.test"}),
             )
@@ -605,7 +626,7 @@ mod tests {
         assert!(offered(&first));
         assert!(!app
             .store
-            .model_catalog()
+            .model_catalog_of("admin")
             .await
             .unwrap()
             .entries
@@ -618,7 +639,7 @@ mod tests {
         .await;
         assert!(!app
             .store
-            .model_catalog()
+            .model_catalog_of("admin")
             .await
             .unwrap()
             .entries
@@ -643,7 +664,7 @@ mod tests {
             .or_default()
             .push(id.into());
         store(input, "shared_default").await;
-        let stored = app.store.model_catalog().await.unwrap();
+        let stored = app.store.model_catalog_of("admin").await.unwrap();
         assert_eq!(
             stored.entries[id].allowed_agents,
             BTreeSet::from(["agent-a".to_owned(), "shared_default".to_owned()])
@@ -712,18 +733,20 @@ mod tests {
                 .await
             }
         };
-        let before = app.store.model_catalog().await.unwrap();
+        let before = app.store.model_catalog_of("admin").await.unwrap();
         assert!(attempt(crate::model_selection::Transport::Loadtest)
             .await
             .is_err());
-        assert_eq!(app.store.model_catalog().await.unwrap(), before);
+        assert_eq!(app.store.model_catalog_of("admin").await.unwrap(), before);
         // The same connection with an ordinary provider is accepted: the refusal is the rule's.
         attempt(crate::model_selection::Transport::Deepseek)
             .await
             .unwrap();
     }
+    /// An agent's models are its owner's: an administrator's model granted to another
+    /// owner's agent is refused, and that agent's owner cannot put it on the roster.
     #[tokio::test]
-    async fn an_owner_saves_its_roster_with_an_administrators_test_model_granted_to_it() {
+    async fn an_administrators_model_cannot_be_granted_to_another_owners_agent() {
         let (_root, app) = fixture().await;
         let mut catalog = selection_fixture(&app).await;
         let user = tenant_user(&app, "loadtest-granted").await;
@@ -740,20 +763,26 @@ mod tests {
         .await
         .unwrap();
         let agent = created["id"].as_str().unwrap();
-        // The administrator's own connection "one" becomes a test model granted to the agent.
-        let connection = catalog.connections.get_mut("one").unwrap();
-        connection.transport = crate::model_selection::Transport::Loadtest;
-        connection.allowed_agents.insert(agent.into());
+        let before = app.store.model_catalog_of("admin").await.unwrap();
+        catalog
+            .connections
+            .get_mut("one")
+            .unwrap()
+            .allowed_agents
+            .insert(agent.into());
         catalog
             .entries
             .get_mut("one")
             .unwrap()
             .allowed_agents
             .insert(agent.into());
-        app.store
+        assert!(app
+            .store
             .save_model_catalog(&catalog, catalog.revision)
             .await
-            .unwrap();
+            .is_err());
+        assert_eq!(app.store.model_catalog_of("admin").await.unwrap(), before);
+        // The tenant's page offers none of the administrator's models, and naming one is refused.
         let view = read(
             State(app.clone()),
             Extension(identity.clone()),
@@ -763,45 +792,18 @@ mod tests {
         .unwrap()
         .0;
         let mut input: Catalog = serde_json::from_value(view["catalog"].clone()).unwrap();
+        assert!(input.entries.is_empty());
         input.agent_models.insert(
             agent.into(),
             serde_json::from_value(json!({"agent_id":agent,"owner_id":user,"revision":1,
                 "entry_ids":["one"],"roles":{"standard":{"entry_id":"one"}}}))
             .unwrap(),
         );
-        // Allowed: the granted test model comes back in its scoped form, unchanged.
-        save(
+        assert!(save(
             State(app.clone()),
             Extension(identity.clone()),
             agent_query(agent),
-            Json(input.clone()),
-        )
-        .await
-        .unwrap();
-        // Refused: changing that test model's grants is still the administrator's.
-        let mut changed: Catalog = serde_json::from_value(
-            read(
-                State(app.clone()),
-                Extension(identity.clone()),
-                agent_query(agent),
-            )
-            .await
-            .unwrap()
-            .0["catalog"]
-                .clone(),
-        )
-        .unwrap();
-        changed
-            .connections
-            .get_mut("one")
-            .unwrap()
-            .allowed_agents
-            .insert("shared_default".into());
-        assert!(save(
-            State(app),
-            Extension(identity),
-            agent_query(agent),
-            Json(changed)
+            Json(input),
         )
         .await
         .is_err());
@@ -832,11 +834,13 @@ mod tests {
             .await
             .unwrap();
         // Ownership is immutable; use a fresh ordinary-account connection instead.
+        // In the account's own partition.
         let mut connection = catalog.connections["one"].clone();
         connection.id = "ordinary-byo".into();
         connection.owner_id = user.clone();
         connection.revision = 1;
-        let mut next = catalog.clone();
+        connection.allowed_agents.clear();
+        let mut next = app.store.model_catalog_of(&user).await.unwrap();
         next.connections.insert(connection.id.clone(), connection);
         let catalog = app
             .store
@@ -863,7 +867,7 @@ mod tests {
         )
         .await
         .is_err());
-        assert_eq!(app.store.model_catalog().await.unwrap(), catalog);
+        assert_eq!(app.store.model_catalog_of(&user).await.unwrap(), catalog);
     }
     #[tokio::test]
     async fn deepseek_keys_are_validated_encrypted_scoped_and_not_returned() {
@@ -914,10 +918,14 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(result, json!({"saved":true}));
-        let catalog = app.store.model_catalog().await.unwrap();
+        let catalog = app.store.model_catalog_of("admin").await.unwrap();
         let reference = &catalog.connections["one"].credential_ref;
         assert_eq!(
-            app.store.get(reference).await.unwrap().unwrap()["api_key"],
+            app.store
+                .model_credential("admin", reference)
+                .await
+                .unwrap()
+                .unwrap()["api_key"],
             "test-key-no-network"
         );
         let Json(status) = connection_status(
@@ -1006,7 +1014,7 @@ mod tests {
     #[tokio::test]
     async fn new_agent_uses_account_default_without_reseeding_existing_rosters() {
         let (_root, app) = fixture().await;
-        let catalog = app.store.model_catalog().await.unwrap();
+        let catalog = app.store.model_catalog_of("admin").await.unwrap();
         let entry = catalog
             .entries
             .values()
@@ -1034,7 +1042,7 @@ mod tests {
         .unwrap();
         assert_eq!(created["assignment_required"], false);
         let agent = created["id"].as_str().unwrap();
-        let mut catalog = app.store.model_catalog().await.unwrap();
+        let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
         assert_eq!(
             catalog.agent_models[agent].roles[&crate::model_selection::ModelRole::Standard]
                 .entry_id,
@@ -1044,7 +1052,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(retry, created);
-        assert_eq!(app.store.model_catalog().await.unwrap(), catalog);
+        assert_eq!(app.store.model_catalog_of("admin").await.unwrap(), catalog);
         catalog.agent_models.get_mut(agent).unwrap().roles.clear();
         let cleared = app
             .store
@@ -1056,7 +1064,7 @@ mod tests {
             .seed_new_agent_default("admin", agent)
             .await
             .unwrap());
-        assert_eq!(app.store.model_catalog().await.unwrap(), cleared);
+        assert_eq!(app.store.model_catalog_of("admin").await.unwrap(), cleared);
     }
     async fn tenant_user(app: &App, name: &str) -> String {
         let account = app
@@ -1114,22 +1122,37 @@ mod tests {
             .execute(&agent_store.agent_pool)
             .await
             .unwrap();
-        // Both connections are granted; only one is placed on the tenant roster.
+        // The administrator keeps a private connection on their own agent.
+        let mut private = catalog.connections["one"].clone();
+        private.id = "private".into();
+        private.allowed_agents = std::collections::BTreeSet::from(["agent-a".into()]);
+        catalog.connections.insert("private".into(), private);
+        app.store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+        // The tenant owner's own two connections are granted; only one is on the roster.
+        let admin_catalog = catalog;
+        let mut catalog = app.store.model_catalog_of(&owner).await.unwrap();
         for id in ["one", "two"] {
-            catalog
-                .connections
-                .get_mut(id)
-                .unwrap()
-                .allowed_agents
-                .insert(agent.into());
-            catalog
-                .entries
-                .get_mut(id)
-                .unwrap()
-                .allowed_agents
-                .insert(agent.into());
+            let mut connection = admin_catalog.connections[id].clone();
+            connection.owner_id = owner.clone();
+            connection.allowed_agents = std::collections::BTreeSet::from([agent.into()]);
+            catalog.connections.insert(id.into(), connection);
+            let mut entry = admin_catalog.entries[id].clone();
+            entry.owner_id = owner.clone();
+            entry.allowed_agents = std::collections::BTreeSet::from([agent.into()]);
+            catalog.entries.insert(id.into(), entry);
+            app.store
+                .put_model_credential(
+                    &owner,
+                    &admin_catalog.connections[id].credential_ref,
+                    &json!({"access_token":"fixture-only"}),
+                )
+                .await
+                .unwrap();
         }
-        let mut roster = catalog.agent_models["agent-a"].clone();
+        let mut roster = admin_catalog.agent_models["agent-a"].clone();
         roster.agent_id = agent.into();
         roster.owner_id = owner.clone();
         roster.revision = 1;
@@ -1138,11 +1161,8 @@ mod tests {
             crate::model_selection::ModelRole::Standard,
             crate::model_selection::RoleAssignment::new("one"),
         )]);
+        roster.aliases.clear();
         catalog.agent_models.insert(agent.into(), roster);
-        let mut private = catalog.connections["one"].clone();
-        private.id = "private".into();
-        private.allowed_agents = std::collections::BTreeSet::from(["agent-a".into()]);
-        catalog.connections.insert("private".into(), private);
         catalog = app
             .store
             .save_model_catalog(&catalog, catalog.revision)
@@ -1215,23 +1235,24 @@ mod tests {
         )
         .await
         .is_err());
-        // The tenant owner may manage shared entries, but cannot replace their owner's credentials.
-        assert!(matches!(
-            connection_key(
-                State(app.clone()),
-                Extension(identity.clone()),
-                Path("one".into()),
-                Json(ApiKey {
-                    api_key: "valid-fixture-secret".into()
-                })
-            )
-            .await,
-            Err(ApiError(StatusCode::FORBIDDEN, _))
-        ));
-        assert!(matches!(
-            connection_authorize(State(app.clone()), Extension(identity), Path("one".into())).await,
-            Err(ApiError(StatusCode::FORBIDDEN, _))
-        ));
+        // Another owner's connection is out of reach: the tenant owner cannot set its key.
+        assert!(connection_key(
+            State(app.clone()),
+            Extension(identity.clone()),
+            Path("private".into()),
+            Json(ApiKey {
+                api_key: "valid-fixture-secret".into()
+            })
+        )
+        .await
+        .is_err());
+        assert!(connection_authorize(
+            State(app.clone()),
+            Extension(identity),
+            Path("private".into())
+        )
+        .await
+        .is_err());
         // The agent owner pays: the member's own tier does not decide, the owner's does.
         let lower = |user: String| {
             let app = app.clone();
@@ -1260,15 +1281,6 @@ mod tests {
         )
         .await
         .is_ok());
-        lower(owner.clone()).await;
-        assert!(connection_status(
-            State(app.clone()),
-            Extension(member_identity.clone()),
-            Path("one".into()),
-            agent_query(agent)
-        )
-        .await
-        .is_err());
         assert!(matches!(
             read(State(app), Extension(member_identity), agent_query(agent)).await,
             Err(ApiError(StatusCode::FORBIDDEN, _))
@@ -1310,25 +1322,29 @@ mod tests {
             .await,
             Err(ApiError(StatusCode::FORBIDDEN, _))
         ));
-        // A valid scoped round trip preserves grants that this recipient cannot see.
-        let _ = save(
-            State(app.clone()),
-            Extension(identity.clone()),
-            agent_query("agent-a"),
-            Json(original.clone()),
-        )
-        .await
-        .unwrap();
-        let persisted = app.store.model_catalog().await.unwrap();
-        assert!(persisted.connections["one"]
-            .allowed_agents
-            .contains("shared_default"));
+        // Only the agent's owner changes its models: even a valid round trip by an agent
+        // administrator is refused and changes nothing.
         assert!(matches!(
             save(
                 State(app.clone()),
-                Extension(identity),
+                Extension(identity.clone()),
                 agent_query("agent-a"),
-                Json(original)
+                Json(original.clone()),
+            )
+            .await,
+            Err(ApiError(StatusCode::FORBIDDEN, _))
+        ));
+        let persisted = app.store.model_catalog_of("admin").await.unwrap();
+        assert_eq!(persisted, catalog);
+        // The owner's stale revision is a conflict.
+        let mut stale = scoped(&persisted, "admin", "agent-a");
+        stale.revision = 0;
+        assert!(matches!(
+            save(
+                State(app.clone()),
+                Extension(json!({"_user_id":"admin"})),
+                agent_query("agent-a"),
+                Json(stale)
             )
             .await,
             Err(ApiError(StatusCode::CONFLICT, _))

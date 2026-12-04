@@ -54,16 +54,18 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
             stop,
         }
     }
-    pub async fn tokens_at(&self, reference: &str) -> Result<Value> {
+    /// `owner`'s subscription tokens at `reference`, refreshed when about to expire. Read
+    /// only from `owner`'s own model database.
+    pub async fn tokens_at(&self, owner: &str, reference: &str) -> Result<Value> {
         let _lock = self.refresh.lock().await;
-        let mut tokens = self
-            .store
+        let db = self.store.user_models(owner).await?;
+        let mut tokens = db
             .get(reference)
             .await?
             .ok_or_else(|| anyhow!("Connect your ChatGPT subscription first"))?;
         if tokens["expires_at"].as_f64().unwrap_or(0.) < now() as f64 + 60. {
             tokens = self.provider.refresh(&tokens).await?;
-            self.store.put(reference, &tokens).await?;
+            db.put(reference, &tokens).await?;
         }
         Ok(tokens)
     }
@@ -74,6 +76,14 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         authority: &A,
     ) -> Result<Value> {
         let candidate = self.run_candidate(run, authority).await?;
+        // RUN-CREDENTIAL GUARD: `run_candidate` admits only the agent owner's own connections
+        // (and platform entries, whose keys stay in the Model Catalog database), so the
+        // credential is read from the agent owner's model database and nowhere else: never the
+        // chatting user's, never a third account's.
+        let owner = candidate
+            .as_ref()
+            .map(|c| c.connection_owner_id.clone())
+            .ok_or_else(|| anyhow!("API providers require an explicit connection"))?;
         if let Some(candidate) = &candidate {
             if selection.model != candidate.upstream_model
                 || selection.provider != candidate.transport.provider_id()
@@ -101,7 +111,7 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
             .map(|c| c.credential_ref.as_str())
             .unwrap_or("provider_tokens");
         if selection.provider == provider::ProviderId::OpenaiSubscription {
-            self.tokens_at(reference).await.map_err(|_| {
+            self.tokens_at(&owner, reference).await.map_err(|_| {
                 provider::typed_failure(
                     model_selection::FailureKind::InvalidCredentials,
                     false,
@@ -112,13 +122,19 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
             if candidate.is_none() {
                 return Err(anyhow!("API providers require an explicit connection"));
             }
-            let mut tokens = self.store.get(reference).await?.ok_or_else(|| {
-                provider::typed_failure(
-                    model_selection::FailureKind::InvalidCredentials,
-                    false,
-                    "Save an API key for this connection",
-                )
-            })?;
+            let mut tokens = self
+                .store
+                .user_models(&owner)
+                .await?
+                .get(reference)
+                .await?
+                .ok_or_else(|| {
+                    provider::typed_failure(
+                        model_selection::FailureKind::InvalidCredentials,
+                        false,
+                        "Save an API key for this connection",
+                    )
+                })?;
             if tokens["api_key"].as_str().is_none_or(|s| s.is_empty()) {
                 return Err(provider::typed_failure(
                     model_selection::FailureKind::InvalidCredentials,
@@ -159,7 +175,8 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         if plan.version != 2 || plan.agent_id != run["agent_id"].as_str().unwrap_or("") {
             return Err(anyhow!("Invalid pinned model plan identity"));
         }
-        let catalog = self.store.model_catalog().await?;
+        // The agent owner's partition: the run's models are the agent owner's, whoever chats.
+        let catalog = self.store.agent_model_catalog(&plan.agent_id).await?;
         // Membership, account ceiling and roster revocation remain live even for recovered plans.
         let candidate = plan
             .candidates
@@ -199,24 +216,20 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
                 &catalog.connections,
             )?
             .clone();
+        // Only the agent owner's own connection, or an adopted platform entry, may answer
+        // (owner decision 2026-12-04): a record of any other account is refused, so no other
+        // account's credential is ever read for this run.
+        let platform = candidate.platform.is_some()
+            || catalog.platform_sources.contains_key(&candidate.entry_id);
+        if model_owner != catalog.owner_id
+            && !(platform && model_owner == crate::agent_rosters::PLATFORM_OWNER)
+        {
+            return Err(anyhow!("Model of another owner"));
+        }
         // The live owner, not the one recorded when the plan was made (`Candidate::owner_chat`).
+        // A bridge model on the agent is answered by the agent owner's link for every caller
+        // the agent admits; a member's own link is never used.
         candidate.connection_owner_id = model_owner.to_owned();
-        // A bridge model on the agent answers every caller the agent admits, like any other
-        // model (owner decision 2026-11-23; the Model page warns that it runs on one person's
-        // account). A caller with their own link for the same model on this agent uses theirs,
-        // when their own model grant allows it.
-        let candidate = match catalog.agent_models.get(&plan.agent_id).and_then(|roster| {
-            candidate.own_bridge_link(
-                requester,
-                plan.role,
-                roster,
-                &catalog.entries,
-                &catalog.connections,
-            )
-        }) {
-            Some(own) if access.model_allowed(&own.upstream_model, requester) => own,
-            _ => candidate,
-        };
         if let Some(pin) = &candidate.platform {
             let live = catalog
                 .platform_sources
@@ -410,7 +423,7 @@ impl<C: RuntimeStorage> OwnedDeviceFlow<C> {
         let allowed = match connection_id {
             Some(id) => self
                 .repo()
-                .model_catalog()
+                .model_catalog_of(&self.actor)
                 .await
                 .ok()
                 .and_then(|c| c.connections.get(id).cloned())
@@ -422,13 +435,13 @@ impl<C: RuntimeStorage> OwnedDeviceFlow<C> {
         if login.as_ref().is_some_and(|v| {
             v["device_auth_id"] == device["device_auth_id"] && v["status"] == "pending"
         }) {
-            if allowed
-                && self
-                    .storage
-                    .credential_put(credential_ref, tokens)
-                    .await
-                    .is_ok()
-            {
+            // Only into the connection owner's own model database, and only when allowed.
+            let saved = allowed
+                && match self.repo().user_models(&self.actor).await {
+                    Ok(db) => db.put(credential_ref, tokens).await.is_ok(),
+                    Err(_) => false,
+                };
+            if saved {
                 if let Some(v) = login.as_mut() {
                     v["status"] = json!("connected");
                 }
@@ -448,7 +461,8 @@ mod ownership_tests {
     #[tokio::test]
     async fn device_publication_rechecks_rotation_and_supersession_under_existing_gate() {
         let f = Fixture::new().await;
-        let repo = f.repo();
+        let repo = f.repo_as("alice");
+        let alice = f.storage.user_models("alice").await.unwrap();
         let mut catalog = byo_catalog();
         catalog.connections.get_mut("connection").unwrap().transport =
             model_selection::Transport::OpenaiSubscription;
@@ -465,11 +479,18 @@ mod ownership_tests {
             json!({"device_auth_id":"device-a","status":"pending","connection_id":"connection"}),
         )));
         let stop = CancellationToken::new();
-        let runtime = Runtime::new(f.repo(), &provider, &gate, &refresh, &login, &stop);
+        let runtime = Runtime::new(
+            f.repo_as("alice"),
+            &provider,
+            &gate,
+            &refresh,
+            &login,
+            &stop,
+        );
         let flow = OwnedDeviceFlow::from_runtime(&runtime);
         let device = json!({"device_auth_id":"device-a"});
         let tokens = json!({"access_token":concat!("synthetic-p","rivate-token")});
-        let mut rotated = repo.model_catalog().await.unwrap();
+        let mut rotated = repo.model_catalog_of("alice").await.unwrap();
         rotated
             .connections
             .get_mut("connection")
@@ -485,9 +506,8 @@ mod ownership_tests {
             &tokens,
         )
         .await;
-        assert!(f
-            .storage
-            .credential_get("provider_credential:old")
+        assert!(alice
+            .get("provider_credential:old")
             .await
             .unwrap()
             .is_none());
@@ -502,9 +522,8 @@ mod ownership_tests {
             &tokens,
         )
         .await;
-        assert!(f
-            .storage
-            .credential_get("provider_credential:new")
+        assert!(alice
+            .get("provider_credential:new")
             .await
             .unwrap()
             .is_none());
@@ -521,17 +540,13 @@ mod ownership_tests {
         )
         .await;
         assert_eq!(
-            f.storage
-                .credential_get("provider_credential:new")
-                .await
-                .unwrap()
-                .unwrap(),
+            alice.get("provider_credential:new").await.unwrap().unwrap(),
             tokens
         );
         assert_eq!(login.read().await.as_ref().unwrap()["status"], "connected");
         let bytes: Vec<u8> =
             sqlx::query_scalar("SELECT value FROM docs WHERE key='provider_credential:new'")
-                .fetch_one(&f.storage.app)
+                .fetch_one(&alice.pool)
                 .await
                 .unwrap();
         assert!(!String::from_utf8_lossy(&bytes).contains("synthetic-private-token"));
@@ -549,12 +564,15 @@ mod ownership_tests {
         let tokens =
             json!({"access_token":concat!("synthetic-","fresh-token"),"expires_at":now()+3600});
         f.storage
-            .credential_put("provider_credential:fresh", &tokens)
+            .user_models("admin")
+            .await
+            .unwrap()
+            .put("provider_credential:fresh", &tokens)
             .await
             .unwrap();
         f.storage.reads.store(0, Ordering::Relaxed);
         let guard = refresh.lock().await;
-        let pending = runtime.tokens_at("provider_credential:fresh");
+        let pending = runtime.tokens_at("admin", "provider_credential:fresh");
         tokio::pin!(pending);
         assert!(
             tokio::time::timeout(Duration::from_millis(20), &mut pending)
@@ -565,5 +583,113 @@ mod ownership_tests {
         drop(guard);
         assert_eq!(pending.await.unwrap(), tokens);
         assert_eq!(f.storage.reads.load(Ordering::Relaxed), 1);
+    }
+
+    /// Live access for the fixture's accounts, read from its records.
+    struct FixtureAuthority<'a>(&'a Fixture);
+    impl SessionAuthority for FixtureAuthority<'_> {
+        fn live_access<'a>(
+            &'a self,
+            user: &'a str,
+            _session: &'a str,
+            agent: &'a str,
+        ) -> impl Future<Output = Result<webagent_access::authority::LiveAccess>> + Send + 'a
+        {
+            async move { self.0.repo().live_access(user, agent).await }
+        }
+    }
+
+    /// RUN-CREDENTIAL GUARD: another user's chat on a shared agent runs on the agent owner's
+    /// key, read from the owner's model database; a credential of the same name in the
+    /// chatting user's database is never used, and a plan naming a connection outside the
+    /// owner's partition is refused.
+    #[tokio::test]
+    async fn a_shared_agent_runs_on_its_owners_key_and_nobody_elses() {
+        let f = Fixture::new().await;
+        let repo = f.repo();
+        // Admin's own model on admin's agent; alice is a member.
+        let mut catalog = byo_catalog();
+        catalog.owner_id = "admin".into();
+        for connection in catalog.connections.values_mut() {
+            connection.owner_id = "admin".into();
+            connection.allowed_agents.insert("shared_default".into());
+        }
+        for entry in catalog.entries.values_mut() {
+            entry.owner_id = "admin".into();
+            entry.allowed_agents.insert("shared_default".into());
+        }
+        catalog.agent_models.insert(
+            "shared_default".into(),
+            model_selection::AgentModels {
+                retired_limits: Default::default(),
+                efforts: Default::default(),
+                agent_id: "shared_default".into(),
+                owner_id: "admin".into(),
+                entry_ids: vec!["model".into()],
+                roles: [(
+                    model_selection::ModelRole::Standard,
+                    model_selection::RoleAssignment::new("model"),
+                )]
+                .into(),
+                mode_models: Default::default(),
+                aliases: Default::default(),
+                compaction: Default::default(),
+                revision: 1,
+            },
+        );
+        let saved = repo.save_model_catalog(&catalog, 0).await.unwrap();
+        let owner_key = json!({"api_key":concat!("fixture-","owner-value")});
+        f.storage
+            .user_models("admin")
+            .await
+            .unwrap()
+            .put("provider_credential:synthetic", &owner_key)
+            .await
+            .unwrap();
+        f.storage
+            .user_models("alice")
+            .await
+            .unwrap()
+            .put(
+                "provider_credential:synthetic",
+                &json!({"api_key":concat!("fixture-","member-value")}),
+            )
+            .await
+            .unwrap();
+        let plan = saved.resolve("shared_default").unwrap();
+        let run = json!({"agent_id":"shared_default","session_id":"","requester_user_id":"alice",
+            "selection_plan":plan,"failover_state":model_selection::FailoverState::default()});
+        let provider = provider::Provider::new();
+        let gate = Arc::new(webagent_gate::Gate::new());
+        let refresh = Arc::new(Mutex::new(()));
+        let login = Arc::new(RwLock::new(None));
+        let stop = CancellationToken::new();
+        let runtime = Runtime::new(
+            f.repo_as("alice"),
+            &provider,
+            &gate,
+            &refresh,
+            &login,
+            &stop,
+        );
+        let selection = provider::ProviderSelection {
+            provider: provider::ProviderId::Deepseek,
+            model: "model-a".into(),
+        };
+        let authority = FixtureAuthority(&f);
+        let tokens = runtime
+            .tokens_for(&selection, &run, &authority)
+            .await
+            .unwrap();
+        assert_eq!(tokens["api_key"], owner_key["api_key"]);
+        // A plan naming a connection the owner's partition does not hold is refused.
+        let mut forged = plan.clone();
+        forged.candidates[0].connection_id = "elsewhere".into();
+        let mut run = run.clone();
+        run["selection_plan"] = json!(forged);
+        assert!(runtime
+            .tokens_for(&selection, &run, &authority)
+            .await
+            .is_err());
     }
 }

@@ -239,7 +239,8 @@ async fn work(host: &dyn NativeHost, sid: &str, run_id: &str, args: &Value) -> R
     if !access.admitted() {
         bail!("Agent access unavailable");
     }
-    let catalog = host.model_catalog().await?;
+    // The agent owner's models; the chatting user never selects the partition.
+    let catalog = host.agent_model_catalog(&agent).await?;
     let plan = catalog
         .resolve_role(&agent, ModelRole::Decision)
         .context("Assign a Decision model to this agent")?;
@@ -256,8 +257,12 @@ async fn work(host: &dyn NativeHost, sid: &str, run_id: &str, args: &Value) -> R
     let tokens = if let Some(pin) = &candidate.platform {
         host.dispatch_tokens(user, &agent, pin).await?
     } else {
-        host.store()
-            .get(&candidate.credential_ref)
+        // Read only from the agent owner's model database (`catalog.owner_id`): the plan's
+        // candidate is that owner's connection, never another account's.
+        if candidate.connection_owner_id != catalog.owner_id {
+            bail!("Decision model of another owner");
+        }
+        host.model_credential(&catalog.owner_id, &candidate.credential_ref)
             .await?
             .context("Decision model API key is not configured")?
     };
@@ -276,7 +281,7 @@ async fn work(host: &dyn NativeHost, sid: &str, run_id: &str, args: &Value) -> R
     validate_answer(&body, &answer)?;
     // A result from a revoked or replaced model must not return to the agent.
     let current = self::run(host, run_id).await?;
-    let live = host.model_catalog().await?;
+    let live = host.agent_model_catalog(&agent).await?;
     if current["generation"] != run["generation"]
         || current["status"] != "running"
         || shutoff(host).await?

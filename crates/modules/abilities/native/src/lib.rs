@@ -186,8 +186,15 @@ pub trait NativeHost: Sync {
     fn session_agent_id<'a>(&'a self, sid: &'a str) -> Pending<'a, Result<String>>;
     /// `user`'s live access to `agent`.
     fn live_access<'a>(&'a self, user: &'a str, agent: &'a str) -> Pending<'a, Result<LiveAccess>>;
-    /// The current model catalog.
-    fn model_catalog(&self) -> Pending<'_, Result<Catalog>>;
+    /// The models `agent` can use: its owner's partition and its roster.
+    fn agent_model_catalog<'a>(&'a self, agent: &'a str) -> Pending<'a, Result<Catalog>>;
+    /// Credential `reference` of a model connection, read only from `owner`'s own model
+    /// database (the agent owner's, from `agent_model_catalog`).
+    fn model_credential<'a>(
+        &'a self,
+        owner: &'a str,
+        reference: &'a str,
+    ) -> Pending<'a, Result<Option<Value>>>;
     /// Rehydrate `plan`'s platform metadata for the actor's session and freeze it.
     fn pin_model_plan<'a>(&'a self, plan: &'a mut SelectionPlan) -> Pending<'a, Result<()>>;
     /// Dispatch tokens of platform model `pin` for `user` and `agent`.

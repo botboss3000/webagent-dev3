@@ -43,14 +43,12 @@ pub async fn response<C: RuntimeStorage>(
     let rights = authority(app, identity, agent, false).await?;
     let caller = principal(app, identity).await?;
     let access = app.store.live_access(&caller.user_id, agent).await.ok();
-    // Whoever manages the agent is offered every published local model to assign, and its
-    // owner every catalog model the owner's tier allows.
+    // Whoever manages the agent is offered every published local model to assign.
     let mut offered = catalog.clone();
     if rights["can_manage"] == true {
         app.store
             .with_local_sources(&caller.user_id, agent, &mut offered)
             .await?;
-        catalog_offers(app, &caller, &rights, access.as_ref(), agent, &mut offered).await?;
     }
     let catalog = &offered;
     let mut view = scoped(catalog, &caller.user_id, agent);
@@ -117,24 +115,6 @@ pub async fn response<C: RuntimeStorage>(
         "can_create_agent":caller.role != webagent_access::Role::Guest,"agent_owner_id":rights["owner_id"],
         "available_entries":available,"supported_transports":["typesafe","local","openai_subscription","deepseek","openai_api","openrouter","abacus","gemini","groq","together","mistral","fireworks","xai","perplexity","deepinfra"]}),
     ))
-}
-/// Add the catalog models the agent's owner may choose (see `with_catalog_offers`) when
-/// `caller` is that owner; agent administrators and everyone else are offered none.
-async fn catalog_offers<C: RuntimeStorage>(
-    app: &Runtime<'_, C>,
-    caller: &Principal,
-    rights: &Value,
-    access: Option<&webagent_access::authority::LiveAccess>,
-    agent: &str,
-    catalog: &mut Catalog,
-) -> Result<std::collections::BTreeSet<String>, ApiError> {
-    match access.and_then(|a| a.owner_tier.as_ref()) {
-        Some(tier) if rights["owner_id"].as_str() == Some(caller.user_id.as_str()) => Ok(app
-            .store
-            .with_catalog_offers(&caller.user_id, tier, agent, catalog)
-            .await?),
-        _ => Ok(Default::default()),
-    }
 }
 pub fn scoped(catalog: &Catalog, caller: &str, agent: &str) -> Catalog {
     let mut view = catalog.clone();
@@ -218,7 +198,13 @@ pub async fn read<C: RuntimeStorage>(
     let agent = selected(&params);
     // The Models page is operator-only; chat picks models through the session.
     authority(&app, &identity, agent, true).await?;
-    response(&app, &identity, agent, &app.store.model_catalog().await?).await
+    response(
+        &app,
+        &identity,
+        agent,
+        &app.store.agent_model_catalog(agent).await?,
+    )
+    .await
 }
 pub async fn save<C: RuntimeStorage>(
     app: &Runtime<'_, C>,
@@ -237,14 +223,12 @@ pub async fn manager_view<C: RuntimeStorage>(
     identity: &Value,
     agent: &str,
 ) -> Result<Catalog, ApiError> {
-    let rights = authority(app, identity, agent, true).await?;
+    authority(app, identity, agent, true).await?;
     let caller = principal(app, identity).await?;
-    let access = app.store.live_access(&caller.user_id, agent).await.ok();
-    let mut offered = app.store.model_catalog().await?;
+    let mut offered = app.store.agent_model_catalog(agent).await?;
     app.store
         .with_local_sources(&caller.user_id, agent, &mut offered)
         .await?;
-    catalog_offers(app, &caller, &rights, access.as_ref(), agent, &mut offered).await?;
     Ok(scoped(&offered, &caller.user_id, agent))
 }
 /// Merge a manager's edited catalog view (`input`, as `manager_view` showed it) into the
@@ -258,22 +242,24 @@ pub async fn save_catalog<C: RuntimeStorage>(
     let _guard = app.gate.lock().await;
     let rights = authority(app, identity, agent, true).await?;
     let caller = principal(app, identity).await?;
-    let stored = app.store.model_catalog().await?;
+    // Only the agent's owner adds or changes its models (owner decision 2026-12-04); the
+    // partition saved is theirs, and every record in it must be theirs or the catalog's.
+    if rights["owner_id"].as_str() != Some(caller.user_id.as_str()) {
+        return Err(denied());
+    }
+    let stored = app.store.agent_model_catalog(agent).await?;
     let access = app
         .store
         .live_access(&caller.user_id, agent)
         .await
         .map_err(|_| denied())?;
-    // The published local and catalog models this page was offered and sent back count as
-    // adopted.
+    // The published local models this page was offered and sent back count as adopted.
     let mut old = stored.clone();
     app.store
         .with_local_sources(&caller.user_id, agent, &mut old)
         .await?;
-    let offered = catalog_offers(app, &caller, &rights, Some(&access), agent, &mut old).await?;
     let sent = |id: &str| input.entries.contains_key(id);
     crate::account_catalog::drop_local_sources(&stored, &mut old, agent, sent);
-    crate::account_catalog::drop_catalog_offers(&stored, &mut old, agent, &offered, sent);
     if old.revision != input.revision {
         return Err(super::conflict(
             "Model catalog revision changed; reload before saving",
@@ -459,10 +445,9 @@ pub async fn save_catalog<C: RuntimeStorage>(
     let roster = next.agent_models.get(agent).cloned();
     let used = |id: &str| crate::account_catalog::roster_uses(roster.as_ref(), id);
     crate::account_catalog::drop_local_sources(&stored, &mut next, agent, used);
-    crate::account_catalog::drop_catalog_offers(&stored, &mut next, agent, &offered, used);
     let saved = app
         .store
-        .save_model_catalog(&next, input.revision)
+        .save_owner_catalog(&caller.user_id, &next, input.revision)
         .await
         .map_err(|_| {
             super::bad("Catalog update rejected: check roster, roles, grants and revisions")
@@ -478,7 +463,8 @@ pub async fn connection_status<C: RuntimeStorage>(
     let caller = principal(&app, &identity).await?;
     let agent = selected(&params);
     let rights = authority(&app, &identity, agent, false).await?;
-    let catalog = app.store.model_catalog().await?;
+    // The agent owner's partition: only their connections can serve this agent.
+    let catalog = app.store.agent_model_catalog(agent).await?;
     let connection = catalog
         .connections
         .get(&id)
@@ -516,7 +502,11 @@ pub async fn connection_status<C: RuntimeStorage>(
     let credential = if connection.revoked {
         None
     } else {
-        app.store.get(&connection.credential_ref).await?
+        app.store
+            .user_models(&catalog.owner_id)
+            .await?
+            .get(&connection.credential_ref)
+            .await?
     };
     let connected = credential.is_some();
     // The subscription identity comes from the saved provider token and is visible only to its owner.
@@ -555,7 +545,7 @@ pub async fn pending_subscription_authorization<C: RuntimeStorage>(
     let Some(id) = pending["connection_id"].as_str() else {
         return Ok(Json(json!({"pending":false})));
     };
-    let catalog = app.store.model_catalog().await?;
+    let catalog = app.store.model_catalog_of(&caller.user_id).await?;
     let visible = catalog.connections.get(id).is_some_and(|c| {
         c.owner_id == caller.user_id
             && c.allowed_agents.contains(agent)
@@ -579,7 +569,7 @@ pub async fn subscription_models<C: RuntimeStorage>(
     let caller = principal(&app, &identity).await?;
     let agent = selected(&params);
     authority(&app, &identity, agent, true).await?;
-    let catalog = app.store.model_catalog().await?;
+    let catalog = app.store.model_catalog_of(&caller.user_id).await?;
     let connection = catalog
         .connections
         .get(&id)
@@ -591,7 +581,7 @@ pub async fn subscription_models<C: RuntimeStorage>(
         })
         .ok_or_else(denied)?;
     let tokens = app
-        .tokens_at(&connection.credential_ref)
+        .tokens_at(&caller.user_id, &connection.credential_ref)
         .await
         .map_err(|_| {
             ApiError(
@@ -618,7 +608,7 @@ pub async fn connection_authorize<C: RuntimeStorage>(
 ) -> Api {
     let caller = principal(&app, &identity).await?;
     let _guard = app.gate.lock().await;
-    let mut catalog = app.store.model_catalog().await?;
+    let mut catalog = app.store.model_catalog_of(&caller.user_id).await?;
     let connection = catalog
         .connections
         .get_mut(&id)
@@ -682,7 +672,7 @@ pub async fn connection_authorization_reset<C: RuntimeStorage>(
     id: String,
 ) -> Api {
     let caller = principal(&app, &identity).await?;
-    let catalog = app.store.model_catalog().await?;
+    let catalog = app.store.model_catalog_of(&caller.user_id).await?;
     let connection = catalog
         .connections
         .get(&id)
@@ -705,7 +695,7 @@ pub async fn subscription_credentials_reset<C: RuntimeStorage>(
     let agent = selected(&params);
     authority(&app, &identity, agent, true).await?;
     let _guard = app.gate.lock().await;
-    let mut catalog = app.store.model_catalog().await?;
+    let mut catalog = app.store.model_catalog_of(&caller.user_id).await?;
     let mut ids = std::collections::BTreeSet::new();
     if let Some(roster) = catalog.agent_models.get(agent) {
         for entry_id in &roster.entry_ids {
@@ -777,7 +767,7 @@ pub async fn connection_key<C: RuntimeStorage>(
         ));
     }
     let _guard = app.gate.lock().await;
-    let mut catalog = app.store.model_catalog().await?;
+    let mut catalog = app.store.model_catalog_of(&caller.user_id).await?;
     let connection = catalog
         .connections
         .get_mut(&id)
@@ -805,6 +795,8 @@ pub async fn connection_key<C: RuntimeStorage>(
     let reference = format!("provider_credential:{}", uuid::Uuid::new_v4().to_string());
     // Store the secret only in the encrypted credential plane. No key in catalog/events.
     app.store
+        .user_models(&caller.user_id)
+        .await?
         .put(&reference, &json!({"api_key":api_key}))
         .await?;
     connection.credential_ref = reference;
@@ -827,8 +819,9 @@ async fn bridge_provider_secret<C: RuntimeStorage>(
         "harness_bridge_provider:{owner}:{}",
         name.as_str().unwrap_or("")
     );
-    if let Some(secret) = app
-        .store
+    // The owner's own model database holds their link secret.
+    let db = app.store.user_models(owner).await?;
+    if let Some(secret) = db
         .get(&key)
         .await?
         .and_then(|v| v["secret"].as_str().map(str::to_owned))
@@ -840,7 +833,7 @@ async fn bridge_provider_secret<C: RuntimeStorage>(
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     );
-    app.store.put(&key, &json!({"secret":secret})).await?;
+    db.put(&key, &json!({"secret":secret})).await?;
     Ok(secret)
 }
 /// The catalog's own link secret for a bridge provider named like `opencode_bridge`, for an
@@ -878,14 +871,14 @@ pub async fn bridge_link_secret<C: RuntimeStorage>(
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Not a bridge provider".into()))?;
     let _guard = app.gate.lock().await;
     let secret = bridge_provider_secret(app, &caller.user_id, provider).await?;
-    let catalog = app.store.model_catalog().await?;
+    let catalog = app.store.model_catalog_of(&caller.user_id).await?;
+    let db = app.store.user_models(&caller.user_id).await?;
     for connection in catalog.connections.values().filter(|c| {
         c.owner_id == caller.user_id && !c.revoked && c.transport.provider_id() == provider
     }) {
-        let saved = app.store.get(&connection.credential_ref).await?;
+        let saved = db.get(&connection.credential_ref).await?;
         if saved.as_ref().and_then(|v| v["api_key"].as_str()) != Some(secret.as_str()) {
-            app.store
-                .put(&connection.credential_ref, &json!({"api_key":secret}))
+            db.put(&connection.credential_ref, &json!({"api_key":secret}))
                 .await?;
         }
     }
@@ -905,7 +898,7 @@ pub async fn discover<C: RuntimeStorage>(
         if input.provider.is_some() || input.api_key.is_some() {
             return Err(super::bad("Use one discovery credential source"));
         }
-        let catalog = app.store.model_catalog().await?;
+        let catalog = app.store.model_catalog_of(&caller.user_id).await?;
         let connection = catalog
             .connections
             .get(&id)
@@ -914,6 +907,8 @@ pub async fn discover<C: RuntimeStorage>(
         (
             connection.transport.provider_id(),
             app.store
+                .user_models(&caller.user_id)
+                .await?
                 .get(&connection.credential_ref)
                 .await?
                 .ok_or_else(denied)?,

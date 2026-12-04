@@ -15,6 +15,38 @@ pub(crate) struct Storage {
     cipher: Aes256Gcm,
     nonce: Arc<AtomicU64>,
     pub reads: Arc<AtomicU64>,
+    /// Each account's own model database, opened on first use under its own key.
+    root: std::path::PathBuf,
+    user_models: Arc<tokio::sync::Mutex<std::collections::HashMap<String, UserModels>>>,
+}
+/// A per-account fixture key: a record sealed for one account fails to open for another.
+fn account_cipher(user: &str) -> Aes256Gcm {
+    let mut key = [27u8; 32];
+    for (i, b) in user.bytes().enumerate() {
+        key[i % 32] ^= b.wrapping_add(i as u8);
+    }
+    key[31] ^= 0x5a;
+    Aes256Gcm::new_from_slice(&key).unwrap()
+}
+fn account_seal(cipher: &Aes256Gcm, nonce: &AtomicU64, value: &Value) -> Result<Vec<u8>> {
+    let mut iv = [0; 12];
+    iv[4..].copy_from_slice(&nonce.fetch_add(1, Ordering::Relaxed).to_be_bytes());
+    let mut data = iv.to_vec();
+    data.extend(
+        cipher
+            .encrypt(Nonce::from_slice(&iv), serde_json::to_vec(value)?.as_ref())
+            .map_err(|_| anyhow!("Encryption failed"))?,
+    );
+    Ok(data)
+}
+fn account_unseal(cipher: &Aes256Gcm, data: &[u8]) -> Result<Value> {
+    if data.len() < 28 {
+        return Err(anyhow!("Invalid encrypted record"));
+    }
+    let bytes = cipher
+        .decrypt(Nonce::from_slice(&data[..12]), &data[12..])
+        .map_err(|_| anyhow!("Model record authentication failed"))?;
+    Ok(serde_json::from_slice(&bytes)?)
 }
 impl RecordCodec for Storage {
     fn seal(&self, value: &Value) -> Result<Vec<u8>> {
@@ -56,28 +88,41 @@ impl RuntimeStorage for Storage {
     fn models_unseal(&self, data: &[u8]) -> Result<Value> {
         self.unseal(data)
     }
-    fn credential_get<'a>(
+    fn user_models<'a>(
         &'a self,
-        key: &'a str,
-    ) -> impl Future<Output = Result<Option<Value>>> + Send + 'a {
+        user: &'a str,
+    ) -> impl Future<Output = Result<UserModels>> + Send + 'a {
         async move {
             self.reads.fetch_add(1, Ordering::Relaxed);
-            let row: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
-                .bind(key)
-                .fetch_optional(&self.app)
+            let mut open = self.user_models.lock().await;
+            if let Some(found) = open.get(user) {
+                return Ok(found.clone());
+            }
+            let pool = SqlitePoolOptions::new()
+                .max_connections(4)
+                .connect_with(
+                    SqliteConnectOptions::new()
+                        .filename(self.root.join(format!("models-{user}.db")))
+                        .create_if_missing(true)
+                        .journal_mode(SqliteJournalMode::Wal)
+                        .busy_timeout(std::time::Duration::from_secs(5)),
+                )
                 .await?;
-            row.map(|bytes| self.unseal(&bytes)).transpose()
-        }
-    }
-    fn credential_put<'a>(
-        &'a self,
-        key: &'a str,
-        value: &'a Value,
-    ) -> impl Future<Output = Result<()>> + Send + 'a {
-        async move {
-            sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-                .bind(key).bind(self.seal(value)?).execute(&self.app).await?;
-            Ok(())
+            sqlx::raw_sql("CREATE TABLE IF NOT EXISTS docs(key TEXT PRIMARY KEY,value BLOB);
+                CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT,kind TEXT,payload BLOB);")
+                .execute(&pool)
+                .await?;
+            let cipher = Arc::new(account_cipher(user));
+            let nonce = self.nonce.clone();
+            let sealing = cipher.clone();
+            let db = UserModels::new(
+                user,
+                pool,
+                move |value| account_seal(&sealing, &nonce, value),
+                move |data| account_unseal(&cipher, data),
+            );
+            open.insert(user.to_owned(), db.clone());
+            Ok(db)
         }
     }
     fn agent_pool<'a>(
@@ -112,14 +157,41 @@ pub(crate) struct Fixture {
 }
 impl Fixture {
     pub fn repo(&self) -> Repository<'_, Storage> {
+        self.repo_as("admin")
+    }
+    /// A repository acting as `actor`.
+    pub fn repo_as<'a>(&'a self, actor: &'a str) -> Repository<'a, Storage> {
         Repository::new(
             self.root.path(),
             &self.storage.app,
             &self.storage.agent,
             "shared_default",
-            "admin",
+            actor,
             &self.storage,
         )
+    }
+    /// Register agent `id` owned by `owner` (directory, metadata and owner membership).
+    pub async fn add_agent(&self, id: &str, owner: &str) {
+        sqlx::query("INSERT INTO agent_directory VALUES(?,?)")
+            .bind(id)
+            .bind(owner)
+            .execute(&self.storage.app)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO agents VALUES(?,'active',?,1,0)")
+            .bind(id)
+            .bind(self.storage.seal(&json!({"owner_id":owner})).unwrap())
+            .execute(&self.storage.agent)
+            .await
+            .unwrap();
+        let value = json!({"user_id":owner,"agent_id":id,"relationship":"owner","agent_administrator":false,"revision":1});
+        sqlx::query("INSERT INTO agent_memberships VALUES(?,?,?)")
+            .bind(owner)
+            .bind(id)
+            .bind(self.storage.seal(&value).unwrap())
+            .execute(&self.storage.agent)
+            .await
+            .unwrap();
     }
     pub async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
@@ -160,6 +232,8 @@ impl Fixture {
             cipher: Aes256Gcm::new_from_slice(&[27; 32]).unwrap(),
             nonce: Arc::new(AtomicU64::new(1)),
             reads: Arc::new(AtomicU64::new(0)),
+            root: root.path().to_owned(),
+            user_models: Arc::default(),
         };
         let f = Self { root, storage };
         let repo = f.repo();
@@ -211,10 +285,14 @@ impl Fixture {
         f
     }
 }
+/// Alice's partition with one connection and one model.
 pub(crate) fn byo_catalog() -> crate::model_selection::Catalog {
     use crate::model_selection::*;
     use std::collections::{BTreeMap, BTreeSet};
-    let mut catalog = Catalog::default();
+    let mut catalog = Catalog {
+        owner_id: "alice".into(),
+        ..Catalog::default()
+    };
     catalog.connections.insert(
         "connection".into(),
         Connection {

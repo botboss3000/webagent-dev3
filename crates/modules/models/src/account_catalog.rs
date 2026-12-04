@@ -121,7 +121,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                     .entry_id
                     .strip_prefix("byo:")
                     .ok_or_else(|| anyhow::anyhow!("Invalid BYO source"))?;
-                let catalog = self.model_catalog().await?;
+                let catalog = self.model_catalog_of(user).await?;
                 let entry = catalog
                     .entries
                     .get(id)
@@ -144,12 +144,13 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         if !webagent_access::valid_id(user) {
             bail!("Invalid account identity");
         }
+        let db = self.user_models(user).await?;
         let row = sqlx::query("SELECT value FROM docs WHERE key=?")
             .bind(format!("account_models:v1:{user}"))
-            .fetch_optional(self.models_pool())
+            .fetch_optional(&db.pool)
             .await?;
         let preferences: Preferences = match row {
-            Some(row) => serde_json::from_value(self.unseal(&row.get::<Vec<u8>, _>("value"))?)?,
+            Some(row) => serde_json::from_value(db.unseal(&row.get::<Vec<u8>, _>("value"))?)?,
             None => Preferences::default(),
         };
         preferences.validate()?;
@@ -173,7 +174,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                     "configured":self.platform_credential_configured(entry).await?}));
             }
         }
-        let catalog = self.model_catalog().await?;
+        let catalog = self.model_catalog_of(user).await?;
         let can_byo = tier
             .model_policy
             .as_ref()
@@ -234,7 +235,8 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             bail!("Model choice is not available to this account");
         }
         let key = format!("account_models:v1:{user}");
-        let mut tx = self.models_pool().begin().await?;
+        let db = self.user_models(user).await?;
+        let mut tx = db.pool.begin().await?;
         sqlx::query("UPDATE docs SET value=value WHERE key=?")
             .bind(&key)
             .execute(&mut *tx)
@@ -244,7 +246,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             .fetch_optional(&mut *tx)
             .await?;
         let previous: Preferences = match row {
-            Some(row) => serde_json::from_value(self.unseal(&row.get::<Vec<u8>, _>("value"))?)?,
+            Some(row) => serde_json::from_value(db.unseal(&row.get::<Vec<u8>, _>("value"))?)?,
             None => Preferences::default(),
         };
         if previous.revision != input.revision {
@@ -256,7 +258,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("Revision exhausted"))?;
         sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-            .bind(key).bind(self.seal(&serde_json::to_value(&saved)?)?).execute(&mut *tx).await?;
+            .bind(key).bind(db.seal(&serde_json::to_value(&saved)?)?).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(saved)
     }
@@ -267,13 +269,9 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         let id = source_id
             .strip_prefix("byo:")
             .ok_or_else(|| anyhow::anyhow!("Invalid BYO source"))?;
-        let catalog_key = "model_selection:catalog:v1";
-        let mut tx = self.models_pool().begin().await?;
-        sqlx::query("UPDATE docs SET value=value WHERE key=?")
-            .bind(catalog_key)
-            .execute(&mut *tx)
-            .await?;
-        let mut catalog = self.read_catalog_connection(&mut tx).await?;
+        // Every agent the user owns: only those can list the user's entries.
+        let mut locked = self.lock_partition(user, None).await?;
+        let mut catalog = locked.previous.clone();
         if catalog.platform_sources.contains_key(id)
             || catalog.entries.get(id).is_none_or(|e| e.owner_id != user)
         {
@@ -300,22 +298,23 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             .revision
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("Revision exhausted"))?;
-        self.stage_catalog_connection(&mut tx, &catalog).await?;
+        let db = locked.db.clone();
+        let tx = &mut locked.tx;
         for agent in catalog.agent_models.keys() {
             sqlx::query("DELETE FROM docs WHERE key=?")
                 .bind(format!("model_adoption:v1:{agent}:{id}"))
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
         }
         let preferences_key = format!("account_models:v1:{user}");
         if let Some(row) = sqlx::query("SELECT value FROM docs WHERE key=?")
             .bind(&preferences_key)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await?
         {
             use sqlx::Row;
             let mut preferences: Preferences =
-                serde_json::from_value(self.unseal(&row.get::<Vec<u8>, _>("value"))?)?;
+                serde_json::from_value(db.unseal(&row.get::<Vec<u8>, _>("value"))?)?;
             let aliased = preferences.aliases.remove(source_id).is_some();
             let default = preferences.default_entry_id.as_deref() == Some(source_id);
             if aliased || default {
@@ -327,17 +326,18 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                     .checked_add(1)
                     .ok_or_else(|| anyhow::anyhow!("Revision exhausted"))?;
                 sqlx::query("UPDATE docs SET value=? WHERE key=?")
-                    .bind(self.seal(&serde_json::to_value(&preferences)?)?)
+                    .bind(db.seal(&serde_json::to_value(&preferences)?)?)
                     .bind(&preferences_key)
-                    .execute(&mut *tx)
+                    .execute(&mut **tx)
                     .await?;
             }
         }
+        // The catalog's audit log records who changed what; the change itself is the owner's.
         sqlx::query("INSERT INTO events(session_id,kind,payload) VALUES('','model_deleted',?)")
             .bind(self.seal(&json!({"actor":user,"entry_id":id,"agents":agents}))?)
-            .execute(&mut *tx)
+            .execute(self.models_pool())
             .await?;
-        tx.commit().await?;
+        self.commit_partition(locked, &catalog).await?;
         Ok(json!({"entry_id":source_id,"agents":agents}))
     }
 }
@@ -371,7 +371,8 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         if authority["can_manage"] != true && !self.live_access(user, agent).await?.admitted() {
             bail!("Agent access required");
         }
-        let catalog = self.model_catalog().await?;
+        let catalog = self.agent_model_catalog(agent).await?;
+        let db = self.user_models(&catalog.owner_id).await?;
         let mut result = serde_json::Map::new();
         if let Some(roster) = catalog.agent_models.get(agent) {
             for id in &roster.entry_ids {
@@ -407,10 +408,10 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                 }
                 let row = sqlx::query("SELECT value FROM docs WHERE key=?")
                     .bind(format!("model_adoption:v1:{agent}:{id}"))
-                    .fetch_optional(self.models_pool())
+                    .fetch_optional(&db.pool)
                     .await?;
                 if let Some(row) = row {
-                    let value = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
+                    let value = db.unseal(&row.get::<Vec<u8>, _>("value"))?;
                     // Closed projection: do not forward arbitrary stored fields.
                     result.insert(id.clone(),json!({"origin":value["origin"],"alias":value["alias"],"source_id":value["source_id"]}));
                 }
@@ -421,7 +422,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
     /// Only creation calls this path. Existing rosters, including cleared roles,
     /// are never reseeded; adoption and the initial appointment share one commit.
     pub async fn seed_new_agent_default(&self, user: &str, agent: &str) -> Result<bool> {
-        let catalog = self.model_catalog().await?;
+        let catalog = self.agent_model_catalog(agent).await?;
         if let Some(roster) = catalog.agent_models.get(agent) {
             return Ok(roster
                 .roles
@@ -486,6 +487,11 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         if authority["can_manage"] != true {
             bail!("Agent management required");
         }
+        // Only the agent's owner adds models to it, from their own partition (owner decision
+        // 2026-12-04); agent administrators manage the rest of the agent.
+        if authority["owner_id"].as_str() != Some(user) {
+            bail!("Only the agent's owner adds models");
+        }
         let resolved = self
             .resolve_account_model_source(user, &input.source)
             .await?;
@@ -504,24 +510,24 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             input.client_request_id
         );
         let digest = webagent_configuration::digest(&serde_json::to_value(input)?);
-        let catalog_key = "model_selection:catalog:v1";
-        let mut tx = self.models_pool().begin().await?;
-        sqlx::query("UPDATE docs SET value=value WHERE key=?")
-            .bind(catalog_key)
-            .execute(&mut *tx)
+        // The owner's partition (`user` is the agent's owner, checked above), with this agent's
+        // roster, under its write lock.
+        let mut locked = self
+            .lock_partition(user, Some([agent.to_owned()].into()))
             .await?;
+        let db = locked.db.clone();
         if let Some(row) = sqlx::query("SELECT value FROM docs WHERE key=?")
             .bind(&receipt_key)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut *locked.tx)
             .await?
         {
-            let receipt = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
+            let receipt = db.unseal(&row.get::<Vec<u8>, _>("value"))?;
             if receipt["digest"] != digest {
                 bail!("Request identifier reused with different adoption");
             }
             return Ok(receipt["result"].clone());
         }
-        let mut catalog = self.read_catalog_connection(&mut tx).await?;
+        let mut catalog = locked.previous.clone();
         if let Some(pin) = &platform_pin {
             if let Some(existing) = catalog.entries.get(&source.id) {
                 if existing.owner_id != "platform_catalog"
@@ -618,7 +624,6 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             .ok_or_else(|| anyhow::anyhow!("Revision exhausted"))?;
         catalog.validate()?;
         let provenance = json!({"origin":origin,"source_id":input.source.entry_id,"adopted_by":user,"alias":input.alias.trim()});
-        self.stage_catalog_connection(&mut tx, &catalog).await?;
         for (key, value) in [
             (
                 format!("model_adoption:v1:{agent}:{}", source.id),
@@ -627,16 +632,16 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             (receipt_key, json!({"digest":digest,"result":result})),
         ] {
             sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-                .bind(key).bind(self.seal(&value)?).execute(&mut *tx).await?;
+                .bind(key).bind(db.seal(&value)?).execute(&mut *locked.tx).await?;
         }
         if platform_pin.is_some() {
             let preferences_key = format!("account_models:v1:{user}");
             let row = sqlx::query("SELECT value FROM docs WHERE key=?")
                 .bind(&preferences_key)
-                .fetch_optional(&mut *tx)
+                .fetch_optional(&mut *locked.tx)
                 .await?;
             let mut preferences: Preferences = match row {
-                Some(row) => serde_json::from_value(self.unseal(&row.get::<Vec<u8>, _>("value"))?)?,
+                Some(row) => serde_json::from_value(db.unseal(&row.get::<Vec<u8>, _>("value"))?)?,
                 None => Preferences::default(),
             };
             if preferences
@@ -649,16 +654,16 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                     .ok_or_else(|| anyhow::anyhow!("Revision exhausted"))?;
                 preferences.validate()?;
                 sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-                    .bind(preferences_key).bind(self.seal(&serde_json::to_value(preferences)?)?).execute(&mut *tx).await?;
+                    .bind(preferences_key).bind(db.seal(&serde_json::to_value(preferences)?)?).execute(&mut *locked.tx).await?;
             }
         }
         sqlx::query("INSERT INTO events(session_id,kind,payload) VALUES('','model_adopted',?)")
             .bind(self.seal(
                 &json!({"actor":user,"agent_id":agent,"entry_id":source.id,"origin":origin}),
             )?)
-            .execute(&mut *tx)
+            .execute(self.models_pool())
             .await?;
-        tx.commit().await?;
+        self.commit_partition(locked, &catalog).await?;
         Ok(result)
     }
 }
@@ -811,95 +816,6 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             catalog.platform_sources.entry(id).or_insert(pin);
         }
         Ok(())
-    }
-}
-
-impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
-    /// Catalog models an agent's owner may choose on its Models page: each model an active
-    /// administrator added whose name `owner_tier` allows, except bridge links (one person's
-    /// own machine and account: only their owner puts them on an agent) and the test model. Adds `agent` to each one's grants in
-    /// `catalog`, as [`Self::with_local_sources`] does; nothing is stored here, and a saved
-    /// roster keeps only the ones it uses ([`drop_catalog_offers`]). Returns the offered ids.
-    pub async fn with_catalog_offers(
-        &self,
-        owner: &str,
-        owner_tier: &Tier,
-        agent: &str,
-        catalog: &mut crate::model_selection::Catalog,
-    ) -> Result<BTreeSet<String>> {
-        let mut administrators = BTreeMap::new();
-        let mut offered = BTreeSet::new();
-        for (id, entry) in &catalog.entries {
-            if entry.owner_id == owner
-                || entry.allowed_agents.contains(agent)
-                || !owner_tier.allows_model(&entry.upstream_model)
-            {
-                continue;
-            }
-            let Some(connection) = catalog.connections.get(&entry.connection_id) else {
-                continue;
-            };
-            if connection.revoked
-                || connection.owner_id != entry.owner_id
-                || connection.transport.provider_id().is_bridge()
-                || catalog.platform_sources.contains_key(id)
-            {
-                continue;
-            }
-            if !administrators.contains_key(&entry.owner_id) {
-                let administrator = match self.access().account_by_id(&entry.owner_id).await? {
-                    Some(account) => Principal::from_account(&account)
-                        .is_ok_and(|principal| principal.active() && principal.administrator()),
-                    None => false,
-                };
-                administrators.insert(entry.owner_id.clone(), administrator);
-            }
-            if administrators.get(&entry.owner_id) == Some(&true) {
-                offered.insert(id.clone());
-            }
-        }
-        for id in &offered {
-            if let Some(entry) = catalog.entries.get_mut(id) {
-                entry.allowed_agents.insert(agent.into());
-                let connection_id = entry.connection_id.clone();
-                if let Some(connection) = catalog.connections.get_mut(&connection_id) {
-                    connection.allowed_agents.insert(agent.into());
-                }
-            }
-        }
-        Ok(offered)
-    }
-}
-
-/// Undo [`Repository::with_catalog_offers`] in `next` for each offered entry `keep` rejects:
-/// its grant to `agent` goes back to the saved one in `stored`, and so does its connection's
-/// once no kept entry of that connection is granted to `agent`.
-pub fn drop_catalog_offers(
-    stored: &crate::model_selection::Catalog,
-    next: &mut crate::model_selection::Catalog,
-    agent: &str,
-    offered: &BTreeSet<String>,
-    keep: impl Fn(&str) -> bool,
-) {
-    let mut connections = BTreeSet::new();
-    for id in offered.iter().filter(|id| !keep(id)) {
-        if let (Some(entry), Some(saved)) = (next.entries.get_mut(id), stored.entries.get(id)) {
-            entry.allowed_agents = saved.allowed_agents.clone();
-            connections.insert(entry.connection_id.clone());
-        }
-    }
-    for id in connections {
-        let used = next
-            .entries
-            .values()
-            .any(|e| e.connection_id == id && e.allowed_agents.contains(agent));
-        if let (false, Some(connection), Some(saved)) = (
-            used,
-            next.connections.get_mut(&id),
-            stored.connections.get(&id),
-        ) {
-            connection.allowed_agents = saved.allowed_agents.clone();
-        }
     }
 }
 

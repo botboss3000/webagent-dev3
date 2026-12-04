@@ -83,7 +83,7 @@ impl<
         let agent = self.chat.agent_id(self.store.records(), sid).await?;
         let mut plan = self
             .models()
-            .model_catalog()
+            .agent_model_catalog(&agent)
             .await?
             .resolve_role(&agent, role)
             .map_err(|_| {

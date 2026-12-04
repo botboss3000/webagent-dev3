@@ -231,6 +231,7 @@ impl Store {
                 app_pool,
                 models_pool,
                 models_cipher,
+                user_models: Arc::default(),
                 pool: admin_state.pool.clone(),
                 agent_pool: shared_agent_pool,
                 review_pool,
@@ -407,6 +408,7 @@ impl Store {
                 app_pool: self.app_pool.clone(),
                 models_pool: self.models_pool.clone(),
                 models_cipher: self.models_cipher.clone(),
+                user_models: self.user_models.clone(),
                 pool: state.pool,
                 agent_pool: self.agent_pool.clone(),
                 review_pool: self.review_pool.clone(),
@@ -487,6 +489,7 @@ impl Store {
                 app_pool: self.app_pool.clone(),
                 models_pool: self.models_pool.clone(),
                 models_cipher: self.models_cipher.clone(),
+                user_models: self.user_models.clone(),
                 pool: self.pool.clone(),
                 agent_pool: pool,
                 review_pool: self.review_pool.clone(),
@@ -4229,18 +4232,21 @@ impl webagent_models::storage::RuntimeStorage for Store {
     fn models_unseal(&self, data: &[u8]) -> Result<Value> {
         self.models_cipher.unseal(data)
     }
-    fn credential_get<'a>(
+    fn user_models<'a>(
         &'a self,
-        key: &'a str,
-    ) -> impl std::future::Future<Output = Result<Option<Value>>> + Send + 'a {
-        self.get(key)
-    }
-    fn credential_put<'a>(
-        &'a self,
-        key: &'a str,
-        value: &'a Value,
-    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
-        self.put(key, value)
+        user: &'a str,
+    ) -> impl std::future::Future<Output = Result<webagent_models::storage::UserModels>> + Send + 'a
+    {
+        async move {
+            let (pool, cipher) = StoreCore::user_models_db(self, user).await?;
+            let opener = cipher.clone();
+            Ok(webagent_models::storage::UserModels::new(
+                user,
+                pool,
+                move |value| cipher.seal(value),
+                move |data| opener.unseal(data),
+            ))
+        }
     }
     fn agent_pool<'a>(
         &'a self,
