@@ -129,6 +129,8 @@ mod tests {
             ProviderIdV1::CodexBridge,
             ProviderIdV1::AntigravityBridge,
             ProviderIdV1::GeminiBridge,
+            ProviderIdV1::GrokBridge,
+            ProviderIdV1::CopilotBridge,
             ProviderIdV1::Loadtest,
             ProviderIdV1::Local,
         ] {

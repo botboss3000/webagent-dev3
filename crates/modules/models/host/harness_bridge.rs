@@ -414,6 +414,8 @@ async fn admit(store: &Store, headers: &HeaderMap, input: &Value) -> Result<Call
                     | "codex_bridge"
                     | "antigravity_bridge"
                     | "gemini_bridge"
+                    | "grok_bridge"
+                    | "copilot_bridge"
             )
         })
         .map(str::to_owned)

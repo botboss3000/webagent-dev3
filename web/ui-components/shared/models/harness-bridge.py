@@ -3,7 +3,7 @@
 # SETUP GUIDE — for the person or coding agent (for example Claude Code) installing this file
 # ============================================================================================
 # What it is: the client for a WebAgent "bridge" model (Claude, OpenCode, Muse, Codex,
-# Antigravity and Gemini Bridges). WebAgent queues each model call for this bridge; this script fetches it, runs it on
+# Antigravity, Gemini, Grok and Copilot Bridges). WebAgent queues each model call for this bridge; this script fetches it, runs it on
 # this computer with the matching local CLI harness, and posts the answer back. It never runs
 # WebAgent's tools itself: it only returns the model's reply and requested tool calls.
 #
@@ -16,6 +16,11 @@
 #   - Antigravity Bridge (prototype): the `agy` CLI installed and signed in (run `agy` once). It keeps
 #     its sign-in in the system keyring, so the service needs a user session whose keyring is unlocked.
 #   - Gemini Bridge (prototype): the `gemini` CLI installed and signed in (run `gemini` once).
+#   - Grok Bridge (prototype): xAI's Grok Build CLI `grok` (formerly Cursor; npm i -g @xai-official/grok,
+#     not the community grok-cli) signed in (`grok login --device-code`).
+#   - Copilot Bridge (prototype): the `copilot` CLI (npm i -g @github/copilot) signed in (`copilot login`).
+#     The sandbox hides the desktop keyring, so its sign-in must be a file: set
+#     `copilot config storeTokenPlaintext true` before `copilot login` (the file is mode 0600 in ~/.copilot).
 #   - Muse Bridge: no CLI. A Muse agent on this computer must answer handoff files: for each
 #     work/harness-bridge/sessions/<chat>/muse-inbox/<call>.request.json it writes the reply JSON
 #     to the handoff's reply_file within 25 minutes (Muse's queue watcher wakes the agent).
@@ -56,7 +61,7 @@
 #   calls it asked for, and WebAgent runs those on its own server under its own permissions and
 #   approvals. What runs here is the local harness on WebAgent's prompts, and every chat on an agent
 #   using this model is answered here, including other members' and website visitors' chats. So:
-#   a. Sandbox (OpenCode, Codex, Antigravity): `auto` runs every harness process inside bubblewrap,
+#   a. Sandbox (OpenCode, Codex, Antigravity, Grok, Copilot): `auto` runs every harness process inside bubblewrap,
 #      which shows it only the chat's own folder, the harness's own home (sign-in and session
 #      store) and the system read-only: no rest of /home, no /var, no Docker socket, a private /tmp
 #      and process list. Install it first: Debian/Ubuntu `sudo apt install bubblewrap`. `auto`
@@ -65,7 +70,8 @@
 #      refused there: measured on systemd 261, so they are not used.)
 #   b. The harness's own tools stay off: Codex by its feature switches (shell_tool and the other
 #      tool families, web search, image viewing); OpenCode paid models "deny", free models "ask"
-#      (refused, nobody answers); Antigravity has no switch, so the sandbox is what limits it.
+#      (refused, nobody answers); Grok `--tools mcp__webagent`; Copilot `--available-tools` listing only
+#      WebAgent's tools; Antigravity has no switch, so the sandbox is what limits it.
 #   c. Chats leave nothing on disk: chat folders live in the user's runtime folder (tmpfs), no copy
 #      of a request is kept (except for Muse and the manual `next`), idle chats are removed after
 #      2 hours (cleanup.json), logs name chats by a digest, and no core dumps are written.
@@ -94,7 +100,7 @@
 # ============================================================================================
 """Harness bridge client: answer WebAgent v3 model calls for one paired bridge provider.
 
-Common to every bridge provider (Claude, OpenCode, Muse, Codex, Antigravity and Gemini Bridges).
+Common to every bridge provider (Claude, OpenCode, Muse, Codex, Antigravity, Gemini, Grok and Copilot Bridges).
 Download it from a bridge provider on the Models page and run it on the
 computer that answers the calls (Python 3 standard library only), then pair it.
 Every call is acknowledged before it runs, so any number of clients may serve one
@@ -120,6 +126,10 @@ harness (HARNESSES below).
                                   --conversation; its own tools are refused (no reviewer); no forks.
                                   gemini_bridge (prototype): `gemini -p`, resumed per chat with --resume;
                                   its own tools excluded; no forks.
+                                  grok_bridge (prototype): `grok -p` (Grok Build), resumed per chat with
+                                  --resume; only WebAgent's tools (--tools mcp__webagent); no forks.
+                                  copilot_bridge (prototype): `copilot -p`, resumed per chat with --resume;
+                                  only WebAgent's tools (--available-tools); no forks.
     stats [HOURS]                 summarize auto-mode call timing (work/harness-bridge/timing.jsonl), default 24 h
 
 Session forks (auto mode, Claude and OpenCode only): when the CLI can fork a session (Claude Code's
@@ -203,7 +213,7 @@ MCP_PREFIX = "webagent_"
 # `auto` refuses to start unless check_sandbox() proves this works, unless started with
 # --personal-own-tools: then nothing is sandboxed, the harnesses keep their own tools as before, and
 # WebAgent (and this client) answer only the link owner's own chats.
-SANDBOXED = ("opencode_bridge", "codex_bridge", "antigravity_bridge")
+SANDBOXED = ("opencode_bridge", "codex_bridge", "antigravity_bridge", "grok_bridge", "copilot_bridge")
 SANDBOX = None  # the bwrap path, once check_sandbox() proved it
 PERSONAL = False
 REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
@@ -2280,10 +2290,186 @@ def answer_gemini(call, folder, state, delta):
     print(f"{call['id']}: answered chat {tag(call.get('session'))} ({'fresh' if fresh else 'resumed'} session {session})")
 
 
+# Grok Bridge (prototype; Grok Build, formerly Cursor). `grok -p` answers each call headlessly from a
+# prompt file, resumed per chat with --resume. --system-prompt-override replaces its system prompt with
+# GROK_PROMPT. The chat folder is the workspace: its .grok/config.toml adds this script's MCP stub (a
+# project server, so --trust). `--tools mcp__webagent` leaves only the stub's tools (no built-in tool is
+# listed), `--allow mcp__webagent` lets them run unasked; its web search, subagents, plan mode and
+# memory are switched off. Grok lists MCP tools behind its own search_tool/use_tool pair. No forks.
+GROK = shutil.which("grok") or str(Path.home() / ".local" / "bin" / "grok")
+GROK_PROMPT = CODEX_PROMPT
+
+
+def run_grok(command, folder):
+    """Run one `grok -p --output-format stream-json`; return (session id, final text, usage) from
+    the closing result event."""
+    process = start_harness(sandboxed(command, "grok_bridge", [folder, Path.home() / ".grok"], cwd=folder), cwd=folder)
+    try:
+        stdout, stderr = process.communicate(timeout=HARNESS_SECS)
+    except subprocess.TimeoutExpired:
+        interrupt(process)
+        stdout, stderr = process.communicate()
+    check_stopped()
+    result = {}
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get("type") == "result":
+            result = event
+    if result.get("subtype") != "success" or result.get("is_error"):
+        error = result.get("result") or result.get("error") or stderr[-300:] or f"exit {process.returncode}"
+        detail = f"grok failed ({result.get('subtype') or process.returncode}): {str(error)[:300]}"
+        upstream = classify(str(error))
+        raise HarnessFailure(detail, "upstream", *upstream) if upstream else HarnessFailure(detail)
+    u = result.get("usage") or {}
+    cached = u.get("cacheReadTokens", 0)
+    prompt_tokens = u.get("inputTokens", 0) + cached + u.get("cacheWriteTokens", 0)
+    completion = u.get("outputTokens", 0)
+    return result.get("session_id"), result.get("result") or "", {
+        "prompt_tokens": prompt_tokens, "completion_tokens": completion, "total_tokens": prompt_tokens + completion,
+        "prompt_tokens_details": {"cached_tokens": min(cached, prompt_tokens)}}
+
+
+def answer_grok(call, folder, state, delta):
+    body = call["body"]
+    fresh = not resumable(state, "grok_session", delta)
+    (folder / "tools.json").write_text(json.dumps([t["function"] for t in tools_of(body).values()]))
+    (folder / "calls.jsonl").unlink(missing_ok=True)
+    (folder / ".grok").mkdir(exist_ok=True)
+    (folder / ".grok" / "config.toml").write_text(
+        "[mcp_servers.webagent]\ncommand = " + toml_value(sys.executable) + "\nargs = "
+        + toml_value(["-B", str(Path(__file__).resolve()), "mcp", str(folder)]) + "\n")
+    (folder / "prompt.txt").write_text(prompt_for(call, delta, fresh, listed=False))
+    command = [GROK, "--trust", "--prompt-file", str(folder / "prompt.txt"), "--output-format", "stream-json",
+               "--tools", "mcp__webagent", "--allow", "mcp__webagent", "--disable-web-search", "--no-subagents",
+               "--no-plan", "--no-memory", "--system-prompt-override", GROK_PROMPT, "-m", body.get("model", "")]
+    if body.get("reasoning_effort"):
+        command += ["--reasoning-effort", body["reasoning_effort"]]
+    if not fresh:
+        command += ["--resume", state["grok_session"]]
+    started = time.time()
+    try:
+        session, text, usage = run_grok(command, folder)
+    finally:
+        (folder / "prompt.txt").unlink(missing_ok=True)
+    ended = time.time()
+    message = parse_reply(json.dumps({"content": text, "tool_calls": stub_calls(folder)}), body)
+    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage})
+    record(call, state, delta, started, ended)
+    state["grok_session"] = session or state.get("grok_session")
+    save_state(folder, state)
+    print(f"{call['id']}: answered chat {tag(call.get('session'))} ({'fresh' if fresh else 'resumed'} session {state['grok_session']})")
+
+
+# Copilot Bridge (prototype). `copilot -p` answers each call headlessly, with a chosen --session-id
+# for a fresh chat and --resume after. It has no system-prompt flag, so a fresh session starts with
+# COPILOT_PROMPT. WebAgent's tools come from this script's MCP stub (--additional-mcp-config) and
+# `--available-tools` lists only them (webagent-<name>), so the model sees none of its own tools;
+# its built-in MCP servers, custom instructions, ask_user and telemetry are off. The npm package
+# folder is shown read-only inside the sandbox (the CLI is a Node loader). No forks.
+COPILOT = shutil.which("copilot") or str(Path.home() / ".local" / "bin" / "copilot")
+COPILOT_PROMPT = CODEX_PROMPT
+COPILOT_ARG_BYTES = 120_000
+
+
+def copilot_home():
+    return Path(os.environ.get("COPILOT_HOME") or Path.home() / ".copilot")
+
+
+def run_copilot(command, folder):
+    """Run one `copilot -p --output-format json` (JSON lines); return (final text, usage). The
+    usage comes from the --usage-output-file the command names (folder/usage.json)."""
+    package = Path(real_cli(COPILOT)).parent
+    process = start_harness(sandboxed(command, "copilot_bridge", [folder, copilot_home()], [package], cwd=folder),
+                            cwd=folder)
+    try:
+        stdout, stderr = process.communicate(timeout=HARNESS_SECS)
+    except subprocess.TimeoutExpired:
+        interrupt(process)
+        stdout, stderr = process.communicate()
+    check_stopped()
+    texts, final, result = [], [], {}
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        kind, data = event.get("type"), event.get("data") or {}
+        if kind == "assistant.message" and data.get("content"):
+            (final if data.get("phase") == "final_answer" else texts).append(data["content"])
+        elif kind == "result":
+            result = event
+    if process.returncode or result.get("exitCode"):
+        error = (stderr or stdout)[-300:] or f"exit {process.returncode}"
+        upstream = classify(error)
+        detail = f"copilot failed ({process.returncode}): {error}"
+        raise HarnessFailure(detail, "upstream", *upstream) if upstream else HarnessFailure(detail)
+    try:
+        u = json.loads((folder / "usage.json").read_text())
+    except (OSError, ValueError):
+        u = {}
+    finally:
+        (folder / "usage.json").unlink(missing_ok=True)
+    tokens = u.get("tokenDetails") or {}
+    cached = (tokens.get("cache_read") or {}).get("tokenCount", 0)
+    prompt_tokens = (tokens.get("input") or {}).get("tokenCount", 0) + cached + \
+        (tokens.get("cache_write") or {}).get("tokenCount", 0)
+    completion = (tokens.get("output") or {}).get("tokenCount", 0)
+    return "\n\n".join(final or texts[-1:]), {
+        "prompt_tokens": prompt_tokens, "completion_tokens": completion, "total_tokens": prompt_tokens + completion,
+        "prompt_tokens_details": {"cached_tokens": min(cached, prompt_tokens)}}
+
+
+def answer_copilot(call, folder, state, delta):
+    body = call["body"]
+    fresh = not resumable(state, "copilot_session", delta)
+    tools = [t["function"] for t in tools_of(body).values()]
+    (folder / "tools.json").write_text(json.dumps(tools))
+    (folder / "calls.jsonl").unlink(missing_ok=True)
+    prompt = prompt_for(call, delta, fresh, listed=False)
+    if fresh:
+        prompt = COPILOT_PROMPT + "\n\n" + prompt
+    images = re.findall(r"\[image: (/[^\]]+)\]", prompt)
+    # copilot -p reads no stdin and one argument is capped at 128 KiB, so a longer prompt goes in as
+    # an attached text file the short prompt points to.
+    attach = len(prompt.encode()) > COPILOT_ARG_BYTES
+    if attach:
+        (folder / "prompt.txt").write_text(prompt)
+        prompt = ("Your instructions and the conversation so far are in the attached file prompt.txt. "
+                  "Follow them exactly and decide the next assistant turn.")
+    session = str(uuid.uuid4()) if fresh else state["copilot_session"]
+    mcp = {"mcpServers": {"webagent": {"type": "local", "command": sys.executable, "tools": ["*"],
+                                       "args": ["-B", str(Path(__file__).resolve()), "mcp", str(folder)]}}}
+    command = [COPILOT, "-p", prompt,
+               "--output-format", "json", "--no-auto-update", "--no-custom-instructions", "--no-ask-user",
+               "--disable-builtin-mcps", "--disable-client-telemetry", "--additional-mcp-config", json.dumps(mcp),
+               "--available-tools", *(["webagent-" + t["name"] for t in tools] or ["none"]),
+               "--allow-tool", "webagent", "--usage-output-file", str(folder / "usage.json"),
+               "--model", body.get("model") or "auto", "--session-id" if fresh else "--resume", session]
+    command += [f"--attachment={path}" for path in images + ([str(folder / "prompt.txt")] if attach else [])]
+    if body.get("reasoning_effort"):
+        command += ["--reasoning-effort", body["reasoning_effort"]]
+    started = time.time()
+    try:
+        text, usage = run_copilot(command, folder)
+    finally:
+        (folder / "prompt.txt").unlink(missing_ok=True)
+    ended = time.time()
+    message = parse_reply(json.dumps({"content": text, "tool_calls": stub_calls(folder)}), body)
+    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage})
+    record(call, state, delta, started, ended)
+    state["copilot_session"] = session
+    save_state(folder, state)
+    print(f"{call['id']}: answered chat {tag(call.get('session'))} ({'fresh' if fresh else 'resumed'} session {session})")
+
+
 # Bridge provider -> harness that answers its calls. Each takes (call, folder, state, delta).
 HARNESSES = {"claude_bridge": answer_claude, "opencode_bridge": answer_opencode, "muse_bridge": answer_muse,
-             "codex_bridge": answer_codex, "antigravity_bridge": answer_antigravity, "gemini_bridge": answer_gemini}
-# Bridge provider -> fork harness. Each takes (call); Muse, Antigravity and Gemini cannot fork.
+             "codex_bridge": answer_codex, "antigravity_bridge": answer_antigravity, "gemini_bridge": answer_gemini,
+             "grok_bridge": answer_grok, "copilot_bridge": answer_copilot}
+# Bridge provider -> fork harness. Each takes (call); Muse, Antigravity, Gemini, Grok and Copilot cannot fork.
 FORKERS = {"claude_bridge": fork_claude, "opencode_bridge": fork_opencode, "codex_bridge": fork_codex}
 
 

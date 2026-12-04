@@ -468,6 +468,8 @@ pub enum Transport {
     CodexBridge,
     AntigravityBridge,
     GeminiBridge,
+    GrokBridge,
+    CopilotBridge,
     Loadtest,
     Local,
 }
@@ -500,6 +502,8 @@ impl Transport {
             Self::CodexBridge => crate::provider::ProviderId::CodexBridge,
             Self::AntigravityBridge => crate::provider::ProviderId::AntigravityBridge,
             Self::GeminiBridge => crate::provider::ProviderId::GeminiBridge,
+            Self::GrokBridge => crate::provider::ProviderId::GrokBridge,
+            Self::CopilotBridge => crate::provider::ProviderId::CopilotBridge,
             Self::Loadtest => crate::provider::ProviderId::Loadtest,
             Self::Local => crate::provider::ProviderId::Local,
         }

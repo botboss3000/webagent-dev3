@@ -1103,7 +1103,9 @@ export function mountModelTable(host, opts = {}) {
         ? `${creditInput ?? '—'} credits / 1M in · ${creditOutput ?? '—'} credits / 1M out`
         : '';
       const price = isPlatformCatalogModel ? credits : fmtPrice(m.cost_input, m.cost_output);
-      const badges = [ctx, out, price].filter(Boolean).map(t => `<span class="ac-model-badge">${esc(t)}</span>`).join('');
+      // Provider files mark models usable on the harness's free plan (`free`).
+      const free = m.free ? 'limited free usage' : '';
+      const badges = [ctx, out, price, free].filter(Boolean).map(t => `<span class="ac-model-badge">${esc(t)}</span>`).join('');
       // MODEL-CATALOG-IDENTITY: catalog items are labelled by the catalog name only —
       // never the real "provider / model" string.
       const visibleModelName = isPlatformCatalogModel

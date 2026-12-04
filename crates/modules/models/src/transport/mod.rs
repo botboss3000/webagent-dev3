@@ -54,6 +54,8 @@ pub fn projection_id(provider: ProviderId) -> webagent_provider_contracts::Provi
         ProviderId::CodexBridge => P::CodexBridge,
         ProviderId::AntigravityBridge => P::AntigravityBridge,
         ProviderId::GeminiBridge => P::GeminiBridge,
+        ProviderId::GrokBridge => P::GrokBridge,
+        ProviderId::CopilotBridge => P::CopilotBridge,
         ProviderId::Loadtest => P::Loadtest,
         ProviderId::Local => P::Local,
     }

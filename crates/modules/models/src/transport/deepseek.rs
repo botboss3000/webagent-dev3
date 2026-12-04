@@ -196,7 +196,7 @@ impl Provider {
             let models: Vec<Value> = file.models.iter().map(|m| {
                 let name = m.name.clone().unwrap_or_else(|| m.id.clone());
                 json!({"id":m.id,"name":name,"display_name":name,"text_capable":true,"decision_capable":false,
-                    "vision_capable":m.input.iter().any(|i| i == "image"),"image_capable":false,"voice_capable":false,"video_capable":false})
+                    "vision_capable":m.input.iter().any(|i| i == "image"),"image_capable":false,"voice_capable":false,"video_capable":false,"free":m.free})
             }).collect();
             return Ok(json!({"models":models,"provider_acceptance_verified":false}));
         }

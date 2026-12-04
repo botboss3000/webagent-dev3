@@ -1,0 +1,23 @@
+{
+  "provider": "grok_bridge",
+  "name": "Grok Bridge",
+  "base_url": "bridge://grok",
+  "validated": true,
+  "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+  ],
+  "default_effort": "high",
+  "models": [
+    {
+      "id": "grok-4.7",
+      "name": "Grok 4.7",
+      "input": [
+        "text"
+      ],
+      "context": 256000
+    }
+  ]
+}

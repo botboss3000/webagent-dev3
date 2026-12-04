@@ -25,7 +25,8 @@
         "high",
         "xhigh"
       ],
-      "default_effort": "medium"
+      "default_effort": "medium",
+      "free": true
     }
   ]
 }

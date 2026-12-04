@@ -31,6 +31,8 @@ pub enum ProviderIdV1 {
     CodexBridge,
     AntigravityBridge,
     GeminiBridge,
+    GrokBridge,
+    CopilotBridge,
     Loadtest,
     Local,
 }

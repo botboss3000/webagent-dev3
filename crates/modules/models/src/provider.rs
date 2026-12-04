@@ -31,6 +31,10 @@ pub enum ProviderId {
     AntigravityBridge,
     /// A linked Gemini CLI answers each call; no network endpoint.
     GeminiBridge,
+    /// A linked Grok Build CLI (formerly Cursor) answers each call; no network endpoint.
+    GrokBridge,
+    /// A linked GitHub Copilot CLI answers each call; no network endpoint.
+    CopilotBridge,
     /// Capacity tests: the server itself answers from the user message's script (`TOOL` and
     /// `REPLY` lines). No network, no cost; only an administrator can create its connections.
     Loadtest,
@@ -50,6 +54,8 @@ impl ProviderId {
                 | Self::CodexBridge
                 | Self::AntigravityBridge
                 | Self::GeminiBridge
+                | Self::GrokBridge
+                | Self::CopilotBridge
                 | Self::Loadtest
         )
     }
@@ -72,6 +78,8 @@ impl ProviderId {
             | Self::CodexBridge
             | Self::AntigravityBridge
             | Self::GeminiBridge
+            | Self::GrokBridge
+            | Self::CopilotBridge
             | Self::Loadtest
             | Self::Local => None,
             Self::Deepseek => Some("https://api.deepseek.com/chat/completions"),

@@ -35,6 +35,10 @@ pub struct Model {
     /// provider's value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_timeout_minutes: Option<u64>,
+    /// Usable on the harness's or provider's free plan (with its usage limits); the model
+    /// picker labels it "limited free usage".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
