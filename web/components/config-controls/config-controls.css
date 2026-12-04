@@ -6,6 +6,8 @@
 
 /* One height for every control (switch box, fields, stepper, choice rows), set by the dropdown. */
 :root { --ctl-h: 36px; }
+/* No browser tap flash on any control primitive; the controls draw their own states. */
+.ac-input, .ac-num-step, .conn-toggle-wrap, .ctl-choice, .ac-btn { -webkit-tap-highlight-color: transparent; }
 
 /* ── Text field and dropdown ── */
 .ac-input { height: var(--ctl-h); width: 100%; padding: 9px 12px; background: var(--bg-base, var(--bg-0)); border: var(--border-width) solid var(--border); border-radius: 6px; color: var(--fg-1, var(--fg-1)); font-size: 13px; font-family: inherit; box-sizing: border-box; transition: border-color 0.15s; }
@@ -39,7 +41,7 @@ body.light-mode .ac-input:focus { border-color: var(--brand); }
 /* ── Choice rows: one shared card, one row per option, the hint beside the title
    (it wraps under only when the row is too narrow); the picked row is tinted ── */
 .ctl-choices { display: grid; width: 100%; border: var(--border-width) solid var(--border); border-radius: 10px; overflow: hidden; }
-.ctl-choice { display: flex; gap: 10px; align-items: center; min-height: var(--ctl-h); box-sizing: border-box; padding: 6px 12px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ctl-choice { display: flex; gap: 10px; align-items: center; min-height: var(--ctl-h); box-sizing: border-box; padding: 6px 12px; cursor: pointer; }
 .ctl-choice + .ctl-choice { border-top: var(--border-width) solid var(--border); }
 .ctl-choice:has(input:checked) { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .ctl-choice:has(input:disabled) { opacity: .6; cursor: default; }
