@@ -348,6 +348,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/feedback"),
     none("/api/v3/file-manager"),
     public("/api/v3/harness-bridge/ack"),
+    public("/api/v3/harness-bridge/harness-bridge.py"),
     public("/api/v3/harness-bridge/next"),
     public("/api/v3/harness-bridge/pair"),
     public("/api/v3/harness-bridge/progress"),

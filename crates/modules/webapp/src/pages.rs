@@ -59,6 +59,12 @@ pub fn release_web_root() -> PathBuf {
         .map_or_else(|| release_ui_root().with_file_name("web"), PathBuf::from)
 }
 
+/// The released `tools/` folder: downloadable tools the app serves from routes (the harness
+/// bridge client), beside the released `web/`.
+pub fn release_tools_root() -> PathBuf {
+    release_web_root().with_file_name("tools")
+}
+
 /// The source checkout's own `web/` folder, served while live UI editing is on.
 pub fn checkout_web_root() -> PathBuf {
     webagent_configuration::paths::checkout().join("web")

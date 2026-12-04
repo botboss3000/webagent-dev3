@@ -743,6 +743,33 @@ pub async fn pairing(
     Ok(Json(json!({"code":code,"expires_in":pairing_seconds})))
 }
 
+/// The bridge client script, from the released `tools/harness-bridge/`. Public: it holds no
+/// secret, and the computer that downloads it pairs with a one-time code afterwards.
+pub async fn client_script() -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    let path = webagent_webapp::pages::release_tools_root()
+        .join("harness-bridge")
+        .join("harness-bridge.py");
+    let body = tokio::fs::read(&path)
+        .await
+        .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Bridge client unavailable".into()))?;
+    Ok((
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "text/x-python; charset=utf-8",
+            ),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                "attachment; filename=\"harness-bridge.py\"",
+            ),
+            (axum::http::header::CACHE_CONTROL, "no-cache"),
+        ],
+        body,
+    )
+        .into_response())
+}
+
 /// Trade a pairing code for this client's own secret, returned once.
 pub async fn pair(
     State(app): State<App>,

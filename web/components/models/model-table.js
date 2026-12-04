@@ -3,6 +3,8 @@
 import { makeRowsReorderable } from './ordering.js';
 import { tipBadge } from './field-tip.js';
 import { copyText } from './clipboard.js';
+// The harness bridge client, served by the app from its released tools/harness-bridge/.
+const BRIDGE_CLIENT_PATH = '/api/v3/harness-bridge/harness-bridge.py';
 import { icon } from './icons.js';
 import { advanceDeleteBtn, resetDeleteBtn } from './delete-control.js';
 import { modelAddGuard } from './model-add-guard.js';
@@ -765,7 +767,11 @@ export function mountModelTable(host, opts = {}) {
   const inlineNameError = document.createElement('span');
   inlineNameError.className = 'ac-model-inline-error';
   inlineNameError.setAttribute('role', 'status');
-  if (inlineCatalogAdd) inlineNameForm.append(inlineNameLabel, displayNameInput, inlineAddBtn, inlineNameError);
+  const inlinePairNote = document.createElement('span');
+  inlinePairNote.className = 'ac-model-inline-pair';
+  inlinePairNote.setAttribute('role', 'status');
+  inlinePairNote.hidden = true;
+  if (inlineCatalogAdd) inlineNameForm.append(inlineNameLabel, displayNameInput, inlineAddBtn, inlinePairNote, inlineNameError);
   // Default reasoning effort for the model being added, from its provider file.
   // Catalog-adopted models set theirs on the saved row, where the real transport is known.
   let pendingEffort = null;
@@ -926,15 +932,9 @@ export function mountModelTable(host, opts = {}) {
   addSpin.className = 'ac-model-add-spinner'; addSpin.setAttribute('aria-hidden', 'true');
   addToggle.appendChild(addSpin);
   advActions.appendChild(advToggle);
-  // ADD-PAIR-HINT: the + opens the add form, but a bridge model cannot be added
-  // until a paired client answers it. Say so under the + instead of only on Add.
-  const addPairHint = document.createElement('span');
-  addPairHint.className = 'ac-model-add-pair-hint';
-  addPairHint.textContent = 'Pair a client first';
-  addPairHint.hidden = true;
   const addActions = document.createElement('span');
   addActions.className = 'ac-model-add-actions';
-  addActions.append(addToggle, addPairHint);
+  addActions.append(addToggle);
   addCard.querySelector('.card-head').appendChild(addActions);
   advHead.appendChild(advActions);
   const advBody = document.createElement('div');
@@ -1326,16 +1326,18 @@ export function mountModelTable(host, opts = {}) {
   function isBridgeProvider() {
     return (S.presets[S.currentProvider]?.base_url || '').startsWith('bridge://');
   }
-  // ADD-PAIR-HINT: while the add form is open on a bridge provider, the model needs
-  // one paired client to answer it. Show that requirement under the + as soon as it
-  // is known to be unmet: no client paired, or paired clients but none chosen. An
-  // unloaded list stays quiet so a slow fetch never flashes a false warning.
-  function refreshAddPairHint() {
+  // ADD-PAIR-HINT: a bridge model needs one paired client to answer it. The row's +
+  // says what is missing only when pressed (no client paired, or none chosen); any
+  // change to the clients or the choice clears that notice. An unloaded list blocks
+  // nothing, so a slow fetch never shows a false warning.
+  function bridgeAddBlocker() {
     const loaded = S.bridgeClientsFor === S.currentProvider ? S.bridgeClients : null;
-    const blocked = isBridgeProvider() && typeof adapter.bridgeClients === 'function'
-      && !addCard.classList.contains('ac-cfg-collapsed')
-      && !!loaded && (!loaded.length || !S.bridgeClientChoice);
-    addPairHint.hidden = !blocked;
+    if (!isBridgeProvider() || typeof adapter.bridgeClients !== 'function' || !loaded) return '';
+    if (!loaded.length) return 'Pair a client first';
+    return S.bridgeClientChoice ? '' : 'Choose a client first';
+  }
+  function refreshAddPairHint() {
+    if (!bridgeAddBlocker()) inlinePairNote.hidden = true;
   }
   // Local models are reached through the server's relay (base URL relay://...), which holds their keys.
   function isRelayProvider() {
@@ -2168,6 +2170,40 @@ export function mountModelTable(host, opts = {}) {
   // ({get, set} of the chosen id) adds a radio per client while a model is being added; `fixed`
   // (a saved row's client ids) names the one that answers it. The same model on another client
   // is another row.
+  // The setup prompt the person hands to a coding agent on the computer that will answer:
+  // download, review, pair under that computer's own name, run sandboxed, and report the risks.
+  function bridgeSetupPrompt(provider, code, minutes) {
+    const name = S.presets[provider]?.name || provider;
+    const url = new URL(BRIDGE_CLIENT_PATH, location.origin).href;
+    const folder = `~/webagent-bridge-${provider.replace(/_bridge$/, '')}`;
+    return [
+      `Set up the WebAgent ${name} client on this computer, so WebAgent at ${location.origin} can use this computer's harness CLI as a model.`,
+      '',
+      '1. Download the client script (Python 3, standard library only):',
+      `   ${url}`,
+      `   Save it as ${folder}/bin/harness-bridge.py.`,
+      '2. Before running anything, read the whole script and review its security. Report to me in plain words:',
+      '   - what it sends to WebAgent and what it receives;',
+      '   - what it runs on this computer, and how the bubblewrap sandbox limits that (which folders, the network, other processes);',
+      "   - how the harness's own tools (shell, file access, web) are switched off for this provider;",
+      '   - what it stores on disk, where, and for how long;',
+      '   - anything that looks unsafe or different from its setup guide at the top of the file.',
+      '   Do not continue past a concern until I agree.',
+      '3. Tell me before installing what this bridge means for my data:',
+      '   - every chat on any WebAgent agent that uses this model is answered here, including other members\' and website visitors\' chats; their messages and tool results pass through this computer and through my harness account;',
+      "   - the WebAgent server's administrator controls which calls reach this client and can read those conversations on the server;",
+      "   - the harness provider (the CLI's own service) receives every prompt under my account and its terms;",
+      "   - the sandbox still shares this computer's network, and the harness's sign-in and session store are visible inside it;",
+      '   - keeping this computer, the harness account and the client secret safe is my responsibility and yours while you set it up.',
+      '4. Check the requirements: the harness CLI installed and signed in (I sign in myself; never ask for, type or copy my passwords or keys), and bubblewrap (bwrap) installed. Prefer a separate home folder for the harness, as the setup guide describes.',
+      `5. Pair it with this one-time code, valid for ${minutes} minutes (if it expired, ask me for a new one):`,
+      `   python3 ${folder}/bin/harness-bridge.py pair ${location.origin} ${code} --name "<name>"`,
+      "   For <name> use this computer's own name (its hostname) and the harness, for example \"$(hostname) " + name.replace(/ Bridge$/, '') + "\". Do not use a generic name and do not ask me for one.",
+      `6. Run python3 ${folder}/bin/harness-bridge.py selftest, then keep "python3 ${folder}/bin/harness-bridge.py auto" running as a user service (the setup guide has a systemd example). Never start it with --personal-own-tools unless I ask.`,
+      '7. Verify: the service log shows "sandbox on for ..."; I send one message in WebAgent with this model and it gets a reply; the harness cannot list a folder outside its own with its own tools.',
+      '8. Finish with a short report: what you installed and where, each check\'s result, the security points above, and anything I should watch or decide.',
+    ].join('\n');
+  }
   function bridgeClientsSection(provider, { choice = null, fixed = null } = {}) {
     const section = document.createElement('div');
     section.className = 'model-bridge-clients';
@@ -2182,7 +2218,7 @@ export function mountModelTable(host, opts = {}) {
     pairBtn.type = 'button'; pairBtn.className = 'ac-btn ac-btn-ghost ac-btn-sm'; pairBtn.textContent = 'Pair a client';
     const download = document.createElement('a');
     download.className = 'ac-btn ac-btn-ghost ac-btn-sm'; download.style.cssText = 'display:inline-flex;align-items:center;gap:6px;';
-    download.download = 'harness-bridge.py'; download.href = new URL('harness-bridge.py', import.meta.url).href;
+    download.download = 'harness-bridge.py'; download.href = BRIDGE_CLIENT_PATH;
     download.title = 'Download the bridge client';
     download.innerHTML = `${icon('download', { size: '16px' })}<span>harness-bridge.py</span>`;
     actions.append(pairBtn, download);
@@ -2267,9 +2303,30 @@ export function mountModelTable(host, opts = {}) {
       pairBtn.disabled = true;
       try {
         const { code, expires_in: expires } = await adapter.pairBridge(provider);
-        const command = `python3 harness-bridge.py pair ${location.origin} ${code} --name "My computer"`;
-        pairing.innerHTML = `Code <strong>${esc(code)}</strong>, valid once for ${Math.round(expires / 60)} minutes. `
-          + `On the computer that answers, run <code>${esc(command)}</code>, then <code>python3 harness-bridge.py auto</code>.`;
+        const minutes = Math.round(expires / 60);
+        const prompt = bridgeSetupPrompt(provider, code, minutes);
+        const head = document.createElement('div');
+        head.className = 'ac-bridge-handoff-head';
+        const title = document.createElement('strong');
+        title.textContent = 'Hand this to your harness agent:';
+        const copy = document.createElement('button');
+        copy.type = 'button'; copy.className = 'ac-btn ac-btn-ghost ac-btn-sm'; copy.textContent = 'Copy';
+        copy.addEventListener('click', async event => {
+          event.stopPropagation();
+          requestTouchVibration(event);
+          try { await copyText(prompt); copy.textContent = 'Copied'; } catch { copy.textContent = 'Copy failed'; }
+          setTimeout(() => { copy.textContent = 'Copy'; }, 2000);
+        });
+        head.append(title, copy);
+        const block = document.createElement('pre');
+        block.className = 'ac-bridge-handoff-prompt';
+        const text = document.createElement('code');
+        text.textContent = prompt;
+        block.appendChild(text);
+        const note = document.createElement('div');
+        note.className = 'ac-hint'; note.style.margin = '0';
+        note.textContent = `Pairing code ${code} works once, for ${minutes} minutes.`;
+        pairing.replaceChildren(head, block, note);
         pairing.hidden = false;
         // Show the new client as soon as it pairs and polls, while the code is valid.
         clearInterval(refresh);
@@ -3413,6 +3470,10 @@ export function mountModelTable(host, opts = {}) {
   inlineAddBtn.addEventListener('click', async (event) => {
     event.stopPropagation();
     if (catalogAddBusy || !S.selectedModel) return;
+    const blocker = bridgeAddBlocker();
+    inlinePairNote.textContent = blocker;
+    inlinePairNote.hidden = !blocker;
+    if (blocker) return;
     catalogAddBusy = true;
     inlineAddBtn.disabled = true;
     try {

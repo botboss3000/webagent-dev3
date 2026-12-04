@@ -622,6 +622,7 @@ pub(super) fn router(app: App) -> Router {
         .route("/api/v3/harness-bridge/ack",post(crate::harness_bridge::ack))
         .route("/api/v3/harness-bridge/progress",post(crate::harness_bridge::progress))
         .route("/api/v3/harness-bridge/pair",post(crate::harness_bridge::pair))
+        .route("/api/v3/harness-bridge/harness-bridge.py",get(crate::harness_bridge::client_script))
         .route("/api/v3/browser/link",post(crate::browser::link))
         .route("/api/v3/browser/unlink",post(crate::browser::unlink))
         .route("/api/v3/browser/next",post(crate::browser::next))
