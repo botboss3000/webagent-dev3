@@ -12,8 +12,8 @@ import { APP_DEFAULT, APP_DEFAULTS_CSS, buildAbilityDefaultsPanels, buildAppDefa
 
 import { _buildMoreButton, _buildToolRow, _buildAbilitySettingsList, closeFloatingMenu } from './ability-row-controls/ability-row-controls.js';
 import { buildSkillRow, makeRowExpandable, rowSection, readOnlyText, parameterList, rawDefinition, WRENCH_ICON } from './rows.js';
-import { createSubpageLinks, createSubpageList, createSubpage } from '../../../ui-components/shared/subpage-list/subpage-list.js';
-import { _markSaving, _flashSaveCheck } from '../../../ui-components/shared/models/dom-utils.js';
+import { createSubpageLinks, createSubpageList, createSubpage } from '../../../components/subpage-list/subpage-list.js';
+import { _markSaving, _flashSaveCheck } from '../../../components/models/dom-utils.js';
 
 const node = (tag, className = '', text = '') => {
   const element = document.createElement(tag);

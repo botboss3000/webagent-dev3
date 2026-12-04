@@ -19,8 +19,8 @@ same single copy until `/app` switches to `web/`. Edit a moved page in `web/`, n
 
 The App page's sub-pages moved to `web/admin/pages/<id>/` as `<id>-page.js` (the old App page in
 `ui/main-panel/Administrator/app/` imports them from there); each also has a `page.js` for the new
-shell's `#/admin/<id>` route. Shared modules they use moved to `web/ui-components/` with the same
-path as under `ui/` (for example `ui/shared/models/` is now `web/ui-components/shared/models/`);
+shell's `#/admin/<id>` route. Shared modules they use now live in `web/components/<name>/` (for example
+`ui/shared/models/` is now `web/components/models/`);
 the old paths hold stubs (`export * from …` or a CSS `@import`), so other `ui/` code keeps working.
 A browser test fixture that serves files must therefore serve `web/` as well as `ui/`.
 

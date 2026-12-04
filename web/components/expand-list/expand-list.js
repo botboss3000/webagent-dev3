@@ -8,7 +8,7 @@
 // Statuses: completed, in-progress, pending, need-help, failed, cancelled. A row's
 // `content(host)` adds its own controls; a `lazy` row gets an empty slot its owner fills from
 // onExpand, only when opened.
-import {requestTouchVibration} from '../../shared/vibrate/vibrate.js';
+import {requestTouchVibration} from '../vibrate/vibrate.js';
 
 const ICONS = {completed: 'CircleCheck', 'in-progress': 'CircleDotDashed', 'need-help': 'CircleAlert', failed: 'CircleX', cancelled: 'CircleX', pending: 'Circle'};
 const LABELS = {completed: 'Done', 'in-progress': 'In progress', pending: 'Pending', 'need-help': 'Blocked', failed: 'Failed', cancelled: 'Cancelled'};

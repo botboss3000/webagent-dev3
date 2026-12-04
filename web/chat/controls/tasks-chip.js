@@ -5,8 +5,8 @@
 // of revisions. It also lists the user requests (u7) the list must account for: unfiled
 // ones, and set-aside ones with their reasons, which those who can send can bring back.
 // Everyone in the chat sees the list; those who can send in it edit.
-import {requestTouchVibration} from '../../ui-components/shared/vibrate/vibrate.js';
-import {createExpandList} from '../../ui-components/components/expand-list/expand-list.js';
+import {requestTouchVibration} from '../../components/vibrate/vibrate.js';
+import {createExpandList} from '../../components/expand-list/expand-list.js';
 
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 

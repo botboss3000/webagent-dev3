@@ -9,11 +9,11 @@
 // Use app value action. The whole-look row sits above the surfaces: a look applies to all of
 // them. Advanced lists every remaining chat.json value, drawn from its JSON type, saved through
 // the same overlay (PATCH /agents/{id}/chat-config/chat).
-import { createSubpage } from '../../../ui-components/shared/subpage-list/subpage-list.js';
-import { createConfigList, createSelectRow } from '../../../ui-components/shared/config-rows/config-rows.js';
+import { createSubpage } from '../../../components/subpage-list/subpage-list.js';
+import { createConfigList, createSelectRow } from '../../../components/config-rows/config-rows.js';
 import { SURFACES, createComposerBox, createRawRows, createSettingRow, createSettingsStore, highlight, settingKey,
-  settingTitle, webSettingTitle } from '../../../ui-components/shared/config-rows/settings-page.js';
-import { requestTouchVibration } from '../../../ui-components/shared/vibrate/vibrate.js';
+  settingTitle, webSettingTitle } from '../../../components/config-rows/settings-page.js';
+import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 
 const CHAT = 'config/chat/chat.json';
 // The web chat's appearance overlay (its own store, not an overlaid config file).

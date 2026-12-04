@@ -2,9 +2,9 @@
 // SISTER-PANEL: AGENT-ABILITY-TABLE. Actual v2 dom-utils row/menu builders.
 // Keep these copies synchronized with legacy shared/js/dom-utils.js; v3 saves are supplied as callbacks.
 // Credential and tool-editor workflows remain unported; callers do not enable their options.
-import { _markSaving, _flashSaveCheck } from '../../../../ui-components/shared/models/dom-utils.js';
-import {requestTouchVibration} from '../../../../ui-components/shared/vibrate/vibrate.js';
-import {pushBackHandler} from '../../../../ui-components/shared/history-back/history-back.js';
+import { _markSaving, _flashSaveCheck } from '../../../../components/models/dom-utils.js';
+import {requestTouchVibration} from '../../../../components/vibrate/vibrate.js';
+import {pushBackHandler} from '../../../../shell/history-back.js';
 import { openPopover } from '../../../../components/popover/popover.js';
 const _noop = () => {};
 function _moreDotsSvg() {

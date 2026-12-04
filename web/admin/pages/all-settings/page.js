@@ -2,9 +2,9 @@
 // page mounts the same shared settings page as its "all-settings" panel. Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';
-import { mountSettingsPage } from '../../../ui-components/shared/config-rows/settings-page.js';
+import { mountSettingsPage } from '../../../components/config-rows/settings-page.js';
 
-const SHARED = '../../../ui-components/shared/';
+const SHARED = '../../../components/';
 
 export const meta = { title: 'All settings', legacyIds: ['tab-app', 'app-all-settings-page'] };
 

@@ -1,7 +1,7 @@
 'use strict';
 // Ported from v2 agent-ability-table.js skill row and expansion lifecycle.
 import { buildConfigRow, buildStateFlag } from './ability-row-controls/ability-row-controls.js';
-import { createRichTextEditor } from '../../../ui-components/shared/rich-text-editor/rich-text-editor.js';
+import { createRichTextEditor } from '../../../components/rich-text-editor/rich-text-editor.js';
 // Inline (lucide sticky-note and wrench): ability pages are built after the page's one icon pass.
 const svg = paths => '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>';
 export const NOTE_ICON = svg('<path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/>');

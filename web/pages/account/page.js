@@ -9,7 +9,7 @@ export const meta = { title: 'Manage account', legacyIds: ['tab-account'] };
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url, {
     html: 'account.html',
-    css: ['account.css', '../../ui-components/shared/plan-panel/plan-panel.css'],
+    css: ['account.css', '../../components/plan-panel/plan-panel.css'],
   });
   const account = mountAccount(mount);
   // The old shell refreshes the page each time it is shown again.

@@ -2,7 +2,7 @@
 'use strict';
 
 // Presentation only: journal IDs are never treated as legacy interaction IDs.
-import {copyText} from '../../../ui-components/shared/models/clipboard.js';
+import {copyText} from '../../../components/models/clipboard.js';
 import {_refreshLucideIcons} from '../../core/presentation.js';
 import {openChatElementFullView, closeChatElementFullView} from '../../core/full-view.js';
 import {toolFailure,toolHeld} from '../../core/activity.js';

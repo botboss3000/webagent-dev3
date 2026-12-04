@@ -6,7 +6,7 @@
 // and listens for v3-identity-changed (the shell signed in or out) to redraw.
 
 import { mountAvailableModels } from './available-models.js';
-import { loadOwnPlan, renderPlanPanel } from '../../ui-components/shared/plan-panel/plan-panel.js';
+import { loadOwnPlan, renderPlanPanel } from '../../components/plan-panel/plan-panel.js';
 
 const OFFLINE = 'The app is unreachable. Check your connection.';
 

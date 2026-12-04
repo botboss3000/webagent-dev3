@@ -1,5 +1,5 @@
 // MCP connections are agent-scoped. These controls do not grant tool permission.
-import { createTextRow } from '../../../ui-components/shared/config-rows/config-rows.js';
+import { createTextRow } from '../../../components/config-rows/config-rows.js';
 const node = (tag, cls = '', text = '') => {
   const el = document.createElement(tag); el.className = cls; el.textContent = text; return el;
 };

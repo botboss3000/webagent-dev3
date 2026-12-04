@@ -3,7 +3,7 @@
 // (masked), and the controls to change, resend or remove it. A confirmed address changes
 // only with the current password. On a server without mail settings the section says so
 // and offers nothing.
-import { requestTouchVibration } from '../../ui-components/shared/vibrate/vibrate.js';
+import { requestTouchVibration } from '../../components/vibrate/vibrate.js';
 
 export function mountEmail(host, request) {
   let disposed = false;

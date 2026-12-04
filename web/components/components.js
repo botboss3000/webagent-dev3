@@ -1,8 +1,7 @@
 // The component inventory. The gallery and the pages both read this list, and a
 // fixture checks it against the folders on disk, so it cannot drift silently.
 //
-// These are the frame primitives. The chat components were removed with the
-// chat panel; they come back one at a time, each added here when it lands.
+// The frame primitives first, then the page parts ported from the old UI.
 
 export const components = [
   {
@@ -149,6 +148,129 @@ export const components = [
     title: 'Tile',
     summary: 'Compact clickable card for dashboard and settings areas.',
     css: 'tile/tile.css',
+  },
+  {
+    id: 'actions',
+    title: 'Actions list',
+    summary: 'The recorded-actions list: each tool action with its state, guard verdict and arguments, uncertain ones first.',
+    css: 'actions/actions-list.css',
+    js: 'actions/actions-list.js',
+  },
+  {
+    id: 'appearance-rows',
+    title: 'Appearance rows',
+    summary: 'Setting rows that edit one appearance value (fill, border, colour pair) for each layer, saved through a revision queue.',
+    css: 'appearance-rows/appearance-rows.css',
+    js: 'appearance-rows/appearance-rows.js',
+  },
+  {
+    id: 'config-rows',
+    title: 'Config rows',
+    summary: 'The setting row around a control (switch, menu, text, number, choice, long text, actions) with its error line and saving; also the All Settings page builder.',
+    css: 'config-rows/config-rows.css',
+    js: 'config-rows/config-rows.js',
+  },
+  {
+    id: 'controls',
+    title: 'Controls',
+    summary: 'The bare inputs every setting uses: switch, dropdown, text field, number stepper and choice cards.',
+    css: 'controls/controls.css',
+    js: 'controls/controls.js',
+  },
+  {
+    id: 'expand-list',
+    title: 'Expand list',
+    summary: 'A list of tasks that open to show subtasks, notes or custom content, with status pills.',
+    css: 'expand-list/expand-list.css',
+    js: 'expand-list/expand-list.js',
+  },
+  {
+    id: 'grab-handle',
+    title: 'Grab handle',
+    summary: 'The short bar on a panel edge that shows or hides more of the panel by tap or drag.',
+    js: 'grab-handle/grab-handle.js',
+  },
+  {
+    id: 'models',
+    title: 'Model parts',
+    summary: 'The model pages\' shared parts: model table, analytics, effort slider, two-press delete button, field tips and save indicator.',
+    css: 'models/delete-control.css',
+    js: 'models/model-table.js',
+  },
+  {
+    id: 'option-list',
+    title: 'Option list',
+    summary: 'The shared toggle-list look: titled rows with a hint below and a control on the right.',
+    css: 'option-list/option-list.css',
+  },
+  {
+    id: 'page-compat',
+    title: 'Page compatibility styles',
+    summary: 'Styles for pages ported from the old UI (pill buttons, health dots, tab menus), applied inside the page area only.',
+    css: 'page-compat/page-compat.css',
+  },
+  {
+    id: 'page-control-feedback',
+    title: 'Page control feedback',
+    summary: 'Gives every button and link inside a page the press highlight and touch vibration.',
+    css: 'page-control-feedback/page-control-feedback.css',
+    js: 'page-control-feedback/page-control-feedback.js',
+  },
+  {
+    id: 'page-directory',
+    title: 'Page directory',
+    summary: 'A configuration page list: one link row per page with a star that pins it to the tab strip.',
+    js: 'page-directory/page-directory.js',
+  },
+  {
+    id: 'passkey',
+    title: 'Passkey',
+    summary: 'Browser passkey sign-in, re-authentication and registration helpers.',
+    js: 'passkey/passkey.js',
+  },
+  {
+    id: 'plan-panel',
+    title: 'Plan panel',
+    summary: 'The owner\'s plan tier, end date and, when billing is connected, allowance and purchase actions.',
+    css: 'plan-panel/plan-panel.css',
+    js: 'plan-panel/plan-panel.js',
+  },
+  {
+    id: 'remaining-control-feedback',
+    title: 'Remaining control feedback',
+    summary: 'Starts page control feedback on the pages outside the App and Agents tabs, including setup and embed sign-in.',
+    js: 'remaining-control-feedback/remaining-control-feedback.js',
+  },
+  {
+    id: 'rich-text-editor',
+    title: 'Rich text editor',
+    summary: 'A Markdown editor with a hideable formatting toolbar, default text and a character limit.',
+    js: 'rich-text-editor/rich-text-editor.js',
+  },
+  {
+    id: 'search-field',
+    title: 'Search field',
+    summary: 'The inline search box with its magnifier inside the field, used in session and agent lists.',
+    css: 'search-field/search-field.css',
+  },
+  {
+    id: 'skeleton',
+    title: 'Skeleton',
+    summary: 'Shimmering placeholder shapes shown while a page\'s data loads.',
+    css: 'skeleton/skeleton.css',
+  },
+  {
+    id: 'subpage-list',
+    title: 'Subpage list',
+    summary: 'The settings category list that opens each category as its own sub-page, with Back support.',
+    css: 'subpage-list/subpage-list.css',
+    js: 'subpage-list/subpage-list.js',
+  },
+  {
+    id: 'vibrate',
+    title: 'Vibrate',
+    summary: 'Optional touch vibration for controls, timed by config/ui/vibrate.json.',
+    js: 'vibrate/vibrate.js',
   },
 ];
 

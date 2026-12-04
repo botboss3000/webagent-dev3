@@ -1,6 +1,6 @@
 'use strict';
 
-import { requestTouchVibration } from '../../../ui-components/shared/vibrate/vibrate.js';
+import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 
 // The App Settings page's Mail section: whether mail is set up, the password file's state,
 // content-free counts and a test mail. The server, sender and caps are edited under

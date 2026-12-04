@@ -2,7 +2,7 @@
 // The agent Model page's draft bar: draft and published revisions, Publish, Discard draft and
 // every problem that blocks Publish. Edits on the page save to the shared draft as they are
 // made; chats keep the published setup until Publish.
-import { requestTouchVibration } from '../../../ui-components/shared/vibrate/vibrate.js';
+import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 
 /** Mounts the bar card; `onChanged` runs after Publish or Discard replaced the page's setup. */
 export function mountDraftBar(host, draft, {onChanged}) {

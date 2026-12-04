@@ -5,11 +5,11 @@ import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 // BRIDGE-SHARING: a bridge model holding a role carries a standing warning on the agent Model
 // page, stronger on an agent other people use; other models carry none. Phone and desktop.
-const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
+const root=path.resolve(new URL('../../..',import.meta.url).pathname);
 const server=http.createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://localhost').pathname;
-  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css"><link rel="stylesheet" href="/web/ui-components/shared/models/model-table.css"><link rel="stylesheet" href="/web/ui-components/shared/models/reference.css"><main id="host" style="padding:12px;max-width:650px"></main>');return;}
+  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css"><link rel="stylesheet" href="/web/components/models/model-table.css"><link rel="stylesheet" href="/web/components/models/reference.css"><main id="host" style="padding:12px;max-width:650px"></main>');return;}
   if(u.startsWith('/config/')){res.setHeader('content-type','application/json');res.end('{}');return;}
   const file=path.resolve(root,'.'+u);
   if(!['ui','web'].some(top=>file.startsWith(path.join(root,top)+'/')))throw Error('outside');
@@ -24,7 +24,7 @@ try{
   const page=await context.newPage();page.setDefaultTimeout(6000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto('http://127.0.0.1:'+server.address().port+'/');
   const mount=(standard,shared)=>page.evaluate(async([standard,shared])=>{
-   const {mountModelTable}=await import('/web/ui-components/shared/models/model-table.js');
+   const {mountModelTable}=await import('/web/components/models/model-table.js');
    const host=document.getElementById('host');window.table?.destroy?.();host.replaceChildren();
    const presets={opencode_bridge:{name:'OpenCode Bridge',base_url:'bridge://opencode',validated:true,efforts:[],models:[]},
     deepseek:{name:'DeepSeek',base_url:'https://api.deepseek.com',validated:true,efforts:[],models:[]}};

@@ -1,5 +1,5 @@
-import {createSubpage} from '../../../ui-components/shared/subpage-list/subpage-list.js';
-import {createConfigForm, createConfigList, createLongTextRow, createToggleRow} from '../../../ui-components/shared/config-rows/config-rows.js';
+import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
+import {createConfigForm, createConfigList, createLongTextRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
 // Final response: whether every message becomes a chat bubble, and which run-ending parts the
 // agent records. Guidance about publishing lives in each execution mode's per-turn guidance; the
 // flag vocabulary and word limit stay app-wide in the closing gate configuration.

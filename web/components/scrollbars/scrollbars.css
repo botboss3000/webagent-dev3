@@ -1,4 +1,4 @@
-/* Shared scrollbar, moved from legacy shell/app.css and ui-components/shared/css/page-compat.css: a
+/* Shared scrollbar, moved from legacy shell/app.css and components/page-compat/page-compat.css: a
    rounded accent thumb with a soft gradient on a transparent track, no arrow buttons, on every
    scroller of the app (pages, sidebar, chat, file manager) and on every device. Chromium and
    Safari draw it from the layer below; desktop Firefox draws the same thumb (.wa-scrollbar)

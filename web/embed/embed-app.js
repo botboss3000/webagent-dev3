@@ -9,7 +9,7 @@ import { watchAuthorization } from './auth-handoff.js';
 import { openSignInPanel } from '../chat/core/sign-in-panel.js';
 import { createFetchStream } from '../chat/core/fetch-stream.js';
 import { createWikiReader } from './wiki-reader.js';
-import { vibrationConfigReady, getVibrationConfig } from '../ui-components/shared/vibrate/vibrate.js';
+import { vibrationConfigReady, getVibrationConfig } from '../components/vibrate/vibrate.js';
 
 const params = new URL(location.href).searchParams;
 const hostOrigin = params.get('origin');

@@ -1,11 +1,11 @@
 // Broker chip: a header session-tab chip (beside Spawns) for the broker tasks this chat's
 // builds and checks ran. The engine records each job's stage snapshot while it follows
 // the job (crates/modules/engine/src/runtime/build_tasks.rs); the chip loads the task list
-// on session open and on build events. The list is an expand-list (web/ui-components/components/expand-list): each
+// on session open and on build events. The list is an expand-list (web/components/expand-list): each
 // task is a row whose card loads only when that row is opened, under it. While a card is
 // open its counters tick in the browser and a live one re-reads the task every 15 s.
-import {requestTouchVibration} from '../../ui-components/shared/vibrate/vibrate.js';
-import {createExpandList} from '../../ui-components/components/expand-list/expand-list.js';
+import {requestTouchVibration} from '../../components/vibrate/vibrate.js';
+import {createExpandList} from '../../components/expand-list/expand-list.js';
 import {idlePaused} from '../core/idle-pause.js';
 
 const ACTIVE = ['queued','running','needs_decision'];

@@ -9,7 +9,7 @@
 
 import { icon } from '../../components/icon/icon.js';
 import { addDrawer } from '../../components/drawer-swipe/drawer-swipe.js';
-import { createExpandList } from '../../ui-components/components/expand-list/expand-list.js';
+import { createExpandList } from '../../components/expand-list/expand-list.js';
 import { createTasksChip } from '../controls/tasks-chip.js';
 import { createBrokerChip } from '../controls/broker-chip.js';
 import { createArtifactsChip } from '../controls/artifacts-chip.js';
@@ -19,12 +19,12 @@ import { createMainNotes } from '../elements/main-notes/index.js';
 // The old chat's panel skins; details.css lays them flat inside the shelf.
 const STYLES = [
   '/web/chat/header.css',
-  '/web/ui-components/components/expand-list/expand-list.css',
+  '/web/components/expand-list/expand-list.css',
   '/web/chat/controls/broker-chip.css',
   '/web/chat/controls/artifacts-chip.css',
   '/web/chat/controls/tasks-chip.css',
   '/web/chat/controls/actions-chip.css',
-  '/web/ui-components/shared/actions/actions-list.css',
+  '/web/components/actions/actions-list.css',
   new URL('./shelf.css', import.meta.url).href,
   new URL('./details.css', import.meta.url).href,
 ];

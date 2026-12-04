@@ -1,5 +1,5 @@
-import {requestTouchVibration} from '../../../ui-components/shared/vibrate/vibrate.js';
-import {mountActions} from '../../../ui-components/shared/actions/actions-list.js';
+import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
+import {mountActions} from '../../../components/actions/actions-list.js';
 const node=(tag,text='',cls='')=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el;};
 const when=ms=>ms?new Date(ms).toLocaleString([], {dateStyle:'short',timeStyle:'short'}):'';
 /**

@@ -1,4 +1,4 @@
-import {createSubpage} from '../../../ui-components/shared/subpage-list/subpage-list.js';
+import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
 // Agent voice output: the toggle shows the chat's voice reply control for this agent, and the
 // chosen Kokoro voice speaks its replies. The server validates voices against its catalog. The
 // dictation row chooses whether the System model cleans up finished dictations in this agent's

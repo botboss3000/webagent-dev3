@@ -19,7 +19,7 @@ import { renderAgentDirectory } from './config/page.js';
 
 export const meta = { title: 'Agent' };
 
-const SHARED = '../../ui-components/shared/';
+const SHARED = '../../components/';
 const CSS = [
   'agent-page.css', 'agents.css', 'identity/identity.css', 'abilities/ability-table.css', 'dashboard/dashboard.css',
   ...['controls/controls.css', 'config-rows/config-rows.css', 'subpage-list/subpage-list.css', 'option-list/option-list.css',

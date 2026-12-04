@@ -1,4 +1,4 @@
-/* Shared scrollbar behaviour, moved from web/ui-components/shared/scrollbars/scrollbars.js (styles in
+/* Shared scrollbar behaviour, moved from web/components/scrollbars/scrollbars.js (styles in
    scrollbars.css). A classic script, loaded once by the page, that does three jobs:
 
    - Hideaway (every device): a scroller carries data-wa-scrolling while it scrolls and for a

@@ -1,5 +1,5 @@
-import {createSubpage} from '../../../ui-components/shared/subpage-list/subpage-list.js';
-import {createConfigForm,createConfigList,createToggleRow} from '../../../ui-components/shared/config-rows/config-rows.js';
+import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
+import {createConfigForm,createConfigList,createToggleRow} from '../../../components/config-rows/config-rows.js';
 // Shared-chat policy uses Identity's serialized, revision-fenced persistence.
 export function renderSharedChat(host,agent,persist) {
   const {body:section}=createSubpage(host,{id:'shared-conversations',title:'Shared conversations'});

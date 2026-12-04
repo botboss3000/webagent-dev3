@@ -1,5 +1,5 @@
-import {requestTouchVibration} from '../../ui-components/shared/vibrate/vibrate.js';
-import {createConfigList,createTextRow,createLongTextRow} from '../../ui-components/shared/config-rows/config-rows.js';
+import {requestTouchVibration} from '../../components/vibrate/vibrate.js';
+import {createConfigList,createTextRow,createLongTextRow} from '../../components/config-rows/config-rows.js';
 const node=(tag,text='',cls='')=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el;};
 const requestId=()=>globalThis.crypto?.randomUUID?.()||'create-'+Date.now()+'-'+Math.random().toString(16).slice(2);
 /** One request ID per draft: a retried submit is idempotent, a changed draft gets a new ID. */

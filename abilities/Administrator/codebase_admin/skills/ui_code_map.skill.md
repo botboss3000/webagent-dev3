@@ -51,7 +51,7 @@ search this checkout instead.
 
 Other areas: shell `web/shell/shell.js`, `web/index.html`; pages `web/pages/<id>/`, administrator-only pages
 `web/admin/pages/<id>/` (served only to signed-in administrators)
-(`docs/ui-pages.md`); shared parts `web/components/` and `web/ui-components/shared/`; shared stylesheets
+(`docs/ui-pages.md`); shared parts `web/components/` and `web/components/`; shared stylesheets
 `web/shared-assets/`; start-up `web/boot/`; the embedded and widget chat `web/embed/`, `web/chat/widget/`;
 third-party libraries `web/vendor/`. Routes for browser checks are in
 `docs/ui-journeys.md`. Design rules (tap highlight, mobile and desktop, theming) are in

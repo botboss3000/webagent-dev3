@@ -1,7 +1,7 @@
 'use strict';
-import { mountModelTable } from '../../../ui-components/shared/models/model-table.js';
-import { initModelAnalytics } from '../../../ui-components/shared/models/model-analytics.js';
-import { usageFetch, usageQuery } from '../../../ui-components/shared/models/v3-adapter.js';
+import { mountModelTable } from '../../../components/models/model-table.js';
+import { initModelAnalytics } from '../../../components/models/model-analytics.js';
+import { usageFetch, usageQuery } from '../../../components/models/v3-adapter.js';
 import { showNotification } from '../../../chat/core/chat-action-panel.js';
 const MISSING='NEED BACKEND CONTRACT';
 const unavailable=async()=>new Response(JSON.stringify({error:MISSING}),{status:501,headers:{'Content-Type':'application/json'}});
@@ -30,7 +30,7 @@ export async function mountAppModels(host) {
   if(!live())return()=>{};
   host.replaceChildren(template.content.querySelector('template').content.cloneNode(true));
   host.classList.add('v3-reference-models');host.querySelector('#settings-page-models').hidden=false;
-  for(const href of ['/web/ui-components/shared/models/reference.css','/web/ui-components/shared/models/pending.css','/web/admin/pages/model-catalog/models.css']) {
+  for(const href of ['/web/components/models/reference.css','/web/components/models/pending.css','/web/admin/pages/model-catalog/models.css']) {
     const link=document.createElement('link');link.rel='stylesheet';link.href=href;host.prepend(link);
   }
   const q=selector=>host.querySelector(selector);

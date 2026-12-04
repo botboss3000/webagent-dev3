@@ -184,7 +184,7 @@ test('an ability page takes the back press before its group page', async () => {
     await waitForChart(page, '1,000 tokens');
     // app.js answers a popstate through consumeBack, so calling it is the same press.
     const pressed = await page.evaluate(async () => {
-      const {consumeBack} = await import('/web/ui-components/shared/history-back/history-back.js');
+      const {consumeBack} = await import('/web/shell/history-back.js');
       // An ability's page is pushed onto its group's page, so the group opens first.
       const openGroupOf = async id => {
         const link = document.querySelector('.spl-row[data-register-link="' + id + '"]');

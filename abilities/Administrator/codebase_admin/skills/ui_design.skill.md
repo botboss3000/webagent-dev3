@@ -78,7 +78,7 @@ These examples do not limit the properties or elements you can investigate.
 ### Optional touch haptics
 
 - On a completed, enabled touch activation, request one brief pulse with
-  `requestTouchVibration(event)` from `web/ui-components/shared/vibrate/vibrate.js` where available.
+  `requestTouchVibration(event)` from `web/components/vibrate/vibrate.js` where available.
   Config: `config/ui/vibrate.json` -> `enabled`, `duration_ms` (milliseconds); loaded
   once per page and adopted on reload. Call from the user interaction
   handler before asynchronous work. Treat this as a request, not proof that
@@ -146,7 +146,7 @@ These examples do not limit the properties or elements you can investigate.
 
 The shared chat rollout applies these defaults through `web/chat/widget/window.js`,
 `web/chat/chat.css`, and `web/chat/widget/window.css`,
-using `web/ui-components/shared/vibrate/vibrate.js` and the central `config/ui/vibrate.json` configuration.
+using `web/components/vibrate/vibrate.js` and the central `config/ui/vibrate.json` configuration.
 The panel owns dynamic controls and body portals; widget chrome registers its
 own roots. External hosts receive only validated configuration through the
 existing source/origin/channel-bound iframe bridge and request pulses locally.
@@ -269,7 +269,7 @@ Whenever a surface shows a category/section heading followed by a vertical list 
 
 #### Canonical implementation — copy this, don't re-invent
 
-The whole component lives in **`web/ui-components/shared/option-list/option-list.css`**:
+The whole component lives in **`web/components/option-list/option-list.css`**:
 
 - **`.ac-list`** — the bordered, rounded container; it draws the hairline dividers (`.ac-list > * + *`). `.ac-abilities-compact` is its legacy alias.
 - **`.ac-ability-row`** — one row: `.ac-ability-icon` + `.ac-ability-label` (→ `.ac-ability-name` + `.ac-ability-desc`) + optional `.ac-ability-status`, `.ac-ability-toggle-wrap`, `.ac-row-chevron`.
@@ -278,11 +278,11 @@ The whole component lives in **`web/ui-components/shared/option-list/option-list
 
 Light-mode overrides (peach tint) sit in the `body.light-mode` rules below.
 
-> **Restyle the toggle-list look in `web/ui-components/shared/option-list/option-list.css` only.** Don't fork a per-page copy. The agent card keeps its `.conn-*` class names purely as JS/behaviour hooks.
+> **Restyle the toggle-list look in `web/components/option-list/option-list.css` only.** Don't fork a per-page copy. The agent card keeps its `.conn-*` class names purely as JS/behaviour hooks.
 
-**Build new settings from the shared parts, not by hand.** Controls (switch, dropdown, text field, number stepper, choice cards) come from `web/ui-components/shared/controls/controls.js` and are styled only in `controls.css` beside it. A setting row around a control comes from `web/ui-components/shared/config-rows/config-rows.js` (`createToggleRow`, `createSelectRow`, `createTextRow`, `createNumberRow`, `createChoiceRow`, `createLongTextRow`, `createReadTextRow`, `createActionRow`, `createConfigForm`), which adds the row frame, the error line and saving; its own styles are in `config-rows.css`. Long text uses `web/ui-components/shared/rich-text-editor/`. Restyle a control in `controls.css`, a row addition in `config-rows.css`.
+**Build new settings from the shared parts, not by hand.** Controls (switch, dropdown, text field, number stepper, choice cards) come from `web/components/controls/controls.js` and are styled only in `controls.css` beside it. A setting row around a control comes from `web/components/config-rows/config-rows.js` (`createToggleRow`, `createSelectRow`, `createTextRow`, `createNumberRow`, `createChoiceRow`, `createLongTextRow`, `createReadTextRow`, `createActionRow`, `createConfigForm`), which adds the row frame, the error line and saving; its own styles are in `config-rows.css`. Long text uses `web/components/rich-text-editor/`. Restyle a control in `controls.css`, a row addition in `config-rows.css`.
 
-**Where styles live.** There are no app-wide catch-all stylesheets: `web/shared-assets/shared/css/` holds only `design-system.css` (the colour and size tokens). Every other rule lives in a stylesheet beside the code that uses it: the page frame and header in `web/shell/` and `web/shared-assets/shell/`, the start-up shell in `web/boot/boot.css`, chat in `web/chat/`, shared parts in their `web/ui-components/shared/<component>/` folder, page rules in the page's folder. Add a new stylesheet beside its component and link it from `web/index.html` (and `web/embed/embed.html` when the embed uses it).
+**Where styles live.** There are no app-wide catch-all stylesheets: `web/shared-assets/shared/css/` holds only `design-system.css` (the colour and size tokens). Every other rule lives in a stylesheet beside the code that uses it: the page frame and header in `web/shell/` and `web/shared-assets/shell/`, the start-up shell in `web/boot/boot.css`, chat in `web/chat/`, shared parts in their `web/components/<component>/` folder, page rules in the page's folder. Add a new stylesheet beside its component and link it from `web/index.html` (and `web/embed/embed.html` when the embed uses it).
 
 #### It's not just for simple toggle rows — the row is a flexible shell
 
@@ -312,7 +312,7 @@ The per-area conformance audit is verified against the shared classes in
 4. **JS-built sections ship a build gate.** `.ac-section.is-building` + one `.ac-section-loader` child hide every real child behind a spinner until reveal. Reveal **only after structure AND the first data load**; `init()` owns the whole reveal (never gate it on `load()`); clear the class directly — **no `requestAnimationFrame`**.
 5. **Sticky section navigator (shared, opt-in).** Add class `ac-stickynav` to the page's `<section class="ac-section">` and call `initStickyNav(...)`. Rules: `.ac-stickynav .ac-category-group { display: contents }`; headings are **SQUARE** (`border-radius: 0`); collapsible groups are `<div class="ac-category-group ac-collapsible">` toggled by `.ac-open` — **never `<details>`**.
 
-**Related shared controls.** The on/off switch (`.conn-toggle`) lives in `web/ui-components/shared/controls/controls.css`, loaded for every page. The per-agent Abilities row uses **one** 3-position visibility tri (`.ac-tri.ac-tri-vis`: Off · Discoverable · Visible) instead of a switch + eye pair — **agent-only** (the admin table keeps its plain switch + delete button). Destructive actions use the shared two-click delete control (`advanceDeleteBtn` / `resetDeleteBtn` in `web/ui-components/shared/models/delete-control.js`, styled by `delete-control.css` beside it) — never native `confirm()`.
+**Related shared controls.** The on/off switch (`.conn-toggle`) lives in `web/components/controls/controls.css`, loaded for every page. The per-agent Abilities row uses **one** 3-position visibility tri (`.ac-tri.ac-tri-vis`: Off · Discoverable · Visible) instead of a switch + eye pair — **agent-only** (the admin table keeps its plain switch + delete button). Destructive actions use the shared two-click delete control (`advanceDeleteBtn` / `resetDeleteBtn` in `web/components/models/delete-control.js`, styled by `delete-control.css` beside it) — never native `confirm()`.
 
 Design history: the former v2 toggle-list design-history doc was deleted 2026-11-24;
 the shared rules above are the operative guidance.

@@ -1,7 +1,7 @@
 // Authorized access: the caller's GitHub credentials and grants on the ability page. The
 // user adds, edits and removes reach here without a chat; the token value only ever goes
 // to the vault route and comes back as status.
-import { createConfigForm, createConfigList, createSelectRow, createTextRow, createToggleRow } from '../../../ui-components/shared/config-rows/config-rows.js';
+import { createConfigForm, createConfigList, createSelectRow, createTextRow, createToggleRow } from '../../../components/config-rows/config-rows.js';
 import { credentialState, credentialWords, expiryWords, formProblem, grantChips, parseList, reachWords } from './authorized-access-rules.js';
 
 const node = (tag, className = '', text = '') => {

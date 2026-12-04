@@ -1,4 +1,4 @@
-@import url('/web/ui-components/components/expand-list/expand-list.css');
+@import url('/web/components/expand-list/expand-list.css');
 /* Main Notes chip and card. The chip joins the session-tabs row beside Spawns and Broker;
    CSS order keeps that visual order even though those chips re-append themselves. The card
    reuses the shared .sub-chip-menu and .broker-card skins (including phone positioning) and

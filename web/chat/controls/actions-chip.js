@@ -2,8 +2,8 @@
 // (protected or critical tool calls such as publishing). It appears once the chat has any,
 // counts uncertain ones, and opens a panel where the chat's owner marks an uncertain action
 // done or failed after checking its real outcome. Others see the list read-only.
-import {requestTouchVibration} from '../../ui-components/shared/vibrate/vibrate.js';
-import {renderActions} from '../../ui-components/shared/actions/actions-list.js';
+import {requestTouchVibration} from '../../components/vibrate/vibrate.js';
+import {renderActions} from '../../components/actions/actions-list.js';
 
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 

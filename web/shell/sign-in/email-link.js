@@ -5,7 +5,7 @@
 // it never reaches the server's logs, Cloudflare or a Referer header; this page reads it,
 // removes it from the address bar at once, then posts it. Works signed in or out, in any
 // browser. A reset never signs anyone in.
-import { passkeyStep, passkeysSupported } from '../../ui-components/shared/passkey/passkey.js';
+import { passkeyStep, passkeysSupported } from '../../components/passkey/passkey.js';
 
 const REFUSED = 'This link is no longer valid. Ask for a new one.';
 

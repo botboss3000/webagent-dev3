@@ -10,7 +10,7 @@
 // handle profile (config/web/rubber-band.json); this file only knows how a handle behaves.
 
 import { requestTouchVibration } from '../vibrate/vibrate.js';
-import { band, rubberBand, springTransition } from '../../../components/rubber-band/rubber-band.js';
+import { band, rubberBand, springTransition } from '../rubber-band/rubber-band.js';
 
 const STYLE_ID = 'grab-handle-styles';
 const CSS = `

@@ -6,7 +6,7 @@ import { mountPageAssets } from '../../shell/page-assets.js';
 
 export const meta = { title: 'All sessions', legacyIds: ['tab-agents'], fullBleed: true };
 
-const SHARED = '../../ui-components/shared/';
+const SHARED = '../../components/';
 const DROPDOWN = '../../chat/controls/session-dropdown/';
 
 export async function start(mount) {

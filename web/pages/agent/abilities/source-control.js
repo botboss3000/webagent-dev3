@@ -1,6 +1,6 @@
 // Remote sites belong to the signed-in user; credentials never come back from the API.
 import { buildConfigRow } from './ability-row-controls/ability-row-controls.js';
-import { createConfigList, createTextRow, createToggleRow, createConfigForm } from '../../../ui-components/shared/config-rows/config-rows.js';
+import { createConfigList, createTextRow, createToggleRow, createConfigForm } from '../../../components/config-rows/config-rows.js';
 const node = (tag, text = '') => { const el = document.createElement(tag); el.textContent = text; return el; };
 const fields = [
   ['github_owner', 'GitHub owner', ''], ['github_repo', 'GitHub repository', ''],

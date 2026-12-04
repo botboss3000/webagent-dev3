@@ -1,6 +1,6 @@
 // Agent configuration is distinct from capability-level views; Rust enforces every save.
 import { buildConfigRow } from './ability-row-controls/ability-row-controls.js';
-import { createToggleRow, createSelectRow, createNumberRow, createLongTextRow } from '../../../ui-components/shared/config-rows/config-rows.js';
+import { createToggleRow, createSelectRow, createNumberRow, createLongTextRow } from '../../../components/config-rows/config-rows.js';
 const node = (tag, cls = '', text = '') => {
   const el = document.createElement(tag); el.className = cls; el.textContent = text; return el;
 };

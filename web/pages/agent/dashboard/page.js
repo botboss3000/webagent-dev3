@@ -1,5 +1,5 @@
-import {requestTouchVibration} from '../../../ui-components/shared/vibrate/vibrate.js';
-import {renderPlanPanel} from '../../../ui-components/shared/plan-panel/plan-panel.js';
+import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
+import {renderPlanPanel} from '../../../components/plan-panel/plan-panel.js';
 const node=(tag,text='',cls='')=>{const el=document.createElement(tag);if(text)el.textContent=text;if(cls)el.className=cls;return el;};
 const number=value=>Number(value||0).toLocaleString();
 const time=seconds=>new Date(seconds*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});

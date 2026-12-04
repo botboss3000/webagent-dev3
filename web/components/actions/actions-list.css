@@ -1,4 +1,4 @@
-@import url('/web/ui-components/components/expand-list/expand-list.css');
+@import url('/web/components/expand-list/expand-list.css');
 /* Actions list (actions-list.js): rows of recorded actions, uncertain ones first. */
 .actions-label { display: block; color: var(--fg-2); font-size: 12px; margin-top: 2px; }
 .actions-args-body { margin: 4px 0 0; padding: 6px; max-height: 200px; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: color-mix(in oklab, var(--fg-1) 5%, transparent); border-radius: 6px; }

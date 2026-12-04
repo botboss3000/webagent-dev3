@@ -1,4 +1,4 @@
-import {createSubpage, createSubpageList} from '../../../ui-components/shared/subpage-list/subpage-list.js';
+import {createSubpage, createSubpageList} from '../../../components/subpage-list/subpage-list.js';
 import {renderMainChat} from './main-chat.js';
 import {renderMemberAccess} from './member-access.js';
 import { renderSharedChat } from './shared-chat.js';
@@ -9,7 +9,7 @@ import { renderManager } from './manager.js';
 import { renderToolOutputPolicy } from './tool-output-policy.js';
 import { renderChatCustomization } from './chat-customization.js';
 import { renderAppearance } from './appearance.js';
-import { createConfigList, createLongTextRow, createSelectRow, createTextRow } from '../../../ui-components/shared/config-rows/config-rows.js';
+import { createConfigList, createLongTextRow, createSelectRow, createTextRow } from '../../../components/config-rows/config-rows.js';
 import { agentColor, agentInitial } from '../../../components/agent-avatar/agent-avatar.js';
 
 const ICONS = {

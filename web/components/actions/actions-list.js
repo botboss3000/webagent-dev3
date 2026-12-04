@@ -4,7 +4,7 @@
 // by the chat's Actions chip, the agent's Permissions & Actions and Members pages and App → Actions.
 // Text-only DOM: tool arguments are untrusted.
 import {requestTouchVibration} from '../vibrate/vibrate.js';
-import {createExpandList} from '../../components/expand-list/expand-list.js';
+import {createExpandList} from '../expand-list/expand-list.js';
 
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 export const STATE = {prepared: 'Prepared', running: 'Running', completed: 'Done', confirmed_failed: 'Failed', uncertain: 'Uncertain'};

@@ -4,8 +4,8 @@
 // row builds its read-only card under it. A UI element card (kind ui_element) also runs the
 // agent's saved element in a sandboxed frame (artifact-element.js), only once its row opens.
 // The user's own uploads are not artifacts.
-import {requestTouchVibration} from '../../ui-components/shared/vibrate/vibrate.js';
-import {createExpandList} from '../../ui-components/components/expand-list/expand-list.js';
+import {requestTouchVibration} from '../../components/vibrate/vibrate.js';
+import {createExpandList} from '../../components/expand-list/expand-list.js';
 import {elementFrame} from './artifact-element.js';
 
 const KINDS = {plan: 'Plan', ui_element: 'Element'};

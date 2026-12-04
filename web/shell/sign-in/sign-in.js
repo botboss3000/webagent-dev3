@@ -5,7 +5,7 @@
 // widget's sign-in popup (/app?embed_auth=). A finished sign-in reloads, so the shell boots signed in.
 
 import { handleEmailLink, mountForgotPassword, secondStep } from './email-link.js';
-import { mountPasskeyLogin, passkeysSupported } from '../../ui-components/shared/passkey/passkey.js';
+import { mountPasskeyLogin, passkeysSupported } from '../../components/passkey/passkey.js';
 
 const HERE = new URL('.', import.meta.url);
 

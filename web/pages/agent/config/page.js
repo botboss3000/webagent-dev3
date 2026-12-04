@@ -1,5 +1,5 @@
 'use strict';
-import { renderPageDirectory } from '../../../ui-components/shared/page-directory/page-directory.js';
+import { renderPageDirectory } from '../../../components/page-directory/page-directory.js';
 
 /** The Agents Config tab: the shared page directory with the agent labels. */
 export function renderAgentDirectory(host, pages, onNavigate, favorites = [], onToggle = () => {}) {

@@ -468,7 +468,7 @@ endpoints send chat completions with them as leading system messages.
 ### Bridge harnesses (Claude, OpenCode, Muse)
 
 The server sends bridge calls the same assembled request as a chat-completions body; the
-paired client (`web/ui-components/shared/models/harness-bridge.py`) turns it into prompts for its own
+paired client (`web/components/models/harness-bridge.py`) turns it into prompts for its own
 harness session, which it resumes while the history only grows.
 
 - The snapshot travels in the instructions; on a resumed session a changed instruction text

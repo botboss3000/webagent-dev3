@@ -1,5 +1,5 @@
 // Durable private notes live outside transcript rendering and session compaction.
-import {createExpandList} from '../../../ui-components/components/expand-list/expand-list.js';
+import {createExpandList} from '../../../components/expand-list/expand-list.js';
 const states=['open','waiting','blocked','scheduled','in_progress','done','cancelled'];
 /** Build text-only DOM content so note text cannot become executable markup. */
 const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.className=cls;if(text!==undefined)n.textContent=text;return n;};

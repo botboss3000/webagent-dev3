@@ -1,6 +1,6 @@
 'use strict';
-import {createSubpage} from '../../../ui-components/shared/subpage-list/subpage-list.js';
-import {createConfigList, createNumberRow, createSelectRow, createToggleRow} from '../../../ui-components/shared/config-rows/config-rows.js';
+import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
+import {createConfigList, createNumberRow, createSelectRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
 
 const scopeOptions = [
   ['selected', 'Selected tools'],

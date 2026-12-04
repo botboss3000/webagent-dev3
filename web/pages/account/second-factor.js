@@ -4,8 +4,8 @@
 // code once the authenticator is on) in a small panel inside the section, not a browser
 // dialog. A change ends the account's other sign-ins; this one is re-issued by the server, so
 // the new CSRF token from the answer is handed back through `onSignIn`.
-import { requestTouchVibration } from '../../ui-components/shared/vibrate/vibrate.js';
-import { passkeyReauth, passkeysSupported } from '../../ui-components/shared/passkey/passkey.js';
+import { requestTouchVibration } from '../../components/vibrate/vibrate.js';
+import { passkeyReauth, passkeysSupported } from '../../components/passkey/passkey.js';
 
 export function mountSecondFactor(host, request, onSignIn) {
   let disposed = false;

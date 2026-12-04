@@ -3,11 +3,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
-const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
+const root=path.resolve(new URL('../../..',import.meta.url).pathname);
 const server=http.createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://localhost').pathname;
-  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css"><link rel="stylesheet" href="/web/ui-components/shared/option-list/option-list.css"><link rel="stylesheet" href="/web/ui-components/shared/models/model-table.css"><link rel="stylesheet" href="/web/ui-components/shared/models/model-analytics.css"><link rel="stylesheet" href="/web/ui-components/shared/models/save-indicator.css"><link rel="stylesheet" href="/web/pages/agent/abilities/ability-table.css"><link rel="stylesheet" href="/web/chat/core/confirm-panel.css"><link rel="stylesheet" href="/web/ui-components/shared/models/field-tip.css"><link rel="stylesheet" href="/web/ui-components/shared/skeleton/skeleton.css"><link rel="stylesheet" href="/web/ui-components/shared/controls/controls.css"><link rel="stylesheet" href="/web/ui-components/shared/config-rows/config-rows.css"><link rel="stylesheet" href="/web/ui-components/shared/subpage-list/subpage-list.css"><main id="host" style="padding:12px;max-width:650px"></main>');return;}
+  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css"><link rel="stylesheet" href="/web/components/option-list/option-list.css"><link rel="stylesheet" href="/web/components/models/model-table.css"><link rel="stylesheet" href="/web/components/models/model-analytics.css"><link rel="stylesheet" href="/web/components/models/save-indicator.css"><link rel="stylesheet" href="/web/pages/agent/abilities/ability-table.css"><link rel="stylesheet" href="/web/chat/core/confirm-panel.css"><link rel="stylesheet" href="/web/components/models/field-tip.css"><link rel="stylesheet" href="/web/components/skeleton/skeleton.css"><link rel="stylesheet" href="/web/components/controls/controls.css"><link rel="stylesheet" href="/web/components/config-rows/config-rows.css"><link rel="stylesheet" href="/web/components/subpage-list/subpage-list.css"><main id="host" style="padding:12px;max-width:650px"></main>');return;}
   if(u==='/config/ui/vibrate.json'){res.setHeader('content-type','application/json');res.end('{"enabled":true,"impact":{"enabled":true,"duration_ms":10},"release":{"enabled":true,"duration_ms":17}}');return;}
   const file=path.resolve(root,'.'+u);
   if(!['ui','web'].some(top=>file.startsWith(path.join(root,top)+'/')))throw Error('outside');
@@ -25,7 +25,7 @@ try{
 
   // Rows that save as you go: a resolved save keeps the value, a failed one reverts and says why.
   const saved=await page.evaluate(async()=>{
-   const rows=await import('/web/ui-components/shared/config-rows/config-rows.js');
+   const rows=await import('/web/components/config-rows/config-rows.js');
    const host=document.getElementById('host');const list=rows.createConfigList(host,{label:'Fixture'});
    window.saves=[];window.failNext=false;
    const onSave=key=>async value=>{await new Promise(r=>setTimeout(r,20));if(window.failNext){window.failNext=false;throw Error('Server said no');}saves.push([key,value]);};
@@ -63,7 +63,7 @@ try{
 
   // A form saves its rows together.
   const form=await page.evaluate(async()=>{
-   const rows=await import('/web/ui-components/shared/config-rows/config-rows.js');
+   const rows=await import('/web/components/config-rows/config-rows.js');
    const host=document.getElementById('host');host.replaceChildren();const list=rows.createConfigList(host);
    window.formSaves=[];
    const form=rows.createConfigForm(host,{onSave:async values=>{formSaves.push(values);},onReset:async()=>{}, resetLabel:'Reset'});
@@ -81,8 +81,8 @@ try{
 
   // A page pushed inside a category page: back and Escape leave one level at a time.
   await page.evaluate(async()=>{
-   const {createSubpageList,createSubpage}=await import('/web/ui-components/shared/subpage-list/subpage-list.js');
-   const {consumeBack}=await import('/web/ui-components/shared/history-back/history-back.js');
+   const {createSubpageList,createSubpage}=await import('/web/components/subpage-list/subpage-list.js');
+   const {consumeBack}=await import('/web/shell/history-back.js');
    window.addEventListener('popstate',()=>consumeBack());
    const host=document.getElementById('host');host.replaceChildren();
    window.register=createSubpageList(host,{label:'Groups',categories:[{id:'group',title:'Group'}]});

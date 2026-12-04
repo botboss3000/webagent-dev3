@@ -1,8 +1,8 @@
 // App Default: administrators edit the app's own ability source files (tool definitions
 // and skills here; manifests and groups follow) as drafts, then Save them as one release.
 // The server owns the checks, drafts and the broker task; this page only shows and edits.
-import { createRichTextEditor } from '../../../ui-components/shared/rich-text-editor/rich-text-editor.js';
-import { advanceDeleteBtn, resetDeleteBtn } from '../../../ui-components/shared/models/delete-control.js';
+import { createRichTextEditor } from '../../../components/rich-text-editor/rich-text-editor.js';
+import { advanceDeleteBtn, resetDeleteBtn } from '../../../components/models/delete-control.js';
 import { buildConfigRow } from './ability-row-controls/ability-row-controls.js';
 
 export const APP_DEFAULT = 'app_default';

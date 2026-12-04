@@ -1,5 +1,5 @@
-import {createSubpage} from '../../../ui-components/shared/subpage-list/subpage-list.js';
-import {createConfigList,createLongTextRow,createSelectRow,createTextRow} from '../../../ui-components/shared/config-rows/config-rows.js';
+import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
+import {createConfigList,createLongTextRow,createSelectRow,createTextRow} from '../../../components/config-rows/config-rows.js';
 
 /** Agent-specific coordination settings and text overrides. Config: config/configuration/prompts/main_chat.json supplies the defaults shown in grey; the host resolves effective texts. */
 export async function renderMainChat(host, request, {agentId,canManage=false}={}) {

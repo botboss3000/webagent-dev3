@@ -8,7 +8,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
-const CSS=['shared-assets/shared/css/design-system.css','ui-components/shared/subpage-list/subpage-list.css','ui-components/shared/option-list/option-list.css','ui-components/shared/models/save-indicator.css','ui-components/shared/models/field-tip.css','ui-components/shared/controls/controls.css','ui-components/shared/config-rows/config-rows.css'];
+const CSS=['shared-assets/shared/css/design-system.css','components/subpage-list/subpage-list.css','components/option-list/option-list.css','components/models/save-indicator.css','components/models/field-tip.css','components/controls/controls.css','components/config-rows/config-rows.css'];
 const server=http.createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://localhost').pathname;
@@ -27,7 +27,7 @@ try{
   const page=await context.newPage();page.setDefaultTimeout(6000);const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
   await page.goto('http://127.0.0.1:'+server.address().port+'/');
   await page.evaluate(async()=>{
-   const {createSubpageList}=await import('/web/ui-components/shared/subpage-list/subpage-list.js');
+   const {createSubpageList}=await import('/web/components/subpage-list/subpage-list.js');
    const {renderAppearance}=await import('/web/pages/agent/identity/appearance.js');
    const layer=(extra={})=>({user:{max_width_pct:80,surface:{fill:'tint_strong',style:'raised'}},...extra});
    const base={'bubble.user':layer(),'bubble.agent':{agent:{surface:{fill:null}}},'widget.launcher':{launcher:{accent:'#4f46e5',icon:'bot',label:'Chat'}},

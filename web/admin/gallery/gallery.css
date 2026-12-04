@@ -124,3 +124,10 @@
 .gallery-page.gallery-page-panel {
   padding: 0;
 }
+
+/* A long file path in the card head wraps instead of widening the card on a phone. */
+.gallery-card .card-head .badge {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

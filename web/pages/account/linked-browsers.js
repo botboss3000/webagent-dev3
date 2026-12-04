@@ -3,7 +3,7 @@
 // each revocable, and the sites shared agents asked to use in this person's browser. A
 // member of someone else's agent agrees to each site once; the server and the extension
 // both refuse a site without that agreement.
-import { requestTouchVibration } from '../../ui-components/shared/vibrate/vibrate.js';
+import { requestTouchVibration } from '../../components/vibrate/vibrate.js';
 
 export function mountLinkedBrowsers(host, request) {
   let disposed = false, generation = 0;

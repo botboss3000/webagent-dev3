@@ -7,13 +7,13 @@
 // agent inherits it, sets it, or turned it to "none". Saves go one at a time with the revision
 // the last one returned; the response carries the resolved document and contrast warnings. A 409
 // (changed elsewhere) locks the rows until the page is reloaded; a 400's reason shows on the row.
-// The row model is in ui-components/shared/appearance-rows/appearance-model.js.
-import { createSubpage } from '../../../ui-components/shared/subpage-list/subpage-list.js';
-import { createConfigList, createSelectRow } from '../../../ui-components/shared/config-rows/config-rows.js';
-import { createAppearanceRow } from '../../../ui-components/shared/appearance-rows/appearance-rows.js';
+// The row model is in components/appearance-rows/appearance-model.js.
+import { createSubpage } from '../../../components/subpage-list/subpage-list.js';
+import { createConfigList, createSelectRow } from '../../../components/config-rows/config-rows.js';
+import { createAppearanceRow } from '../../../components/appearance-rows/appearance-rows.js';
 import { COMPONENTS, LAYERS, collectLeaves, countOverrides, createRevisionQueue, getAt, patchFor, styleLeaves,
-  styleNameProblem, titleOf } from '../../../ui-components/shared/appearance-rows/appearance-model.js';
-import { requestTouchVibration } from '../../../ui-components/shared/vibrate/vibrate.js';
+  styleNameProblem, titleOf } from '../../../components/appearance-rows/appearance-model.js';
+import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 
 const node = (tag, className = '', text = '') => {
   const element = document.createElement(tag);

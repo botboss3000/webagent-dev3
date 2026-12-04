@@ -1,5 +1,5 @@
 /* Actions chip (actions-chip.js): the header chip and panel for this chat's recorded actions. */
-@import url('/web/ui-components/shared/actions/actions-list.css');
+@import url('/web/components/actions/actions-list.css');
 #chat-sub-header .sub-chip.chip-actions .chip-status { color: var(--brand); }
 #chat-sub-header .sub-chip.chip-actions .chip-status svg { width: 12px; height: 12px; }
 #chat-sub-header .sub-chip.chip-actions[data-uncertain="true"] .chip-status,

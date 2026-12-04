@@ -1,6 +1,6 @@
-import {requestTouchVibration} from '../../../ui-components/shared/vibrate/vibrate.js';
+import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {_fmtTime} from '../../sessions/js/adapter.js';
-import {mountActions} from '../../../ui-components/shared/actions/actions-list.js';
+import {mountActions} from '../../../components/actions/actions-list.js';
 const node=(tag,text='',cls='')=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el;};
 /** Explicit assignments are distinct from automatic Member access and blocks. One V2-style table lists everyone. */
 export async function renderMembers(host,request,{agentId}) {

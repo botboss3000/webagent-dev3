@@ -1,5 +1,5 @@
-import {createSubpage} from '../../../ui-components/shared/subpage-list/subpage-list.js';
-import {createConfigForm,createConfigList,createLongTextRow,createToggleRow} from '../../../ui-components/shared/config-rows/config-rows.js';
+import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
+import {createConfigForm,createConfigList,createLongTextRow,createToggleRow} from '../../../components/config-rows/config-rows.js';
 // Expansion and enablement are independent; prompt saves retain the saved enabled state.
 export function renderManager(content, agent, persist) {
   const settings=agent.manager_incoming_message;

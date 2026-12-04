@@ -3,7 +3,7 @@
 // and the Compaction role's size warning. Everything here edits the shared model draft; the
 // server's draft view (GET /models/agents/{id}/model-draft) supplies the app defaults, each
 // text model's window and its default limits.
-import {createConfigList, createNumberRow, createSelectRow, createTextRow, createToggleRow} from '../../../ui-components/shared/config-rows/config-rows.js';
+import {createConfigList, createNumberRow, createSelectRow, createTextRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
 
 const MAX_TOKENS = 1000000;
 const MAX_CACHE_MINUTES = 1440;

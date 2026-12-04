@@ -1,5 +1,5 @@
 // The actions that need nothing but the message: copy its text, open it full size, fold it away.
-import { copyText } from '../../../ui-components/shared/models/clipboard.js';
+import { copyText } from '../../../components/models/clipboard.js';
 import { iconButton } from '../controls.js';
 import { openFullView } from '../full-view.js';
 

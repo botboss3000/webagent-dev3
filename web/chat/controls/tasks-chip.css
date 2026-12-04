@@ -1,4 +1,4 @@
-@import url('/web/ui-components/components/expand-list/expand-list.css');
+@import url('/web/components/expand-list/expand-list.css');
 /* Tasks chip (tasks-chip.js): the header chip for the session task list, its panel of
    sections and steps (the shared expand-list component), and the History of revisions. Chip and panel reuse the shared
    .sub-chip and .sub-chip-menu skins. */

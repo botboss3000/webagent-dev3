@@ -19,7 +19,7 @@ neither described nor excluded with a reason.
 The descriptors also draw the **All Settings** pages (App → All Settings,
 `web/admin/pages/all-settings/page.js`, and an agent's Identity → Chat customization,
 `web/pages/agent/identity/chat-customization.js`; both use the shared rows in
-`web/ui-components/shared/config-rows/`, fed by `GET /api/v3/config/settings`). Each setting gets
+`web/components/config-rows/`, fed by `GET /api/v3/config/settings`). Each setting gets
 one row picked by its `type`: `boolean` a switch, `enum` a dropdown, `colour` a tone dropdown or a
 light and dark pair, `integer`/`number` a stepper bounded by `min`/`max` with `unit` shown,
 `length` a number with px/%, `string` a text box. The row title comes from the id's last part, so name ids plainly,

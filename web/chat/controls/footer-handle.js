@@ -1,5 +1,5 @@
 // Locates the session-scoped expandable chat footer interaction Config: config/ui/chat/chat.json -> chat_common.active_footer, chat_common.idle_footer, chat_common.messages.pill_placeholder,…
-import { attachGrabHandle } from '../../ui-components/shared/grab-handle/grab-handle.js';
+import { attachGrabHandle } from '../../components/grab-handle/grab-handle.js';
 
 // SISTER-PANEL: V2-FOOTER-HANDLE — v2 chat-ui.js interaction, v3-only storage scope.
 /**

@@ -1,7 +1,7 @@
  'use strict';
-import { mountModelTable } from '../../../ui-components/shared/models/model-table.js';
-import { initModelAnalytics } from '../../../ui-components/shared/models/model-analytics.js';
-import { createModelAdapter, usageFetch } from '../../../ui-components/shared/models/v3-adapter.js';
+import { mountModelTable } from '../../../components/models/model-table.js';
+import { initModelAnalytics } from '../../../components/models/model-analytics.js';
+import { createModelAdapter, usageFetch } from '../../../components/models/v3-adapter.js';
 import { showNotification } from '../../../chat/core/chat-action-panel.js';
 import { mountDraftBar } from './draft-bar.js';
 import { mountCompactionCard, createRowCompaction, compactionWarning } from './compaction.js';
@@ -42,8 +42,8 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   const access=identity.value?.member_access||{};
   const sharedAgent=!!(access.visitor_access||access.app_login_members||embed.value?.config?.enabled);
   host.replaceChildren();
-  const css=document.createElement('link');css.rel='stylesheet';css.href='/web/ui-components/shared/models/reference.css';
-  const pendingCss=document.createElement('link');pendingCss.rel='stylesheet';pendingCss.href='/web/ui-components/shared/models/pending.css';
+  const css=document.createElement('link');css.rel='stylesheet';css.href='/web/components/models/reference.css';
+  const pendingCss=document.createElement('link');pendingCss.rel='stylesheet';pendingCss.href='/web/components/models/pending.css';
   const modelCss=document.createElement('link');modelCss.rel='stylesheet';modelCss.href='/web/pages/agent/model/model.css';
   const group=document.createElement('div');group.className='v3-reference-models';
   const barHost=document.createElement('div');barHost.className='model-draft-host';

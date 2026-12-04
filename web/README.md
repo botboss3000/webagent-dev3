@@ -11,8 +11,8 @@ The WebAgent UI. It stands alone: nothing in `web/` loads files from the retired
 - A page's files live in `web/pages/<id>/` (administrator pages in `web/admin/pages/<id>/`);
   its `page.js` exports `start(mount)` and loads its own HTML and CSS with
   `shell/page-assets.js`. The shell starts a page once and keeps its mount.
-- Shared modules the pages use are in `ui-components/` (a holding area: each is kept and
-  promoted to `components/`, rewritten or dropped) and `components/`.
+- Shared modules the pages use are in `components/`, each registered in
+  `components/components.js` with a specimen on the administrator Components page.
 - The chat panel (`chat/`) shows the default agent's Main Chat: `chat/session/session.js`
   finds it, fills the transcript from the session and its live stream, and wires the
   composer's send, Enter and Stop to it.

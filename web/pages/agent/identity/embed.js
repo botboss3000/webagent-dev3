@@ -1,5 +1,5 @@
-import {createSubpage} from '../../../ui-components/shared/subpage-list/subpage-list.js';
-import {createConfigForm,createConfigList,createToggleRow} from '../../../ui-components/shared/config-rows/config-rows.js';
+import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
+import {createConfigForm,createConfigList,createToggleRow} from '../../../components/config-rows/config-rows.js';
 /** Loads and saves per-agent embed enablement, guest access, and exact allowed origins; appearance stays in the chat UI profile. */
 export async function renderEmbedSettings(host,request,{agentId}){
  const row=createSubpage(host,{id:'website-chat-widget',title:'Website chat widget',toggleLabel:'Enable website embedding'});

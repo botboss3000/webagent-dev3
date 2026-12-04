@@ -1,8 +1,7 @@
 // Component gallery: lists every component in components.js and shows it live.
 // Administrators only — this page lives under web/admin/, which the server gates.
 //
-// The chat components were removed with the chat panel, so the specimens here are
-// the frame primitives; a ported component adds its specimen when it lands.
+// A new component adds its specimen here when it lands.
 
 import { makeCarousel } from '../../components/carousel/carousel.js';
 import { stretchable } from '../../components/rubber-band/rubber-band.js';
@@ -11,6 +10,17 @@ import { agentAvatarHtml } from '../../components/agent-avatar/agent-avatar.js';
 import { icon, iconNames } from '../../components/icon/icon.js';
 import { installPress } from '../../components/press/press.js';
 import { applySurface, loadSharedStyles, resolveSurface } from '../../components/appearance/appearance.js';
+
+const COMPONENTS_BASE = new URL('../../components/', import.meta.url);
+
+// Draws a specimen with the component's own module; one that needs the running app says so.
+async function live(body, path, draw) {
+  try {
+    draw(await import(new URL(path, import.meta.url).href));
+  } catch {
+    body.replaceChildren(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'This part needs the running app to draw.' }));
+  }
+}
 
 // One specimen per component id. A component without a specimen is still listed,
 // with a note saying so, so the gallery can never quietly skip a component.
@@ -196,6 +206,125 @@ const SPECIMENS = {
       </svg>
       <span class="ptr-hint show">Hard refresh</span>
     </div>`,
+  // Page parts ported from the old UI. Each draws with its own module; a part that needs the
+  // running app says so instead of failing the page.
+  actions: (body) => live(body, '../../components/actions/actions-list.js', ({ renderActions }) => {
+    const now = Date.now() / 1000;
+    renderActions(body, [
+      { id: 'a1', tool: 'file_write', state: 'completed', created_at: now - 300, args: { path: 'notes.md' } },
+      { id: 'a2', tool: 'browser_open', state: 'uncertain', created_at: now - 60, args: { url: 'https://example.test' } },
+    ], { resolve: () => {} });
+  }),
+  'appearance-rows': `
+    <div class="ac-list"><div class="ac-ability-row ac-row-static apr-row">
+      <span class="ac-ability-label"><span class="ac-ability-name">Composer fill</span><span class="ac-ability-desc">Common · inherits from the app</span></span>
+      <span class="apr-badge">tint</span>
+    </div></div>
+    <p class="card-note">The live rows edit an agent's appearance file on Agents → Identity → Appearance.</p>`,
+  'config-rows': (body) => live(body, '../../components/config-rows/config-rows.js', ({ createConfigList, createToggleRow, createSelectRow, createNumberRow }) => {
+    const list = createConfigList(body, { label: 'Specimen settings' });
+    createToggleRow(list, { title: 'Show tool calls', hint: 'In the transcript', value: true, onSave: async () => {} });
+    createSelectRow(list, { title: 'Theme', options: [['dark', 'Dark'], ['light', 'Light']], value: 'dark', onSave: async () => {} });
+    createNumberRow(list, { title: 'History kept', value: 30, min: 1, max: 365, unit: 'days', onSave: async () => {} });
+  }),
+  controls: (body) => live(body, '../../components/controls/controls.js', ({ createSwitch, createSelect, createTextField, createStepper, createChoiceCards }) => {
+    const row = document.createElement('div');
+    row.className = 'g-row';
+    row.append(
+      createSwitch({ label: 'Switch', value: true }).element,
+      createSelect({ label: 'Menu', options: [['a', 'First'], ['b', 'Second']], value: 'a' }).element,
+      createTextField({ label: 'Text', placeholder: 'Type here' }).element,
+      createStepper({ label: 'Number', value: 3, min: 0, max: 9 }).element,
+    );
+    body.append(row, createChoiceCards({ label: 'Choice', options: [{ value: 'ask', title: 'Ask', hint: 'Investigate and recommend' }, { value: 'plan', title: 'Plan', hint: 'Agree the plan first' }], value: 'ask' }).element);
+  }),
+  'expand-list': (body) => live(body, '../../components/expand-list/expand-list.js', ({ createExpandList }) => {
+    const list = createExpandList({ label: 'Specimen tasks' });
+    list.update([
+      { id: 't1', title: 'Move the components', status: 'in-progress', subtasks: [{ id: 's1', title: 'Rewrite imports', status: 'completed' }, { id: 's2', title: 'Add specimens', status: 'pending' }] },
+      { id: 't2', title: 'Release', status: 'pending', subtasks: [] },
+    ]);
+    body.append(list.element);
+  }),
+  'grab-handle': (body) => live(body, '../../components/grab-handle/grab-handle.js', ({ createGrabHandle }) => {
+    const panel = document.createElement('div');
+    panel.className = 'card';
+    panel.style.cssText = 'position: relative; padding-top: 18px';
+    const more = document.createElement('p');
+    more.className = 'card-note';
+    more.textContent = 'Press the handle to show and hide this line.';
+    const grab = createGrabHandle({ panel, label: 'Show more', onToggle: (open) => { more.hidden = !open; } });
+    more.hidden = true;
+    panel.append(grab.element, more);
+    body.append(panel);
+  }),
+  models: (body) => live(body, '../../components/models/delete-control.js', ({ resetDeleteBtn, advanceDeleteBtn }) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn';
+    resetDeleteBtn(button, { label: 'Delete specimen' });
+    button.addEventListener('click', () => advanceDeleteBtn(button, {}));
+    const note = document.createElement('p');
+    note.className = 'card-note';
+    note.textContent = 'Two-press delete: the first press arms it, the second confirms. The model table and analytics draw on the Models pages.';
+    body.append(button, note);
+  }),
+  'option-list': `
+    <div class="ac-list">
+      <div class="ac-ability-row ac-row-static"><span class="ac-ability-label"><span class="ac-ability-name">Web search</span><span class="ac-ability-desc">Look things up online</span></span></div>
+      <div class="ac-ability-row ac-row-static"><span class="ac-ability-label"><span class="ac-ability-name">Files</span><span class="ac-ability-desc">Read and write workspace files</span></span></div>
+    </div>`,
+  'page-compat': `
+    <div class="g-row">
+      <span class="health-dot health-dot-green"></span><span class="health-dot health-dot-orange"></span><span class="health-dot health-dot-red"></span>
+    </div>
+    <p class="card-note">These rules apply only inside a page area (#page-body), so ported pages keep their old buttons, dots and menus.</p>`,
+  'page-control-feedback': (body) => live(body, '../../components/page-control-feedback/page-control-feedback.js', ({ mountPageControlFeedback }) => {
+    const box = document.createElement('div');
+    box.className = 'g-row';
+    box.innerHTML = '<button type="button" class="btn">Press me</button><a href="#components">A link</a>';
+    body.append(box);
+    mountPageControlFeedback(box);
+  }),
+  'page-directory': (body) => live(body, '../../components/page-directory/page-directory.js', ({ renderPageDirectory }) => {
+    let favorites = ['identity'];
+    const pages = [{ id: 'identity', title: 'Identity', hint: 'Name and avatar' }, { id: 'model', title: 'Model', hint: 'Assignments' }];
+    const draw = () => { body.replaceChildren(); renderPageDirectory(body, pages, () => {}, favorites, (id) => { favorites = favorites.includes(id) ? favorites.filter((f) => f !== id) : [...favorites, id]; draw(); }); };
+    draw();
+  }),
+  passkey: (body) => live(body, '../../components/passkey/passkey.js', ({ passkeysSupported }) => {
+    const note = document.createElement('p');
+    note.className = 'card-note';
+    note.textContent = passkeysSupported() ? 'This browser supports passkeys. Sign-in and Account → Passkeys use these helpers.' : 'This browser has no passkey support.';
+    body.append(note);
+  }),
+  'plan-panel': (body) => live(body, '../../components/plan-panel/plan-panel.js', ({ renderPlanPanel }) => {
+    renderPlanPanel(body, { plan: { tier: 'plus', name: 'Plus', until: Date.now() / 1000 + 86400 * 30, source: 'paid' } });
+  }),
+  'remaining-control-feedback': `
+    <p class="card-note">Runs by itself when loaded: setup, private access and embed sign-in pages link it to get the press highlight and vibration.</p>`,
+  'rich-text-editor': (body) => live(body, '../../components/rich-text-editor/rich-text-editor.js', ({ createRichTextEditor }) => {
+    const editor = createRichTextEditor({ value: '**Bold** and _italic_ text.', label: 'Specimen editor', minHeight: 80 });
+    body.append(editor.element);
+  }),
+  'search-field': `
+    <div class="session-manage-search"><input type="search" placeholder="Search sessions" aria-label="Search sessions"></div>`,
+  skeleton: `
+    <div class="stack stack-tight" style="width: 240px">
+      <div class="sk-shimmer sk-line" style="width: 80%"></div>
+      <div class="sk-shimmer sk-line" style="width: 60%"></div>
+    </div>`,
+  'subpage-list': (body) => live(body, '../../components/subpage-list/subpage-list.js', ({ createSubpageLinks }) => {
+    createSubpageLinks(body, { label: 'Specimen settings', items: [{ id: 'one', title: 'General', hint: 'Name and language' }, { id: 'two', title: 'Privacy', hint: 'What is kept' }] });
+  }),
+  vibrate: (body) => live(body, '../../components/vibrate/vibrate.js', ({ requestTouchVibration }) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn';
+    button.textContent = 'Tap on a phone to feel it';
+    button.addEventListener('pointerup', requestTouchVibration);
+    body.append(button);
+  }),
 };
 
 const CHAT_BASE = new URL('../../chat/', import.meta.url);
@@ -252,6 +381,7 @@ function card(component, chat) {
   const body = document.createElement('div');
   body.className = 'gallery-body';
   const specimen = SPECIMENS[component.id];
+  if (!chat && component.css && component.id !== 'page-compat') linkCss(new URL(component.css, COMPONENTS_BASE).href);
   if (chat) void chatSpecimen(component, body);
   else if (typeof specimen === 'function') {
     const html = specimen(body);

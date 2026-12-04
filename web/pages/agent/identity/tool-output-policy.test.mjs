@@ -2,16 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 const source = await fs.readFile(new URL('./tool-output-policy.js', import.meta.url), 'utf8');
-const rowSource = (await fs.readFile(new URL('../../../ui-components/shared/subpage-list/subpage-list.js', import.meta.url), 'utf8')).replace(/import \{requestTouchVibration\} from '[^']+';/, 'const requestTouchVibration=()=>{};').replace(/import \{pushBackHandler\} from '[^']+';/, 'const pushBackHandler=()=>()=>{};').replace('export function createSubpage', 'function createSubpage');
+const rowSource = (await fs.readFile(new URL('../../../components/subpage-list/subpage-list.js', import.meta.url), 'utf8')).replace(/import \{requestTouchVibration\} from '[^']+';/, 'const requestTouchVibration=()=>{};').replace(/import \{pushBackHandler\} from '[^']+';/, 'const pushBackHandler=()=>()=>{};').replace('export function createSubpage', 'function createSubpage');
 // The shared config rows have their own browser suite; this fixture only needs disabled stand-ins that land in the tree.
-const configRowsImport = "import {createConfigList, createNumberRow, createSelectRow, createToggleRow} from '../../../ui-components/shared/config-rows/config-rows.js';";
+const configRowsImport = "import {createConfigList, createNumberRow, createSelectRow, createToggleRow} from '../../../components/config-rows/config-rows.js';";
 assert.ok(source.includes(configRowsImport));
 const rowStubs = `const createConfigList=host=>{const list=document.createElement('div');host.append(list);return list;};
 const stubRow=(list,{title,value,disabled}={})=>{const row=document.createElement('div');const control=document.createElement('input');
   control.value=value;control.checked=value;control.disabled=!!disabled;control.parentElement={dataset:{}};control.attributes['aria-label']=title;row.append(control);list.append(row);
   return {row,control,getValue:()=>control.value,setValue:next=>{control.value=next;},setDisabled:off=>{control.disabled=!!off;}};};
 const createNumberRow=stubRow,createSelectRow=stubRow,createToggleRow=stubRow;`;
-const {renderToolOutputPolicy} = await import('data:text/javascript;base64,' + Buffer.from(rowSource + rowStubs + source.replace("import {createSubpage} from '../../../ui-components/shared/subpage-list/subpage-list.js';", '').replace(configRowsImport, '')).toString('base64'));
+const {renderToolOutputPolicy} = await import('data:text/javascript;base64,' + Buffer.from(rowSource + rowStubs + source.replace("import {createSubpage} from '../../../components/subpage-list/subpage-list.js';", '').replace(configRowsImport, '')).toString('base64'));
 
 // A small DOM fixture exercises the actual field/save implementation without replacing its logic.
 class Element {
@@ -75,7 +75,7 @@ test('save remains disabled until the revisioned persistence operation settles',
 // Exercise the actual tool-panel state/save logic; substitute only DOM/menu and save-feedback collaborators.
 const controls = await fs.readFile(new URL('../abilities/ability-row-controls/ability-row-controls.js', import.meta.url), 'utf8');
 const seam=controls.indexOf('let floatingMenu = null;');assert.ok(seam>0);
-const toolSource=controls.slice(0,seam).replace(/import \{requestTouchVibration\} from '[^']+';/, 'const requestTouchVibration=()=>{};').replace(/import \{pushBackHandler\} from '[^']+';/, 'const pushBackHandler=()=>()=>{};').replace(/import \{ openPopover \} from '[^']+';/, '').replace("import { _markSaving, _flashSaveCheck } from '../../../../ui-components/shared/models/dom-utils.js';",
+const toolSource=controls.slice(0,seam).replace(/import \{requestTouchVibration\} from '[^']+';/, 'const requestTouchVibration=()=>{};').replace(/import \{pushBackHandler\} from '[^']+';/, 'const pushBackHandler=()=>()=>{};').replace(/import \{ openPopover \} from '[^']+';/, '').replace("import { _markSaving, _flashSaveCheck } from '../../../../components/models/dom-utils.js';",
   'const _markSaving=()=>{}; const _flashSaveCheck=()=>{};')+`
 let captured=null;
 function openFloatingMenu(factory){captured=factory;}

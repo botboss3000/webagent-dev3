@@ -1,8 +1,8 @@
 'use strict';
 
-import { pushBackHandler } from '../../../ui-components/shared/history-back/history-back.js';
+import { pushBackHandler } from '../../../shell/history-back.js';
 // The shared copy falls back to a hidden textarea on plain-HTTP pages (phones on the LAN).
-export { copyText } from '../../../ui-components/shared/models/clipboard.js';
+export { copyText } from '../../../components/models/clipboard.js';
 export { makeCarousel } from '../../../components/carousel/carousel.js';
 
 let menu = null;
