@@ -1122,7 +1122,7 @@ export function mountModelTable(host, opts = {}) {
       const item = document.createElement('div');
       item.className = 'ac-model-item';
       if (inlineCatalogAdd) item.classList.add('ac-model-item-selectable');
-      if (m.id === S.selectedModel) item.style.background = 'rgba(var(--brand-rgb),0.12)';
+      if (m.id && m.id === S.selectedModel) item.style.background = 'rgba(var(--brand-rgb),0.12)';
       const isPlatformCatalogModel = m.catalog_origin === 'platform';
       const ctx = fmtContext(m.context);
       const out = (typeof m.max_output === 'number') ? 'out ' + fmtContext(m.max_output).replace(' ctx', '') : '';
@@ -1213,7 +1213,7 @@ export function mountModelTable(host, opts = {}) {
             choose();
           }
         });
-        if (S.selectedModel === m.id && !catalogReadOnly) {
+        if (m.id && S.selectedModel === m.id && !catalogReadOnly) {
           item.firstElementChild.after(inlineNameForm);
           updateInlineNameState();
         }
