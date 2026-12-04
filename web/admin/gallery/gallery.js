@@ -230,8 +230,8 @@ const SPECIMENS = {
     rows.createSelectRow(list, { title: 'Select row', hint: 'createSelectRow: a dropdown', options: [['dark', 'Dark'], ['light', 'Light']], value: 'dark', onSave: saved });
     rows.createTextRow(list, { title: 'Text row', hint: 'createTextRow: one line of text', value: 'WebAgent', maxLength: 40, onSave: saved });
     rows.createNumberRow(list, { title: 'Number row', hint: 'createNumberRow: a stepper with a unit', value: 30, min: 1, max: 365, unit: 'days', onSave: saved });
-    rows.createColourRow(list, { title: 'Colour row', hint: 'createColourRow: a theme tone, none, or a light and dark pair', value: 'accent', tones: ['page', 'elev', 'tint', 'accent'], onSave: saved });
-    rows.createLengthRow(list, { title: 'Length row', hint: 'createLengthRow: a size in px or %', value: { width: 640, unit: 'px' }, min: 0, max: 2000, onSave: saved });
+    rows.createSelectRow(list, { title: 'Colour row', hint: 'createSelectRow with colourPair: a theme tone, none, or a light and dark pair', options: [['accent', 'accent'], ['tint', 'tint'], ['none', 'No fill'], ['custom', 'Light and dark colours']], value: 'accent', colourPair: true, onSave: saved });
+    rows.createNumberRow(list, { title: 'Length row', hint: 'createNumberRow with units: a size in px or %', value: { width: 640, unit: 'px' }, min: 0, max: 2000, units: ['px', '%'], onSave: saved });
     rows.createChoiceRow(list, { title: 'Choice row', hint: 'createChoiceRow: radio cards',
       options: [{ value: 'ask', title: 'Ask', hint: 'Investigate and recommend' }, { value: 'plan', title: 'Plan', hint: 'Agree the plan first' }], value: 'ask', onSave: saved });
     rows.createLongTextRow(list, { title: 'Long text row', hint: 'createLongTextRow: the rich-text editor', value: 'Be brief and **plain**.', minHeight: 80, onSave: saved });

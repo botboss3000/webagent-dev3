@@ -83,21 +83,54 @@ export function createToggleRow(list, {title, hint, tip, value = false, disabled
   return {row, control: toggle.input, getValue: toggle.getValue, setValue: toggle.setValue, setDisabled: toggle.setDisabled};
 }
 
-/** A dropdown row; options are [value, label] pairs. */
-export function createSelectRow(list, {title, hint, tip, options = [], value = '', disabled = false, key, form, onSave} = {}) {
+/** A dropdown row; options are [value, label] pairs. With colourPair, the 'custom' option
+ *  shows a light and a dark colour input beside the dropdown and the value is then that
+ *  {light, dark} pair of hex colours (the web chat's `colour` settings). */
+export function createSelectRow(list, {title, hint, tip, options = [], value = '', colourPair = false, disabled = false,
+  key, form, onSave} = {}) {
   const {row, control, error} = shell(list, {title, hint, tip});
   const commit = saver({key, form, onSave, control, error});
+  const isPair = next => colourPair && next != null && typeof next === 'object';
   let current = value;
-  const select = createSelect({label: title, options, value, disabled, onChange: next => {
+  const save = next => {
+    if (JSON.stringify(next) === JSON.stringify(current) && !form) return;
     const previous = current;
     current = next;
-    commit(next, previous, prior => { select.setValue(prior); current = prior; });
+    commit(next, previous, setValue);
+  };
+  const select = createSelect({label: title, options, value: isPair(value) ? 'custom' : value, disabled, onChange: next => {
+    if (!pair) return save(next);
+    pair.hidden = next !== 'custom';
+    // "custom" saves once a colour is picked.
+    if (next !== 'custom') save(next);
   }});
-  current = select.getValue();
+  let pair = null, light = null, dark = null;
   control.append(select.element);
+  if (colourPair) {
+    [light, dark] = ['light', 'dark'].map(shade => {
+      const input = node('input', 'ac-input cfr-colour-input');
+      input.type = 'color';
+      input.setAttribute('aria-label', title + ' ' + shade + ' colour');
+      input.value = (isPair(value) && value[shade]) || '#000000';
+      input.disabled = disabled;
+      input.addEventListener('change', () => save({light: light.value, dark: dark.value}));
+      return input;
+    });
+    pair = node('span', 'cfr-length');
+    pair.hidden = !isPair(value);
+    pair.append(light, dark);
+    control.append(pair);
+  }
+  const setValue = next => {
+    select.setValue(isPair(next) ? 'custom' : next);
+    if (isPair(next)) { light.value = next.light; dark.value = next.dark; }
+    if (pair) pair.hidden = !isPair(next);
+    current = isPair(next) ? next : select.getValue();
+  };
+  if (!isPair(value)) current = select.getValue();
   if (form && key) form.set(key, current, true);
-  return {row, control: select.input, getValue: select.getValue,
-    setValue: next => { select.setValue(next); current = select.getValue(); }, setDisabled: select.setDisabled};
+  return {row, control: select.input, getValue: () => current, setValue,
+    setDisabled: off => { select.setDisabled(off); if (pair) { light.disabled = off; dark.disabled = off; } }};
 }
 
 /** A one-line text row; saves when the field is left, or 700 ms after typing stops. */
@@ -129,134 +162,38 @@ export function createTextRow(list, {title, hint, tip, value = '', placeholder =
 }
 
 /** A number row drawn as the shared stepper (arrows inside the field, clamped to min/max);
- *  unit (or a currency's prefix), when given, is drawn inside the field. */
-export function createNumberRow(list, {title, hint, tip, value = 0, min, max, step = 1, unit = '', prefix = '', disabled = false, key, form, onSave} = {}) {
+ *  unit (or a currency's prefix), when given, is drawn inside the field. With units (for
+ *  example ['px', '%']) a unit dropdown sits beside the stepper and the value is {width, unit}. */
+export function createNumberRow(list, {title, hint, tip, value = 0, min, max, step = 1, unit = '', prefix = '', units = null,
+  disabled = false, key, form, onSave} = {}) {
   const {row, control, error} = shell(list, {title, hint, tip});
   const commit = saver({key, form, onSave, control, error});
-  let saved = Number(value);
-  const stepper = createStepper({label: title, value, min, max, step, unit, prefix, disabled,
-    // In a form, typing marks the draft changed at once so Save is ready before the field is left.
-    onInput: number => { if (form && key) form.set(key, number); },
-    onChange: number => {
-      if (number === saved && !form) return;
-      const previous = saved;
-      saved = number;
-      commit(number, previous, prior => { stepper.setValue(prior); saved = prior; });
-    }});
-  control.append(stepper.element);
-  if (form && key) form.set(key, saved, true);
-  return {row, control: stepper.input, getValue: stepper.getValue,
-    setValue: next => { stepper.setValue(next); saved = Number(next); }, setDisabled: stepper.setDisabled};
-}
-
-/** A colour row for the web chat's `colour` settings: a tone dropdown (the app's theme roles,
- *  plus "none" for painting nothing), or "custom" with a light and a dark colour input. The
- *  value is a tone name, "none", or a {light, dark} pair of hex colours. Saves whenever the
- *  chosen form is complete. */
-export function createColourRow(list, {title, hint, tip, value, tones = [], disabled = false, key, form, onSave} = {}) {
-  const {row, control, error} = shell(list, {title, hint, tip});
-  const commit = saver({key, form, onSave, control, error});
-  // `kind` is a tone name, 'none' or 'custom' (a light and dark pair).
-  let saved = colourShape(value, tones);
-  let savedValue = colourValue(saved);
-  const UNSET = ['', 'Not set (app default)'];
-  const options = [...(saved.kind === 'unset' ? [UNSET] : []),
-    ...tones.map(tone => [tone, tone.replace(/_/g, ' ')]), ['none', 'No fill'],
-    ['custom', 'Light and dark colours']];
-  const select = createSelect({label: title, options, value: saved.kind === 'unset' ? '' : saved.kind, disabled,
-    onChange: next => {
-      saved = {...saved, kind: next || 'unset'};
-      paint();
-      if (next && next !== 'custom') save();
-    }});
-  const light = node('input', 'ac-input cfr-colour-input');
-  const dark = node('input', 'ac-input cfr-colour-input');
-  for (const [input, label] of [[light, 'light'], [dark, 'dark']]) {
-    input.type = 'color';
-    input.setAttribute('aria-label', title + ' ' + label + ' colour');
-    input.value = saved.pair?.[label] || '#000000';
-    input.disabled = disabled;
-    input.addEventListener('change', () => { saved = {...saved, pair: {...saved.pair, [label]: input.value}}; save(); });
-  }
-  const pair = node('span', 'cfr-length');
-  pair.append(light, dark);
-  control.append(select.element, pair);
-  const paint = () => { pair.hidden = saved.kind !== 'custom'; };
-  const save = () => {
-    const next = colourValue(saved);
-    if (JSON.stringify(next) === JSON.stringify(savedValue)) return;
-    const previous = savedValue;
-    savedValue = next;
-    commit(next, previous, revertColour);
-  };
-  const revertColour = prior => {
-    saved = colourShape(prior, tones);
-    savedValue = prior;
-    // A value that was not set before goes back to "not set", which the dropdown only offers then.
-    if (saved.kind === 'unset' && ![...select.element.options].some(option => option.value === '')) {
-      const option = node('option', '', UNSET[1]);
-      option.value = '';
-      select.element.prepend(option);
-    }
-    select.setValue(saved.kind === 'unset' ? '' : saved.kind);
-    if (saved.pair) { light.value = saved.pair.light; dark.value = saved.pair.dark; }
-    paint();
-  };
-  paint();
-  if (form && key) form.set(key, savedValue, true);
-  return {row, control: select.input, getValue: () => savedValue,
-    setValue: next => revertColour(next),
-    setDisabled: off => { select.setDisabled(off); light.disabled = off; dark.disabled = off; }};
-}
-
-/** A colour shape as the value a setting saves: a tone name, "none", or the light/dark pair. */
-function colourValue(shape) {
-  if (shape.kind === 'custom') return {light: shape.pair?.light || '#000000', dark: shape.pair?.dark || '#000000'};
-  if (shape.kind === 'unset') return null;
-  return shape.kind;
-}
-
-/** A colour value as the row's shape: `{kind: <tone name>}`, `{kind: 'none'}`,
- *  `{kind: 'custom', pair: {light, dark}}`, or `{kind: 'unset'}` when no value is set (the app
- *  default or the key's own default paints it), which the dropdown shows as "Not set". */
-function colourShape(value, tones) {
-  if (value == null) return {kind: 'unset'};
-  const text = value?.['$none'] === true ? 'none' : value;
-  if (typeof text === 'string') {
-    if (text === 'none' || text === '') return {kind: 'none'};
-    if (tones.includes(text)) return {kind: text};
-    // A tone this list does not carry (the app gained one) still shows, unchanged.
-    if (text) return {kind: text};
-  }
-  if (text && typeof text === 'object') {
-    const light = text.light, dark = text.dark;
-    if (typeof light === 'string' && typeof dark === 'string') return {kind: 'custom', pair: {light, dark}};
-  }
-  return {kind: 'unset'};
-}
-
-/** A width row: a stepper and a px/% dropdown; the value is {width, unit}. Saves the pair
- *  whenever either part changes. min and max bound the number. */
-export function createLengthRow(list, {title, hint, tip, value = {width: 0, unit: 'px'}, min, max, disabled = false, onSave} = {}) {
-  const {row, control, error} = shell(list, {title, hint, tip});
-  const commit = saver({onSave, control, error});
-  let saved = {width: Number(value?.width ?? 0), unit: value?.unit === '%' ? '%' : 'px'};
+  const read = next => units ? {width: Number(next?.width ?? 0), unit: units.includes(next?.unit) ? next.unit : units[0]}
+    : Number(next);
+  let saved = read(value);
+  const show = next => { stepper.setValue(units ? next.width : next); select?.setValue(next.unit); saved = next; };
   const changed = () => {
-    const next = {width: stepper.getValue(), unit: select.getValue()};
-    if (next.width === saved.width && next.unit === saved.unit) return;
+    const next = units ? {width: stepper.getValue(), unit: select.getValue()} : stepper.getValue();
+    if (JSON.stringify(next) === JSON.stringify(saved) && !form) return;
     const previous = saved;
     saved = next;
-    commit(next, previous, prior => { stepper.setValue(prior.width); select.setValue(prior.unit); saved = prior; });
+    commit(next, previous, show);
   };
-  const stepper = createStepper({label: title, value: saved.width, min, max, step: 1, disabled, onChange: changed});
-  const select = createSelect({label: title + ' unit', options: [['px', 'px'], ['%', '%']], value: saved.unit, disabled,
+  const stepper = createStepper({label: title, value: units ? saved.width : value, min, max, step, unit, prefix, disabled,
+    // In a form, typing marks the draft changed at once so Save is ready before the field is left.
+    onInput: number => { if (form && key) form.set(key, units ? {...saved, width: number} : number); },
     onChange: changed});
-  const pair = node('span', 'cfr-length');
-  pair.append(stepper.element, select.element);
-  control.append(pair);
-  return {row, control: stepper.input, getValue: () => ({...saved}),
-    setValue: next => { saved = {width: Number(next.width), unit: next.unit}; stepper.setValue(saved.width); select.setValue(saved.unit); },
-    setDisabled: off => { stepper.setDisabled(off); select.setDisabled(off); }};
+  const select = units ? createSelect({label: title + ' unit', options: units.map(choice => [choice, choice]),
+    value: saved.unit, disabled, onChange: changed}) : null;
+  if (select) {
+    const pair = node('span', 'cfr-length');
+    pair.append(stepper.element, select.element);
+    control.append(pair);
+  } else control.append(stepper.element);
+  if (form && key) form.set(key, saved, true);
+  return {row, control: stepper.input, getValue: () => units ? {...saved} : stepper.getValue(),
+    setValue: next => show(read(next)),
+    setDisabled: off => { stepper.setDisabled(off); select?.setDisabled(off); }};
 }
 
 /** A choice row: radio cards under the title; options are {value, title, hint}. */

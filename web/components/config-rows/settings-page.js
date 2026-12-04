@@ -10,7 +10,7 @@
 // Used by App → All Settings (mountSettingsPage) and an agent's Identity → Chat customization.
 
 import { createSubpage, createSubpageList } from '../subpage-list/subpage-list.js';
-import { createColourRow, createConfigForm, createConfigList, createLengthRow, createLongTextRow, createNumberRow,
+import { createConfigForm, createConfigList, createLongTextRow, createNumberRow,
   createSelectRow, createTextRow, createToggleRow } from './config-rows.js';
 import { createTextField } from '../config-controls/config-controls.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
@@ -90,7 +90,20 @@ export function createSettingRow(list, setting, {onSave, agents = [], title = se
         onSave: next => (setting.enum || []).includes(next) ? onSave(next) : Promise.resolve()});
     }
     case 'colour':
-      return createColourRow(list, {title, hint, value, tones: setting.tones || [], onSave});
+    {
+      // A tone name, "none", a {light, dark} pair ("custom"), or nothing set yet.
+      const tones = setting.tones || [];
+      const current = value?.['$none'] === true || value === '' ? 'none' : value ?? '';
+      const options = [...tones.map(tone => [tone, tone.replace(/_/g, ' ')]), ['none', 'No fill'],
+        ['custom', 'Light and dark colours']];
+      if (value == null) options.unshift(['', 'Not set (app default)']);
+      // A tone this list does not carry (the app gained one) still shows, unchanged.
+      if (typeof current === 'string' && current && !options.some(([choice]) => choice === current)) {
+        options.unshift([current, current.replace(/_/g, ' ')]);
+      }
+      return createSelectRow(list, {title, hint, value: current, options, colourPair: true,
+        onSave: next => next === '' ? Promise.resolve() : onSave(next)});
+    }
     case 'integer':
     case 'number':
       // Arrows move by 1 unless the setting holds fractions (a ratio like 0.5).
@@ -98,7 +111,7 @@ export function createSettingRow(list, setting, {onSave, agents = [], title = se
         step: [setting.min, setting.max, value].every(n => n == null || Number.isInteger(n)) ? 1 : 0.1,
         unit: setting.unit, onSave});
     case 'length':
-      return createLengthRow(list, {title, hint, value, min: setting.min, max: setting.max, onSave});
+      return createNumberRow(list, {title, hint, value, min: setting.min, max: setting.max, units: ['px', '%'], onSave});
     case 'string':
       // The field sits under the title so long titles stay readable on phones.
       return createTextRow(list, {title, hint, value: value ?? '', maxLength: setting.max_length, stacked: true,
