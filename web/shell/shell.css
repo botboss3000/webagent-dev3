@@ -520,6 +520,12 @@ body.chat-resizing {
   user-select: none;
 }
 
+/* The header's chat button hides the column on a desktop. */
+body.chat-hidden #chat-panel,
+body.chat-hidden #chat-divider {
+  display: none;
+}
+
 /* A phone gets the chat as its own page, so the column and divider step out. */
 @media (max-width: 800px) {
   #chat-panel,

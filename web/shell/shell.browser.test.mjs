@@ -354,8 +354,8 @@ for (const viewport of VIEWPORTS) {
             };
             return [read('.content-head-left'), read('.content-head-left .sidebar-button')];
           });
-          // The sidebar button renders at button size; the chat switch is hidden at desktop width,
-          // because the chat column is always present there and a second panel would open.
+          // The sidebar button renders at button size; the chat button shows at desktop width too,
+          // where it hides and shows the chat column.
           const sidebarBox = await page.locator('.content-head-left .sidebar-button').boundingBox();
           assert.ok(
             sidebarBox && sidebarBox.width >= 30 && sidebarBox.height >= 30,
@@ -363,9 +363,14 @@ for (const viewport of VIEWPORTS) {
           );
           assert.equal(
             await page.locator('.content-head-right #chat-button').isVisible(),
-            false,
-            'the desktop content header carries no chat switch',
+            true,
+            'the desktop content header carries the chat button',
           );
+          await page.waitForSelector('#chat-panel .chat-surface');
+          await page.click('#chat-button');
+          assert.equal(await page.locator('#chat-panel').isVisible(), false, 'the chat button hides the column');
+          await page.click('#chat-button');
+          assert.equal(await page.locator('#chat-panel').isVisible(), true, 'the chat button shows the column again');
 
           // The chat is a column beside the main panel, always visible and edgeless.
           await page.waitForSelector('#chat-panel .chat-surface');

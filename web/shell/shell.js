@@ -69,6 +69,14 @@ function applyCollapse() {
   if (button) button.setAttribute('aria-expanded', String(!collapsed));
 }
 
+const CHAT_HIDDEN_KEY = 'webagent.web.chat-column';
+
+function applyChatHidden() {
+  let hidden = false;
+  try { hidden = localStorage.getItem(CHAT_HIDDEN_KEY) === 'hidden'; } catch { /* default shown */ }
+  document.body.classList.toggle('chat-hidden', hidden);
+}
+
 function toggleCollapse() {
   const collapsed = !document.body.classList.contains('sidebar-collapsed');
   localStorage.setItem(COLLAPSE_KEY, collapsed ? 'collapsed' : 'expanded');
@@ -380,6 +388,8 @@ async function renderRoute() {
     if (child.dataset.pageMount) child.hidden = true;
     else child.remove();
   }
+  document.getElementById('page-head-slot')?.replaceChildren();
+  if (titleHost) titleHost.hidden = false;
   try {
     const page = await resolvePage(state.route);
     if (!current()) return;
@@ -457,8 +467,9 @@ async function boot() {
   document.getElementById('sidebar-toggle')?.addEventListener('click', toggleCollapse);
 
   // The content header's sidebar button asks to open the sidebar; the host owns what that
-  // means — the phone shelf here, and expanding the rail when it is collapsed.
+  // means — on a desktop it collapses or expands the rail, on a phone it opens the shelf.
   document.addEventListener('shell:sidebar', () => {
+    if (window.matchMedia('(min-width: 901px)').matches) { toggleCollapse(); return; }
     const open = document.body.classList.contains('menu-open');
     document.body.classList.toggle('menu-open', !open);
     if (!open) document.body.classList.remove('sidebar-collapsed');
@@ -536,8 +547,16 @@ async function boot() {
     window.location.reload();
   });
 
-  // The content header's chat button asks to show the chat; the host routes it.
+  // The content header's chat button asks to show the chat; the host routes it. Beside the
+  // chat column (desktop) it hides or shows the column instead, remembered per browser.
+  applyChatHidden();
   document.addEventListener('shell:chat', () => {
+    if (window.matchMedia('(min-width: 801px)').matches && document.getElementById('chat-panel')?.childElementCount) {
+      const hidden = !document.body.classList.contains('chat-hidden');
+      try { localStorage.setItem(CHAT_HIDDEN_KEY, hidden ? 'hidden' : 'shown'); } catch { /* not remembered */ }
+      applyChatHidden();
+      return;
+    }
     window.location.hash = currentRoute().startsWith('/chat') ? '#/sessions' : '#/chat';
   });
 

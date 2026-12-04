@@ -1,4 +1,4 @@
-// The content shell: its own header (sidebar button left, title centre, chat button right)
+// The content shell: its own header (sidebar button left, title or a page's slot centre, chat button right)
 // and the body region the router renders pages into. It owns no routing: the host mounts
 // the header, then sets the title on the elements it created and renders into #page-body.
 
@@ -41,6 +41,11 @@ export function mountContentHeader(host) {
   note.id = 'page-note';
   note.className = 'content-head-note';
 
+  // A page may put its own control here (the Agent page's tab carousel); the title then hides.
+  const pageSlot = document.createElement('div');
+  pageSlot.id = 'page-head-slot';
+  pageSlot.className = 'content-head-slot';
+
   const sidebar = createSidebarButton();
   sidebar.id = 'sidebar-button';
 
@@ -48,7 +53,7 @@ export function mountContentHeader(host) {
   header.className = 'content-head';
   header.append(
     slot('content-head-left', sidebar),
-    slot('content-head-centre', title, note),
+    slot('content-head-centre', title, note, pageSlot),
     slot('content-head-right', chatButton()),
   );
 

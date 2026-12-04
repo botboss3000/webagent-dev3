@@ -58,11 +58,13 @@
 }
 
 
-/* The chat column is always present at desktop width, so the content header carries no chat
-   switch there — clicking it would open a second chat panel inside the content area. On a
-   phone the same button is the only way to the chat page, so it stays. */
-@media (min-width: 801px) {
-  .content-head-right #chat-button {
-    display: none;
-  }
+/* A page's own header control fills the centre; an empty slot takes no room. */
+.content-head-slot {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.content-head-slot:empty {
+  display: none;
 }

@@ -1,4 +1,4 @@
-// One agent's pages: a tab row from catalog.json and the selected page below it, at
+// One agent's pages: a tab row from catalog.json (in the shell header) and the selected page below it, at
 // #/agents/<id>/<page>. The pages moved here from legacy main-panel/agents/pages/; the old shell
 // imports the same render functions. Operator pages ("operator": true) show only to the
 // agent's managers, owner pages ("owner": true) to its owner and administrators; the server
@@ -119,7 +119,16 @@ async function show(host, ctx) {
   body.className = 'agent-page-body agent-detail-body';
   body.id = selected.panelId;
   detail.append(body);
-  frame.append(tabs, detail);
+  // The tab carousel sits in the shell header in place of the title; a page left mid-load
+  // (frame already removed) must not leave its tabs there.
+  const headSlot = document.getElementById('page-head-slot');
+  if (headSlot && frame.isConnected) {
+    headSlot.replaceChildren(tabs);
+    document.getElementById('page-title').hidden = true;
+    frame.append(detail);
+  } else {
+    frame.append(tabs, detail);
+  }
   if (selected === directory) {
     renderAgentDirectory(body, pages,
       (id) => { window.location.hash = `#/agents/${encodeURIComponent(agentId)}/${id}`; },
