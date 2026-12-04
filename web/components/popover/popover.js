@@ -31,7 +31,9 @@ export function openPopover({ anchor = null, point = null, content, label = '', 
   element.addEventListener('mousedown', (event) => event.preventDefault());
   document.body.append(element);
 
-  const box = element.getBoundingClientRect();
+  // Layout size, not the rendered box: the closed state is scaled to 96%, which would place a
+  // full-size panel past the viewport edge once it opens.
+  const box = { width: element.offsetWidth, height: element.offsetHeight };
   const clamp = (value, size, limit) => Math.max(12, Math.min(value, limit - size - 12));
   if (mode === 'point') {
     element.style.left = `${clamp(point.x, box.width, window.innerWidth)}px`;
