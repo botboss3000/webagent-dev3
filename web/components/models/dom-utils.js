@@ -12,6 +12,29 @@ export function _saveOverlay(container) {
   return ov;
 }
 
+// The drawn parts a save can confirm: the switch's track, a stepper, a field or dropdown, a button.
+const _SAVE_SHAPES = '.conn-toggle-track, .ac-num-stepper, .ctl-choices, select, textarea, button, '
+  + 'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not(.ac-config-num)';
+
+/** Fit the overlay to the control's own outline instead of its whole slot: the bounding box of
+ *  the visible shapes inside `container`, with the first shape's corner radius. */
+function _fitSaveOverlay(container, ov) {
+  const shapes = [...container.querySelectorAll(_SAVE_SHAPES)]
+    .filter(el => !ov.contains(el) && el.getClientRects().length)
+    .filter((el, _, all) => !all.some(other => other !== el && other.contains(el)));
+  if (!shapes.length) { ov.style.inset = ''; ov.style.borderRadius = ''; return; }
+  const box = container.getBoundingClientRect();
+  const rects = shapes.map(el => el.getBoundingClientRect());
+  const left = Math.min(...rects.map(r => r.left)), top = Math.min(...rects.map(r => r.top));
+  const right = Math.max(...rects.map(r => r.right)), bottom = Math.max(...rects.map(r => r.bottom));
+  ov.style.inset = 'auto';
+  ov.style.left = left - box.left - container.clientLeft + 'px';
+  ov.style.top = top - box.top - container.clientTop + 'px';
+  ov.style.width = right - left + 'px';
+  ov.style.height = bottom - top + 'px';
+  ov.style.borderRadius = getComputedStyle(shapes[0]).borderRadius;
+}
+
 // Minimum time the spinner stays visible, so even an instant save/failure shows
 // a perceptible spinner → check/triangle sequence rather than a blink.
 const _MIN_SPIN_MS = 400;
@@ -23,6 +46,7 @@ export function _markSaving(container) {
   if (ov._fade) { clearTimeout(ov._fade); ov._fade = null; }
   if (ov._delay) { clearTimeout(ov._delay); ov._delay = null; }
   ov._savingAt = Date.now();
+  _fitSaveOverlay(container, ov);
   ov.classList.remove('ok', 'err');
   ov.classList.add('show');
   ov.title = 'Saving…';
@@ -45,6 +69,7 @@ export function _flashSaveCheck(container, ok, errMsg) {
   }
   if (ov._fade) { clearTimeout(ov._fade); ov._fade = null; }
   ov._savingAt = 0;
+  _fitSaveOverlay(container, ov);
   ov.classList.add('show');
   ov.innerHTML = '';
   _clearSavePop(ov);
