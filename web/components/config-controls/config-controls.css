@@ -8,8 +8,10 @@
 /* Every control takes a 36px row; the fields inside are drawn 30px tall (the dropdown's
    height) with 3px above and below making up the row. */
 :root { --ctl-h: 36px; --ctl-field-h: 30px; }
-/* No browser tap flash on any control primitive; the controls draw their own states. */
-.ac-input, .ac-num-step, .conn-toggle-wrap, .ctl-choice, .ac-btn { -webkit-tap-highlight-color: transparent; }
+/* No browser tap flash on any control in any component (this file loads on every page);
+   the controls draw their own pressed and selected states. */
+button, input, select, textarea, label, summary, a, [role="button"], [role="tab"], [role="switch"],
+[role="radio"], [role="checkbox"], [role="option"], [role="menuitem"], [tabindex] { -webkit-tap-highlight-color: transparent; }
 
 /* ── Text field and dropdown ── */
 .ac-input { height: var(--ctl-field-h); margin-block: calc((var(--ctl-h) - var(--ctl-field-h)) / 2); width: 100%; padding: 0 12px; background: var(--bg-base, var(--bg-0)); border: var(--border-width) solid var(--border); border-radius: 6px; color: var(--fg-1, var(--fg-1)); font-size: 13px; font-family: inherit; box-sizing: border-box; transition: border-color 0.15s; }
