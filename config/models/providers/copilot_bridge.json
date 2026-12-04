@@ -17,40 +17,28 @@
         "text",
         "image"
       ],
-      "context": 128000,
+      "context": 872000,
+      "max_output": 128000,
       "free": true
     },
     {
-      "id": "claude-sonnet-5.5",
-      "name": "Claude Sonnet 5.5",
+      "id": "gpt-5.4-nano",
+      "name": "GPT-5.4 nano",
       "input": [
         "text",
         "image"
-      ]
-    },
-    {
-      "id": "claude-sonnet-5",
-      "name": "Claude Sonnet 5",
-      "input": [
-        "text",
-        "image"
-      ]
-    },
-    {
-      "id": "claude-fable-5.2",
-      "name": "Claude Fable 5.2",
-      "input": [
-        "text",
-        "image"
-      ]
-    },
-    {
-      "id": "claude-fable-5.1",
-      "name": "Claude Fable 5.1",
-      "input": [
-        "text",
-        "image"
-      ]
+      ],
+      "context": 272000,
+      "max_output": 128000,
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "default_effort": "medium",
+      "free": true
     },
     {
       "id": "claude-fable-5",
@@ -58,7 +46,100 @@
       "input": [
         "text",
         "image"
-      ]
+      ],
+      "context": 936000,
+      "max_output": 64000,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "claude-fable-5.1",
+      "name": "Claude Fable 5.1",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 936000,
+      "max_output": 64000,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "claude-fable-5.2",
+      "name": "Claude Fable 5.2",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 1000000,
+      "max_output": 128000,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "claude-haiku-4.5",
+      "name": "Claude Haiku 4.5",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 128000,
+      "max_output": 32000,
+      "efforts": []
+    },
+    {
+      "id": "claude-haiku-5.5",
+      "name": "Claude Haiku 5.5",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 936000,
+      "max_output": 128000,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "claude-opus-5",
+      "name": "Claude Opus 5",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 936000,
+      "max_output": 64000,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium"
     },
     {
       "id": "claude-opus-5.5",
@@ -66,7 +147,276 @@
       "input": [
         "text",
         "image"
-      ]
+      ],
+      "context": 1000000,
+      "max_output": 128000,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "claude-sonnet-5",
+      "name": "Claude Sonnet 5",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 936000,
+      "max_output": 64000,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "claude-sonnet-5.5",
+      "name": "Claude Sonnet 5.5",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 936000,
+      "max_output": 128000,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "name": "Gemini 3.8 Flash",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 983040,
+      "max_output": 65536,
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "gemini-4-argon",
+      "name": "Gemini 4 Argon",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 983040,
+      "max_output": 65536,
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "gpt-4.1",
+      "name": "GPT-4.1",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 64000,
+      "max_output": 16384,
+      "efforts": []
+    },
+    {
+      "id": "gpt-5.6-luna",
+      "name": "GPT-5.6 Luna",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 922000,
+      "max_output": 128000,
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "gpt-5.6-sol",
+      "name": "GPT-5.6 Sol",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 922000,
+      "max_output": 128000,
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "gpt-6-astra",
+      "name": "GPT-6 Astra",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 1050000,
+      "max_output": 128000,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "gpt-6-luna",
+      "name": "GPT-6 Luna",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 872000,
+      "max_output": 128000,
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "gpt-6-sol",
+      "name": "GPT-6 Sol",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 872000,
+      "max_output": 128000,
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "name": "GPT-6.1 Sol",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 922000,
+      "max_output": 128000,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "kimi-k3",
+      "name": "Kimi K3",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 917504,
+      "max_output": 131072,
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "default_effort": "low"
+    },
+    {
+      "id": "mai-code-1.1-flash",
+      "name": "MAI-Code-1.1-Flash",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 128000,
+      "max_output": 128000,
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "mai-code-2",
+      "name": "MAI Code 2",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 922000,
+      "max_output": 128000,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium"
+    },
+    {
+      "id": "mai-code-2-flash",
+      "name": "MAI Code 2 Flash",
+      "input": [
+        "text",
+        "image"
+      ],
+      "context": 922000,
+      "max_output": 128000,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium"
     },
     {
       "id": "claude-opus-4.8",
@@ -93,22 +443,6 @@
       ]
     },
     {
-      "id": "claude-haiku-5.5",
-      "name": "Claude Haiku 5.5",
-      "input": [
-        "text",
-        "image"
-      ]
-    },
-    {
-      "id": "claude-haiku-4.5",
-      "name": "Claude Haiku 4.5",
-      "input": [
-        "text",
-        "image"
-      ]
-    },
-    {
       "id": "gpt-6.2-sol",
       "name": "GPT 6.2 Sol",
       "input": [
@@ -125,14 +459,6 @@
       ]
     },
     {
-      "id": "gpt-6.1-sol",
-      "name": "GPT 6.1 Sol",
-      "input": [
-        "text",
-        "image"
-      ]
-    },
-    {
       "id": "gpt-6.1-terra",
       "name": "GPT 6.1 Terra",
       "input": [
@@ -141,72 +467,8 @@
       ]
     },
     {
-      "id": "gpt-6-sol",
-      "name": "GPT 6 Sol",
-      "input": [
-        "text",
-        "image"
-      ]
-    },
-    {
-      "id": "gpt-6-luna",
-      "name": "GPT 6 Luna",
-      "input": [
-        "text",
-        "image"
-      ]
-    },
-    {
-      "id": "gpt-6-astra",
-      "name": "GPT 6 Astra",
-      "input": [
-        "text",
-        "image"
-      ]
-    },
-    {
-      "id": "gpt-5.6-sol",
-      "name": "GPT 5.6 Sol",
-      "input": [
-        "text",
-        "image"
-      ]
-    },
-    {
-      "id": "gpt-5.6-luna",
-      "name": "GPT 5.6 Luna",
-      "input": [
-        "text",
-        "image"
-      ]
-    },
-    {
       "id": "gpt-5.3-codex",
       "name": "GPT 5.3 Codex",
-      "input": [
-        "text",
-        "image"
-      ]
-    },
-    {
-      "id": "mai-code-2",
-      "name": "MAI Code 2",
-      "input": [
-        "text",
-        "image"
-      ]
-    },
-    {
-      "id": "mai-code-2-flash",
-      "name": "MAI Code 2 Flash",
-      "input": [
-        "text",
-        "image"
-      ]
-    },
-    {
-      "id": "mai-code-1.1-flash",
-      "name": "MAI Code 1.1 Flash",
       "input": [
         "text",
         "image"
@@ -237,22 +499,6 @@
       ]
     },
     {
-      "id": "gemini-4-argon",
-      "name": "Gemini 4 Argon",
-      "input": [
-        "text",
-        "image"
-      ]
-    },
-    {
-      "id": "gemini-3.8-flash",
-      "name": "Gemini 3.8 Flash",
-      "input": [
-        "text",
-        "image"
-      ]
-    },
-    {
       "id": "grok-4.7",
       "name": "Grok 4.7",
       "input": [
@@ -263,14 +509,6 @@
     {
       "id": "grok-4.6",
       "name": "Grok 4.6",
-      "input": [
-        "text",
-        "image"
-      ]
-    },
-    {
-      "id": "kimi-k3",
-      "name": "Kimi K3",
       "input": [
         "text",
         "image"
