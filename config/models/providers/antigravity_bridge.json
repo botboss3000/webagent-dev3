@@ -11,5 +11,21 @@
     "max"
   ],
   "default_effort": "medium",
-  "models": []
+  "models": [
+    {
+      "id": "gemini-4-hydrogen",
+      "name": "Gemini 4 Hydrogen",
+      "input": [
+        "text"
+      ],
+      "context": 524288,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "default_effort": "medium"
+    }
+  ]
 }
