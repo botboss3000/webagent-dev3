@@ -384,6 +384,8 @@ export function mountModelTable(host, opts = {}) {
     providers: [],              // the saved roster (each gets a _uid)
     roleAssignments: {},        // semantic role -> stable roster entry_id (sole role authority)
     defaultEntryId: '',         // user-catalog default for newly created agents only
+    bridgeClients: null,        // clients the add form last loaded for bridgeClientsFor (null = not loaded)
+    bridgeClientsFor: '',       // provider bridgeClients belong to, so a stale provider's list never shows
     uid: 0,
   };
   // Sole role authority: `roleAssignments` (semantic role -> roster entry_id).
@@ -655,11 +657,19 @@ export function mountModelTable(host, opts = {}) {
   bridgeClientRow.hidden = true;
   // Filled with the chosen provider's Bridge clients section: pair first, then add its models.
   const renderBridgeClients = () => {
-    if (!isBridgeProvider() || typeof adapter.bridgeClients !== 'function') return bridgeClientRow.replaceChildren();
+    if (!isBridgeProvider() || typeof adapter.bridgeClients !== 'function') {
+      S.bridgeClients = null; S.bridgeClientsFor = '';
+      refreshAddPairHint();
+      return bridgeClientRow.replaceChildren();
+    }
     // BRIDGE-CLIENT-CHOICE: the client chosen here answers the model about to be added.
     S.bridgeClientChoice = '';
+    // A new provider's clients are unknown until its section loads them; never
+    // judge the hint from the previous provider's list.
+    S.bridgeClients = null; S.bridgeClientsFor = '';
+    refreshAddPairHint();
     bridgeClientRow.replaceChildren(bridgeClientsSection(S.currentProvider, { choice: {
-      get: () => S.bridgeClientChoice, set: id => { S.bridgeClientChoice = id; },
+      get: () => S.bridgeClientChoice, set: id => { S.bridgeClientChoice = id; refreshAddPairHint(); },
     } }));
   };
   table.insertBefore(bridgeClientRow, keyRow);
@@ -887,7 +897,16 @@ export function mountModelTable(host, opts = {}) {
   addSpin.className = 'ac-model-add-spinner'; addSpin.setAttribute('aria-hidden', 'true');
   addToggle.appendChild(addSpin);
   advActions.appendChild(advToggle);
-  addCard.querySelector('.card-head').appendChild(addToggle);
+  // ADD-PAIR-HINT: the + opens the add form, but a bridge model cannot be added
+  // until a paired client answers it. Say so under the + instead of only on Add.
+  const addPairHint = document.createElement('span');
+  addPairHint.className = 'ac-model-add-pair-hint';
+  addPairHint.textContent = 'Pair a client first';
+  addPairHint.hidden = true;
+  const addActions = document.createElement('span');
+  addActions.className = 'ac-model-add-actions';
+  addActions.append(addToggle, addPairHint);
+  addCard.querySelector('.card-head').appendChild(addActions);
   advHead.appendChild(advActions);
   const advBody = document.createElement('div');
   advBody.className = 'ac-ability-body';
@@ -1265,6 +1284,17 @@ export function mountModelTable(host, opts = {}) {
   // Every bridge provider (Claude, OpenCode, Muse, ...) shares one form: its preset base URL is bridge://<harness>.
   function isBridgeProvider() {
     return (S.presets[S.currentProvider]?.base_url || '').startsWith('bridge://');
+  }
+  // ADD-PAIR-HINT: while the add form is open on a bridge provider, the model needs
+  // one paired client to answer it. Show that requirement under the + as soon as it
+  // is known to be unmet: no client paired, or paired clients but none chosen. An
+  // unloaded list stays quiet so a slow fetch never flashes a false warning.
+  function refreshAddPairHint() {
+    const loaded = S.bridgeClientsFor === S.currentProvider ? S.bridgeClients : null;
+    const blocked = isBridgeProvider() && typeof adapter.bridgeClients === 'function'
+      && !addCard.classList.contains('ac-cfg-collapsed')
+      && !!loaded && (!loaded.length || !S.bridgeClientChoice);
+    addPairHint.hidden = !blocked;
   }
   // Local models are reached through the server's relay (base URL relay://...), which holds their keys.
   function isRelayProvider() {
@@ -2122,6 +2152,7 @@ export function mountModelTable(host, opts = {}) {
     async function loadClients() {
       let clients;
       try { ({ clients } = await adapter.bridgeClients(provider)); } catch (error) {
+        if (choice) { S.bridgeClients = null; S.bridgeClientsFor = provider; refreshAddPairHint(); }
         list.textContent = error?.message || 'Paired clients are unavailable';
         return;
       }
@@ -2134,6 +2165,8 @@ export function mountModelTable(host, opts = {}) {
       const now = Date.now() / 1000;
       // A single paired client is chosen for the new row without asking.
       if (choice && clients.length === 1 && !choice.get()) choice.set(clients[0].id);
+      // ADD-PAIR-HINT: the add form judges its + hint from this provider's loaded list.
+      if (choice) { S.bridgeClients = clients; S.bridgeClientsFor = provider; refreshAddPairHint(); }
       const radioName = `ac-bridge-client-${++S.uid}`;
       clients.forEach(client => {
         const row = document.createElement('div');
@@ -3409,6 +3442,7 @@ export function mountModelTable(host, opts = {}) {
   function setCfgCollapsed(collapsed) {
     table.classList.toggle('ac-cfg-collapsed', collapsed);
     addCard.classList.toggle('ac-cfg-collapsed', collapsed);
+    refreshAddPairHint();
   }
 
   // ── load / reload ──

@@ -359,6 +359,22 @@
 .mt-add-card:not(.ac-cfg-collapsed) .ac-model-add-toggle > svg {
   transform: rotate(45deg);
 }
+/* ADD-PAIR-HINT: the + stacks a short red hint under itself when a bridge model
+   cannot be added yet (no paired client, or paired clients with none chosen). */
+.ac-model-add-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex: none;
+}
+.ac-model-add-pair-hint {
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--danger);
+  text-align: right;
+  max-width: 132px;
+}
 .ac-cap-badge {
   font-size: 9.5px;
   font-weight: 700;
