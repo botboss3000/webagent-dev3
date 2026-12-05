@@ -4,6 +4,8 @@
 // their own numbers. The same file holds the phone drawer swipe's numbers (edge_swipe).
 
 const CONFIG = '/config/web/rubber-band.json';
+// Averaged wheel step (px) above which a pull counts as a flick that momentum will follow.
+const MOMENTUM_PX = 8;
 
 const DEFAULTS = {
   spring: { release_ms: 350, tap_ms: 750, tap_kick_px: 24, easing: 'cubic-bezier(.34,1.56,.64,1)' },
@@ -97,7 +99,8 @@ export function overscroll(scroller, { axis = 'y', target = scroller, busy = () 
   let wheelTimer = 0;
   let settling = false;
   let settleTimer = 0;
-  let lastSize = 0;
+  let smooth = 0;
+  let peak = 0;
   let last = 0;
   let other = 0;
   let touching = false;
@@ -114,26 +117,27 @@ export function overscroll(scroller, { axis = 'y', target = scroller, busy = () 
     stretch.release();
   };
 
-  // Trackpad momentum shows as wheel steps that shrink: at the first shrinking step past an end
-  // the band springs back and the rest of that tail is ignored. A step that grows again (a new
-  // swipe), a turn away from the end or a wheel_settle_ms pause ends the tail.
+  // Trackpad momentum: a fast pull (averaged step at least MOMENTUM_PX) whose averaged step has
+  // fallen to half its peak springs back at once, and the rest of that tail is ignored until the
+  // wheel turns away from the end or pauses for wheel_settle_ms. Averaging keeps one noisy step
+  // from releasing a pull; slow pulls release when the wheel stops for 120 ms.
   const wheel = (delta, event) => {
     const size = Math.abs(delta);
-    const shrinking = size < lastSize;
-    lastSize = size;
-    clearTimeout(settleTimer);
     if (settling) {
-      if (!pastEnd(delta) || !shrinking && size > 0) settling = false;
-      else {
+      clearTimeout(settleTimer);
+      if (pastEnd(delta)) {
         settleTimer = setTimeout(() => { settling = false; }, rubberBand().wheel_settle_ms);
         event.preventDefault();
         return true;
       }
+      settling = false;
     }
     if (!pastEnd(delta)) { if (pulled) release(); return false; }
     event.preventDefault();
     clearTimeout(wheelTimer);
-    if (pulled && shrinking) {
+    smooth = pulled ? smooth * 0.6 + size * 0.4 : size;
+    peak = pulled ? Math.max(peak, smooth) : smooth;
+    if (pulled && peak >= MOMENTUM_PX && smooth < peak / 2) {
       release();
       settling = true;
       settleTimer = setTimeout(() => { settling = false; }, rubberBand().wheel_settle_ms);
