@@ -1152,9 +1152,10 @@ def stopped_text(stdout, kind):
             delta = inner.get("delta") or {}
             if inner.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
                 partial.append(delta.get("text") or "")
-            elif inner.get("type") == "message_stop":
-                partial.clear()
         elif kind == "claude" and event.get("type") == "assistant":
+            # The finished message, whole: its streamed copy is already counted here. (An
+            # interrupted message ends with message_stop but never arrives whole.)
+            partial.clear()
             for block in (event.get("message") or {}).get("content") or []:
                 if isinstance(block, dict) and block.get("type") == "text" and block.get("text"):
                     texts.append(block["text"])
@@ -1164,8 +1165,7 @@ def stopped_text(stdout, kind):
             item = event.get("item") or {}
             if item.get("type") == "agent_message" and item.get("text"):
                 texts.append(item["text"])
-    # A finished message also arrives whole as an "assistant" event; only the unfinished one's
-    # deltas are added.
+    # Only the deltas of a message that never arrived whole are added.
     if "".join(partial).strip():
         texts.append("".join(partial))
     text = "\n\n".join(texts)
@@ -3122,7 +3122,8 @@ def selftest():
         {"type": "stream_event", "event": {"type": "message_stop"}},
         {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done"}]}},
         {"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "1. Al"}}},
-        {"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "ps"}}}])
+        {"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "ps"}}},
+        {"type": "stream_event", "event": {"type": "message_stop"}}, {"type": "result"}])
     assert stopped_text(streamed, "claude") == "Done\n\n1. Alps"
     folder = Path(tempfile.mkdtemp(prefix="harness-bridge-selftest-"))  # fresh: earlier runs leave state
     global SESSIONS
