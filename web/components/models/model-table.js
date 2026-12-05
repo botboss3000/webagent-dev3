@@ -9,6 +9,7 @@ import { modelAddGuard } from './model-add-guard.js';
 import { mountBridgeComputers, routeWarningBadge, routeLabel } from './bridge-computers.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 import { createEffortSlider, modelEfforts } from './effort-slider.js';
+import { createSelectRow } from '../config-rows/config-rows.js';
 
 // COLOR SCHEME → legacy shared/css/design-system.css (single source of truth).
 // Don't write hex/rgb colour literals when styling elements. CSS variables resolve
@@ -550,51 +551,18 @@ export function mountModelTable(host, opts = {}) {
   table.className = 'ac-list ac-model-config';
   table.style.display = 'none';
 
-  // CHEVRON-CONSISTENCY: Provider's in-field dropdown arrow and every
-  // prompt-injection-row expander below use this exact 16px / 1.8-stroke glyph.
-  // Provider rotates it 90° in CSS (see `.ac-model-search-chevron` in legacy shared/models/model-table.css)
-  // so the right-pointing row chevron reads as down; Model Name intentionally
-  // has no chevron because its catalog is a persistent inline panel.
-  const ROW_CHEVRON_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>';
-
-  // Provider row. The visible control is a searchable COMBOBOX that mirrors the
-  // Model name field (same input + in-field chevron + dropdown), so both fields
-  // read and behave alike: click to open the full list, type to filter it. The
-  // native <select> stays in the DOM as the hidden store of options and remains
-  // the single authority every existing code path already reads and writes
-  // (`provSel.value` plus its `change` event) — the combobox only mirrors it and
-  // commits back through it, so nothing downstream changes behaviour.
-  const provRow = document.createElement('div');
-  provRow.className = 'ac-ability-row ac-model-cfg-row ac-row-static';
-  provRow.innerHTML = `<span class="ac-ability-label"><span class="ac-ability-name">Provider</span></span>`;
-  const provCtrl = document.createElement('span');
-  provCtrl.className = 'ac-model-cfg-control';
-  const provSel = document.createElement('select');
-  provSel.className = 'ac-input ac-input-sm ac-model-provider-native';
-  provSel.setAttribute('aria-hidden', 'true');
-  provSel.tabIndex = -1;
-  const provField = document.createElement('span');
-  provField.className = 'ac-model-search-field';
-  const provInput = document.createElement('input');
-  provInput.type = 'search'; provInput.className = 'ac-input ac-input-sm';
-  provInput.autocomplete = 'off'; provInput.spellcheck = false;
-  // No placeholder and no empty state: the field always carries a real
-  // selection — WebAgent Catalog by default — so it never reads "choose one".
-  provInput.setAttribute('role', 'combobox');
-  provInput.setAttribute('aria-expanded', 'false');
-  provInput.setAttribute('aria-autocomplete', 'list');
-  provInput.setAttribute('aria-label', 'Provider');
-  const provDd = document.createElement('div');
-  provDd.className = 'ac-model-dropdown'; provDd.style.display = 'none';
-  const provChevron = document.createElement('span');
-  provChevron.className = 'ac-model-search-chevron';
-  provChevron.setAttribute('aria-hidden', 'true');
-  provChevron.innerHTML = ROW_CHEVRON_SVG;
-  provField.append(provInput, provChevron);
+  // Provider row: the shared dropdown row (createSelectRow). Its <select>
+  // (`provSel`) is the single authority: reload() fills its options and every
+  // choice fires its `change` event, which the configurator handler answers.
+  // The extra classes give it the same label column and control slot as the
+  // other add-model rows; the auto-save check sits in that slot.
+  const provRow = createSelectRow(table, { title: 'Provider' });
+  provRow.row.classList.add('ac-model-cfg-row', 'ac-row-static');
+  const provSel = provRow.control;
+  const provCtrl = provSel.parentElement;
+  provCtrl.classList.add('ac-model-cfg-control');
   const provCheck = makeCheck();
-  provCtrl.appendChild(provSel); provCtrl.appendChild(provField); provCtrl.appendChild(provCheck);
-  provRow.appendChild(provCtrl);
-  table.appendChild(provRow);
+  provCtrl.appendChild(provCheck);
 
   // Base URL row
   const urlRow = document.createElement('div');
@@ -1077,56 +1045,6 @@ export function mountModelTable(host, opts = {}) {
     capsEl.innerHTML = caps.map(([label, on]) => `<span class="ac-cap-badge ${on ? 'on' : 'off'}">${label}</span>`).join('');
   }
 
-  // One positioner for every in-field dropdown (Model name + Provider), so the two
-  // fields can never place their menus differently. The pending frame handle is
-  // kept per-dropdown in a WeakMap, so scheduling one never cancels the other.
-  const dropdownRafs = new WeakMap();
-
-
-  function positionDropdown(dd, anchor, onOutOfView) {
-    if (dd.style.display === 'none') return;
-    const rect = anchor.getBoundingClientRect();
-    const viewport = window.visualViewport;
-    const viewportTop = viewport ? viewport.offsetTop : 0;
-    const viewportLeft = viewport ? viewport.offsetLeft : 0;
-    const viewportHeight = viewport ? viewport.height : window.innerHeight;
-    const viewportWidth = viewport ? viewport.width : window.innerWidth;
-    const viewportBottom = viewportTop + viewportHeight;
-    const viewportRight = viewportLeft + viewportWidth;
-    if (rect.bottom <= viewportTop || rect.top >= viewportBottom) {
-      if (onOutOfView) onOutOfView(); else dd.style.display = 'none';
-      return;
-    }
-    const gap = 6;
-    const spaceBelow = Math.max(0, viewportBottom - rect.bottom - gap);
-    const spaceAbove = Math.max(0, rect.top - viewportTop - gap);
-    const openAbove = spaceBelow < 160 && spaceAbove > spaceBelow;
-    const available = openAbove ? spaceAbove : spaceBelow;
-    const dropdownMaxHeight = Math.max(0, Math.min(260, available));
-    const dropdownWidth = Math.min(Math.max(160, rect.width), Math.max(0, viewportWidth - 16));
-    const left = Math.max(viewportLeft + 8, Math.min(rect.left, viewportRight - dropdownWidth - 8));
-
-    dd.style.position = 'fixed';
-    dd.style.left = `${left}px`;
-    dd.style.right = 'auto';
-    dd.style.width = `${dropdownWidth}px`;
-    dd.style.maxHeight = `${dropdownMaxHeight}px`;
-    const renderedHeight = Math.min(dd.scrollHeight, dropdownMaxHeight);
-    dd.style.top = `${openAbove ? rect.top - gap - renderedHeight : rect.bottom + gap}px`;
-    dd.style.borderRadius = '6px';
-    dd.style.zIndex = '10000';
-  }
-
-  function scheduleDropdownPosition(dd, anchor, onOutOfView) {
-    if (dd.style.display === 'none') return;
-    const pending = dropdownRafs.get(dd);
-    if (pending) cancelAnimationFrame(pending);
-    dropdownRafs.set(dd, requestAnimationFrame(() => {
-      dropdownRafs.delete(dd);
-      positionDropdown(dd, anchor, onOutOfView);
-    }));
-  }
-
   function renderModelDropdown(filter) {
     modelDd.innerHTML = '';
     const manualRow = inlineCatalogAdd && opts.manualModelEntry && !listProvider()
@@ -1265,87 +1183,6 @@ export function mountModelTable(host, opts = {}) {
       modelDd.appendChild(item);
     });
   }
-
-  // ── Provider combobox ──────────────────────────────────────────────────────
-  // Mirrors the Model name field: click to open the whole provider list, type to
-  // filter it. Committing a choice only sets `provSel` and fires its `change`
-  // event, so every existing consequence — the remembered per-provider config,
-  // the credential/URL fields, the model reload and the auto-save check — runs
-  // exactly as it did for the native dropdown.
-  function providerLabel(key) {
-    if (!key) return '';
-    if (key === '_custom') return 'Custom';
-    return S.presets?.[key]?.name || key;
-  }
-
-  function syncProviderField() {
-    provSel.value = S.currentProvider;
-    provInput.value = providerLabel(provSel.value);
-    provInput.setAttribute('aria-expanded', provDd.style.display === 'none' ? 'false' : 'true');
-  }
-
-  function hideProviderDropdown() {
-    provDd.style.display = 'none';
-    provInput.setAttribute('aria-expanded', 'false');
-  }
-
-  function renderProviderDropdown(filter) {
-    const q = String(filter || '').trim().toLowerCase();
-    const matches = [...provSel.options].filter(o => !q
-      || providerLabel(o.value).toLowerCase().includes(q)
-      || String(o.value).toLowerCase().includes(q));
-    // A filter that matches nothing closes the list rather than leaving an empty
-    // panel, the same way the model field behaves.
-    if (!matches.length) { hideProviderDropdown(); return; }
-    provDd.innerHTML = '';
-    if (provDd.parentElement !== document.body) document.body.appendChild(provDd);
-    provDd.style.display = 'block';
-    provInput.setAttribute('aria-expanded', 'true');
-    matches.forEach((o) => {
-      const item = document.createElement('div');
-      item.className = 'ac-model-item';
-      item.setAttribute('role', 'option');
-      if (o.value === provSel.value) {
-        item.style.background = 'rgba(var(--brand-rgb),0.12)';
-        item.setAttribute('aria-selected', 'true');
-      }
-      const base = o.disabled ? 'Not yet validated' : (S.presets?.[o.value]?.base_url || '');
-      item.innerHTML = `<div class="ac-model-item-row"><span style="font-weight:500;">${esc(providerLabel(o.value))}</span>`
-        + (base ? `<span style="color:var(--fg-3);font-size:11px;margin-left:6px;">${esc(base)}</span>` : '')
-        + `</div>`;
-      if (o.disabled) item.setAttribute('aria-disabled', 'true');
-      // Keep the input focused, so committing never reads as leaving the field.
-      item.addEventListener('mousedown', (e) => e.preventDefault());
-      if (!o.disabled) item.addEventListener('click', () => commitProvider(o.value));
-      provDd.appendChild(item);
-    });
-    positionDropdown(provDd, provInput, hideProviderDropdown);
-  }
-
-  function commitProvider(key) {
-    hideProviderDropdown();
-    if (provSel.value === key) { syncProviderField(); return; }
-    provSel.value = key;
-    provSel.dispatchEvent(new Event('change'));   // the existing handler does the rest
-  }
-
-  provInput.addEventListener('focus', () => { syncProviderField(); renderProviderDropdown(''); });
-  provInput.addEventListener('input', () => renderProviderDropdown(provInput.value));
-  provInput.addEventListener('blur', () => { hideProviderDropdown(); syncProviderField(); });
-  provInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { hideProviderDropdown(); syncProviderField(); provInput.blur(); }
-    else if (e.key === 'Enter' && provDd.style.display !== 'none') {
-      const first = provDd.querySelector('.ac-model-item:not([aria-disabled="true"])');
-      if (first) { e.preventDefault(); first.click(); }
-    }
-  });
-  // Same pointer contract as the model field's chevron: the arrow takes the
-  // pointer (for its click cursor) and forwards the press to the field.
-  provChevron.addEventListener('mousedown', (e) => {
-    e.preventDefault();
-    if (document.activeElement === provInput) renderProviderDropdown('');
-    else provInput.focus();
-  });
 
   // Show the in-flight provider-model fetch beside the Add button (counter-based so
   // overlapping debounced calls don't clear the spinner early).
@@ -3286,10 +3123,6 @@ export function mountModelTable(host, opts = {}) {
   provSel.addEventListener('change', () => {
     rememberProvider(S.currentProvider);
     S.currentProvider = provSel.value;
-    // Keep the visible combobox in step with the authority. This fires for a
-    // committed choice, for the reset when the add form opens, and for every
-    // other programmatic change, so the field can never show a stale provider.
-    syncProviderField();
     const saved = S.providerConfigs[S.currentProvider];
     urlInput.value = (saved && saved.base_url) || S.presets[S.currentProvider]?.base_url || '';
     const bridge = isBridgeProvider();
@@ -3382,21 +3215,6 @@ export function mountModelTable(host, opts = {}) {
     if (expanded) void renderSavedCredentials();
   });
 
-  // The inline model panel needs no geometry tracking. The Provider menu remains
-  // a floating combobox, so only it re-anchors on scroll and resize.
-  const repositionDropdowns = () => {
-    scheduleDropdownPosition(provDd, provInput, hideProviderDropdown);
-  };
-  const ddAway = (e) => {
-    if (!provField.contains(e.target) && !provDd.contains(e.target)) hideProviderDropdown();
-  };
-  document.addEventListener('click', ddAway);
-  document.addEventListener('scroll', repositionDropdowns, true);
-  window.addEventListener('resize', repositionDropdowns);
-  window.visualViewport?.addEventListener('resize', repositionDropdowns);
-  window.visualViewport?.addEventListener('scroll', repositionDropdowns);
-  docListeners.push(['click', ddAway]);
-
   // ── load / reload ──
   // Progressive load: show the table FRAME immediately (kept collapsed, so only
   // the slim +/advanced action row is visible) with a lightweight inline spinner
@@ -3452,10 +3270,7 @@ export function mountModelTable(host, opts = {}) {
       S.currentProvider = (cfg.provider && S.presets[cfg.provider])
         ? cfg.provider
         : (userCatalog && S.presets.webagent_catalog ? 'webagent_catalog' : '_custom');
-      // Drives both the hidden option store and the visible combobox, so the
-      // field always opens on the configured provider — WebAgent Catalog by
-      // default — instead of an empty or placeholder state.
-      syncProviderField();
+      provSel.value = S.currentProvider;
       urlInput.value = cfg.base_url || '';
       keyInput.value = cfg.api_key || '';
       S.selectedModel = inlineCatalogAdd ? '' : (cfg.model || '');
@@ -3526,20 +3341,9 @@ export function mountModelTable(host, opts = {}) {
     clearTimeout(fetchDebounce); clearTimeout(autosaveDebounce);
     subscriptionCountdownHandles.forEach(timer => clearInterval(timer));
     subscriptionCountdownHandles.clear();
-    // Cancel whichever dropdown repaint is still pending, per dropdown, since the
-    // frame handles now live in the shared WeakMap rather than one module-level var.
-    [modelDd, provDd].forEach((dd) => {
-      const pending = dropdownRafs.get(dd);
-      if (pending) { cancelAnimationFrame(pending); dropdownRafs.delete(dd); }
-    });
     closeRolesPopover?.();
     docListeners.forEach(([t, fn]) => document.removeEventListener(t, fn));
-    document.removeEventListener('scroll', repositionDropdowns, true);
-    window.removeEventListener('resize', repositionDropdowns);
-    window.visualViewport?.removeEventListener('resize', repositionDropdowns);
-    window.visualViewport?.removeEventListener('scroll', repositionDropdowns);
     modelDd.remove();
-    provDd.remove();   // portaled to body when open, so it needs removing too
     clearTimeout(credentialValidationTimer);
     bridgeComputers?.destroy();
     host.innerHTML = '';

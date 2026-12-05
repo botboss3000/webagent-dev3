@@ -31,6 +31,7 @@ body.light-mode .ac-input:focus { border-color: var(--brand); }
 .ctl-select-option { padding: 6px 9px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ctl-select-option[aria-selected="true"] { font-weight: 600; }
 .ctl-select-option.is-active { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.ctl-select-option[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 @keyframes ctl-select-in { from { opacity: 0; transform: scaleY(.9); } }
 @media (prefers-reduced-motion: reduce) { .ctl-select-panel { animation: none; } }
 

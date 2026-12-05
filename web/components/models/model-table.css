@@ -1,24 +1,9 @@
 /* The model table (model-table.js): provider and model catalog, configurator rows, saved
    models, role flags and their popover, capability hold-to-cancel, usage and loaders. */
 
-/* ── Provider dropdown and model name catalog ── */
-/* Floating provider dropdown */
-.ac-model-dropdown {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  right: 0;
-  max-height: 260px;
-  overflow-y: auto;
-  background: var(--bg-elev);
-  border: var(--border-width) solid var(--border);
-  border-radius: 0 0 6px 6px;
-  z-index: 20;
-  box-shadow: 0 8px 24px rgba(var(--shadow-rgb), 0.4);
-}
+/* ── Model name catalog ── */
 /* Persistent Model Name catalog: one normal-flow control containing the
-   capability filters, search row, and scrollable catalog. Provider remains a
-   separate popover combobox. */
+   capability filters, search row, and scrollable catalog. */
 .ac-model-catalog-control {
   overflow: hidden;
   background: var(--bg-base, var(--bg-0));
@@ -146,12 +131,6 @@
   position: relative;   /* anchor for the overlaid auto-save check */
 }
 .ac-model-cfg-control > .ac-input { flex: 1; min-width: 0; }
-/* The Provider field is a combobox wrapper rather than a bare input, so it needs
-   the same fill as `.ac-input` above. Its native <select> is retained only as the
-   hidden store of options (see the Provider row in model-table.js) and never
-   renders — the visible field is the input + chevron inside `.ac-model-search-field`. */
-.ac-model-cfg-control > .ac-model-search-field { flex: 1; min-width: 0; }
-.ac-model-provider-native { display: none; }
 .ac-subscription-auth {
   display: flex;
   flex-direction: column;
@@ -173,31 +152,6 @@
 .ac-model-search-field > .ac-input::-webkit-search-cancel-button {
   -webkit-appearance: none;
   appearance: none;
-}
-/* In-field dropdown arrow for the Provider and Model name rows. It is the SAME
-   glyph the prompt-injection rows below use (grep CHEVRON-CONSISTENCY) — the
-   16px / 1.8-stroke row chevron — rendered in the same muted ink, so every
-   chevron on this subpage matches. The glyph itself is rotated 90° below so a
-   right-pointing row chevron reads as a chevron-DOWN in the field. Centred on
-   the input; the rotation lives on the SVG, so this wrapper's centring
-   transform is untouched. It takes the pointer so it can show the click
-   cursor; the press itself is forwarded to the input in JS, which is what
-   opens the menu. */
-.ac-model-search-chevron {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--fg-muted, var(--fg-3));
-  cursor: pointer;
-  z-index: 2;
-}
-.ac-model-search-chevron svg {
-  display: block;
-  transform: rotate(90deg);
 }
 /* The advanced "Reset Usage Counters" row is built from the shared Lucide icon
    set, whose default 2px stroke is a hair heavier than the 1.8px row chevron

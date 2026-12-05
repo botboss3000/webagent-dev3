@@ -68,6 +68,7 @@ export function createSelect({label = '', options = [], value = '', disabled = f
   };
   const choose = index => {
     const option = items()[index];
+    if (option?.disabled) return;
     close(true);
     if (!option || option.value === input.value) return;
     input.value = option.value;
@@ -83,7 +84,7 @@ export function createSelect({label = '', options = [], value = '', disabled = f
     const start = typed.length === 1 ? from + 1 : Math.max(from, 0);
     for (let step = 0; step < list.length; step += 1) {
       const index = (start + step) % list.length;
-      if (list[index].textContent.trim().toLowerCase().startsWith(typed)) {
+      if (!list[index].disabled && list[index].textContent.trim().toLowerCase().startsWith(typed)) {
         if (panel) highlight(index); else choose(index);
         return;
       }
@@ -111,6 +112,7 @@ export function createSelect({label = '', options = [], value = '', disabled = f
       const row = node('div', 'ctl-select-option', option.textContent);
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', String(option.selected));
+      if (option.disabled) row.setAttribute('aria-disabled', 'true');
       row.addEventListener('pointerdown', event => event.preventDefault());
       row.addEventListener('click', event => { requestTouchVibration(event); choose(index); });
       row.addEventListener('pointermove', () => highlight(index));

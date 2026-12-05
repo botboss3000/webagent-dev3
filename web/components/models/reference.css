@@ -27,7 +27,6 @@
 .ac-model-inline-plus:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ac-model-inline-error { grid-column: 2 / 4; color: var(--danger); font-size: 11px; }
 .ac-model-inline-error:empty { display: none; }
-.ac-model-dropdown .ac-model-item[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 /* Effort slider (shared .cml-effort-* styles) inside the add form and saved-row details. */
 .ac-model-effort { grid-column: 1 / -1; min-width: 0; width: 100%; max-width: 320px; }
 .ac-model-effort[hidden] { display: none; }
