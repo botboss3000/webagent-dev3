@@ -34,7 +34,6 @@ export function mountMyModels(host, request) {
     cardText: {
       savedTitle: 'Your models',
       saved: 'Models you added with your own keys, sign-ins or paired computers. Open a row to change its name, key or capabilities. Each agent chooses its own roles on its Model page.',
-      add: 'Choose a provider and a model, give it a display name, then press + to add it to your models.',
     },
     fetchFn: async () => new Response('{}', { status: 501 }) });
   return () => { if (disposed) return; disposed = true; table.destroy(); host.replaceChildren(); };

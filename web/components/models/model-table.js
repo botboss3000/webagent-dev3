@@ -452,7 +452,7 @@ export function mountModelTable(host, opts = {}) {
     default_entry_id: S.defaultEntryId,
   });
   let fetchDebounce = null, autosaveDebounce = null;
-  let modelsBusy = 0;   // >0 while the provider's available-model list is loading (drives the + button spinner)
+  let modelsBusy = 0;   // >0 while the provider's available-model list is loading (drives the Add spinner)
   let catalogAddBusy = false;
   let modelLoadRevision = 0;
   let pendingSubscriptionRow = null;
@@ -518,9 +518,9 @@ export function mountModelTable(host, opts = {}) {
   const root = document.createElement('div');
   root.className = 'mt-root stack';
 
-  // Two shared cards: the models already chosen (`saved`), then the table for adding a
-  // new one (`table`, the configurator rows), so picking a model never reads as part of
-  // the chosen list. Each card's list keeps the `.ac-model-config` row styling.
+  // The models already chosen sit in a shared card (`saved`); the table for adding a
+  // new one (`table`, the configurator rows) follows it as its own bordered list, so
+  // picking a model never reads as part of the chosen list.
   const card = (title, hint) => {
     const el = document.createElement('section');
     el.className = 'card mt-card';
@@ -535,22 +535,18 @@ export function mountModelTable(host, opts = {}) {
     text.append(h, p); head.append(text); el.append(head);
     return el;
   };
-  // opts.cardText {savedTitle, saved, add} replaces the card wording (Account > My models).
+  // opts.cardText {savedTitle, saved} replaces the card wording (Account > My models).
   const cardText = opts.cardText || {};
   const savedCard = card(cardText.savedTitle || (catalogOnly ? 'Catalog models' : 'Models'),
     cardText.saved || (catalogOnly ? 'The models in the app catalog. Once published, every agent can use them.'
       : 'The models this agent can use. Open a row for its details and roles.'));
-  const addCard = card('Add a model', cardText.add ||
-    (catalogOnly ? 'Choose a provider and a model, give it a display name, then press + to add it to the catalog.'
-      : 'Choose a provider and a model, give it a display name, then press + to add it to this agent.'));
   const saved = document.createElement('div');
   saved.className = 'ac-list ac-model-config ac-model-saved-list';
-  addCard.classList.add('mt-add-card');
   savedCard.appendChild(saved);
+  // Holds the always-visible add-model table; hidden whole on the read-only catalog.
+  const addWrap = document.createElement('div');
 
   const table = document.createElement('div');
-  // Start expanded so the add-model form is immediately available. The + / ×
-  // control below remains the user's manual hide/show toggle.
   table.className = 'ac-list ac-model-config';
   table.style.display = 'none';
 
@@ -959,21 +955,13 @@ export function mountModelTable(host, opts = {}) {
   advToggle.type = 'button'; advToggle.className = 'ac-model-icon-btn';
   advToggle.title = 'Advanced options'; advToggle.setAttribute('aria-label', 'Advanced options');
   advToggle.innerHTML = `<i data-lucide="sliders-horizontal" class="lucide-icon" style="width:16px;height:16px;"></i>`;
-  const addToggle = document.createElement('button');
-  addToggle.type = 'button'; addToggle.className = 'ac-model-add-toggle';
-  addToggle.title = 'Add a model'; addToggle.setAttribute('aria-label', 'Add a model');
-  addToggle.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
-  // Spinner shown ON the + button while the provider's available-model list loads
-  // (the one genuinely slow fetch — it powers the "Search models…" box for adding
-  // a model). Hidden by default; CSS swaps the + glyph for it while `.loading`.
+  // Spinner beside the Add button while the provider's available-model list loads
+  // (the one genuinely slow fetch — it powers the "Search models…" box). Hidden
+  // until it carries `.loading`.
   const addSpin = document.createElement('span');
   addSpin.className = 'ac-model-add-spinner'; addSpin.setAttribute('aria-hidden', 'true');
-  addToggle.appendChild(addSpin);
+  addControl.prepend(addSpin);
   advActions.appendChild(advToggle);
-  const addActions = document.createElement('span');
-  addActions.className = 'ac-model-add-actions';
-  addActions.append(addToggle);
-  addCard.querySelector('.card-head').appendChild(addActions);
   advHead.appendChild(advActions);
   const advBody = document.createElement('div');
   advBody.className = 'ac-ability-body';
@@ -1038,10 +1026,10 @@ export function mountModelTable(host, opts = {}) {
     });
     advRow.hidden = true;
     advRow.style.display = 'none';
-    addCard.hidden = true;
+    addWrap.hidden = true;
   }
-  addCard.appendChild(table);
-  root.append(savedCard, addCard);
+  addWrap.appendChild(table);
+  root.append(savedCard, addWrap);
 
   // Status line lives INSIDE the table (as a footer row of the .ac-list) so it
   // reads as part of the model table and hides together with it while loading —
@@ -1359,11 +1347,11 @@ export function mountModelTable(host, opts = {}) {
     else provInput.focus();
   });
 
-  // Reflect the in-flight provider-model fetch on the + button (counter-based so
+  // Show the in-flight provider-model fetch beside the Add button (counter-based so
   // overlapping debounced calls don't clear the spinner early).
   function setAddBusy(on) {
     modelsBusy = Math.max(0, modelsBusy + (on ? 1 : -1));
-    addToggle.classList.toggle('loading', modelsBusy > 0);
+    addSpin.classList.toggle('loading', modelsBusy > 0);
   }
   function isSubscriptionProvider() {
     return S.currentProvider === 'openai_subscription';
@@ -3160,11 +3148,6 @@ export function mountModelTable(host, opts = {}) {
         empty.style.margin = '12px 0';
         empty.textContent = 'No models are available in your catalog yet. Add a BYO model or obtain an app entitlement to make models available to your agents.';
         saved.insertBefore(empty, advRow);
-      } else {
-        // An empty roster should never leave the user staring at only the + row.
-        // This shared renderer serves both the admin-global and per-agent tables,
-        // and also runs after deletion, so enforce the expanded composer here.
-        setCfgCollapsed(false);
       }
       if (before) _animateSavedLayout(before, enteringUids);
       return;
@@ -3398,18 +3381,6 @@ export function mountModelTable(host, opts = {}) {
     const expanded = advRow.classList.toggle('expanded');
     if (expanded) void renderSavedCredentials();
   });
-  addToggle.addEventListener('click', () => {
-    const opening = addCard.classList.contains('ac-cfg-collapsed');
-    // Available models always opens on the app picker. A prior BYO selection
-    // must not leak into the next add flow.
-    if (opening && userCatalog && provSel.value !== 'webagent_catalog') {
-      // The visible option is the authority here. Reset any prior BYO selection
-      // before the user catalog add form becomes visible.
-      provSel.value = 'webagent_catalog';
-      provSel.dispatchEvent(new Event('change'));
-    }
-    setCfgCollapsed(!opening);
-  });
 
   // The inline model panel needs no geometry tracking. The Provider menu remains
   // a floating combobox, so only it re-anchors on scroll and resize.
@@ -3426,13 +3397,6 @@ export function mountModelTable(host, opts = {}) {
   window.visualViewport?.addEventListener('scroll', repositionDropdowns);
   docListeners.push(['click', ddAway]);
 
-  // The add card shows only its heading and + while collapsed.
-  function setCfgCollapsed(collapsed) {
-    table.classList.toggle('ac-cfg-collapsed', collapsed);
-    addCard.classList.toggle('ac-cfg-collapsed', collapsed);
-    refreshAddPairHint();
-  }
-
   // ── load / reload ──
   // Progressive load: show the table FRAME immediately (kept collapsed, so only
   // the slim +/advanced action row is visible) with a lightweight inline spinner
@@ -3447,9 +3411,7 @@ export function mountModelTable(host, opts = {}) {
     // Usage can be cleared or reset between loads.
     for (const key of Object.keys(usageCache)) delete usageCache[key];
     table.style.display = '';
-    // Keep the add-model form visible while its data loads; the user can still
-    // collapse it with the + / × toggle.
-    setCfgCollapsed(false);
+    refreshAddPairHint();
     // Show skeleton immediately so the user sees structure (header + phantom rows)
     // instead of just the Advanced/+ buttons during the async fetch.
     if (skelRoot) skelRoot.style.display = '';
@@ -3548,10 +3510,7 @@ export function mountModelTable(host, opts = {}) {
       // agent's own row authoritative for that model at runtime; editing roles
       // on the inherited row still materializes a per-agent override.
       renderSaved();
-      // Always expose the add-model form on initial load, including for rosters
-      // that already have saved models. The + / × toggle still controls manual
-      // collapse and re-expansion.
-      setCfgCollapsed(false);
+      refreshAddPairHint();
       renderSubscriptionAuth();
       if (userCatalog || isSubscriptionProvider() || keyInput.value) loadModels();
     } catch (e) {
