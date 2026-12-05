@@ -23,6 +23,18 @@
   box-shadow: inset 0 -2px 0 var(--brand);
 }
 .agent-page-body { min-width: 0; }
+/* Inside the shell the content area is the one frame and the one scroller: the old tab's
+   panel padding, background and inner scroll area step out so pages are not nested twice. */
+#tab-agents.agent-page {
+  height: auto;
+  padding: 0;
+  overflow: visible;
+  background: none;
+}
+#tab-agents.agent-page .agent-detail-body {
+  padding: 0;
+  overflow: visible;
+}
 /* In the shell header the strip fills the title's place, without the row's rule and gap. */
 .content-head .agent-page-tabs {
   flex: 1 1 auto;
