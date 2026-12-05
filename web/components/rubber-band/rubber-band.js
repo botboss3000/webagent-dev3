@@ -6,8 +6,6 @@
 const CONFIG = '/config/web/rubber-band.json';
 // Averaged wheel step (px) above which a pull counts as a flick that momentum will follow.
 const MOMENTUM_PX = 8;
-// Longest a momentum tail is ignored after a wheel bounce.
-const SETTLE_MAX_MS = 600;
 
 const DEFAULTS = {
   spring: { release_ms: 350, tap_ms: 750, tap_kick_px: 24, easing: 'cubic-bezier(.34,1.56,.64,1)' },
@@ -104,7 +102,6 @@ export function overscroll(scroller, { axis = 'y', target = scroller, busy = () 
   let smooth = 0;
   let peak = 0;
   let tail = 0;
-  let settledAt = 0;
   let last = 0;
   let other = 0;
   let touching = false;
@@ -129,8 +126,8 @@ export function overscroll(scroller, { axis = 'y', target = scroller, busy = () 
     const size = Math.abs(delta);
     if (settling) {
       clearTimeout(settleTimer);
-      // A step well above the dying tail is a new flick; the tail never outlasts SETTLE_MAX_MS.
-      const fresh = size > Math.max(tail * 2, 4) || performance.now() - settledAt > SETTLE_MAX_MS;
+      // A fast step well above the dying tail is a new flick; slow tail steps never are.
+      const fresh = size >= MOMENTUM_PX && size > tail * 2;
       tail = tail * 0.6 + size * 0.4;
       if (pastEnd(delta) && !fresh) {
         settleTimer = setTimeout(() => { settling = false; }, rubberBand().wheel_settle_ms);
@@ -148,7 +145,6 @@ export function overscroll(scroller, { axis = 'y', target = scroller, busy = () 
       release();
       settling = true;
       tail = smooth;
-      settledAt = performance.now();
       settleTimer = setTimeout(() => { settling = false; }, rubberBand().wheel_settle_ms);
       return true;
     }
