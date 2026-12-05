@@ -59,7 +59,11 @@
 .broker-background strong { color: var(--fg-1); }
 .broker-advanced { margin-top: 8px; }
 .broker-advanced summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
-.broker-check {
+/* The always-visible Before release list of checks and the release, above the stage card. */
+.broker-steps { display: grid; gap: 1px; margin: 2px 0 8px; }
+.broker-steps > strong { font-weight: 600; margin-bottom: 2px; }
+.broker-idle { color: var(--fg-2); }
+.broker-check, .broker-step {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -68,7 +72,7 @@
   -webkit-touch-callout: none;
   user-select: none;
 }
-.broker-check svg { width: 12px; height: 12px; }
+.broker-check svg, .broker-step svg { width: 12px; height: 12px; }
 
 /* Phone widths: a full-width panel under the header; stage rows stack on two lines. */
 @media (max-width: 600px) {

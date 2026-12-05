@@ -62,7 +62,7 @@ export function remaining(range, elapsedSinceSnapshot) {
   return high <= 0 ? 'past normal' : minutes(Math.max(0, low)) + '–' + minutes(high) + ' min left';
 }
 
-const ICONS = {running:'loader-circle', done:'circle-check', error:'circle-alert', warning:'triangle-alert'};
+const ICONS = {running:'loader-circle', done:'circle-check', error:'circle-alert', warning:'triangle-alert', idle:'circle-dashed'};
 const LABELS = {queued:'Queued', running:'Running', needs_decision:'Needs a decision', completed:'Completed', failed:'Failed',
   stale:'Stale', cancelled:'Cancelled', uncertain:'Uncertain — needs reconciliation', interrupted:'Interrupted'};
 
@@ -130,6 +130,30 @@ function stageRows(snapshot, age, slowNow, failed = false) {
   return table;
 }
 
+// Plain words for each broker check a task can run before its release.
+const CHECK_NAMES = {check: 'Compile check', test: 'Tests', fmt: 'Format check', clippy: 'Lint check',
+  crate: 'Crate compile', ui_test: 'UI tests'};
+
+/** The always-visible Before release list: the task's checks oldest first, then its newest
+ * release, which reads Not started until finish. `hold(job)` opens a job's menu. */
+function beforeRelease(jobs, hold) {
+  const box = el('div', 'broker-steps'); box.append(el('strong', '', 'Before release'));
+  const ordered = [...jobs].sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+  const release = ordered.filter(job => job.kind !== 'check').pop() || null;
+  const steps = [...ordered.filter(job => job.kind === 'check').map(job => [job, CHECK_NAMES[job.check] || job.check || 'Check']), [release, 'Release']];
+  for (const [job, name] of steps) {
+    const row = el('div', 'broker-step');
+    const seconds = job?.snapshot?.job_seconds;
+    const state = el('span', 'broker-normal');
+    if (job) state.append(el('span', statusClass(job.status), LABELS[job.status] || job.status), seconds != null ? ' · ' + minutes(seconds) + ' min' : '');
+    else state.textContent = 'Not started';
+    row.append(icon(job ? taskIcon(job) : 'idle'), el('span', '', name + (job ? ' ' + job.job_id.slice(0, 8) : '')), state);
+    if (job) pressable(row, () => {}, () => hold(job));
+    box.append(row);
+  }
+  return box;
+}
+
 /** One task's card: its newest build (or newest job) with stages and Background, and the
  * other jobs under Advanced. `hold(job)` opens a job's menu on long-press; `pageLink` adds a
  * link to the job on the Builds page; `inline` renders it inside a
@@ -169,7 +193,7 @@ export function renderCard(task, detail, hold = () => {}, {pageLink = false, inl
     job.append(bg);
   }
   const stale = el('p', 'broker-stale'); job.append(stale);
-  box.append(job);
+  box.append(beforeRelease(jobs, hold), job);
   if (checks.length) {
     const advanced = el('details', 'broker-advanced'); advanced.append(el('summary', '', 'Advanced · ' + checks.length + ' more job' + (checks.length === 1 ? '' : 's')));
     for (const other of checks) {

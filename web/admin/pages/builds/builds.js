@@ -157,6 +157,53 @@ function jobSeconds(job) {
   return Math.max(0, (Number.isFinite(job.finished_at) ? job.finished_at : Date.now() / 1000) - start);
 }
 
+// Plain words for each broker check a task can run before its release.
+const CHECK_NAMES = {check: 'Compile check', test: 'Tests', fmt: 'Format check', clippy: 'Lint check',
+  crate: 'Crate compile', ui_test: 'UI tests'};
+const isCheckJob = job => Boolean(job.check) || job.kind === 'check' || job.operation === 'check';
+// The steps a task ran before release, oldest first, then its newest release (null until finish).
+function preReleaseSteps(jobs) {
+  const ordered = [...jobs].sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+  const release = ordered.filter(job => !isCheckJob(job)).pop() || null;
+  return [...ordered.filter(isCheckJob).map(job => ({job, name: CHECK_NAMES[job.check] || phaseLabel(job.check || 'check')})),
+    {job: release, name: 'Release'}];
+}
+
+// The always-visible Before release list of a task card: each check, then the release.
+function beforeRelease(jobs) {
+  const box = document.createElement('div');
+  box.className = 'tp-steps';
+  const title = document.createElement('h4');
+  title.textContent = 'Before release';
+  box.append(title);
+  for (const {job, name} of preReleaseSteps(jobs)) {
+    const tone = job ? stateFor(job).tone : 'idle';
+    const row = document.createElement('div');
+    row.className = 'tp-step';
+    row.dataset.tone = tone;
+    const glyph = document.createElement('span');
+    glyph.className = 'tp-step-glyph';
+    glyph.setAttribute('aria-hidden', 'true');
+    glyph.textContent = tone === 'success' ? '✓' : tone === 'danger' ? '!' : tone === 'idle' ? '○' : '●';
+    const label = document.createElement('span');
+    label.className = 'tp-step-name';
+    label.textContent = name;
+    const id = document.createElement('span');
+    id.className = 'tp-step-id';
+    id.textContent = job ? String(job.job_id || '').slice(0, 8) : '';
+    const state = document.createElement('span');
+    state.className = 'tp-step-state';
+    state.textContent = job ? LABELS[job.status] || job.status : 'Not started';
+    const seconds = job ? jobSeconds(job) : null;
+    const time = document.createElement('span');
+    time.className = 'tp-step-time';
+    time.textContent = seconds == null ? '—' : minutes(seconds) + ' min';
+    row.append(glyph, label, id, state, time);
+    box.append(row);
+  }
+  return box;
+}
+
 export function mountBuilds(panel, onStatus = () => {}) {
   let stopped = false;
   let loading = false;
@@ -691,6 +738,7 @@ export function mountBuilds(panel, onStatus = () => {}) {
     counter.className = 'tp-counter';
     if (!live) counter.textContent = 'finished in ' + minutes(elapsedNow()) + ' min';
     card.append(counter);
+    card.append(beforeRelease(group.jobs));
     const slowRows = [];
     if (jobSnapshot.finished_stages || jobSnapshot.running_stages || jobSnapshot.upcoming_stages) {
       card.append(stageTable(jobSnapshot, live ? ageNow() : 0, FAILED.includes(main.status), slowRows));

@@ -264,6 +264,26 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .tp-job[data-tone=danger] .tp-job-state{color:var(--danger)}
 /* The job time is muted. */
 #tab-builds .tp-job-time{color:var(--fg-3)}
+/* The Before release list of checks and the release sits above the stage table. */
+#tab-builds .tp-steps{display:grid;margin:8px 0 4px}
+/* The Before release heading is small and muted like the stage table heading. */
+#tab-builds .tp-steps h4{margin:0 0 4px;font-size:.7rem;font-weight:600;color:var(--fg-3);text-transform:uppercase;letter-spacing:.03em}
+/* Each step is one row of glyph, name, job id, state and time. */
+#tab-builds .tp-step{display:grid;grid-template-columns:1.2em minmax(0,1fr) auto auto 4.6em;gap:8px;align-items:baseline;padding:3px 0;border-bottom:var(--border-width) solid var(--border-soft);font-variant-numeric:tabular-nums}
+/* The step name wraps rather than overflowing. */
+#tab-builds .tp-step-name{min-width:0;overflow-wrap:anywhere}
+/* The step job id and time are muted. */
+#tab-builds .tp-step-id,#tab-builds .tp-step-time{color:var(--fg-3)}
+/* The step time aligns right. */
+#tab-builds .tp-step-time{text-align:right}
+/* A passed step is green. */
+#tab-builds .tp-step[data-tone=success] :is(.tp-step-glyph,.tp-step-state){color:var(--success)}
+/* A failed step is red. */
+#tab-builds .tp-step[data-tone=danger] :is(.tp-step-glyph,.tp-step-state){color:var(--danger)}
+/* A running step uses the accent colour. */
+#tab-builds .tp-step[data-tone=progress] :is(.tp-step-glyph,.tp-step-state){color:var(--accent)}
+/* A release not started yet is muted. */
+#tab-builds .tp-step[data-tone=idle]{color:var(--fg-3)}
 
 /* The toolbar wraps onto more lines instead of widening the page. */
 #tab-builds .build-toolbar{flex-wrap:wrap;overflow-x:visible}
@@ -348,5 +368,7 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
   #tab-builds .tp-normal{display:none}
   #tab-builds .tp-job{grid-template-columns:minmax(0,1fr) auto}
   #tab-builds .tp-job-kind,#tab-builds .tp-job-time{display:none}
+  #tab-builds .tp-step{grid-template-columns:1.2em minmax(0,1fr) auto auto}
+  #tab-builds .tp-step-id{display:none}
   #tab-builds .build-card.task-panel{padding:12px}
 }
