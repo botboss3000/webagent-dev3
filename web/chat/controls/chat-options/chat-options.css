@@ -1,0 +1,97 @@
+/* Chat options: the composer button that shows the agent's avatar (or a configured icon) and the
+   panel of rows it opens, with a drill-in list under a Back button. */
+
+.composer-btn-chat-options .agent-placeholder-avatar { pointer-events: none; }
+
+.chat-options-panel {
+  display: grid;
+  padding: 4px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.chat-options-view { display: grid; gap: 2px; min-width: 0; }
+
+.chat-options-row,
+.chat-options-back,
+.chat-options-list button {
+  appearance: none;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* One panel row: icon, label, the current value and a chevron when it opens a list. */
+.chat-options-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 10px;
+  text-align: left;
+}
+.chat-options-row-icon { display: grid; place-items: center; flex: none; width: 20px; color: var(--fg-2); }
+.chat-options-row-label { flex: 1; min-width: 0; font-weight: 500; }
+.chat-options-row-value {
+  min-width: 0;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-3);
+  font-size: 0.9em;
+}
+.chat-options-row-chevron { display: grid; flex: none; color: var(--fg-3); }
+
+@media (hover: hover) {
+  .chat-options-row:hover,
+  .chat-options-back:hover,
+  .chat-options-list button:hover:not(:disabled) { background: var(--bg-tint); }
+}
+.chat-options-row:focus-visible,
+.chat-options-back:focus-visible,
+.chat-options-list button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* A drilled-in view's heading: Back and the row's name. */
+.chat-options-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 4px 2px;
+  font-weight: 600;
+  border-bottom: var(--border-width) solid var(--border-soft);
+}
+.chat-options-back { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%; }
+.chat-options-back svg { transform: rotate(180deg); }
+
+/* The choices of a drilled-in view; the chosen one carries a tick. */
+.chat-options-list {
+  list-style: none;
+  margin: 0;
+  padding: 2px 0 0;
+  display: grid;
+  gap: 2px;
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
+}
+.chat-options-list button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  text-align: left;
+}
+.chat-options-list button:disabled { opacity: 0.5; cursor: default; }
+.chat-options-list .option-name { font-weight: 500; overflow-wrap: anywhere; }
+.chat-options-list .option-note { color: var(--fg-3); font-size: 0.85em; overflow-wrap: anywhere; }
+.chat-options-list .option-note:empty { display: none; }
+.chat-options-list [aria-selected="true"] .option-name::after { content: ' ✓'; color: var(--accent); }
+.chat-options-list .is-confirm { background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.chat-options-list .is-confirm .option-note { color: var(--danger); }

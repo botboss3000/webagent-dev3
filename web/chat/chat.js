@@ -272,6 +272,9 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   const agentId = mountAgent || 'shared_default';
   const request = transport?.request || api;
   const meta = agentMeta || await agentIdentity(request, agentId);
+  // The Chat options button shows this agent's avatar; one mounted later reads it from the host.
+  host.chatAgentMeta = meta;
+  for (const button of host.querySelectorAll('.composer-btn-chat-options')) button.showAgent?.(meta);
   const attach = (chosen) => {
     // Keep the open session in the address bar, as the legacy app did, so a reload restores it.
     if (window.self === window.top) try {

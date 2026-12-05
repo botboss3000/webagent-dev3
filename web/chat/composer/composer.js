@@ -12,6 +12,8 @@ const CONTROLS = {
   input: () => import('../controls/input/input.js'),
   attach: () => import('../controls/attach/attach.js'),
   mode: () => import('../controls/mode/mode.js'),
+  models: () => import('../controls/models/models.js'),
+  'chat-options': () => import('../controls/chat-options/chat-options.js'),
   'context-summary': () => import('../controls/context-summary/context-summary.js'),
   stop: () => import('../controls/stop/stop.js'),
   mic: () => import('../controls/mic/mic.js'),
@@ -21,11 +23,11 @@ const CONTROLS = {
 // The layout used when chat-footer.json cannot be read, so the composer never disappears:
 // the field beside its buttons when idle, the field above them when active.
 const BUILT_IN = {
-  idle: { rows: { '1': { left: ['attach'], center: ['input'], right: ['stop', 'mic', 'send'] } } },
+  idle: { rows: { '1': { left: ['chat-options'], center: ['input'], right: ['stop', 'mic', 'send'] } } },
   active: {
     rows: {
       '1': { left: [], center: ['input'], right: [] },
-      '2': { left: ['attach'], center: [], right: ['stop', 'mic', 'send'] },
+      '2': { left: ['chat-options'], center: [], right: ['stop', 'mic', 'send'] },
     },
   },
 };

@@ -7,6 +7,7 @@
 
 import { icon } from '../../../components/icon/icon.js';
 import { openPopover } from '../../../components/popover/popover.js';
+import { optionList, optionRow } from '../chat-options/panel.js';
 
 const CSS = new URL('./mode.css', import.meta.url).href;
 
@@ -96,6 +97,47 @@ document.addEventListener('chat:session', (event) => {
     void load(live).then(() => paint(live)).catch(() => {});
   }
 });
+
+/** The Chat options row: the current mode; a tap lists the permitted modes under Back. */
+export async function panelItem(context) {
+  const state = await context.state().catch(() => null);
+  if (!state?.execution_modes?.length || !context.client?.mode) return null;
+  return optionRow({
+    glyph: icon('shield', 18),
+    label: 'Mode',
+    value: label(state),
+    chevron: true,
+    onClick: () => {
+      let confirming = '';
+      const list = optionList(state.execution_modes.map((mode) => ({
+        id: mode.id,
+        name: mode.label,
+        note: mode.description || '',
+        selected: mode.id === state.mode.execution_mode,
+      })), async (choice, button) => {
+        // Entering Auto needs a second press, as the bar's mode list asks.
+        const confirmation = choice.id === 'auto' && state.confirm_auto_mode !== false;
+        if (confirmation && confirming !== choice.id) {
+          confirming = choice.id;
+          button.classList.add('is-confirm');
+          button.querySelector('.option-note').textContent = 'Press again to confirm this mode.';
+          return;
+        }
+        try {
+          await context.client.mode(context.session, { mode: choice.id, expected_revision: state.mode.revision, confirm_write: confirmation });
+        } catch (error) {
+          context.note(error.message);
+        }
+        context.invalidate();
+        const fresh = await context.state().catch(() => null);
+        if (fresh) cache = { session: context.session, state: fresh };
+        for (const live of document.querySelectorAll('.composer-btn-mode')) paint(live);
+        await context.back();
+      });
+      context.push('Mode', list);
+    },
+  });
+}
 
 export function create() {
   if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: CSS }));

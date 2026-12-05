@@ -1,0 +1,125 @@
+// The Chat options panel: a popover of rows that other controls supply (their panelItem()), able
+// to drill into one row's list (a view with Back) and return. The Chat options button and the
+// Models bar button both open it. Rows read the open session's controls once per open through
+// context.state(), so several rows share one request.
+
+import { icon } from '../../../components/icon/icon.js';
+import { openPopover } from '../../../components/popover/popover.js';
+
+const CSS = new URL('./chat-options.css', import.meta.url).href;
+if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: CSS }));
+
+/** One panel row: an icon, a label, the current value and a chevron when it opens a list. */
+export function optionRow({ glyph = '', label, value = '', chevron = false, onClick }) {
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = 'chat-options-row';
+  row.innerHTML = '<span class="chat-options-row-icon"></span><span class="chat-options-row-label"></span><span class="chat-options-row-value"></span>';
+  row.querySelector('.chat-options-row-icon').innerHTML = glyph;
+  row.querySelector('.chat-options-row-label').textContent = label;
+  row.querySelector('.chat-options-row-value').textContent = value;
+  if (chevron) row.insertAdjacentHTML('beforeend', `<span class="chat-options-row-chevron">${icon('chevron', 14)}</span>`);
+  row.addEventListener('click', onClick);
+  return row;
+}
+
+/** A list of choices for a drilled-in view: each has a name, an optional note and a selected mark. */
+export function optionList(choices, pick) {
+  const list = document.createElement('ul');
+  list.className = 'chat-options-list';
+  list.setAttribute('role', 'listbox');
+  for (const choice of choices) {
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.choice = choice.id;
+    button.disabled = choice.disabled === true;
+    button.setAttribute('role', 'option');
+    button.setAttribute('aria-selected', String(choice.selected === true));
+    button.innerHTML = '<span class="option-name"></span><span class="option-note"></span>';
+    button.querySelector('.option-name').textContent = choice.name;
+    button.querySelector('.option-note').textContent = choice.note || '';
+    button.addEventListener('click', () => pick(choice, button));
+    item.append(button);
+    list.append(item);
+  }
+  return list;
+}
+
+/* Opens the panel beside `anchor`. `build(context)` returns the root view's rows (nodes, or
+   null for a row that has nothing to show); an empty root opens nothing. */
+export async function openOptionsPanel({ anchor, label, build, onClose = () => {} }) {
+  const host = anchor.closest('#composer') || anchor.parentElement;
+  const surface = anchor.closest('[data-session]');
+  const content = document.createElement('div');
+  content.className = 'chat-options-panel';
+  let state = null;
+  let popover = null;
+  const context = {
+    anchor,
+    surface,
+    client: surface?.chatClient || null,
+    session: surface?.dataset.session || '',
+    // The session's controls (GET /sessions/{id}/controls), read once until invalidated.
+    state() {
+      state ||= context.client && context.session
+        ? context.client.controls(context.session).catch((error) => { state = null; throw error; })
+        : Promise.resolve(null);
+      return state;
+    },
+    invalidate() { state = null; },
+    // Shows one row's list in place of the root, under a Back button.
+    push(title, body) {
+      const head = document.createElement('div');
+      head.className = 'chat-options-head';
+      const back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'chat-options-back';
+      back.setAttribute('aria-label', 'Back');
+      back.innerHTML = icon('chevron', 16);
+      back.addEventListener('click', () => void context.back());
+      const name = document.createElement('span');
+      name.textContent = title;
+      head.append(back, name);
+      const view = document.createElement('div');
+      view.className = 'chat-options-view';
+      view.append(head, body);
+      content.replaceChildren(view);
+    },
+    back: () => showRoot(),
+    close: () => popover?.close(),
+    note(message) {
+      (surface || anchor).dispatchEvent(new CustomEvent('chat:note', { bubbles: true, detail: { message } }));
+    },
+  };
+  async function showRoot() {
+    const rows = (await build(context)).filter(Boolean);
+    const view = document.createElement('div');
+    view.className = 'chat-options-view';
+    view.append(...rows);
+    content.replaceChildren(view);
+    return rows.length;
+  }
+  // The open panel holds the composer active, so a tap on an idle bar settles into its active
+  // shape first; the panel opens once that glide ends, beside where the button came to rest.
+  host.setAttribute('data-hold-active', '');
+  const release = () => host.removeAttribute('data-hold-active');
+  let shown = 0;
+  try {
+    shown = await showRoot();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await Promise.all(host.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => {})));
+  } catch (error) {
+    release();
+    throw error;
+  }
+  if (!shown || !anchor.isConnected) {
+    release();
+    return null;
+  }
+  popover = openPopover({
+    anchor, content, label, role: 'dialog', width: 288,
+    onClose: () => { release(); onClose(); },
+  });
+  return popover;
+}
