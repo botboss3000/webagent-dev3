@@ -252,7 +252,8 @@ fn event(
         "model_usage" => (
             "model_usage",
             json!({"input_tokens":item["input_tokens"],"cached_input_tokens":item["cached_input_tokens"],
-                "cache_write_tokens":item["cache_write_tokens"],"matched_bytes":item["matched_bytes"],
+                "cache_write_tokens":item["cache_write_tokens"],"output_tokens":item["output_tokens"],
+                "limits":webagent_usage::limits(&item["limits"]),"matched_bytes":item["matched_bytes"],
                 "sent_bytes":item["sent_bytes"],"first_change":item["first_change"],
                 "first_change_entry":item["first_change_entry"]}),
         ),
@@ -489,7 +490,8 @@ impl Store {
             // Same categories as the page's activityRows: one tool per call id, one update per message.
             let (mut tools, mut updates, mut compactions, mut retries) = (HashSet::new(), 0, 0, 0);
             // Model calls and their summed input and cache reads, for the group's cache share.
-            let (mut models, mut input, mut cached) = (0, 0, 0);
+            let (mut models, mut input, mut cached, mut output) = (0, 0, 0, 0);
+            let mut limits = Value::Null;
             // A sub agent start is one sub agent, not another tool in the group's tool count.
             let mut subagents = HashSet::new();
             // Whether the group's latest row is a scheduled retry, so its label can say so before
@@ -520,6 +522,10 @@ impl Store {
                         models += 1;
                         input += item["input_tokens"].as_u64().unwrap_or(0);
                         cached += item["cached_input_tokens"].as_u64().unwrap_or(0);
+                        output += item["output_tokens"].as_u64().unwrap_or(0);
+                        if item["limits"].is_object() {
+                            limits = webagent_usage::limits(&item["limits"]);
+                        }
                     }
                     _ => {}
                 }
@@ -531,7 +537,7 @@ impl Store {
             }
             let summary = json!({"id":format!("activity:{run}:{}",g.anchor),"run_id":run,"boundary_item_id":g.anchor,"first_seq":g.first,"last_seq":g.last,
                 "boundary_quality":if g.recorded.is_some(){"recorded"}else{"legacy_unverified"},
-                "retrying":retrying,"cache":{"input":input,"cached":cached},
+                "retrying":retrying,"cache":{"input":input,"cached":cached,"output":output,"limits":limits},
                 "counts":{"tools":tools.len(),"subagents":subagents.len(),"updates":updates,"responses":0,"modes":0,"compactions":compactions,"retries":retries,"models":models}});
             if seal {
                 sealed.push((g, summary.clone()));
