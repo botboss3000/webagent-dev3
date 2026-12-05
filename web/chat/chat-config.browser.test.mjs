@@ -189,6 +189,45 @@ test('an agent with no overlay gets the app\'s own bubble paint, never an error'
   });
 });
 
+test('redrawing the same session keeps unchanged rows and a panel being typed in', async () => {
+  await withPage({ width: 390, height: 844 }, async (page, requests, errors) => {
+    await mount(page, 'mobile', 'fixture-a');
+    const result = await page.evaluate(() => {
+      const panel = document.querySelector('#chat-panel');
+      const host = panel.querySelector('#chat-messages');
+      const list = host.querySelector('.chat-messages-inner') || host;
+      panel.dataset.session = 's1';
+      host.showTranscript([
+        { id: 'm1', role: 'user', content: 'hello', seq: 1 },
+        { id: 'm2', role: 'assistant', content: 'hi there', seq: 2 },
+        { id: 'm3', role: 'assistant', content: 'undone soon', seq: 3 },
+      ]);
+      const card = document.createElement('div');
+      card.className = 'chat-panel-card';
+      card.dataset.componentId = 'c1';
+      const field = document.createElement('textarea');
+      card.append(field);
+      list.append(card);
+      field.focus();
+      field.value = 'half typed';
+      const row = (id) => list.querySelector(`[data-public-id="${id}"]`);
+      const [m1, m2] = [row('m1'), row('m2')];
+      host.showTranscript([
+        { id: 'm1', role: 'user', content: 'hello', seq: 1 },
+        { id: 'm2', role: 'assistant', content: 'hi there, edited', seq: 2 },
+        { id: 'm4', role: 'assistant', content: 'new', seq: 4 },
+      ]);
+      return {
+        keptUnchanged: row('m1') === m1, replacedChanged: Boolean(row('m2')) && row('m2') !== m2,
+        removed: !row('m3'), added: Boolean(row('m4')), cardKept: card.isConnected,
+        value: field.value, focused: document.activeElement === field,
+      };
+    });
+    assert.deepEqual(result, { keptUnchanged: true, replacedChanged: true, removed: true, added: true, cardKept: true, value: 'half typed', focused: true });
+    assert.deepEqual(errors, [], JSON.stringify(requests.filter((entry) => entry.missing)));
+  });
+});
+
 test('every file the mount reads is asked with its profile', async () => {
   await withPage({ width: 1200, height: 800 }, async (page, requests) => {
     await mount(page, 'desktop', 'fixture-a');

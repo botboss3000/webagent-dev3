@@ -20,6 +20,8 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
   // chat's first seq (from the server). Set before the first draw, so the transcript knows at
   // once whether older messages wait on the server.
   let loaded = null;
+  // A chat paused while unused keeps its drawn state here, so resumeIdle() only catches up.
+  let paused = null;
   /** Records the loaded part from an answer's messages and first_seq (0 when it has none). */
   function holdLoaded(id, messages, firstSeq, historyRevision) {
     const seqs = (messages || []).map((item) => item.seq).filter(Number.isSafeInteger);
@@ -39,7 +41,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
   function disconnect() {
     ++epoch;
     if (current && current.retry !== null) clearTimeoutFn(current.retry);
-    current = null; loaded = null;
+    current = null; loaded = null; paused = null;
     administratorNotices.stop(); source?.close(); source = null; setConnecting(false);
   }
   // Tells the chat elements the newest activity seq, or that the stream reconnected, so activity
@@ -184,7 +186,32 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     administratorNotices.start(id);
     // Opening counts as a visit for the experimental keep-alive; reconnects do not.
     void request('/sessions/' + encodeURIComponent(id) + '/visit', 'POST', {}).catch(() => {});
-    const streamUrl='/api/v3/sessions/' + encodeURIComponent(id) + '/events?after=' + state.last;
+    connect(state);
+  }
+  /** Closes the stream of an unused chat but keeps what it has drawn, for resumeIdle(). */
+  function pauseIdle() {
+    const state = current, hold = loaded;
+    disconnect();
+    if (state) paused = {state, hold};
+  }
+  /** Resumes a paused chat without redrawing it: the stream reopens after the last delivered
+   *  message and recover() fetches only what changed while paused (a rewritten history still
+   *  reopens through metadataChanged). False when nothing is paused; the caller then opens. */
+  function resumeIdle() {
+    if (!paused) return false;
+    const {state, hold} = paused;
+    paused = null;
+    state.epoch = epoch; state.retry = null; state.failures = 0; state.runCursor = null;
+    current = state; loaded = hold;
+    administratorNotices.start(state.id);
+    connect(state);
+    void recover(state);
+    return true;
+  }
+  /** Opens the live stream after `state.last` and wires its events to the state's callbacks. */
+  function connect(state) {
+    const {metadataChanged, lookChanged} = state;
+    const streamUrl='/api/v3/sessions/' + encodeURIComponent(state.id) + '/events?after=' + state.last;
     source = createStream ? createStream(streamUrl) : new EventSourceClass(streamUrl);
     setConnecting(true);
     source.addEventListener('queue_updated', () => { if (valid(state)) void recover(state); });
@@ -234,7 +261,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     return messages;
   }
   return {
-    open, disconnect, updateRuns, older,
+    open, disconnect, pauseIdle, resumeIdle, updateRuns, older,
     /** Whether the open session has messages older than the loaded part, on the server. */
     hasOlder: (id) => olderWaiting(id),
     /** The open session's newest message seq, as the stream and snapshots delivered it. */

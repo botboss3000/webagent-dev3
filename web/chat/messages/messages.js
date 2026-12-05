@@ -78,12 +78,19 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
   const answers = createAnswerFilter();
   let similarity = 0;
   const place = () => placeCards(list, () => scroll.windowing.hasEarlier());
-  // Draws one message into its place; used by the window for each row it brings in.
+  // Each drawn row's message as JSON, so a redraw keeps a row whose message did not change.
+  const drawnAs = new WeakMap();
+  // During a same-session redraw, the existing rows the window kept as they were.
+  let kept = null;
+  // Draws one message into its place, keeping its row when the message is unchanged; used by the window for each row it brings in.
   const draw = (message) => {
     if (!shown(message) || answers.hides(message)) return;
+    const existing = rowFor(list, message.id);
+    const drawn = JSON.stringify(message);
+    if (existing && drawnAs.get(existing) === drawn) { kept?.add(existing); return; }
     const row = createRow(message);
     if (!row) return;
-    const existing = rowFor(list, message.id);
+    drawnAs.set(row, drawn);
     if (existing) existing.replaceWith(row);
     else insertRow(list, row);
   };
@@ -102,19 +109,27 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
   });
   host.disposeScroll = () => { scroll.destroy(); stopZoom(); host.stopGutterClock?.(); };
   host.showTranscript = (messages) => {
-    scroll.anchor.reset();
     const session = host.closest('[data-session]')?.dataset.session || null;
-    // Redrawing the same session (resuming after a pause, a reopen) keeps its panel cards, so a
-    // half-filled answer survives and the field being typed in gets its focus back.
+    // Redrawing the same session (a reopen after undo or a rewritten history) patches it: rows
+    // whose message is unchanged, panel cards and activity groups stay with their scroll place
+    // and focus; changed rows are redrawn and rows no longer in the window removed.
     const same = Boolean(session) && host.dataset.transcriptSession === session;
     const focused = same ? document.activeElement : null;
-    for (const node of [...list.children]) if (!(same && node.dataset.componentId)) node.remove();
+    if (!same) { scroll.anchor.reset(); list.replaceChildren(); }
+    else list.querySelectorAll(':scope > .chat-transcript-status').forEach((node) => node.remove());
+    const before = [...list.children].filter((node) => node.dataset.publicId);
     host.dataset.transcriptSession = session || '';
+    kept = new Set();
     const landing = scroll.windowing.open(session, messages.filter(shown));
+    const stale = before.filter((node) => node.isConnected && !kept.has(node));
+    kept = null;
+    stale.forEach((node) => node.remove());
+    if (stale.length) host.onBatch?.();
     host.dataset.transcript = 'session';
     place();
+    // Moving a panel card into place blurs the field typed in; give it its focus back.
     if (focused && focused !== document.activeElement && list.contains(focused)) focused.focus({ preventScroll: true });
-    if (landing) scroll.windowing.land(landing);
+    if (landing && !same) scroll.windowing.land(landing);
     else scroll.anchor.changed();
   };
   host.addMessage = (message) => {
@@ -125,6 +140,7 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     const existing = rowFor(list, message.id);
     const row = createRow(message);
     if (!row) { existing?.remove(); return; }
+    drawnAs.set(row, JSON.stringify(message));
     if (existing) existing.replaceWith(row);
     else insertRow(list, row);
     place();

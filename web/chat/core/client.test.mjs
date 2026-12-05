@@ -206,3 +206,32 @@ test('Refresh message reads one message by seq, and undo uses the stream last se
     assert.equal(client.lastSeq('s2'), 0);
   } finally { client.disconnect(); }
 });
+
+test('resuming a paused chat catches up from its last message without redrawing or a visit', async () => {
+  const calls = [], streams = [], rendered = [], published = [];
+  const request = async (path) => {
+    calls.push(path);
+    if (path.endsWith('/visit') || path.endsWith('/administrator/notices')) return {};
+    if (path.includes('since=7')) return { session: { history_revision: 3 }, messages: [{ id: 'm8', seq: 8 }], last_seq: 8, runs: [] };
+    return { session: { history_revision: 3 }, messages: [{ id: 'm1', seq: 7 }], last_seq: 7, runs: [] };
+  };
+  const createStream = (url) => { streams.push(url); return { addEventListener() {}, close() {} }; };
+  const client = createChatClient({ request, note() {}, createStream, EventSourceClass: class {}, cacheUser: () => '' });
+  try {
+    await client.open('s1', (data) => rendered.push(data), (item) => { published.push(item.id); return true; });
+    assert.equal(client.resumeIdle(), false, 'nothing is paused yet');
+    client.pauseIdle();
+    assert.equal(client.lastSeq('s1'), 0, 'a paused chat holds no open connection');
+    calls.length = 0;
+    assert.equal(client.resumeIdle(), true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(calls.filter((path) => path.startsWith('/sessions/s1?')), ['/sessions/s1?since=7&history_revision=3&tail=1']);
+    assert.equal(calls.some((path) => path.endsWith('/visit')), false, 'resuming is not a visit');
+    assert.equal(streams.at(-1), '/api/v3/sessions/s1/events?after=7');
+    assert.equal(rendered.length, 1, 'the transcript was drawn once, on open');
+    assert.deepEqual(published, ['m8']);
+    assert.equal(client.lastSeq('s1'), 8);
+    client.disconnect();
+    assert.equal(client.resumeIdle(), false, 'a closed chat is opened, not resumed');
+  } finally { client.disconnect(); }
+});
