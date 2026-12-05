@@ -242,7 +242,7 @@ async fn credentials(
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
 ) -> Api {
-    vault::list(&app.models_runtime(), identity, id)
+    vault::list(&app.models_runtime(), identity, Some(id))
         .await
         .map_err(Into::into)
 }
@@ -252,7 +252,7 @@ async fn credential_save(
     Path(id): Path<String>,
     Json(body): Json<Save>,
 ) -> Api {
-    vault::save(&app.models_runtime(), identity, id, body)
+    vault::save(&app.models_runtime(), identity, Some(id), body)
         .await
         .map_err(Into::into)
 }
@@ -262,7 +262,7 @@ async fn credential_load(
     Path(id): Path<String>,
     Json(body): Json<Label>,
 ) -> Api {
-    vault::load(&app.models_runtime(), identity, id, body)
+    vault::load(&app.models_runtime(), identity, Some(id), body)
         .await
         .map_err(Into::into)
 }
@@ -272,7 +272,7 @@ async fn credential_delete(
     Path(id): Path<String>,
     Json(body): Json<Label>,
 ) -> Api {
-    vault::delete(&app.models_runtime(), identity, id, body)
+    vault::delete(&app.models_runtime(), identity, Some(id), body)
         .await
         .map_err(Into::into)
 }

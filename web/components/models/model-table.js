@@ -1558,7 +1558,8 @@ export function mountModelTable(host, opts = {}) {
     const keyless = subscription || bridge || isRelayProvider();
     urlRow.style.display = keyless ? 'none' : '';
     keyRow.style.display = keyless ? 'none' : '';
-    savedKeyRow.style.display = keyless ? 'none' : '';
+    // No named-key library on this page (for example the admin Model Catalog): hide the row.
+    savedKeyRow.style.display = keyless || !adapter.listCredentials ? 'none' : '';
     subscriptionRow.style.display = subscription ? '' : 'none';
     if (!subscription) {
       clearSubscriptionCountdown(subscriptionState);
@@ -2540,7 +2541,7 @@ export function mountModelTable(host, opts = {}) {
       creditBox.append(select, rates); body.appendChild(creditBox);
     }
 
-    if (typeof adapter.canDeleteCredential === 'function' && adapter.canDeleteCredential(p)) {
+    if (typeof adapter.canDeleteConnectionKey === 'function' && adapter.canDeleteConnectionKey(p)) {
       const credentialRow = document.createElement('div'); credentialRow.className = 'model-credential-row';
       const credentialState = document.createElement('span');
       credentialState.className = `model-credential-state ${p.credential_configured ? 'is-configured' : 'is-missing'}`;
@@ -2554,7 +2555,7 @@ export function mountModelTable(host, opts = {}) {
         if (!window.confirm(`Remove the stored credential for ${rowDisplayName(p) === '—' ? 'this model' : rowDisplayName(p)}?`)) return;
         removeCredential.disabled = true;
         try {
-          await adapter.deleteCredential(p);
+          await adapter.deleteConnectionKey(p);
           renderSaved();
         } catch (error) {
           removeCredential.disabled = false;

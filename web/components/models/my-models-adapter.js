@@ -109,8 +109,14 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
       return m ? { ...(m.context ? { context: m.context } : {}), ...(m.max_output ? { max_output: m.max_output } : {}) } : {};
     },
     fetchModelUsage: async () => null,
-    canDeleteCredential: p => !!p.connection_id && !isBridge(p.provider) && p.provider !== 'openai_subscription',
-    deleteCredential: async p => { await guarded(() => request(path(p.connection_id) + '/key', 'DELETE')); await read(); p.credential_configured = false; },
+    // A connection's own stored key (the row's "Remove credential" button).
+    canDeleteConnectionKey: p => !!p.connection_id && !isBridge(p.provider) && p.provider !== 'openai_subscription',
+    deleteConnectionKey: async p => { await guarded(() => request(path(p.connection_id) + '/key', 'DELETE')); await read(); p.credential_configured = false; },
+    // Named API keys (the Saved key row) live in the caller's own vault; values come back only to them.
+    listCredentials: () => request('/models/me/credentials'),
+    loadCredential: label => request('/models/me/credentials/load', 'POST', { label }),
+    saveCredential: ({ label, provider, base_url, api_key }) => request('/models/me/credentials', 'PUT', { label, provider, base_url, api_key }),
+    deleteCredential: label => request('/models/me/credentials', 'DELETE', { label }),
     bridgeClients: () => request('/models/bridge/clients'),
     pairBridge: () => request('/models/bridge/pairing', 'POST'),
     revokeBridgeClient: id => request('/models/bridge/clients/' + encodeURIComponent(id), 'DELETE'),

@@ -393,6 +393,8 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/models/me/catalog/entries/{entry}"),
     read("/api/v3/models/me/catalog"),
     none("/api/v3/models/me/models"),
+    none("/api/v3/models/me/credentials"),
+    none("/api/v3/models/me/credentials/load"),
     read("/api/v3/models/providers"),
     read("/api/v3/modules/{id}/assets/{asset}"),
     none("/api/v3/modules/{id}/call"),

@@ -52,13 +52,17 @@ fn public(record: &Value) -> Value {
 fn not_found() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Saved key not found".into())
 }
-// The vault is reached through an agent the caller manages; each user sees only their own keys.
+// The vault lives in the caller's own models.db; each user sees only their own keys. It is
+// reached through an agent the caller manages (`agent: Some`) or directly from the caller's
+// account (`/models/me/credentials`, `agent: None`).
 async fn caller<C: RuntimeStorage>(
     app: &Runtime<'_, C>,
     identity: &Value,
-    agent: &str,
+    agent: Option<&str>,
 ) -> Result<(Principal, UserModels), ApiError> {
-    authority(app, identity, agent, true).await?;
+    if let Some(agent) = agent {
+        authority(app, identity, agent, true).await?;
+    }
     let caller = principal(app, identity).await?;
     let pool = app.store.user_models(&caller.user_id).await?;
     Ok((caller, pool))
@@ -117,8 +121,12 @@ async fn upsert(pool: &UserModels, key: &str, record: &Value) -> anyhow::Result<
     Ok(true)
 }
 
-pub async fn list<C: RuntimeStorage>(app: &Runtime<'_, C>, identity: Value, agent: String) -> Api {
-    let (caller, pool) = caller(app, &identity, &agent).await?;
+pub async fn list<C: RuntimeStorage>(
+    app: &Runtime<'_, C>,
+    identity: Value,
+    agent: Option<String>,
+) -> Api {
+    let (caller, pool) = caller(app, &identity, agent.as_deref()).await?;
     Ok(Json(
         json!({"credentials":owned(&pool,&caller.user_id).await?}),
     ))
@@ -126,10 +134,10 @@ pub async fn list<C: RuntimeStorage>(app: &Runtime<'_, C>, identity: Value, agen
 pub async fn save<C: RuntimeStorage>(
     app: &Runtime<'_, C>,
     identity: Value,
-    agent: String,
+    agent: Option<String>,
     body: Save,
 ) -> Api {
-    let (caller, pool) = caller(app, &identity, &agent).await?;
+    let (caller, pool) = caller(app, &identity, agent.as_deref()).await?;
     byo_credential_permission(app, &caller).await?;
     let label = body.label.trim();
     if !valid_label(label) {
@@ -162,10 +170,10 @@ pub async fn save<C: RuntimeStorage>(
 pub async fn load<C: RuntimeStorage>(
     app: &Runtime<'_, C>,
     identity: Value,
-    agent: String,
+    agent: Option<String>,
     body: Label,
 ) -> Api {
-    let (caller, pool) = caller(app, &identity, &agent).await?;
+    let (caller, pool) = caller(app, &identity, agent.as_deref()).await?;
     let record = read(&pool, &caller.user_id, body.label.trim())
         .await?
         .ok_or_else(not_found)?;
@@ -176,10 +184,10 @@ pub async fn load<C: RuntimeStorage>(
 pub async fn delete<C: RuntimeStorage>(
     app: &Runtime<'_, C>,
     identity: Value,
-    agent: String,
+    agent: Option<String>,
     body: Label,
 ) -> Api {
-    let (caller, pool) = caller(app, &identity, &agent).await?;
+    let (caller, pool) = caller(app, &identity, agent.as_deref()).await?;
     let _guard = app.gate.lock().await;
     let deleted = sqlx::query("DELETE FROM docs WHERE key=?")
         .bind(key(&caller.user_id, body.label.trim()))
@@ -213,7 +221,7 @@ mod tests {
         );
         let app = Runtime::new(f.repo(), &provider, &gate, &refresh, &login, &stop);
         let (admin, alice) = (json!({"_user_id":"admin"}), json!({"_user_id":"alice"}));
-        let agent = || "shared_default".to_owned();
+        let agent = || Some("shared_default".to_owned());
         let value = ["fixture", "provider", "value", "0042"].join("-");
         let body = |label: &str, provider: ProviderId| Save {
             label: label.into(),
@@ -332,6 +340,65 @@ mod tests {
         .unwrap();
         assert_eq!(
             list(&app, admin, agent()).await.unwrap().0["credentials"],
+            json!([])
+        );
+    }
+    #[tokio::test]
+    async fn own_account_vault_needs_no_agent_and_stays_private() {
+        let f = Fixture::new().await;
+        let provider = Provider::new();
+        let (gate, refresh, login, stop) = (
+            Arc::new(webagent_gate::Gate::new()),
+            Arc::new(Mutex::new(())),
+            Arc::new(RwLock::new(None)),
+            CancellationToken::new(),
+        );
+        let app = Runtime::new(f.repo(), &provider, &gate, &refresh, &login, &stop);
+        let (admin, alice) = (json!({"_user_id":"admin"}), json!({"_user_id":"alice"}));
+        let value = concat!("fixture-", "key-value").to_owned();
+        let label = || Label {
+            label: "Own key".into(),
+        };
+        let saved = save(
+            &app,
+            admin.clone(),
+            None,
+            Save {
+                label: "Own key".into(),
+                provider: ProviderId::Deepseek,
+                base_url: String::new(),
+                api_key: value.clone(),
+            },
+        )
+        .await
+        .unwrap()
+        .0;
+        assert!(saved["credential"].get("api_key").is_none());
+        let listed = list(&app, admin.clone(), None).await.unwrap().0;
+        assert_eq!(listed["credentials"][0]["label"], "Own key");
+        // A second account sees, loads and deletes nothing of the first's.
+        assert_eq!(
+            list(&app, alice.clone(), None).await.unwrap().0["credentials"],
+            json!([])
+        );
+        assert!(load(&app, alice.clone(), None, label()).await.is_err());
+        assert!(delete(&app, alice, None, label()).await.is_err());
+        // The same record is visible through an agent the owner manages.
+        assert_eq!(
+            list(&app, admin.clone(), Some("shared_default".into()))
+                .await
+                .unwrap()
+                .0["credentials"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let loaded = load(&app, admin.clone(), None, label()).await.unwrap().0;
+        assert_eq!(loaded["api_key"], value.as_str());
+        assert!(delete(&app, admin.clone(), None, label()).await.is_ok());
+        assert_eq!(
+            list(&app, admin, None).await.unwrap().0["credentials"],
             json!([])
         );
     }

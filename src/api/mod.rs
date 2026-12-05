@@ -380,6 +380,16 @@ pub(super) fn router(app: App) -> Router {
             get(account_models::own_models).put(account_models::save_own_models),
         )
         .route(
+            "/models/me/credentials",
+            get(account_models::own_credentials)
+                .put(account_models::own_credential_save)
+                .delete(account_models::own_credential_delete),
+        )
+        .route(
+            "/models/me/credentials/load",
+            post(account_models::own_credential_load),
+        )
+        .route(
             "/models/me/connections/{id}/key",
             post(account_models::connection_key).delete(account_models::connection_key_delete),
         )

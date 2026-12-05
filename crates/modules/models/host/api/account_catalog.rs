@@ -188,3 +188,41 @@ pub async fn connection_discover(
     .await
     .map_err(Into::into)
 }
+
+use webagent_models::api::credentials as vault;
+/// `GET /models/me/credentials`: the caller's own saved keys (no key values).
+pub async fn own_credentials(State(app): State<App>, Extension(identity): Extension<Value>) -> Api {
+    vault::list(&app.models_runtime(), identity, None)
+        .await
+        .map_err(Into::into)
+}
+/// `PUT /models/me/credentials`: save a named key in the caller's own vault.
+pub async fn own_credential_save(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Json(body): Json<vault::Save>,
+) -> Api {
+    vault::save(&app.models_runtime(), identity, None, body)
+        .await
+        .map_err(Into::into)
+}
+/// `POST /models/me/credentials/load`: return one saved key to its owner.
+pub async fn own_credential_load(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Json(body): Json<vault::Label>,
+) -> Api {
+    vault::load(&app.models_runtime(), identity, None, body)
+        .await
+        .map_err(Into::into)
+}
+/// `DELETE /models/me/credentials`.
+pub async fn own_credential_delete(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Json(body): Json<vault::Label>,
+) -> Api {
+    vault::delete(&app.models_runtime(), identity, None, body)
+        .await
+        .map_err(Into::into)
+}

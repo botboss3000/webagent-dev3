@@ -78,7 +78,6 @@ export async function mountAppModels(host) {
     bridgeClients:()=>request('/models/bridge/clients?scope=catalog'),
     pairBridge:()=>request('/models/bridge/pairing?scope=catalog','POST'),
     revokeBridgeClient:clientId=>request('/models/bridge/clients/'+encodeURIComponent(clientId)+'?scope=catalog','DELETE'),
-    listCredentials:async()=>{throw Error(MISSING+': named credential library');}
   };
   function markPending() {
     for(const element of host.querySelectorAll('.ac-model-meta-defaultline,.ac-saved-credentials .ac-ability-name')) {
