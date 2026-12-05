@@ -103,10 +103,17 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
   host.disposeScroll = () => { scroll.destroy(); stopZoom(); host.stopGutterClock?.(); };
   host.showTranscript = (messages) => {
     scroll.anchor.reset();
-    list.replaceChildren();
-    const landing = scroll.windowing.open(host.closest('[data-session]')?.dataset.session || null, messages.filter(shown));
+    const session = host.closest('[data-session]')?.dataset.session || null;
+    // Redrawing the same session (resuming after a pause, a reopen) keeps its panel cards, so a
+    // half-filled answer survives and the field being typed in gets its focus back.
+    const same = Boolean(session) && host.dataset.transcriptSession === session;
+    const focused = same ? document.activeElement : null;
+    for (const node of [...list.children]) if (!(same && node.dataset.componentId)) node.remove();
+    host.dataset.transcriptSession = session || '';
+    const landing = scroll.windowing.open(session, messages.filter(shown));
     host.dataset.transcript = 'session';
     place();
+    if (focused && focused !== document.activeElement && list.contains(focused)) focused.focus({ preventScroll: true });
     if (landing) scroll.windowing.land(landing);
     else scroll.anchor.changed();
   };
