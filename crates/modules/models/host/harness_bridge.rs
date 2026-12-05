@@ -609,6 +609,8 @@ struct Caller {
     confined: Vec<String>,
     /// The routes this process serves for this pairing; empty for an older client.
     routes: Vec<Route>,
+    /// Each of those routes' latest provider limits (`webagent_usage::limits`), by route id.
+    limits: serde_json::Map<String, Value>,
 }
 
 /// Bridge providers a client may name (`fork`, `confined`, routes).
@@ -703,13 +705,23 @@ async fn admit(db: &Db, headers: &HeaderMap, input: &Value) -> Result<Caller, Ap
         .filter(|name| *name != "muse_bridge" && bridge_provider(name))
         .map(str::to_owned)
         .collect();
+    let routes = parse_routes(input)?;
+    let limits = input["limits"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(id, _)| routes.iter().any(|r| &r.id == *id))
+        .map(|(id, value)| (id.clone(), webagent_usage::limits(value)))
+        .filter(|(_, value)| !value.is_null())
+        .collect();
     Ok(Caller {
         link: admission["link"].as_str().unwrap_or("").to_owned(),
         client: admission["client"].as_str().unwrap_or("").to_owned(),
         instance: instance.to_owned(),
         fork,
         confined,
-        routes: parse_routes(input)?,
+        routes,
+        limits,
     })
 }
 
@@ -731,7 +743,7 @@ async fn mark_seen(app: &App, db: &Db, caller: &Caller) -> Result<(), ApiError> 
     let at = now();
     let b = bridge();
     let routes: Vec<Value> = caller.routes.iter().map(Route::json).collect();
-    let report = digest(&json!([caller.fork, caller.confined, routes]).to_string());
+    let report = digest(&json!([caller.fork, caller.confined, routes, caller.limits]).to_string());
     let mark = format!("{}:{}:{}", caller.link, caller.client, caller.instance);
     {
         let marks = MARKS.lock().unwrap_or_else(|e| e.into_inner());
@@ -788,6 +800,7 @@ async fn mark_seen(app: &App, db: &Db, caller: &Caller) -> Result<(), ApiError> 
         // with which providers it sandboxes.
         client["routes"] = json!(routes);
         client["confined"] = json!(caller.confined);
+        client["limits"] = Value::Object(caller.limits.clone());
         db.put(&key, &client).await?;
     }
     MARKS
@@ -1254,6 +1267,8 @@ async fn list_clients(app: &App, link: &str) -> Result<Json<Value>, ApiError> {
                     let sandboxed = r["sandbox"] == "on"
                         && confined.contains(&r["provider"].as_str().unwrap_or(""));
                     r["sandboxed"] = json!(sandboxed);
+                    // The route's provider limits as the client last reported them.
+                    r["limits"] = c["limits"][r["id"].as_str().unwrap_or("")].clone();
                     r
                 })
                 .collect();

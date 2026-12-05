@@ -21,6 +21,48 @@ const COUNTERS: [&str; 8] = [
     "unknown_cache_calls",
 ];
 
+/// A provider account's limit state as a bridge reports it, bounded and with known fields only:
+/// `{provider, status: "ok"|"over", windows: [{name, used_percent, resets_at}], detail, updated}`.
+/// Null when the value is not such an object.
+pub fn limits(value: &Value) -> Value {
+    let Some(object) = value.as_object() else {
+        return Value::Null;
+    };
+    let text = |v: &Value, max: usize| -> Value {
+        v.as_str()
+            .map(|t| {
+                t.chars()
+                    .filter(|c| !c.is_control())
+                    .take(max)
+                    .collect::<String>()
+            })
+            .map_or(Value::Null, Value::from)
+    };
+    let windows: Vec<Value> = object
+        .get("windows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|w| {
+            let used = w["used_percent"]
+                .as_f64()
+                .filter(|v| v.is_finite() && (0. ..=1000.).contains(v))?;
+            Some(
+                json!({"name":text(&w["name"], 40),"used_percent":(used * 10.).round() / 10.,
+                "resets_at":w["resets_at"].as_u64()}),
+            )
+        })
+        .take(8)
+        .collect();
+    let status = match object.get("status").and_then(Value::as_str) {
+        Some("over") => "over",
+        _ => "ok",
+    };
+    json!({"provider":text(&object.get("provider").cloned().unwrap_or_default(), 64),"status":status,
+        "windows":windows,"detail":text(&object.get("detail").cloned().unwrap_or_default(), 260),
+        "updated":object.get("updated").and_then(Value::as_u64)})
+}
+
 fn reported(response: &Value) -> Option<Value> {
     let usage = &response["usage"];
     let input = usage["input_tokens"]
@@ -51,7 +93,7 @@ fn reported(response: &Value) -> Option<Value> {
         .or_else(|| usage["cost_usd"].as_f64())
         .filter(|v| v.is_finite() && *v >= 0. && *v <= 1_000_000.);
     Some(
-        json!({"input_tokens":input,"output_tokens":output,"cached_input_tokens":cached,"cache_write_tokens":written,"cost_usd":cost,"source":"provider"}),
+        json!({"input_tokens":input,"output_tokens":output,"cached_input_tokens":cached,"cache_write_tokens":written,"cost_usd":cost,"source":"provider","limits":limits(&usage["limits"])}),
     )
 }
 pub fn record(run: &mut Value, response: &Value) {
@@ -235,6 +277,28 @@ pub trait UsageReports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limits_keep_known_fields_only() {
+        let raw = json!({"provider":"claude_bridge","status":"over","secret":"x","detail":"try\u{7}again",
+            "windows":[{"name":"5h","used_percent":11.04,"resets_at":100,"extra":1},
+                       {"name":"bad","used_percent":"11"}],"updated":5});
+        assert_eq!(
+            limits(&raw),
+            json!({"provider":"claude_bridge","status":"over","detail":"tryagain","updated":5,
+                "windows":[{"name":"5h","used_percent":11.0,"resets_at":100}]})
+        );
+        assert!(limits(&json!("over")).is_null());
+        let usage = reported(&json!({"usage":{"prompt_tokens":10,"completion_tokens":2,
+            "limits":{"status":"ok","windows":[]}}}))
+        .unwrap();
+        assert_eq!(usage["limits"]["status"], "ok");
+        assert!(
+            reported(&json!({"usage":{"prompt_tokens":10,"completion_tokens":2}})).unwrap()
+                ["limits"]
+                .is_null()
+        );
+    }
     use sqlx::sqlite::SqlitePoolOptions;
     use std::sync::atomic::{AtomicUsize, Ordering};
     /// Cache writes a bridge or Anthropic reports are counted apart from cache reads.

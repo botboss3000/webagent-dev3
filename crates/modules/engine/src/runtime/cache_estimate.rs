@@ -368,6 +368,7 @@ pub fn log_reorder(session: &str, run_id: &str, reason: &str) {
 pub fn activity_item(run: &Value) -> Value {
     let (latest, estimate) = (&run["usage"]["latest"], &run["usage"]["cache_estimate"]);
     json!({"type":"model_usage","input_tokens":latest["input_tokens"],
+        "output_tokens":latest["output_tokens"],"limits":latest["limits"],
         "cached_input_tokens":latest["cached_input_tokens"],
         "cache_write_tokens":latest["cache_write_tokens"],
         "matched_bytes":estimate["matched_bytes"],"sent_bytes":estimate["sent_bytes"],
