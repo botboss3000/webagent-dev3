@@ -61,6 +61,20 @@ try{
   assert.equal(await page.locator('.rte-count').textContent(),'12 / 12');
   assert.equal(await page.locator('.rte-doc[aria-label="Skill"]').getAttribute('contenteditable'),'false');
 
+  // Dropdown type-ahead: one letter pressed quickly steps through its matches; different letters form a prefix.
+  await page.evaluate(async()=>{
+   const {createSelect}=await import('/web/components/config-controls/config-controls.js');
+   const host=document.getElementById('host');host.replaceChildren();
+   window.ta=createSelect({label:'Provider',options:[['a','Anthropic'],['c1','Cerebras'],['c2','Claude'],['c3','Cohere'],['o','OpenAI']],value:'a'});
+   host.append(ta.input);ta.input.focus();
+  });
+  const stepped=[];
+  for(let i=0;i<3;i+=1){await page.keyboard.press('c');stepped.push(await page.evaluate(()=>ta.getValue()));}
+  assert.deepEqual(stepped,['c1','c2','c3'],'quick repeated presses move to each match');
+  await wait(800);
+  await page.keyboard.press('c');await page.keyboard.press('l');await page.keyboard.press('a');
+  assert.equal(await page.evaluate(()=>ta.getValue()),'c2','quickly typed letters find Claude');
+
   // A form saves its rows together.
   const form=await page.evaluate(async()=>{
    const rows=await import('/web/components/config-rows/config-rows.js');

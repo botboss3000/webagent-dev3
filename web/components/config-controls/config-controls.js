@@ -74,17 +74,20 @@ export function createSelect({label = '', options = [], value = '', disabled = f
     input.value = option.value;
     input.dispatchEvent(new Event('change', {bubbles: true}));
   };
-  // Type-ahead: letters typed within 0.7 s add up; a fresh letter moves to the next match.
+  // Type-ahead: different letters typed within 0.7 s add up to a prefix ("cla" finds Claude);
+  // one letter pressed again, however fast, moves to the next option starting with it.
   const typeAhead = key => {
     const now = Date.now();
     typed = now - typedAt < 700 ? typed + key.toLowerCase() : key.toLowerCase();
     typedAt = now;
+    const repeat = [...typed].every(letter => letter === typed[0]);
+    const prefix = repeat ? typed[0] : typed;
     const list = items();
     const from = panel ? active : input.selectedIndex;
-    const start = typed.length === 1 ? from + 1 : Math.max(from, 0);
+    const start = repeat ? from + 1 : Math.max(from, 0);
     for (let step = 0; step < list.length; step += 1) {
       const index = (start + step) % list.length;
-      if (!list[index].disabled && list[index].textContent.trim().toLowerCase().startsWith(typed)) {
+      if (!list[index].disabled && list[index].textContent.trim().toLowerCase().startsWith(prefix)) {
         if (panel) highlight(index); else choose(index);
         return;
       }
