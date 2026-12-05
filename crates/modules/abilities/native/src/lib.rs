@@ -34,7 +34,7 @@ pub mod human_escalation;
 pub mod image_vision;
 #[path = "../../../../../abilities/Memory/managed_knowledge_files/tools/shared/knowledge_files.rs"]
 pub mod knowledge_files;
-#[path = "../../../../../abilities/Core/base/tools/shared/main_notes.rs"]
+#[path = "../../../../../abilities/Core/main_notes/tools/shared/main_notes.rs"]
 pub mod main_notes;
 #[path = "../../../../../abilities/Core/base/tools/set_execution_mode/set_execution_mode.rs"]
 pub mod mode;

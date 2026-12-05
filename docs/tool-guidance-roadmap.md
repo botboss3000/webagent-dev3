@@ -78,8 +78,9 @@ abilities/Administrator/host_admin: host_admin
 abilities/Administrator/native_tools: performance_work
 abilities/Core/agent_management: start_session
 abilities/Core/automation: remind_me, schedule_task, update_automation
-abilities/Core/base: main_notes_write, script_run, script_save
+abilities/Core/base: script_run, script_save
 abilities/Core/decision: decide_with_jev, score_directory_with_jev
+abilities/Core/main_notes: main_notes_write
 abilities/Core/task_progress: task_list_write
 abilities/Memory/wiki_context: wiki_backlinks, wiki_create, wiki_delete, wiki_get,
 wiki_get_revision, wiki_history, wiki_restore, wiki_search, wiki_set_status, wiki_update

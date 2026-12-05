@@ -47,6 +47,42 @@ fn skill_view(app: &App, state: &Value) -> Value {
     }
     skills
 }
+/// The Abilities > Core > Main Notes ability. Off (in any agent's ability settings) keeps
+/// the notes stored but drops them and their guidance from every session's context, hides
+/// the notes tools and archives the Main Chat.
+pub(crate) const ABILITY: &str = "main_notes";
+/// Whether agent `agent` has the Main Notes ability on.
+pub(crate) async fn ability_on(store: &Store, agent: &str) -> Result<bool> {
+    let store = store.for_agent(agent).await?;
+    Ok(store.agent_abilities_for(agent).await?["visibility"][ABILITY] != "off")
+}
+/// Make agent `agent`'s Main Chat follow its Main Notes ability: on creates a Main Chat
+/// (starting from the current notes), off archives it. The caller has already authorized
+/// the ability change; names, write mode and skill overrides are kept.
+pub(crate) async fn follow_ability(app: &App, agent: &str, on: bool) -> Result<()> {
+    let mut scoped = app.clone();
+    scoped.store = app.store.for_agent(agent).await?.main_chat_owner().await?;
+    let mut state = scoped.store.main_chat_state().await?;
+    resolve_chat_session(&mut state, &scoped.store).await?;
+    if (state["settings"]["enabled"] == true) == on
+        && !state["session_missing"].as_bool().unwrap_or(false)
+    {
+        return Ok(());
+    }
+    let mut settings = state["settings"].clone();
+    settings["enabled"] = json!(on);
+    let overrides = if state["skill_overrides"].is_object() {
+        state["skill_overrides"].clone()
+    } else {
+        json!({})
+    };
+    let body = json!({"expected_revision":state["revision"],"expected_session_revision":state["session_metadata_revision"],
+        "request_id":uuid::Uuid::new_v4().to_string(),"settings":settings,"skill_overrides":overrides,"confirm_deactivation":true});
+    Box::pin(configure_api(Extension(scoped), Json(body)))
+        .await
+        .map_err(|ApiError(_, message)| anyhow::anyhow!(message))?;
+    Ok(())
+}
 pub(crate) async fn guidance(app: &App, agent: &str, sid: &str) -> Result<Option<String>> {
     guidance_store(&app.store, agent, sid).await
 }
@@ -56,7 +92,11 @@ pub(crate) async fn guidance_store(
     sid: &str,
 ) -> Result<Option<String>> {
     let store = store.for_agent(agent).await?;
+    if !ability_on(&store, agent).await? {
+        return Ok(None);
+    }
     let state = Box::pin(store.main_chat_state()).await?;
+    // The stored switch follows the ability (`follow_ability`); both must be on.
     if state["settings"]["enabled"] != true {
         return Ok(None);
     }
@@ -86,7 +126,7 @@ pub(crate) async fn notes_context_store(
         return Ok((Vec::new(), Vec::new()));
     }
     let store = store.for_agent(agent).await?;
-    if !store.live_access(requester, agent).await?.admitted() {
+    if !store.live_access(requester, agent).await?.admitted() || !ability_on(&store, agent).await? {
         return Ok((Vec::new(), Vec::new()));
     }
     let state = Box::pin(store.main_chat_state()).await?;
@@ -163,8 +203,13 @@ pub(crate) async fn agent_read(
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
 ) -> Api {
-    let (app, rights) = agent_scope(&app, &identity, &id, false).await?;
-    let mut state = read_api(Extension(app)).await?.0;
+    let (scoped, rights) = agent_scope(&app, &identity, &id, false).await?;
+    if rights["can_manage"] == true {
+        // An agent whose Main Notes ability was on before Main Chat followed it gets its
+        // Main Chat when a manager first opens these settings.
+        follow_ability(&app, &id, ability_on(&app.store, &id).await?).await?;
+    }
+    let mut state = read_api(Extension(scoped)).await?.0;
     state["can_manage"] = rights["can_manage"].clone();
     Ok(Json(state))
 }

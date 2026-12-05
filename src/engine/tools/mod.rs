@@ -132,6 +132,7 @@ pub(crate) fn folder_handlers() -> impl Iterator<Item = &'static str> {
         native::sandbox::TOOLS,
         native::knowledge_files::TOOLS,
         native::task_list::TOOLS,
+        native::main_notes::TOOLS,
         native::wiki::TOOLS,
         native::decision::TOOLS,
         native::directory_decision::TOOLS,
@@ -377,6 +378,7 @@ fn core_native_schemas() -> Vec<Value> {
     schemas.extend(native::schemas(native::sandbox::TOOLS));
     schemas.extend(native::schemas(native::knowledge_files::TOOLS));
     schemas.extend(native::schemas(native::task_list::TOOLS));
+    schemas.extend(native::schemas(native::main_notes::TOOLS));
     schemas.extend(native::schemas(native::wiki::TOOLS));
     schemas.extend(native::schemas(native::decision::TOOLS));
     schemas.extend(native::schemas(native::directory_decision::TOOLS));

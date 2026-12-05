@@ -38,8 +38,6 @@ pub const TOOLS: &[&str] = &[
     "manage_agent_profiles",
     "rate_skill",
     "request_agent_login",
-    "main_notes_read",
-    "main_notes_write",
     "script_save",
     "script_list",
     "script_run",

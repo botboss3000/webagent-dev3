@@ -592,6 +592,7 @@ async fn visibility(
     if value[key][&name].as_str().or(fallback.as_deref()) == Some(body.visibility.as_str()) {
         return Ok(Json(value));
     }
+    let main_notes = key == "visibility" && name == crate::main_chat::ABILITY;
     value[key][name] = json!(body.visibility);
     value["revision"] = json!(body.expected_revision + 1);
     scoped
@@ -607,6 +608,11 @@ async fn visibility(
         "this agent's ability visibility changed",
     )
     .await?;
+    if main_notes {
+        // Main Chat follows the Main Notes ability; its save takes the gate itself.
+        drop(_guard);
+        crate::main_chat::follow_ability(&app, &id, body.visibility != "off").await?;
+    }
     Ok(Json(value))
 }
 pub(crate) async fn visibility_set(

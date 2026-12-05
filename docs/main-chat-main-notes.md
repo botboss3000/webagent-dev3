@@ -7,6 +7,13 @@ session metadata establish identity; a display name never does.
 
 ## Settings and permissions
 
+On/off is the Main Notes ability (Abilities > Core, `abilities/Core/main_notes`), which
+owns `main_notes_read`/`main_notes_write`. Off removes the notes and their guidance from
+every session's context (`main_chat::ability_on`), hides the tools and archives Main Chat;
+on creates a new Main Chat from the current notes (`main_chat::follow_ability`, called by
+the ability visibility route and when a manager opens the Identity settings). The stored
+`enabled` setting follows the ability; the Identity page has no toggle of its own.
+
 GET/PUT `/api/v3/main-chat` reads or changes account-wide `enabled`, `chat_name`,
 `notes_name`, `context_limit_bytes`, `write_mode` and `reporting`. Defaults are
 false, Main Chat, Main Notes, 262144 bytes, new_topics and meaningful. Names are

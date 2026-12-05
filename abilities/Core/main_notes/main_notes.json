@@ -1,0 +1,15 @@
+{
+  "display_name": "Main Notes",
+  "kind": "virtual_core",
+  "description": "This agent's notes across all its sessions, carried in every session's context with their guidance, and its Main Chat that reviews them. Turning it off removes the notes and guidance from every chat's context, removes the notes tools and archives the Main Chat; the notes themselves are kept.",
+  "tools": [],
+  "icon": "pin",
+  "color": "#bb9af7",
+  "order": 2,
+  "placeholder": false,
+  "readiness": "ready",
+  "owner_tier": [
+    "free",
+    "administrator"
+  ]
+}
