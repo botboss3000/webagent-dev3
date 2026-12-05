@@ -517,6 +517,35 @@ mod compaction_usage_tests {
 }
 
 #[cfg(test)]
+mod task_gate_tests {
+    use super::*;
+
+    /// The gate counts only this step's list writes that have not run: in a serial step the
+    /// calls before `call_index` ran; in a parallel batch, the items marked `done`.
+    #[test]
+    fn only_unrun_list_writes_count_as_made() {
+        let calls = json!([
+            {"name":"task_list_write","arguments":"{\"section\":{\"title\":\"First\"}}"},
+            {"name":"file_read","arguments":"{}"},
+            {"name":"task_list_write","arguments":"{\"section\":{\"title\":\"Second\"}}"}
+        ]);
+        let titles = |run: &Value| {
+            unrun_list_writes(run)
+                .iter()
+                .map(|write| write["section"]["title"].as_str().unwrap_or("").to_owned())
+                .collect::<Vec<_>>()
+        };
+        let serial = json!({"calls":calls,"call_index":1});
+        assert_eq!(titles(&serial), ["Second"]);
+        let batch = json!({"calls":calls,"call_index":0,
+            "batch":[{"state":"done"},{"state":"requested"},{"state":"new"}]});
+        assert_eq!(titles(&batch), ["Second"]);
+        let fresh = json!({"calls":calls,"call_index":0});
+        assert_eq!(titles(&fresh), ["First", "Second"]);
+    }
+}
+
+#[cfg(test)]
 mod history_journal_tests {
     use super::*;
     #[test]
@@ -1435,14 +1464,7 @@ impl<
         }
         // The list writes of this model step count as made, whichever order the calls run
         // in, so a step can file its work and make its change in parallel.
-        let batch_writes: Vec<Value> = run["calls"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|call| call["name"] == "task_list_write")
-            .filter_map(|call| call["arguments"].as_str())
-            .filter_map(|arguments| serde_json::from_str::<Value>(arguments).ok())
-            .collect();
+        let batch_writes = unrun_list_writes(run);
         app.native
             .session_task_gate(
                 app.store.records(),
@@ -5722,6 +5744,27 @@ fn compaction_activity(run: &mut Value, step: String, item: Value) {
         Some(items) => items.push(entry),
         None => run["_activity_items"] = json!([entry]),
     }
+}
+
+/// The arguments of this model step's `task_list_write` calls that have not run yet: the
+/// task gate counts them as made. One that already ran is in the stored list, and judging it
+/// again would add a second copy of a section it opened (session ca1ed93c). A serial step has
+/// run the calls before `call_index`; a parallel batch marks each finished call `done` (its
+/// gates all run before any call does).
+fn unrun_list_writes(run: &Value) -> Vec<Value> {
+    let ran = |index: usize| match run["batch"].as_array() {
+        Some(items) => items.get(index).is_some_and(|item| item["state"] == "done"),
+        None => (index as u64) < run["call_index"].as_u64().unwrap_or(0),
+    };
+    run["calls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter(|(index, call)| call["name"] == "task_list_write" && !ran(*index))
+        .filter_map(|(_, call)| call["arguments"].as_str())
+        .filter_map(|arguments| serde_json::from_str::<Value>(arguments).ok())
+        .collect()
 }
 
 /// With task work left after the last turn-end nudge (`run["task_left"]`), a status that

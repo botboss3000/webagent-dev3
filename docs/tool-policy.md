@@ -123,9 +123,12 @@ model call of its own.
   requests; older unfiled ones are set aside.
 - A `task_list_write` in the same model step counts as made, whichever order the calls run
   in, so a step can file its work and make its change in parallel; a write the rules would
-  refuse, or one citing an unknown request, counts as not made. A filing that does not fit
-  the stored list (a same-step write that already ran, replayed) is judged on the stored list
-  alone; one the rules still refuse is logged and skipped. Filing never fails or pauses a run.
+  refuse, or one citing an unknown request, counts as not made. Only writes that have not run
+  yet count (a serial step's calls before the current one, and a parallel batch's `done`
+  items, have run). A filing into a section such a write is about to open waits: the next
+  covered call files the request there. A filing that does not fit the stored list is judged
+  on that list alone; one the rules still refuse is logged and skipped. Filing never fails or
+  pauses a run.
 - What it covers is the agent's Task Progress setting `task_gate`: `all_tools` (the
   default: every tool call except core tools, the task list, skill, time and mode basics,
   whatever `task` says; a newest request set aside as needing no tools is cited when it

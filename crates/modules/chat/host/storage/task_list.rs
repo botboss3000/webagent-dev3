@@ -182,11 +182,10 @@ impl Store {
                 judged = next;
             }
         }
-        // The filing is judged on the list as this step's writes leave it, but saved on the
-        // stored list. A same-step write that already ran is in both, and replaying a new
-        // section's write judges a second copy the stored list lacks; when the filing does
-        // not fit the stored list, it is judged on that list alone. Filing is bookkeeping:
-        // a filing the rules still refuse is skipped and the call runs.
+        // The filing is judged on the list as this step's unrun writes leave it, but saved on
+        // the stored list. When the filing does not fit the stored list, it is judged on that
+        // list alone. Filing is bookkeeping: a filing the rules still refuse is skipped and the
+        // call runs.
         let filing = |judged: &webagent_chat::task_list::List| match webagent_chat::task_list::gate(
             judged, &requests, every_tool,
         ) {
@@ -194,7 +193,19 @@ impl Store {
             webagent_chat::task_list::Gate::File(write) => Some(write),
         };
         let now = crate::now();
-        let applied = filing(&judged).map(|write| {
+        let filed = filing(&judged);
+        // A filing into a section this step's own write is about to open waits for it: the
+        // next covered call files the request there once the section exists (session
+        // b380d1b6), rather than on an older section of the stored list.
+        if filed
+            .as_ref()
+            .and_then(|write| write.section.id.as_deref())
+            .is_some_and(|id| webagent_chat::task_list::section(&list, id).is_none())
+        {
+            tx.commit().await?;
+            return Ok(TaskGate::Pass);
+        }
+        let applied = filed.map(|write| {
             webagent_chat::task_list::apply(&list, write, now).or_else(|first| {
                 match filing(&list) {
                     Some(write) => webagent_chat::task_list::apply(&list, write, now),
@@ -752,12 +763,12 @@ impl Store {
 mod tests {
     use super::*;
 
-    /// Session ca1ed93c: the agent's own write in the same step opened a section and ran
-    /// before the gate of the next call, whose replay of it judged a second, phantom copy; the
-    /// filing named that copy and the run failed three times. The gate now files on the
-    /// stored list instead.
+    /// A same-step write that opens a section and cites no new request: while it has not run,
+    /// the gate waits rather than file on an older section (session b380d1b6); once it has
+    /// run, the next call files the request on its section. A write replayed after it ran
+    /// (session ca1ed93c) never makes the gate file on a section the stored list lacks.
     #[tokio::test]
-    async fn the_gate_files_on_the_stored_list_when_a_same_step_write_already_ran() {
+    async fn the_gate_waits_for_a_section_its_step_is_opening() {
         let (_root, app) = crate::runtime_tests::fixture_uninitialized().await;
         let store = &app.store;
         store
@@ -784,16 +795,28 @@ mod tests {
                 .unwrap();
             tx.commit().await.unwrap();
         };
-        record("user:a", "How is it live?").await;
-        store
-            .task_list_settle("s", "r", Some("It is live."))
+        record("user:a", "Fix the chat panel").await;
+        let TaskGate::Filed(_) = store
+            .task_list_gate("s", "r", "call-1", "g", &[], true)
             .await
-            .unwrap();
-        record("user:b", "Yes release that too").await;
-        // The agent's write cites the earlier request (u1) and has already been saved.
-        let arguments = json!({"section":{"title":"Widget access","origin":"user",
-            "requests":["u1"]},"steps":[{"label":"Read routes","status":"in_progress"}]});
+            .unwrap()
+        else {
+            panic!("the first request is filed on a new section");
+        };
+        record("user:b", "Yes proceed").await;
+        let arguments = json!({"section":{"title":"Resume without redraw","origin":"user",
+            "requests":[]},"steps":[{"label":"Read the client","status":"in_progress"}]});
+        // The write has not run: nothing is filed on the older section s1.
+        assert!(matches!(
+            store
+                .task_list_gate("s", "r", "call-2", "g", &[arguments.clone()], true)
+                .await
+                .unwrap(),
+            TaskGate::Pass
+        ));
         let document = store.task_list_current("s").await.unwrap().unwrap();
+        assert_eq!(document["list"]["sections"][0]["requests"], json!(["u1"]));
+        // The write runs and opens s2.
         let list: webagent_chat::task_list::List =
             serde_json::from_value(document["list"].clone()).unwrap();
         let (saved, changes) = webagent_chat::task_list::apply(
@@ -814,17 +837,27 @@ mod tests {
             )
             .await
             .unwrap();
+        // Replayed after it ran, the write would open a second copy: still nothing is filed.
         assert!(matches!(
             store
-                .task_list_gate("s", "r", "call-2", "g", &[arguments], true)
+                .task_list_gate("s", "r", "call-3", "g", &[arguments], true)
+                .await
+                .unwrap(),
+            TaskGate::Pass
+        ));
+        // The next call files the request on the section the write opened.
+        assert!(matches!(
+            store
+                .task_list_gate("s", "r", "call-4", "g", &[], true)
                 .await
                 .unwrap(),
             TaskGate::Filed(_)
         ));
         let document = store.task_list_current("s").await.unwrap().unwrap();
         let sections = document["list"]["sections"].as_array().unwrap();
-        assert_eq!(sections.len(), 1, "{sections:?}");
-        assert_eq!(sections[0]["requests"], json!(["u1", "u2"]));
+        assert_eq!(sections.len(), 2, "{sections:?}");
+        assert_eq!(sections[0]["requests"], json!(["u1"]));
+        assert_eq!(sections[1]["requests"], json!(["u2"]));
     }
 
     /// Requests get labels with their messages; the gate files them once (a retried call

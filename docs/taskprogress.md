@@ -36,10 +36,11 @@ is the feature's scope and requirements. Mechanics live where they are used:
 - Before a tool call the gate covers, the app files unfiled requests itself: it cites them on
   the newest open section, or opens a section titled from the request. It never refuses the
   call (`docs/tool-policy.md` section 4).
-- The agent's own `task_list_write` calls in the same model step count as made, whichever
-  order the calls run in. A filing that does not fit the stored list (for example, a
-  same-step write that already ran and was replayed) is judged again on the stored list
-  alone. A filing the rules still refuse is skipped and logged; the call runs.
+- The agent's own `task_list_write` calls in the same model step that have not run yet count
+  as made, whichever order the calls run in. When such a write opens a new section, a filing
+  into that section waits until it exists: the next covered call files the request there,
+  never on an older section. A filing that does not fit the stored list is judged again on
+  the stored list alone. A filing the rules still refuse is skipped and logged; the call runs.
 - Requests a turn answered without tool work are set aside when the reply publishes.
 
 ### Writing the list (agent writes)
