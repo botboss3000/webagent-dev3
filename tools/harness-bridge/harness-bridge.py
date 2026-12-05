@@ -1138,7 +1138,7 @@ LATE_TEXT_CHARS = 16000
 def stopped_text(stdout, kind):
     """The reply text an interrupted harness had printed (`kind` "claude" stream-json or "codex"
     exec --json), plus the tool calls it asked for, which WebAgent never ran."""
-    texts, tools = [], []
+    texts, tools, partial = [], [], []
     for line in (stdout or "").splitlines():
         try:
             event = json.loads(line)
@@ -1146,7 +1146,15 @@ def stopped_text(stdout, kind):
             continue
         if not isinstance(event, dict):
             continue
-        if kind == "claude" and event.get("type") == "assistant":
+        if kind == "claude" and event.get("type") == "stream_event":
+            # Text still being written when the harness was interrupted (--include-partial-messages).
+            inner = event.get("event") or {}
+            delta = inner.get("delta") or {}
+            if inner.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
+                partial.append(delta.get("text") or "")
+            elif inner.get("type") == "message_stop":
+                partial.clear()
+        elif kind == "claude" and event.get("type") == "assistant":
             for block in (event.get("message") or {}).get("content") or []:
                 if isinstance(block, dict) and block.get("type") == "text" and block.get("text"):
                     texts.append(block["text"])
@@ -1156,6 +1164,10 @@ def stopped_text(stdout, kind):
             item = event.get("item") or {}
             if item.get("type") == "agent_message" and item.get("text"):
                 texts.append(item["text"])
+    # A finished message also arrives whole as an "assistant" event; only the unfinished one's
+    # deltas are added.
+    if "".join(partial).strip():
+        texts.append("".join(partial))
     text = "\n\n".join(texts)
     if tools:
         text += ("\n\n" if text else "") + "Tool calls it asked for (not run): " + ", ".join(tools)
@@ -2181,7 +2193,9 @@ def claude_command(body, stub):
     # The CLI reserves the server name "webagent" and silently skips it.
     mcp = {"mcpServers": {"harness": {"command": sys.executable,
                                       "args": ["-B", str(Path(__file__).resolve()), "mcp", str(stub)]}}}
-    command = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--system-prompt", AUTO_PROMPT,
+    # Partial messages stream the reply as it is written, so a stopped call can hand it back.
+    command = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+               "--system-prompt", AUTO_PROMPT,
                "--tools", "Read",
                "--mcp-config", json.dumps(mcp), "--allowedTools", "mcp__harness", "--model", body.get("model", ""),
                *BARE]
@@ -3103,6 +3117,13 @@ def selftest():
     assert stopped_text(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "Done"}}),
                         "codex") == "Done"
     assert stopped_text("", "claude") == ""
+    streamed = "\n".join(json.dumps(e) for e in [
+        {"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Done"}}},
+        {"type": "stream_event", "event": {"type": "message_stop"}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done"}]}},
+        {"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "1. Al"}}},
+        {"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "ps"}}}])
+    assert stopped_text(streamed, "claude") == "Done\n\n1. Alps"
     folder = Path(tempfile.mkdtemp(prefix="harness-bridge-selftest-"))  # fresh: earlier runs leave state
     global SESSIONS
     SESSIONS = folder
