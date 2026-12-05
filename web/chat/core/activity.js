@@ -60,9 +60,30 @@ function compactionSize(input,summary) {
 
 /** A share as a percentage rounded down to one decimal, so 99.5% never reads as 100%. */
 const share=(part,whole)=>(Math.floor(1000*part/Math.max(1,whole))/10)+'%';
+/** A token count as 41.2k (or the exact count under a thousand). */
+export const tokenCount=n=>n>=1000?(n/1000).toFixed(1)+'k':String(n);
+/** When a limit window resets: a time today, else a short date. */
+const resetTime=at=>{
+  const date=new Date(at*1000),today=new Date();
+  return date.toDateString()===today.toDateString()
+    ? date.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
+    : date.toLocaleDateString([],{month:'short',day:'numeric'})+' '+date.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+};
+/** A provider's reported limits (usage.limits): short for a group head ("5h 11% · week 61%",
+ * "over limit until 3:00 PM"), or one line per window for the context panel. '' / [] when none. */
+export function limitsText(limits,{long=false}={}) {
+  const windows=Array.isArray(limits?.windows)?limits.windows.filter(w=>Number.isFinite(w?.used_percent)):[];
+  if(limits?.status==='over'){
+    const reset=windows.filter(w=>w.used_percent>=100&&w.resets_at).map(w=>w.resets_at).sort()[0];
+    const text='over limit'+(reset?' until '+resetTime(reset):'');
+    return long?[text.charAt(0).toUpperCase()+text.slice(1)+(limits.detail&&!reset?': '+limits.detail:'')]:text;
+  }
+  if(!long)return windows.map(w=>w.name+' '+Math.floor(w.used_percent)+'%').join(' · ');
+  return windows.map(w=>w.name+': '+Math.floor(w.used_percent)+'% used'+(w.resets_at?', resets '+resetTime(w.resets_at):''));
+}
 /** Label for one model call's cache figures: input tokens and the share read from cache. */
 export function modelCallLabel(p) {
-  const count=n=>n>=1000?(n/1000).toFixed(1)+'k':String(n);
+  const count=tokenCount;
   if (!Number.isFinite(p.input_tokens)) return 'Model call · usage not reported';
   const cached=Number.isFinite(p.cached_input_tokens)
     ? ' · '+share(p.cached_input_tokens,p.input_tokens)+' cached' : '';
@@ -188,10 +209,13 @@ export function activityGroups(activity, runs) {
     const rows=activityRows(events);
     const counts={tools:0,updates:0,responses:0,modes:0,compactions:0,retries:0,models:0};
     for (const row of rows) if (row.category in counts) counts[row.category]++;
-    // Loaded model-call events give the same cache sums the server summary sends.
-    const cache={input:0,cached:0};
+    // Loaded model-call events give the same cache sums the server summary sends, plus output
+    // tokens and the newest call's provider limits.
+    const cache={input:0,cached:0,output:0,limits:null};
     for (const event of events) if (event.kind==='model_usage') {
       cache.input+=event.payload?.input_tokens||0;cache.cached+=event.payload?.cached_input_tokens||0;
+      cache.output+=event.payload?.output_tokens||0;
+      if (event.payload?.limits) cache.limits=event.payload.limits;
     }
     const run=runs.find(r=>r.id===segment.run_id);
     const finalOutcome=lastByRun.get(segment.run_id)===segment.id && terminal.has(run?.state);

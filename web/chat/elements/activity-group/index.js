@@ -1,7 +1,7 @@
 // Owns modular chat elements.
 // Activity group owns its compact label and disclosure; mini-transcript owns the body.
 import {_refreshLucideIcons} from '../../core/presentation.js';
-import {toolFailure} from '../../core/activity.js';
+import {toolFailure,tokenCount,limitsText} from '../../core/activity.js';
 import {lineCount} from '../mini-transcript/rows.js';
 import {pushBackHandler} from '../../../shell/history-back.js';
 /** Compact group label: nonzero counts, any extra parts (such as sub-agent notices), then status. */
@@ -39,12 +39,15 @@ export function chipCounts(counts={}) {
     .filter(Boolean).join(', ');
 }
 /** Paint a header's count and status spans, keeping its chevron; extra parts follow the counts. Returns whether it has text. */
-/** Model calls and their combined cache share, for a group head: "2 model calls · 99.7% cached". */
+/** Model calls with their combined cache share, tokens and the provider's latest limits, for a group
+ * head: "2 model calls · 99.7% cached · 41.2k in · 380 out · 5h 11% · week 61%". */
 export function modelCallsText(counts={},cache={}) {
   const calls=counts.models||0;
   if(!calls)return '';
   const share=cache.input>0?' · '+(Math.floor(1000*(cache.cached||0)/cache.input)/10)+'% cached':'';
-  return calls+(calls===1?' model call':' model calls')+share;
+  const tokens=cache.input>0?' · '+tokenCount(cache.input)+' in · '+tokenCount(cache.output||0)+' out':'';
+  const limits=limitsText(cache.limits);
+  return calls+(calls===1?' model call':' model calls')+share+tokens+(limits?' · '+limits:'');
 }
 export function paintActivityHead(summary,group,{error='',extra=[]}={}) {
   const text=[chipCounts(group.counts),modelCallsText(group.counts,group.cache),...extra].filter(Boolean).join(', ')

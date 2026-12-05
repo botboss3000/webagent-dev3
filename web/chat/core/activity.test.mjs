@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activityGroups, activityRows } from './activity.js';
+import { activityGroups, activityRows, limitsText } from './activity.js';
 
 const segment=(id,run_id,closed=true)=>({id,run_id,boundary_item_id:'q-'+id,first_seq:null,last_seq:null,closed});
 
@@ -111,5 +111,12 @@ test('each model call is one row, counted apart, with its cache share and estima
   const groups=activityGroups({events:[{...usage,run_id:'r1',seq:1}],segments:[segment('a','r1')]},[{id:'r1',state:'completed'}]);
   assert.equal(groups[0].rows.length,1);
   assert.equal(groups[0].counts.models,1);
-  assert.deepEqual(groups[0].cache,{input:65219,cached:64896});
+  assert.deepEqual(groups[0].cache,{input:65219,cached:64896,output:0,limits:null});
+  // Output tokens add up; the newest call's provider limits are kept.
+  const limits={status:'ok',windows:[{name:'5h',used_percent:11.4}]};
+  const later={...usage,event_id:'u3',run_id:'r1',seq:2,payload:{...usage.payload,output_tokens:380,limits}};
+  const both=activityGroups({events:[{...usage,run_id:'r1',seq:1},later],segments:[segment('a','r1')]},[{id:'r1',state:'completed'}]);
+  assert.deepEqual(both[0].cache,{input:130438,cached:129792,output:380,limits});
+  assert.equal(limitsText(limits),'5h 11%');
+  assert.equal(limitsText(null),'');
 });

@@ -273,8 +273,9 @@ function cluster(shown,active,lastNode) {
     if(members[0].previousSibling!==element)container.insertBefore(element,members[0]);
     const groups=members.filter(node=>shown.has(node)).map(node=>shown.get(node)),counts={};
     for(const group of groups)for(const [kind,count] of Object.entries(group.counts||{}))counts[kind]=(counts[kind]||0)+count;
-    const cache={input:0,cached:0};
-    for(const group of groups){cache.input+=group.cache?.input||0;cache.cached+=group.cache?.cached||0;}
+    const cache={input:0,cached:0,output:0,limits:null};
+    for(const group of groups){cache.input+=group.cache?.input||0;cache.cached+=group.cache?.cached||0;
+      cache.output+=group.cache?.output||0;cache.limits=group.cache?.limits||cache.limits;}
     // Background notice rows count by kind: sub-agents, builds and background calls.
     const kinds={};
     for(const node of members){

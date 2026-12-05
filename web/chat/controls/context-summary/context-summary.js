@@ -10,6 +10,7 @@
 // layout is fetched from the session's usage endpoint only when the panel opens.
 
 import { contextTokens } from '../../gutter/more-menu.js';
+import { limitsText } from '../../core/activity.js';
 import { openPopover } from '../../../components/popover/popover.js';
 
 const CSS = new URL('./context-summary.css', import.meta.url).href;
@@ -111,6 +112,19 @@ function render(content, data) {
   const head = document.createElement('div');
   head.className = 'context-panel-head';
   content.append(head);
+  // The provider account's limits as of the newest call, when its provider reports them.
+  const limits = limitsText(run?.limits, { long: true });
+  if (limits.length) {
+    const block = document.createElement('div');
+    block.className = 'context-panel-limits';
+    block.setAttribute('aria-label', 'Provider limits');
+    for (const line of limits) {
+      const row = document.createElement('div');
+      row.textContent = line;
+      block.append(row);
+    }
+    content.append(block);
+  }
   if (!layout) {
     head.textContent = 'The context is measured at the agent’s next model call.';
     return;
