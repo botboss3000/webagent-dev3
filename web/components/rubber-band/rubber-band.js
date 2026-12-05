@@ -6,6 +6,8 @@
 const CONFIG = '/config/web/rubber-band.json';
 // Averaged wheel step (px) above which a pull counts as a flick that momentum will follow.
 const MOMENTUM_PX = 8;
+// How close to an end (px) counts as at it.
+const EDGE_SLACK_PX = 1.5;
 
 const DEFAULTS = {
   spring: { release_ms: 350, tap_ms: 750, tap_kick_px: 24, easing: 'cubic-bezier(.34,1.56,.64,1)' },
@@ -109,8 +111,9 @@ export function overscroll(scroller, { axis = 'y', target = scroller, busy = () 
   const pastEnd = (delta) => {
     const position = x ? scroller.scrollLeft : scroller.scrollTop;
     const max = x ? scroller.scrollWidth - scroller.clientWidth : scroller.scrollHeight - scroller.clientHeight;
-    const atStart = position <= 0;
-    const atEnd = position >= max - 0.5;
+    // Scaled displays can leave a wheel scroll a fraction of a pixel short of either end.
+    const atStart = position <= EDGE_SLACK_PX;
+    const atEnd = position >= max - EDGE_SLACK_PX;
     return (atStart && delta < 0) || (atEnd && delta > 0) || (pulled > 0 && delta < 0) || (pulled < 0 && delta > 0);
   };
   const release = () => {

@@ -67,6 +67,8 @@ export function mountTranscriptAnchor({scroller,inner,header,getProfile,userSele
   function settle() {
     if(config().enabled===false||config().snap_enabled===false||snapping||neighborhoodLanding!==null)return;
     const current=scroller.scrollTop,max=Math.max(0,scroller.scrollHeight-scroller.clientHeight);
+    // Resting at either end is the reader's choice, and the rubber band may still be settling there.
+    if(current<=1.5||current>=max-1.5)return;
     let nearest=null;
     for(const row of users()) {
       const id=row.dataset.publicId;
