@@ -1,5 +1,6 @@
-/* Save shelf (save-shelf.js): pinned to the bottom of the page's own column while there are
-   unsaved changes. The change list opens above the bar. */
+/* Save shelf (save-shelf.js): pinned to the bottom edge of the page's own column while there
+   are unsaved changes; it slides up when they appear and down when they are gone. The change
+   list opens above the bar. */
 .save-shelf {
   position: sticky;
   bottom: 0;
@@ -17,7 +18,9 @@
 .save-shelf[hidden] { display: none; }
 .save-shelf.is-entering { animation: save-shelf-in 180ms ease-out; }
 @keyframes save-shelf-in { from { transform: translateY(100%); opacity: 0; } to { transform: none; opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .save-shelf.is-entering { animation: none; } }
+.save-shelf.is-leaving { animation: save-shelf-out 180ms ease-in forwards; pointer-events: none; }
+@keyframes save-shelf-out { from { transform: none; opacity: 1; } to { transform: translateY(100%); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .save-shelf.is-entering, .save-shelf.is-leaving { animation: none; } }
 
 .save-shelf-bar { display: flex; align-items: center; gap: 10px; }
 .save-shelf-count {
