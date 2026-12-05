@@ -37,7 +37,7 @@
   "desktop": {},
   "mobile": {},
   "widget": {
-    "controls": { "chat-options": { "items": ["attach"] } },
+    "controls": { "chat-options": { "items": ["attach", "mode", "models"] } },
     "active": { "rows": { "2": { "left": ["chat-options"], "center": ["input"], "right": ["send"] } } },
     "idle": { "rows": { "2": { "left": ["chat-options"], "center": ["input"], "right": ["send"] } } }
   }
