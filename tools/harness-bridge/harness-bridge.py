@@ -2617,9 +2617,12 @@ ANTIGRAVITY_PROMPT = CODEX_PROMPT
 ANTIGRAVITY_SETTINGS = {"toolPermission": "request-review", "permissions": {"allow": ["mcp(webagent/*)"]}}
 
 
-def run_antigravity(command, prompt, folder):
+def run_antigravity(command, prompt, folder, read_before=0):
     """Run one `agy --print`; the prompt goes on stdin as one stream-json user message. Returns
-    (conversation id, final text, usage) from the closing result event."""
+    (conversation id, final text, usage, cache read total) from the closing result event. Its
+    cache_read_tokens is a running total for the conversation (12-05: 36,265 then 72,818 on two
+    resumed turns whose input was 40,651 and 42,949), so the turn's share is the total minus
+    `read_before`, the total after the previous turn; input_tokens is the turn's own and includes it."""
     store = harness_home() / ".gemini" / "antigravity-cli"
     process = start_harness(sandboxed(command, "antigravity_bridge", [folder, store], cwd=folder), cwd=folder)
     message = json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
@@ -2641,11 +2644,12 @@ def run_antigravity(command, prompt, folder):
         error = result.get("error") or stderr[-300:] or f"exit {process.returncode}"
         raise limit_failure("antigravity", result.get("status") or process.returncode, error, stdout, stderr)
     u = result.get("usage") or {}
-    prompt_tokens, cached = u.get("input_tokens", 0), u.get("cache_read_tokens", 0)
+    prompt_tokens, total = u.get("input_tokens", 0), u.get("cache_read_tokens", 0)
+    cached = total - read_before if total >= read_before else total
     completion = u.get("output_tokens", 0) + u.get("thinking_tokens", 0)
     return result.get("conversation_id"), result.get("response") or "", {
         "prompt_tokens": prompt_tokens, "completion_tokens": completion, "total_tokens": prompt_tokens + completion,
-        "prompt_tokens_details": {"cached_tokens": min(cached, prompt_tokens)}}
+        "prompt_tokens_details": {"cached_tokens": min(cached, prompt_tokens)}}, total
 
 
 def answer_antigravity(call, folder, state, delta):
@@ -2667,12 +2671,14 @@ def answer_antigravity(call, folder, state, delta):
     if not fresh:
         command += ["--conversation", state["antigravity_session"]]
     started = time.time()
-    conversation, text, usage = run_antigravity(command, prompt, folder)
+    conversation, text, usage, read_total = run_antigravity(
+        command, prompt, folder, 0 if fresh else state.get("antigravity_cache_read", 0))
     ended = time.time()
     message = parse_reply(json.dumps({"content": text, "tool_calls": stub_calls(folder)}), body)
     post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage}, pairing=pairing_of(call))
     record(call, state, delta, started, ended)
     state["antigravity_session"] = conversation or state.get("antigravity_session")
+    state["antigravity_cache_read"] = read_total
     save_state(folder, state)
     print(f"{call['id']}: answered chat {tag(call.get('session'))} ({'fresh' if fresh else 'resumed'} conversation {state['antigravity_session']})")
 
