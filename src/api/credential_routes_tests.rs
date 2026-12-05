@@ -370,7 +370,7 @@ fn the_widget_allowlist_stays_inside_the_chat() {
         .collect();
     assert_eq!(
         allowed.len(),
-        30,
+        32,
         "a change to the widget allowlist needs a decision"
     );
     for route in allowed {
@@ -388,8 +388,6 @@ fn the_widget_allowlist_stays_inside_the_chat() {
             "admin",
             "administrator",
             "settings",
-            "mode",
-            "model",
             "abilities",
             "compact",
             "fork",
@@ -422,6 +420,18 @@ fn the_widget_allowlist_stays_inside_the_chat() {
     assert!(!widget_may(&Method::GET, None));
     assert!(widget_may(&Method::HEAD, Some("/api/v3/sessions")));
     assert!(!widget_may(&Method::PATCH, Some("/api/v3/sessions/{id}")));
+    // The Chat options panel may change the conversation's mode and model, never read the
+    // mode route itself (it reads them from controls) or change the agent's own model.
+    assert!(widget_may(&Method::PUT, Some("/api/v3/sessions/{id}/mode")));
+    assert!(widget_may(
+        &Method::PUT,
+        Some("/api/v3/sessions/{id}/model")
+    ));
+    assert!(!widget_may(
+        &Method::GET,
+        Some("/api/v3/sessions/{id}/mode")
+    ));
+    assert!(!widget_may(&Method::PUT, Some("/api/v3/agents/{id}/model")));
 }
 
 /// Agent browsers never read administrator routes or stored sign-ins and credentials.

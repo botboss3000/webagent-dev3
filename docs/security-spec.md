@@ -84,7 +84,7 @@ Each requirement has an ID for reference in commits and reviews.
 | AUTH-6 | Login response time must not reveal whether a username exists (always run Argon2). | In force | unknown and guest names verify against a dummy Argon2 hash (`authentication.rs` `dummy_hash`), commit `5b265e6`; live: unknown-user refusals take ~0.25 s |
 | AUTH-7 | Bearer tokens are stored and compared as digests, length-capped, refused when unconfigured, and rate limited. | In force | messaging bearer `auth.rs:21-66` (the browser-login bridge bearer was retired 2026-11-23) |
 | AUTH-8 | No bearer issues an administrator session: the diagnostics browser-login bridge (`POST /api/v3/diagnostics/browser-login`, `V3_BROWSER_LOGIN_TOKEN`) was removed; the path answers 404 and the variables are ignored with one warning. | In force | removed 2026-11-23 (task `tl1-bridge-app`); test `retired_browser_login_route_is_gone_and_its_variables_are_ignored` |
-| AUTH-9 | An embed (chat widget) token never carries admin power, whatever its owner's role, and only reaches its allowlisted paths for one agent. | Target | sweep M1/M2, `src/api/embed.rs:714` copies `_role` Review 11-21: the token also reaches `/approvals/*` and mode/abilities routes, so an administrator's widget sign-in lets the host page run and approve administrator tools. Plan `embed-and-capacity` step 1. |
+| AUTH-9 | An embed (chat widget) token never carries admin power, whatever its owner's role, and only reaches its allowlisted paths for one agent. In that agent's conversations it may change the mode and model, limited to the modes and connected models the agent offers (Auto still needs its confirmation), and no other conversation or agent setting. | Target | sweep M1/M2, `src/api/embed.rs:714` copies `_role` Review 11-21: the token also reaches `/approvals/*` and mode/abilities routes, so an administrator's widget sign-in lets the host page run and approve administrator tools. Plan `embed-and-capacity` step 1. |
 | AUTH-10 | Account creation from every path (register, guest-login, embed guest) counts against the daily new-account cap. | In force | embed guest cap, commit `bd30aa60` (sec-anon F1) |
 | AUTH-11 | The account slowdown cannot be used by other people to keep the owner from signing in: a browser that signed in to the account before skips the shared account queue (its own address limit still applies). | Target | review R1: `throttling.rs` `login_gate` refuses once two checks are queued, so a few addresses guessing `admin` block new sign-ins; small task in `accounts` |
 
@@ -337,5 +337,10 @@ step 1 (the approval floor), embed-and-capacity step 1, sharing step 1, then the
   API and loop mount only the socket folders they use (BUILD-3, BUILD-4); both now In force while the
   worker container is on. The diagnostics database moved out of the checkout. D6 (slimmer images)
   and D7 (worker as a release role) are not started.
+- 2026-12-05: AUTH-9 widened by owner decision. Widget credentials may `PUT` a conversation's
+  mode and model (Chat options panel); `GET /sessions/{id}/mode` stays refused. Administrator
+  sign-ins stay refused, `embed::scope_request` still binds the conversation to the widget's
+  agent, and the handlers accept only that agent's modes and connected models. Accepted risk: on
+  an agent that offers Auto, a visitor can run its tools without approval.
 
 Index: docs/index.md — update this doc's row there whenever you change it.

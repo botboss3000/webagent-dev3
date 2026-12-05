@@ -1285,17 +1285,18 @@ mod tests {
                 .status(),
             StatusCode::FORBIDDEN
         );
-        // It may read the conversation's settings but never change them (AUTH-9).
+        // It may change the conversation's mode and model but no other setting, and only in a
+        // conversation with its own agent (AUTH-9).
         for (method, path, body) in [
             (
                 "PUT",
-                format!("/api/v3/sessions/{sid}/mode"),
+                "/api/v3/sessions/000-foreign/mode".to_owned(),
                 json!({"mode":"auto"}),
             ),
             (
                 "PUT",
-                format!("/api/v3/sessions/{sid}/model"),
-                json!({"model":"x"}),
+                "/api/v3/sessions/000-foreign/model".to_owned(),
+                json!({"entry_id":null,"expected_revision":0,"client_request_id":"foreign"}),
             ),
             (
                 "PUT",
@@ -1532,12 +1533,9 @@ mod tests {
             status(send("GET", "/api/v3/user/status".into())).await,
             StatusCode::OK
         );
-        let sid = uuid();
         for (method, uri) in [
             ("GET", "/api/v3/admin/access/accounts".to_owned()),
             ("GET", "/api/v3/status".to_owned()),
-            ("PUT", format!("/api/v3/sessions/{sid}/mode")),
-            ("PUT", format!("/api/v3/sessions/{sid}/model")),
             (
                 "GET",
                 "/api/v3/models/catalog?agent_id=shared_default".to_owned(),
@@ -2512,7 +2510,7 @@ mod shared_scope_tests {
                     .map(move |method| (method.to_owned(), concrete(route.path)))
             })
             .collect();
-        assert_eq!(listed.len(), 34);
+        assert_eq!(listed.len(), 36);
         for (method, path) in &listed {
             let response = call(method, path).await;
             assert_ne!(

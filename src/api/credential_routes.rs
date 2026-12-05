@@ -66,10 +66,11 @@ const fn public(path: &'static str) -> Route {
 /// The chat-widget allowlist comes first: what `web/embed/` and the chat panel it mounts call
 /// with the widget's bearer credential, nothing more. Never on it: administrator routes,
 /// settings, permissions, approval settings, account and billing, File Manager, terminal,
-/// Host Admin, builds, feedback (`POST /feedback` is for app sign-ins), session mode, model,
-/// abilities, compaction, fork, undo, archive, rename and delete, invitations and messaging
-/// routes. `embed::scope_request` then binds every session, run and approval to the widget's
-/// agent.
+/// Host Admin, builds, feedback (`POST /feedback` is for app sign-ins), abilities, compaction,
+/// fork, undo, archive, rename and delete, invitations and messaging routes. Changing the
+/// conversation's mode and model is allowed: their handlers accept only what the bound agent
+/// offers, and administrators cannot sign in to a widget. `embed::scope_request` then binds
+/// every session, run and approval to the widget's agent.
 pub(crate) const ROUTES: &[Route] = &[
     // The visitor's runs and the open conversation list (status poll every 3 s).
     both("/api/v3/user/status", "GET"),
@@ -81,6 +82,9 @@ pub(crate) const ROUTES: &[Route] = &[
     both("/api/v3/sessions/{id}", "GET"),
     both("/api/v3/sessions/{id}/events", "GET"),
     both("/api/v3/sessions/{id}/controls", "GET"),
+    // The Chat options panel changes the conversation's mode and model (read from controls).
+    both("/api/v3/sessions/{id}/mode", "PUT"),
+    widget("/api/v3/sessions/{id}/model", "PUT"),
     both("/api/v3/sessions/{id}/usage", "GET"),
     both("/api/v3/sessions/{id}/background", "GET"),
     both("/api/v3/sessions/{id}/first-message", "GET"),
@@ -417,8 +421,6 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/sessions/{id}/memories/{mid}"),
     read("/api/v3/sessions/{id}/messaging-routes"),
     none("/api/v3/sessions/{id}/messaging-routes/{target}"),
-    read("/api/v3/sessions/{id}/mode"),
-    none("/api/v3/sessions/{id}/model"),
     none("/api/v3/sessions/{id}/runs/{run}/context-remedy"),
     none("/api/v3/sessions/{id}/source-review"),
     none("/api/v3/sessions/{id}/state-inspect"),
