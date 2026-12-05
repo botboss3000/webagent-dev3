@@ -18,7 +18,7 @@ try{
   await page.goto('http://127.0.0.1:'+server.address().port+'/');
   await page.evaluate(async light=>{
    document.body.classList.toggle('light-mode',light);
-   const {renderMainChat}=await import('/web/pages/agent/identity/main-chat.js');window.mount=renderMainChat;
+   const {renderMainChat}=await import('/web/pages/agent/abilities/main-chat.js');window.mount=renderMainChat;
    const make=id=>({agent_id:id,can_manage:true,revision:7,session_metadata_revision:2,session_id:'main-'+id+'-1',review_status:'awaiting_subscription',settings:{enabled:true,chat_name:'Main '+id,notes_name:'Notes '+id,write_mode:'new_topics'},skills:{contribute:{override:null,fallback:'Fallback contributor: retain source references.'},review:{override:null,fallback:'Fallback coordinator: read notes and verify conditions.'}}});
    const states={one:make('one'),two:make('two')};window.fixture={states,writes:[],fail:false,activations:{one:0,two:0},demoted:[]};
    fixture.request=async(url,method='GET',body)=>{
@@ -38,7 +38,7 @@ try{
   assert.equal(await page.locator('[data-register-section="main-chat"] .spl-section-body').isVisible(),true);
   assert.equal(await page.getByRole('button',{name:/Expand Main Chat/}).count(),0);
   // On/off moved to the Main Notes ability: no toggle here, and saves keep the server's state.
-  assert.equal(await page.locator('input[type=checkbox]').count(),0);assert.match(await page.locator('.main-chat-settings').innerText(),/Main Notes ability in Abilities > Core/);
+  assert.equal(await page.locator('input[type=checkbox]').count(),0);assert.match(await page.locator('.main-chat-settings').innerText(),/Turning this ability off/);
   assert.equal(await page.getByLabel('Main Chat name',{exact:true}).inputValue(),'Main one');
   assert.equal(await page.locator('[data-main-chat-field="context_kib"],[data-main-chat-field="reporting"]').count(),0);
   // The overrides are shared Markdown editors; the fallback shows as their grey default text.

@@ -126,6 +126,7 @@ mod tests {
         let (_root, app, run) = bridge_fixture().await;
         let sid = run["session_id"].as_str().unwrap();
         let before = app.store.get(&format!("session:{sid}")).await.unwrap();
+        crate::main_chat::enable_ability_for_test(&app.store, "shared_default").await;
         app.store
             .main_chat_change(0, "skill-prefix", "skill-prefix", vec![], |state| {
                 state["settings"]["enabled"] = json!(true);

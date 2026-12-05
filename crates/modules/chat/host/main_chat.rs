@@ -83,6 +83,16 @@ pub(crate) async fn follow_ability(app: &App, agent: &str, on: bool) -> Result<(
         .map_err(|ApiError(_, message)| anyhow::anyhow!(message))?;
     Ok(())
 }
+/// Tests: turn agent `agent`'s Main Notes ability on (it is off by default).
+#[cfg(test)]
+pub(crate) async fn enable_ability_for_test(store: &Store, agent: &str) {
+    let scoped = store.for_agent(agent).await.unwrap();
+    let mut value = scoped.agent_abilities_for(agent).await.unwrap();
+    let revision = value["revision"].as_u64().unwrap();
+    value["visibility"][ABILITY] = json!("on_request");
+    value["revision"] = json!(revision + 1);
+    scoped.save_agent_abilities(&value, revision).await.unwrap();
+}
 pub(crate) async fn guidance(app: &App, agent: &str, sid: &str) -> Result<Option<String>> {
     guidance_store(&app.store, agent, sid).await
 }
@@ -516,6 +526,7 @@ mod tests {
     #[tokio::test]
     async fn notes_context_pins_a_snapshot_and_adds_other_sessions_updates() {
         let (_root, app) = crate::runtime_tests::fixture().await;
+        enable_ability_for_test(&app.store, "shared_default").await;
         let store = app.store.clone();
         let user = store.current_user_id().to_owned();
         let defs = |sid: &'static str, basis: &'static str| {
@@ -748,6 +759,8 @@ mod api_tests {
     async fn agent_isolation_disable_fresh_identity_and_receipts() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let other = second(&app).await;
+        enable_ability_for_test(&app.store, "shared_default").await;
+        enable_ability_for_test(&app.store, "agent-two").await;
         assert_eq!(
             read_api(Extension(other.clone())).await.unwrap().0["settings"]["enabled"],
             false
@@ -903,6 +916,8 @@ mod api_tests {
     async fn agent_authority_and_live_override_clear() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let other = second(&app).await;
+        enable_ability_for_test(&app.store, "shared_default").await;
+        enable_ability_for_test(&app.store, "agent-two").await;
         let guest = app.store.create_guest_account().await.unwrap();
         let identity = json!({"_user_id":guest["user_id"]});
         assert!(agent_scope(&app, &identity, "agent-two", true)

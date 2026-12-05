@@ -11,8 +11,10 @@ On/off is the Main Notes ability (Abilities > Core, `abilities/Core/main_notes`)
 owns `main_notes_read`/`main_notes_write`. Off removes the notes and their guidance from
 every session's context (`main_chat::ability_on`), hides the tools and archives Main Chat;
 on creates a new Main Chat from the current notes (`main_chat::follow_ability`, called by
-the ability visibility route and when a manager opens the Identity settings). The stored
-`enabled` setting follows the ability; the Identity page has no toggle of its own.
+the ability visibility route and when a manager reads the settings). The ability is off
+until saved on (`controls::DEFAULT_OFF`); its tools then follow their own modes. The
+stored `enabled` setting follows the ability. The Main Chat settings panel
+(`web/pages/agent/abilities/main-chat.js`) shows on the ability's page while it is on.
 
 GET/PUT `/api/v3/main-chat` reads or changes account-wide `enabled`, `chat_name`,
 `notes_name`, `context_limit_bytes`, `write_mode` and `reporting`. Defaults are

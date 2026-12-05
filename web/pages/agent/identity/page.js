@@ -1,5 +1,4 @@
 import {createSubpage, createSubpageList} from '../../../components/subpage-list/subpage-list.js';
-import {renderMainChat} from './main-chat.js';
 import {renderMemberAccess} from './member-access.js';
 import { renderSharedChat } from './shared-chat.js';
 import { renderEmbedSettings } from './embed.js';
@@ -17,7 +16,6 @@ const ICONS = {
   'member-access': '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M17 5.2a3.5 3.5 0 0 1 0 6.6"/><path d="M18.5 20a6.5 6.5 0 0 0-2.2-4.9"/>',
   'website-chat-widget': '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"/>',
   'shared-conversations': '<path d="M20 14a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/>',
-  'main-chat': '<path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.9 8.9 0 0 1-3.8-.9L3 21l1.9-5.6a8.3 8.3 0 0 1-.9-3.9A8.4 8.4 0 0 1 12.5 3 8.4 8.4 0 0 1 21 11.5z"/>',
   'duplicate-tool-results': '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"/>',
   'lifetime-budget-retention': '<ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
   'chat-modes': '<path d="M4 7h16"/><circle cx="9" cy="7" r="2.5"/><path d="M4 17h16"/><circle cx="15" cy="17" r="2.5"/>',
@@ -33,7 +31,6 @@ const HINTS = {
   'member-access': 'Who can join, conversation privacy and member levels.',
   'website-chat-widget': 'Embed this agent on your own website.',
   'shared-conversations': 'Inviting others and letting people ask for help.',
-  'main-chat': 'Coordination settings and Main Notes skill overrides.',
   'duplicate-tool-results': 'Reference repeated tool results instead of sending them again.',
   'lifetime-budget-retention': 'Experimental lifetime and size budgets for tool results.',
   'chat-modes': 'Default mode and the instructions each mode adds.',
@@ -124,7 +121,6 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   renderMemberAccess(stage,agent,persist,request,{agentId,reload:()=>renderIdentity(host,request,{agentId,onSaved})});
   if(agent.can_manage)await renderEmbedSettings(stage,request,{agentId});
   renderSharedChat(stage, agent, persist);
-  await renderMainChat(stage, request, {agentId,canManage:agent.can_manage});
   renderToolOutputPolicy(stage, agent, persist);
   const {body:modeBody}=createSubpage(stage,{id:'chat-modes',title:'Chat modes'});
   const hint = document.createElement('p'); hint.className = 'ac-hint';

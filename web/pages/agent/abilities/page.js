@@ -5,6 +5,7 @@ import { buildAbilitiesOverview } from './overview.js';
 import { buildAdministratorControls } from './administrator.js';
 import { buildBrowserSites } from './browser-sites.js';
 import { buildMcpControls } from './mcp.js';
+import { renderMainChat } from './main-chat.js';
 import { buildPromptsGroup } from './prompts.js';
 import { buildPolicyControls, effectiveLabel, readinessLabel } from './policy.js';
 import { buildStaleSettings } from './stale-settings.js';
@@ -362,6 +363,13 @@ export async function renderAbilities(host, request, options) {
     const config = pageShell();
     if (ability.id === 'mcp') config.body.append(buildMcpControls({ ability, request, scope,
       canManage, levelId, status }));
+    // Main Notes carries the Main Chat settings; its on/off is this ability's own toggle.
+    if (ability.id === 'main_notes' && ability.visibility !== 'off') {
+      const mainChat = node('div', 'ab-main-chat');
+      config.body.append(mainChat);
+      renderMainChat(mainChat, request, { agentId, canManage: canManage && levelId === 'operator' })
+        .catch(error => mainChat.append(node('p', 'ac-hint', 'Main Chat unavailable: ' + error.message)));
+    }
     const tools = _buildAbilitySettingsList();
     tools.classList.add('v3-ability-tools');
     const generalSkills = ability.general_skills ||

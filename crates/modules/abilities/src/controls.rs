@@ -45,6 +45,8 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         tx.commit().await?;
         Ok(())
     }
+    /// Abilities an agent has off until it is saved on: Main Notes (its Main Chat follows it).
+    pub const DEFAULT_OFF: &'static [&'static str] = &["main_notes"];
     /// Project current encrypted agent metadata and disabled connections into effective ability controls.
     pub async fn agent_abilities_for(&self, agent_id: &str) -> Result<Value> {
         if agent_id != self.agent_id {
@@ -61,6 +63,12 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
             .as_object()
             .cloned()
             .unwrap_or_default();
+        // Off until an agent's manager turns them on; their tools then follow their own modes.
+        for id in Self::DEFAULT_OFF {
+            visibility
+                .entry((*id).to_owned())
+                .or_insert_with(|| json!("off"));
+        }
         let rows = sqlx::query("SELECT connection_type,enabled FROM agent_connections WHERE agent_id=? AND section='ability'")
             .bind(agent_id).fetch_all(self.agent_pool).await?;
         for conn in rows {

@@ -7,8 +7,8 @@ export async function renderMainChat(host, request, {agentId,canManage=false}={}
   const path='/models/agents/'+encodeURIComponent(agentId)+'/main-chat';
   const {section,body}=createSubpage(host,{id:'main-chat',title:'Main Chat'});
   section.classList.add('main-chat-settings');section.dataset.agentId=agentId;
-  // On/off lives on the Main Notes ability (Abilities > Core); the server archives or recreates Main Chat with it.
-  const hint=document.createElement('p');hint.className='ac-hint';hint.textContent='Turn Main Notes and Main Chat on or off with the Main Notes ability in Abilities > Core. Off removes the notes and their guidance from every chat and archives Main Chat; the notes are kept. These settings apply to all sessions for this agent after Save.';body.append(hint);
+  // Shown on the Main Notes ability's page; its toggle turns Main Chat on or off and the server archives or recreates it.
+  const hint=document.createElement('p');hint.className='ac-hint';hint.textContent='Turning this ability off removes the notes and their guidance from every chat and archives Main Chat; the notes are kept. These settings apply to all sessions for this agent after Save.';body.append(hint);
   const size=document.createElement('p');size.className='ac-hint main-chat-notes-size';body.append(size);
   const form=document.createElement('form');body.append(form);
   // Rows only collect edits here: nothing saves until the explicit Save below, which also guards deactivation.
