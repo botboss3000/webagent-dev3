@@ -250,6 +250,16 @@ When a scrolling strip needs its edges to **fade out**, **fade the content with 
 
 For rounded corners that **stay put while content scrolls**, use **`.rounded-scroll-corners`** in `web/shared-assets/shared/css/design-system.css`: an alpha mask (`mask-composite: add` union) knocking out only the four outer corners — the scroller stays full-width and the corners reveal the real background. Knobs: **`--rsc-r`** (radius, default `--r-lg`), **`--rsc-side`** (per-side inset to a centred column, default `0`). A `0` radius makes it a no-op, so a shared scroller can carry the class inert until switched on (App Settings feeds a computed `--rsc-side`).
 
+### Bars pinned to the bottom edge — `--page-pad-bottom`
+
+A sticky bar on a page's bottom edge (the save shelf in `web/components/save-shelf/`) stops at the
+page scroller's bottom padding, leaving a gap with content showing below it. The shell's scroller
+(`.content-body` in `web/shell/shell.css`) publishes that padding as **`--page-pad-bottom`** (0 on
+edge-to-edge pages); give the bar `bottom` and `margin-bottom` of `calc(-1 * var(--page-pad-bottom, 0px))`
+so it touches the edge, also at the end of the page. Reuse the save shelf for unsaved changes rather
+than building another bar; never measure the padding from JavaScript, since the bar may appear before
+its page is attached.
+
 ### Mobile soft keyboard — `body.kb-open`
 
 On mobile-width viewports, when the visual viewport is meaningfully shorter than the layout viewport **and** an editable field holds focus, the viewport tracker in `web/shell/viewport.js` sets **`body.kb-open`** (never on desktop). Use it to hide bottom-docked clutter while the keyboard is up — The shell's own `body.kb-open` rules are in `web/shared-assets/shell/app.css`. Scope any new reaction to the page's own selectors.

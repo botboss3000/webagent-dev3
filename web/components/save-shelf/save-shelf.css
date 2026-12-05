@@ -1,13 +1,15 @@
 /* Save shelf (save-shelf.js): pinned to the bottom edge of the page's own column while there
    are unsaved changes; it slides up when they appear and down when they are gone. The change
-   list opens above the bar. */
+   list opens above the bar. A sticky bar stops at its scroller's bottom padding, so it reaches
+   down by that much (the shell's --page-pad-bottom), also at the end of the page. */
 .save-shelf {
   position: sticky;
-  bottom: 0;
+  bottom: calc(-1 * var(--page-pad-bottom, 0px));
   z-index: 5;
   display: grid;
   gap: 8px;
   margin-top: 12px;
+  margin-bottom: calc(-1 * var(--page-pad-bottom, 0px));
   padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
   border: var(--border-width) solid var(--border);
   border-bottom: none;

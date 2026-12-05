@@ -47,14 +47,6 @@ export function mountSaveShelf(host, {onSave, onReset, leavePrompt = 'This page 
   const open = (next) => { list.hidden = !next; count.setAttribute('aria-expanded', String(next)); };
 
   let leaveTimer = null;
-  // Sits on the bottom edge: a sticky bar stops at its scrolling page's bottom padding, so it
-  // reaches down by that much, also at the end of the page.
-  function hugBottom() {
-    let scroller = el.parentElement;
-    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
-    const pad = scroller ? '-' + getComputedStyle(scroller).paddingBottom : '';
-    el.style.bottom = pad; el.style.marginBottom = pad;
-  }
   // Slides down out of view, then hides; reduced motion hides at once.
   function leave() {
     if (el.hidden || el.classList.contains('is-leaving')) return;
@@ -69,7 +61,7 @@ export function mountSaveShelf(host, {onSave, onReset, leavePrompt = 'This page 
     if (!changes.length) { disarm(); open(false); result.textContent = ''; leave(); return; }
     const wasHidden = el.hidden || el.classList.contains('is-leaving');
     clearTimeout(leaveTimer); el.classList.remove('is-leaving'); el.hidden = false;
-    if (wasHidden) { hugBottom(); el.classList.remove('is-entering'); void el.offsetWidth; el.classList.add('is-entering'); }
+    if (wasHidden) { el.classList.remove('is-entering'); void el.offsetWidth; el.classList.add('is-entering'); }
     count.textContent = changes.length === 1 ? '1 unsaved change' : changes.length + ' unsaved changes';
     list.replaceChildren(...changes.map((change) => {
       const item = document.createElement('li');

@@ -597,16 +597,21 @@ body.chat-route .content-head {
 }
 
 .content-body {
-  padding: var(--space-2) var(--page-pad-x) var(--page-pad-y);
+  /* The scroller's bottom padding, read by anything pinned to the bottom edge (the save shelf):
+     a sticky bar with bottom and margin-bottom of calc(-1 * var(--page-pad-bottom)) touches the edge. */
+  --page-pad-bottom: var(--page-pad-y);
+  padding: var(--space-2) var(--page-pad-x) var(--page-pad-bottom);
 }
 
 body.chat-route .content-body {
+  --page-pad-bottom: 0px;
   padding: 0;
 }
 
 /* A page whose meta sets fullBleed (sessions, file manager) runs edge to edge: the shell
    keeps its padding for every other page. */
 body.page-full-bleed .content-body {
+  --page-pad-bottom: 0px;
   padding: 0;
 }
 
