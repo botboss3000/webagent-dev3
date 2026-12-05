@@ -10,6 +10,9 @@ import { forwardFooterGestures } from '../core/footer-gesture-forward.js';
 import { overscroll } from '../../components/rubber-band/rubber-band.js';
 import { loadChatConfig } from '../../components/chat-config/chat-config.js';
 
+// Wheel steps below this (px) come from a trackpad, not a mouse notch.
+const TRACKPAD_STEP_PX = 40;
+
 /** The scroll settings for a mount profile, resolved by the server; without the file every block keeps its own defaults.
  *  The file owns no agent-overridable component, so no agent is named. */
 export function loadScrollConfig(profile) {
@@ -28,7 +31,15 @@ export function mountTranscriptScroll({ scroller, inner, header, composer, confi
     : forwardFooterGestures({ targets: [header, composer], scroller, markIntent: anchor.intent });
   // Pulling past the oldest or newest message stretches the rows on the shared rubber band.
   const pull = overscroll(scroller, { axis: 'y', target: inner });
-  const onWheel = (event) => { pull.wheel(event.deltaY, event); };
+  // Trackpad-sized steps scroll at once, as the carousel does: the browser's animated scroll lags
+  // behind them, so the band would misread where the edge is. Mouse notches keep the animation.
+  const onWheel = (event) => {
+    if (pull.wheel(event.deltaY, event)) return;
+    const step = Math.abs(event.deltaY);
+    if (event.deltaMode !== 0 || !step || step >= TRACKPAD_STEP_PX || Math.abs(event.deltaX) > step) return;
+    scroller.scrollBy({ top: event.deltaY, behavior: 'instant' });
+    event.preventDefault();
+  };
   scroller.addEventListener('wheel', onWheel, { passive: false });
   return {
     anchor,
