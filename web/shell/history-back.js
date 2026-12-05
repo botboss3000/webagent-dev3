@@ -10,6 +10,17 @@
 
 const layers = [];
 let selfPops = 0;
+let answered = false;
+
+/** The shell calls this once its popstate listener is installed. */
+export function answerBack() {
+  answered = true;
+}
+
+/** Whether a page listener answers back presses; a surface outside the shell (the embed widget) leaves back alone. */
+export function backAnswered() {
+  return answered;
+}
 
 /** Claim the next back press for one open surface; the release drops its entry when the surface closes itself. */
 export function pushBackHandler(handler) {

@@ -5,6 +5,7 @@
 
 import { icon } from '../../../components/icon/icon.js';
 import { openPopover } from '../../../components/popover/popover.js';
+import { backAnswered, pushBackHandler } from '../../../shell/history-back.js';
 
 const CSS = new URL('./chat-options.css', import.meta.url).href;
 if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: CSS }));
@@ -55,6 +56,11 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
   content.className = 'chat-options-panel';
   let state = null;
   let popover = null;
+  // A phone's back press closes one level at a time: a drilled-in list first, then the panel.
+  // Each open level owns a history entry, claimed only where the app shell answers back presses.
+  let rootBack = null;
+  let levelBack = null;
+  const claim = (handler) => (backAnswered() ? pushBackHandler(handler) : null);
   const context = {
     anchor,
     surface,
@@ -85,8 +91,14 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
       view.className = 'chat-options-view';
       view.append(head, body);
       content.replaceChildren(view);
+      levelBack ||= claim(() => { levelBack = null; void showRoot(); return true; });
     },
-    back: () => showRoot(),
+    back() {
+      const release = levelBack;
+      levelBack = null;
+      release?.();
+      return showRoot();
+    },
     close: () => popover?.close(),
     note(message) {
       (surface || anchor).dispatchEvent(new CustomEvent('chat:note', { bubbles: true, detail: { message } }));
@@ -119,7 +131,17 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
   }
   popover = openPopover({
     anchor, content, label, role: 'dialog', width: 288,
-    onClose: () => { release(); onClose(); },
+    onClose: () => {
+      release();
+      const level = levelBack;
+      const root = rootBack;
+      levelBack = null;
+      rootBack = null;
+      level?.();
+      root?.();
+      onClose();
+    },
   });
+  rootBack = claim(() => { rootBack = null; popover?.close(); return true; });
   return popover;
 }

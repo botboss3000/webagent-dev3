@@ -4,3 +4,78 @@
 .composer-btn-models .models-chevron { display: grid; flex: none; transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
 .composer-btn-models[aria-expanded="true"] .models-chevron { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .composer-btn-models .models-chevron { transition: none; } }
+
+/* The effort slider under the Model list: a horizontal track of circles, one per effort level,
+   filled up to the chosen level, with the model's default level marked Default. */
+.chat-options-effort {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 8px 6px 4px;
+  border-top: var(--border-width) solid var(--border-soft);
+}
+.chat-options-effort-head { display: flex; align-items: center; gap: 8px; padding: 0 4px; font-weight: 500; }
+.chat-options-effort-icon { display: grid; color: var(--fg-2); }
+.chat-options-effort-title { flex: 1; }
+.chat-options-effort-value { color: var(--fg-3); font-size: 0.9em; text-transform: capitalize; }
+.chat-options-effort-track {
+  --dot: 14px;
+  --rail-inset: calc(50% / var(--levels));
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--levels), minmax(0, 1fr));
+}
+/* The rail runs between the first and last circle centres; the filled part reaches the chosen one. */
+.chat-options-effort-track::before,
+.chat-options-effort-track::after {
+  content: '';
+  position: absolute;
+  top: calc(12px - 1px);
+  left: var(--rail-inset);
+  height: 2px;
+  border-radius: 1px;
+  pointer-events: none;
+}
+.chat-options-effort-track::before { right: var(--rail-inset); background: var(--border-strong); }
+.chat-options-effort-track::after {
+  width: calc((100% - 2 * var(--rail-inset)) * var(--chosen) / max(var(--levels) - 1, 1));
+  background: var(--accent);
+}
+.chat-options-effort-stop {
+  appearance: none;
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 5px 2px 4px;
+  background: none;
+  border: none;
+  color: var(--fg-3);
+  font: inherit;
+  font-size: 0.8em;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.chat-options-effort-dot {
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+  background: var(--bg-elev);
+  border: 2px solid var(--border-strong);
+  box-sizing: border-box;
+  transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+.chat-options-effort-name { max-width: 100%; overflow-wrap: anywhere; text-align: center; text-transform: capitalize; }
+.chat-options-effort-default { color: var(--fg-3); font-size: 0.85em; }
+.chat-options-effort-default:empty { display: none; }
+.chat-options-effort-stop[aria-checked="true"] { color: var(--fg-1); font-weight: 600; }
+.chat-options-effort-stop[aria-checked="true"] .chat-options-effort-dot { background: var(--accent); border-color: var(--accent); transform: scale(1.25); }
+@media (hover: hover) {
+  .chat-options-effort-stop:hover .chat-options-effort-dot { border-color: var(--accent); }
+}
+.chat-options-effort-stop:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
+@media (prefers-reduced-motion: reduce) { .chat-options-effort-dot { transition: none; } }
