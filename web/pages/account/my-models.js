@@ -2,7 +2,7 @@
 // Account > My models: the signed-in user's own models and paired bridge computers, in the
 // shared model table. Agents this user owns pick from these and from the Model Catalog.
 import { mountModelTable } from '../../components/models/model-table.js';
-import { catalogCapabilityFlags } from '../../components/models/v3-adapter.js';
+import { createMyModelsAdapter } from '../../components/models/my-models-adapter.js';
 
 export function mountMyModels(host, request) {
   let disposed = false;
@@ -14,24 +14,16 @@ export function mountMyModels(host, request) {
   hint.textContent = 'Your own models and the computers you paired for bridge models. Agents you own can use them.';
   const tableHost = document.createElement('div');
   host.append(title, hint, tableHost);
-  const adapter = {
-    loadPresets: async () => {
-      const { providers } = await request('/models/providers');
-      return Object.fromEntries(providers.map(p => [p.provider, { name: p.name, base_url: p.base_url, validated: p.validated }]));
+  let table = null;
+  // A save refused as stale reloads the list; the table then shows the plain 409 message.
+  const { adapter } = createMyModelsAdapter(request, { onReloaded: () => { if (!disposed) table?.reload(); } });
+  // catalogOnly: no roles or aliases here, they belong to each agent's Model page.
+  table = mountModelTable(tableHost, { adapter, catalogOnly: true, inlineCatalogAdd: true, manualModelEntry: true,
+    cardText: {
+      savedTitle: 'Your models',
+      saved: 'Models you added with your own keys, sign-ins or paired computers. Open a row to change its name, key or capabilities. Each agent chooses its own roles on its Model page.',
+      add: 'Choose a provider and a model, give it a display name, then press + to add it to your models.',
     },
-    loadConfig: async () => {
-      const data = await request('/models/me/catalog');
-      return { provider: '', role_assignments: {}, roster: (data.entries || []).map(e => ({
-        entry_id: e.id, provider: e.transport, model: e.upstream_model, display_name: data.aliases?.[e.id] || e.display_name,
-        api_key: '', catalog_origin: 'byo', ...catalogCapabilityFlags(e.capabilities, e.transport) })) };
-    },
-    saveRoster: async () => { throw Error('Saving models here is not available yet'); },
-    fetchModelUsage: async () => null,
-    bridgeClients: () => request('/models/bridge/clients'),
-    pairBridge: () => request('/models/bridge/pairing', 'POST'),
-    revokeBridgeClient: id => request('/models/bridge/clients/' + encodeURIComponent(id), 'DELETE'),
-  };
-  const table = mountModelTable(tableHost, { adapter, catalogReadOnly: true,
     fetchFn: async () => new Response('{}', { status: 501 }) });
   return () => { if (disposed) return; disposed = true; table.destroy(); host.replaceChildren(); };
 }

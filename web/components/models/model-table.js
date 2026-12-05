@@ -531,12 +531,14 @@ export function mountModelTable(host, opts = {}) {
     text.append(h, p); head.append(text); el.append(head);
     return el;
   };
-  const savedCard = card(catalogOnly ? 'Catalog models' : 'Models',
-    catalogOnly ? 'The models in the app catalog. Once published, every agent can use them.'
-      : 'The models this agent can use. Open a row for its details and roles.');
-  const addCard = card('Add a model',
-    catalogOnly ? 'Choose a provider and a model, give it a display name, then press + to add it to the catalog.'
-      : 'Choose a provider and a model, give it a display name, then press + to add it to this agent.');
+  // opts.cardText {savedTitle, saved, add} replaces the card wording (Account > My models).
+  const cardText = opts.cardText || {};
+  const savedCard = card(cardText.savedTitle || (catalogOnly ? 'Catalog models' : 'Models'),
+    cardText.saved || (catalogOnly ? 'The models in the app catalog. Once published, every agent can use them.'
+      : 'The models this agent can use. Open a row for its details and roles.'));
+  const addCard = card('Add a model', cardText.add ||
+    (catalogOnly ? 'Choose a provider and a model, give it a display name, then press + to add it to the catalog.'
+      : 'Choose a provider and a model, give it a display name, then press + to add it to this agent.'));
   const saved = document.createElement('div');
   saved.className = 'ac-list ac-model-config ac-model-saved-list';
   addCard.classList.add('mt-add-card');

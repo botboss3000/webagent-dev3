@@ -1,0 +1,144 @@
+'use strict';
+// Account > My models: the signed-in user's own connections and model entries, saved whole
+// through /models/me/models. No agent is involved: roles and aliases belong to agent pages.
+import { catalogCapabilityFlags } from './v3-adapter.js';
+
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+const CAPS = ['decision', 'text', 'vision', 'image', 'voice', 'video'];
+const capsOf = p => CAPS.filter(c => c === 'text' ? p.text_capable !== false : !!p[c + '_capable']);
+const isBridge = provider => String(provider || '').endsWith('_bridge');
+const path = id => '/models/me/connections/' + encodeURIComponent(id);
+
+// Plain wording for the two refusals the server gives a stale or foreign save.
+export function myModelsError(error) {
+  if (error?.status === 409) return Error('Your models were changed somewhere else (another tab or device). The list has been reloaded; make your change again.');
+  if (error?.status === 403) return Error('Not allowed: you can only save your own models, and bridge models only on computers you paired yourself.');
+  return error;
+}
+
+export function createMyModelsAdapter(request, { onReloaded } = {}) {
+  let data = null, presets = null;
+  const pending = new Map(); // unsaved row id → connection created for a sign-in
+  async function read() { data = await request('/models/me/models'); return data; }
+  async function providerPresets() {
+    if (!presets) {
+      const { providers } = await request('/models/providers');
+      presets = Object.fromEntries(providers.map(p => [p.provider, { name: p.name, base_url: p.base_url, validated: p.validated,
+        efforts: p.efforts || [], default_effort: p.default_effort || '', models: p.models || [] }]));
+    }
+    return presets;
+  }
+  const previewModels = async provider => ((await providerPresets())[provider]?.models || []).map(m => ({ id: m.id, name: m.name || m.id,
+    text_capable: true, vision_capable: (m.input || []).includes('image') }));
+  const stored = id => (data.stored_credentials || []).includes(id);
+  const rows = () => Object.values(data.entries).map(e => {
+    const c = data.connections[e.connection_id] || {};
+    return { entry_id: e.id, connection_id: e.connection_id, provider: c.transport, model: e.upstream_model, display_name: e.display_name,
+      api_key: '', catalog_origin: 'byo', ...catalogCapabilityFlags([...e.capabilities], c.transport),
+      bridge_clients: e.bridge_clients || [], bridge_route: e.bridge_route || '', credential_configured: stored(e.connection_id) };
+  });
+  // Any write the server refuses as stale reloads the list before the message is shown.
+  async function guarded(work) {
+    try { return await work(); }
+    catch (error) {
+      if (error?.status === 409) { await read().catch(() => {}); onReloaded?.(); }
+      throw myModelsError(error);
+    }
+  }
+  async function save({ providers }) {
+    const known = await providerPresets();
+    const connections = {}, entries = {};
+    for (const p of providers) {
+      if (!/^[!-~]{1,200}$/.test(p.model || '')) throw Error('Invalid model ID');
+      if (p.api_key && (isBridge(p.provider) || p.provider === 'openai_subscription' || !/^[!-~]{8,512}$/.test(p.api_key))) throw Error('Invalid API key');
+      const old = data.entries[p.entry_id];
+      if (!old && !known[p.provider]) throw Error('Unsupported provider');
+      if (!old && known[p.provider].validated === false) throw Error(known[p.provider].name + ' is not yet validated');
+      const id = p.entry_id || 'model-' + crypto.randomUUID();
+      const connectionId = old?.connection_id || p.connection_id || pending.get(id) || 'connection-' + crypto.randomUUID();
+      connections[connectionId] = data.connections[connectionId] || { id: connectionId, owner_id: data.owner_id, transport: p.provider,
+        credential_ref: '', allowed_agents: [], revision: 1, revoked: false };
+      const entry = { ...(old || { id, owner_id: data.owner_id, connection_id: connectionId, allowed_agents: [], revision: 1 }),
+        upstream_model: old?.upstream_model || p.model, display_name: p.display_name || p.model, capabilities: capsOf(p) };
+      delete entry.bridge_clients; delete entry.bridge_route;
+      if (isBridge(p.provider)) {
+        if (p.bridge_clients?.length) entry.bridge_clients = [...p.bridge_clients];
+        if (p.bridge_route) entry.bridge_route = p.bridge_route;
+      }
+      entries[id] = entry;
+      p.entry_id = id; p.connection_id = connectionId;
+    }
+    // Connections no entry uses are left out, so the server drops them with their keys.
+    await guarded(async () => { data = await request('/models/me/models', 'PUT', { revision: data.revision, connections, entries }); });
+    for (const id of [...pending.keys()]) if (data.entries[id]) pending.delete(id);
+    for (const p of providers) if (p.api_key) {
+      await guarded(() => request(path(p.connection_id) + '/key', 'POST', { api_key: p.api_key }));
+      p.api_key = '';
+    }
+    await read();
+    for (const p of providers) p.credential_configured = stored(p.connection_id);
+    return { providers };
+  }
+  // A sign-in needs a saved connection: an unsaved subscription row gets one first.
+  async function connectionFor(entryId) {
+    const known = data.entries[entryId]?.connection_id || pending.get(entryId);
+    if (known) return { id: entryId, connectionId: known };
+    const id = entryId || 'model-' + crypto.randomUUID(), connectionId = 'connection-' + crypto.randomUUID();
+    const connections = { ...data.connections, [connectionId]: { id: connectionId, owner_id: data.owner_id, transport: 'openai_subscription',
+      credential_ref: '', allowed_agents: [], revision: 1, revoked: false } };
+    await guarded(async () => { data = await request('/models/me/models', 'PUT', { revision: data.revision, connections, entries: data.entries }); });
+    pending.set(id, connectionId);
+    return { id, connectionId };
+  }
+  const adapter = {
+    loadConfig: async () => { await read(); return { provider: '', role_assignments: {}, roster: rows() }; },
+    loadPresets: providerPresets,
+    saveRoster: save,
+    fetchModels: async ({ provider, api_key, entry_id }) => {
+      const connectionId = data?.entries[entry_id]?.connection_id || pending.get(entry_id);
+      if (!api_key?.trim() && connectionId && stored(connectionId)) {
+        try { return await request(path(connectionId) + '/discover'); }
+        catch (error) { return { models: await previewModels(provider), preview: true, preview_message: error.message }; }
+      }
+      if (provider === 'openai_subscription' || !api_key?.trim() && (await providerPresets())[provider]?.models?.length)
+        return { models: await previewModels(provider), preview: true };
+      return request('/models/discovery', 'POST', { provider, api_key });
+    },
+    fetchModelInfo: async (model, provider) => {
+      const m = (await providerPresets())[provider]?.models.find(row => row.id === model);
+      return m ? { ...(m.context ? { context: m.context } : {}), ...(m.max_output ? { max_output: m.max_output } : {}) } : {};
+    },
+    fetchModelUsage: async () => null,
+    canDeleteCredential: p => !!p.connection_id && !isBridge(p.provider) && p.provider !== 'openai_subscription',
+    deleteCredential: async p => { await guarded(() => request(path(p.connection_id) + '/key', 'DELETE')); await read(); p.credential_configured = false; },
+    bridgeClients: () => request('/models/bridge/clients'),
+    pairBridge: () => request('/models/bridge/pairing', 'POST'),
+    revokeBridgeClient: id => request('/models/bridge/clients/' + encodeURIComponent(id), 'DELETE'),
+    // The table's subscription control speaks reference paths; map them to the /me routes.
+    subscriptionRequest: async (rowPath, options = {}) => {
+      const url = new URL(rowPath, location.origin), entryId = url.searchParams.get('entry_id');
+      try {
+        if (url.pathname.endsWith('/model-credentials/validate')) {
+          const { provider, api_key } = JSON.parse(options.body || '{}');
+          await request('/models/discovery', 'POST', { provider, api_key }); return json({ validated: true });
+        }
+        if (url.pathname.endsWith('/login/start')) {
+          const { id, connectionId } = await connectionFor(entryId);
+          const auth = await guarded(() => request(path(connectionId) + '/authorization', 'POST'));
+          await read(); return json({ ...auth, entry_id: id });
+        }
+        const connectionId = data.entries[entryId]?.connection_id || pending.get(entryId);
+        if (url.pathname.endsWith('/login/reset')) {
+          if (connectionId) await guarded(() => request(path(connectionId) + '/authorization/reset', 'POST'));
+          return json({ reset: true });
+        }
+        if (url.pathname.endsWith('/auth/status')) {
+          if (!connectionId) return json({ chatgpt_authorized: false });
+          await read(); return json({ chatgpt_authorized: stored(connectionId), account: { email: '' } });
+        }
+      } catch (error) { return json({ detail: error.message || 'Request failed' }, error.status || 400); }
+      return json({ detail: 'Not available on My models' }, 501);
+    },
+  };
+  return { adapter, reload: read };
+}
