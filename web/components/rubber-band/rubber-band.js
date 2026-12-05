@@ -10,7 +10,7 @@ const DEFAULTS = {
   handle: { linear_px: 80, resistance_px: 40 },
   edge: { linear_px: 0, resistance_px: 60 },
   overswipe: { enabled: true, linear_px: 0, resistance_px: 40 },
-  wheel_settle_ms: 0,
+  wheel_settle_ms: 100,
   edge_swipe: { start_zone_px: 36, distance_px: 56, lock_px: 10, horizontal_ratio: 0.7, reverse_px: 8 },
 };
 
@@ -97,6 +97,7 @@ export function overscroll(scroller, { axis = 'y', target = scroller, busy = () 
   let wheelTimer = 0;
   let settling = false;
   let settleTimer = 0;
+  let lastSize = 0;
   let last = 0;
   let other = 0;
   let touching = false;
@@ -113,28 +114,34 @@ export function overscroll(scroller, { axis = 'y', target = scroller, busy = () 
     stretch.release();
   };
 
+  // Trackpad momentum shows as wheel steps that shrink: at the first shrinking step past an end
+  // the band springs back and the rest of that tail is ignored. A step that grows again (a new
+  // swipe), a turn away from the end or a wheel_settle_ms pause ends the tail.
   const wheel = (delta, event) => {
+    const size = Math.abs(delta);
+    const shrinking = size < lastSize;
+    lastSize = size;
+    clearTimeout(settleTimer);
     if (settling) {
-      // Swallow only the momentum tail: it ends after wheel_settle_ms without wheel events, or
-      // at once when the wheel turns away from the end.
-      clearTimeout(settleTimer);
-      if (!pastEnd(delta)) { settling = false; return false; }
-      settleTimer = setTimeout(() => { settling = false; }, rubberBand().wheel_settle_ms);
-      event.preventDefault();
-      return true;
+      if (!pastEnd(delta) || !shrinking && size > 0) settling = false;
+      else {
+        settleTimer = setTimeout(() => { settling = false; }, rubberBand().wheel_settle_ms);
+        event.preventDefault();
+        return true;
+      }
     }
     if (!pastEnd(delta)) { if (pulled) release(); return false; }
     event.preventDefault();
-    pulled -= delta;
-    stretch.pull(pulled, 'edge');
     clearTimeout(wheelTimer);
-    // Trackpad momentum can run on after the spring back: ignore that tail, not later scrolls.
-    wheelTimer = setTimeout(() => {
+    if (pulled && shrinking) {
       release();
       settling = true;
-      clearTimeout(settleTimer);
       settleTimer = setTimeout(() => { settling = false; }, rubberBand().wheel_settle_ms);
-    }, 120);
+      return true;
+    }
+    pulled -= delta;
+    stretch.pull(pulled, 'edge');
+    wheelTimer = setTimeout(release, 120);
     return true;
   };
 
