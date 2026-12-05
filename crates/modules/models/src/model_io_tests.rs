@@ -219,6 +219,7 @@ async fn platform_rotation_and_rollback_never_restore_a_cleared_secret() {
         transport: Transport::Deepseek,
         capabilities: BTreeSet::from(["text".into()]),
         bridge_client: None,
+        bridge_route: None,
     };
     repo.mutate_platform_roster(
         0,
@@ -271,6 +272,7 @@ async fn live_model_source_and_dispatch_recheck_access_and_credential_generation
         transport: Transport::Deepseek,
         capabilities: BTreeSet::from(["text".into()]),
         bridge_client: None,
+        bridge_route: None,
     };
     repo.mutate_platform_roster(
         0,

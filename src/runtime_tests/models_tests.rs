@@ -1062,6 +1062,7 @@ async fn platform_adoption_pins_independent_credentials_and_denies_rotation() {
         transport: model_selection::Transport::Deepseek,
         capabilities: BTreeSet::from(["text".into()]),
         bridge_client: None,
+        bridge_route: None,
     };
     app.store
         .mutate_platform_roster(

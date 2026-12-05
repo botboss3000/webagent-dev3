@@ -111,6 +111,7 @@ mod tests {
             transport: crate::model_selection::Transport::Deepseek,
             capabilities: std::collections::BTreeSet::from(["text".into()]),
             bridge_client: None,
+            bridge_route: None,
         };
         let entries = BTreeMap::from([("model".into(), entry.clone())]);
         let _ = mutate(&app, &admin, 0, Mutation::Draft { entries })

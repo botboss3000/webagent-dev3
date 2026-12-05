@@ -171,6 +171,27 @@
       "bounds": "validator"
     },
     {
+      "id": "models.bridge.heartbeat_write_seconds",
+      "description": "How often a bridge client's last-seen time is saved; polls in between only read.",
+      "type": "integer",
+      "pointer": "/harness_bridge/heartbeat_write_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "save bridge client last-seen every 30 seconds"
+      ],
+      "areas": [
+        "models",
+        "bridge",
+        "performance"
+      ],
+      "unit": "seconds",
+      "min": 1,
+      "max": 60,
+      "bounds": "validator"
+    },
+    {
       "id": "models.bridge.heartbeat_timeout_seconds",
       "description": "How long a bridge client that sends heartbeats may stay silent before its call fails as not responding.",
       "type": "integer",

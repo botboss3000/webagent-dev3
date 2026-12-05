@@ -227,6 +227,7 @@ mod source_tests {
             transport: crate::model_selection::Transport::Deepseek,
             capabilities: BTreeSet::from(["text".into()]),
             bridge_client: None,
+            bridge_route: None,
         };
         app.store
             .mutate_platform_roster(
@@ -410,6 +411,7 @@ mod platform_pin_tests {
             transport: crate::model_selection::Transport::Deepseek,
             capabilities: BTreeSet::from(["text".into()]),
             bridge_client: None,
+            bridge_route: None,
         };
         app.store
             .mutate_platform_roster(

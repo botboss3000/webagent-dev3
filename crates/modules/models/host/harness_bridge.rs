@@ -1,12 +1,13 @@
 //! Harness bridge, common to every bridge provider (Claude, OpenCode, Muse): a model call waits in
-//! the shared application store until a paired client fetches it, runs it with the harness its
-//! `provider` names, and posts the reply. Any number of clients, and processes of one client, may
-//! serve one user's bridge provider (all of their models of it, on one link; a model entry may
-//! name the clients that answer it, see `offered_to`): a fetched call is
-//! only offered until one process acknowledges it, so a
-//! lost poll response returns the call to the queue instead of stranding it.
-//! The API (client endpoints) and the loop (calls) are separate processes; both
-//! poll the same sealed documents, so a restart simply drops waiting calls.
+//! the bridge database (`db/bridge.db`) until a paired client fetches it, runs it with the
+//! harness its `provider` names, and posts the reply. Each owner (an account, or the Model
+//! Catalog) has one link for every bridge provider; any number of clients, and processes of one
+//! client, may serve it. A client reports its routes (harness set-ups, each with a provider, a
+//! sandbox state and an optional agent list) on every poll; a call goes only to a process
+//! reporting a route that may answer it (see `route_for`). A fetched call is only offered until
+//! one process acknowledges it, so a lost poll response returns the call to the queue.
+//! The API (client endpoints) and the loop (calls) are separate processes; both read the same
+//! sealed documents and wake on the database's call revision counter instead of re-reading them.
 //! Stop on a call a client already took marks it cancelled; that process's next poll returns its
 //! id, and the client interrupts the harness running it.
 use crate::*;
@@ -18,17 +19,189 @@ use webagent_models::{
     transport::{offline_failure, typed_failure, typed_failure_after, BridgeCall, BridgeQueue},
 };
 
-const CALLS: &str = "harness_bridge_call:";
-/// The request body of a call, kept apart from its small state document: the loop polls that
-/// state every `store_poll_ms` and clients list it on every poll, so neither decodes the body.
-const BODIES: &str = "harness_bridge_body:";
-const SEEN: &str = "harness_bridge_seen:";
+// Document keys in bridge.db. Every value is sealed with the master codec.
+const CALLS: &str = "call:";
+/// The request body of a call, kept apart from its small state document: waiting sides and
+/// clients read that state, so neither decodes the body.
+const BODIES: &str = "body:";
+/// Per link: when a process last polled, and per provider when one reported fork support, the
+/// sandbox (`confined`) or an acknowledged unsandboxed route (`open`).
+const SEEN: &str = "seen:";
 /// `{link, expires}` for one unused pairing code, keyed by the code's digest.
-const PAIRINGS: &str = "harness_bridge_pairing:";
-/// `{id, name, created, secret, last_seen, instances}` per paired client, under its link.
-const CLIENTS: &str = "harness_bridge_client:";
+const PAIRINGS: &str = "pairing:";
+/// `{id, name, created, secret, last_seen, instances, routes}` per paired client, under its link.
+const CLIENTS: &str = "client:";
 /// `{link, client}` keyed by a client secret's digest: the client endpoints' admission.
-const SECRETS: &str = "harness_bridge_secret:";
+const SECRETS: &str = "secret:";
+/// Most routes one client process may report.
+const MAX_ROUTES: usize = 32;
+/// Most agents one route may list.
+const MAX_ROUTE_AGENTS: usize = 64;
+/// A waiting side re-reads documents at least this often even when the revision did not move:
+/// leases and timeouts lapse without a write.
+const REREAD_MS: u128 = 1000;
+
+/// Bridge records live in their own database, off app.db: the queue changes on every call and
+/// poll. One pool per state root (tests open several roots in one process).
+static DBS: std::sync::LazyLock<tokio::sync::Mutex<HashMap<std::path::PathBuf, sqlx::SqlitePool>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// `docs` as in every database, plus a counter every write to a call document moves (by trigger),
+/// so a waiting side reads one small integer per tick instead of decoding the calls.
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS call_revision(id INTEGER PRIMARY KEY CHECK(id=1), n INTEGER NOT NULL);
+INSERT OR IGNORE INTO call_revision(id,n) VALUES(1,0);
+CREATE TRIGGER IF NOT EXISTS call_revision_insert AFTER INSERT ON docs WHEN NEW.key GLOB 'call:*'
+  BEGIN UPDATE call_revision SET n=n+1 WHERE id=1; END;
+CREATE TRIGGER IF NOT EXISTS call_revision_update AFTER UPDATE ON docs WHEN NEW.key GLOB 'call:*'
+  BEGIN UPDATE call_revision SET n=n+1 WHERE id=1; END;
+CREATE TRIGGER IF NOT EXISTS call_revision_delete AFTER DELETE ON docs WHEN OLD.key GLOB 'call:*'
+  BEGIN UPDATE call_revision SET n=n+1 WHERE id=1; END;
+";
+
+/// The bridge database: sealed documents keyed like `call:<link>:<id>`.
+#[derive(Clone)]
+pub(crate) struct Db {
+    pool: sqlx::SqlitePool,
+    codec: webagent_storage::codec::Codec,
+}
+
+impl Db {
+    pub(crate) async fn open(store: &Store) -> Result<Self> {
+        let path = store.root.join("db/bridge.db");
+        let mut dbs = DBS.lock().await;
+        let pool = match dbs.get(&path) {
+            Some(pool) => pool.clone(),
+            None => {
+                let pool = webagent_storage::pool::open_pool(&path, false, false).await?;
+                sqlx::raw_sql(SCHEMA).execute(&pool).await?;
+                dbs.insert(path, pool.clone());
+                pool
+            }
+        };
+        Ok(Self {
+            pool,
+            codec: store.codec.clone(),
+        })
+    }
+
+    async fn get(&self, key: &str) -> Result<Option<Value>> {
+        let row: Option<(Vec<u8>,)> = sqlx::query_as("SELECT value FROM docs WHERE key=?")
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await?;
+        row.map(|(value,)| self.codec.unseal(&value)).transpose()
+    }
+
+    async fn put(&self, key: &str, value: &Value) -> Result<()> {
+        sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+            .bind(key)
+            .bind(self.codec.seal(value)?)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn delete(&self, key: &str) -> Result<()> {
+        sqlx::query("DELETE FROM docs WHERE key=?")
+            .bind(key)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Every document whose key starts with `prefix` (keys hold only ids, digests and `:`).
+    async fn list(&self, prefix: &str) -> Result<Vec<Value>> {
+        let rows: Vec<(Vec<u8>,)> =
+            sqlx::query_as("SELECT value FROM docs WHERE substr(key,1,length(?1))=?1 ORDER BY key")
+                .bind(prefix)
+                .fetch_all(&self.pool)
+                .await?;
+        rows.iter()
+            .map(|(value,)| self.codec.unseal(value))
+            .collect()
+    }
+
+    /// The call revision: moves on every write to any call document.
+    async fn revision(&self) -> Result<i64> {
+        Ok(sqlx::query_scalar("SELECT n FROM call_revision WHERE id=1")
+            .fetch_one(&self.pool)
+            .await?)
+    }
+}
+
+/// Waits one `store_poll_ms` tick, then reports whether the waiting side should re-read its
+/// documents: the call revision moved, or `REREAD_MS` passed since `read_at`.
+async fn tick(
+    db: &Db,
+    seen_revision: &mut i64,
+    read_at: &mut std::time::Instant,
+    b: &Bridge,
+) -> Result<bool> {
+    tokio::time::sleep(Duration::from_millis(b.store_poll_ms)).await;
+    let revision = db.revision().await?;
+    if revision != *seen_revision || read_at.elapsed().as_millis() >= REREAD_MS {
+        *seen_revision = revision;
+        *read_at = std::time::Instant::now();
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Retention: drops calls nobody waits for any more and expired pairing codes, across every
+/// link, at most once per `unclaimed_call_seconds` per process. Answered and stopped calls are
+/// removed by their waiter; this catches the ones a crashed process left.
+async fn sweep(db: &Db, b: &Bridge) -> Result<()> {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let at = now();
+    let last = LAST.load(std::sync::atomic::Ordering::Relaxed);
+    if at < last + b.unclaimed_call_seconds
+        || LAST
+            .compare_exchange(
+                last,
+                at,
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+            )
+            .is_err()
+    {
+        return Ok(());
+    }
+    sweep_now(db, at, b).await
+}
+
+async fn sweep_now(db: &Db, at: u64, b: &Bridge) -> Result<()> {
+    for call in db.list(CALLS).await? {
+        if stale(&call, at, b) {
+            if let (Some(link), Some(id)) = (call["link"].as_str(), call["id"].as_str()) {
+                remove_call(db, &format!("{CALLS}{link}:{id}")).await?;
+            }
+        }
+    }
+    let rows: Vec<(String, Vec<u8>)> =
+        sqlx::query_as("SELECT key,value FROM docs WHERE substr(key,1,length(?1))=?1")
+            .bind(PAIRINGS)
+            .fetch_all(&db.pool)
+            .await?;
+    for (key, value) in rows {
+        let expired = db
+            .codec
+            .unseal(&value)
+            .map_or(true, |p| at > p["expires"].as_u64().unwrap_or(0));
+        if expired {
+            db.delete(&key).await?;
+        }
+    }
+    // Bodies whose call is gone (a crash between the two deletes).
+    sqlx::query(
+        "DELETE FROM docs WHERE substr(key,1,5)='body:' AND NOT EXISTS
+           (SELECT 1 FROM docs c WHERE c.key='call:'||substr(docs.key,6))",
+    )
+    .execute(&db.pool)
+    .await?;
+    Ok(())
+}
+
 /// Timers come from the live `models-runtime.json` (`harness_bridge`), read on use.
 fn bridge() -> Bridge {
     Settings::live().harness_bridge
@@ -47,9 +220,10 @@ fn recently_seen(seen: Option<u64>, at: u64, b: &Bridge) -> bool {
 }
 
 /// Whether some process polled the link after `since`. A running client always has a poll open,
-/// so a timeout with no poll since means no client runs, not that one is busy.
-fn polled_since(seen: Option<u64>, since: u64) -> bool {
-    seen.is_some_and(|seen| seen > since)
+/// so a timeout with no poll since means no client runs, not that one is busy. Polls are saved
+/// at most every `heartbeat_write_seconds`, so a poll saved that long before still counts.
+fn polled_since(seen: Option<u64>, since: u64, b: &Bridge) -> bool {
+    seen.is_some_and(|seen| seen + b.heartbeat_write_seconds > since)
 }
 
 /// Whether a process polling this link recently reported that it can fork `provider`'s
@@ -65,14 +239,65 @@ fn confined_recently(seen: &Value, provider: &str, at: u64, b: &Bridge) -> bool 
     recently_seen(seen["confined"][provider].as_u64(), at, b)
 }
 
+/// Whether a process polling this link recently reported a route of `provider` whose owner
+/// acknowledged it runs without the sandbox (`open` in the seen record, like `confined`).
+fn open_recently(seen: &Value, provider: &str, at: u64, b: &Bridge) -> bool {
+    recently_seen(seen["open"][provider].as_u64(), at, b)
+}
+
+/// One route a client process reports: a harness set-up of its `routes.json`.
+#[derive(Clone, Debug, PartialEq)]
+struct Route {
+    id: String,
+    provider: String,
+    /// "on" or "off-acknowledged".
+    sandbox: String,
+    /// Agents the route answers; empty = every agent.
+    agents: Vec<String>,
+}
+
+impl Route {
+    fn json(&self) -> Value {
+        json!({"id":self.id,"provider":self.provider,"sandbox":self.sandbox,"agents":self.agents})
+    }
+}
+
 /// Bridge hardening (2026-11-24): someone else's chat (a member's, a website visitor's) goes only
-/// to a process that runs the call's harness in the sandbox; only the link owner's own chats may
-/// reach an unsandboxed one. A call without the mark is not the owner's (fail closed).
-fn may_take(call: &Value, confined: &[String]) -> bool {
+/// to a process that runs the call's harness in the sandbox, or (user decision 2026-12-04)
+/// through a route whose owner acknowledged it runs unsandboxed; only the link owner's own chats
+/// may reach any other. A call without the mark is not the owner's (fail closed). `route` is
+/// None for a process that reports no routes (an older client).
+fn may_take(call: &Value, route: Option<&Route>, confined: &[String]) -> bool {
+    let provider = call["provider"].as_str().unwrap_or("");
+    let sandboxed = confined.iter().any(|p| p == provider);
     call["owner_chat"] == true
-        || confined
-            .iter()
-            .any(|p| call["provider"].as_str() == Some(p.as_str()))
+        || match route {
+            Some(route) => {
+                route.sandbox == "off-acknowledged" || (route.sandbox == "on" && sandboxed)
+            }
+            None => sandboxed,
+        }
+}
+
+/// Which of a process's routes answers `call`: `Some(Some(id))` the route, `Some(None)` a
+/// process without routes answering a call that names none, `None` this process may not take
+/// it. A route answers only its own provider, only the route the call names (a call naming none
+/// takes any route of its provider) and, when it lists agents, only those agents.
+fn route_for(call: &Value, routes: &[Route], confined: &[String]) -> Option<Option<String>> {
+    let named = call["route"].as_str();
+    if routes.is_empty() {
+        return (named.is_none() && may_take(call, None, confined)).then_some(None);
+    }
+    let agent = call["agent_id"].as_str().unwrap_or("");
+    routes
+        .iter()
+        .find(|r| {
+            call["provider"].as_str() == Some(r.provider.as_str())
+                && named.is_none_or(|n| n == r.id)
+                && (r.agents.is_empty() || r.agents.iter().any(|a| a == agent))
+                && may_take(call, Some(r), confined)
+        })
+        .map(|r| Some(r.id.clone()))
 }
 
 /// A call a client is working on or about to: claimed with a live heartbeat (or none yet within
@@ -105,14 +330,14 @@ fn offered_to(call: &Value, client: &str) -> bool {
 
 /// When a client that may take a call last polled: any client of the link, or the newest of
 /// the clients the call names.
-async fn last_poll(store: &Store, link: &str, clients: &[String]) -> Result<Option<u64>> {
+async fn last_poll(db: &Db, link: &str, clients: &[String]) -> Result<Option<u64>> {
     if clients.is_empty() {
-        let seen = store.get(&format!("{SEEN}{link}")).await?;
+        let seen = db.get(&format!("{SEEN}{link}")).await?;
         return Ok(seen.and_then(|v| v["at"].as_u64()));
     }
     let mut newest = None;
     for client in clients {
-        let record = store.get(&format!("{CLIENTS}{link}:{client}")).await?;
+        let record = db.get(&format!("{CLIENTS}{link}:{client}")).await?;
         newest = newest.max(record.and_then(|v| v["last_seen"].as_u64()));
     }
     Ok(newest)
@@ -169,34 +394,35 @@ impl BridgeQueue for Queue {
         call: BridgeCall,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value>> + Send + '_>> {
         Box::pin(async move {
+            let db = Db::open(&self.0).await?;
             let link = link_id(&call.link);
             let offline =
                 || offline_failure("Bridge client offline; start a paired client for this model");
-            let seen = self
-                .0
+            let seen = db
                 .get(&format!("{SEEN}{link}"))
                 .await?
                 .unwrap_or(Value::Null);
-            let polled = last_poll(&self.0, &link, &call.clients).await?;
+            let polled = last_poll(&db, &link, &call.clients).await?;
             if !recently_seen(polled, now(), &bridge()) {
                 return Err(offline());
             }
             // A fork goes only to a client that can make one; without one it fails at once, so
             // the summary falls back to the System model instead of waiting in the queue.
             let provider = json!(call.provider);
-            if call.fork
-                && !forks_recently(&seen, provider.as_str().unwrap_or(""), now(), &bridge())
-            {
+            let provider = provider.as_str().unwrap_or("");
+            if call.fork && !forks_recently(&seen, provider, now(), &bridge()) {
                 return Err(typed_failure(
                     FailureKind::ModelUnavailable,
                     false,
                     "No bridge client for this model can fork a session",
                 ));
             }
-            // Someone else's chat needs a sandboxed client; without one it moves to the backup
-            // model at once instead of waiting for a client that will never take it.
+            // Someone else's chat needs a sandboxed (or acknowledged unsandboxed) route; without
+            // one it moves to the backup model at once instead of waiting for a client that will
+            // never take it.
             if !call.owner_chat
-                && !confined_recently(&seen, provider.as_str().unwrap_or(""), now(), &bridge())
+                && !confined_recently(&seen, provider, now(), &bridge())
+                && !open_recently(&seen, provider, now(), &bridge())
             {
                 return Err(typed_failure(
                     FailureKind::ModelUnavailable,
@@ -207,38 +433,44 @@ impl BridgeQueue for Queue {
             }
             let id = Uuid::new_v4().to_string();
             let key = format!("{CALLS}{link}:{id}");
-            self.0
-                .put(&body_key(&key), &json!({"body":call.body}))
+            db.put(&body_key(&key), &json!({"body":call.body})).await?;
+            db.put(&key, &json!({"id":id,"link":link,"session":call.session,"provider":provider,
+                "route":call.route,"agent_id":call.agent_id,"fork":call.fork,
+                "owner_chat":call.owner_chat,"clients":call.clients,"state":"pending","created":now()}))
                 .await?;
-            self.0.put(&key, &json!({"id":id,"session":call.session,"provider":call.provider,"fork":call.fork,"owner_chat":call.owner_chat,"clients":call.clients,"state":"pending","created":now()})).await?;
             // Stop usually drops this future rather than firing `call.cancel`; the guard settles
             // the call either way.
             let mut guard = Abandoned {
-                store: self.0.clone(),
+                db: db.clone(),
                 key: key.clone(),
                 armed: true,
             };
             let mut cancelled = false;
+            let mut seen_revision = db.revision().await?;
+            let mut read_at = std::time::Instant::now();
             // No bridge failure reaches WebAgent with a partial response or a tool effect (the
             // harness only records tool calls), so each one is reported as not started.
             let result = async {
                 loop {
                     let b = bridge();
-                    tokio::select! {
+                    let changed = tokio::select! {
                         _ = call.cancel.cancelled() => {
                             cancelled = true;
                             return Err(typed_failure(FailureKind::Cancelled, false, "Provider request cancelled"));
                         }
-                        _ = tokio::time::sleep(Duration::from_millis(b.store_poll_ms)) => {}
+                        changed = tick(&db, &mut seen_revision, &mut read_at, &b) => changed?,
+                    };
+                    if !changed {
+                        continue;
                     }
-                    let Some(doc) = self.0.get(&key).await? else { return Err(offline()) };
+                    let Some(doc) = db.get(&key).await? else { return Err(offline()) };
                     // A timed-out step: when it began, and the retryable failure if clients still poll.
                     let since = |field: &str| doc[field].as_u64().unwrap_or(0);
                     // Not picked up because the link is at its parallel limit: wait for a place,
                     // up to busy_wait_seconds, instead of failing as not picked up.
                     let busy = doc["state"] == "pending"
                         && now() > since("created") + b.unclaimed_call_seconds
-                        && at_limit(&self.0.list(&format!("{CALLS}{link}:")).await?, now(), &b);
+                        && at_limit(&db.list(&format!("{CALLS}{link}:")).await?, now(), &b);
                     if busy && now() <= since("created") + b.busy_wait_seconds {
                         continue;
                     }
@@ -266,8 +498,8 @@ impl BridgeQueue for Queue {
                     };
                     // No poll since the step began: the clients are gone, so the call moves to
                     // the model's next alias at once instead of retrying into an empty queue.
-                    let seen = last_poll(&self.0, &link, &call.clients).await?;
-                    return Err(if polled_since(seen, lapse.0) {
+                    let seen = last_poll(&db, &link, &call.clients).await?;
+                    return Err(if polled_since(seen, lapse.0, &b) {
                         typed_failure(FailureKind::Transient, false, lapse.1)
                     } else {
                         offline()
@@ -275,10 +507,12 @@ impl BridgeQueue for Queue {
                 }
             }.await;
             guard.armed = false;
+            // Retention: an answered or failed call is deleted at once; a stopped one a client
+            // runs is kept, marked cancelled, until that client's next poll or the sweep.
             if cancelled {
-                let _ = settle_cancelled(&self.0, &key).await;
+                let _ = settle_cancelled(&db, &key).await;
             } else {
-                let _ = remove_call(&self.0, &key).await;
+                let _ = remove_call(&db, &key).await;
             }
             result
         })
@@ -320,24 +554,24 @@ fn body_key(call_key: &str) -> String {
 }
 
 /// Remove a call together with its body.
-async fn remove_call(store: &Store, key: &str) -> Result<()> {
-    let _ = store.delete(&body_key(key)).await;
-    store.delete(key).await
+async fn remove_call(db: &Db, key: &str) -> Result<()> {
+    let _ = db.delete(&body_key(key)).await;
+    db.delete(key).await
 }
 
 /// Settles a stopped call: one a client is running is marked cancelled, so that client's next
 /// poll interrupts its harness; any other is removed.
-async fn settle_cancelled(store: &Store, key: &str) -> Result<()> {
-    match store.get(key).await? {
+async fn settle_cancelled(db: &Db, key: &str) -> Result<()> {
+    match db.get(key).await? {
         Some(mut doc) if doc["state"] == "claimed" => {
             doc["state"] = json!("cancelled");
             doc["cancelled"] = json!(now());
-            store.put(key, &doc).await?;
+            db.put(key, &doc).await?;
             // The client running it already has the body.
-            let _ = store.delete(&body_key(key)).await;
+            let _ = db.delete(&body_key(key)).await;
         }
         _ => {
-            let _ = remove_call(store, key).await;
+            let _ = remove_call(db, key).await;
         }
     }
     Ok(())
@@ -345,7 +579,7 @@ async fn settle_cancelled(store: &Store, key: &str) -> Result<()> {
 
 /// Settles a call whose waiter was dropped before an outcome, as WebAgent's Stop does.
 struct Abandoned {
-    store: Store,
+    db: Db,
     key: String,
     armed: bool,
 }
@@ -355,10 +589,10 @@ impl Drop for Abandoned {
         if !self.armed {
             return;
         }
-        let (store, key) = (self.store.clone(), std::mem::take(&mut self.key));
+        let (db, key) = (self.db.clone(), std::mem::take(&mut self.key));
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
-                let _ = settle_cancelled(&store, &key).await;
+                let _ = settle_cancelled(&db, &key).await;
             });
         }
     }
@@ -373,10 +607,70 @@ struct Caller {
     fork: Vec<String>,
     /// Bridge providers whose harness this process reports running inside the bridge sandbox.
     confined: Vec<String>,
+    /// The routes this process serves for this pairing; empty for an older client.
+    routes: Vec<Route>,
+}
+
+/// Bridge providers a client may name (`fork`, `confined`, routes).
+fn bridge_provider(name: &str) -> bool {
+    serde_json::from_value::<webagent_models::provider::ProviderId>(json!(name))
+        .is_ok_and(|p| p.is_bridge())
+}
+
+/// The routes a poll reports, validated and bounded: `[{id, provider, sandbox, agents}]`.
+fn parse_routes(input: &Value) -> Result<Vec<Route>, ApiError> {
+    let bad = |message: &str| ApiError(StatusCode::BAD_REQUEST, message.into());
+    let Some(rows) = input.get("routes").filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let rows = rows
+        .as_array()
+        .ok_or_else(|| bad("routes must be a list"))?;
+    if rows.len() > MAX_ROUTES {
+        return Err(bad("At most 32 routes"));
+    }
+    let mut routes: Vec<Route> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id = row["id"]
+            .as_str()
+            .filter(|id| webagent_models::model_selection::valid_route(id))
+            .ok_or_else(|| bad("Route id must match [A-Za-z0-9_-]{1,64}"))?;
+        let provider = row["provider"]
+            .as_str()
+            .filter(|p| bridge_provider(p))
+            .ok_or_else(|| bad("Route provider must be a bridge provider"))?;
+        let sandbox = row["sandbox"]
+            .as_str()
+            .filter(|s| matches!(*s, "on" | "off-acknowledged"))
+            .ok_or_else(|| bad("Route sandbox must be on or off-acknowledged"))?;
+        let agents = match &row["agents"] {
+            Value::Null => Vec::new(),
+            Value::Array(list) if list.len() <= MAX_ROUTE_AGENTS => list
+                .iter()
+                .map(|a| {
+                    a.as_str()
+                        .filter(|a| webagent_access::valid_id(a))
+                        .map(str::to_owned)
+                })
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| bad("Route agents must be agent ids"))?,
+            _ => return Err(bad("Route agents must be a list of at most 64 agent ids")),
+        };
+        if routes.iter().any(|r| r.id == id) {
+            return Err(bad("Duplicate route id"));
+        }
+        routes.push(Route {
+            id: id.to_owned(),
+            provider: provider.to_owned(),
+            sandbox: sandbox.to_owned(),
+            agents,
+        });
+    }
+    Ok(routes)
 }
 
 /// Admit only a paired client's secret; the body names the calling process.
-async fn admit(store: &Store, headers: &HeaderMap, input: &Value) -> Result<Caller, ApiError> {
+async fn admit(db: &Db, headers: &HeaderMap, input: &Value) -> Result<Caller, ApiError> {
     let unauthorized = |message: &str| ApiError(StatusCode::UNAUTHORIZED, message.into());
     let secret = headers
         .get("authorization")
@@ -384,7 +678,7 @@ async fn admit(store: &Store, headers: &HeaderMap, input: &Value) -> Result<Call
         .and_then(|v| v.strip_prefix("Bearer "))
         .filter(|t| (8..=512).contains(&t.len()))
         .ok_or_else(|| unauthorized("Client secret required; pair this client first"))?;
-    let admission = store
+    let admission = db
         .get(&format!("{SECRETS}{}", digest(secret)))
         .await?
         .ok_or_else(|| unauthorized("Unknown or revoked client; pair this client again"))?;
@@ -406,18 +700,7 @@ async fn admit(store: &Store, headers: &HeaderMap, input: &Value) -> Result<Call
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .filter(|name| {
-            matches!(
-                *name,
-                "claude_bridge"
-                    | "opencode_bridge"
-                    | "codex_bridge"
-                    | "antigravity_bridge"
-                    | "gemini_bridge"
-                    | "grok_bridge"
-                    | "copilot_bridge"
-            )
-        })
+        .filter(|name| *name != "muse_bridge" && bridge_provider(name))
         .map(str::to_owned)
         .collect();
     Ok(Caller {
@@ -426,6 +709,7 @@ async fn admit(store: &Store, headers: &HeaderMap, input: &Value) -> Result<Call
         instance: instance.to_owned(),
         fork,
         confined,
+        routes: parse_routes(input)?,
     })
 }
 
@@ -436,133 +720,194 @@ fn call_id(input: &Value) -> Result<&str, ApiError> {
         .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "Call id required".into()))
 }
 
-/// Mark the link online and this process running, with the providers it can fork now.
-async fn mark_seen(app: &App, caller: &Caller) -> Result<(), ApiError> {
+/// What one process last saved about itself: when, and a digest of what it reported.
+static MARKS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, (u64, String)>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Mark the link online and this process running, with what it reports (fork support, sandbox,
+/// routes). Saved at most every `heartbeat_write_seconds` per process unless the report changed;
+/// the polls in between write nothing.
+async fn mark_seen(app: &App, db: &Db, caller: &Caller) -> Result<(), ApiError> {
     let at = now();
+    let b = bridge();
+    let routes: Vec<Value> = caller.routes.iter().map(Route::json).collect();
+    let report = digest(&json!([caller.fork, caller.confined, routes]).to_string());
+    let mark = format!("{}:{}:{}", caller.link, caller.client, caller.instance);
+    {
+        let marks = MARKS.lock().unwrap_or_else(|e| e.into_inner());
+        if marks.get(&mark).is_some_and(|(written, last)| {
+            at < written + b.heartbeat_write_seconds && *last == report
+        }) {
+            return Ok(());
+        }
+    }
     let _guard = app.gate.lock().await;
     let seen_key = format!("{SEEN}{}", caller.link);
-    let previous = app.store.get(&seen_key).await?.unwrap_or(Value::Null);
-    let mut fork = previous["fork"].as_object().cloned().unwrap_or_default();
-    for provider in &caller.fork {
-        fork.insert(provider.clone(), json!(at));
-    }
-    let mut confined = previous["confined"]
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
-    for provider in &caller.confined {
-        confined.insert(provider.clone(), json!(at));
-    }
-    app.store
-        .put(&seen_key, &json!({"at":at,"fork":fork,"confined":confined}))
-        .await?;
+    let previous = db.get(&seen_key).await?.unwrap_or(Value::Null);
+    let stamp = |field: &str, providers: &mut dyn Iterator<Item = &String>| {
+        let mut map = previous[field].as_object().cloned().unwrap_or_default();
+        for provider in providers {
+            map.insert(provider.clone(), json!(at));
+        }
+        Value::Object(map)
+    };
+    let fork = stamp("fork", &mut caller.fork.iter());
+    // A process with routes reports the sandbox per route; one without (an older client) as a list.
+    let sandboxed: Vec<&String> = if caller.routes.is_empty() {
+        caller.confined.iter().collect()
+    } else {
+        caller
+            .routes
+            .iter()
+            .filter(|r| r.sandbox == "on" && caller.confined.contains(&r.provider))
+            .map(|r| &r.provider)
+            .collect()
+    };
+    let confined = stamp("confined", &mut sandboxed.into_iter());
+    let open = stamp(
+        "open",
+        &mut caller
+            .routes
+            .iter()
+            .filter(|r| r.sandbox == "off-acknowledged")
+            .map(|r| &r.provider),
+    );
+    db.put(
+        &seen_key,
+        &json!({"at":at,"fork":fork,"confined":confined,"open":open}),
+    )
+    .await?;
     let key = format!("{CLIENTS}{}:{}", caller.link, caller.client);
-    if let Some(mut client) = app.store.get(&key).await? {
+    if let Some(mut client) = db.get(&key).await? {
         let mut instances = client["instances"].as_object().cloned().unwrap_or_default();
-        let b = bridge();
         instances.retain(|_, seen| recently_seen(seen.as_u64(), at, &b));
         instances.insert(caller.instance.clone(), json!(at));
         client["instances"] = Value::Object(instances);
         client["last_seen"] = json!(at);
-        app.store.put(&key, &client).await?;
+        // The routes and sandbox state the Models page shows: the last report of any process,
+        // with which providers it sandboxes.
+        client["routes"] = json!(routes);
+        client["confined"] = json!(caller.confined);
+        db.put(&key, &client).await?;
     }
+    MARKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(mark, (at, report));
     Ok(())
 }
 
-/// Long-poll for the next open call on this link, optionally for one WebAgent chat. The call is
-/// only offered: the process must acknowledge it before running it. `cancelled` lists calls this
-/// process took that WebAgent has since stopped; the client interrupts their harnesses.
+/// Long-poll for the next open call on this link this process may take (see `route_for`),
+/// optionally for one WebAgent chat. The call is only offered: the process must acknowledge it
+/// before running it. `cancelled` lists calls this process took that WebAgent has since stopped;
+/// the client interrupts their harnesses.
 pub async fn next(
     State(app): State<App>,
     headers: HeaderMap,
     Json(input): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = admit(&app.store, &headers, &input).await?;
+    let db = Db::open(&app.store).await?;
+    let caller = admit(&db, &headers, &input).await?;
     let session = input["session"].as_str();
     let b = bridge();
     let deadline = now() + b.poll_hold_seconds;
     // Each poll lasts under unclaimed_call_seconds, so one mark per poll keeps a running client online.
     // Every response carries the client's live settings.
     let settings = json!(b.client);
-    mark_seen(&app, &caller).await?;
+    mark_seen(&app, &db, &caller).await?;
+    sweep(&db, &b).await?;
+    let mut seen_revision = db.revision().await?;
+    let mut read_at = std::time::Instant::now();
+    let mut first = true;
     loop {
-        // Most polls find nothing to do; only take the API gate when this process could act.
-        let actionable = app
-            .store
-            .list(&format!("{CALLS}{}:", caller.link))
-            .await?
-            .iter()
-            .any(|call| {
-                stale(call, now(), &b)
-                    || (call["state"] == "cancelled"
-                        && call["instance"] == caller.instance.as_str())
-                    || (open(call, now(), &b) && offered_to(call, &caller.client))
-            });
-        if actionable {
-            let _guard = app.gate.lock().await;
-            let mut cancelled = Vec::new();
-            let calls = app.store.list(&format!("{CALLS}{}:", caller.link)).await?;
-            // At the link's parallel limit no new call is offered; waiting calls stay queued.
-            let full = at_limit(&calls, now(), &b);
-            for mut call in calls {
-                let key = format!(
-                    "{CALLS}{}:{}",
-                    caller.link,
-                    call["id"].as_str().unwrap_or("")
-                );
-                if stale(&call, now(), &b) {
-                    remove_call(&app.store, &key).await?;
-                    continue;
-                }
-                if call["state"] == "cancelled" && call["instance"] == caller.instance.as_str() {
-                    remove_call(&app.store, &key).await?;
-                    cancelled.push(call["id"].clone());
-                    continue;
-                }
-                if full
-                    || !open(&call, now(), &b)
-                    || !offered_to(&call, &caller.client)
-                    || !may_take(&call, &caller.confined)
-                    || session.is_some_and(|s| call["session"] != s)
-                {
-                    continue;
-                }
-                let provider = call["provider"].as_str().unwrap_or("");
-                if call["fork"] == true && !caller.fork.iter().any(|p| p == provider) {
-                    continue;
-                }
-                // Calls queued before bodies moved out still carry theirs.
-                let body = if call["body"].is_null() {
-                    match app.store.get(&body_key(&key)).await? {
-                        Some(doc) => doc["body"].clone(),
-                        None => {
-                            remove_call(&app.store, &key).await?;
-                            continue;
-                        }
-                    }
-                } else {
-                    call["body"].clone()
-                };
-                call["state"] = json!("offered");
-                call["offered"] = json!(now());
-                call["client"] = json!(caller.client);
-                call["instance"] = json!(caller.instance);
-                app.store.put(&key, &call).await?;
-                return Ok(Json(
-                    json!({"call":{"id":call["id"],"session":call["session"],"provider":call["provider"],"body":body,"fork":call["fork"] == true,"owner_chat":call["owner_chat"] == true},"cancelled":cancelled,"settings":settings}),
-                ));
-            }
-            if !cancelled.is_empty() {
-                return Ok(Json(
-                    json!({"call":null,"cancelled":cancelled,"settings":settings}),
-                ));
+        // Re-read the link's calls only when one changed (or leases may have lapsed).
+        if first || tick(&db, &mut seen_revision, &mut read_at, &b).await? {
+            first = false;
+            if let Some(response) = offer(&app, &db, &caller, session, &b).await? {
+                let mut response = response;
+                response["settings"] = settings;
+                return Ok(Json(response));
             }
         }
         if now() >= deadline {
             return Ok(Json(json!({"call":null,"settings":settings})));
         }
-        tokio::time::sleep(Duration::from_millis(b.store_poll_ms)).await;
     }
+}
+
+/// One look at the link's calls for `next`: the call to offer this process, or the stopped calls
+/// it must interrupt; None when there is nothing for it.
+async fn offer(
+    app: &App,
+    db: &Db,
+    caller: &Caller,
+    session: Option<&str>,
+    b: &Bridge,
+) -> Result<Option<Value>, ApiError> {
+    let prefix = format!("{CALLS}{}:", caller.link);
+    // Most polls find nothing to do; only take the API gate when this process could act.
+    let actionable = db.list(&prefix).await?.iter().any(|call| {
+        stale(call, now(), b)
+            || (call["state"] == "cancelled" && call["instance"] == caller.instance.as_str())
+            || (open(call, now(), b)
+                && offered_to(call, &caller.client)
+                && route_for(call, &caller.routes, &caller.confined).is_some())
+    });
+    if !actionable {
+        return Ok(None);
+    }
+    let _guard = app.gate.lock().await;
+    let mut cancelled = Vec::new();
+    let calls = db.list(&prefix).await?;
+    // At the link's parallel limit no new call is offered; waiting calls stay queued.
+    let full = at_limit(&calls, now(), b);
+    for mut call in calls {
+        let key = format!("{prefix}{}", call["id"].as_str().unwrap_or(""));
+        if stale(&call, now(), b) {
+            remove_call(db, &key).await?;
+            continue;
+        }
+        if call["state"] == "cancelled" && call["instance"] == caller.instance.as_str() {
+            remove_call(db, &key).await?;
+            cancelled.push(call["id"].clone());
+            continue;
+        }
+        if full
+            || !open(&call, now(), b)
+            || !offered_to(&call, &caller.client)
+            || session.is_some_and(|s| call["session"] != s)
+        {
+            continue;
+        }
+        let Some(route) = route_for(&call, &caller.routes, &caller.confined) else {
+            continue;
+        };
+        let provider = call["provider"].as_str().unwrap_or("");
+        if call["fork"] == true && !caller.fork.iter().any(|p| p == provider) {
+            continue;
+        }
+        let Some(body) = db
+            .get(&body_key(&key))
+            .await?
+            .map(|doc| doc["body"].clone())
+        else {
+            remove_call(db, &key).await?;
+            continue;
+        };
+        call["state"] = json!("offered");
+        call["offered"] = json!(now());
+        call["client"] = json!(caller.client);
+        call["instance"] = json!(caller.instance);
+        call["offered_route"] = json!(route);
+        db.put(&key, &call).await?;
+        return Ok(Some(
+            json!({"call":{"id":call["id"],"session":call["session"],
+            "provider":call["provider"],"route":route,"agent_id":call["agent_id"],"body":body,
+            "fork":call["fork"] == true,"owner_chat":call["owner_chat"] == true},
+            "cancelled":cancelled}),
+        ));
+    }
+    Ok((!cancelled.is_empty()).then(|| json!({"call":null,"cancelled":cancelled})))
 }
 
 /// Take an offered call before running it. Only the process it was offered to, within its lease,
@@ -572,11 +917,11 @@ pub async fn ack(
     headers: HeaderMap,
     Json(input): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = admit(&app.store, &headers, &input).await?;
+    let db = Db::open(&app.store).await?;
+    let caller = admit(&db, &headers, &input).await?;
     let key = format!("{CALLS}{}:{}", caller.link, call_id(&input)?);
     let _guard = app.gate.lock().await;
-    let mut call = app
-        .store
+    let mut call = db
         .get(&key)
         .await?
         .filter(|c| {
@@ -593,7 +938,7 @@ pub async fn ack(
         })?;
     call["state"] = json!("claimed");
     call["claimed"] = json!(now());
-    app.store.put(&key, &call).await?;
+    db.put(&key, &call).await?;
     Ok(Json(json!({"acknowledged":true})))
 }
 
@@ -605,11 +950,11 @@ pub async fn progress(
     headers: HeaderMap,
     Json(input): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = admit(&app.store, &headers, &input).await?;
+    let db = Db::open(&app.store).await?;
+    let caller = admit(&db, &headers, &input).await?;
     let key = format!("{CALLS}{}:{}", caller.link, call_id(&input)?);
     let _guard = app.gate.lock().await;
-    let mut call = app
-        .store
+    let mut call = db
         .get(&key)
         .await?
         .filter(|c| {
@@ -624,7 +969,7 @@ pub async fn progress(
             )
         })?;
     call["progress"] = json!(now());
-    app.store.put(&key, &call).await?;
+    db.put(&key, &call).await?;
     Ok(Json(json!({"ok":true})))
 }
 
@@ -636,7 +981,8 @@ pub async fn reply(
     headers: HeaderMap,
     Json(input): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
-    let caller = admit(&app.store, &headers, &input).await?;
+    let db = Db::open(&app.store).await?;
+    let caller = admit(&db, &headers, &input).await?;
     let id = call_id(&input)?;
     let error = input["error"].as_str();
     if error.is_none()
@@ -650,8 +996,7 @@ pub async fn reply(
     }
     let key = format!("{CALLS}{}:{id}", caller.link);
     let _guard = app.gate.lock().await;
-    let call = app
-        .store
+    let call = db
         .get(&key)
         .await?
         .filter(|c| {
@@ -680,26 +1025,28 @@ pub async fn reply(
     };
     let mut done = outcome;
     done["id"] = json!(id);
+    done["link"] = call["link"].clone();
     done["session"] = call["session"].clone();
     done["created"] = call["created"].clone();
-    app.store.put(&key, &done).await?;
+    db.put(&key, &done).await?;
     Ok(Json(json!({"accepted":true})))
 }
 
 /// Which link a pairing or client request manages: the caller's own, or with
-/// `?scope=catalog` the app catalog's (administrators only). The two never share clients.
+/// `?scope=catalog` the Model Catalog's (administrators only). The two never share clients.
 #[derive(serde::Deserialize)]
 pub struct Scope {
     #[serde(default)]
     scope: Option<String>,
 }
 
-/// The link for one bridge provider: the signed-in caller's own, shared by all their models
-/// of it, or the catalog's, shared by the catalog's bridge models.
+/// The link of one owner: the signed-in caller's own (shared by all their bridge models of every
+/// provider), or the catalog's. `provider` comes from the older per-provider endpoints and must
+/// name a bridge provider; it does not change the link.
 async fn owned_link(
     app: &App,
     identity: &Value,
-    provider: &str,
+    provider: Option<&str>,
     scope: &Scope,
 ) -> Result<String, ApiError> {
     let runtime = app.models_runtime();
@@ -724,23 +1071,42 @@ async fn owned_link(
     Ok(link_id(&secret))
 }
 
-/// Issue a one-time code that pairs a new client with the caller's models of this provider.
+/// Issue a one-time code that pairs a new client with the caller's link (or the catalog's).
+async fn issue_pairing(app: &App, link: String) -> Result<Json<Value>, ApiError> {
+    let db = Db::open(&app.store).await?;
+    let b = bridge();
+    sweep(&db, &b).await?;
+    let code = pairing_code();
+    db.put(
+        &format!("{PAIRINGS}{}", digest(&normalize_code(&code))),
+        &json!({"link":link,"expires":now() + b.pairing_code_seconds}),
+    )
+    .await?;
+    Ok(Json(
+        json!({"code":code,"expires_in":b.pairing_code_seconds}),
+    ))
+}
+
+/// `POST /models/bridge/{provider}/pairing` (older Models page): the same owner link as
+/// [`pairing_any`]; the provider only has to be a bridge provider.
 pub async fn pairing(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path(provider): Path<String>,
     Query(scope): Query<Scope>,
 ) -> Result<Json<Value>, ApiError> {
-    let link = owned_link(&app, &identity, &provider, &scope).await?;
-    let pairing_seconds = bridge().pairing_code_seconds;
-    let code = pairing_code();
-    app.store
-        .put(
-            &format!("{PAIRINGS}{}", digest(&normalize_code(&code))),
-            &json!({"link":link,"expires":now() + pairing_seconds}),
-        )
-        .await?;
-    Ok(Json(json!({"code":code,"expires_in":pairing_seconds})))
+    let link = owned_link(&app, &identity, Some(&provider), &scope).await?;
+    issue_pairing(&app, link).await
+}
+
+/// `POST /models/bridge/pairing[?scope=catalog]`: a code for the caller's one link.
+pub async fn pairing_any(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Query(scope): Query<Scope>,
+) -> Result<Json<Value>, ApiError> {
+    let link = owned_link(&app, &identity, None, &scope).await?;
+    issue_pairing(&app, link).await
 }
 
 /// The bridge client script, from the released `tools/harness-bridge/`. Public: it holds no
@@ -770,7 +1136,8 @@ pub async fn client_script() -> Result<axum::response::Response, ApiError> {
         .into_response())
 }
 
-/// Trade a pairing code for this client's own secret, returned once.
+/// Trade a pairing code for this client's own secret, returned once. The secret binds the
+/// client to the one owner whose link issued the code.
 pub async fn pair(
     State(app): State<App>,
     peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
@@ -804,14 +1171,15 @@ pub async fn pair(
             format!("Too many wrong pairing codes. Try again in {wait} seconds."),
         ));
     }
+    let db = Db::open(&app.store).await?;
     let key = format!("{PAIRINGS}{}", digest(&code));
     let _guard = app.gate.lock().await;
-    let Some(pairing) = app.store.get(&key).await? else {
+    let Some(pairing) = db.get(&key).await? else {
         crate::request_limits::pairing_failed(&app, client).await;
         return Err(invalid());
     };
     // A code works once, even when it has expired.
-    app.store.delete(&key).await?;
+    db.delete(&key).await?;
     if now() > pairing["expires"].as_u64().unwrap_or(0) {
         return Err(invalid());
     }
@@ -819,80 +1187,134 @@ pub async fn pair(
     let client = Uuid::new_v4().to_string();
     let secret = format!("hbc_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let secret_key = digest(&secret);
-    app.store
-        .put(
-            &format!("{SECRETS}{secret_key}"),
-            &json!({"link":link,"client":client}),
-        )
-        .await?;
-    app.store
-        .put(
-            &format!("{CLIENTS}{link}:{client}"),
-            &json!({"id":client,"name":name,"created":now(),"secret":secret_key,"last_seen":null,"instances":{}}),
-        )
-        .await?;
+    db.put(
+        &format!("{SECRETS}{secret_key}"),
+        &json!({"link":link,"client":client}),
+    )
+    .await?;
+    db.put(
+        &format!("{CLIENTS}{link}:{client}"),
+        &json!({"id":client,"name":name,"created":now(),"secret":secret_key,"last_seen":null,
+            "instances":{},"routes":[],"confined":[]}),
+    )
+    .await?;
     Ok(Json(json!({"client_id":client,"secret":secret})))
 }
 
-/// The clients paired with this provider, with when each last polled and how many of its
-/// processes are running.
+/// The clients of one link, with when each last polled, how many of its processes run, and the
+/// routes it last reported: `[{id, provider, sandbox, agents, sandboxed}]`, where `sandboxed` says
+/// the harness really runs in the sandbox now (sandbox "on" and the provider confined) and
+/// `sandbox: "off-acknowledged"` marks a route the UI warns about.
+async fn list_clients(app: &App, link: &str) -> Result<Json<Value>, ApiError> {
+    let db = Db::open(&app.store).await?;
+    let at = now();
+    let b = bridge();
+    let clients: Vec<Value> = db
+        .list(&format!("{CLIENTS}{link}:"))
+        .await?
+        .into_iter()
+        .map(|c| {
+            let running = c["instances"].as_object().map_or(0, |i| {
+                i.values()
+                    .filter(|seen| recently_seen(seen.as_u64(), at, &b))
+                    .count()
+            });
+            let confined: Vec<&str> = c["confined"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            let routes: Vec<Value> = c["routes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|r| {
+                    let mut r = r.clone();
+                    let sandboxed = r["sandbox"] == "on"
+                        && confined.contains(&r["provider"].as_str().unwrap_or(""));
+                    r["sandboxed"] = json!(sandboxed);
+                    r
+                })
+                .collect();
+            json!({"id":c["id"],"name":c["name"],"created":c["created"],"last_seen":c["last_seen"],
+                "processes":running,"routes":routes})
+        })
+        .collect();
+    Ok(Json(json!({"clients":clients})))
+}
+
+/// `GET /models/bridge/{provider}/clients` (older Models page): every client of the owner's link.
 pub async fn clients(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path(provider): Path<String>,
     Query(scope): Query<Scope>,
 ) -> Result<Json<Value>, ApiError> {
-    let link = owned_link(&app, &identity, &provider, &scope).await?;
-    let at = now();
-    let b = bridge();
-    let clients: Vec<Value> = app
-        .store
-        .list(&format!("{CLIENTS}{link}:"))
-        .await?
-        .into_iter()
-        .map(|c| {
-            let running = c["instances"]
-                .as_object()
-                .map_or(0, |i| i.values().filter(|seen| recently_seen(seen.as_u64(), at, &b)).count());
-            json!({"id":c["id"],"name":c["name"],"created":c["created"],"last_seen":c["last_seen"],"processes":running})
-        })
-        .collect();
-    Ok(Json(json!({"clients":clients})))
+    let link = owned_link(&app, &identity, Some(&provider), &scope).await?;
+    list_clients(&app, &link).await
 }
 
-/// Revoke one paired client. Calls it holds return to the queue for the other clients.
+/// `GET /models/bridge/clients[?scope=catalog]`.
+pub async fn clients_any(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Query(scope): Query<Scope>,
+) -> Result<Json<Value>, ApiError> {
+    let link = owned_link(&app, &identity, None, &scope).await?;
+    list_clients(&app, &link).await
+}
+
+/// Revoke one client of `link`. Calls it holds return to the queue for the other clients.
+async fn revoke_client(app: &App, link: &str, client: &str) -> Result<Json<Value>, ApiError> {
+    if Uuid::parse_str(client).is_err() {
+        return Err(ApiError(StatusCode::NOT_FOUND, "Client not found".into()));
+    }
+    let db = Db::open(&app.store).await?;
+    let key = format!("{CLIENTS}{link}:{client}");
+    let _guard = app.gate.lock().await;
+    let record = db
+        .get(&key)
+        .await?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Client not found".into()))?;
+    db.delete(&format!(
+        "{SECRETS}{}",
+        record["secret"].as_str().unwrap_or("")
+    ))
+    .await?;
+    db.delete(&key).await?;
+    for mut call in db.list(&format!("{CALLS}{link}:")).await? {
+        if call["client"] == client && matches!(call["state"].as_str(), Some("offered" | "claimed"))
+        {
+            let call_key = format!("{CALLS}{link}:{}", call["id"].as_str().unwrap_or(""));
+            call["state"] = json!("pending");
+            call["created"] = json!(now());
+            db.put(&call_key, &call).await?;
+        }
+    }
+    Ok(Json(json!({"revoked":true})))
+}
+
+/// `DELETE /models/bridge/{provider}/clients/{client}` (older Models page).
 pub async fn revoke(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path((provider, client)): Path<(String, String)>,
     Query(scope): Query<Scope>,
 ) -> Result<Json<Value>, ApiError> {
-    let link = owned_link(&app, &identity, &provider, &scope).await?;
-    let key = format!("{CLIENTS}{link}:{client}");
-    let _guard = app.gate.lock().await;
-    let record = app
-        .store
-        .get(&key)
-        .await?
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Client not found".into()))?;
-    app.store
-        .delete(&format!(
-            "{SECRETS}{}",
-            record["secret"].as_str().unwrap_or("")
-        ))
-        .await?;
-    app.store.delete(&key).await?;
-    for mut call in app.store.list(&format!("{CALLS}{link}:")).await? {
-        if call["client"] == client.as_str()
-            && matches!(call["state"].as_str(), Some("offered" | "claimed"))
-        {
-            let call_key = format!("{CALLS}{link}:{}", call["id"].as_str().unwrap_or(""));
-            call["state"] = json!("pending");
-            call["created"] = json!(now());
-            app.store.put(&call_key, &call).await?;
-        }
-    }
-    Ok(Json(json!({"revoked":true})))
+    let link = owned_link(&app, &identity, Some(&provider), &scope).await?;
+    revoke_client(&app, &link, &client).await
+}
+
+/// `DELETE /models/bridge/clients/{client}[?scope=catalog]`.
+pub async fn revoke_any(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path(client): Path<String>,
+    Query(scope): Query<Scope>,
+) -> Result<Json<Value>, ApiError> {
+    let link = owned_link(&app, &identity, None, &scope).await?;
+    revoke_client(&app, &link, &client).await
 }
 
 #[cfg(test)]
@@ -903,14 +1325,14 @@ mod body_tests {
     #[tokio::test]
     async fn polled_call_state_carries_no_body_and_both_documents_go_with_the_call() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let store = app.store.clone();
+        let store = Db::open(&app.store).await.unwrap();
         let link = link_id("fixture-link-value");
         store
             .put(&format!("{SEEN}{link}"), &json!({"at":now()}))
             .await
             .unwrap();
         let waiter = tokio::spawn({
-            let store = store.clone();
+            let store = app.store.clone();
             async move {
                 Queue(store)
                     .exchange(BridgeCall {
@@ -921,6 +1343,8 @@ mod body_tests {
                         body: json!({"messages":[{"role":"user","content":"large request"}]}),
                         fork: false,
                         owner_chat: true,
+                        route: Some("main".into()),
+                        agent_id: "shared_default".into(),
                         cancel: tokio_util::sync::CancellationToken::new(),
                     })
                     .await
@@ -935,6 +1359,10 @@ mod body_tests {
         };
         let key = format!("{prefix}{}", call["id"].as_str().unwrap());
         assert!(call.get("body").is_none());
+        assert_eq!(
+            (call["route"].as_str(), call["link"].as_str()),
+            (Some("main"), Some(link.as_str()))
+        );
         assert_eq!(
             store.get(&body_key(&key)).await.unwrap().unwrap()["body"]["messages"][0]["content"],
             "large request"
@@ -972,9 +1400,13 @@ mod tests {
 
     #[test]
     fn a_lapsed_call_is_retryable_only_when_a_client_polled_since() {
-        assert!(super::polled_since(Some(1001), 1000));
-        assert!(!super::polled_since(Some(1000), 1000));
-        assert!(!super::polled_since(None, 1000));
+        let b = webagent_models::settings::Settings::default().harness_bridge;
+        let w = b.heartbeat_write_seconds;
+        assert!(super::polled_since(Some(1001), 1000, &b));
+        // A poll saved less than one write interval before still counts (writes are throttled).
+        assert!(super::polled_since(Some(1001 - w), 1000, &b));
+        assert!(!super::polled_since(Some(1000 - w), 1000, &b));
+        assert!(!super::polled_since(None, 1000, &b));
     }
 
     #[test]
@@ -1096,12 +1528,16 @@ mod tests {
         let visitor = json!({"provider":"codex_bridge","owner_chat":false});
         let unmarked = json!({"provider":"codex_bridge"});
         let owner = json!({"provider":"codex_bridge","owner_chat":true});
-        assert!(super::may_take(&visitor, &sandboxed));
-        assert!(!super::may_take(&visitor, &[]));
-        assert!(!super::may_take(&unmarked, &[]));
-        assert!(super::may_take(&owner, &[]));
+        assert!(super::may_take(&visitor, None, &sandboxed));
+        assert!(!super::may_take(&visitor, None, &[]));
+        assert!(!super::may_take(&unmarked, None, &[]));
+        assert!(super::may_take(&owner, None, &[]));
         // Sandboxed for another provider only: still refused.
-        assert!(!super::may_take(&visitor, &["opencode_bridge".to_owned()]));
+        assert!(!super::may_take(
+            &visitor,
+            None,
+            &["opencode_bridge".to_owned()]
+        ));
         let b = webagent_models::settings::Settings::default().harness_bridge;
         let seen = json!({"at":1000,"confined":{"codex_bridge":1000}});
         assert!(super::confined_recently(&seen, "codex_bridge", 1000, &b));
@@ -1174,5 +1610,382 @@ mod tests {
             code.replace('-', "")
         );
         assert_ne!(super::pairing_code(), code);
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+
+    fn route(id: &str, provider: &str, sandbox: &str, agents: &[&str]) -> Route {
+        Route {
+            id: id.into(),
+            provider: provider.into(),
+            sandbox: sandbox.into(),
+            agents: agents.iter().map(|a| (*a).to_owned()).collect(),
+        }
+    }
+
+    fn call(route: Option<&str>, agent: &str, owner_chat: bool) -> Value {
+        json!({"provider":"claude_bridge","route":route,"agent_id":agent,"owner_chat":owner_chat})
+    }
+
+    #[test]
+    fn a_call_goes_only_to_its_route_and_provider() {
+        let c = call(Some("work"), "a1", true);
+        assert_eq!(
+            super::route_for(&c, &[route("home", "claude_bridge", "on", &[])], &[]),
+            None
+        );
+        // Same route id, another provider: refused.
+        assert_eq!(
+            super::route_for(&c, &[route("work", "codex_bridge", "on", &[])], &[]),
+            None
+        );
+        let routes = [
+            route("home", "claude_bridge", "on", &[]),
+            route("work", "claude_bridge", "on", &[]),
+        ];
+        assert_eq!(
+            super::route_for(&c, &routes, &[]),
+            Some(Some("work".into()))
+        );
+        // A row with no route: any route of its provider; a process without routes only then.
+        let any = call(None, "a1", true);
+        assert_eq!(
+            super::route_for(&any, &routes, &[]),
+            Some(Some("home".into()))
+        );
+        assert_eq!(super::route_for(&any, &[], &[]), Some(None));
+        assert_eq!(super::route_for(&c, &[], &[]), None);
+    }
+
+    #[test]
+    fn a_route_listing_agents_refuses_other_agents() {
+        let routes = [route("work", "claude_bridge", "on", &["a1"])];
+        assert_eq!(
+            super::route_for(&call(Some("work"), "a2", true), &routes, &[]),
+            None
+        );
+        assert_eq!(super::route_for(&call(None, "", true), &routes, &[]), None);
+        assert_eq!(
+            super::route_for(&call(Some("work"), "a1", true), &routes, &[]),
+            Some(Some("work".into()))
+        );
+    }
+
+    /// Others' chats: a sandboxed route (provider confined) or an acknowledged unsandboxed one;
+    /// a route claiming the sandbox without it running is refused, as is an older client
+    /// without confinement.
+    #[test]
+    fn others_chats_need_the_sandbox_or_an_acknowledged_route() {
+        let visitor = call(Some("work"), "a1", false);
+        let confined = ["claude_bridge".to_owned()];
+        let off = [route("work", "claude_bridge", "off-acknowledged", &[])];
+        assert_eq!(
+            super::route_for(&visitor, &off, &[]),
+            Some(Some("work".into()))
+        );
+        let on = [route("work", "claude_bridge", "on", &[])];
+        assert_eq!(
+            super::route_for(&visitor, &on, &confined),
+            Some(Some("work".into()))
+        );
+        assert_eq!(super::route_for(&visitor, &on, &[]), None);
+        assert_eq!(super::route_for(&call(None, "a1", false), &[], &[]), None);
+        assert_eq!(
+            super::route_for(&call(None, "a1", false), &[], &confined),
+            Some(None)
+        );
+    }
+
+    #[test]
+    fn reported_routes_are_validated_and_bounded() {
+        let ok = json!({"routes":[{"id":"work","provider":"claude_bridge","sandbox":"off-acknowledged","agents":["a1"]}]});
+        assert_eq!(
+            super::parse_routes(&ok).unwrap()[0].agents,
+            vec!["a1".to_owned()]
+        );
+        assert!(super::parse_routes(&json!({})).unwrap().is_empty());
+        for bad in [
+            json!({"routes":[{"id":"w k","provider":"claude_bridge","sandbox":"on"}]}),
+            json!({"routes":[{"id":"w","provider":"openai","sandbox":"on"}]}),
+            json!({"routes":[{"id":"w","provider":"claude_bridge","sandbox":"off"}]}),
+            json!({"routes":[{"id":"w","provider":"claude_bridge","sandbox":"on"},{"id":"w","provider":"claude_bridge","sandbox":"on"}]}),
+            json!({"routes":(0..33).map(|i| json!({"id":format!("r{i}"),"provider":"claude_bridge","sandbox":"on"})).collect::<Vec<_>>()}),
+        ] {
+            assert!(super::parse_routes(&bad).is_err(), "{bad}");
+        }
+    }
+
+    async fn member(app: &App, name: &str) -> Value {
+        let id = app
+            .store
+            .create_user_account(name, "fixture-only-password-hash")
+            .await
+            .unwrap()["user_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        app.store
+            .update_account_access(&id, 1, access::AccountStatus::Active, "free")
+            .await
+            .unwrap();
+        json!({"_user_id":id})
+    }
+
+    fn scope(catalog: bool) -> Query<Scope> {
+        Query(Scope {
+            scope: catalog.then(|| "catalog".to_owned()),
+        })
+    }
+
+    /// Pairs a client for `identity` (personal or catalog); its id and secret.
+    async fn paired(app: &App, identity: &Value, catalog: bool) -> (String, String) {
+        let code = pairing_any(
+            State(app.clone()),
+            Extension(identity.clone()),
+            scope(catalog),
+        )
+        .await
+        .unwrap()
+        .0["code"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let reply = pair(
+            State(app.clone()),
+            None,
+            HeaderMap::new(),
+            Json(json!({"code":code,"name":"pc"})),
+        )
+        .await
+        .unwrap()
+        .0;
+        (
+            reply["client_id"].as_str().unwrap().to_owned(),
+            reply["secret"].as_str().unwrap().to_owned(),
+        )
+    }
+
+    async fn caller(db: &Db, secret: &str, routes: Value) -> Caller {
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", format!("Bearer {secret}").parse().unwrap());
+        admit(db, &headers, &json!({"instance":Uuid::new_v4().to_string(),"routes":routes,"confined":["claude_bridge"]}))
+            .await
+            .unwrap_or_else(|e| panic!("{}", e.1))
+    }
+
+    async fn listed(app: &App, identity: &Value, catalog: bool) -> Vec<String> {
+        clients_any(
+            State(app.clone()),
+            Extension(identity.clone()),
+            scope(catalog),
+        )
+        .await
+        .unwrap()
+        .0["clients"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    async fn queue(db: &Db, link: &str, route: &str) -> String {
+        let id = Uuid::new_v4().to_string();
+        let key = format!("{CALLS}{link}:{id}");
+        db.put(&body_key(&key), &json!({"body":{"messages":[]}}))
+            .await
+            .unwrap();
+        db.put(
+            &key,
+            &json!({"id":id,"link":link,"session":"s","provider":"claude_bridge",
+            "route":route,"agent_id":"shared_default","owner_chat":false,"clients":[],
+            "state":"pending","created":now()}),
+        )
+        .await
+        .unwrap();
+        id
+    }
+
+    /// Strict owner separation: lists, revoke and fetches read only the caller's own link, an
+    /// administrator's personal link is not the catalog's, and members cannot reach the catalog.
+    #[tokio::test]
+    async fn owners_see_and_serve_only_their_own_link() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let db = Db::open(&app.store).await.unwrap();
+        let admin = json!({"_user_id":"admin"});
+        let bob = member(&app, "bridgebob").await;
+        let (admin_client, admin_secret) = paired(&app, &admin, false).await;
+        let (catalog_client, catalog_secret) = paired(&app, &admin, true).await;
+        let (bob_client, bob_secret) = paired(&app, &bob, false).await;
+        // Allowed: each list shows its own client only.
+        assert_eq!(
+            listed(&app, &admin, false).await,
+            vec![admin_client.clone()]
+        );
+        assert_eq!(
+            listed(&app, &admin, true).await,
+            vec![catalog_client.clone()]
+        );
+        assert_eq!(listed(&app, &bob, false).await, vec![bob_client.clone()]);
+        // Refused: a member asking for the catalog, or revoking someone else's client.
+        assert!(
+            clients_any(State(app.clone()), Extension(bob.clone()), scope(true))
+                .await
+                .is_err()
+        );
+        assert!(
+            pairing_any(State(app.clone()), Extension(bob.clone()), scope(true))
+                .await
+                .is_err()
+        );
+        let refused = revoke_any(
+            State(app.clone()),
+            Extension(bob.clone()),
+            Path(admin_client.clone()),
+            scope(false),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.0, StatusCode::NOT_FOUND);
+        assert!(revoke_any(
+            State(app.clone()),
+            Extension(admin.clone()),
+            Path(catalog_client.clone()),
+            scope(false)
+        )
+        .await
+        .is_err());
+        // The older per-provider endpoint reaches the same link as the new one.
+        let old = clients(
+            State(app.clone()),
+            Extension(bob.clone()),
+            Path("codex_bridge".into()),
+            scope(false),
+        )
+        .await
+        .unwrap();
+        assert_eq!(old.0["clients"][0]["id"], json!(bob_client));
+        // Fetches: a call on the administrator's link reaches only the administrator's client.
+        let routes = json!([{"id":"main","provider":"claude_bridge","sandbox":"on"}]);
+        let admin_caller = caller(&db, &admin_secret, routes.clone()).await;
+        let catalog_caller = caller(&db, &catalog_secret, routes.clone()).await;
+        let bob_caller = caller(&db, &bob_secret, routes.clone()).await;
+        assert_ne!(admin_caller.link, catalog_caller.link);
+        assert_ne!(admin_caller.link, bob_caller.link);
+        let id = queue(&db, &admin_caller.link, "main").await;
+        let b = bridge();
+        assert!(offer(&app, &db, &bob_caller, None, &b)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(offer(&app, &db, &catalog_caller, None, &b)
+            .await
+            .unwrap()
+            .is_none());
+        let offered = offer(&app, &db, &admin_caller, None, &b)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(offered["call"]["id"], json!(id));
+        assert_eq!(offered["call"]["route"], "main");
+        // Revoking returns the call to the queue; the owner may revoke.
+        revoke_any(
+            State(app.clone()),
+            Extension(admin.clone()),
+            Path(admin_client),
+            scope(false),
+        )
+        .await
+        .unwrap();
+        assert!(listed(&app, &admin, false).await.is_empty());
+        assert_eq!(listed(&app, &admin, true).await, vec![catalog_client]);
+    }
+
+    /// Through `offer`: a route mismatch and an agent lock are refused, an acknowledged
+    /// unsandboxed route takes another person's chat, and the client list shows the routes.
+    #[tokio::test]
+    async fn offers_follow_routes_and_agent_locks() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let db = Db::open(&app.store).await.unwrap();
+        let admin = json!({"_user_id":"admin"});
+        let (_, secret) = paired(&app, &admin, false).await;
+        let b = bridge();
+        let other = caller(
+            &db,
+            &secret,
+            json!([{"id":"other","provider":"claude_bridge","sandbox":"on"}]),
+        )
+        .await;
+        let locked = caller(&db, &secret, json!([{"id":"main","provider":"claude_bridge","sandbox":"on","agents":["someone_else"]}])).await;
+        let open = caller(
+            &db,
+            &secret,
+            json!([{"id":"main","provider":"claude_bridge","sandbox":"off-acknowledged"}]),
+        )
+        .await;
+        let id = queue(&db, &other.link, "main").await;
+        assert!(offer(&app, &db, &other, None, &b).await.unwrap().is_none());
+        assert!(offer(&app, &db, &locked, None, &b).await.unwrap().is_none());
+        let offered = offer(&app, &db, &open, None, &b).await.unwrap().unwrap();
+        assert_eq!(offered["call"]["id"], json!(id));
+        mark_seen(&app, &db, &open).await.unwrap();
+        let listed = clients_any(State(app.clone()), Extension(admin), scope(false))
+            .await
+            .unwrap()
+            .0;
+        let route = &listed["clients"][0]["routes"][0];
+        assert_eq!(
+            (route["sandbox"].as_str(), route["sandboxed"].as_bool()),
+            (Some("off-acknowledged"), Some(false))
+        );
+    }
+
+    /// Retention: stale calls, orphan bodies and expired pairing codes are deleted.
+    #[tokio::test]
+    async fn the_sweep_deletes_stale_calls_and_expired_codes() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let db = Db::open(&app.store).await.unwrap();
+        let b = bridge();
+        let at = now();
+        let id = queue(&db, "link", "main").await;
+        let key = format!("{CALLS}link:{id}");
+        let mut old = db.get(&key).await.unwrap().unwrap();
+        old["created"] = json!(at - b.unclaimed_call_seconds - 1);
+        db.put(&key, &old).await.unwrap();
+        let fresh = queue(&db, "link", "main").await;
+        db.put("body:link:gone", &json!({"body":{}})).await.unwrap();
+        db.put(
+            &format!("{PAIRINGS}expired"),
+            &json!({"link":"link","expires":at - 1}),
+        )
+        .await
+        .unwrap();
+        db.put(
+            &format!("{PAIRINGS}valid"),
+            &json!({"link":"link","expires":at + 60}),
+        )
+        .await
+        .unwrap();
+        let before = db.revision().await.unwrap();
+        sweep_now(&db, at, &b).await.unwrap();
+        assert!(db.get(&key).await.unwrap().is_none());
+        assert!(db.get(&body_key(&key)).await.unwrap().is_none());
+        assert!(db.get("body:link:gone").await.unwrap().is_none());
+        assert!(db
+            .get(&format!("{CALLS}link:{fresh}"))
+            .await
+            .unwrap()
+            .is_some());
+        assert!(db
+            .get(&format!("{PAIRINGS}expired"))
+            .await
+            .unwrap()
+            .is_none());
+        assert!(db.get(&format!("{PAIRINGS}valid")).await.unwrap().is_some());
+        // Removing a call moved the revision the waiting sides watch.
+        assert!(db.revision().await.unwrap() > before);
     }
 }

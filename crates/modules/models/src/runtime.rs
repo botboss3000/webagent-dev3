@@ -95,7 +95,7 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
             .as_ref()
             .and_then(|candidate| candidate.platform.as_ref())
         {
-            return self
+            let mut tokens = self
                 .store
                 .platform_dispatch_tokens(
                     run["requester_user_id"]
@@ -104,7 +104,11 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
                     run["agent_id"].as_str().unwrap_or(""),
                     pin,
                 )
-                .await;
+                .await?;
+            if selection.provider.is_bridge() {
+                tokens["bridge_agent"] = run["agent_id"].clone();
+            }
+            return Ok(tokens);
         }
         let reference = candidate
             .as_ref()
@@ -148,12 +152,17 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
                     tokens["bridge_clients"] = serde_json::json!(clients);
                 }
             }
+            if let Some(route) = candidate.as_ref().and_then(|c| c.bridge_route.as_ref()) {
+                tokens["bridge_route"] = serde_json::json!(route);
+            }
             // Only the link owner's own chats may reach an unsandboxed (personal-use) client;
             // a run without a recorded requester is not the owner's (fail closed).
             if selection.provider.is_bridge() {
                 let requester = run["requester_user_id"].as_str().unwrap_or("");
                 tokens["bridge_owner_chat"] =
                     serde_json::json!(candidate.as_ref().is_some_and(|c| c.owner_chat(requester)));
+                // A route that lists agents answers only those.
+                tokens["bridge_agent"] = run["agent_id"].clone();
             }
             Ok(tokens)
         }

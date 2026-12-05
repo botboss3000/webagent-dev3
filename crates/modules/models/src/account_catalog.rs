@@ -735,6 +735,7 @@ fn adopted_records(
 ) {
     let id = platform_id(&entry.id);
     let bridge_clients = entry.bridge_client.into_iter().collect();
+    let bridge_route = entry.bridge_route;
     (
         crate::model_selection::ModelEntry {
             id: id.clone(),
@@ -745,6 +746,7 @@ fn adopted_records(
             capabilities: entry.capabilities,
             allowed_agents: BTreeSet::new(),
             bridge_clients,
+            bridge_route,
             revision: 1,
         },
         crate::model_selection::Connection {

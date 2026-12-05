@@ -16,6 +16,10 @@ pub struct Entry {
     /// [`Repository::platform_bridge_secret`]) that answers a bridge entry; bridge entries only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bridge_client: Option<String>,
+    /// The route of that client that answers (see `ModelEntry::bridge_route`); None = any route
+    /// of the entry's provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge_route: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +51,7 @@ impl Roster {
                     // the one client that answers it.
                     || e.transport.provider_id().is_bridge() != e.bridge_client.is_some()
                     || e.bridge_client.as_deref().is_some_and(|c| !valid_client(c))
+                    || e.bridge_route.as_deref().is_some_and(|r| !crate::model_selection::valid_route(r))
                     // Local models answer decision requests only, until a chat route exists.
                     || (e.transport == Transport::Local
                         && e.capabilities != BTreeSet::from(["decision".to_owned()]))
@@ -151,6 +156,7 @@ mod tests {
                 transport,
                 capabilities: BTreeSet::from(["decision".into()]),
                 bridge_client: None,
+                bridge_route: None,
             },
         );
         roster.validate().unwrap();
@@ -167,6 +173,7 @@ mod tests {
             transport: Transport::Local,
             capabilities: capabilities.iter().map(|c| (*c).to_owned()).collect(),
             bridge_client: None,
+            bridge_route: None,
         };
         roster.draft.insert("laya".into(), entry(&["decision"]));
         roster.validate().unwrap();
@@ -186,6 +193,7 @@ mod tests {
             transport: transport.clone(),
             capabilities: BTreeSet::from(["text".into()]),
             bridge_client: bridge_client.map(str::to_owned),
+            bridge_route: None,
         };
         roster.draft.insert(
             "beam".into(),
@@ -302,9 +310,9 @@ mod persistence_tests {
 const LOCAL_GENERATION: &str = "local";
 /// The fixed credential generation of bridge entries: their key is the catalog's link secret.
 const BRIDGE_GENERATION: &str = "bridge";
-/// The catalog's own link secret per bridge provider. Account links live under
-/// `harness_bridge_provider:<owner>:<provider>`, so the two never share clients or calls.
-const BRIDGE_LINK: &str = "harness_bridge_platform:";
+/// The catalog's own bridge link secret, one for every bridge provider. Account links live
+/// under `harness_bridge_provider:<owner>`, so the two never share clients or calls.
+const BRIDGE_LINK: &str = "harness_bridge_platform:link";
 
 /// Private current credential state. Never serialized into publication metadata.
 #[derive(Serialize, Deserialize)]
@@ -426,16 +434,13 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         // No owner mark: catalog calls go only to clients running the harness in the sandbox.
         if entry.transport.provider_id().is_bridge() {
             let secret = match generation == BRIDGE_GENERATION {
-                true => {
-                    self.platform_bridge_secret(entry.transport.provider_id(), false)
-                        .await?
-                }
+                true => self.platform_bridge_secret(false).await?,
                 false => None,
             };
             let secret =
                 secret.ok_or_else(|| anyhow::anyhow!("Pinned credential revoked or replaced"))?;
             return Ok(
-                serde_json::json!({"api_key":secret,"bridge_clients":entry.bridge_client.iter().collect::<Vec<_>>()}),
+                serde_json::json!({"api_key":secret,"bridge_clients":entry.bridge_client.iter().collect::<Vec<_>>(),"bridge_route":entry.bridge_route}),
             );
         }
         let row = sqlx::query("SELECT value FROM docs WHERE key=?")
@@ -473,17 +478,12 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
     }
 }
 impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
-    /// The catalog's own link secret for one bridge provider, made on first use when `create`
+    /// The catalog's own link secret (all bridge providers), made on first use when `create`
     /// (the caller holds `app.gate`). Only administrators pair clients with it, from the catalog.
-    pub async fn platform_bridge_secret(
-        &self,
-        provider: crate::provider::ProviderId,
-        create: bool,
-    ) -> Result<Option<String>> {
-        let name = serde_json::to_value(provider)?;
-        let key = format!("{BRIDGE_LINK}{}", name.as_str().unwrap_or(""));
+    pub async fn platform_bridge_secret(&self, create: bool) -> Result<Option<String>> {
+        let key = BRIDGE_LINK;
         if let Some(secret) = self
-            .catalog_get(&key)
+            .catalog_get(key)
             .await?
             .and_then(|v| v["secret"].as_str().map(str::to_owned))
         {
@@ -497,7 +497,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             uuid::Uuid::new_v4().simple(),
             uuid::Uuid::new_v4().simple()
         );
-        self.catalog_put(&key, &serde_json::json!({"secret":secret}))
+        self.catalog_put(key, &serde_json::json!({"secret":secret}))
             .await?;
         Ok(Some(secret))
     }

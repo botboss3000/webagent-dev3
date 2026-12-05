@@ -805,20 +805,19 @@ pub async fn connection_key<C: RuntimeStorage>(
         .await?;
     Ok(Json(json!({"saved":true})))
 }
-/// The caller's link secret for one bridge provider, created on first use. All of the caller's
-/// models of that provider share it, so one paired client serves every one of them. Only the
-/// host's bridge queue uses it; clients pair with one-time codes and hold their own secrets.
-/// The caller holds `app.gate`.
+/// The caller's one bridge link secret, created on first use: every bridge model of every
+/// bridge provider the caller saves shares it, so one paired client (with its routes) serves
+/// all of them. Only the host's bridge queue uses it; clients pair with one-time codes and hold
+/// their own secrets. `_provider` is kept for callers that still name one. The caller holds
+/// `app.gate`.
 async fn bridge_provider_secret<C: RuntimeStorage>(
     app: &Runtime<'_, C>,
     owner: &str,
-    provider: crate::provider::ProviderId,
+    _provider: crate::provider::ProviderId,
 ) -> Result<String, ApiError> {
-    let name = serde_json::to_value(provider).map_err(anyhow::Error::from)?;
-    let key = format!(
-        "harness_bridge_provider:{owner}:{}",
-        name.as_str().unwrap_or("")
-    );
+    // One link per owner since routes (2026-12-04); the older per-provider secrets
+    // (`harness_bridge_provider:<owner>:<provider>`) are no longer read.
+    let key = format!("harness_bridge_provider:{owner}");
     // The owner's own model database holds their link secret.
     let db = app.store.user_models(owner).await?;
     if let Some(secret) = db
@@ -836,45 +835,52 @@ async fn bridge_provider_secret<C: RuntimeStorage>(
     db.put(&key, &json!({"secret":secret})).await?;
     Ok(secret)
 }
-/// The catalog's own link secret for a bridge provider named like `opencode_bridge`, for an
-/// administrator pairing or managing the clients that answer the catalog's bridge models.
+/// The catalog's own link secret, for an administrator pairing or managing the clients that
+/// answer the catalog's bridge models. `provider`, when given, must name a bridge provider
+/// (older endpoints); the link is the same for all of them.
 pub async fn catalog_bridge_link_secret<C: RuntimeStorage>(
     app: &Runtime<'_, C>,
     identity: &Value,
-    provider: &str,
+    provider: Option<&str>,
 ) -> Result<String, ApiError> {
     if !principal(app, identity).await?.administrator() {
         return Err(denied());
     }
-    let provider = serde_json::from_value::<crate::provider::ProviderId>(json!(provider))
-        .ok()
-        .filter(|p| p.is_bridge())
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Not a bridge provider".into()))?;
+    if let Some(provider) = provider {
+        bridge_provider_named(provider)?;
+    }
     let _guard = app.gate.lock().await;
     Ok(app
         .store
-        .platform_bridge_secret(provider, true)
+        .platform_bridge_secret(true)
         .await?
         .unwrap_or_default())
 }
-/// The caller's link secret for a bridge provider named like `opencode_bridge`. Models of that
-/// provider saved before the secret existed are moved onto it, so pairing covers all of them.
+fn bridge_provider_named(provider: &str) -> Result<crate::provider::ProviderId, ApiError> {
+    serde_json::from_value::<crate::provider::ProviderId>(json!(provider))
+        .ok()
+        .filter(|p| p.is_bridge())
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Not a bridge provider".into()))
+}
+/// The caller's own link secret (`provider`, when given, must name a bridge provider). Bridge
+/// models saved before the secret existed, or on an older per-provider secret, are moved onto
+/// it, so pairing covers all of them.
 pub async fn bridge_link_secret<C: RuntimeStorage>(
     app: &Runtime<'_, C>,
     identity: &Value,
-    provider: &str,
+    provider: Option<&str>,
 ) -> Result<String, ApiError> {
     let caller = principal(app, identity).await?;
-    let provider = serde_json::from_value::<crate::provider::ProviderId>(json!(provider))
-        .ok()
-        .filter(|p| p.is_bridge())
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Not a bridge provider".into()))?;
+    let named = match provider {
+        Some(provider) => bridge_provider_named(provider)?,
+        None => crate::provider::ProviderId::ClaudeBridge,
+    };
     let _guard = app.gate.lock().await;
-    let secret = bridge_provider_secret(app, &caller.user_id, provider).await?;
+    let secret = bridge_provider_secret(app, &caller.user_id, named).await?;
     let catalog = app.store.model_catalog_of(&caller.user_id).await?;
     let db = app.store.user_models(&caller.user_id).await?;
     for connection in catalog.connections.values().filter(|c| {
-        c.owner_id == caller.user_id && !c.revoked && c.transport.provider_id() == provider
+        c.owner_id == caller.user_id && !c.revoked && c.transport.provider_id().is_bridge()
     }) {
         let saved = db.get(&connection.credential_ref).await?;
         if saved.as_ref().and_then(|v| v["api_key"].as_str()) != Some(secret.as_str()) {

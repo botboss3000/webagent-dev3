@@ -316,6 +316,7 @@ pub(crate) fn byo_catalog() -> crate::model_selection::Catalog {
             capabilities: BTreeSet::from(["text".into()]),
             allowed_agents: BTreeSet::new(),
             bridge_clients: Vec::new(),
+            bridge_route: None,
             revision: 1,
         },
     );

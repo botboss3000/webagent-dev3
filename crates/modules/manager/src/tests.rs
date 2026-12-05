@@ -821,6 +821,7 @@ mod independent_runtime_io {
                     capabilities: BTreeSet::from(["text".into()]),
                     allowed_agents: shared,
                     bridge_clients: Vec::new(),
+                    bridge_route: None,
                     revision: 1,
                 },
             );

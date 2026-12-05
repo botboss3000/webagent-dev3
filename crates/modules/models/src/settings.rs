@@ -49,6 +49,10 @@ pub struct Bridge {
     /// How long a call waits for a free place on a link at its limit before it fails as busy.
     #[serde(default = "default_busy_wait_seconds")]
     pub busy_wait_seconds: u64,
+    /// A client's last-seen and running-process record is rewritten at most this often; the
+    /// polls in between only read. Must stay below `client_online_seconds`.
+    #[serde(default = "default_heartbeat_write_seconds")]
+    pub heartbeat_write_seconds: u64,
     pub client: BridgeClient,
 }
 
@@ -58,6 +62,10 @@ fn default_max_parallel_calls_per_link() -> u64 {
 
 fn default_busy_wait_seconds() -> u64 {
     600
+}
+
+fn default_heartbeat_write_seconds() -> u64 {
+    30
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -91,6 +99,7 @@ impl Default for Settings {
                 heartbeat_timeout_seconds: 15,
                 max_parallel_calls_per_link: default_max_parallel_calls_per_link(),
                 busy_wait_seconds: default_busy_wait_seconds(),
+                heartbeat_write_seconds: default_heartbeat_write_seconds(),
                 client: BridgeClient {
                     heartbeat_seconds: 5,
                     stall_seconds: 120,
@@ -149,6 +158,11 @@ impl Settings {
             (
                 (60..=86400).contains(&b.pairing_code_seconds),
                 "harness_bridge.pairing_code_seconds must be 60-86400",
+            ),
+            (
+                b.heartbeat_write_seconds >= 1
+                    && b.heartbeat_write_seconds * 2 <= b.client_online_seconds,
+                "harness_bridge.heartbeat_write_seconds must be 1 to half of client_online_seconds",
             ),
             (
                 (50..=5000).contains(&b.store_poll_ms),

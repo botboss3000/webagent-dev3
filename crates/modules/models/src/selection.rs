@@ -66,6 +66,7 @@ impl Catalog {
                 || e.allowed_agents.iter().any(|id| !valid_id(id))
                 || e.bridge_clients.len() > 16
                 || e.bridge_clients.iter().any(|id| !valid_id(id))
+                || e.bridge_route.as_deref().is_some_and(|r| !valid_route(r))
                 || !self.connections.contains_key(&e.connection_id)
             {
                 bail!("Invalid model entry record");
@@ -259,6 +260,7 @@ impl Catalog {
                 upstream_model: entry.upstream_model.clone(),
                 vision: entry.capabilities.contains("vision"),
                 bridge_clients: entry.bridge_clients.clone(),
+                bridge_route: entry.bridge_route.clone(),
             });
         }
         Ok(SelectionPlan {
@@ -542,6 +544,11 @@ pub struct ModelEntry {
     /// means any client paired with the connection's link, including ones paired later.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bridge_clients: Vec<String>,
+    /// Bridge models: the route (a harness set-up of the paired client, named in its
+    /// `routes.json`) that answers this entry. None means any route of the entry's provider on
+    /// the owner's clients (entries saved before routes existed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge_route: Option<String>,
     pub revision: u64,
 }
 
@@ -716,6 +723,9 @@ pub struct Candidate {
     /// The entry's `bridge_clients`: who may answer a bridge call for this candidate.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bridge_clients: Vec<String>,
+    /// The entry's `bridge_route`: which route of those clients answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge_route: Option<String>,
 }
 
 impl Candidate {
@@ -931,6 +941,7 @@ mod tests {
                     capabilities: BTreeSet::from(["text".into()]),
                     allowed_agents: BTreeSet::from(["agent-a".into()]),
                     bridge_clients: Vec::new(),
+                    bridge_route: None,
                     revision: 1,
                 },
             );
@@ -1469,4 +1480,12 @@ mod upstream_id_tests {
         assert!(!super::valid_id("model/unsafe"));
         assert!(!super::valid_id("modél"));
     }
+}
+
+/// A bridge route id as the client's `routes.json` names it: `[A-Za-z0-9_-]{1,64}`.
+pub fn valid_route(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }

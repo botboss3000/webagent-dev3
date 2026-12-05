@@ -118,6 +118,7 @@ mod tests {
                     capabilities: BTreeSet::from(["text".into()]),
                     allowed_agents: BTreeSet::from(["agent-a".into()]),
                     bridge_clients: Vec::new(),
+                    bridge_route: None,
                     revision: 1,
                 },
             );

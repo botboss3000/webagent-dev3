@@ -216,10 +216,11 @@ impl Store {
         let (models_pool, models_cipher) =
             webagent_storage::pool::open_models_pool(&root.join("db/models.db"), &codec).await?;
         // Model records left in app.db by earlier releases are dropped, not moved (fresh start,
-        // user decision 2026-12-04); nothing reads them there any more.
+        // user decision 2026-12-04); nothing reads them there any more. Bridge queue, pairing
+        // and client records (`harness_bridge_*`) moved to db/bridge.db: clients pair again.
         sqlx::query(
             "DELETE FROM docs WHERE key GLOB 'model_selection:*' OR key GLOB 'platform_catalog:*'
-                OR key GLOB 'platform_credential:*' OR key GLOB 'harness_bridge_platform:*'
+                OR key GLOB 'platform_credential:*' OR key GLOB 'harness_bridge_*'
                 OR key GLOB 'provider_credential:*' OR key='provider_tokens'
                 OR key GLOB 'credential:*' OR key GLOB 'account_models:*'
                 OR key GLOB 'model_adoption:*' OR key GLOB 'receipt:model-adoption:*'",

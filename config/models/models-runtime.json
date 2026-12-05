@@ -12,6 +12,7 @@
     },
     "client_online_seconds": 120,
     "heartbeat_timeout_seconds": 15,
+    "heartbeat_write_seconds": 30,
     "max_parallel_calls_per_link": 4,
     "offer_lease_seconds": 15,
     "pairing_code_seconds": 600,

@@ -101,6 +101,7 @@ mod credential_tests {
             transport: Transport::Deepseek,
             capabilities: BTreeSet::from(["text".into()]),
             bridge_client: None,
+            bridge_route: None,
         };
         store
             .mutate_platform_roster(

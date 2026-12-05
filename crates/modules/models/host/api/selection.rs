@@ -332,6 +332,15 @@ pub fn router() -> Router<App> {
             axum::routing::put(connection_key),
         )
         .route(
+            "/bridge/pairing",
+            axum::routing::post(crate::harness_bridge::pairing_any),
+        )
+        .route("/bridge/clients", get(crate::harness_bridge::clients_any))
+        .route(
+            "/bridge/clients/{client}",
+            axum::routing::delete(crate::harness_bridge::revoke_any),
+        )
+        .route(
             "/bridge/{provider}/pairing",
             axum::routing::post(crate::harness_bridge::pairing),
         )
@@ -573,6 +582,7 @@ mod tests {
             transport: Transport::Local,
             capabilities: BTreeSet::from(["decision".into()]),
             bridge_client: None,
+            bridge_route: None,
         };
         let publish = |entries: BTreeMap<String, Entry>, expected: u64| {
             let app = app.clone();

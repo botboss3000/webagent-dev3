@@ -254,6 +254,10 @@ pub struct BridgeCall {
     /// harness outside the bridge sandbox (personal-use mode); every other call is offered only
     /// to clients reporting the sandbox for the call's provider. Unknown means false.
     pub owner_chat: bool,
+    /// The route of those clients that answers; None = any route of `provider`.
+    pub route: Option<String>,
+    /// The agent the call runs for: a route that lists agents answers only those.
+    pub agent_id: String,
     pub cancel: CancellationToken,
 }
 /// Storage identity of a bridge connection's link secret, which never leaves the server.
