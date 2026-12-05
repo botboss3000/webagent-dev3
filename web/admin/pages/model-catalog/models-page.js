@@ -4,6 +4,7 @@ import { initModelAnalytics } from '../../../components/models/model-analytics.j
 import { usageFetch, usageQuery } from '../../../components/models/v3-adapter.js';
 import { showNotification } from '../../../chat/core/chat-action-panel.js';
 import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
+import { mountProviderUsage, entryModel } from '../../../components/models/provider-usage.js';
 const MISSING='NEED BACKEND CONTRACT';
 const unavailable=async()=>new Response(JSON.stringify({error:MISSING}),{status:501,headers:{'Content-Type':'application/json'}});
 
@@ -32,7 +33,7 @@ export async function mountAppModels(host) {
   if(!live())return()=>{};
   host.replaceChildren(template.content.querySelector('template').content.cloneNode(true));
   host.classList.add('v3-reference-models');host.querySelector('#settings-page-models').hidden=false;
-  for(const href of ['/web/components/models/reference.css','/web/components/models/pending.css','/web/components/save-shelf/save-shelf.css','/web/admin/pages/model-catalog/models.css']) {
+  for(const href of ['/web/components/models/reference.css','/web/components/models/pending.css','/web/components/save-shelf/save-shelf.css','/web/components/models/provider-usage.css','/web/admin/pages/model-catalog/models.css']) {
     const link=document.createElement('link');link.rel='stylesheet';link.href=href;host.prepend(link);
   }
   const q=selector=>host.querySelector(selector);
@@ -122,6 +123,16 @@ export async function mountAppModels(host) {
   for(const control of extras.querySelectorAll('input,select,button')) {
     control.disabled=true;const label=document.createElement('span');label.className='v3-contract-pending';label.textContent=MISSING;control.after(label);
   }
+  // Provider accounts of the catalog's models: the catalog's own computers and every user's usage.
+  mountProviderUsage(q('#ac-provider-usage'),{
+    description:'Each provider account the catalog models use: its usage limits where the provider reports them, and each model\'s tokens across all users.',
+    load:async()=>{
+      const [catalog,clients,history]=await Promise.all([request(path),request('/models/bridge/clients?scope=catalog').catch(()=>({clients:[]})),
+        request('/admin/usage/models/analytics?interval=day&group_by=models').catch(()=>null)]);
+      const draft=catalog.roster?.draft||{};
+      return {models:Object.values(draft.entries||draft).filter(e=>e?.transport).map(entryModel),clients:clients.clients||[],analytics:history};
+    },
+    totals:model=>request('/admin/usage/models/totals?'+usageQuery({model:model.model,entry_id:model.entry_id})).catch(()=>null)});
   analytics=initModelAnalytics(q('#ac-model-analytics'),{fetchFn:usageFetch('/admin/usage/models'),apiPath:p=>p,scope:'global',modelsOnly:true,description:'Usage of the catalog models across all users.',
     onHistoryCleared:model=>{table?.reload();showNotification({key:'usage-reset',title:'Usage history cleared for '+model,message:'Earlier usage is hidden from the all-users graph and totals.',actions:[{label:'Undo',kind:'approve',run:async()=>{
       await request('/admin/usage/models/undo','POST');await Promise.all([table?.reload(),analytics.reload()]);

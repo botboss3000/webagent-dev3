@@ -1,7 +1,8 @@
  'use strict';
 import { mountModelTable } from '../../../components/models/model-table.js';
 import { initModelAnalytics } from '../../../components/models/model-analytics.js';
-import { createModelAdapter, usageFetch } from '../../../components/models/v3-adapter.js';
+import { createModelAdapter, usageFetch, usageQuery } from '../../../components/models/v3-adapter.js';
+import { mountProviderUsage, entryModel } from '../../../components/models/provider-usage.js';
 import { showNotification } from '../../../chat/core/chat-action-panel.js';
 import { mountDraftShelf } from './draft-shelf.js';
 import { mountCompactionCard, createRowCompaction, compactionWarning } from './compaction.js';
@@ -29,6 +30,8 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   const group=document.createElement('div');group.className='v3-reference-models';
   const shelfCss=document.createElement('link');shelfCss.rel='stylesheet';shelfCss.href='/web/components/save-shelf/save-shelf.css';
   const analyticsHost=document.createElement('div');analyticsHost.className='agent-model-analytics-host';
+  const usageHost=document.createElement('div');usageHost.className='agent-provider-usage-host';
+  const usageCss=document.createElement('link');usageCss.rel='stylesheet';usageCss.href='/web/components/models/provider-usage.css';
   const compactionHost=document.createElement('div');compactionHost.className='model-compaction-host';
   const tableHost=document.createElement('div');tableHost.style.marginTop='8px';
   // Chat modes may each use their own text model; the agent's Text role is the fallback.
@@ -36,7 +39,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   const modesAnchor=document.createElement('a');modesAnchor.textContent='Choose a model per chat mode';
   modesAnchor.href='/app?tab=agents&agent='+encodeURIComponent(agentId)+'&agentView=identity&identitySection=chat-modes';
   modesLink.append(modesAnchor,' (Ask, Plan, Auto…). Modes without one use the model marked Text here.');
-  group.append(analyticsHost,compactionHost,modesLink,tableHost);host.append(css,pendingCss,modelCss,shelfCss,group);
+  group.append(usageHost,analyticsHost,compactionHost,modesLink,tableHost);host.append(css,pendingCss,modelCss,shelfCss,usageCss,group);
   // OWNER-ONLY-MODELS: only the agent's owner changes its models; everyone else reads them.
   const state=bridge.state()||{};
   const canEdit=state.can_manage===true&&(!state.agent_owner_id||state.agent_owner_id===state.caller_id);
@@ -44,7 +47,22 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
     note.textContent='Only the agent\'s owner can change its models.';group.insertBefore(note,tableHost);}
   else{const mine=document.createElement('p');mine.className='ac-hint';mine.style.margin='8px 0 0';
     const a=document.createElement('a');a.href='/app?tab=account';a.textContent='My models';
-    mine.append('Add your own models and pair computers for bridge models in ',a,'.');group.insertBefore(mine,tableHost);}
+    mine.append('Add your own models in ',a,'.');group.insertBefore(mine,tableHost);}
+  // Provider accounts of this agent's models, for the people who manage it: their own computers,
+  // and the catalog's computers when they may read them (administrators).
+  if(state.can_manage===true){
+    const agentQuery=extra=>new URLSearchParams({agent_id:agentId,...extra});
+    mountProviderUsage(usageHost,{
+      description:'Each provider account this agent\'s models use: its usage limits where the provider reports them, and each model\'s tokens with this agent.',
+      load:async()=>{
+        const [data,own,catalog,history]=await Promise.all([request('/models/catalog?agent_id='+encodeURIComponent(agentId)),
+          request('/models/bridge/clients').catch(()=>({clients:[]})),request('/models/bridge/clients?scope=catalog').catch(()=>({clients:[]})),
+          request('/usage/models/analytics?'+agentQuery({interval:'day',group_by:'models'})).catch(()=>null)]);
+        return {models:Object.values(data.catalog?.entries||{}).filter(e=>e?.transport).map(entryModel),
+          clients:[...(own.clients||[]),...(catalog.clients||[])],analytics:history};
+      },
+      totals:model=>request('/usage/models/totals?'+usageQuery({model:model.model,entry_id:model.entry_id},{agent_id:agentId})).catch(()=>null)});
+  }
   const managed=canEdit&&!!bridge.draft.view();
   if(managed){
     rowCompaction=createRowCompaction(bridge.draft);
