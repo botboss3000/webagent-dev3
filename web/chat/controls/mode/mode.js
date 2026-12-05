@@ -7,6 +7,7 @@
 
 import { icon } from '../../../components/icon/icon.js';
 import { openPopover } from '../../../components/popover/popover.js';
+import { backAnswered, pushBackHandler } from '../../../shell/history-back.js';
 import { optionList, optionRow } from '../chat-options/panel.js';
 
 const CSS = new URL('./mode.css', import.meta.url).href;
@@ -83,11 +84,20 @@ async function open(button) {
     list.append(item);
   }
   host.setAttribute('data-hold-active', '');
+  // The phone's back press closes the panel before it leaves the chat.
+  let releaseBack = null;
   const popover = openPopover({
     anchor: button, content: list, label: 'Mode', role: 'listbox',
-    onClose: () => { host.removeAttribute('data-hold-active'); panel = null; },
+    onClose: () => {
+      host.removeAttribute('data-hold-active');
+      panel = null;
+      const back = releaseBack;
+      releaseBack = null;
+      back?.();
+    },
   });
   panel = { close: () => popover.close(), element: list, confirming: '' };
+  if (backAnswered()) releaseBack = pushBackHandler(() => { releaseBack = null; popover.close(); return true; });
 }
 
 // A newly attached session (chat:session from chat/session/session.js) reloads every mode label;

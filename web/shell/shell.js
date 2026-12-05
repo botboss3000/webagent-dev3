@@ -8,7 +8,7 @@
 import { icon } from '../components/icon/icon.js';
 import { agentColor, agentInitial } from '../components/agent-avatar/agent-avatar.js';
 import { installPullToRefresh, wireRefreshButton } from '../components/refresh/refresh.js';
-import { answerBack, consumeBack } from './history-back.js';
+import { answerBack, consumeBack, pushBackHandler } from './history-back.js';
 import { legacyRoute, startHash } from './legacy-url.js';
 import { installEnvironment } from './environment.js';
 import { installViewport } from './viewport.js';
@@ -83,7 +83,13 @@ function toggleCollapse() {
   applyCollapse();
 }
 
+// The phone's back press closes the open sidebar before it leaves the page.
+let sidebarBack = null;
+
 function closeMenu() {
+  const back = sidebarBack;
+  sidebarBack = null;
+  back?.();
   document.body.classList.remove('menu-open');
   for (const button of document.querySelectorAll('.sidebar-button')) {
     button.setAttribute('aria-expanded', 'false');
@@ -471,12 +477,13 @@ async function boot() {
   // means — on a desktop it collapses or expands the rail, on a phone it opens the shelf.
   document.addEventListener('shell:sidebar', () => {
     if (window.matchMedia('(min-width: 901px)').matches) { toggleCollapse(); return; }
-    const open = document.body.classList.contains('menu-open');
-    document.body.classList.toggle('menu-open', !open);
-    if (!open) document.body.classList.remove('sidebar-collapsed');
+    if (document.body.classList.contains('menu-open')) { closeMenu(); return; }
+    document.body.classList.add('menu-open');
+    document.body.classList.remove('sidebar-collapsed');
     for (const button of document.querySelectorAll('.sidebar-button')) {
-      button.setAttribute('aria-expanded', String(!open));
+      button.setAttribute('aria-expanded', 'true');
     }
+    sidebarBack ||= pushBackHandler(() => { sidebarBack = null; closeMenu(); return true; });
   });
   const sidebarBackdrop = document.getElementById('sidebar-backdrop');
   sidebarBackdrop?.addEventListener('click', closeMenu);
@@ -514,6 +521,14 @@ async function boot() {
   document.getElementById('sidebar-nav')?.addEventListener('click', (event) => {
     const item = event.target.closest('.nav-item');
     if (!item) return;
+    // With the phone sidebar open, the link replaces the sidebar's back entry, so one back
+    // press then returns to the page the sidebar was opened on.
+    if (sidebarBack) {
+      const url = new URL(window.location.href);
+      url.hash = item.dataset.href || '';
+      window.location.replace(url.href);
+      return;
+    }
     window.location.hash = item.dataset.href || '';
   });
   window.addEventListener('hashchange', renderRoute);

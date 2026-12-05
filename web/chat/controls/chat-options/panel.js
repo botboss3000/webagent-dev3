@@ -129,9 +129,19 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
     release();
     return null;
   }
+  // Escape in a drilled-in list returns to the panel's rows; on the rows it closes the panel.
+  // It listens on window in capture so it runs before the popover's own Escape handler.
+  const stepBack = (event) => {
+    if (event.key !== 'Escape' || !content.querySelector('.chat-options-back')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void context.back();
+  };
+  window.addEventListener('keydown', stepBack, true);
   popover = openPopover({
     anchor, content, label, role: 'dialog', width: 288,
     onClose: () => {
+      window.removeEventListener('keydown', stepBack, true);
       release();
       const level = levelBack;
       const root = rootBack;

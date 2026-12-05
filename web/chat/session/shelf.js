@@ -11,6 +11,7 @@ import { openPopover } from '../../components/popover/popover.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../../components/session-menu/session-menu.js';
 import { icon } from '../../components/icon/icon.js';
 import { addDrawer } from '../../components/drawer-swipe/drawer-swipe.js';
+import { backAnswered, pushBackHandler } from '../../shell/history-back.js';
 import { agentAvatarElement } from '../../components/agent-avatar/agent-avatar.js';
 import { createBlock, fillBlock, isLive, setFlagCatalog, tickTimes } from '../controls/session-dropdown/row.js';
 
@@ -143,8 +144,13 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   // The agent picker opened by New session and the heading's agent filter, while they are open.
   let agentMenu = null;
   let filterMenu = null;
+  // The phone's back press closes the shelf before it leaves the chat.
+  let releaseBack = null;
   function done() {
     open = null;
+    const back = releaseBack;
+    releaseBack = null;
+    back?.();
     removeDrawer();
     agentMenu?.close();
     agentMenu = null;
@@ -160,6 +166,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   }
   open = done;
   const removeDrawer = addDrawer({ side: 'right', panel: shelf, backdrop, close: done });
+  if (backAnswered()) releaseBack = pushBackHandler(() => { releaseBack = null; done(); return true; });
   document.addEventListener('keydown', onKey);
   backdrop.addEventListener('click', done);
   close.addEventListener('click', done);

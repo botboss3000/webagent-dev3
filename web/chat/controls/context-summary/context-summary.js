@@ -12,6 +12,7 @@
 import { contextTokens } from '../../gutter/more-menu.js';
 import { limitsText } from '../../core/activity.js';
 import { openPopover } from '../../../components/popover/popover.js';
+import { backAnswered, pushBackHandler } from '../../../shell/history-back.js';
 
 const CSS = new URL('./context-summary.css', import.meta.url).href;
 const RADIUS = 8;
@@ -214,10 +215,19 @@ async function open(button) {
   action.addEventListener('click', () => void compactNow(surface, action));
   wrap.append(content, action);
   host.setAttribute('data-hold-active', '');
+  // The phone's back press closes the panel before it leaves the chat.
+  let releaseBack = null;
   panel = openPopover({
     anchor: button, content: wrap, label: 'Context', width: 360,
-    onClose: () => { host.removeAttribute('data-hold-active'); panel = null; },
+    onClose: () => {
+      host.removeAttribute('data-hold-active');
+      panel = null;
+      const back = releaseBack;
+      releaseBack = null;
+      back?.();
+    },
   });
+  if (backAnswered()) releaseBack = pushBackHandler(() => { releaseBack = null; panel?.close(); return true; });
   try {
     render(content, await client.usage(session));
   } catch (error) {

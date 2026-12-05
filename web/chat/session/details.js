@@ -9,6 +9,7 @@
 
 import { icon } from '../../components/icon/icon.js';
 import { addDrawer } from '../../components/drawer-swipe/drawer-swipe.js';
+import { backAnswered, pushBackHandler } from '../../shell/history-back.js';
 import { createExpandList } from '../../components/expand-list/expand-list.js';
 import { createTasksChip } from '../controls/tasks-chip.js';
 import { createBrokerChip } from '../controls/broker-chip.js';
@@ -255,8 +256,13 @@ export function openDetails({ details, trigger }) {
   shelf.classList.add('is-open');
   trigger?.setAttribute('aria-expanded', 'true');
   const onKey = (event) => { if (event.key === 'Escape') done(); };
+  // The phone's back press closes the shelf before it leaves the chat.
+  let releaseBack = null;
   function done() {
     open = null;
+    const back = releaseBack;
+    releaseBack = null;
+    back?.();
     removeDrawer();
     details.watch(null);
     document.removeEventListener('keydown', onKey);
@@ -267,6 +273,7 @@ export function openDetails({ details, trigger }) {
   }
   open = done;
   const removeDrawer = addDrawer({ side: 'right', panel: shelf, backdrop, close: done });
+  if (backAnswered()) releaseBack = pushBackHandler(() => { releaseBack = null; done(); return true; });
   document.addEventListener('keydown', onKey);
   backdrop.addEventListener('click', done);
   close.addEventListener('click', done);
