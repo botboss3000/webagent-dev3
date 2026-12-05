@@ -182,16 +182,40 @@ impl Store {
                 judged = next;
             }
         }
-        let write = match webagent_chat::task_list::gate(&judged, &requests, every_tool) {
-            webagent_chat::task_list::Gate::Pass => {
+        // The filing is judged on the list as this step's writes leave it, but saved on the
+        // stored list. A same-step write that already ran is in both, and replaying a new
+        // section's write judges a second copy the stored list lacks; when the filing does
+        // not fit the stored list, it is judged on that list alone. Filing is bookkeeping:
+        // a filing the rules still refuse is skipped and the call runs.
+        let filing = |judged: &webagent_chat::task_list::List| match webagent_chat::task_list::gate(
+            judged, &requests, every_tool,
+        ) {
+            webagent_chat::task_list::Gate::Pass => None,
+            webagent_chat::task_list::Gate::File(write) => Some(write),
+        };
+        let now = crate::now();
+        let applied = filing(&judged).map(|write| {
+            webagent_chat::task_list::apply(&list, write, now).or_else(|first| {
+                match filing(&list) {
+                    Some(write) => webagent_chat::task_list::apply(&list, write, now),
+                    None => Err(first),
+                }
+            })
+        });
+        let (next, changes) = match applied {
+            None => {
                 tx.commit().await?;
                 return Ok(TaskGate::Pass);
             }
-            webagent_chat::task_list::Gate::File(write) => write,
+            Some(Ok(applied)) => applied,
+            Some(Err(error)) => {
+                tracing::warn!(session = sid, run = rid, %error, "task gate filing skipped");
+                tx.commit().await?;
+                return Ok(TaskGate::Pass);
+            }
         };
         self.base_run_fence(&mut tx, sid, rid, None, Some(generation))
             .await?;
-        let (next, changes) = webagent_chat::task_list::apply(&list, write, crate::now())?;
         let marks = webagent_chat::task_list::marks(&list, &next);
         let output = self
             .task_list_commit(
@@ -697,11 +721,111 @@ impl Store {
         tx.commit().await?;
         Ok(())
     }
+
+    /// What a final reply would leave undone in session `sid`'s list (see
+    /// [`webagent_chat::task_list::left_at_turn_end`]; `worked` counts open sections with no
+    /// steps): `None` when nothing is left, else turn-end nudge `n` of `of` and the run status
+    /// line for work left after the last nudge.
+    pub(crate) async fn task_list_left(
+        &self,
+        sid: &str,
+        worked: bool,
+        n: u64,
+        of: u64,
+    ) -> Result<Option<(String, String)>> {
+        let mut tx = self.pool.begin().await?;
+        let (_, list) = list_in(self, &mut tx, sid).await?;
+        tx.commit().await?;
+        let texts = webagent_chat::task_list::texts();
+        Ok(
+            webagent_chat::task_list::left_at_turn_end(&list, worked).map(|left| {
+                (
+                    webagent_chat::task_list::nudge_text(&texts, &left, n, of),
+                    webagent_chat::task_list::left_after_nudges_text(&texts, &left, of),
+                )
+            }),
+        )
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Session ca1ed93c: the agent's own write in the same step opened a section and ran
+    /// before the gate of the next call, whose replay of it judged a second, phantom copy; the
+    /// filing named that copy and the run failed three times. The gate now files on the
+    /// stored list instead.
+    #[tokio::test]
+    async fn the_gate_files_on_the_stored_list_when_a_same_step_write_already_ran() {
+        let (_root, app) = crate::runtime_tests::fixture_uninitialized().await;
+        let store = &app.store;
+        store
+            .put(
+                "session:s",
+                &json!({"id":"s","agent_id":"shared_default","status":"active","created_at":1}),
+            )
+            .await
+            .unwrap();
+        store
+            .put(
+                "run:r",
+                &json!({"id":"r","session_id":"s","agent_id":"shared_default",
+                    "status":"running","generation":"g","lease_epoch":0,
+                    "pending":{"id":"call-2","state":"requested"}}),
+            )
+            .await
+            .unwrap();
+        let record = |message: &'static str, text: &'static str| async move {
+            let mut tx = store.pool.begin().await.unwrap();
+            store
+                .record_task_request(&mut tx, "s", message, text)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        };
+        record("user:a", "How is it live?").await;
+        store
+            .task_list_settle("s", "r", Some("It is live."))
+            .await
+            .unwrap();
+        record("user:b", "Yes release that too").await;
+        // The agent's write cites the earlier request (u1) and has already been saved.
+        let arguments = json!({"section":{"title":"Widget access","origin":"user",
+            "requests":["u1"]},"steps":[{"label":"Read routes","status":"in_progress"}]});
+        let document = store.task_list_current("s").await.unwrap().unwrap();
+        let list: webagent_chat::task_list::List =
+            serde_json::from_value(document["list"].clone()).unwrap();
+        let (saved, changes) = webagent_chat::task_list::apply(
+            &list,
+            serde_json::from_value(arguments.clone()).unwrap(),
+            2,
+        )
+        .unwrap();
+        let marks = webagent_chat::task_list::marks(&list, &saved);
+        store
+            .task_list_user_write(
+                "s",
+                "agent-write",
+                list.revision,
+                &json!(saved),
+                &json!(changes),
+                &marks,
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            store
+                .task_list_gate("s", "r", "call-2", "g", &[arguments], true)
+                .await
+                .unwrap(),
+            TaskGate::Filed(_)
+        ));
+        let document = store.task_list_current("s").await.unwrap().unwrap();
+        let sections = document["list"]["sections"].as_array().unwrap();
+        assert_eq!(sections.len(), 1, "{sections:?}");
+        assert_eq!(sections[0]["requests"], json!(["u1", "u2"]));
+    }
 
     /// Requests get labels with their messages; the gate files them once (a retried call
     /// replays), never refuses, and delivers its filing to the agent once; the turn end sets

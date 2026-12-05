@@ -984,10 +984,12 @@ impl<
                     }
                 }
                 // A chat panel ends the agent's turn, so the newest live message, however
-                // many tool calls came between, is its closing word: publish it.
-                let closing = output.iter().any(|item| {
-                    item["type"] == "function_call" && item["name"] == "present_chat_component"
-                });
+                // many tool calls came between, is its closing word: publish it. A reply the
+                // turn-end task check answered with a nudge stays shown the same way.
+                let closing = payload["keep_live"] == true
+                    || output.iter().any(|item| {
+                        item["type"] == "function_call" && item["name"] == "present_chat_component"
+                    });
                 if closing && run["module_silent"] != true {
                     crate::send_future(self.chat.keep_live_message(&mut tx, sid, rid)).await?;
                 }

@@ -37,6 +37,50 @@
         "scope": "agent"
       },
       {
+        "key": "turn_end_nudges",
+        "label": "Turn-End Reminders",
+        "type": "select",
+        "default": "2",
+        "options": [
+          {
+            "value": "2",
+            "label": "Two — up to two reminders before a turn ends with task work left"
+          },
+          {
+            "value": "1",
+            "label": "One — a single reminder"
+          },
+          {
+            "value": "0",
+            "label": "Off — a turn may end with task work left"
+          }
+        ],
+        "hint": "When the agent's reply would end its turn while task steps are still open or in progress, and the reply names no blocker (it asks you something, waits on background work, or reports a failure), the app reminds the agent to keep working or to mark the step blocked or cancelled with the reason. Each reminder costs one model call. A turn that still ends with work left gets the Incomplete status.",
+        "scope": "agent"
+      },
+      {
+        "key": "steps_after_calls",
+        "label": "Steps Required After",
+        "type": "select",
+        "default": "3",
+        "options": [
+          {
+            "value": "3",
+            "label": "3 tool calls — work of three or more tool calls is written down as steps"
+          },
+          {
+            "value": "5",
+            "label": "5 tool calls"
+          },
+          {
+            "value": "0",
+            "label": "Never — only open steps are checked"
+          }
+        ],
+        "hint": "A turn that made this many tool calls (not counting the task list, skills, time and mode) while its task section has no steps gets a turn-end reminder to record the steps it did, each with its status and outcome. Shares the Turn-End Reminders limit.",
+        "scope": "agent"
+      },
+      {
         "key": "critical_guard",
         "label": "Critical Tool Guard",
         "type": "select",

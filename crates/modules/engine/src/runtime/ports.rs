@@ -274,6 +274,18 @@ pub trait MainGuidance<S>: Clone + Send + Sync + 'static {
         rid: &'a str,
         reply: Option<&'a str>,
     ) -> impl Future<Output = Result<()>> + Send + 'a;
+    /// What a final reply in session `sid` would leave undone in the task list
+    /// (docs/taskprogress.md): `None` when nothing is left, else turn-end nudge `n` of `of`
+    /// and the run status line for work left after the last nudge. `worked` says the run
+    /// made enough tool calls that an open section with no steps counts as undone.
+    fn session_tasks_left<'a>(
+        &'a self,
+        store: &'a S,
+        sid: &'a str,
+        worked: bool,
+        n: u64,
+        of: u64,
+    ) -> impl Future<Output = Result<Option<(String, String)>>> + Send + 'a;
     /// The user's newest `count` requests in session `sid` for the critical tool guard, oldest
     /// first, as `(label, text)`; for an automated run `rid` (a scheduled task) its stored
     /// instruction comes last, labelled `task`.

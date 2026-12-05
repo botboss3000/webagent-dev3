@@ -66,6 +66,15 @@ async fn save(
     }
     let target = write.section.id.clone();
     let (next, changes) = rules::apply(&list, write, now_ms())?;
+    // A step the agent stops short of done says why, so the list documents every objective.
+    let missing = rules::missing_reasons(&list, &next);
+    if receipt == "tasks" && !missing.is_empty() {
+        bail!(
+            "{} marked blocked or cancelled without an outcome: add an outcome saying why \
+             (what stopped it, what it needs)",
+            missing.join(", ")
+        );
+    }
     let marks = rules::marks(&list, &next);
     let mut output = host
         .write_task_list(

@@ -718,6 +718,14 @@ impl<
         )?;
         crate::tool_output::record(run, result)?;
         super::health::record_result(run, result);
+        // Tool work this run did, for the turn-end task check; the core basics (task list,
+        // skills, time, mode) are not work.
+        if run["pending"]["name"]
+            .as_str()
+            .is_some_and(|name| !webagent_abilities::tool_definitions::is_core(name))
+        {
+            run["task_work_calls"] = json!(run["task_work_calls"].as_u64().unwrap_or(0) + 1);
+        }
         let call_id = run["pending"]["call_id"].clone();
         run["input"]
         .as_array_mut()
@@ -793,15 +801,57 @@ impl<
         app: &Self,
         run: &Value,
         selection: &provider::ProviderSelection,
-        (input, schemas, instructions): (Vec<Value>, Vec<Value>, String),
+        request: (Vec<Value>, Vec<Value>, String),
         reply: Vec<Value>,
     ) -> Result<()> {
+        let rid = run["id"].as_str().unwrap_or_default().to_owned();
+        let Some((status, rows, responses)) =
+            Self::ask_status(app, run, selection, request, reply).await?
+        else {
+            return Ok(());
+        };
+        // Record it on the finished run, once; a run saved since keeps what it has.
+        let mut current = app.run(&rid).await?;
+        if current["status"] != "completed" || !current["closing"].is_null() {
+            return Ok(());
+        }
+        for response in &responses {
+            X::record_usage(&mut current, response);
+        }
+        current["closing"] = status;
+        current["closing_late"] = json!(true);
+        let turn = model_turn(&current);
+        for (index, row) in rows.into_iter().enumerate() {
+            compaction_activity(
+                &mut current,
+                format!("closing:status:{turn}:late:{}", index + 1),
+                row,
+            );
+        }
+        app.store
+            .save_run(&mut current, "closing_status", &json!({"run_id":rid}))
+            .await
+    }
+
+    /// The status call of [`Self::closing_call`] without recording it: the status, its
+    /// activity rows and the provider responses (for usage), or `None` when the run may no
+    /// longer call a model. The turn-end task check asks a bridge for it before publication.
+    async fn ask_status(
+        app: &Self,
+        run: &Value,
+        selection: &provider::ProviderSelection,
+        (input, schemas, instructions): (Vec<Value>, Vec<Value>, String),
+        reply: Vec<Value>,
+    ) -> Result<Option<(Value, Vec<Value>, Vec<Value>)>> {
         let config = gate_registry::closing_config()?;
         let settings: gate_controls::AgentClosing =
             serde_json::from_value(run["closing_settings"].clone()).unwrap_or_default();
-        let prompt = gate_controls::closer_prompt().unwrap_or_default();
+        let mut prompt = gate_controls::closer_prompt().unwrap_or_default();
+        // Task work left after the last turn-end nudge is named, so the flag says so.
+        if let Some(left) = run["task_left"].as_str() {
+            prompt = format!("{prompt}\n\n{left}");
+        }
         let sid = run["session_id"].as_str().unwrap_or_default().to_owned();
-        let rid = run["id"].as_str().unwrap_or_default().to_owned();
         let bridge = selection.provider.is_bridge();
         let fork = bridge && selection.provider.bridge_forks();
         // The route: this model with the final request, or the System model with a short one.
@@ -861,7 +911,7 @@ impl<
         let attempts = u64::from(config.closer.attempts);
         if let Some((call_selection, token_run, base, tools, instructions, session)) = route {
             if !app.run_model_authorized(&token_run).await {
-                return Ok(());
+                return Ok(None);
             }
             let mut error: Option<String> = None;
             for attempt in 1..=attempts {
@@ -948,31 +998,105 @@ impl<
                 }
             }
         }
-        let status = status.unwrap_or_else(|| {
+        let mut status = status.unwrap_or_else(|| {
             rows.push(json!({"type":"closing_status","fallback":true}));
             gate_controls::fallback_status(&config, &settings)
         });
-        // Record it on the finished run, once; a run saved since keeps what it has.
-        let mut current = app.run(&rid).await?;
-        if current["status"] != "completed" || !current["closing"].is_null() {
-            return Ok(());
+        task_left_flag(run, &mut status);
+        Ok(Some((status, rows, responses)))
+    }
+
+    /// The turn-end task check (docs/taskprogress.md): whether a final reply that would leave
+    /// task work undone gets a nudge (`true`: the run continues) instead of ending the turn.
+    /// Work is left when an open section has steps not finished, or, after the Task Progress
+    /// setting `steps_after_calls` tool calls of work, an open section has no steps. A status
+    /// naming a blocker (`needs_input`, `waiting`, `failed`) ends the turn: it comes from the
+    /// reply's own status lines, or for a bridge from its status call, asked now. After
+    /// `turn_end_nudges` nudges the turn ends and `task_left` names the work for the status.
+    #[allow(clippy::too_many_arguments)]
+    async fn task_turn_end(
+        app: &Self,
+        run: &mut Value,
+        selection: &provider::ProviderSelection,
+        sid: &str,
+        settings: &Value,
+        closing_enabled: bool,
+        request: Option<&(Vec<Value>, Vec<Value>, String)>,
+        output: &[Value],
+    ) -> Result<bool> {
+        run["task_left"] = Value::Null;
+        let number = |value: &Value, default: u64| {
+            value
+                .as_u64()
+                .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+                .unwrap_or(default)
+        };
+        let of = number(&settings["turn_end_nudges"], 2);
+        let after = number(&settings["steps_after_calls"], 3);
+        let used = run["task_nudges"].as_u64().unwrap_or(0);
+        let worked = after > 0 && run["task_work_calls"].as_u64().unwrap_or(0) >= after;
+        if of == 0 {
+            return Ok(false);
         }
-        for response in &responses {
-            X::record_usage(&mut current, response);
+        let Some((nudge, left)) =
+            Box::pin(
+                app.native
+                    .session_tasks_left(app.store.records(), sid, worked, used + 1, of),
+            )
+            .await?
+        else {
+            return Ok(false);
+        };
+        // A bridge states no status in its reply: ask its status call before deciding.
+        if used < of
+            && closing_enabled
+            && run["closing"].is_null()
+            && selection.provider.is_bridge()
+        {
+            if let Some(request) = request {
+                let reply = output
+                    .iter()
+                    .filter(|item| item["type"] == "message")
+                    .cloned()
+                    .collect();
+                if let Some((status, rows, responses)) =
+                    Self::ask_status(app, run, selection, request.clone(), reply).await?
+                {
+                    for response in &responses {
+                        X::record_usage(run, response);
+                    }
+                    let turn = model_turn(run);
+                    for (index, row) in rows.into_iter().enumerate() {
+                        compaction_activity(
+                            run,
+                            format!("closing:status:{turn}:early:{}", index + 1),
+                            row,
+                        );
+                    }
+                    run["closing"] = status;
+                }
+            }
         }
-        current["closing"] = status;
-        current["closing_late"] = json!(true);
-        let turn = model_turn(&current);
-        for (index, row) in rows.into_iter().enumerate() {
-            compaction_activity(
-                &mut current,
-                format!("closing:status:{turn}:late:{}", index + 1),
-                row,
-            );
+        if matches!(
+            run["closing"]["flag"].as_str(),
+            Some("needs_input" | "waiting" | "failed")
+        ) {
+            return Ok(false);
         }
-        app.store
-            .save_run(&mut current, "closing_status", &json!({"run_id":rid}))
-            .await
+        if used < of {
+            run["task_nudges"] = json!(used + 1);
+            run["task_nudge"] = json!(nudge);
+            // That status described a reply that no longer ends the turn.
+            run["closing"] = Value::Null;
+            return Ok(true);
+        }
+        run["task_left"] = json!(left);
+        if run["closing"].is_object() {
+            let mut status = run["closing"].clone();
+            task_left_flag(run, &mut status);
+            run["closing"] = status;
+        }
+        Ok(false)
     }
 
     /// Start a background summary for `fold` beside the main call. While its cache is warm
@@ -5221,6 +5345,8 @@ impl<
                         run["calls"] = json!(calls);
                         run["call_index"] = json!(0);
                         run["phase"] = json!("tools");
+                        // A turn-end nudge is for the one call that answered it.
+                        run["task_nudge"] = Value::Null;
                         let closing: gate_controls::AgentClosing =
                             serde_json::from_value(run["closing_settings"].clone())
                                 .unwrap_or_default();
@@ -5291,13 +5417,55 @@ impl<
                                         task["run_id"] == json!(id)
                                             && !super::background::finished(task)
                                     });
-                                Box::pin(app.native.session_tasks_end(
+                                // TASK NUDGE: a reply that would leave task work undone and
+                                // names no blocker continues the run with a reminder instead
+                                // (docs/taskprogress.md). The reply stays shown in the chat.
+                                if !waiting {
+                                    match Self::task_turn_end(
+                                        &app,
+                                        &mut run,
+                                        &selection,
+                                        &task_sid,
+                                        &visibility["settings"]["task_progress"],
+                                        closing_enabled,
+                                        closer_request.as_ref(),
+                                        output,
+                                    )
+                                    .await
+                                    {
+                                        Ok(true) => {
+                                            app.store
+                                                .save_run_observed(
+                                                    &mut run,
+                                                    "model_output",
+                                                    &json!({"output":output,"keep_live":true}),
+                                                )
+                                                .await?;
+                                            // A message the user sent meanwhile joins the next
+                                            // call, as after any other step.
+                                            app.apply_steering(&mut run).await?;
+                                            run["phase"] = json!("model");
+                                            let counter = app.save_counted(&mut run).await?;
+                                            // LONG-RUN S3: the next step reuses this copy.
+                                            held_run = super::HeldRun::after_save(run, counter);
+                                            continue;
+                                        }
+                                        Ok(false) => {}
+                                        Err(error) => tracing::warn!(run_id=%id, %error,
+                                            "turn-end task check skipped"),
+                                    }
+                                }
+                                // Settling is bookkeeping: a failure never fails the turn.
+                                if let Err(error) = Box::pin(app.native.session_tasks_end(
                                     app.store.records(),
                                     &task_sid,
                                     &id,
                                     (!waiting).then_some(text.as_str()),
                                 ))
-                                .await?;
+                                .await
+                                {
+                                    tracing::warn!(run_id=%id, %error, "task list settle skipped");
+                                }
                             }
                             if text.len() > publication_policy.max_publication_bytes {
                                 workflow::record(
@@ -5553,6 +5721,17 @@ fn compaction_activity(run: &mut Value, step: String, item: Value) {
     match run["_activity_items"].as_array_mut() {
         Some(items) => items.push(entry),
         None => run["_activity_items"] = json!([entry]),
+    }
+}
+
+/// With task work left after the last turn-end nudge (`run["task_left"]`), a status that
+/// calls the work done (`complete`, `unverified`) is `incomplete`; a flag that names a
+/// blocker (`needs_input`, `waiting`, `failed`) stays (docs/taskprogress.md).
+fn task_left_flag(run: &Value, status: &mut Value) {
+    if run["task_left"].is_string()
+        && matches!(status["flag"].as_str(), Some("complete" | "unverified"))
+    {
+        status["flag"] = json!("incomplete");
     }
 }
 

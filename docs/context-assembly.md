@@ -438,11 +438,19 @@ reminders, and the agent's tool calls write the session owner's list.
 
 **Turn end.** When a final reply publishes, the server settles the list once
 (`settle`, saved with `by: turn_end`): requests still unfiled are set aside as answered in
-the reply, and every open section whose steps are all finished (or that has none) closes
-with the reply as its summary. This change is not delivered to the agent as a row; the
-step line of the next call shows only sections still open, and the snapshot shows the
-closed section after its next rebuild. There is no end-of-turn reminder and no extra call
-(removed 2026-11-23).
+the reply, and every open section whose steps are all done or cancelled (or that has none)
+closes with the reply as its summary; a blocked step keeps its section open. This change is
+not delivered to the agent as a row; the step line of the next call shows only sections
+still open, and the snapshot shows the closed section after its next rebuild.
+
+**Turn-end check.** Before that, a reply that would leave a step open or in progress (or,
+after `steps_after_calls` tool calls of work, an open section with no steps) and whose run
+status names no blocker (`needs_input`, `waiting`, `failed`) does not end the turn: it stays
+shown as the run's live message and the next call's per-step guidance message carries
+`turn_end_nudge` after the step line (`run["task_nudge"]`, cleared when the model answers).
+At most `turn_end_nudges` per turn (Task Progress setting, default 2); then the turn ends and
+`closing_left` joins the run status request. Each reminder is one extra model call; nothing
+else is added to the history. Details: docs/taskprogress.md.
 
 **Compaction.** A fold keeps every task list change from its range and the verbatim tail
 (agent writes and user-edit rows) as one combined `task_list_read` exchange among its
@@ -489,7 +497,10 @@ harness session, which it resumes while the history only grows.
   is sent to the harness as a text diff.
 - The per-step guidance message is stripped from the recorded history and re-sent only when
   there is a new user message, its text differs from the last copy, or the session is fresh;
-  each copy stays in the harness transcript. Because the step line has no revision and
+  each copy stays in the harness transcript. A turn-end reminder changes the text, so it
+  reaches the harness (at most `turn_end_nudges` copies per turn), with the reply the
+  harness just gave as the new item before it. A bridge's run status call runs before
+  publication when a reminder is possible, so a reply that asks the user ends the turn. Because the step line has no revision and
   changes only when a step starts or finishes, copies appear only at those points.
 - Agent writes and user-edit rows reach the harness as new items rendered as text; the
   harness model sees ids on tool results (`[tool result <id>]`) but not on its own calls, so
@@ -516,7 +527,8 @@ harness session, which it resumes while the history only grows.
 ## Run status (flag and note) stays out of context
 
 Each finished run leaves a status for the session list: a flag (`complete`, `needs_input`,
-`waiting`, `unverified`, `failed`) and a note of about five words. The flags, the closer
+`waiting`, `unverified`, `failed`; the app sets `incomplete` when task work is left after the
+last turn-end reminder) and a note of about five words. The flags, the closer
 prompt and the attempts live in `config/engine/gates/closing_status.json` and
 `closing_status.md`; Agent Identity turns the status and its parts on or off. Nothing
 about it is ever part of a model call's history, and the reply is never held for it

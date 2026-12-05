@@ -13,7 +13,8 @@ list, so `expected_revision` is optional and never refused.
   are untouched, and steps without an `id` (or with an id the section does not have) are
   added. Start a step with
   `"status":"in_progress"` and finish it with `done`, `blocked` or `cancelled` (to drop
-  it); add a one-line `outcome` when it finishes. Tool calls made while a step is in
+  it); add a one-line `outcome` when it finishes. `blocked` and `cancelled` need an
+  `outcome` saying why (what stopped it, what it needs), or the write is refused. Tool calls made while a step is in
   progress count as its evidence; `evidence` may narrow that to the result ids that matter.
 - `requests` on a section or step cites the user requests (`u7`) it answers; citations
   only add. The app already cites each new request on the newest open section (or a new
@@ -32,7 +33,9 @@ list, so `expected_revision` is optional and never refused.
   everything; automatic compaction still folds old work when the conversation grows. The
   result's `fold` says whether a fold was requested or why not; never retry it.
 - You rarely close a section yourself: when you reply, the app closes every open section
-  whose steps are all finished, with your reply as its summary. To close one earlier, give
+  whose steps are all done or cancelled, with your reply as its summary; a blocked step keeps
+  it open. A reply that leaves steps open or in progress gets a turn-end reminder (see the
+  Task Progress skill). To close one earlier, give
   `"status":"done"` and a `summary` of what was done, decisions and where results live;
   every step must be done, blocked or cancelled first.
   `cancelled` drops the whole section. A section's status is only `open`, `done` or

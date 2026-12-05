@@ -275,8 +275,19 @@ async fn plan_exit_needs_a_plan_and_can_continue_in_ask_mode() {
     assert_eq!(tasks["list"]["sections"][0]["origin"], "user");
     assert_eq!(tasks["list"]["sections"][0]["plan"], true);
     let requests = requests.lock().await;
-    // The final reply left the plan's steps open; that costs no extra call.
-    assert_eq!(requests.len(), 4);
+    // The final reply left the plan's steps open and named no blocker, so it was reminded
+    // twice before the turn ended (docs/taskprogress.md).
+    assert_eq!(requests.len(), 6);
+    let last = |n: usize| {
+        requests[n]["input"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .to_string()
+    };
+    assert!(last(4).contains("Reminder 1 of 2"), "{}", last(4));
+    assert!(last(5).contains("Reminder 2 of 2"), "{}", last(5));
     let output = |n: usize, call: &str| {
         requests[n]["input"]
             .as_array()

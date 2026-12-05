@@ -243,6 +243,21 @@ fn evidence(ids: Vec<String>) -> Result<Vec<String>> {
         .collect()
 }
 
+/// The open sections of `list` by id and title, for a refusal that names a wrong id.
+fn open_sections(list: &List) -> String {
+    let open = list
+        .sections
+        .iter()
+        .filter(|section| section.status == Status::Open)
+        .map(|section| format!("{} \"{}\"", section.id, section.title))
+        .collect::<Vec<_>>();
+    if open.is_empty() {
+        "No section is open.".to_owned()
+    } else {
+        format!("Open sections: {}.", open.join(", "))
+    }
+}
+
 /// Apply `write` to `list` at time `now` (milliseconds): the next revision and one line per
 /// change, or why the write is refused. Nothing changes unless every part is valid.
 pub fn apply(list: &List, write: Write, now: u64) -> Result<(List, Vec<String>)> {
@@ -294,7 +309,9 @@ pub fn apply(list: &List, write: Write, now: u64) -> Result<(List, Vec<String>)>
         (Some(index), _) => index,
         (None, Some(id)) if write.section.title.is_none() => {
             bail!(
-                "No section {id}; the session task list in your instructions names the current ids"
+                "No section {id}. {} Give an existing id to change that section, or a title \
+                 (and no id) to start a new one",
+                open_sections(&next)
             )
         }
         (None, _) => {
@@ -447,33 +464,44 @@ fn write_step(section: &mut Section, write: StepWrite, now: u64) -> Result<(usiz
                 .iter()
                 .position(|step| step.label.eq_ignore_ascii_case(label))
         });
-    let index = match (found, write.id.as_deref()) {
-        (Some(index), _) => index,
-        (None, Some(id)) if write.label.is_none() => {
-            bail!("No step {id} in {}", section.id)
-        }
-        (None, _) => {
-            if section.steps.len() >= MAX_STEPS {
-                bail!("{} already keeps {MAX_STEPS} steps", section.id);
+    let index =
+        match (found, write.id.as_deref()) {
+            (Some(index), _) => index,
+            (None, Some(id)) if write.label.is_none() => {
+                let ids = section
+                    .steps
+                    .iter()
+                    .map(|step| step.id.as_str())
+                    .collect::<Vec<_>>();
+                bail!(
+                "No step {id} in {}; its steps are {}. Give one of those ids, or a label to add \
+                 a step",
+                section.id,
+                if ids.is_empty() { "none yet".to_owned() } else { ids.join(", ") }
+            )
             }
-            let label = write
-                .label
-                .as_deref()
-                .ok_or_else(|| anyhow!("A new step needs a label"))?;
-            section.next_step += 1;
-            section.steps.push(Step {
-                id: format!("{}.{}", section.id, section.next_step),
-                label: text(label, 3, 240, "A step label")?,
-                status: Status::Open,
-                outcome: String::new(),
-                evidence: Vec::new(),
-                started_at: None,
-                finished_at: None,
-                requests: Vec::new(),
-            });
-            section.steps.len() - 1
-        }
-    };
+            (None, _) => {
+                if section.steps.len() >= MAX_STEPS {
+                    bail!("{} already keeps {MAX_STEPS} steps", section.id);
+                }
+                let label = write
+                    .label
+                    .as_deref()
+                    .ok_or_else(|| anyhow!("A new step needs a label"))?;
+                section.next_step += 1;
+                section.steps.push(Step {
+                    id: format!("{}.{}", section.id, section.next_step),
+                    label: text(label, 3, 240, "A step label")?,
+                    status: Status::Open,
+                    outcome: String::new(),
+                    evidence: Vec::new(),
+                    started_at: None,
+                    finished_at: None,
+                    requests: Vec::new(),
+                });
+                section.steps.len() - 1
+            }
+        };
     let new = found.is_none();
     let step = &mut section.steps[index];
     if !new {
@@ -815,9 +843,11 @@ const SETTLE_SUMMARY: usize = 300;
 /// The list after a turn ends at time `now`, and its change lines, or `None` when nothing
 /// changes. Requests still unfiled were answered without tool work, so they are set aside.
 /// With the final reply `reply` (`None` while the run's own background work continues),
-/// open sections with no unfinished step (none, or all done, blocked or cancelled) are
-/// closed as done with the reply's start as their summary, so the agent never spends a
-/// step closing them and a later request opens a fresh section.
+/// open sections whose steps are all done or cancelled (or that have none) are closed as
+/// done with the reply's start as their summary, so the agent never spends a step closing
+/// them and a later request opens a fresh section. A blocked step keeps its section open:
+/// its work is not done. A write the rules refuse is skipped, so settling never fails a
+/// turn.
 pub fn settle(
     list: &List,
     requests: &Requests,
@@ -846,7 +876,10 @@ pub fn settle(
     for section in &list.sections {
         if flat.is_some()
             && section.status == Status::Open
-            && !section.steps.iter().any(|step| step.status.unfinished())
+            && !section
+                .steps
+                .iter()
+                .any(|step| step.status.unfinished() || step.status == Status::Blocked)
         {
             writes.push(Write {
                 section: SectionWrite {
@@ -865,9 +898,13 @@ pub fn settle(
     let mut next = list.clone();
     let mut changes = Vec::new();
     for write in writes {
-        let (after, lines) = apply(&next, write, now)?;
-        next = after;
-        changes.extend(lines);
+        if let Ok((after, lines)) = apply(&next, write, now) {
+            next = after;
+            changes.extend(lines);
+        }
+    }
+    if changes.is_empty() {
+        return Ok(None);
     }
     // One settling is one revision, however many writes it took.
     next.revision = list
@@ -875,6 +912,77 @@ pub fn settle(
         .checked_add(1)
         .ok_or_else(|| anyhow!("Task list revision exhausted"))?;
     Ok(Some((next, changes)))
+}
+
+/// Steps the agent's write took from `before` to `after` that it marked blocked or
+/// cancelled without an outcome saying why; the user's panel edits are not checked.
+#[must_use]
+pub fn missing_reasons(before: &List, after: &List) -> Vec<String> {
+    let mut missing = Vec::new();
+    for section in &after.sections {
+        let old = before.sections.iter().find(|old| old.id == section.id);
+        for step in &section.steps {
+            let was = old
+                .and_then(|old| old.steps.iter().find(|old| old.id == step.id))
+                .map(|old| old.status);
+            if matches!(step.status, Status::Blocked | Status::Cancelled)
+                && was != Some(step.status)
+                && step.outcome.trim().is_empty()
+            {
+                missing.push(step.id.clone());
+            }
+        }
+    }
+    missing
+}
+
+/// What a turn ending now leaves undone in `list`, for the turn-end nudge: each open
+/// section's steps still open or in progress and, when `worked` (the run made enough tool
+/// calls to need steps), each open section with no steps. `None` when nothing is left.
+#[must_use]
+pub fn left_at_turn_end(list: &List, worked: bool) -> Option<String> {
+    let mut parts = Vec::new();
+    for section in list
+        .sections
+        .iter()
+        .filter(|section| section.status == Status::Open)
+    {
+        if section.steps.is_empty() {
+            if worked {
+                parts.push(format!(
+                    "{} \"{}\" has no steps for the work done",
+                    section.id, section.title
+                ));
+            }
+            continue;
+        }
+        for step in section.steps.iter().filter(|step| step.status.unfinished()) {
+            let state = if step.status == Status::InProgress {
+                "in progress"
+            } else {
+                "not started"
+            };
+            parts.push(format!("{} \"{}\" ({state})", step.id, step.label));
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+/// The turn-end nudge `n` of `of` for the work `left` (see [`left_at_turn_end`]).
+#[must_use]
+pub fn nudge_text(texts: &Value, left: &str, n: u64, of: u64) -> String {
+    text_field(texts, "turn_end_nudge")
+        .replace("{n}", &n.to_string())
+        .replace("{of}", &of.to_string())
+        .replace("{left}", left)
+}
+
+/// The line the run status request gets when work is still `left` after `of` nudges.
+#[must_use]
+pub fn left_after_nudges_text(texts: &Value, left: &str, of: u64) -> String {
+    text_field(texts, "closing_left")
+        .replace("{of}", &of.to_string())
+        .replace("{left}", left)
 }
 
 fn text_field(texts: &Value, key: &str) -> String {
@@ -1644,5 +1752,120 @@ mod tests {
             2
         )
         .is_err());
+    }
+
+    /// A wrong id is refused with the ids that exist, so one retry gets it right.
+    #[test]
+    fn a_wrong_id_names_the_current_ones() {
+        let (list, _) = apply(
+            &List::default(),
+            write(serde_json::json!({"section":{"title":"Widget access"},
+                "steps":[{"label":"Read routes"}]})),
+            1,
+        )
+        .unwrap();
+        let error = apply(&list, write(serde_json::json!({"section":{"id":"s4"}})), 2)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("No section s4"), "{error}");
+        assert!(error.contains("s1 \"Widget access\""), "{error}");
+        let error = apply(
+            &list,
+            write(serde_json::json!({"section":{"id":"s1"},"steps":[{"id":"s1.9"}]})),
+            2,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("its steps are s1.1"), "{error}");
+    }
+
+    /// Settling closes a section only when its steps are done or cancelled: a blocked step
+    /// keeps it open. A refused settling write is skipped, never an error.
+    #[test]
+    fn a_blocked_step_keeps_its_section_open_at_turn_end() {
+        let (list, _) = apply(
+            &List::default(),
+            write(serde_json::json!({"section":{"title":"Blocked work"},
+                "steps":[{"label":"Needs a key","status":"blocked","outcome":"No API key"}]})),
+            1,
+        )
+        .unwrap();
+        let (list, _) = apply(
+            &list,
+            write(serde_json::json!({"section":{"title":"Finished work"},
+                "steps":[{"label":"Done step","status":"done"},
+                    {"label":"Dropped step","status":"cancelled","outcome":"Not needed"}]})),
+            2,
+        )
+        .unwrap();
+        let (settled, _) = settle(&list, &Requests::default(), Some("Reply text here."), 3)
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled.sections[0].status, Status::Open);
+        assert_eq!(settled.sections[1].status, Status::Done);
+    }
+
+    /// An agent's blocked or cancelled step needs an outcome; one it already had counts.
+    #[test]
+    fn stopping_a_step_short_of_done_needs_a_reason() {
+        let (list, _) = apply(
+            &List::default(),
+            write(serde_json::json!({"section":{"title":"Work"},
+                "steps":[{"label":"One"},{"label":"Two","outcome":"Waiting on review"}]})),
+            1,
+        )
+        .unwrap();
+        let (next, _) = apply(
+            &list,
+            write(serde_json::json!({"section":{"id":"s1"},"steps":[
+                {"id":"s1.1","status":"cancelled"},{"id":"s1.2","status":"blocked"}]})),
+            2,
+        )
+        .unwrap();
+        assert_eq!(missing_reasons(&list, &next), vec!["s1.1".to_owned()]);
+    }
+
+    /// The turn-end check names unfinished steps, and sections with no steps only after
+    /// enough tool work; blocked, done and cancelled steps are not left.
+    #[test]
+    fn the_turn_end_check_names_the_work_left() {
+        let (list, _) = apply(
+            &List::default(),
+            write(serde_json::json!({"section":{"title":"Release"},"steps":[
+                {"label":"Edit","status":"done"},{"label":"Check","status":"in_progress"},
+                {"label":"Release"},{"label":"Verify","status":"blocked","outcome":"No browser"}]})),
+            1,
+        )
+        .unwrap();
+        let (list, _) = apply(
+            &list,
+            write(serde_json::json!({"section":{"title":"Question"}})),
+            2,
+        )
+        .unwrap();
+        let left = left_at_turn_end(&list, false).unwrap();
+        assert_eq!(
+            left,
+            "s1.2 \"Check\" (in progress); s1.3 \"Release\" (not started)"
+        );
+        let worked = left_at_turn_end(&list, true).unwrap();
+        assert!(
+            worked.ends_with("s2 \"Question\" has no steps for the work done"),
+            "{worked}"
+        );
+        let texts = texts();
+        let nudge = nudge_text(&texts, &left, 1, 2);
+        assert!(nudge.starts_with("Reminder 1 of 2"), "{nudge}");
+        assert!(nudge.contains("s1.3 \"Release\""), "{nudge}");
+        assert!(left_after_nudges_text(&texts, &left, 2).contains("after 2 reminders"));
+        let (done, _) = apply(
+            &list,
+            write(serde_json::json!({"section":{"id":"s1"},"steps":[
+                {"id":"s1.2","status":"done"},{"id":"s1.3","status":"cancelled",
+                "outcome":"Released elsewhere"}]})),
+            3,
+        )
+        .unwrap();
+        assert!(left_at_turn_end(&done, false).is_none());
     }
 }

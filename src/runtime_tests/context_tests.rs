@@ -1091,6 +1091,124 @@ async fn retained_read_recall_resolves_only_verified_same_session_origin() {
     assert_ne!(rejected["output"]["content"], raw);
 }
 
+/// The turn-end task check (docs/taskprogress.md): a reply that leaves a task step open and
+/// names no blocker continues the run with a reminder in the next call's per-step message,
+/// at most twice; the turn then ends and a `complete` status becomes `incomplete`. A reply
+/// whose status waits on the user ends the turn at once.
+#[tokio::test]
+async fn a_reply_with_task_work_left_is_reminded_twice_then_marked_incomplete() {
+    use axum::{routing::post, Router};
+    use std::sync::atomic::AtomicUsize;
+    let (_root, mut app) = fixture().await;
+    let mut runtime: Value =
+        serde_json::from_slice(&std::fs::read(&app.runtime_path).unwrap()).unwrap();
+    runtime["workflow"]["modules"] = json!({"publication":["closing_status"]});
+    std::fs::write(&app.runtime_path, serde_json::to_vec(&runtime).unwrap()).unwrap();
+    let count = Arc::new(AtomicUsize::new(0));
+    let bodies = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let (seen, kept) = (count.clone(), bodies.clone());
+    let mock = Router::new().route(
+        "/responses",
+        post(move |body: String| {
+            let (seen, kept) = (seen.clone(), kept.clone());
+            async move {
+                kept.lock()
+                    .unwrap()
+                    .push(serde_json::from_str(&body).unwrap_or(Value::Null));
+                let text = match seen.fetch_add(1, Ordering::SeqCst) {
+                    0 => "Working on it\n\nflag: complete\nnote: Started",
+                    1 => "Still going\n\nflag: complete\nnote: Going",
+                    2 => "Stopping here\n\nflag: complete\nnote: Stopped",
+                    _ => "Which file should I use?\n\nflag: needs_input\nnote: Asked user",
+                };
+                let output = json!({"type":"message","role":"assistant",
+                "content":[{"type":"output_text","text":text}]});
+                let event = json!({"type":"response.completed",
+                "response":{"status":"completed","output":[output]}});
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {event}\n\n"),
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, mock).await.unwrap();
+    });
+    app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
+    let sid = conversation(&app).await;
+    let list = json!({"revision":1,"next_section":1,"sections":[{"id":"s1","title":"Release",
+        "origin":"user","status":"open","steps":[{"id":"s1.1","label":"Run the checks",
+        "status":"in_progress"}],"next_step":1}]});
+    app.store
+        .task_list_user_write(&sid, "seed", 0, &list, &json!(["s1 added"]), &json!({}))
+        .await
+        .unwrap();
+    let mut runs = Vec::new();
+    for attempt in ["first", "second"] {
+        let id = queued(&app, &sid).await;
+        running(&app, &id, attempt).await;
+        execute_run(
+            app.clone(),
+            id.clone(),
+            attempt.into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        runs.push(app.run(&id).await.unwrap());
+    }
+    assert_eq!(count.load(Ordering::SeqCst), 4, "three calls, then one");
+    let bodies = bodies.lock().unwrap();
+    let last = |i: usize| {
+        bodies[i]["input"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .to_string()
+    };
+    assert!(!last(0).contains("Reminder"), "{}", last(0));
+    assert!(
+        last(1).contains("Reminder 1 of 2") && last(1).contains("s1.1"),
+        "{}",
+        last(1)
+    );
+    assert!(last(2).contains("Reminder 2 of 2"), "{}", last(2));
+    assert!(!last(3).contains("Reminder"), "{}", last(3));
+    assert_eq!(runs[0]["status"], "completed");
+    assert_eq!(
+        runs[0]["closing"]["flag"], "incomplete",
+        "{}",
+        runs[0]["closing"]
+    );
+    assert_eq!(
+        runs[1]["closing"]["flag"], "needs_input",
+        "{}",
+        runs[1]["closing"]
+    );
+    // Every reply stayed shown in the chat.
+    let (chat, _) = app.store.chat_snapshot(&sid).await.unwrap();
+    let shown = chat
+        .iter()
+        .filter(|row| row["role"] == "assistant")
+        .map(|row| row["content"].to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for text in [
+        "Working on it",
+        "Still going",
+        "Stopping here",
+        "Which file",
+    ] {
+        assert!(shown.contains(text), "{text}: {shown}");
+    }
+    assert!(!shown.contains("flag:"), "{shown}");
+    server.abort();
+}
+
 /// A final reply labels its own run: the per-step guidance asks for `flag:`/`note:` lines,
 /// which leave the reply before it is shown or kept, so no second call follows. A reply
 /// without them is published at once; one status call then repeats the final request (for

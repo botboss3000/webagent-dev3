@@ -19,9 +19,16 @@ other tool calls.
   one-line outcome saying what the calls showed, in the same step as the next calls.
   A quick lookup needs no steps.
 - Never spend a step closing a section: when you reply, the app closes every open section
-  whose steps are all finished (or that has none), with your reply as its summary. Leave a
-  step open or blocked when work remains, and say in the reply what is left. If you do close
-  one, its running steps are marked done with it.
+  whose steps are all done or cancelled (or that has none), with your reply as its summary.
+  A blocked step keeps its section open. If you do close one, its running steps are marked
+  done with it.
+- Finish what the list says before your turn ends. If your reply would end the turn while a
+  step is open or in progress (or after several tool calls with no steps written), the app
+  reminds you, up to twice: keep working, or mark the step `blocked` or `cancelled` with an
+  outcome saying why (what stopped it, what it needs), and write down steps you did. A reply
+  that asks the user for an answer or decision, waits on background work, or reports a
+  failure ends the turn without a reminder. Work left after the last reminder marks the
+  run Incomplete.
 - The list outlives a fold of earlier work, your own re-reading does not. Keep a `Resume:` line in
   the open section's `notes` (files already edited, the next concrete step), and after a fold
   start from it instead of re-reading the files it names.

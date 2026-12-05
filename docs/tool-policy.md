@@ -123,13 +123,17 @@ model call of its own.
   requests; older unfiled ones are set aside.
 - A `task_list_write` in the same model step counts as made, whichever order the calls run
   in, so a step can file its work and make its change in parallel; a write the rules would
-  refuse, or one citing an unknown request, counts as not made.
+  refuse, or one citing an unknown request, counts as not made. A filing that does not fit
+  the stored list (a same-step write that already ran, replayed) is judged on the stored list
+  alone; one the rules still refuse is logged and skipped. Filing never fails or pauses a run.
 - What it covers is the agent's Task Progress setting `task_gate`: `all_tools` (the
   default: every tool call except core tools, the task list, skill, time and mode basics,
   whatever `task` says; a newest request set aside as needing no tools is cited when it
   gets tool calls), `changes` (only tools whose `task` is required) or `off` (no filing
   before calls; the turn end still sets unfiled requests aside).
 - Plan mode is independent: approving a plan still seeds its section.
+- Steps are not checked before a call; the turn-end check reminds an agent whose reply would
+  leave task work undone (docs/taskprogress.md).
 
 ## 5. Messaging, the action ledger and the repeat guard
 

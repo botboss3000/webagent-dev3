@@ -294,7 +294,10 @@ impl<
         .await?;
         notes.extend(tasks);
         let mut contributions = contributions.to_vec();
-        for (index, content) in task_lines.into_iter().enumerate() {
+        // A turn-end nudge (the reply would have ended the turn with task work left) follows
+        // the step line in this call's guidance only (docs/taskprogress.md).
+        let nudge = run["task_nudge"].as_str().map(str::to_owned);
+        for (index, content) in task_lines.into_iter().chain(nudge).enumerate() {
             contributions.push(context_input::Contribution {
                 id: format!("session_tasks_{index}"),
                 source: "native_session_tasks".into(),

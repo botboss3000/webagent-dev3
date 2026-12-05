@@ -177,6 +177,16 @@ impl webagent_engine::runtime::ports::MainGuidance<Store> for NativePolicy {
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
         store.task_list_settle(sid, rid, reply)
     }
+    fn session_tasks_left<'a>(
+        &'a self,
+        store: &'a Store,
+        sid: &'a str,
+        worked: bool,
+        n: u64,
+        of: u64,
+    ) -> impl std::future::Future<Output = Result<Option<(String, String)>>> + Send + 'a {
+        store.task_list_left(sid, worked, n, of)
+    }
     fn guard_messages<'a>(
         &'a self,
         store: &'a Store,

@@ -50,6 +50,13 @@
         "meaning": "you could not do the work; give the reason"
       },
       {
+        "key": "incomplete",
+        "source": "system",
+        "label": "Incomplete",
+        "tone": "warning",
+        "tooltip": "Stopped with task steps still open and gave no reason"
+      },
+      {
         "key": "unflagged",
         "source": "system",
         "label": "Unflagged",
