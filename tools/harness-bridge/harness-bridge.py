@@ -529,6 +529,11 @@ def check_sandbox():
                  "bwrap-userns-restrict AppArmor profile must allow it), or start with --personal-own-tools.")
     codex_check()
     SANDBOX = bwrap
+    for route in routes:
+        if route["sandbox"] == "on" and route["provider"] not in SANDBOXED:
+            print(f"route {route['id']}: {route['provider']} cannot run inside the sandbox, so this route answers "
+                  f"only the link owner's own chats; to serve others (Model Catalog models), run `remove-route "
+                  f"{route['id']}` and add it again with --no-sandbox-acknowledged", file=sys.stderr)
     print(f"sandbox on for {', '.join(SANDBOXED)}; other bridge providers answer only their owner's chats",
           file=sys.stderr)
 
@@ -1017,7 +1022,7 @@ def classify(error):
     match = UPSTREAM.search(message)
     lowered = message.lower()
     provider = structured and (str(error.get("type", "")).startswith("provider") or "status" in error)
-    if not (match or provider) and not any(k in lowered for k in ("usage limit", "insufficient account funds")):
+    if not (match or provider) and not any(k in lowered for k in LIMIT_WORDS):
         return None
     words = " ".join(filter(None, [str(error.get("type", "")) if structured else "", lowered]))
     wait = re.search(r"after (\d+) ?s", words)
@@ -1025,7 +1030,8 @@ def classify(error):
     if status in (429, 503, 529) or any(
             k in words for k in ("overload", "capacity", "cap_refused", "rate limit", "rate_limit", "retry shortly")):
         category = "overloaded"
-    elif any(k in words for k in ("fund", "usage limit", "quota", "billing")):
+    elif any(k in words for k in ("fund", "usage limit", "limit reached", "limit exceeded", "quota", "billing",
+                                  "credits")):
         category = "quota"
     elif any(k in words for k in ("auth", "api key", "unauthorized", "forbidden")):
         category = "auth"
@@ -1034,10 +1040,55 @@ def classify(error):
     return category, int(wait[1]) if wait else None
 
 
+# Wording a harness uses when its account hit a usage or rate limit (with the reset time, when given).
+LIMIT_WORDS = ("usage limit", "rate limit", "limit reached", "limit exceeded", "exceeded your", "quota",
+               "out of credits", "insufficient account funds", "try again at", "resets at")
+
+
+def limit_notice(*outputs):
+    """The first message in a harness's whole output (plain lines, or any string field of a JSON
+    error or result event; the model's own text is not read) that reports a usage limit, whitespace
+    collapsed; None when there is none. WebAgent keeps 300 characters of a failure, so this message
+    goes first instead of the output's tail."""
+    def strings(value):
+        if isinstance(value, dict):
+            for item in value.values():
+                yield from strings(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from strings(item)
+        elif isinstance(value, str):
+            yield value
+    for output in outputs:
+        for line in (output if isinstance(output, list) else str(output or "").splitlines()):
+            try:
+                event = json.loads(line) if isinstance(line, str) else line
+            except ValueError:
+                event = line
+            if isinstance(event, dict):
+                kind = str(event.get("type") or event.get("event") or "").lower()
+                found = list(strings(event)) if any(k in kind for k in ("error", "fail", "result")) else []
+            else:
+                found = list(strings(event))
+            for text in found:
+                if any(k in text.lower() for k in LIMIT_WORDS):
+                    return " ".join(text.split())[:260]
+    return None
+
+
+def limit_failure(name, code, error, *outputs):
+    """A harness's failure, led by its usage-limit message when its output has one."""
+    error = limit_notice(error, *outputs) or error
+    detail = f"{name} failed ({code}): {error}"
+    upstream = classify(error if isinstance(error, (str, dict)) else str(error))
+    return HarnessFailure(detail, "upstream", *upstream) if upstream else HarnessFailure(detail)
+
+
 def harness_failure(errors, returncode, stderr):
     messages = [str(e.get("message", e)) if isinstance(e, dict) else str(e) for e in errors]
-    detail = f"opencode failed ({returncode}): {messages or stderr[-300:]}"
-    upstream = next(filter(None, map(classify, errors)), None)
+    notice = limit_notice(messages, stderr)
+    detail = f"opencode failed ({returncode}): {notice or messages or stderr[-300:]}"
+    upstream = classify(notice) if notice else next(filter(None, map(classify, errors)), None)
     return HarnessFailure(detail, "upstream", *upstream) if upstream else HarnessFailure(detail)
 
 
@@ -2024,8 +2075,12 @@ def run_claude(command, prompt, folder):
     try:
         output = json.loads(stdout)
     except ValueError:
+        if limit_notice(stderr, stdout):
+            raise limit_failure("claude", process.returncode, stderr[:300], stdout)
         raise RuntimeError(f"claude failed ({process.returncode}): {stderr[:300]}")
     if output.get("is_error"):
+        if limit_notice(str(output.get("result")), stderr):
+            raise limit_failure("claude", process.returncode, str(output.get("result"))[:300], stderr)
         raise RuntimeError(f"claude error: {str(output.get('result'))[:300]}")
     output["_started"] = started
     return output
@@ -2362,9 +2417,7 @@ def run_codex(command, prompt, folder):
         elif kind in ("turn.failed", "error"):
             errors.append((event.get("error") or {}).get("message") or event.get("message") or str(event)[:300])
     if errors or process.returncode:
-        detail = f"codex failed ({process.returncode}): {errors or stderr[-300:]}"
-        upstream = next(filter(None, map(classify, errors or [stderr])), None)
-        raise HarnessFailure(detail, "upstream", *upstream) if upstream else HarnessFailure(detail)
+        raise limit_failure("codex", process.returncode, errors or stderr[-300:], stderr, stdout)
     prompt_tokens, cached = usage.get("input_tokens", 0), usage.get("cached_input_tokens", 0)
     completion = usage.get("output_tokens", 0)
     return thread, "\n\n".join(t for t in texts if t.strip()), {
@@ -2446,9 +2499,7 @@ def run_antigravity(command, prompt, folder):
             result = event.get("result") or {}
     if result.get("status") != "SUCCESS":
         error = result.get("error") or stderr[-300:] or f"exit {process.returncode}"
-        detail = f"antigravity failed ({result.get('status') or process.returncode}): {error}"
-        upstream = classify(error)
-        raise HarnessFailure(detail, "upstream", *upstream) if upstream else HarnessFailure(detail)
+        raise limit_failure("antigravity", result.get("status") or process.returncode, error, stdout, stderr)
     u = result.get("usage") or {}
     prompt_tokens, cached = u.get("input_tokens", 0), u.get("cache_read_tokens", 0)
     completion = u.get("output_tokens", 0) + u.get("thinking_tokens", 0)
@@ -2523,9 +2574,7 @@ def run_gemini(command, prompt, folder):
     if result.get("status") != "success":
         error = (result.get("error") or {}).get("message") or "; ".join(errors) or stderr[-300:] \
             or f"exit {process.returncode}"
-        upstream = classify(error)
-        detail = f"gemini failed ({process.returncode}): {error}"
-        raise HarnessFailure(detail, "upstream", *upstream) if upstream else HarnessFailure(detail)
+        raise limit_failure("gemini", process.returncode, error, stdout, stderr)
     stats = result.get("stats") or {}
     prompt_tokens, cached = stats.get("input_tokens", 0), stats.get("cached", 0)
     completion = stats.get("output_tokens", 0)
@@ -2590,9 +2639,7 @@ def run_grok(command, folder):
             result = event
     if result.get("subtype") != "success" or result.get("is_error"):
         error = result.get("result") or result.get("error") or stderr[-300:] or f"exit {process.returncode}"
-        detail = f"grok failed ({result.get('subtype') or process.returncode}): {str(error)[:300]}"
-        upstream = classify(str(error))
-        raise HarnessFailure(detail, "upstream", *upstream) if upstream else HarnessFailure(detail)
+        raise limit_failure("grok", result.get("subtype") or process.returncode, str(error)[:300], stdout, stderr)
     u = result.get("usage") or {}
     cached = u.get("cacheReadTokens", 0)
     prompt_tokens = u.get("inputTokens", 0) + cached + u.get("cacheWriteTokens", 0)
@@ -2663,22 +2710,22 @@ def run_copilot(command, folder):
         interrupt(process)
         stdout, stderr = process.communicate()
     check_stopped()
-    texts, final, result = [], [], {}
+    texts, final, result, errors = [], [], {}, []
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
         except ValueError:
             continue
         kind, data = event.get("type"), event.get("data") or {}
+        if kind == "session.error" and data.get("message"):
+            errors.append(data["message"])
         if kind == "assistant.message" and data.get("content"):
             (final if data.get("phase") == "final_answer" else texts).append(data["content"])
         elif kind == "result":
             result = event
     if process.returncode or result.get("exitCode"):
-        error = (stderr or stdout)[-300:] or f"exit {process.returncode}"
-        upstream = classify(error)
-        detail = f"copilot failed ({process.returncode}): {error}"
-        raise HarnessFailure(detail, "upstream", *upstream) if upstream else HarnessFailure(detail)
+        error = "; ".join(errors) or (stderr or stdout)[-300:] or f"exit {process.returncode}"
+        raise limit_failure("copilot", process.returncode, error, stdout, stderr)
     try:
         u = json.loads((folder / "usage.json").read_text())
     except (OSError, ValueError):
@@ -3007,6 +3054,16 @@ def selftest():
     assert posted[2][1] == {"id": "y", "error": "no session fork for claude_bridge on this client", "source": "harness"}
     assert posted[3][1]["id"] == "z" and posted[3][1]["error"].startswith("refused: this client runs muse_bridge")
     assert not (folder / "s2").exists()
+    # A usage limit leads the failure (WebAgent keeps 300 characters), from an error event, never the model's text.
+    tail = '{"type":"result","exitCode":1,"sessionId":"' + "0" * 280 + '"}'
+    limited = ('{"type":"session.error","data":{"message":"You have hit your usage limit; try again at Dec 22nd, '
+               '10:41 AM."}}')
+    said = '{"type":"assistant.message","data":{"content":"I may hit a rate limit soon."}}'
+    copilot_error = limit_failure("copilot", 1, tail, "\n".join([said, limited, tail]))
+    assert str(copilot_error).startswith("copilot failed (1): You have hit your usage limit; try again at Dec 22nd")
+    assert (copilot_error.source, copilot_error.category) == ("upstream", "quota")
+    assert limit_notice("\n".join([said, tail])) is None
+    assert limit_failure("claude", 1, "5-hour limit reached \u2219 resets 3pm").category == "quota"
     apply_settings({"heartbeat_seconds": 7, "stall_seconds": "x", "probe_seconds": 0})
     assert (HEARTBEAT_SECS, STALL_SECS, PROBE_SECS) == (7, 120, 30)
     # Bridge sandbox (bridge hardening): the arguments hide /home and /var, bind only the folders
@@ -3496,6 +3553,10 @@ def cmd_add_route(rid, provider, pairings, agents, home, acknowledged):
     if acknowledged:
         print(NO_SANDBOX_WARNING, file=sys.stderr)
         sandbox = "off-acknowledged"
+    elif provider not in SANDBOXED:
+        sys.exit(f"{provider} cannot run inside the bridge sandbox, so a sandboxed route for it would answer only "
+                 "the link owner's own chats (a Model Catalog model on it would never answer). Re-run with "
+                 "--no-sandbox-acknowledged only after telling the user: " + NO_SANDBOX_WARNING)
     elif LINUX and shutil.which("bwrap"):
         sandbox = "on"
     else:
@@ -3506,9 +3567,6 @@ def cmd_add_route(rid, provider, pairings, agents, home, acknowledged):
         route["home"] = str(Path(home).expanduser().resolve())
     write_private(ROUTES_FILE, validate_routes(routes + [route]))
     print(json.dumps(route))
-    if sandbox == "on" and provider not in SANDBOXED:
-        print(f"note: {provider} is never sandboxed by this script, so this route answers only the link owner's "
-              "own chats", file=sys.stderr)
     print("restart the service (or `auto`) to use it", file=sys.stderr)
 
 
