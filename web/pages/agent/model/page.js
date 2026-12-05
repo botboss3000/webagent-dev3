@@ -58,7 +58,8 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
         const [data,own,catalog,history]=await Promise.all([request('/models/catalog?agent_id='+encodeURIComponent(agentId)),
           request('/models/bridge/clients').catch(()=>({clients:[]})),request('/models/bridge/clients?scope=catalog').catch(()=>({clients:[]})),
           request('/usage/models/analytics?'+agentQuery({interval:'day',group_by:'models'})).catch(()=>null)]);
-        return {models:Object.values(data.catalog?.entries||{}).filter(e=>e?.transport).map(entryModel),
+        const connections=data.catalog?.connections||{};
+        return {models:Object.values(data.catalog?.entries||{}).map(e=>entryModel(e,connections)).filter(m=>m.provider),
           clients:[...(own.clients||[]),...(catalog.clients||[])],analytics:history};
       },
       totals:model=>request('/usage/models/totals?'+usageQuery({model:model.model,entry_id:model.entry_id},{agent_id:agentId})).catch(()=>null)});

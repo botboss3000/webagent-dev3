@@ -21,7 +21,8 @@ export function mountMyModels(host, request) {
     description: 'Each provider account your own models use, with its usage limits where the provider reports them.',
     load: async () => {
       const [mine, clients] = await Promise.all([request('/models/me/models'), request('/models/bridge/clients').catch(() => ({ clients: [] }))]);
-      return { models: Object.values(mine.entries || {}).filter((e) => e?.transport).map(entryModel), clients: clients.clients || [],
+      return { models: Object.values(mine.entries || {}).map((e) => entryModel(e, mine.connections || {})).filter((m) => m.provider),
+        clients: clients.clients || [],
         note: 'Token figures per model are on each agent\'s Model page.' };
     },
   });

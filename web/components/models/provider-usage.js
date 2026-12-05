@@ -51,10 +51,11 @@ export function providerRows(models, clients = []) {
   return [...rows.values()];
 }
 
-/** A model catalog entry ({id, transport, upstream_model, display_name, bridge_client(s), bridge_route})
- * as the card's model shape. */
-export const entryModel = (e) => ({ entry_id: e.id, display_name: e.display_name, model: e.upstream_model,
-  provider: e.transport, bridge_route: e.bridge_route || '',
+/** A model catalog entry ({id, transport or connection_id, upstream_model, display_name, bridge_client(s),
+ * bridge_route}) as the card's model shape; an agent or account catalog keeps the transport on the
+ * entry's connection. */
+export const entryModel = (e, connections = {}) => ({ entry_id: e.id, display_name: e.display_name, model: e.upstream_model,
+  provider: e.transport || connections[e.connection_id]?.transport, bridge_route: e.bridge_route || '',
   bridge_clients: e.bridge_clients || (e.bridge_client ? [e.bridge_client] : []) });
 
 /** Tokens per upstream model over the last `days` days from a usage analytics response. */

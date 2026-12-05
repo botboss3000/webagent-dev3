@@ -130,7 +130,7 @@ export async function mountAppModels(host) {
       const [catalog,clients,history]=await Promise.all([request(path),request('/models/bridge/clients?scope=catalog').catch(()=>({clients:[]})),
         request('/admin/usage/models/analytics?interval=day&group_by=models').catch(()=>null)]);
       const draft=catalog.roster?.draft||{};
-      return {models:Object.values(draft.entries||draft).filter(e=>e?.transport).map(entryModel),clients:clients.clients||[],analytics:history};
+      return {models:Object.values(draft.entries||draft).map(e=>entryModel(e,draft.connections||{})).filter(m=>m.provider),clients:clients.clients||[],analytics:history};
     },
     totals:model=>request('/admin/usage/models/totals?'+usageQuery({model:model.model,entry_id:model.entry_id})).catch(()=>null)});
   analytics=initModelAnalytics(q('#ac-model-analytics'),{fetchFn:usageFetch('/admin/usage/models'),apiPath:p=>p,scope:'global',modelsOnly:true,description:'Usage of the catalog models across all users.',
