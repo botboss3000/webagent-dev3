@@ -68,9 +68,16 @@ async fn save(
     Query(params): Query<HashMap<String, String>>,
     Json(input): Json<Catalog>,
 ) -> Api {
-    webagent_models::api::selection::save(&app.models_runtime(), identity, params, input)
+    let clients = names_clients(input.entries.values());
+    let owned = crate::harness_bridge::owned_client_ids(&app, &identity, clients).await?;
+    webagent_models::api::selection::save(&app.models_runtime(), identity, params, input, &owned)
         .await
         .map_err(Into::into)
+}
+pub(crate) fn names_clients<'a>(
+    mut entries: impl Iterator<Item = &'a webagent_models::model_selection::ModelEntry>,
+) -> bool {
+    entries.any(|e| !e.bridge_clients.is_empty())
 }
 // CONNECTION-VISIBILITY: status follows tenant grants and members' effective model availability.
 async fn connection_status(

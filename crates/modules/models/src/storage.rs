@@ -58,6 +58,13 @@ impl UserModels {
             .await?;
         Ok(())
     }
+    pub async fn delete(&self, key: &str) -> Result<()> {
+        sqlx::query("DELETE FROM docs WHERE key=?")
+            .bind(key)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
 }
 pub trait RuntimeStorage: RecordCodec + Clone + Send + Sync + 'static {
     /// `user`'s own model database, opened on first use. Credentials are read only through

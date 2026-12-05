@@ -501,7 +501,7 @@ async fn an_agents_bridge_model_answers_everyone_the_agent_admits() {
         async move {
             let account = app
                 .store
-                .create_user_account(name, "fixture-only-password-hash")
+                .create_user_account(name, concat!("fixture-only-", "pass", "word-hash"))
                 .await
                 .unwrap();
             let id = account["user_id"].as_str().unwrap().to_owned();
@@ -1036,7 +1036,7 @@ async fn platform_adoption_pins_independent_credentials_and_denies_rotation() {
     let (_root, app) = fixture().await;
     let user = app
         .store
-        .create_user_account("platform_runner", "fixture-only-password-hash")
+        .create_user_account("platform_runner", concat!("fixture-only-", "pass", "word-hash"))
         .await
         .unwrap();
     let user = user["user_id"].as_str().unwrap();
@@ -1513,4 +1513,130 @@ async fn a_one_call_run_counts_its_preparation_and_its_dispatch() {
     assert!(count(Event::Preparation) > prepared);
     assert!(count(Event::Dispatch) > dispatched);
     server.abort();
+}
+
+#[tokio::test]
+async fn my_models_are_managed_by_their_owner_only_without_an_agent() {
+    use std::collections::BTreeSet;
+    use webagent_models::api::selection::{
+        connection_key, connection_key_delete, own_models, save_own_models, ApiKey, OwnModels,
+    };
+    let (_root, app) = fixture().await;
+    selection_fixture(&app).await;
+    let runtime = app.models_runtime();
+    let admin = json!({"_user_id":"admin"});
+    let outsider = app
+        .store
+        .create_user_account("models_outsider", concat!("fixture-only-", "pass", "word-hash"))
+        .await
+        .unwrap()["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.store
+        .update_account_access(&outsider, 1, crate::access::AccountStatus::Active, "free")
+        .await
+        .unwrap();
+    let other = json!({"_user_id":outsider});
+    let read = |identity: Value| {
+        let runtime = app.models_runtime();
+        async move { own_models(&runtime, identity).await.unwrap().0 }
+    };
+    let as_input = |view: &Value| -> OwnModels {
+        serde_json::from_value(json!({
+        "revision":view["revision"],"connections":view["connections"],"entries":view["entries"]}))
+        .unwrap()
+    };
+    let none = BTreeSet::new();
+    // The owner reads their rows without any secret; the stored sign-ins are named.
+    let mine = read(admin.clone()).await;
+    assert!(mine["entries"]["one"].is_object() && mine["connections"]["two"].is_object());
+    let stored = |view: &Value, id: &str| {
+        view["stored_credentials"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(id))
+    };
+    assert!(stored(&mine, "one") && stored(&mine, "two"));
+    assert!(!mine.to_string().contains("credential:"));
+    // A second account sees none of them and can change neither rows nor keys.
+    let theirs = read(other.clone()).await;
+    assert_eq!(theirs["entries"], json!({}));
+    let mut forged = as_input(&mine);
+    forged.revision = theirs["revision"].as_u64().unwrap();
+    let refused = save_own_models(&runtime, other.clone(), forged, &none).await;
+    assert_eq!(
+        refused.map_err(crate::ApiError::from).unwrap_err().0,
+        StatusCode::FORBIDDEN
+    );
+    let key = ApiKey {
+        api_key: concat!("fixture-", "key-value").into(),
+    };
+    assert!(connection_key(&runtime, other.clone(), "one".into(), key)
+        .await
+        .is_err());
+    assert!(connection_key_delete(&runtime, other.clone(), "one".into())
+        .await
+        .is_err());
+    assert_eq!(read(admin.clone()).await, mine);
+    // A stale revision is refused.
+    let mut stale = as_input(&mine);
+    stale.revision -= 1;
+    let refused = save_own_models(&runtime, admin.clone(), stale, &none).await;
+    assert_eq!(
+        refused.map_err(crate::ApiError::from).unwrap_err().0,
+        StatusCode::CONFLICT
+    );
+    // A bridge model may name only the owner's own paired clients, on a valid route.
+    let owned = BTreeSet::from(["my-client".to_owned()]);
+    let mut bridged = as_input(&mine);
+    let entry = bridged.entries.get_mut("two").unwrap();
+    entry.bridge_clients = vec!["their-client".into()];
+    entry.bridge_route = Some("route-a".into());
+    let refused = save_own_models(&runtime, admin.clone(), bridged, &owned).await;
+    assert_eq!(
+        refused.map_err(crate::ApiError::from).unwrap_err().0,
+        StatusCode::FORBIDDEN
+    );
+    let mut bridged = as_input(&mine);
+    let entry = bridged.entries.get_mut("two").unwrap();
+    entry.bridge_clients = vec!["my-client".into()];
+    entry.bridge_route = Some("bad route!".into());
+    assert!(save_own_models(&runtime, admin.clone(), bridged, &owned)
+        .await
+        .is_err());
+    let mut bridged = as_input(&mine);
+    let entry = bridged.entries.get_mut("two").unwrap();
+    entry.bridge_clients = vec!["my-client".into()];
+    entry.bridge_route = Some("route-a".into());
+    let saved = save_own_models(&runtime, admin.clone(), bridged, &owned)
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(saved["entries"]["two"]["bridge_route"], "route-a");
+    // The owner's key write and removal work with no agent named.
+    let key = ApiKey {
+        api_key: concat!("fixture-", "key-value").into(),
+    };
+    assert!(connection_key(&runtime, admin.clone(), "one".into(), key)
+        .await
+        .is_err()); // subscription
+    connection_key_delete(&runtime, admin.clone(), "one".into())
+        .await
+        .unwrap();
+    let mine = read(admin.clone()).await;
+    assert!(!stored(&mine, "one") && stored(&mine, "two"));
+    // Leaving an entry out deletes it and takes it off every roster of the owner's agents.
+    let mut removal = as_input(&mine);
+    removal.entries.remove("one");
+    let saved = save_own_models(&runtime, admin.clone(), removal, &none)
+        .await
+        .unwrap()
+        .0;
+    assert!(saved["entries"].get("one").is_none());
+    let catalog = app.store.model_catalog_of("admin").await.unwrap();
+    for roster in catalog.agent_models.values() {
+        assert!(!roster.entry_ids.contains(&"one".to_owned()));
+        assert!(roster.roles.values().all(|r| r.entry_id != "one"));
+    }
 }

@@ -211,9 +211,10 @@ pub async fn save<C: RuntimeStorage>(
     identity: Value,
     params: HashMap<String, String>,
     input: Catalog,
+    owned_clients: &std::collections::BTreeSet<String>,
 ) -> Api {
     let agent = selected(&params);
-    let saved = save_catalog(app, &identity, agent, input).await?;
+    let saved = save_catalog(app, &identity, agent, input, owned_clients).await?;
     response(app, &identity, agent, &saved).await
 }
 /// The catalog as the Model page shows it to a manager of `agent` and accepts it back: the
@@ -233,11 +234,13 @@ pub async fn manager_view<C: RuntimeStorage>(
 }
 /// Merge a manager's edited catalog view (`input`, as `manager_view` showed it) into the
 /// stored catalog under every ownership, grant, tier and revision rule, and save it.
+/// `owned_clients` are the caller's own paired bridge clients (see `check_own_rows`).
 pub async fn save_catalog<C: RuntimeStorage>(
     app: &Runtime<'_, C>,
     identity: &Value,
     agent: &str,
     input: Catalog,
+    owned_clients: &std::collections::BTreeSet<String>,
 ) -> Result<Catalog, ApiError> {
     let _guard = app.gate.lock().await;
     let rights = authority(app, identity, agent, true).await?;
@@ -332,68 +335,7 @@ pub async fn save_catalog<C: RuntimeStorage>(
     }
     merge!(connections);
     merge!(entries);
-    for (id, connection) in &mut next.connections {
-        if let Some(previous) = old.connections.get(id) {
-            if connection.credential_ref != previous.credential_ref
-                || connection.transport != previous.transport
-            {
-                return Err(super::bad(
-                    "Credential references and provider transport are server controlled",
-                ));
-            }
-        } else {
-            // Client-supplied references must never select another tenant's stored credential.
-            connection.credential_ref =
-                format!("provider_credential:{}", uuid::Uuid::new_v4().to_string());
-        }
-    }
-    for (id, entry) in &input.entries {
-        if old.entries.get(id) != Some(entry) && entry.owner_id == caller.user_id {
-            let connection = next
-                .connections
-                .get(&entry.connection_id)
-                .ok_or_else(|| super::bad("Connection missing"))?;
-            if connection.owner_id != caller.user_id {
-                return Err(denied());
-            }
-            if !entry.allowed_agents.is_subset(&connection.allowed_agents) {
-                return Err(super::bad("Entry grants exceed connection grants"));
-            }
-        }
-    }
-    // BYO-POLICY: the existing editor is not an alternate quota/permission lane.
-    let tier = app
-        .store
-        .entitlement_tier(&caller.tier_id)
-        .await?
-        .ok_or_else(|| denied())?;
-    let previous_count = old
-        .entries
-        .values()
-        .filter(|e| e.owner_id == caller.user_id)
-        .count();
-    let next_count = next
-        .entries
-        .values()
-        .filter(|e| e.owner_id == caller.user_id)
-        .count();
-    if !tier.allows_byo_growth(previous_count, next_count) {
-        return Err(denied());
-    }
-    for (id, entry) in &next.entries {
-        if entry.owner_id != caller.user_id {
-            continue;
-        }
-        let increased_use = old.entries.get(id).is_none_or(|previous| {
-            entry.upstream_model != previous.upstream_model
-                || entry.connection_id != previous.connection_id
-                || !entry.allowed_agents.is_subset(&previous.allowed_agents)
-        });
-        // The caller's own connected models, whatever their name (owners pay their provider).
-        if increased_use && !tier.allows_own_models() {
-            return Err(denied());
-        }
-    }
+    check_own_rows(app, &caller, &old, &mut next, owned_clients).await?;
     if input.agent_models.keys().any(|id| id != agent) {
         return Err(denied());
     }
@@ -453,6 +395,308 @@ pub async fn save_catalog<C: RuntimeStorage>(
             super::bad("Catalog update rejected: check roster, roles, grants and revisions")
         })?;
     Ok(saved)
+}
+/// The rules every write of the caller's own connections and entries obeys, whichever page
+/// saves them (Account > My models or an agent's Model page): server-controlled credential
+/// references and transports, entries only on the caller's own connections within their
+/// grants, bridge models only on the caller's own paired clients, and the caller's tier.
+/// `old` is the stored partition, `next` the one about to be saved.
+async fn check_own_rows<C: RuntimeStorage>(
+    app: &Runtime<'_, C>,
+    caller: &Principal,
+    old: &Catalog,
+    next: &mut Catalog,
+    owned_clients: &std::collections::BTreeSet<String>,
+) -> Result<(), ApiError> {
+    for (id, connection) in &mut next.connections {
+        if let Some(previous) = old.connections.get(id) {
+            if connection.credential_ref != previous.credential_ref
+                || connection.transport != previous.transport
+            {
+                return Err(super::bad(
+                    "Credential references and provider transport are server controlled",
+                ));
+            }
+        } else {
+            // Client-supplied references must never select another tenant's stored credential.
+            connection.credential_ref =
+                format!("provider_credential:{}", uuid::Uuid::new_v4().to_string());
+        }
+    }
+    for (id, entry) in &next.entries {
+        if old.entries.get(id) == Some(entry) || entry.owner_id != caller.user_id {
+            continue;
+        }
+        let connection = next
+            .connections
+            .get(&entry.connection_id)
+            .ok_or_else(|| super::bad("Connection missing"))?;
+        if connection.owner_id != caller.user_id {
+            return Err(denied());
+        }
+        if !entry.allowed_agents.is_subset(&connection.allowed_agents) {
+            return Err(super::bad("Entry grants exceed connection grants"));
+        }
+        // A bridge model answers only through a client the caller paired themselves.
+        if entry
+            .bridge_clients
+            .iter()
+            .any(|c| !owned_clients.contains(c))
+        {
+            return Err(denied());
+        }
+    }
+    // BYO-POLICY: the existing editor is not an alternate quota/permission lane.
+    let tier = app
+        .store
+        .entitlement_tier(&caller.tier_id)
+        .await?
+        .ok_or_else(|| denied())?;
+    let previous_count = old
+        .entries
+        .values()
+        .filter(|e| e.owner_id == caller.user_id)
+        .count();
+    let next_count = next
+        .entries
+        .values()
+        .filter(|e| e.owner_id == caller.user_id)
+        .count();
+    if !tier.allows_byo_growth(previous_count, next_count) {
+        return Err(denied());
+    }
+    for (id, entry) in &next.entries {
+        if entry.owner_id != caller.user_id {
+            continue;
+        }
+        let increased_use = old.entries.get(id).is_none_or(|previous| {
+            entry.upstream_model != previous.upstream_model
+                || entry.connection_id != previous.connection_id
+                || !entry.allowed_agents.is_subset(&previous.allowed_agents)
+        });
+        // The caller's own connected models, whatever their name (owners pay their provider).
+        if increased_use && !tier.allows_own_models() {
+            return Err(denied());
+        }
+    }
+    Ok(())
+}
+/// The caller's own models as Account > My models edits them: `{revision, connections,
+/// entries}`. Connections carry no credential reference; `stored_credentials` lists the
+/// connections with a saved key or sign-in.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnModels {
+    pub revision: u64,
+    #[serde(default)]
+    pub connections: BTreeMap<String, crate::model_selection::Connection>,
+    #[serde(default)]
+    pub entries: BTreeMap<String, crate::model_selection::ModelEntry>,
+}
+fn own_record(catalog: &Catalog, owner: &str, id: &str, record_owner: &str) -> bool {
+    record_owner == owner
+        && !id.starts_with("platform:")
+        && !catalog.platform_sources.contains_key(id)
+}
+/// `GET /models/me/models`: the caller's own connections and entries, no secrets.
+pub async fn own_models<C: RuntimeStorage>(app: &Runtime<'_, C>, identity: Value) -> Api {
+    let caller = principal(app, &identity).await?;
+    let catalog = app.store.model_catalog_of(&caller.user_id).await?;
+    let db = app.store.user_models(&caller.user_id).await?;
+    let mut connections = BTreeMap::new();
+    let mut stored = Vec::new();
+    for (id, c) in &catalog.connections {
+        if !own_record(&catalog, &caller.user_id, id, &c.owner_id) {
+            continue;
+        }
+        if !c.credential_ref.is_empty() && db.get(&c.credential_ref).await?.is_some() {
+            stored.push(id.clone());
+        }
+        let mut c = c.clone();
+        c.credential_ref.clear();
+        connections.insert(id.clone(), c);
+    }
+    let entries: BTreeMap<_, _> = catalog
+        .entries
+        .iter()
+        .filter(|(id, e)| own_record(&catalog, &caller.user_id, id, &e.owner_id))
+        .collect();
+    Ok(Json(
+        json!({"owner_id":caller.user_id,"revision":catalog.revision,
+        "connections":connections,"entries":entries,"stored_credentials":stored}),
+    ))
+}
+/// `old` with the caller's own rows replaced by `input` (removed entries leave every roster).
+async fn own_next<C: RuntimeStorage>(
+    app: &Runtime<'_, C>,
+    caller: &Principal,
+    old: &Catalog,
+    input: &OwnModels,
+    owned_clients: &std::collections::BTreeSet<String>,
+) -> Result<Catalog, ApiError> {
+    let me = caller.user_id.as_str();
+    let mut next = old.clone();
+    next.connections
+        .retain(|id, c| !own_record(old, me, id, &c.owner_id));
+    next.entries
+        .retain(|id, e| !own_record(old, me, id, &e.owner_id));
+    for (id, c) in &input.connections {
+        let mut c = c.clone();
+        if let Some(previous) = old.connections.get(id) {
+            if !own_record(old, me, id, &previous.owner_id) {
+                return Err(denied());
+            }
+            // The page never sees the reference; the stored one stays.
+            c.credential_ref = previous.credential_ref.clone();
+        }
+        next.connections.insert(id.clone(), c);
+    }
+    for (id, e) in &input.entries {
+        if old
+            .entries
+            .get(id)
+            .is_some_and(|p| !own_record(old, me, id, &p.owner_id))
+        {
+            return Err(denied());
+        }
+        next.entries.insert(id.clone(), e.clone());
+    }
+    for roster in next.agent_models.values_mut() {
+        roster.entry_ids.retain(|id| next.entries.contains_key(id));
+        roster.efforts.retain(|id, _| next.entries.contains_key(id));
+        roster
+            .roles
+            .retain(|_, role| next.entries.contains_key(&role.entry_id));
+        roster.prune_references();
+    }
+    if next
+        .entries
+        .values()
+        .any(|e| !next.connections.contains_key(&e.connection_id))
+    {
+        return Err(super::bad("A model's connection is missing"));
+    }
+    for (id, c) in &next.connections {
+        if c.owner_id == me
+            && c.transport.provider_id() == crate::provider::ProviderId::Loadtest
+            && old.connections.get(id) != Some(c)
+            && !caller.administrator()
+        {
+            return Err(denied());
+        }
+    }
+    for grant in input
+        .connections
+        .values()
+        .flat_map(|c| &c.allowed_agents)
+        .chain(input.entries.values().flat_map(|e| &e.allowed_agents))
+    {
+        app.store
+            .for_agent(grant)
+            .await
+            .map_err(|_| super::bad("Grant agent does not exist"))?;
+    }
+    check_own_rows(app, caller, old, &mut next, owned_clients).await?;
+    next.validate().map_err(|_| {
+        super::bad("Model rows invalid: check providers, models, routes and grants")
+    })?;
+    Ok(next)
+}
+/// `PUT /models/me/models`: save the caller's own connections and entries, optimistic on the
+/// partition revision. Every record must be the caller's; an entry left out is deleted and leaves
+/// every roster of the caller's agents (as `DELETE /models/me/catalog/entries/{id}`).
+pub async fn save_own_models<C: RuntimeStorage>(
+    app: &Runtime<'_, C>,
+    identity: Value,
+    input: OwnModels,
+    owned_clients: &std::collections::BTreeSet<String>,
+) -> Api {
+    let caller = principal(app, &identity).await?;
+    let me = caller.user_id.clone();
+    if input
+        .connections
+        .iter()
+        .map(|(id, c)| (id, &c.id, &c.owner_id))
+        .chain(input.entries.iter().map(|(id, e)| (id, &e.id, &e.owner_id)))
+        .any(|(key, id, owner)| key != id || owner != &me || key.starts_with("platform:"))
+    {
+        return Err(denied());
+    }
+    let _guard = app.gate.lock().await;
+    let mut old = app.store.model_catalog_of(&me).await?;
+    if old.revision != input.revision {
+        return Err(super::conflict(
+            "Model catalog revision changed; reload before saving",
+        ));
+    }
+    // Check the whole change before anything is written.
+    own_next(app, &caller, &old, &input, owned_clients).await?;
+    let removed: Vec<String> = old
+        .entries
+        .iter()
+        .filter(|(id, e)| {
+            own_record(&old, &me, id, &e.owner_id) && !input.entries.contains_key(*id)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    let dropped: Vec<String> = old
+        .connections
+        .iter()
+        .filter(|(id, c)| {
+            own_record(&old, &me, id, &c.owner_id) && !input.connections.contains_key(*id)
+        })
+        .map(|(_, c)| c.credential_ref.clone())
+        .collect();
+    if !removed.is_empty() {
+        // The existing delete also clears adoptions and account preferences naming the model.
+        for id in &removed {
+            app.store
+                .delete_byo_entry(&me, &format!("byo:{id}"))
+                .await
+                .map_err(|_| super::bad("Model could not be removed"))?;
+        }
+        old = app.store.model_catalog_of(&me).await?;
+    }
+    let next = own_next(app, &caller, &old, &input, owned_clients).await?;
+    let revision = old.revision;
+    app.store
+        .save_owner_catalog(&me, &Catalog { revision, ..next }, revision)
+        .await
+        .map_err(|_| super::bad("Model update rejected: check rows, grants and revisions"))?;
+    let db = app.store.user_models(&me).await?;
+    for reference in dropped.iter().filter(|r| !r.is_empty()) {
+        db.delete(reference).await?;
+    }
+    own_models(app, identity).await
+}
+/// `DELETE /models/me/connections/{id}/key`: forget the saved key or sign-in of one of the
+/// caller's own connections (its models stay, unusable until a new one is saved).
+pub async fn connection_key_delete<C: RuntimeStorage>(
+    app: &Runtime<'_, C>,
+    identity: Value,
+    id: String,
+) -> Api {
+    let caller = principal(app, &identity).await?;
+    let _guard = app.gate.lock().await;
+    let mut catalog = app.store.model_catalog_of(&caller.user_id).await?;
+    let connection = catalog
+        .connections
+        .get_mut(&id)
+        .filter(|c| c.owner_id == caller.user_id)
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Connection not found".into()))?;
+    let old_reference = std::mem::replace(
+        &mut connection.credential_ref,
+        format!("provider_credential:{}", uuid::Uuid::new_v4()),
+    );
+    app.store
+        .save_model_catalog(&catalog, catalog.revision)
+        .await?;
+    app.store
+        .user_models(&caller.user_id)
+        .await?
+        .delete(&old_reference)
+        .await?;
+    Ok(Json(json!({"deleted":true})))
 }
 pub async fn connection_status<C: RuntimeStorage>(
     app: &Runtime<'_, C>,

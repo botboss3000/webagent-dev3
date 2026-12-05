@@ -375,6 +375,26 @@ pub(super) fn router(app: App) -> Router {
             "/models/me/catalog/entries/{entry}",
             axum::routing::delete(account_models::delete_entry),
         )
+        .route(
+            "/models/me/models",
+            get(account_models::own_models).put(account_models::save_own_models),
+        )
+        .route(
+            "/models/me/connections/{id}/key",
+            post(account_models::connection_key).delete(account_models::connection_key_delete),
+        )
+        .route(
+            "/models/me/connections/{id}/authorization",
+            post(account_models::connection_authorize),
+        )
+        .route(
+            "/models/me/connections/{id}/authorization/reset",
+            post(account_models::connection_authorization_reset),
+        )
+        .route(
+            "/models/me/connections/{id}/discover",
+            get(account_models::connection_discover),
+        )
         .route("/models/agents/{id}/adoptions", post(account_models::adopt))
         .route(
             "/agents/{id}/context-composition",

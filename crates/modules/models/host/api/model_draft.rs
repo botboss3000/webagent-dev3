@@ -290,11 +290,14 @@ pub(super) async fn publish(
     let previous =
         crate::agents_api::publish_compaction_settings(&app, &agent, &stored.draft.compaction)
             .await?;
+    let clients = super::names_clients(input_catalog.entries.values());
+    let owned = crate::harness_bridge::owned_client_ids(&app, &identity, clients).await?;
     let saved = webagent_models::api::selection::save_catalog(
         &app.models_runtime(),
         &identity,
         &agent,
         input_catalog,
+        &owned,
     )
     .await;
     if let Err(error) = saved {

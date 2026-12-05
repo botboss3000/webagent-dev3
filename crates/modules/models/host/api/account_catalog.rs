@@ -104,3 +104,87 @@ pub async fn adopt(
         .await
         .map_err(Into::into)
 }
+
+/// `GET /models/me/models`: the caller's own connections and entries (no secrets).
+pub async fn own_models(State(app): State<App>, Extension(identity): Extension<Value>) -> Api {
+    webagent_models::api::selection::own_models(&app.models_runtime(), identity)
+        .await
+        .map_err(Into::into)
+}
+/// `PUT /models/me/models`: save the caller's own rows; no agent is involved.
+pub async fn save_own_models(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Json(input): Json<webagent_models::api::selection::OwnModels>,
+) -> Api {
+    let clients = super::model_selection_api::names_clients(input.entries.values());
+    let owned = crate::harness_bridge::owned_client_ids(&app, &identity, clients).await?;
+    webagent_models::api::selection::save_own_models(&app.models_runtime(), identity, input, &owned)
+        .await
+        .map_err(Into::into)
+}
+type Id = axum::extract::Path<String>;
+/// `POST /models/me/connections/{id}/key`: save the key of one of the caller's connections.
+pub async fn connection_key(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    axum::extract::Path(id): Id,
+    Json(body): Json<webagent_models::api::selection::ApiKey>,
+) -> Api {
+    webagent_models::api::selection::connection_key(&app.models_runtime(), identity, id, body)
+        .await
+        .map_err(Into::into)
+}
+/// `DELETE /models/me/connections/{id}/key`.
+pub async fn connection_key_delete(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    axum::extract::Path(id): Id,
+) -> Api {
+    webagent_models::api::selection::connection_key_delete(&app.models_runtime(), identity, id)
+        .await
+        .map_err(Into::into)
+}
+/// `POST /models/me/connections/{id}/authorization`: start (or show) the device sign-in.
+pub async fn connection_authorize(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    axum::extract::Path(id): Id,
+) -> Api {
+    webagent_models::api::selection::connection_authorize(&app.models_runtime(), identity, id)
+        .await
+        .map_err(Into::into)
+}
+/// `POST /models/me/connections/{id}/authorization/reset`.
+pub async fn connection_authorization_reset(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    axum::extract::Path(id): Id,
+) -> Api {
+    webagent_models::api::selection::connection_authorization_reset(
+        &app.models_runtime(),
+        identity,
+        id,
+    )
+    .await
+    .map_err(Into::into)
+}
+/// `GET /models/me/connections/{id}/discover`: the provider's models, with the saved key.
+pub async fn connection_discover(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    axum::extract::Path(id): Id,
+) -> Api {
+    webagent_models::api::selection::discover(
+        &app.models_runtime(),
+        identity,
+        webagent_models::api::selection::Discovery {
+            provider: None,
+            api_key: None,
+            connection_id: Some(id),
+        },
+        &crate::model_discovery::Service,
+    )
+    .await
+    .map_err(Into::into)
+}

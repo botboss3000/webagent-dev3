@@ -1071,6 +1071,26 @@ async fn owned_link(
     Ok(link_id(&secret))
 }
 
+/// The ids of the caller's own paired clients (never the catalog's), for checking the clients a
+/// saved bridge model names. Pass `needed: false` to skip the lookup when no client is named.
+pub(crate) async fn owned_client_ids(
+    app: &App,
+    identity: &Value,
+    needed: bool,
+) -> Result<std::collections::BTreeSet<String>, ApiError> {
+    if !needed {
+        return Ok(Default::default());
+    }
+    let link = owned_link(app, identity, None, &Scope { scope: None }).await?;
+    let db = Db::open(&app.store).await?;
+    Ok(db
+        .list(&format!("{CLIENTS}{link}:"))
+        .await?
+        .iter()
+        .filter_map(|c| c["id"].as_str().map(str::to_owned))
+        .collect())
+}
+
 /// Issue a one-time code that pairs a new client with the caller's link (or the catalog's).
 async fn issue_pairing(app: &App, link: String) -> Result<Json<Value>, ApiError> {
     let db = Db::open(&app.store).await?;
