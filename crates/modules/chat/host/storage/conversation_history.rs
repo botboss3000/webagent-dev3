@@ -6,6 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 pub(crate) use webagent_chat::history::{remap_attachment_references, HistoryRequest};
 impl Store {
+    // doc: message-policy#undo
+    // doc: message-policy#fork
     /// Atomically fork a bounded independent history or archive Undo removals, with receipt replay and stale-history fences.
     pub(crate) async fn conversation_history(
         &self,
@@ -78,10 +80,23 @@ impl Store {
         };
         let target_seq: i64 = target.get("seq");
         let target_run: String = target.get("run_id");
+        if forking && body.message_id.starts_with("after_stop:") {
+            return Ok(Invalid(
+                "This text arrived after a stop and the model never saw it; fork from an earlier reply",
+            ));
+        }
         if target.get::<String, _>("role") != if forking { "assistant" } else { "user" } {
             return Ok(Invalid(
                 "Undo requires a user message; fork requires an assistant message",
             ));
+        }
+        if !forking && body.stop {
+            // "Stop and undo": the runs and background tasks were stopped before this
+            // transaction; queued messages are cancelled with the undo, and finished task
+            // results that were never delivered are dropped with the history they belong to.
+            self.cancel_session_followups(&mut tx, sid).await?;
+            sqlx::query("INSERT OR IGNORE INTO background_task_delivery(id,run_id) SELECT id,'undo' FROM background_task_index WHERE session_id=? AND status='completed'")
+                .bind(sid).execute(&mut *tx).await?;
         }
         let mut source_queue = self.queue_read_tx(&mut tx, sid).await?;
         if !forking {
@@ -114,8 +129,12 @@ impl Store {
                 .bind(format!("manager_pending:{sid}"))
                 .fetch_one(&mut *tx)
                 .await?;
-            let background:i64=sqlx::query_scalar("SELECT COUNT(*) FROM background_task_index b WHERE session_id=? AND (status IN ('queued','running') OR (status='completed' AND NOT EXISTS (SELECT 1 FROM background_task_delivery d WHERE d.id=b.id)))")
-                .bind(sid).fetch_one(&mut *tx).await?;
+            let quiet = serde_json::to_string(&body.quiet_tasks)?;
+            let background:i64=sqlx::query_scalar("SELECT COUNT(*) FROM background_task_index b WHERE session_id=? AND b.id NOT IN (SELECT value FROM json_each(?)) AND (status IN ('queued','running') OR (status='completed' AND NOT EXISTS (SELECT 1 FROM background_task_delivery d WHERE d.id=b.id)))")
+                .bind(sid).bind(quiet).fetch_one(&mut *tx).await?;
+            if body.stop && pending > 0 {
+                return Ok(Conflict("Decide the message review before undoing"));
+            }
             if unresolved + pending + background > 0 {
                 return Ok(Conflict(
                     "Resolve the existing run, message review and background tasks before undoing",
@@ -821,6 +840,7 @@ mod tests {
             message_id: id.into(),
             client_request_id: key.into(),
             expected_last_seq: store.chat_snapshot("s").await.unwrap().1,
+            ..Default::default()
         }
     }
     /// Require a successful history outcome and return its payload to focused assertions.
@@ -931,6 +951,7 @@ mod tests {
                 client_request_id: "inner".into(),
                 message_id: messages[1]["id"].as_str().unwrap().into(),
                 expected_last_seq: last,
+                ..Default::default()
             };
             let result = store
                 .conversation_history(
@@ -1712,6 +1733,41 @@ mod tests {
                 .unwrap()
                 .is_none());
         }
+    }
+    /// "Stop and undo" cancels the waiting message in the undo's own transaction and undoes;
+    /// a pending message review still refuses it.
+    #[tokio::test]
+    async fn stop_and_undo_cancels_queued_messages_but_not_a_pending_review() {
+        let (_root, reviewed) = fixture().await;
+        let mut selected = request(&reviewed, "user:r2", "stop-undo").await;
+        selected.stop = true;
+        reviewed
+            .put("manager_pending:s", &json!({"session_id":"s"}))
+            .await
+            .unwrap();
+        assert!(matches!(
+            reviewed
+                .conversation_history("s", &selected, None)
+                .await
+                .unwrap(),
+            SessionPatchOutcome::Conflict("Decide the message review before undoing")
+        ));
+        let (_root, store) = fixture().await;
+        queue_history_message(&store, "followup", "pending", false).await;
+        let mut selected = request(&store, "user:r2", "stop-undo").await;
+        selected.stop = true;
+        saved(
+            store
+                .conversation_history("s", &selected, None)
+                .await
+                .unwrap(),
+        );
+        let queue = store.followup_queue("s").await.unwrap();
+        assert!(queue["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["status"] == "cancelled"));
     }
     /// Verify a grouped steering bubble cannot be undone independently of its consuming run.
     #[tokio::test]

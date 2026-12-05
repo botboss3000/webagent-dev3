@@ -9,7 +9,8 @@
 //! The API (client endpoints) and the loop (calls) are separate processes; both read the same
 //! sealed documents and wake on the database's call revision counter instead of re-reading them.
 //! Stop on a call a client already took marks it cancelled; that process's next poll returns its
-//! id, and the client interrupts the harness running it.
+//! id, and the client interrupts the harness running it. The client may then send the text the
+//! harness had written as a `late` reply, which the run shows the user (never the model).
 use crate::*;
 use axum::{extract::Query, http::HeaderMap, Extension};
 use webagent_configuration::digest;
@@ -361,7 +362,9 @@ fn stale(call: &Value, at: u64, b: &Bridge) -> bool {
         // Past the exchange's own deadline, so the waiting run reports "reply timed out", not
         // "offline" after this sweep removed the call under it.
         Some("claimed") => at > since("claimed") + b.answer_seconds + b.unclaimed_call_seconds,
-        Some("cancelled") => at > since("cancelled") + b.unclaimed_call_seconds,
+        Some("cancelled" | "interrupted" | "late") => {
+            at > since("cancelled") + b.unclaimed_call_seconds
+        }
         _ => at > since("created") + 2 * b.answer_seconds,
     }
 }
@@ -511,6 +514,9 @@ impl BridgeQueue for Queue {
             // runs is kept, marked cancelled, until that client's next poll or the sweep.
             if cancelled {
                 let _ = settle_cancelled(&db, &key).await;
+                if let Some(late) = call.late.as_ref() {
+                    late_reply(&db, &key, late).await;
+                }
             } else {
                 let _ = remove_call(&db, &key).await;
             }
@@ -557,6 +563,33 @@ fn body_key(call_key: &str) -> String {
 async fn remove_call(db: &Db, key: &str) -> Result<()> {
     let _ = db.delete(&body_key(key)).await;
     db.delete(key).await
+}
+
+/// How long a stopped call waits for the text its client's interrupted harness had written.
+const LATE_REPLY_SECONDS: u64 = 20;
+/// The most text kept from an interrupted harness.
+const LATE_TEXT_MAX_CHARS: usize = 16_000;
+
+// doc: message-policy#after-stop
+/// After a Stop, pass on the text the client sends for its interrupted harness (see `reply`),
+/// then drop the call. The run's own wait is shorter or equal, so a slow client is cut off.
+async fn late_reply(db: &Db, key: &str, late: &tokio::sync::mpsc::Sender<String>) {
+    let until = now() + LATE_REPLY_SECONDS;
+    while now() <= until {
+        match db.get(key).await {
+            Ok(Some(doc)) if doc["state"] == "late" => {
+                if let Some(text) = doc["text"].as_str() {
+                    let _ = late.send(text.to_owned()).await;
+                }
+                let _ = remove_call(db, key).await;
+                return;
+            }
+            Ok(Some(doc)) if matches!(doc["state"].as_str(), Some("cancelled" | "interrupted")) => {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+            _ => return,
+        }
+    }
 }
 
 /// Settles a stopped call: one a client is running is marked cancelled, so that client's next
@@ -881,7 +914,10 @@ async fn offer(
             continue;
         }
         if call["state"] == "cancelled" && call["instance"] == caller.instance.as_str() {
-            remove_call(db, &key).await?;
+            // Kept a little longer: the client may still send what its harness had written.
+            let mut call = call.clone();
+            call["state"] = json!("interrupted");
+            db.put(&key, &call).await?;
             cancelled.push(call["id"].clone());
             continue;
         }
@@ -1009,14 +1045,32 @@ pub async fn reply(
     }
     let key = format!("{CALLS}{}:{id}", caller.link);
     let _guard = app.gate.lock().await;
+    let ours = |c: &Value| {
+        c["client"] == caller.client.as_str() && c["instance"] == caller.instance.as_str()
+    };
+    // A stopped call takes one `late` reply: the text its harness had written before the
+    // client interrupted it. WebAgent shows it to the user, never to the model.
+    if input["late"] == true {
+        let mut call = db
+            .get(&key)
+            .await?
+            .filter(|c| ours(c) && matches!(c["state"].as_str(), Some("cancelled" | "interrupted")))
+            .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Call not stopped".into()))?;
+        let text: String = input["message"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .chars()
+            .take(LATE_TEXT_MAX_CHARS)
+            .collect();
+        call["state"] = json!("late");
+        call["text"] = json!(text);
+        db.put(&key, &call).await?;
+        return Ok(Json(json!({"accepted":true})));
+    }
     let call = db
         .get(&key)
         .await?
-        .filter(|c| {
-            c["state"] == "claimed"
-                && c["client"] == caller.client.as_str()
-                && c["instance"] == caller.instance.as_str()
-        })
+        .filter(|c| c["state"] == "claimed" && ours(c))
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Call not waiting for a reply".into()))?;
     let outcome = match error {
         Some(error) => {
@@ -1381,6 +1435,7 @@ mod body_tests {
                         route: Some("main".into()),
                         agent_id: "shared_default".into(),
                         cancel: tokio_util::sync::CancellationToken::new(),
+                        late: None,
                     })
                     .await
             }

@@ -267,6 +267,7 @@ pub(crate) async fn send_message(
     crate::wake::notify_account(&app, crate::wake::Kind::Run).await;
     Ok((StatusCode::ACCEPTED, Json(result)))
 }
+// doc: message-policy#stop
 /// True when a typed message is only a stop phrase such as "stop", "pause" or "hold on".
 fn stop_phrase(text: &str) -> bool {
     let text = text

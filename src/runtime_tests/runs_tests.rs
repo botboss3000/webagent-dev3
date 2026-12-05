@@ -712,12 +712,19 @@ async fn runtime_restart_resumes_model_once_but_preserves_intentional_stops() {
             "{action}"
         );
         let published = app.store.chat_snapshot(&sid).await.unwrap().0;
+        // The user's Stop keeps what the model had streamed as an "after the stop" bubble
+        // (chat only); no other stop does.
+        let after_stop = |row: &&Value| row["id"].as_str().unwrap_or("").starts_with("after_stop:");
         assert_eq!(
             published
                 .iter()
-                .filter(|row| row["role"] != "notice")
+                .filter(|row| row["role"] != "notice" && !after_stop(row))
                 .count(),
             1,
+            "{action}"
+        );
+        assert!(
+            published.iter().filter(after_stop).count() <= usize::from(action == "cancel"),
             "{action}"
         );
         if matches!(action, "restart" | "disabled") {

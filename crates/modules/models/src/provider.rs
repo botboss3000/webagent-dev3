@@ -67,6 +67,12 @@ impl ProviderId {
             Self::ClaudeBridge | Self::OpencodeBridge | Self::CodexBridge
         )
     }
+    /// Bridges whose client continues a fork as a copy of the original chat's harness session
+    /// (Claude Code copies its session file, Codex forks the thread), so a fork from the newest
+    /// reply keeps the cache. OpenCode forks only for summaries; a chat fork starts fresh.
+    pub fn bridge_session_copy(self) -> bool {
+        matches!(self, Self::ClaudeBridge | Self::CodexBridge)
+    }
     /// Installation-owned endpoints only. Client catalog payloads cannot override these.
     pub fn chat_endpoint(self) -> Option<&'static str> {
         match self {

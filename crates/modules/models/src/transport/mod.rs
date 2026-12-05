@@ -259,6 +259,9 @@ pub struct BridgeCall {
     /// The agent the call runs for: a route that lists agents answers only those.
     pub agent_id: String,
     pub cancel: CancellationToken,
+    /// Where the text a stopped call's harness had written goes, when its client sends it
+    /// after interrupting the harness (the run's stream of reply text).
+    pub late: Option<mpsc::Sender<String>>,
 }
 /// Storage identity of a bridge connection's link secret, which never leaves the server.
 pub fn bridge_link_id(secret: &str) -> String {

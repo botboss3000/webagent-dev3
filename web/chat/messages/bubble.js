@@ -41,6 +41,13 @@ export function createBubbleRow(message, { spec, how, paintSurface, host }) {
       : message.author_name || 'Message from another agent';
     bubble.prepend(Object.assign(document.createElement('span'), { className: 'notice-label', textContent: name }));
   }
+  // doc: message-policy#after-stop
+  if (how.label !== false && kind === 'after_stop') {
+    bubble.prepend(Object.assign(document.createElement('span'), {
+      className: 'notice-label',
+      textContent: message.after === 'undo' ? 'Completed after the undo request · not shown to the agent' : 'Completed after the stop request · not shown to the agent',
+    }));
+  }
   updateAdmission(bubble, message.admission);
   row.append(bubble);
   // The gutter and its actions come from the session this transcript belongs to.

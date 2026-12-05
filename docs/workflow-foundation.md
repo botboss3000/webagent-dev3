@@ -405,6 +405,9 @@ relay exports no conversation text, credentials, tool arguments or approval cont
 
 ## Durable followup queue
 
+How queued messages behave for the user (joining a run, Stop, Undo) is in
+[message-policy.md](message-policy.md).
+
 Encrypted user-owned followup_queue:<session> version-1 documents are the
 canonical bounded session ledger, including submissions, attachment references,
 review decisions, delivery choices, interruption target, batch membership and

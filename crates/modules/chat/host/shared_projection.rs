@@ -26,6 +26,10 @@ pub(crate) async fn messages(app: &App, rows: &mut [Value]) -> Result<()> {
                 .or_else(|| meta.get("kind"))
                 .cloned()
                 .unwrap_or(Value::Null);
+            // Text a stopped call wrote: "stop" or "undo", for the bubble's label.
+            if row["message_kind"] == "after_stop" {
+                row["after"] = meta["after"].clone();
+            }
             if row["message_kind"] == "participant_joined" {
                 row["role"] = json!("system");
             }

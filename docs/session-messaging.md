@@ -1,5 +1,8 @@
 # Native session messaging
 
+How a user's own messages, Stop, Undo and Fork behave is in
+[message-policy.md](message-policy.md).
+
 Agent Management exposes these native host tools. They reuse Rust session preparation,
 permission/approval checks and the durable follow-up queue; they are not HTTP
 loopback tools or executable ability plugins. Admission does not promise a
@@ -196,6 +199,6 @@ Evidence: build-jobs/checks/base-session-messaging-20261018/ includes
 release-commit.json, live-acceptance.json, acceptance-harness-corrections.json,
 stack-baseline-measurement.json, stack-repair-measurement.json and the immutable
 failed-job lineage. Original implementation remains closed; later documentation
-and Code Index review uses separate activity identities. No push is implied.
+review uses separate activity identities. No push is implied.
 
 Index: docs/index.md — update this doc's row there whenever you change it.

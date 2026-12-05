@@ -110,15 +110,15 @@ pub(crate) async fn background_processes(app: &App, sid: &str) -> Result<Vec<Val
     Ok(rows)
 }
 
-/// Stop everything `sid` runs: its runs, sub-agent runs, background tasks, automations and
-/// persistent resources. Records what was stopped so the next message tells the agent.
-pub(crate) async fn stop_session_work(
+/// Cancel `sid`'s active runs and its sub-agent runs, and its queued or running background
+/// tasks. With `keep_builds` a running broker job keeps building but goes quiet; returns those
+/// tasks' ids.
+async fn stop_runs_and_tasks(
     app: &App,
     sid: &str,
     request: &str,
     keep_builds: bool,
-) -> Result<(Vec<Value>, Vec<Value>), ApiError> {
-    let mut processes = background_processes(app, sid).await?;
+) -> Result<Vec<Value>, ApiError> {
     let mut runs: Vec<Value> = app
         .store
         .active_runs()
@@ -155,6 +155,58 @@ pub(crate) async fn stop_session_work(
             app.store.background_cas(&task, Some(revision)).await?;
         }
     }
+    Ok(quiet)
+}
+
+// doc: message-policy#stop-and-undo
+/// "Stop and undo": stop what keeps an undo from running (runs, sub-agent runs, background
+/// tasks; a broker job keeps building quietly) and end any run left in recovery review, whose
+/// interrupted write may or may not have happened. Automations, terminals and tunnels are left
+/// alone. Returns the quiet broker tasks, which the undo then no longer waits for.
+pub(crate) async fn stop_for_undo(
+    app: &App,
+    sid: &str,
+    request: &str,
+) -> Result<Vec<String>, ApiError> {
+    let quiet = stop_runs_and_tasks(app, sid, request, true).await?;
+    let recovering: Vec<Value> = app
+        .store
+        .active_runs()
+        .await?
+        .into_iter()
+        .filter(|run| run["session_id"] == sid && status(run) == "recovery")
+        .collect();
+    for run in recovering {
+        let Some(rid) = run["id"].as_str() else {
+            continue;
+        };
+        let _ = crate::command(
+            State(app.clone()),
+            Path((rid.to_owned(), "recovery".into())),
+            Json(
+                json!({"client_request_id":format!("undo-stop:{request}:{rid}"),
+                "decision":"abandon"}),
+            ),
+        )
+        .await;
+    }
+    Ok(quiet
+        .iter()
+        .filter_map(|id| id.as_str().map(str::to_owned))
+        .collect())
+}
+
+// doc: message-policy#stop
+/// Stop everything `sid` runs: its runs, sub-agent runs, background tasks, automations and
+/// persistent resources. Records what was stopped so the next message tells the agent.
+pub(crate) async fn stop_session_work(
+    app: &App,
+    sid: &str,
+    request: &str,
+    keep_builds: bool,
+) -> Result<(Vec<Value>, Vec<Value>), ApiError> {
+    let mut processes = background_processes(app, sid).await?;
+    let quiet = stop_runs_and_tasks(app, sid, request, keep_builds).await?;
     crate::modules::pause_session_automations(app, sid).await?;
     // The user's stop ends the conversation's work but not a broker job already running;
     // archiving or deleting the agent stops builds too.

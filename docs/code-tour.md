@@ -321,8 +321,7 @@ polls opt-in content-free repository notices without publishing assistant replie
 `api/administrator.rs` checks authenticated session ownership for private PNG artifacts
 and notices.
 
-Static worker dispatch loads only installed Administrator adapters. Code Index keeps
-its derived bounded index inside the isolated workspace; Git uses no-follow directory
+Static worker dispatch loads only installed Administrator adapters. Git uses no-follow directory
 descriptors and exact HEAD/review fences; PTYs retain observation sequences and
 bounded output. Seeding and fixed Cargo tasks run under `sandbox.py`; approved shell, Python and terminal commands can reach the live development checkout mounted at /live-checkout, including v3 and v2 source;
 trusted supervisors cancel descendants. Diagnostics profiles and preview authentication
@@ -375,7 +374,7 @@ An unregistered external editor is outside the registry, so the digest remains
 the final source-race fence.
 Computer Control and Program Screenshot remain excluded and unavailable. The
 eight selected Administrator abilities passed authenticated API acceptance: real
-workspace editing, Code Index, Git push and conflict handling, supervised
+workspace editing, Git push and conflict handling, supervised
 terminals, private browser artifacts, leased previews and protected image
 builds. Fixed V3 Workspace Cargo check and test passed on a stable source
 snapshot. Cargo tool output keeps the final 8 KiB so diagnostics remain visible
@@ -500,18 +499,6 @@ socket. Removal stops new capture; earlier archive reads remain ownership checke
 See `src/plugin_packages/diagnostics/README.md` for package lifecycle boundaries.
 
 Diagnostics config and archive now reside in the live plugin package. Core reads use fresh read-only connections to its archive; only the child initializes and writes it. Package absence never seeds new config or recreates storage.
-
-### Published and private Code Index
-
-`v3_build/host.py` stages the final merged source under the publication lock
-and runs the installed protected Code Index parser separately from Cargo.
-`v3_build/release.py` validates the source/index binding before atomically
-selecting an assets release. Both full and UI-only releases use that gate.
-`code_index/adapter.py` owns complete physical-line coverage, explicit parser
-limitations/exclusions, immutable published reads and immediate private scans.
-The authorized worker resolves the active release once for published reads
-and workspace seeding; a seed carries its matching private V3 projection.
-Published indexes are derived release metadata, not conversation storage.
 
 Session naming now reads session_naming from the mutable data-root
 config/prompts.json through src/session_naming/config.rs. Startup fills a missing

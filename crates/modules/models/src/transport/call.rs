@@ -529,6 +529,7 @@ impl Provider {
                         route,
                         agent_id,
                         cancel,
+                        late: Some(delta),
                     })
                     .await?;
                 super::deepseek::bridge_result(&reply)

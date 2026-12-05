@@ -623,6 +623,7 @@ pub(crate) async fn command(
         ));
     }
     match action.as_str() {
+        // doc: message-policy#stop
         "cancel" => {
             // Storage fences finished runs; report the race instead of a storage failure.
             if terminal(status(&run)) {

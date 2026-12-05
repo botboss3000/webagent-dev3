@@ -403,6 +403,47 @@ impl<
         Ok((usize::try_from(count)?, session != 0))
     }
 
+    // doc: message-policy#after-stop
+    /// Show the text a model call stopped by the user had written (streamed before the Stop,
+    /// or a bridge harness's reply sent after its client interrupted it) as its own chat bubble
+    /// labelled "Completed after the stop request", or "after the undo request" when an Undo
+    /// already removed the run's history. It is written to `chat` only: model context is built
+    /// from `interactions`, so the model never sees it.
+    pub async fn after_stop(&self, run: &Value, text: &str) -> Result<()> {
+        let text = text.trim();
+        let (Some(sid), Some(rid)) = (run["session_id"].as_str(), run["id"].as_str()) else {
+            return Ok(());
+        };
+        if text.is_empty() {
+            return Ok(());
+        }
+        let after = if run["history_removed"] == true {
+            "undo"
+        } else {
+            "stop"
+        };
+        let mut tx = self.pool.begin().await?;
+        let shown: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chat WHERE id LIKE ?")
+            .bind(format!("after_stop:{rid}:%"))
+            .fetch_one(&mut *tx)
+            .await?;
+        let id = format!("after_stop:{rid}:{}", shown + 1);
+        sqlx::query("INSERT INTO chat(id,session_id,run_id,role,content,created_at) VALUES(?,?,?,'assistant',?,strftime('%s','now'))")
+            .bind(&id)
+            .bind(sid)
+            .bind(rid)
+            .bind(self.records.encode_user_record(&json!(text))?)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+            .bind(format!("message_meta:{id}"))
+            .bind(self.records.encode_user_record(&json!({"message_kind":"after_stop","after":after}))?)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn recent_runs(&self, sid: Option<&str>) -> Result<Vec<Value>> {
         let rows = if let Some(sid) = sid {
             sqlx::query("SELECT d.value FROM run_index r JOIN docs d ON d.key='run_view:'||r.id WHERE r.session_id=? ORDER BY r.updated_at DESC LIMIT 100").bind(sid).fetch_all(self.pool).await?

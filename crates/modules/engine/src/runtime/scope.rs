@@ -63,6 +63,10 @@ impl<
     pub async fn newest_run_id(&self, sid: &str) -> Result<Option<String>> {
         self.repository().newest_run_id(sid).await
     }
+    /// Show what a call stopped by the user had written (see `Repository::after_stop`).
+    pub async fn after_stop(&self, run: &Value, text: &str) -> Result<()> {
+        self.repository().after_stop(run, text).await
+    }
     pub async fn last_other_run_at(&self, sid: &str, rid: &str) -> Result<Option<i64>> {
         self.repository().last_other_run_at(sid, rid).await
     }

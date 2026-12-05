@@ -3,12 +3,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryRequest {
     pub client_request_id: String,
     pub message_id: String,
     pub expected_last_seq: i64,
+    /// Undo only: stop what blocks the undo first ("Stop and undo").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stop: bool,
+    /// Set by the server after that stop: broker tasks left building quietly, which the undo
+    /// no longer waits for. Never read from a request.
+    #[serde(skip)]
+    pub quiet_tasks: Vec<String>,
 }
 
 // Update structured attachment identifiers without rewriting ordinary conversation prose.

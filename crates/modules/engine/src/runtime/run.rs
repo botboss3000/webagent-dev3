@@ -80,6 +80,11 @@ fn skills_in_history(input: &Value) -> std::collections::HashSet<String> {
 /// touching the session's context is planned; until it is built and validated, issue groups
 /// are still recorded but never prompted.
 const REVIEW_PROMPTS_ENABLED: bool = false;
+// doc: message-policy#after-stop
+/// How long a model call stopped by the user may still hand back what it had written.
+const AFTER_STOP_GRACE: Duration = Duration::from_secs(20);
+/// The most text of a stopped call kept for the "Completed after the stop request" bubble.
+const AFTER_STOP_MAX_BYTES: usize = 64 * 1024;
 
 /// Add `request` to the newest result of `tool` in the run's history, as `review_request`.
 /// False when there is no such result to carry it.
@@ -1340,6 +1345,22 @@ impl<
     }
     // Process shutdown is not an intentional run stop. Keep the claimed checkpoint
     // recoverable; startup owns access checks, safe-read retry and uncertain writes.
+    /// Whether the user's Stop cancelled run `id`. The Stop request cancels the run's token
+    /// before it saves the run, so the saved mark may follow by a moment.
+    async fn stopped_by_user(app: &Self, id: &str) -> bool {
+        for _ in 0..10 {
+            if let Ok(run) = app.run(id).await {
+                if run["stopped_by"] == "user" {
+                    return true;
+                }
+                if status(&run) != "running" {
+                    return false;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        false
+    }
     pub async fn preserve_restart_interruption(app: &Self, run: &mut Value) -> Result<bool> {
         let draining = !app.ready.load(std::sync::atomic::Ordering::Acquire);
         if !(app.stop.is_cancelled() || draining)
@@ -3291,7 +3312,7 @@ impl<
                     super::cache_estimate::history_change(
                         stored,
                         selection.provider.is_bridge(),
-                        selection.provider.bridge_forks(),
+                        selection.provider.bridge_session_copy(),
                     )
                 }) {
                     warmth = lost;
@@ -3968,8 +3989,8 @@ impl<
                         .sum();
                     run["phase"] = json!("compacting");
                     // Why the cache was lost (idle, switch, fork, undo): the chat says it.
-                    let cache_lost = (fold_reason == "cache_lost")
-                        .then(|| run["cache_lost"]["reason"].clone());
+                    let cache_lost =
+                        (fold_reason == "cache_lost").then(|| run["cache_lost"]["reason"].clone());
                     compaction_activity(
                         &mut run,
                         format!("{compaction_step}:call"),
@@ -4794,9 +4815,17 @@ impl<
                 // Ownership/generation checks below load their own authoritative run.
 
                 let (sender, mut receiver) = tokio::sync::mpsc::channel::<String>(32);
-                // Provider fragments remain private; only a final chat row is streamed.
-                let collector =
-                    tokio::spawn(async move { while receiver.recv().await.is_some() {} });
+                // Provider fragments remain private; only a final chat row is streamed. Their
+                // text is kept (bounded) so a stopped call can show what it had written.
+                let collector = tokio::spawn(async move {
+                    let mut text = String::new();
+                    while let Some(fragment) = receiver.recv().await {
+                        if text.len() + fragment.len() <= AFTER_STOP_MAX_BYTES {
+                            text.push_str(&fragment);
+                        }
+                    }
+                    text
+                });
 
                 // First poll initiates local dispatch while holding the same gate as shutoff.
                 let dispatch_guard = app.handles.gate.lock().await;
@@ -4984,7 +5013,15 @@ impl<
                     loop {
                         tokio::select! {
                             biased;
-                            _=cancel.cancelled()=>break Err(anyhow!("Execution cancelled")),
+                            _=cancel.cancelled()=>{
+                                // The user's Stop: give the call a moment to hand back what it
+                                // had written (a bridge client posts its harness's text after
+                                // interrupting it). A shutdown or restart does not wait.
+                                if Self::stopped_by_user(&app, &id).await {
+                                    let _ = tokio::time::timeout(AFTER_STOP_GRACE, &mut completion).await;
+                                }
+                                break Err(anyhow!("Execution cancelled"));
+                            }
                             r=&mut completion=>break r,
                             _=tokio::time::sleep(Duration::from_millis(250))=>{
                                 if app.message_forced(&steer_probe).await.unwrap_or(false) {
@@ -4996,10 +5033,13 @@ impl<
                     }
                 };
                 drop(completion);
-                let _ = collector.await;
+                let written = collector.await.unwrap_or_default();
                 let _guard = app.handles.gate.lock().await;
                 let mut run = app.run(&id).await?;
                 if run["generation"] != generation || status(&run) != "running" {
+                    if response.is_err() && cancel.is_cancelled() && run["stopped_by"] == "user" {
+                        app.store.after_stop(&run, &written).await?;
+                    }
                     return Ok(());
                 }
                 let model_authorized = app.run_model_authorized(&run).await;

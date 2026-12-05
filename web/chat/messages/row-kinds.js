@@ -6,6 +6,8 @@
 //   system             role "system": a one-line status
 //   agent_message      another agent's message: a bubble labelled with its sender
 //   operator           an agent operator's message: a bubble labelled "(Agent Operator)"
+//   after_stop         text a stopped reply wrote after the Stop (or Undo): a labelled bubble the
+//                      agent never sees
 //   user / assistant   ordinary bubbles
 export const KINDS = {
   background_update: { render: 'activity', max_rows: 20 },
@@ -13,6 +15,7 @@ export const KINDS = {
   system: { render: 'line' },
   agent_message: { render: 'bubble', label: true },
   operator: { render: 'bubble', label: true },
+  after_stop: { render: 'bubble', label: true },
   user: { render: 'bubble' },
   assistant: { render: 'bubble' },
 };
@@ -24,6 +27,7 @@ export function kindOf(message) {
   if (message.message_kind === 'agent_message' && Array.isArray(message.platform_notice?.notices) && message.platform_notice.notices.length) return 'background_update';
   if (message.message_kind === 'agent_message') return 'agent_message';
   if (message.message_kind === 'operator') return 'operator';
+  if (message.message_kind === 'after_stop') return 'after_stop';
   return message.role === 'user' ? 'user' : 'assistant';
 }
 

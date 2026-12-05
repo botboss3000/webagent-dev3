@@ -1,11 +1,13 @@
 // Undo and fork from a message (the gutter's two history actions). Undo rewinds the conversation
 // to before the message, after the viewer confirms, and returns its text to the composer; fork
-// copies the conversation up to the message into a new session and opens it. Each request carries
+// copies the conversation up to the message into a new session and opens it. While work runs, or
+// when the server refuses an undo because of it, the confirmation becomes "Stop and undo" and the
+// request asks the server to stop that work first. Each request carries
 // the transcript's newest seq and a durable key, so a repeated press or a retry after a lost
 // answer cannot act twice or on a changed history.
 import { confirmUndo } from '../gutter/confirm-undo.js';
 
-export function createHistoryActions({ client, keys, composer, getSession, getLastSeq, reopen, openSession, note }) {
+export function createHistoryActions({ client, keys, composer, getSession, getLastSeq, reopen, openSession, note, isBusy = () => false }) {
   const pendingByAction = new Map();
   let busy = false;
   const input = () => composer.querySelector('.composer-input');
@@ -22,20 +24,37 @@ export function createHistoryActions({ client, keys, composer, getSession, getLa
     busy = true;
     const actionKey = `${sid}:${kind}:${message.id}`;
     try {
-      const choice = kind === 'undo' ? await confirmUndo(!!draft.trim()) : null;
+      let stop = kind === 'undo' && isBusy();
+      let choice = kind === 'undo' ? await confirmUndo(!!draft.trim(), { stop }) : null;
       if (kind === 'undo' && choice === null) return;
       if (sid !== getSession()) return;
-      let pending = pendingByAction.get(actionKey);
-      if (!pending) {
+      const prepare = () => {
         const last = getLastSeq();
-        const receipt = `history:${sid}:${kind}:${message.id}:${last}`;
-        pending = { receipt, body: { message_id: message.id, expected_last_seq: last, client_request_id: keys.keyId(receipt) }, result: null, applied: false };
-        pendingByAction.set(actionKey, pending);
-      }
+        const receipt = `history:${sid}:${kind}:${message.id}:${last}${stop ? ':stop' : ''}`;
+        const body = { message_id: message.id, expected_last_seq: last, client_request_id: keys.keyId(receipt) };
+        if (stop) body.stop = true;
+        const fresh = { receipt, body, result: null, applied: false };
+        pendingByAction.set(actionKey, fresh);
+        return fresh;
+      };
+      let pending = pendingByAction.get(actionKey) || prepare();
       const execute = () => client[kind](sid, pending.body);
-      if (!pending.result) {
+      const attempt = async () => {
         // A lost answer is retried once with the same key; the server replays its receipt.
         try { pending.result = await execute(); } catch (error) { if (error.status) throw error; pending.result = await execute(); }
+      };
+      if (!pending.result) {
+        try { await attempt(); } catch (error) {
+          // Refused because work is still running: offer to stop it, then undo.
+          if (kind !== 'undo' || pending.body.stop || error.status !== 409 || !/^Resolve the existing run/.test(error.message || '')) throw error;
+          keys.forgetKey(pending.receipt);
+          stop = true;
+          choice = await confirmUndo(!!draft.trim(), { stop, blocked: 'Something is still running in this chat.' });
+          if (choice === null) { pendingByAction.delete(actionKey); return; }
+          if (sid !== getSession()) return;
+          pending = prepare();
+          await attempt();
+        }
       }
       const data = pending.result;
       if (sid !== getSession()) return;

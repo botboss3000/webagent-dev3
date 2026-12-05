@@ -440,6 +440,7 @@ pub(crate) async fn execute(
             client_request_id: stable_id("agent-fork", &json!([rid, pending["call_id"]])),
             message_id: b["fork_message_id"].as_str().unwrap_or("").to_owned(),
             expected_last_seq: app.store.chat_snapshot(sid).await?.1,
+            ..Default::default()
         };
         let max = app
             .store

@@ -1098,6 +1098,7 @@ fn open_work(section: &Section) -> bool {
     waiting(section.status) || section.steps.iter().any(|step| waiting(step.status))
 }
 
+// doc: message-policy#task-list
 /// The list a fork starts from or an undo restores, from `list` as it stood at that point:
 /// labels `known` no longer holds are dropped, and each section with work still open gets
 /// `note` (the work may have gone on elsewhere, so it is checked before it is redone).

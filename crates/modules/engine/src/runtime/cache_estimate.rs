@@ -202,20 +202,22 @@ pub fn stored_warmth(stored: &Value, model: &str, now: u64, timeout: Duration) -
     }
 }
 
+// doc: message-policy#cache
 /// After a Fork or Undo (the chat module adds `history_change` to the stored record): the
 /// cache is lost (`fork`, `undo`) when the rewritten history cannot reuse it, else `None` and
 /// the record's call decides as usual. A rebuilt summary changes the request's beginning;
 /// a bridge reuses its harness session only for a fork from the newest reply on a harness
-/// that can fork (any other move starts a fresh harness session). API and subscription
+/// whose client copies the session (`ProviderId::bridge_session_copy`: Claude Code, Codex);
+/// any other move starts a fresh harness session. API and subscription
 /// requests keep their cached beginning.
-pub fn history_change(stored: &Value, bridge: bool, bridge_forks: bool) -> Option<Warmth> {
+pub fn history_change(stored: &Value, bridge: bool, session_copy: bool) -> Option<Warmth> {
     let change = match stored["history_change"].as_str()? {
         "fork" => "fork",
         "undo" => "undo",
         _ => return None,
     };
     let carries = stored["checkpoint_reset"] != true
-        && (!bridge || (change == "fork" && stored["at_latest"] == true && bridge_forks));
+        && (!bridge || (change == "fork" && stored["at_latest"] == true && session_copy));
     (!carries).then_some(Warmth::Lost(change))
 }
 

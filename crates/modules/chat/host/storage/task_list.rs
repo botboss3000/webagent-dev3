@@ -480,6 +480,7 @@ impl Store {
         Ok(output)
     }
 
+    // doc: message-policy#task-list
     /// Fork and Undo, inside their transaction: session `to` gets the task list session `from`
     /// had at chat seq `seq` (a revision made before the at_seq stamp counts by its time, at or
     /// before `at`). Requests keep only the messages `messages` maps (renamed for a fork), or

@@ -249,6 +249,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const lastSeq = () => client.lastSeq(session.id) || Math.max(0, ...[...transcript.querySelectorAll('#chat-messages-inner > [data-seq]')].map((row) => Number(row.dataset.seq) || 0));
   surface.chatHistory = createHistoryActions({
     client, keys, composer, getSession: () => session.id, getLastSeq: lastSeq, note,
+    isBusy: () => [...runs.values()].some((status) => ACTIVE.has(status) || status === 'recovery'),
     reopen: openClient,
     openSession: async (id) => { const data = await request(`/sessions/${encodeURIComponent(id)}?view=summary`); await surface.attachChat({ ...(data.session || {}), id }); },
   });

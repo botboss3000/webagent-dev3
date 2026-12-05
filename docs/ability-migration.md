@@ -25,7 +25,6 @@ migration does not deploy or activate new functionality.
 
 ### Administrator
 
-- `code_index`: ability; pending. Adapt independently in a later functional wave.
 - `codebase_admin`: ability; ready. Preserve existing v3 adapter.
 - `computer_control`: ability; pending. Adapt independently in a later functional wave.
 - `diagnostics`: ability; pending. Adapt independently in a later functional wave.

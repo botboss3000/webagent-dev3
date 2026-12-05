@@ -3,7 +3,8 @@
 What WebAgent v3 does when a model call fails, when a bridge model's client is offline, when a
 tool call is cut off, and when the app's processes restart. Each section says what happens, what
 the user sees, and which setting controls it. Settings marked "live" are read from their file on
-every use, so editing them needs no rebuild.
+every use, so editing them needs no rebuild. Stop, Undo, Stop and undo, Fork and messages sent
+during a run are described in [message-policy.md](message-policy.md).
 
 ## 1. When a model call fails
 

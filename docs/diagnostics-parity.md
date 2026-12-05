@@ -19,7 +19,7 @@ category statistics and owner-scoped purge should have authenticated acceptance.
 
 Port V2 filtered search/statistics into a V3 diagnostics page with process health,
 latest failed assembly distinct from last success, private snapshot access and
-explicit incomplete/dropped evidence. Check the V3 route and Code Index contracts.
+explicit incomplete/dropped evidence. Check the V3 route contracts.
 Avoid text-log mirrors unless a measured operational need justifies duplication.
 Global server/HTTP records require verified fixed-admin attribution; do not capture
 unattributed public traffic just to reproduce V2's wider global recorder.

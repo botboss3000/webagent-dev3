@@ -278,14 +278,15 @@ with its reason (`idle`, `switch`, `fork`, `undo` or `tools`).
 record starts as a copy of its original's). The next call treats the cache as lost
 (`fork`/`undo`, then the fold and reorder above) when it cannot carry over: a summary had to
 be rebuilt (Undo past it, or a fork before it), or the model is a bridge, unless it is a
-fork from the newest reply on a harness that can fork (Claude Code, OpenCode, Codex), whose
-client forks the original's harness session. Otherwise the usual idle and switch rules
+fork from the newest reply on a harness whose client copies the session (Claude Code,
+Codex). Otherwise the usual idle and switch rules
 decide: API and subscription requests keep their beginning, and a fork shares its
 original's subscription `prompt_cache_key`. A fork keeps its original's mode, model choice
 and summary (when the fork point is after it); Undo keeps a summary that ends before the
 undone turn, drops the keep-alive copy, and both take the task list as it stood at their
 point (revisions carry `at_seq`), noting open work as carried over. The Compaction row
-names the reason.
+names the reason. The full rules, with what Undo keeps and deletes, are in
+[message-policy.md](message-policy.md).
 
 **What the tool definitions depend on.** The tool list sent with each call is every
 installed tool of an ability that is not Off, minus tools switched Off, abilities removed

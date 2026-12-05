@@ -1123,7 +1123,43 @@ def harness_failure(errors, returncode, stderr):
 
 
 class Stopped(Exception):
-    """WebAgent stopped the call; it wants no reply."""
+    """WebAgent stopped the call; it wants no ordinary reply. `text` is what the harness had written
+    before it was interrupted, sent as a `late` reply that WebAgent shows the user, never the model."""
+
+    def __init__(self, text=""):
+        super().__init__("stopped")
+        self.text = text
+
+
+LATE_TEXT_CHARS = 16000
+
+
+# doc: message-policy#after-stop
+def stopped_text(stdout, kind):
+    """The reply text an interrupted harness had printed (`kind` "claude" stream-json or "codex"
+    exec --json), plus the tool calls it asked for, which WebAgent never ran."""
+    texts, tools = [], []
+    for line in (stdout or "").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if kind == "claude" and event.get("type") == "assistant":
+            for block in (event.get("message") or {}).get("content") or []:
+                if isinstance(block, dict) and block.get("type") == "text" and block.get("text"):
+                    texts.append(block["text"])
+                elif isinstance(block, dict) and block.get("type") == "tool_use":
+                    tools.append(str(block.get("name") or "tool"))
+        elif kind == "codex" and event.get("type") == "item.completed":
+            item = event.get("item") or {}
+            if item.get("type") == "agent_message" and item.get("text"):
+                texts.append(item["text"])
+    text = "\n\n".join(texts)
+    if tools:
+        text += ("\n\n" if text else "") + "Tool calls it asked for (not run): " + ", ".join(tools)
+    return text[:LATE_TEXT_CHARS]
 
 
 def interrupt(process, grace=None):
@@ -2052,9 +2088,10 @@ def fork_opencode(call):
         delete_opencode_session(forked, work, server)
 
 
-def check_stopped():
+def check_stopped(text=lambda: ""):
+    """Raise Stopped when WebAgent stopped this call; `text` gives what the harness had written."""
     if getattr(CURRENT, "call", None) in STOPPED:
-        raise Stopped()
+        raise Stopped(text())
 
 
 def heartbeat(call, done, pairing=None):
@@ -2099,8 +2136,19 @@ def answer(call):
             harness(call, folder, state, delta)
         finally:
             busy(call.get("session"), -1)
-    except Stopped:
-        print(f"{call['id']}: stopped; no reply sent", file=sys.stderr)
+    except Stopped as stop:
+        if stop.text and call["id"] not in GONE:
+            # WebAgent shows this to the user under "Completed after the stop request"; an older
+            # server refuses it, which changes nothing.
+            try:
+                post("/api/v3/harness-bridge/reply", {"id": call["id"], "late": True,
+                                                       "message": {"role": "assistant", "content": stop.text}},
+                     pairing=pairing_of(call))
+                print(f"{call['id']}: stopped; sent the {len(stop.text)} characters it had written", file=sys.stderr)
+            except (Gone, Transient):
+                print(f"{call['id']}: stopped; its written text was not taken", file=sys.stderr)
+        else:
+            print(f"{call['id']}: stopped; no reply sent", file=sys.stderr)
     except (Exception, SystemExit) as error:
         detail = str(error)[:300] or type(error).__name__
         # The journal gets the kind of failure only; its text (which may quote a chat) goes to WebAgent.
@@ -2152,7 +2200,7 @@ def run_claude(command, prompt, folder):
     except subprocess.TimeoutExpired:
         interrupt(process)
         stdout, stderr = process.communicate()
-    check_stopped()
+    check_stopped(lambda: stopped_text(stdout, "claude"))
     output = None
     for line in stdout.splitlines():
         try:
@@ -2583,7 +2631,7 @@ def run_codex(command, prompt, folder):
     except subprocess.TimeoutExpired:
         interrupt(process)
         stdout, stderr = process.communicate()
-    check_stopped()
+    check_stopped(lambda: stopped_text(stdout, "codex"))
     thread, texts, usage, errors = None, [], {}, []
     for line in stdout.splitlines():
         try:
@@ -3046,6 +3094,15 @@ def cmd_auto(session):
 
 def selftest():
     assert 25 < POLL_TIMEOUT + 2 < 60
+    # An interrupted harness's text, and the tool calls it asked for, go back as a late reply.
+    printed = "\n".join(json.dumps(e) for e in [
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Half"},
+                                                      {"type": "tool_use", "name": "file_write"}]}},
+        {"type": "system"}]) + "\nnot json"
+    assert stopped_text(printed, "claude") == "Half\n\nTool calls it asked for (not run): file_write"
+    assert stopped_text(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "Done"}}),
+                        "codex") == "Done"
+    assert stopped_text("", "claude") == ""
     folder = Path(tempfile.mkdtemp(prefix="harness-bridge-selftest-"))  # fresh: earlier runs leave state
     global SESSIONS
     SESSIONS = folder

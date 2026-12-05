@@ -151,6 +151,7 @@ impl<
             .collect();
         Ok((!waiting.is_empty()).then(|| waiting.iter().any(|e| e["send_now"] == true)))
     }
+    // doc: message-policy#sending
     pub async fn apply_steering(&self, run: &mut Value) -> Result<bool> {
         if run["parked"] == true {
             return Ok(false);
