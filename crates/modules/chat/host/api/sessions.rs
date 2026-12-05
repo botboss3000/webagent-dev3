@@ -205,10 +205,8 @@ pub(crate) async fn create_session(State(app): State<App>, Json(body): Json<Valu
     // pile up against the chat limit. `reuse_draft` is no longer read (older clients still
     // send it). A new `client_request_id` therefore returns the same draft until it has a
     // message; a named chat or a requested privacy still starts a new one.
-    let callback_prepared = crate::api::notifications::session_callbacks::prepare(
-        &app,
-        body.get("callback"),
-    )?;
+    let callback_prepared =
+        crate::api::notifications::session_callbacks::prepare(&app, body.get("callback"))?;
     let draft_reuse = callback_prepared.is_none()
         && unnamed
         && body.get("expected_conversation_privacy").is_none();
@@ -255,9 +253,12 @@ pub(crate) async fn create_session(State(app): State<App>, Json(body): Json<Valu
         let session_id = result["id"]
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("Session creation result has no id"))?;
-        result["callback"] =
-            crate::api::notifications::session_callbacks::create(&app, session_id, &callback_prepared)
-                .await?;
+        result["callback"] = crate::api::notifications::session_callbacks::create(
+            &app,
+            session_id,
+            &callback_prepared,
+        )
+        .await?;
     }
     Ok(Json(result))
 }
@@ -550,9 +551,16 @@ pub(crate) async fn snapshot_query(
         ));
     }
     let tail = args.tail == Some(1);
+    // A reader behind by recorded undos drops its messages from `cut` on and is sent the rest
+    // as a delta; any other revision mismatch is the full (or tail) read.
+    let cut = args
+        .since
+        .and(args.history_revision)
+        .and_then(|held| webagent_chat::history::history_cut(&_session, held));
     let delta = args
         .since
-        .filter(|_| args.history_revision == Some(history_revision));
+        .filter(|_| args.history_revision == Some(history_revision))
+        .or_else(|| Some(args.since?.min(cut?.saturating_sub(1))));
     let (mut messages, last_seq) = match delta {
         Some(since) => {
             app.store
@@ -577,7 +585,9 @@ pub(crate) async fn snapshot_query(
     let (runs, runs_delta, run_cursor, run_window) = snapshot_runs(
         &app,
         &id,
-        args.runs_after.as_deref().filter(|_| delta.is_some()),
+        args.runs_after
+            .as_deref()
+            .filter(|_| delta.is_some() && cut.is_none()),
     )
     .await?;
     let components = app.store.base_chat_components(&id).await?;
@@ -607,6 +617,9 @@ pub(crate) async fn snapshot_query(
     // Only a tail reader is told where the history starts; every other answer is unchanged.
     if tail {
         body["first_seq"] = json!(app.store.chat_first_seq(&id).await?);
+    }
+    if let Some(cut) = cut {
+        body["history_cut"] = json!(cut);
     }
     Ok(Json(body))
 }

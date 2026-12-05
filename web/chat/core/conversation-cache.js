@@ -212,12 +212,14 @@ export async function forgetActivity(user, id) {
 
 /**
  * Merges a delta snapshot into cached messages: cached messages older than the delta stay,
- * the delta's (newer and recently changed) messages replace or follow them.
+ * the delta's (newer and recently changed) messages replace or follow them. After an undo the
+ * answer's `history_cut` names the first removed message: cached messages from it on go.
  */
 export function mergeDelta(cachedMessages, data) {
   if (!data?.delta) return data?.messages || [];
   const fresh = data.messages || [];
-  const first = fresh.length ? Math.min(...fresh.map(message => message.seq)) : Infinity;
+  const cut = Number.isSafeInteger(data.history_cut) ? data.history_cut : Infinity;
+  const first = Math.min(cut, ...fresh.map(message => message.seq));
   const ids = new Set(fresh.map(message => message.id));
   return [...cachedMessages.filter(message => message.seq < first && !ids.has(message.id)), ...fresh]
     .sort((a, b) => a.seq - b.seq);

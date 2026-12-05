@@ -398,6 +398,31 @@ async fn delta_snapshot_sends_new_and_recent_messages_only_for_the_held_revision
         .unwrap();
     assert_eq!(body["delta"], false);
     assert_eq!(body["messages"].as_array().unwrap().len(), 8);
+    assert!(body.get("history_cut").is_none());
+    // After an undo that recorded its cut, a reader at the earlier revision gets a delta that
+    // names the first removed message; without the record it gets the full read.
+    let session_key = key("session", &sid);
+    let mut session = app.store.get(&session_key).await.unwrap().unwrap();
+    session["history_revision"] = json!(revision + 1);
+    app.store.put(&session_key, &session).await.unwrap();
+    let behind = || SnapshotArgs {
+        since: Some(last),
+        history_revision: Some(revision),
+        ..SnapshotArgs::default()
+    };
+    let Json(body) = snapshot_query(State(app.clone()), Path(sid.clone()), Query(behind()))
+        .await
+        .unwrap();
+    assert_eq!(body["delta"], false);
+    assert!(body.get("history_cut").is_none());
+    session["history_cuts"] = json!([{"revision":revision + 1,"seq":all_seqs[5]}]);
+    app.store.put(&session_key, &session).await.unwrap();
+    let Json(body) = snapshot_query(State(app.clone()), Path(sid.clone()), Query(behind()))
+        .await
+        .unwrap();
+    assert_eq!(body["delta"], true);
+    assert_eq!(body["history_cut"], all_seqs[5]);
+    assert!(seqs(body["messages"].as_array().unwrap()).contains(&all_seqs[5]));
 }
 
 /// One authenticated GET through the app router: status and JSON body (null when not JSON).

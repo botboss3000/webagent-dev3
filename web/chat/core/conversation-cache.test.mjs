@@ -17,6 +17,17 @@ test('a full snapshot replaces the cache, and an empty delta keeps it', () => {
   assert.deepEqual(mergeDelta(cached, {delta: true, messages: []}).map(m => m.seq), [1, 2]);
 });
 
+test('after an undo the cached messages from the cut go, even when nothing replaced them', () => {
+  const cached = [1, 2, 3, 4, 5, 6].map(seq => message(seq));
+  // Messages 4..6 were undone and a new message 4 was written since.
+  const replaced = mergeDelta(cached, {delta: true, history_cut: 4, messages: [message(3), message(4, 'new')]});
+  assert.deepEqual(replaced.map(m => m.seq), [1, 2, 3, 4]);
+  assert.equal(replaced.find(m => m.seq === 4).text, 'new');
+  // Undo of the newest messages with nothing new: the delta resends only the newest kept ones.
+  const trimmed = mergeDelta(cached, {delta: true, history_cut: 5, messages: [message(3), message(4)]});
+  assert.deepEqual(trimmed.map(m => m.seq), [1, 2, 3, 4]);
+});
+
 test('without IndexedDB the cache is a quiet no-op', async () => {
   assert.equal(globalThis.indexedDB, undefined);
   await saveConversation('u', 's', {history_revision: 0, last_seq: 1, messages: []});

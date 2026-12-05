@@ -245,6 +245,7 @@ pub async fn prepare_session_document<C: RecordCodec>(
             // A pre-Undo snapshot must not restore the discarded compaction context.
             for field in [
                 "history_revision",
+                "history_cuts",
                 "checkpoint_input",
                 "checkpoint_through",
                 "tool_context_state",

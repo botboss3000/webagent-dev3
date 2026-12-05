@@ -677,6 +677,8 @@ impl Store {
                 .unwrap_or(0)
                 .checked_add(1)
                 .ok_or_else(|| anyhow!("History revision exhausted"))?);
+            // A reader holding the earlier revision then catches up from this message alone.
+            webagent_chat::history::record_history_cut(&mut session, target_seq);
             session["metadata_revision"] = json!(session["metadata_revision"]
                 .as_u64()
                 .unwrap_or(0)
@@ -1081,9 +1083,14 @@ mod tests {
         );
         let session = store.get("session:s").await.unwrap().unwrap();
         assert_eq!(session["history_revision"], 1);
+        // The undo records where it cut, for readers still holding revision 0.
+        let cuts = session["history_cuts"].clone();
+        assert_eq!(cuts[0]["revision"], 1);
+        assert!(webagent_chat::history::history_cut(&session, 0).is_some());
         store.put("session:s", &stale).await.unwrap();
         let session = store.get("session:s").await.unwrap().unwrap();
         assert_eq!(session["history_revision"], 1);
+        assert_eq!(session["history_cuts"], cuts);
         assert_eq!(session["checkpoint_through"], 0);
         assert_eq!(store.context("s").await.unwrap().len(), 2);
     }
