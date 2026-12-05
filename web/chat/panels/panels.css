@@ -1,7 +1,7 @@
 /* Approval, recovery and agent-presented panels: the old chat's card rules (web/chat/chat.css,
    .chat-action and .v3-reply rules), with the old #chat-panel #chat-input-area prefixes dropped.
    Every panel is drawn on the same .chat-action card (chat/panels/panels.js). */
-#chat-above-pill:not(.visible):not(:has(.chat-action:not([hidden]))):not(:has(#chat-allowance-hint:not([hidden]))):not(:has(#chat-privacy-notice:not([hidden]))){display:none}
+#chat-above-pill:not(.visible):not(:has(.chat-action:not([hidden]))):not(:has(#chat-allowance-hint:not([hidden]))):not(:has(#chat-privacy-notice:not([hidden]))):not(:has(.chat-staged-files .chat-preview-item)){display:none}
 .chat-band-hint{margin:2px 12px;font-size:12px;line-height:1.4;color:var(--fg-3);text-align:center}
 #chat-action-panel{padding:0 4px}
 .chat-action{position:relative;box-sizing:border-box;width:min(100%,420px);max-width:min(100%,var(--chat-pill-current-width,var(--chat-pill-width,500px)));margin:6px auto;padding:14px 16px 12px;border:var(--border-width) solid var(--border-soft,var(--border));border-radius:16px;background:var(--bg-elev);color:var(--fg-2);box-shadow:0 6px 20px color-mix(in oklab,black 22%,transparent);font-size:13px;line-height:1.5;text-align:left;overflow-wrap:anywhere}

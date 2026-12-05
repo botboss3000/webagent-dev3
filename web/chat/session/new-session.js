@@ -1,17 +1,18 @@
 // An agent with no open session yet (no Main Chat): the first send creates one. The typed text
 // is kept as the new session's draft, the chat attaches to the session, and the draft is sent.
+// Files picked with + create it the same way; they are then staged in its composer, not sent.
 import { createChatClient } from '../core/client.js';
 import { enterSubmits } from '../core/composer-enter.js';
 import { saveDraft } from '../core/composer-draft.js';
 
-/** Arms `surface` to create a session on first send; returns the disarm function. */
+/** Arms `surface` to create a session on first send or attach; returns the disarm function. */
 export function armNewSession({ surface, composer, agentId, request, attach, note }) {
   const client = createChatClient({ request, note, createStream: () => ({ addEventListener() {}, close() {} }) });
   let creating = false;
-  async function create() {
+  async function create(files = []) {
     const field = composer.querySelector('.composer-input');
     const text = field?.value.trim() || '';
-    if (!text || creating) return;
+    if ((!text && !files.length) || creating) return;
     creating = true;
     try {
       const summary = await request(`/agents/${encodeURIComponent(agentId)}/access-summary`);
@@ -22,7 +23,9 @@ export function armNewSession({ surface, composer, agentId, request, attach, not
       field.value = '';
       field.dispatchEvent(new Event('input', { bubbles: true }));
       await attach(item);
-      await surface.chatControl?.send();
+      // The attached session's staging (chat/session/attachments.js) now listens on the surface.
+      if (files.length) surface.dispatchEvent(new CustomEvent('chat:attach-files', { detail: { files } }));
+      else await surface.chatControl?.send();
     } catch (error) {
       note(error.message);
     } finally { creating = false; }
@@ -34,7 +37,13 @@ export function armNewSession({ surface, composer, agentId, request, attach, not
     event.preventDefault();
     void create();
   };
+  const onFiles = (event) => { if (event.detail?.files?.length) void create([...event.detail.files]); };
   composer.addEventListener('click', onClick);
   composer.addEventListener('keydown', onKey);
-  return () => { composer.removeEventListener('click', onClick); composer.removeEventListener('keydown', onKey); };
+  surface.addEventListener('chat:attach-files', onFiles);
+  return () => {
+    composer.removeEventListener('click', onClick);
+    composer.removeEventListener('keydown', onKey);
+    surface.removeEventListener('chat:attach-files', onFiles);
+  };
 }
