@@ -44,6 +44,25 @@ export function pushBackHandler(handler) {
   };
 }
 
+// Esc on a keyboard closes the newest open surface the way a phone's back press does; with
+// nothing open it does nothing, so it never leaves the page.
+let layersAtEscape = 0;
+
+/** The shell installs this once: Esc presses back for the newest claimed surface. */
+export function installEscapeClose(target = window) {
+  target.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') layersAtEscape = layers.length;
+  }, true);
+  target.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    // A surface that answered this Esc itself already dropped its layer: one press closes one surface.
+    if (!layers.length || layers.length < layersAtEscape) return;
+    event.preventDefault();
+    history.back();
+  });
+}
+
 /** The shell's single popstate listener asks this first; true means a surface consumed the press. */
 export function consumeBack() {
   if (selfPops > 0) {

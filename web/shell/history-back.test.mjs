@@ -20,7 +20,7 @@ globalThis.history = {
 };
 globalThis.location = { href: 'https://example.test/web/index.html' };
 
-const { pushBackHandler, consumeBack } = await import('./history-back.js');
+const { pushBackHandler, consumeBack, installEscapeClose } = await import('./history-back.js');
 
 assert.equal(consumeBack(), false, 'an unclaimed press falls through to the shell');
 
@@ -45,4 +45,48 @@ releaseOwn();
 assert.equal(index, claimed - 1, 'closing the surface pops its own entry');
 assert.equal(consumeBack(), true, 'the shell swallows the pop it caused itself');
 
-console.log('history-back: claimed, unclaimed and self-pop cases passed');
+// Esc: the capture listener runs first, then any surface's own handler, then the bubble listener.
+const listeners = [];
+installEscapeClose({ addEventListener: (type, fn, capture) => listeners.push({ type, fn, capture: Boolean(capture) }) });
+const press = (init = {}, own = null) => {
+  const event = { key: 'Escape', defaultPrevented: false, isComposing: false, repeat: false,
+    altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, ...init,
+    preventDefault() { this.defaultPrevented = true; } };
+  for (const l of listeners) if (l.capture) l.fn(event);
+  own?.(event);
+  for (const l of listeners) if (!l.capture) l.fn(event);
+  return event;
+};
+
+const idle = index;
+assert.equal(press().defaultPrevented, false, 'Esc with nothing open is left alone');
+assert.equal(index, idle, 'Esc with nothing open never goes back a page');
+
+const shut = [];
+pushBackHandler(() => { shut.push('lower'); return true; });
+pushBackHandler(() => { shut.push('upper'); return true; });
+const open = index;
+assert.equal(press().defaultPrevented, true, 'Esc with a surface open is handled');
+assert.equal(index, open - 1, 'Esc presses back once');
+assert.equal(consumeBack(), true, 'the shell hands that back press to the surface');
+assert.deepEqual(shut, ['upper'], 'one Esc closes only the newest surface');
+
+for (const init of [{ shiftKey: true }, { ctrlKey: true }, { isComposing: true }, { repeat: true }, { key: 'Enter' }]) {
+  const before = index;
+  press(init);
+  assert.equal(index, before, `ignored: ${JSON.stringify(init)}`);
+}
+
+// A surface that answers Esc itself drops its own layer; the shared Esc must not close another.
+const releaseSelf = pushBackHandler(() => { shut.push('self'); return true; });
+const withSelf = index;
+press({}, () => releaseSelf());
+assert.equal(index, withSelf - 1, 'only the surface\'s own pop happened');
+assert.equal(consumeBack(), true, 'the shell swallows that self pop');
+assert.deepEqual(shut, ['upper'], 'the lower surface stays open');
+
+press();
+assert.equal(consumeBack(), true, 'the next Esc reaches the lower surface');
+assert.deepEqual(shut, ['upper', 'lower'], 'the next Esc closes the lower surface');
+
+console.log('history-back: claimed, unclaimed, self-pop and Esc cases passed');

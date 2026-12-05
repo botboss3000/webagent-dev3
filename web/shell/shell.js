@@ -8,7 +8,7 @@
 import { icon } from '../components/icon/icon.js';
 import { agentColor, agentInitial } from '../components/agent-avatar/agent-avatar.js';
 import { installPullToRefresh, wireRefreshButton } from '../components/refresh/refresh.js';
-import { answerBack, consumeBack, pushBackHandler } from './history-back.js';
+import { answerBack, consumeBack, installEscapeClose, pushBackHandler } from './history-back.js';
 import { legacyRoute, startHash } from './legacy-url.js';
 import { installEnvironment } from './environment.js';
 import { installViewport } from './viewport.js';
@@ -555,6 +555,7 @@ async function boot() {
     if (state.route.startsWith('/chat')) closeChatPage();
   });
   answerBack();
+  installEscapeClose();
 
   // The Manage account page reports a sign-out (password change, own sign-in revoked);
   // reloading drops every mounted page and shows the signed-out shell.
