@@ -499,7 +499,7 @@ button, input, select, textarea {font:inherit}
 #agents-grid .agent-card-tabs [role=tab].dragging {cursor:grabbing;background:var(--accent-soft);outline:2px solid var(--accent)}
 #agents-grid .agent-card-tabs button {border:none;background:transparent;color:var(--fg-2);padding:8px 14px}
 #agents-grid .agent-card-tabs button[aria-selected=true] {color:var(--accent);border-bottom:2px solid var(--accent)}
-#agent-models-page {padding:16px;max-width:940px}
+#agent-models-page {padding:16px}
 #agent-models-page h2 {font-size:20px;margin:0 0 18px}
 #agent-models-page .ac-model-table {background:var(--bg-elev);border:var(--border-width) solid var(--border);border-radius:var(--r-md);padding:18px}
 #agent-models-page .ac-model-table .ac-model-cfg-row {display:flex;align-items:center;justify-content:space-between;gap:18px;padding:12px 0;border-bottom:var(--border-width) solid var(--border-soft)}
@@ -519,7 +519,7 @@ button, input, select, textarea {font:inherit}
 @media(max-width:800px) {#agent-models-page .ac-model-table .ac-ability-label {flex:0 1 auto!important}}
 @media(max-width:800px) {#agent-models-page .ac-model-table .ac-model-cfg-control {flex:0 1 auto!important;width:100%}}
 @media(max-width:800px) {#agent-models-page .ac-model-table input {width:100%}}
-#abilities-page {padding:5px;max-width:940px}
+#abilities-page {padding:5px}
 #abilities-page .v3-abilities-page {max-width:750px;margin:0 auto}
 #abilities-page .v3-ability-search {display:block;width:100%;margin:16px 0;padding:9px 12px;border:var(--border-width) solid var(--border);border-radius:8px;background:var(--bg-elev);color:var(--fg-1)}
 #abilities-page .v3-ability-tools {overflow:visible}
