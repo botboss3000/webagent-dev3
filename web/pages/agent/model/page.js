@@ -3,34 +3,15 @@ import { mountModelTable } from '../../../components/models/model-table.js';
 import { initModelAnalytics } from '../../../components/models/model-analytics.js';
 import { createModelAdapter, usageFetch } from '../../../components/models/v3-adapter.js';
 import { showNotification } from '../../../chat/core/chat-action-panel.js';
-import { mountDraftBar } from './draft-bar.js';
+import { mountDraftShelf } from './draft-shelf.js';
 import { mountCompactionCard, createRowCompaction, compactionWarning } from './compaction.js';
 
-const LEAVE_PROMPT='This agent has unpublished model changes. They stay saved as a draft. Leave the page?';
-
-// Asks before leaving while the draft has unpublished changes: closing or reloading the tab,
-// and in-app links and sidebar items. Stops itself once the page is gone.
-function guardLeaving(host,unpublished){
-  const onUnload=event=>{if(!host.isConnected){stop();return;}if(unpublished()){event.preventDefault();event.returnValue='';}};
-  const onClick=event=>{
-    if(!host.isConnected){stop();return;}
-    const target=event.target.closest?.('a[href^="#"],[data-href]');
-    if(!target||!unpublished())return;
-    const next=target.getAttribute('href')||target.dataset.href||'';
-    if(next===location.hash)return;
-    if(!confirm(LEAVE_PROMPT)){event.preventDefault();event.stopPropagation();}
-  };
-  const stop=()=>{window.removeEventListener('beforeunload',onUnload);document.removeEventListener('click',onClick,true);};
-  window.addEventListener('beforeunload',onUnload);document.addEventListener('click',onClick,true);
-  return stop;
-}
-
-// Agent Models mount: draft bar, analytics, compaction card and the shared model table, through
-// the agent catalog adapter. Managers edit the shared model draft; Publish makes it live.
+// Agent Models mount: analytics, compaction card, the shared model table and the save shelf,
+// through the agent catalog adapter. Edits save to the shared model draft; Save publishes it.
 export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
-  let bar=null,card=null,rowCompaction=null,table=null;
+  let shelf=null,card=null,rowCompaction=null,table=null;
   const bridge=createModelAdapter(request,agentId,onAssignment,{
-    onDraft:()=>{bar?.update();rowCompaction?.refresh();},
+    onDraft:()=>{shelf?.update();rowCompaction?.refresh();},
     // Another manager saved the draft first: show theirs.
     onConflict:()=>{card?.refresh();table?.reload();}});
   // BRIDGE-SHARING: an agent open to other people or visitors, or with the website widget on,
@@ -46,7 +27,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   const pendingCss=document.createElement('link');pendingCss.rel='stylesheet';pendingCss.href='/web/components/models/pending.css';
   const modelCss=document.createElement('link');modelCss.rel='stylesheet';modelCss.href='/web/pages/agent/model/model.css';
   const group=document.createElement('div');group.className='v3-reference-models';
-  const barHost=document.createElement('div');barHost.className='model-draft-host';
+  const shelfCss=document.createElement('link');shelfCss.rel='stylesheet';shelfCss.href='/web/components/save-shelf/save-shelf.css';
   const analyticsHost=document.createElement('div');analyticsHost.className='agent-model-analytics-host';
   const compactionHost=document.createElement('div');compactionHost.className='model-compaction-host';
   const tableHost=document.createElement('div');tableHost.style.marginTop='8px';
@@ -55,7 +36,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   const modesAnchor=document.createElement('a');modesAnchor.textContent='Choose a model per chat mode';
   modesAnchor.href='/app?tab=agents&agent='+encodeURIComponent(agentId)+'&agentView=identity&identitySection=chat-modes';
   modesLink.append(modesAnchor,' (Ask, Plan, Auto…). Modes without one use the model marked Text here.');
-  group.append(barHost,analyticsHost,compactionHost,modesLink,tableHost);host.append(css,pendingCss,modelCss,group);
+  group.append(analyticsHost,compactionHost,modesLink,tableHost);host.append(css,pendingCss,modelCss,shelfCss,group);
   // OWNER-ONLY-MODELS: only the agent's owner changes its models; everyone else reads them.
   const state=bridge.state()||{};
   const canEdit=state.can_manage===true&&(!state.agent_owner_id||state.agent_owner_id===state.caller_id);
@@ -65,13 +46,12 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
     const a=document.createElement('a');a.href='/app?tab=account';a.textContent='My models';
     mine.append('Add your own models and pair computers for bridge models in ',a,'.');group.insertBefore(mine,tableHost);}
   const managed=canEdit&&!!bridge.draft.view();
-  let stopGuard=()=>{};
   if(managed){
     rowCompaction=createRowCompaction(bridge.draft);
-    // Publish and Discard replace the whole setup the page shows.
-    bar=mountDraftBar(barHost,bridge.draft,{onChanged:()=>{card.refresh();return table.reload();}});
+    // Save, Reset and each undo replace the setup the page shows.
+    shelf=mountDraftShelf(group,bridge.draft,{onChanged:()=>{card.refresh();return table.reload();},
+      onSaved:()=>showNotification({key:'model-published',title:'Model changes saved',message:'Each chat uses them from its next model call.'})});
     card=mountCompactionCard(compactionHost,bridge.draft,{canManage:true});
-    stopGuard=guardLeaving(host,()=>bridge.draft.view()?.unpublished===true);
   }
   // Clearing and resetting usage only records markers, so the latest one can be undone.
   const usageCleared=title=>{table.reload();showNotification({key:'usage-reset',title,message:'Earlier usage is hidden from the graph and the model table.',actions:[{label:'Undo',kind:'approve',run:async()=>{
@@ -114,5 +94,5 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   }
   // Rebuilt rows and expanded details keep their pending color after rerender.
   const observer=new MutationObserver(pending);observer.observe(group,{childList:true,subtree:true});pending();
-  return {reload:()=>table.reload(),getState:()=>table.getState(),destroy:()=>{stopped=true;stopGuard();bar?.destroy();observer.disconnect();bridge.destroy();table.destroy();analytics?.destroy?.();host.replaceChildren();}};
+  return {reload:()=>table.reload(),getState:()=>table.getState(),destroy:()=>{stopped=true;shelf?.destroy();observer.disconnect();bridge.destroy();table.destroy();analytics?.destroy?.();host.replaceChildren();}};
 }

@@ -18,25 +18,11 @@
            LLM to agents") are NOT part of the table: on mount the component
            RELOCATES #ac-model-adv-extras into its Advanced (sliders) panel, so
            their ids stay live for app-settings.js + _initSuggestionsCheckbox. -->
-      <div class="card model-scope-toolbar" aria-label="Model catalog publication">
-        <span id="ac-model-scope-status" class="model-scope-status is-loading" role="status">Loading…</span>
-        <button id="ac-model-save-draft" type="button" class="ac-btn">Save draft</button>
-        <button id="ac-model-publish" type="button" class="ac-btn ac-btn-primary" disabled>Publish</button>
-        <details class="model-scope-actions" id="ac-model-lifecycle-actions">
-          <summary class="ac-btn">Actions</summary>
-          <div class="model-scope-actions-menu" role="menu">
-            <button type="button" class="ac-btn" data-model-lifecycle="validate">Validate draft</button>
-            <button type="button" class="ac-btn" data-model-lifecycle="preview">Preview impact</button>
-            <button type="button" class="ac-btn" data-model-lifecycle="history">History</button>
-          </div>
-        </details>
-        <span id="ac-model-scope-hint" class="model-scope-hint">One catalog for the whole app: once published, its models are available to every user.</span>
-      </div>
+      <p id="ac-model-scope-status" class="ac-hint model-scope-status" role="status">Loading…</p>
       <!-- MODEL-ANALYTICS BOUNDARY: a standalone sibling before the shared
            model table; never nest it in #ac-model-host or a table row. -->
       <div id="ac-model-analytics"></div>
       <div id="ac-model-host"></div>
-      <section id="ac-model-lifecycle-result" class="card model-lifecycle-result" hidden aria-live="polite"></section>
       <div id="ac-model-adv-extras" class="ac-kv-hidden">
         <label class="ac-label" class="ac-kv-clickable-header">
           <input type="checkbox" id="ac-use-ai-suggestions" class="ac-kv-checkbox">

@@ -1,0 +1,87 @@
+/* Save shelf (save-shelf.js): pinned to the bottom of the page's own column while there are
+   unsaved changes. The change list opens above the bar. */
+.save-shelf {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  border: var(--border-width) solid var(--border);
+  border-bottom: none;
+  border-radius: 12px 12px 0 0;
+  background: var(--bg-1);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.18);
+}
+.save-shelf[hidden] { display: none; }
+.save-shelf.is-entering { animation: save-shelf-in 180ms ease-out; }
+@keyframes save-shelf-in { from { transform: translateY(100%); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .save-shelf.is-entering { animation: none; } }
+
+.save-shelf-bar { display: flex; align-items: center; gap: 10px; }
+.save-shelf-count {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 4px;
+  border: none;
+  background: none;
+  color: var(--warning);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.save-shelf-count::after { content: ' ▴'; }
+.save-shelf-count[aria-expanded="true"]::after { content: ' ▾'; }
+.save-shelf-btn { -webkit-tap-highlight-color: transparent; }
+.save-shelf-btn:disabled, .save-shelf-count:disabled { opacity: 0.5; cursor: default; }
+/* An outlined ghost button keeps its outline in every state. */
+.save-shelf-reset { border: var(--border-width) solid var(--border); }
+.save-shelf-reset.warning { color: var(--danger); border-color: var(--danger); }
+
+.save-shelf-list {
+  display: grid;
+  gap: 2px;
+  max-height: 40vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.save-shelf-list[hidden], .save-shelf-problems[hidden] { display: none; }
+.save-shelf-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0 4px 4px;
+  border-bottom: var(--border-width) solid var(--border);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.save-shelf-list li span { flex: 1 1 auto; min-width: 0; }
+.save-shelf-undo {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: var(--border-width) solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--fg-2);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.save-shelf-undo:hover { border-color: var(--border); color: var(--fg-1); }
+.save-shelf-undo:disabled { opacity: 0.5; cursor: default; }
+.save-shelf-problems { margin: 0; padding-left: 18px; color: var(--warning); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.save-shelf-result { margin: 0; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
+.save-shelf-result:empty { display: none; }
+@media (max-width: 620px) {
+  .save-shelf-count { flex-basis: 100%; }
+  .save-shelf-bar { flex-wrap: wrap; }
+  .save-shelf-btn { flex: 1 1 auto; }
+}

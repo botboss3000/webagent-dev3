@@ -248,6 +248,12 @@ export const components = [
     js: 'rich-text-editor/rich-text-editor.js',
   },
   {
+    id: 'save-shelf',
+    title: 'Save shelf',
+    summary: 'The bar that slides up from the bottom of a page with unsaved changes: the change list with undo, Reset and Save.',
+    css: 'save-shelf/save-shelf.css',
+  },
+  {
     id: 'search-field',
     title: 'Search field',
     summary: 'The inline search box with its magnifier inside the field, used in session and agent lists.',

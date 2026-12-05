@@ -32,6 +32,9 @@ const FIELDS = [
   ['max_source_bytes', 'Summary input limit (bytes)', 'Largest history one fold may cover. Raise it to summarize everything up to the verbatim tail instead of only the oldest exchange.', 1, 4194304],
   ['tool_result_preview_bytes', 'Tool result preview (bytes)', 'Largest tool result kept word for word inside a summary input.', 1024, 65536],
 ];
+/** Titles of the agent-wide settings, for the save shelf's change list. */
+export const COMPACTION_TITLES = {...Object.fromEntries(FIELDS.map(([key, title]) => [key, title])),
+  fold_tasks_retained: 'Fold boundary', fold_when_cache_lost: 'Fold when the cache is lost', keep_alive: 'Cache keep-alive'};
 // Session states that keep the cache warm, with their defaults.
 const KEEP_STATES = [
   ['completed', 'While completed', 'The last run finished normally.', true],

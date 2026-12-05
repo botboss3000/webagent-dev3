@@ -328,6 +328,10 @@ const SPECIMENS = {
     const editor = createRichTextEditor({ value: '**Bold** and _italic_ text.', label: 'Specimen editor', minHeight: 80 });
     body.append(editor.element);
   }),
+  'save-shelf': (body) => live(body, '../../components/save-shelf/save-shelf.js', ({ mountSaveShelf }) => {
+    const shelf = mountSaveShelf(body, { leavePrompt: null, onSave: async () => {}, onReset: async () => {} });
+    shelf.set({ changes: [{ label: 'Added Specimen model', undo: async () => {} }, { label: 'Text model: A → B', undo: async () => {} }] });
+  }),
   'search-field': `
     <div class="session-manage-search"><input type="search" placeholder="Search sessions" aria-label="Search sessions"></div>`,
   skeleton: `

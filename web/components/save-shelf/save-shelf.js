@@ -1,0 +1,96 @@
+'use strict';
+// The save shelf: a bar that slides up from the bottom of a page while it has unsaved changes.
+// "N unsaved changes" opens the list of changes, each with its own undo; Reset drops them all
+// (a second press confirms) and Save keeps them. Problems that block Save show above the bar.
+// While there are changes, closing or reloading the tab and in-app links ask before leaving.
+import { requestTouchVibration } from '../vibrate/vibrate.js';
+
+/** Asks `prompt` before leaving while `pending()`; stops itself once `host` is gone. */
+function guardLeaving(host, prompt, pending) {
+  const onUnload = (event) => { if (!host.isConnected) { stop(); return; } if (pending()) { event.preventDefault(); event.returnValue = ''; } };
+  const onClick = (event) => {
+    if (!host.isConnected) { stop(); return; }
+    const target = event.target.closest?.('a[href^="#"],[data-href]');
+    if (!target || !pending()) return;
+    const next = target.getAttribute('href') || target.dataset.href || '';
+    if (next === location.hash) return;
+    if (!confirm(prompt)) { event.preventDefault(); event.stopPropagation(); }
+  };
+  const stop = () => { window.removeEventListener('beforeunload', onUnload); document.removeEventListener('click', onClick, true); };
+  window.addEventListener('beforeunload', onUnload); document.addEventListener('click', onClick, true);
+  return stop;
+}
+
+/** Mounts the shelf at the end of `host`. `onSave` and `onReset` return promises. */
+export function mountSaveShelf(host, {onSave, onReset, leavePrompt = 'This page has unsaved changes. Leave it?'}) {
+  const el = document.createElement('section');
+  el.className = 'save-shelf'; el.hidden = true;
+  el.setAttribute('aria-label', 'Unsaved changes');
+  const list = document.createElement('ul'); list.className = 'save-shelf-list'; list.hidden = true;
+  const problems = document.createElement('ul'); problems.className = 'save-shelf-problems'; problems.hidden = true;
+  const result = document.createElement('p'); result.className = 'save-shelf-result'; result.setAttribute('role', 'status');
+  const bar = document.createElement('div'); bar.className = 'save-shelf-bar';
+  const count = document.createElement('button'); count.type = 'button'; count.className = 'save-shelf-count';
+  count.setAttribute('aria-expanded', 'false');
+  const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'ac-btn ac-btn-ghost save-shelf-btn save-shelf-reset'; reset.textContent = 'Reset';
+  const save = document.createElement('button'); save.type = 'button'; save.className = 'ac-btn ac-btn-primary save-shelf-btn'; save.textContent = 'Save';
+  bar.append(count, reset, save);
+  el.append(list, problems, result, bar);
+  host.append(el);
+  let changes = [], blocked = [], busy = false, armTimer = null;
+  // A null `leavePrompt` (the gallery specimen) skips the leaving guard.
+  const stopGuard = leavePrompt ? guardLeaving(host, leavePrompt, () => changes.length > 0) : () => {};
+
+  const disarm = () => { clearTimeout(armTimer); delete reset.dataset.armed; reset.textContent = 'Reset'; reset.classList.remove('warning'); };
+  const open = (next) => { list.hidden = !next; count.setAttribute('aria-expanded', String(next)); };
+
+  function paint() {
+    const wasHidden = el.hidden;
+    el.hidden = !changes.length;
+    if (el.hidden) { disarm(); open(false); result.textContent = ''; return; }
+    if (wasHidden) { el.classList.remove('is-entering'); void el.offsetWidth; el.classList.add('is-entering'); }
+    count.textContent = changes.length === 1 ? '1 unsaved change' : changes.length + ' unsaved changes';
+    list.replaceChildren(...changes.map((change) => {
+      const item = document.createElement('li');
+      const label = document.createElement('span'); label.textContent = change.label;
+      const undo = document.createElement('button'); undo.type = 'button'; undo.className = 'save-shelf-undo';
+      undo.textContent = '×'; undo.title = 'Undo this change'; undo.setAttribute('aria-label', 'Undo: ' + change.label);
+      undo.disabled = busy;
+      undo.addEventListener('click', (event) => { requestTouchVibration(event); act(change.undo); });
+      item.append(label, undo);
+      return item;
+    }));
+    problems.replaceChildren(...blocked.map((message) => { const item = document.createElement('li'); item.textContent = message; return item; }));
+    problems.hidden = !blocked.length;
+    save.disabled = busy || blocked.length > 0;
+    reset.disabled = busy;
+    count.disabled = busy;
+  }
+
+  async function act(work) {
+    if (busy) return;
+    busy = true; result.textContent = ''; paint();
+    try { await work(); }
+    catch (error) { result.textContent = error.message || 'Request failed'; }
+    finally { busy = false; paint(); }
+  }
+
+  count.addEventListener('click', (event) => { requestTouchVibration(event); open(list.hidden); });
+  save.addEventListener('click', (event) => { requestTouchVibration(event); disarm(); act(onSave); });
+  reset.addEventListener('click', (event) => {
+    requestTouchVibration(event);
+    if (!reset.dataset.armed) {
+      reset.dataset.armed = '1'; reset.textContent = 'Confirm reset'; reset.classList.add('warning');
+      armTimer = setTimeout(disarm, 4000);
+      return;
+    }
+    disarm();
+    act(onReset);
+  });
+
+  return {
+    /** `changes`: [{label, undo}]; `problems`: messages that block Save. */
+    set(next) { changes = next.changes || []; blocked = next.problems || []; paint(); },
+    destroy() { clearTimeout(armTimer); stopGuard(); el.remove(); },
+  };
+}

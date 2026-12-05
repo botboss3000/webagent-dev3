@@ -174,6 +174,8 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
         "unpublished": unpublished,
         "stale": stale,
         "draft": draft,
+        // The live setup, so the page can list and undo each change from it.
+        "published": live.draft,
         "models": models,
         "defaults": {"tail_tokens":config.tail_tokens,"summary_tokens":config.summary_tokens,
             "max_summary_bytes":config.max_summary_bytes,

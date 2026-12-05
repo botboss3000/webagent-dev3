@@ -294,11 +294,14 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       return response({detail:MISSING+': '+url.pathname},501);
     }
   };
-  // The draft's agent-wide compaction settings, Publish and Discard.
+  // The draft's agent-wide compaction settings, whole-draft saves, Publish and Discard.
   const draftActions={
     view:()=>draftView,
     reload:()=>queued(read),
     saveCompaction:settings=>queued(()=>{const next=structuredClone(draftView.draft);next.compaction=settings;return putDraft(next);}),
+    // The save shelf's per-change undo writes the whole draft back with one piece restored.
+    save:next=>queued(()=>putDraft(next)),
+    modelName:id=>data.adoptions?.[id]?.alias||catalog.entries[id]?.display_name||id,
     publish:()=>queued(async()=>{const view=setDraft(await request(draftPath+'/publish','POST',{revision:draftView.revision}));await readCatalog();return view;}),
     discard:()=>queued(async()=>{const view=setDraft(await request(draftPath+'/discard','POST',{revision:draftView.revision}));await readCatalog();return view;}),
   };
