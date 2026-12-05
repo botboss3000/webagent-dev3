@@ -19,7 +19,7 @@
     "linear_px": 0,
     "resistance_px": 40
   },
-  "wheel_settle_ms": 150,
+  "wheel_settle_ms": 0,
   "edge_swipe": {
     "start_zone_px": 36,
     "distance_px": 56,
