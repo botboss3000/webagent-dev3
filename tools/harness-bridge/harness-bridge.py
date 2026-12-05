@@ -1312,6 +1312,8 @@ def remember(call, keep_copy=False):
     folder = sessions_dir() / call["session"]
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     state = load_state(folder)
+    if not state.get("calls"):
+        seed_fork(call, folder, state)
     count = state.get("calls", 0) + 1
     state["calls"] = count
     if keep_copy:
@@ -1321,6 +1323,44 @@ def remember(call, keep_copy=False):
         for old in sorted((folder / "requests").glob("*.json"), key=lambda p: p.stat().st_mtime)[:-keep]:
             old.unlink(missing_ok=True)
     return folder, state, changes(folder, state, call["body"], count)
+
+
+# The harness session key of each provider whose session a WebAgent fork can continue. OpenCode keeps
+# sessions per work folder, so its forks start fresh.
+FORK_SEEDS = {"claude_bridge": "claude_session", "codex_bridge": "codex_session"}
+
+
+def seed_fork(call, folder, state):
+    """A WebAgent fork's first call (`webagent_history.fork_of` names the original chat) continues a copy
+    of the original's harness session when its conversation extends what that session holds (a fork
+    from the newest reply): Claude's session file is copied into this chat's project, and Codex forks
+    the thread at the first turn. Otherwise the chat starts fresh with the whole conversation."""
+    origin = str(((call.get("body") or {}).get("webagent_history") or {}).get("fork_of") or "")
+    key = FORK_SEEDS.get(call.get("provider"))
+    if not key or call.get("provider") not in fork_support() or not re.fullmatch(r"[A-Za-z0-9-]{1,128}", origin):
+        return
+    parent_folder = sessions_dir() / origin
+    parent = load_state(parent_folder)
+    base = parent.get(key)
+    if not base or changes(folder, dict(parent), call["body"], 0)["rewritten"]:
+        return
+    if key == "claude_session":
+        source, target = claude_project(parent_folder), claude_project(folder)
+        if not (source / f"{base}.jsonl").exists():
+            return
+        target.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source / f"{base}.jsonl", target / f"{base}.jsonl")
+        if (source / base).is_dir():
+            shutil.copytree(source / base, target / base, dirs_exist_ok=True)
+    else:
+        state["codex_fork_base"] = base
+    for name in ("instructions", "tools", "tools_digest", "instructions_text", "tool_schemas", "conversation",
+                 "notes_digest"):
+        if name in parent:
+            state[name] = parent[name]
+    state[key] = base
+    state["forked_from"] = origin
+    print(f"chat {tag(call.get('session'))}: continues a fork of chat {tag(origin)}'s session {base}")
 
 
 def load_state(folder):
@@ -1378,7 +1418,11 @@ def changes(folder, state, body, count):
     seen = state.get("conversation", [])
     old_schemas = state.get("tool_schemas", {})
     digests = [digest(m) for m in conversation]
-    append = len(seen) <= len(conversation) and all(d == old for d, old in zip(digests, seen))
+    # WebAgent's history revision moves at every Undo: the session holds undone turns even when the
+    # resent conversation still reads as an append (an undone turn that got no reply, resent as is).
+    revision = (body.get("webagent_history") or {}).get("revision")
+    undone = revision is not None and state.get("history_revision", revision) != revision
+    append = not undone and len(seen) <= len(conversation) and all(d == old for d, old in zip(digests, seen))
     delta = {
         "folder": folder, "count": count,
         "instructions": None if digest(instructions) == state.get("instructions") else instructions,
@@ -1409,6 +1453,8 @@ def changes(folder, state, body, count):
     # A call without guidance (a run's closing call) leaves the last copy the session has as current.
     if notes:
         state["notes_digest"] = digest(notes)
+    if revision is not None:
+        state["history_revision"] = revision
     return delta
 
 
@@ -2568,7 +2614,9 @@ def answer_codex(call, folder, state, delta):
     (folder / "tools.json").write_text(json.dumps([t["function"] for t in tools_of(body).values()]))
     (folder / "calls.jsonl").unlink(missing_ok=True)
     prompt = prompt_for(call, delta, fresh, listed=False)
-    then = ["-"] if fresh else ["resume", state["codex_session"], "-"]
+    # A WebAgent fork's first turn forks the original chat's thread (see seed_fork).
+    base = state.pop("codex_fork_base", None)
+    then = ["-"] if fresh else ["fork", base, "-"] if base else ["resume", state["codex_session"], "-"]
     started = time.time()
     try:
         thread, text, usage = run_codex(codex_command(body, folder, then), prompt, folder)
@@ -3370,6 +3418,33 @@ def selftest():
         assert install_dir(env={}, home="/u") == Path("/u/AppData/Local/WebAgent/Bridge")
     finally:
         sys.platform = real_platform
+    # An Undo moves WebAgent's history revision: the next call restarts even when it reads as an append.
+    undo_body = {"model": "m", "messages": [{"role": "user", "content": "do it"}], "webagent_history": {"revision": 0}}
+    _, state, delta = remember({"id": "u1", "session": "undo", "body": undo_body})
+    save_state(SESSIONS / "undo", state)
+    assert not delta["rewritten"] and state["history_revision"] == 0
+    undo_body["webagent_history"] = {"revision": 1}
+    _, state, delta = remember({"id": "u2", "session": "undo", "body": undo_body})
+    assert delta["rewritten"] and delta["new"] == undo_body["messages"] and state["history_revision"] == 1
+    # A WebAgent fork from the newest reply continues a copy of the original's session (Codex: a thread
+    # fork at the first turn); a fork whose history differs starts fresh.
+    saved_support, FORK_SUPPORT = FORK_SUPPORT, ["codex_bridge"]
+    try:
+        origin = {"model": "m", "messages": [{"role": "user", "content": "plan"}]}
+        _, state, _ = remember({"id": "o1", "session": "origin", "provider": "codex_bridge", "body": origin})
+        state["codex_session"] = "thread-1"
+        save_state(SESSIONS / "origin", state)
+        child = {"model": "m", "messages": origin["messages"] + [{"role": "assistant", "content": "ok"},
+                                                                 {"role": "user", "content": "go"}],
+                 "webagent_history": {"revision": 0, "fork_of": "origin"}}
+        _, state, delta = remember({"id": "c1", "session": "child", "provider": "codex_bridge", "body": child})
+        assert state["codex_session"] == "thread-1" and state["codex_fork_base"] == "thread-1"
+        assert resumable(state, "codex_session", delta) and len(delta["new"]) == 2
+        other = {**child, "messages": [{"role": "user", "content": "different"}]}
+        _, state, _ = remember({"id": "c2", "session": "child2", "provider": "codex_bridge", "body": other})
+        assert "codex_session" not in state and "codex_fork_base" not in state
+    finally:
+        FORK_SUPPORT = saved_support
     print("selftest ok")
 
 
