@@ -1084,9 +1084,124 @@ pub fn compare(before: &List, after: &List) -> Vec<String> {
     lines
 }
 
+/// Notes limit a history move (Fork, Undo) keeps a section's notes within.
+const NOTES_MAX: usize = 1200;
+
+/// Put `note` ahead of a section's own notes.
+fn note_ahead(section: &mut Section, note: &str) {
+    section.notes = cut(&format!("{note}\n{}", section.notes), NOTES_MAX);
+}
+
+/// Whether work on a section, or on one of its steps, may still be wanted.
+fn open_work(section: &Section) -> bool {
+    let waiting = |status: Status| status.unfinished() || status == Status::Blocked;
+    waiting(section.status) || section.steps.iter().any(|step| waiting(step.status))
+}
+
+/// The list a fork starts from or an undo restores, from `list` as it stood at that point:
+/// labels `known` no longer holds are dropped, and each section with work still open gets
+/// `note` (the work may have gone on elsewhere, so it is checked before it is redone).
+#[must_use]
+pub fn carry_over(list: &List, note: &str, known: &Requests) -> List {
+    let labels: std::collections::HashSet<&str> =
+        known.items.iter().map(|item| item.id.as_str()).collect();
+    let mut list = list.clone();
+    for section in &mut list.sections {
+        section
+            .requests
+            .retain(|label| labels.contains(label.as_str()));
+        for step in &mut section.steps {
+            step.requests
+                .retain(|label| labels.contains(label.as_str()));
+        }
+        if open_work(section) {
+            note_ahead(section, note);
+        }
+    }
+    list.set_aside
+        .retain(|aside| labels.contains(aside.request.as_str()));
+    list
+}
+
+/// After an undo: each step `current` has done that `restored` does not was finished after
+/// the undo point. Undo rewinds the chat, not the work, so its section says so, with the
+/// step's evidence, and the agent checks before redoing it.
+pub fn note_undone_completions(restored: &mut List, current: &List) {
+    for section in &mut restored.sections {
+        let Some(now) = current.sections.iter().find(|later| later.id == section.id) else {
+            continue;
+        };
+        let lines: Vec<String> = now
+            .steps
+            .iter()
+            .filter(|step| step.status == Status::Done)
+            .filter(|step| {
+                !section
+                    .steps
+                    .iter()
+                    .any(|before| before.id == step.id && before.status == Status::Done)
+            })
+            .map(|step| {
+                let evidence = if step.evidence.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (evidence {})", step.evidence.join(", "))
+                };
+                format!(
+                    "{} \"{}\" was done after this point{evidence}; its work may still exist, so verify it before redoing.",
+                    step.id, step.label
+                )
+            })
+            .collect();
+        if !lines.is_empty() {
+            note_ahead(section, &lines.join("\n"));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn history_list() -> List {
+        serde_json::from_value(serde_json::json!({"revision":3,"next_section":3,"sections":[
+            {"id":"s1","title":"Done work","origin":"user","status":"done","steps":[],"next_step":1,"requests":["u1"]},
+            {"id":"s2","title":"Open work","origin":"user","status":"in_progress","next_step":3,"requests":["u1","u2"],
+             "steps":[{"id":"s2.1","label":"Patch","status":"done"},{"id":"s2.2","label":"Test","status":"open","requests":["u2"]}]}],
+            "set_aside":[{"request":"u2","reason":"later"}]})).unwrap()
+    }
+
+    #[test]
+    fn carry_over_notes_open_work_and_drops_unknown_labels() {
+        let mut known = Requests::default();
+        known.add("m1", "first", 1);
+        let list = carry_over(&history_list(), "Carried over", &known);
+        assert_eq!(list.sections[0].notes, "");
+        assert!(list.sections[1].notes.starts_with("Carried over"));
+        assert_eq!(list.sections[1].requests, vec!["u1".to_owned()]);
+        assert!(list.sections[1].steps[1].requests.is_empty());
+        assert!(list.set_aside.is_empty());
+    }
+
+    #[test]
+    fn undo_notes_steps_finished_after_the_point_with_evidence() {
+        let mut restored = history_list();
+        restored.sections[1].steps[0].status = Status::InProgress;
+        let mut current = history_list();
+        current.sections[1].steps[1].status = Status::Done;
+        current.sections[1].steps[1].evidence = vec!["r9".into()];
+        note_undone_completions(&mut restored, &current);
+        let notes = &restored.sections[1].notes;
+        assert!(
+            notes.contains("s2.1 \"Patch\" was done after this point;"),
+            "{notes}"
+        );
+        assert!(
+            notes.contains("s2.2 \"Test\" was done after this point (evidence r9)"),
+            "{notes}"
+        );
+        assert_eq!(restored.sections[0].notes, "");
+    }
 
     fn write(value: serde_json::Value) -> Write {
         serde_json::from_value(value).expect("test write parses")

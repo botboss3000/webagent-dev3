@@ -18,6 +18,8 @@ pub struct CallDraft<'a> {
     instructions: &'a str,
     bridge_fork: bool,
     bridge_closing: bool,
+    cache_key: Option<&'a str>,
+    history: Value,
 }
 
 pub struct ValidatedCall<'a> {
@@ -45,6 +47,7 @@ pub(super) struct SubscriptionRequest<'a> {
     pub(super) input: Vec<Value>,
     pub(super) tools: Vec<Value>,
     pub(super) session: &'a str,
+    pub(super) cache_key: &'a str,
     pub(super) instructions: &'a str,
 }
 
@@ -108,7 +111,18 @@ impl<'a> CallDraft<'a> {
             instructions,
             bridge_fork: false,
             bridge_closing: false,
+            cache_key: None,
+            history: Value::Null,
         }
+    }
+
+    /// The chat's history identity: a subscription's prompt cache key (a fork shares its
+    /// original's; default the session), and for a bridge `{"revision", "fork_of"}` so its
+    /// client starts a fresh harness session after an Undo and can fork the original's.
+    pub fn with_history(mut self, cache_key: Option<&'a str>, history: Value) -> Self {
+        self.cache_key = cache_key;
+        self.history = history;
+        self
     }
 
     /// Override the output allowance the provider is asked for. The engine caps it by the
@@ -295,6 +309,7 @@ impl<'a> CallDraft<'a> {
                     input,
                     tools,
                     session: self.session,
+                    cache_key: self.cache_key.unwrap_or(self.session),
                     instructions: self.instructions,
                 })
             }
@@ -312,6 +327,9 @@ impl<'a> CallDraft<'a> {
                 }
                 if self.bridge_closing {
                     body["webagent_closing"] = json!(true);
+                }
+                if !self.history.is_null() {
+                    body["webagent_history"] = self.history;
                 }
                 PreparedRequest::Bridge {
                     body,

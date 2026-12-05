@@ -47,6 +47,8 @@ test('a compaction is one row: the call labels it and the result fills it, count
     [['compactions',true,'Compaction · automatic, context limit · System model sys-model · 2.0 KB → 0.5 KB summary',2]]);
   const requested={...call,payload:{...call.payload,reason:'requested'}};
   assert.match(activityRows([requested])[0].label,/^Compaction · requested by agent · /);
+  const forked={...call,payload:{...call.payload,reason:'cache_lost',cache_lost:'fork'}};
+  assert.match(activityRows([forked])[0].label,/^Compaction · this fork can't reuse the model's cache · /);
   const failed=activityRows([call,{...done,payload:{error:'timeout'}}]);
   assert.equal(failed[0].text,'Compaction failed: timeout');
   assert.match(failed[0].label,/2\.0 KB input$/);

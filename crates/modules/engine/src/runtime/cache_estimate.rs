@@ -202,6 +202,23 @@ pub fn stored_warmth(stored: &Value, model: &str, now: u64, timeout: Duration) -
     }
 }
 
+/// After a Fork or Undo (the chat module adds `history_change` to the stored record): the
+/// cache is lost (`fork`, `undo`) when the rewritten history cannot reuse it, else `None` and
+/// the record's call decides as usual. A rebuilt summary changes the request's beginning;
+/// a bridge reuses its harness session only for a fork from the newest reply on a harness
+/// that can fork (any other move starts a fresh harness session). API and subscription
+/// requests keep their cached beginning.
+pub fn history_change(stored: &Value, bridge: bool, bridge_forks: bool) -> Option<Warmth> {
+    let change = match stored["history_change"].as_str()? {
+        "fork" => "fork",
+        "undo" => "undo",
+        _ => return None,
+    };
+    let carries = stored["checkpoint_reset"] != true
+        && (!bridge || (change == "fork" && stored["at_latest"] == true && bridge_forks));
+    (!carries).then_some(Warmth::Lost(change))
+}
+
 /// For a session with no stored last call (a chat older than that record): the cache is gone
 /// when its other runs' last activity (Unix seconds) is older than the cache timeout.
 pub fn stored_idle(last_at: Option<i64>, now: u64, timeout: Duration) -> Option<&'static str> {
@@ -385,6 +402,35 @@ mod tests {
             .map(|text| json!({"role":"user","content":text}))
             .collect();
         Fingerprint::of(&[json!({"name":"file_read"})], instructions, &input)
+    }
+
+    #[test]
+    fn history_change_loses_the_cache_only_when_it_cannot_carry_over() {
+        let fork = json!({"model":"m","at":1,"history_change":"fork","at_latest":true});
+        assert_eq!(history_change(&fork, false, false), None);
+        assert_eq!(history_change(&fork, true, true), None);
+        assert_eq!(
+            history_change(&fork, true, false),
+            Some(Warmth::Lost("fork"))
+        );
+        let earlier = json!({"history_change":"fork","at_latest":false});
+        assert_eq!(
+            history_change(&earlier, true, true),
+            Some(Warmth::Lost("fork"))
+        );
+        assert_eq!(history_change(&earlier, false, false), None);
+        let undo = json!({"history_change":"undo","checkpoint_reset":false});
+        assert_eq!(history_change(&undo, false, false), None);
+        assert_eq!(
+            history_change(&undo, true, true),
+            Some(Warmth::Lost("undo"))
+        );
+        let rebuilt = json!({"history_change":"undo","checkpoint_reset":true});
+        assert_eq!(
+            history_change(&rebuilt, false, false),
+            Some(Warmth::Lost("undo"))
+        );
+        assert_eq!(history_change(&json!({"model":"m"}), true, true), None);
     }
 
     #[test]

@@ -170,7 +170,10 @@ export function activityRows(events) {
         label:'Closing status'+(p.error?'':p.flag?' · '+p.flag:''),text,events:[event]});
     } else if (kind === 'compaction_call') {
       // One expandable row per compaction: the call opens it and its result fills it.
-      const reason={automatic:' · automatic, context limit',requested:' · requested by agent'}[p.reason]||'';
+      // A cache-lost fold says why the model's cache could not be reused, a fork or undo included.
+      const lost={fork:' · this fork can\'t reuse the model\'s cache',undo:' · this undo can\'t reuse the model\'s cache',
+        idle:' · the model\'s cache expired',switch:' · the model changed'}[p.cache_lost]||' · the model\'s cache was lost';
+      const reason={automatic:' · automatic, context limit',requested:' · requested by agent',cache_lost:lost}[p.reason]||'';
       compaction={id:event.event_id,category:'compactions',compaction:true,inputBytes:p.input_bytes,
         label:'Compaction'+reason+' · System model '+(p.model||'unknown')+compactionSize(p.input_bytes),text:'',events:[event]};
       rows.push(compaction);

@@ -777,6 +777,7 @@ impl Provider {
             input,
             tools,
             session,
+            cache_key,
             instructions,
         } = request;
         let mut response_started = false;
@@ -787,7 +788,7 @@ impl Provider {
                 "Provider request cancelled",
             ));
         }
-        let mut body = request_body(model, &input, &tools, session, instructions);
+        let mut body = request_body(model, &input, &tools, cache_key, instructions);
         body.max_output_tokens = max_output_tokens;
         body.reasoning = reasoning_effort.map(|effort| Reasoning { effort });
         body.max_tool_calls = tools

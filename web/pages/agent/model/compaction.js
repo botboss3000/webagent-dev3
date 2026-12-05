@@ -75,7 +75,8 @@ export function mountCompactionCard(host, draft, {canManage}) {
   }
   rows.set('fold_when_cache_lost', createToggleRow(list, {draft: true, title: 'Fold when the cache is lost', disabled,
     value: settings().fold_when_cache_lost !== false,
-    hint: 'Before the first call after a resume past the model’s cache timeout, or on a different model (a backup taking over or a mode change), '
+    hint: 'Before the first call after a resume past the model’s cache timeout, on a different model (a backup taking over or a mode change), '
+      + 'or after a fork or undo the cache cannot carry over, '
       + 'the Compaction model summarizes everything before the verbatim tail. Off: those folds happen only above that model’s trigger.',
     onSave: (next) => save((s) => { s.fold_when_cache_lost = next; })}));
   // Keep-alive: one expandable row; its switch turns it on, the row opens its settings.

@@ -82,6 +82,9 @@ impl<'a> CallDraft<'a> {
     pub fn with_output_cap(self, cap: Option<usize>) -> Self {
         Self(self.0.with_output_cap(cap))
     }
+    pub fn with_history(self, cache_key: Option<&'a str>, history: Value) -> Self {
+        Self(self.0.with_history(cache_key, history))
+    }
     pub fn with_bridge_fork(self, fork: bool) -> Self {
         Self(self.0.with_bridge_fork(fork))
     }

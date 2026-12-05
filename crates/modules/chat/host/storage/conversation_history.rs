@@ -368,6 +368,7 @@ impl Store {
                 }
                 boundaries.insert(row.get::<i64, _>("seq"), seq);
             }
+            let messages = message_map.clone();
             for (old, mid) in message_map {
                 let old_boundary: Option<i64> = sqlx::query_scalar(
                     "SELECT through_seq FROM chat_context_boundaries WHERE message_id=?",
@@ -439,6 +440,84 @@ impl Store {
                 self.queue_write_tx(&mut tx, &mut child_queue).await?;
                 touched.push(format!("followup_queue:{id}"));
             }
+            // The fork keeps answering on the original's mode and model choice.
+            let mode = match self
+                .history_doc(&mut tx, &format!("session_mode:{sid}"))
+                .await?
+            {
+                Some(parent) => json!({"execution_mode":parent["execution_mode"],"revision":0}),
+                None => mode,
+            };
+            if let Some(controls) = self
+                .history_doc(&mut tx, &format!("session_chat_controls:{sid}"))
+                .await?
+            {
+                self.write_document(
+                    &mut tx,
+                    &format!("session_chat_controls:{id}"),
+                    &json!({"entry_id":controls["entry_id"],"effort":controls["effort"],"revision":0}),
+                )
+                .await?;
+            }
+            // Requests sharing a beginning share the provider's cache key (subscription).
+            child["cache_key"] = match session["cache_key"].as_str() {
+                Some(key) => json!(key),
+                None => json!(sid),
+            };
+            // The original's summary covers history the fork keeps: it starts from it, so its
+            // request begins as the original's did and no second fold is needed.
+            let through = session["checkpoint_through"].as_i64().unwrap_or(0);
+            let copied_through = boundaries
+                .iter()
+                .filter(|(old, _)| **old <= through)
+                .map(|(_, seq)| *seq)
+                .max()
+                .filter(|_| through > 0 && through <= cutoff);
+            if let Some(child_through) = copied_through {
+                let record = self
+                    .history_doc(&mut tx, &format!("session_checkpoint:{sid}"))
+                    .await?
+                    .filter(|record| record["checkpoint_through"] == session["checkpoint_through"]);
+                let mut input = record.as_ref().unwrap_or(&session)["checkpoint_input"].clone();
+                remap_attachment_references(&mut input, &attachment_map);
+                child["checkpoint_through"] = json!(child_through);
+                child.as_object_mut().unwrap().remove("checkpoint_input");
+                self.write_document(
+                    &mut tx,
+                    &format!("session_checkpoint:{id}"),
+                    &json!({"session_id":id,"checkpoint_input":input,"checkpoint_through":child_through}),
+                )
+                .await?;
+            }
+            // The fork's first call reads this record to judge whether the original's cache
+            // carries over (engine `cache_estimate::history_change`).
+            let mut cache = self
+                .history_doc(&mut tx, &format!("model_cache:{sid}"))
+                .await?
+                .unwrap_or_else(|| json!({}));
+            cache["history_change"] = json!("fork");
+            cache["checkpoint_reset"] = json!(through > 0 && copied_through.is_none());
+            cache["at_latest"] = json!(target_seq == last);
+            self.write_document(&mut tx, &format!("model_cache:{id}"), &cache)
+                .await?;
+            // The task list as it stood at the fork point.
+            let at = chats
+                .iter()
+                .find(|row| row.get::<i64, _>("seq") == target_seq)
+                .map_or(0, |row| row.get::<i64, _>("created_at"));
+            let note = format!(
+                "Carried over from \"{}\" at the fork point: that chat may have done this work since, so check the workspace before redoing it.",
+                session["title"].as_str().unwrap_or("the original chat")
+            );
+            self.task_list_rewind(
+                &mut tx,
+                sid,
+                &id,
+                &messages,
+                (target_seq, at),
+                (json!({"history":"fork","from":sid}), &note),
+            )
+            .await?;
             self.write_document(&mut tx, &format!("session:{id}"), &child)
                 .await?;
             self.write_document(&mut tx, &format!("session_mode:{id}"), &mode)
@@ -539,13 +618,39 @@ impl Store {
                 .bind(target_seq)
                 .execute(&mut *tx)
                 .await?;
-            // The old compaction checkpoint may contain undone text. Rebuild from retained durable interactions.
-            session["checkpoint_input"] = json!([]);
-            session["checkpoint_through"] = json!(0);
-            sqlx::query("DELETE FROM docs WHERE key=?")
-                .bind(format!("session_checkpoint:{sid}"))
-                .execute(&mut *tx)
+            // A compaction checkpoint covering undone interactions holds undone text: rebuild
+            // from retained durable interactions. One that ends before them stays, with the
+            // provider's cache of the request it begins.
+            let through = session["checkpoint_through"].as_i64().unwrap_or(0);
+            let first_removed = archived_items
+                .iter()
+                .filter_map(|item| item["seq"].as_i64())
+                .min();
+            let checkpoint_reset = through > 0 && first_removed.is_some_and(|seq| through >= seq);
+            if checkpoint_reset || through == 0 {
+                session["checkpoint_input"] = json!([]);
+                session["checkpoint_through"] = json!(0);
+                sqlx::query("DELETE FROM docs WHERE key=?")
+                    .bind(format!("session_checkpoint:{sid}"))
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            // The next call reads this to judge whether the cache survived (engine
+            // `cache_estimate::history_change`); a keep-alive ping must not resend undone turns.
+            let mut cache = self
+                .history_doc(&mut tx, &format!("model_cache:{sid}"))
+                .await?
+                .unwrap_or_else(|| json!({}));
+            cache["history_change"] = json!("undo");
+            cache["checkpoint_reset"] = json!(checkpoint_reset);
+            self.write_document(&mut tx, &format!("model_cache:{sid}"), &cache)
                 .await?;
+            for key in ["keep_alive", "keep_alive_request", "keep_alive_visit"] {
+                sqlx::query("DELETE FROM docs WHERE key=?")
+                    .bind(format!("{key}:{sid}"))
+                    .execute(&mut *tx)
+                    .await?;
+            }
             session["tool_context_state"] = Value::Null;
             session["tool_result_projection"] = Value::Null;
             session["history_revision"] = json!(session["history_revision"]
@@ -593,6 +698,26 @@ impl Store {
                     });
                 self.queue_write_tx(&mut tx, &mut source_queue).await?;
             }
+            let kept: HashMap<String, String> = retained_messages
+                .iter()
+                .map(|mid| (mid.clone(), mid.clone()))
+                .collect();
+            let at = chats
+                .iter()
+                .find(|row| row.get::<i64, _>("seq") == target_seq)
+                .map_or(0, |row| row.get::<i64, _>("created_at") - 1);
+            self.task_list_rewind(
+                &mut tx,
+                sid,
+                sid,
+                &kept,
+                (target_seq - 1, at),
+                (
+                    json!({"history":"undo"}),
+                    "Restored to the undo point: work done after it may still exist in the workspace, so check before redoing it.",
+                ),
+            )
+            .await?;
             archive = json!({"chat":archived_chat,"interactions":archived_items,"followups":removed_followups});
             result = json!({"session_id":sid,"text":self.unseal(&target.get::<Vec<u8>,_>("content"))?,"messages_removed":archive["chat"].as_array().map(Vec::len)});
         }
@@ -618,6 +743,22 @@ impl Store {
             .unwrap()
             .invalidate(&self.context_cache_key(sid));
         Ok(Saved(result))
+    }
+}
+
+impl Store {
+    /// One decoded document read inside the history transaction, or `None`.
+    async fn history_doc(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        key: &str,
+    ) -> Result<Option<Value>> {
+        sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+            .bind(key)
+            .fetch_optional(&mut **tx)
+            .await?
+            .map(|raw| self.unseal(&raw))
+            .transpose()
     }
 }
 
@@ -924,6 +1065,184 @@ mod tests {
         assert_eq!(session["history_revision"], 1);
         assert_eq!(session["checkpoint_through"], 0);
         assert_eq!(store.context("s").await.unwrap().len(), 2);
+    }
+    /// Give session `s` a summary through r1, a mode, a model choice, a cache record, a
+    /// keep-alive copy and two task list revisions (r1's and r2's), for the lineage tests.
+    async fn lineage(store: &Store) -> i64 {
+        let through: i64 = sqlx::query_scalar(
+            "SELECT MAX(seq) FROM interactions WHERE session_id='s' AND run_id='r1'",
+        )
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        let mut session = store.get("session:s").await.unwrap().unwrap();
+        session["checkpoint_through"] = json!(through);
+        session.as_object_mut().unwrap().remove("checkpoint_input");
+        store.put("session:s", &session).await.unwrap();
+        store
+            .put(
+                "session_checkpoint:s",
+                &json!({"session_id":"s","checkpoint_through":through,
+            "checkpoint_input":[{"role":"user","content":"summary of r1"}]}),
+            )
+            .await
+            .unwrap();
+        store
+            .put(
+                "session_mode:s",
+                &json!({"execution_mode":"code","revision":3}),
+            )
+            .await
+            .unwrap();
+        store
+            .put(
+                "session_chat_controls:s",
+                &json!({"entry_id":"e1","effort":"high","revision":2}),
+            )
+            .await
+            .unwrap();
+        store
+            .put("model_cache:s", &json!({"model":"p/m","at":5}))
+            .await
+            .unwrap();
+        store
+            .put("keep_alive_request:s", &json!({"input":["undone"]}))
+            .await
+            .unwrap();
+        store
+            .put(
+                "base_tasks:s:labels",
+                &json!({"schema_version":1,"session_id":"s","requests":{"next":2,"items":[
+            {"id":"u1","message":"user:r1","text":"question r1","at":1},
+            {"id":"u2","message":"user:r2","text":"question r2","at":9_999_999_999u64}]}}),
+            )
+            .await
+            .unwrap();
+        let list = |revision: u64, status: &str, step: &str, at_seq: i64| {
+            json!({"schema_version":1,
+            "session_id":"s","revision":revision,"updated_by":"user","updated_at":1,"at_seq":at_seq,
+            "changes":[],"marks":{},"list":{"revision":revision,"next_section":2,"sections":[{"id":"s1",
+            "title":"Work","origin":"user","status":status,"next_step":2,"requests":["u1"],
+            "steps":[{"id":"s1.1","label":"Patch","status":step,"evidence":["e9"]}]}]}})
+        };
+        store
+            .put(
+                "base_tasks:s:r0000000001",
+                &list(1, "in_progress", "open", 2),
+            )
+            .await
+            .unwrap();
+        store
+            .put("base_tasks:s:r0000000002", &list(2, "done", "done", 4))
+            .await
+            .unwrap();
+        store
+            .put("base_tasks:s", &list(2, "done", "done", 4))
+            .await
+            .unwrap();
+        through
+    }
+    /// Verify a fork from the newest reply keeps the original's mode, model choice, cache key,
+    /// summary and task list, and marks its cache record as a fork.
+    #[tokio::test]
+    async fn fork_keeps_model_mode_summary_cache_key_and_task_list() {
+        let (_root, store) = fixture().await;
+        lineage(&store).await;
+        let selected = request(&store, "assistant:r2", "fork-lineage").await;
+        let child = json!({"id":"child","title":"Fork","agent_id":"shared_default","checkpoint_input":[],"checkpoint_through":0});
+        saved(
+            store
+                .conversation_history(
+                    "s",
+                    &selected,
+                    Some((child, json!({"execution_mode":"ask","revision":0}), 100)),
+                )
+                .await
+                .unwrap(),
+        );
+        assert_eq!(
+            store.get("session_mode:child").await.unwrap().unwrap()["execution_mode"],
+            "code"
+        );
+        let controls = store
+            .get("session_chat_controls:child")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (controls["entry_id"].as_str(), controls["revision"].as_u64()),
+            (Some("e1"), Some(0))
+        );
+        let forked = store.get("session:child").await.unwrap().unwrap();
+        assert_eq!(forked["cache_key"], "s");
+        assert!(forked["checkpoint_through"].as_i64().unwrap() > 0);
+        assert_eq!(
+            store.context("child").await.unwrap()[0]["content"],
+            "summary of r1"
+        );
+        let cache = store.get("model_cache:child").await.unwrap().unwrap();
+        assert_eq!(
+            cache,
+            json!({"model":"p/m","at":5,"history_change":"fork","checkpoint_reset":false,"at_latest":true})
+        );
+        let tasks = store.task_list_current("child").await.unwrap().unwrap();
+        assert_eq!(tasks["revision"], 1);
+        assert_eq!(tasks["list"]["sections"][0]["status"], "done");
+        let labels = store.task_requests("child").await.unwrap();
+        assert_eq!(labels.items.len(), 2);
+        assert!(labels
+            .items
+            .iter()
+            .all(|item| !item.message.ends_with(":r1") && !item.message.ends_with(":r2")));
+    }
+    /// Verify Undo keeps a summary that ends before the undone turn, marks its cache record,
+    /// drops the keep-alive copy and the undone request, and restores the task list as it
+    /// stood, noting work finished after the point.
+    #[tokio::test]
+    async fn undo_keeps_earlier_summary_and_restores_task_list_at_the_point() {
+        let (_root, store) = fixture().await;
+        let through = lineage(&store).await;
+        let selected = request(&store, "user:r2", "undo-lineage").await;
+        saved(
+            store
+                .conversation_history("s", &selected, None)
+                .await
+                .unwrap(),
+        );
+        let session = store.get("session:s").await.unwrap().unwrap();
+        assert_eq!(session["checkpoint_through"], through);
+        assert_eq!(
+            store.context("s").await.unwrap()[0]["content"],
+            "summary of r1"
+        );
+        let cache = store.get("model_cache:s").await.unwrap().unwrap();
+        assert_eq!(
+            (
+                cache["history_change"].as_str(),
+                cache["checkpoint_reset"].as_bool()
+            ),
+            (Some("undo"), Some(false))
+        );
+        assert!(store.get("keep_alive_request:s").await.unwrap().is_none());
+        let labels = store.task_requests("s").await.unwrap();
+        assert_eq!(
+            labels
+                .items
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            ["u1"]
+        );
+        let tasks = store.task_list_current("s").await.unwrap().unwrap();
+        assert_eq!(tasks["revision"], 3);
+        let section = &tasks["list"]["sections"][0];
+        assert_eq!(section["status"], "in_progress");
+        let notes = section["notes"].as_str().unwrap();
+        assert!(
+            notes.contains("s1.1 \"Patch\" was done after this point (evidence e9)"),
+            "{notes}"
+        );
+        assert!(notes.contains("Restored to the undo point"), "{notes}");
     }
     /// Verify Undo also removes later failed/private work without a public message anchor.
     #[tokio::test]

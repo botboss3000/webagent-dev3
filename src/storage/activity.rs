@@ -242,7 +242,8 @@ fn event(
         "compaction_call" => (
             "compaction_call",
             json!({"model":item["model"],"input_bytes":item["input_bytes"],"reason":item["reason"],
-                "mode":item["mode"],"summarizer":item["summarizer"],"fork":item["fork"]}),
+                "mode":item["mode"],"summarizer":item["summarizer"],"fork":item["fork"],
+                "cache_lost":item["cache_lost"]}),
         ),
         "compaction_result" => (
             "compaction_result",

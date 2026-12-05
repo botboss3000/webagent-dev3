@@ -3285,6 +3285,17 @@ impl<
                     crate::now(),
                     timeout,
                 );
+                // A Fork or Undo since the last call may have lost the cache (see
+                // `cache_estimate::history_change`); the next model call's record replaces it.
+                if let Some(lost) = stored_call.as_ref().and_then(|stored| {
+                    super::cache_estimate::history_change(
+                        stored,
+                        selection.provider.is_bridge(),
+                        selection.provider.bridge_forks(),
+                    )
+                }) {
+                    warmth = lost;
+                }
                 if warmth == Warmth::Unknown {
                     let last_at = app.store.last_other_run_at(&sid, &id).await?;
                     warmth =
@@ -3956,12 +3967,15 @@ impl<
                         .map(|item| item["content"].as_str().map_or(0, str::len))
                         .sum();
                     run["phase"] = json!("compacting");
+                    // Why the cache was lost (idle, switch, fork, undo): the chat says it.
+                    let cache_lost = (fold_reason == "cache_lost")
+                        .then(|| run["cache_lost"]["reason"].clone());
                     compaction_activity(
                         &mut run,
                         format!("{compaction_step}:call"),
                         json!({"type":"compaction_call","model":selection.model,
                             "input_bytes":input_bytes,"reason":fold_reason,"mode":"hard_limit",
-                            "summarizer":"compaction","fork":false}),
+                            "summarizer":"compaction","fork":false,"cache_lost":cache_lost}),
                     );
                     app.save(&mut run).await?;
                     let summary_output =
@@ -4713,12 +4727,28 @@ impl<
                         instructions.to_string(),
                     )
                 });
+                // A fork shares its original's subscription cache key; a bridge learns of an
+                // Undo (history revision) and of the chat a fork came from.
+                let lineage = if selection.provider.is_bridge()
+                    || selection.provider
+                        == webagent_models::provider::ProviderId::OpenaiSubscription
+                {
+                    app.store.get(&format!("session:{sid}")).await?
+                } else {
+                    None
+                };
+                let lineage = lineage.unwrap_or(Value::Null);
                 let prepared_provider = match crate::provider::CallDraft::new(
                     &selection,
                     projected_input,
                     schemas,
                     &sid,
                     &instructions,
+                )
+                .with_history(
+                    lineage["cache_key"].as_str(),
+                    json!({"revision":lineage["history_revision"].as_u64().unwrap_or(0),
+                        "fork_of":lineage["forked_from"]["session_id"]}),
                 )
                 .with_reasoning_effort(core_effort.as_deref())
                 .with_output_cap(Some(output_allowance(

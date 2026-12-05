@@ -1,7 +1,8 @@
 //! Experimental keep-alive: shortly before a session's provider cache times out, resend its
 //! last request with a tiny question appended, so the provider keeps the cached start.
-//! Nothing is saved to history. A bridge answers from a fork of the chat's harness session,
-//! so the chat's own session is not changed either.
+//! Nothing is saved to history. A bridge that can fork answers from a fork of the chat's
+//! harness session, so the chat's own session is not changed either; one that cannot takes
+//! the ping in the chat's session, which its client keeps out of the conversation it tracks.
 //!
 //! Three records per session live in its owner's database, so pings survive a restart:
 //! `keep_alive:{sid}` (timing), `keep_alive_request:{sid}` (the last request) and
@@ -422,7 +423,7 @@ impl<
         }
     }
 
-    /// Send one ping; a bridge answers from a fork of the chat's session.
+    /// Send one ping; a bridge answers from a fork of the chat's session where it can fork.
     async fn keep_alive_ping(&self, session: &str, saved: &Value) -> anyhow::Result<Value> {
         let selection: ProviderSelection = serde_json::from_value(saved["selection"].clone())?;
         let input: Vec<Value> = serde_json::from_value(saved["input"].clone())?;
@@ -437,7 +438,10 @@ impl<
             instructions,
         )
         .with_reasoning_effort(saved["effort"].as_str())
-        .with_bridge_fork(selection.provider.is_bridge())
+        // A harness that can fork answers from a fork of the chat's session; one that cannot
+        // takes the ping in the chat's own session, as a closing call it does not record.
+        .with_bridge_fork(selection.provider.bridge_forks())
+        .with_bridge_closing(selection.provider.is_bridge() && !selection.provider.bridge_forks())
         .prepare(
             crate::ports::AgentMetadata::root(self.store.records()),
             &cancel,

@@ -102,6 +102,7 @@ impl Provider {
                 input: vec![json!({"role":"user","content":[{"type":"input_text","text":prompt}]})],
                 tools: vec![json!({"type":"image_generation"})],
                 session: sid,
+                cache_key: sid,
                 instructions: "Generate the image requested by the user.",
             };
             let credentials = call::SubscriptionCredentials {

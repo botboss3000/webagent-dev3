@@ -439,8 +439,16 @@ impl Store {
         let skip = waiting.len().saturating_sub(MAX_USER_CHANGES);
         let waiting: Vec<Value> = waiting.into_iter().skip(skip).collect();
         let updated_at = crate::now();
+        // The chat position the revision was made at: Fork and Undo take the list as it stood
+        // at their point (see `task_list_rewind`).
+        let at_seq: i64 =
+            sqlx::query_scalar("SELECT COALESCE(MAX(seq),0) FROM chat WHERE session_id=?")
+                .bind(sid)
+                .fetch_one(&mut **tx)
+                .await?;
         let history = json!({"schema_version":1,"session_id":sid,"revision":revision,
-            "updated_by":by,"updated_at":updated_at,"changes":changes,"marks":marks,"list":list});
+            "updated_by":by,"updated_at":updated_at,"at_seq":at_seq,"changes":changes,
+            "marks":marks,"list":list});
         let mut document = history.clone();
         document["user_changes"] = json!(waiting);
         for (key, document) in [
@@ -470,6 +478,88 @@ impl Store {
             output[key] = ids.clone();
         }
         Ok(output)
+    }
+
+    /// Fork and Undo, inside their transaction: session `to` gets the task list session `from`
+    /// had at chat seq `seq` (a revision made before the at_seq stamp counts by its time, at or
+    /// before `at`). Requests keep only the messages `messages` maps (renamed for a fork), or
+    /// ones counted by then; the list drops labels that went with them, and open work is noted
+    /// as carried over. On an undo (`from == to`) steps done after the point are noted too.
+    pub(crate) async fn task_list_rewind(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        from: &str,
+        to: &str,
+        messages: &std::collections::HashMap<String, String>,
+        (seq, at): (i64, i64),
+        (by, note): (Value, &str),
+    ) -> Result<()> {
+        let mut requests = requests_in(self, tx, from).await?;
+        let before = requests.items.len();
+        requests
+            .items
+            .retain_mut(|item| match messages.get(&item.message) {
+                Some(renamed) => {
+                    item.message = renamed.clone();
+                    true
+                }
+                None => i64::try_from(item.at).is_ok_and(|counted| counted <= at),
+            });
+        if from != to || requests.items.len() != before {
+            let document = json!({"schema_version":1,"session_id":to,"requests":requests});
+            sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+                .bind(requests_key(to)?)
+                .bind(self.encode_user_record(&document)?)
+                .execute(&mut **tx)
+                .await?;
+        }
+        let key = list_key(from)?;
+        let rows = sqlx::query("SELECT value FROM docs WHERE key>? AND key<? ORDER BY key DESC")
+            .bind(format!("{key}:r"))
+            .bind(format!("{key}:s"))
+            .fetch_all(&mut **tx)
+            .await?;
+        let mut restored = None;
+        for row in rows {
+            let document = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
+            let made = match document["at_seq"].as_i64() {
+                Some(made) => made <= seq,
+                None => document["updated_at"]
+                    .as_i64()
+                    .is_some_and(|time| time <= at),
+            };
+            if document["session_id"] == from && made {
+                restored = Some(serde_json::from_value::<webagent_chat::task_list::List>(
+                    document["list"].clone(),
+                )?);
+                break;
+            }
+        }
+        let (stored, current) = list_in(self, tx, to).await?;
+        let Some(restored) = restored.or_else(|| (!stored.is_null()).then(Default::default)) else {
+            return Ok(());
+        };
+        // Nothing changed since the point: the list stays as it is.
+        if from == to && restored.revision == current.revision {
+            return Ok(());
+        }
+        let mut list = webagent_chat::task_list::carry_over(&restored, note, &requests);
+        if from == to {
+            webagent_chat::task_list::note_undone_completions(&mut list, &current);
+        }
+        list.revision = current.revision + 1;
+        let changes = json!([note]);
+        self.task_list_commit(
+            tx,
+            to,
+            current.revision,
+            by,
+            &serde_json::to_value(&list)?,
+            &changes,
+            &json!({}),
+        )
+        .await?;
+        Ok(())
     }
 
     /// Session `sid`'s current task list document, or `None` before the first write.
