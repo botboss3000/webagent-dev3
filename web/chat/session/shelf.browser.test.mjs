@@ -125,7 +125,8 @@ try {
     assert.deepEqual(await page.evaluate(() => window.started), { agent: 'agent-b', item: { id: 'new-agent-b', agent_id: 'agent-b', title: 'New chat' } });
     const post = (await page.evaluate(() => window.calls)).find((call) => call.method === 'POST');
     assert.equal(post.body.agent_id, 'agent-b', 'the session belongs to the chosen agent');
-    assert.equal(await page.locator('.chat-shelf').count(), 0, 'the shelf closes after starting');
+    // The shelf closes after starting: it slides out, then is removed.
+    await page.waitForFunction(() => document.querySelectorAll('.chat-shelf, .chat-shelf-backdrop').length === 0);
     await page.waitForSelector('.popover', { state: 'detached' });
     // A fixed-agent host (the widget) still starts a session directly.
     await page.evaluate(() => window.openIt(false));

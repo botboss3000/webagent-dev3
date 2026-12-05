@@ -48,6 +48,26 @@ export function closeShelf() {
   open?.();
 }
 
+// Slides a closing shelf back out to the right while its backdrop fades, then removes both.
+export function slideAway(shelf, backdrop, after) {
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    backdrop.remove();
+    shelf.remove();
+    after?.();
+  };
+  shelf.classList.remove('is-open');
+  shelf.classList.add('is-closing');
+  backdrop.classList.add('is-closing');
+  const seconds = parseFloat(getComputedStyle(shelf).transitionDuration) || 0;
+  if (!seconds) { finish(); return; }
+  shelf.addEventListener('transitionend', (event) => { if (event.target === shelf) finish(); });
+  // A hidden tab may never end the transition, so a timer removes the shelf regardless.
+  setTimeout(finish, seconds * 1000 + 100);
+}
+
 /**
  * Opens the shelf for `agentId`, marking `current`. `select(item)` receives the chosen session
  * row; `trigger` is the header control, which gets focus back on close. With `agents`, the shelf
@@ -159,9 +179,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     clearInterval(timer);
     document.removeEventListener('keydown', onKey);
     trigger?.setAttribute('aria-expanded', 'false');
-    actions?.remove();
-    backdrop.remove();
-    shelf.remove();
+    slideAway(shelf, backdrop, () => { if (actions && shelf.contains(actions)) actions.remove(); });
     trigger?.focus();
   }
   open = done;

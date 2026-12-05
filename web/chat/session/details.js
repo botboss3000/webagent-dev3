@@ -10,6 +10,7 @@
 import { icon } from '../../components/icon/icon.js';
 import { addDrawer } from '../../components/drawer-swipe/drawer-swipe.js';
 import { backAnswered, pushBackHandler } from '../../shell/history-back.js';
+import { slideAway } from './shelf.js';
 import { createExpandList } from '../../components/expand-list/expand-list.js';
 import { createTasksChip } from '../controls/tasks-chip.js';
 import { createBrokerChip } from '../controls/broker-chip.js';
@@ -267,8 +268,7 @@ export function openDetails({ details, trigger }) {
     details.watch(null);
     document.removeEventListener('keydown', onKey);
     trigger?.setAttribute('aria-expanded', 'false');
-    backdrop.remove();
-    shelf.remove();
+    slideAway(shelf, backdrop);
     trigger?.focus();
   }
   open = done;

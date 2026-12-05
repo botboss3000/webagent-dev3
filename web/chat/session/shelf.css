@@ -5,6 +5,17 @@
   inset: 0;
   z-index: var(--z-drawer-backdrop, 40);
   background: rgb(0 0 0 / 0.35);
+  transition: opacity 0.2s ease-out;
+}
+
+/* A closing shelf slides out while its backdrop fades; neither takes taps meanwhile. */
+.chat-shelf-backdrop.is-closing {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.chat-shelf.is-closing {
+  pointer-events: none;
 }
 
 .chat-shelf {
@@ -26,7 +37,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-shelf { transition: none; }
+  .chat-shelf,
+  .chat-shelf-backdrop { transition: none; }
 }
 
 .chat-shelf-head {
