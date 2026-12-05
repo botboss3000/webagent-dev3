@@ -66,7 +66,7 @@ export function rowSection(label, content) {
   return section;
 }
 
-// Skill and prompt text is read here and edited at the App Default level: the shared editor, read-only.
+// Skill and prompt text is read here and edited on the administrator Ability configuration page: the shared editor, read-only.
 export function readOnlyText(label, value, maxHeight = 280) {
   return createRichTextEditor({ value, label, readOnly: true, minHeight: 40, maxHeight }).element;
 }

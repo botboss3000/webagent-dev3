@@ -1,0 +1,39 @@
+/* Ability configuration page: the Save bar on top, the group list, and the file editors. */
+.ability-configuration-head{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-bottom:10px}
+.ability-configuration-head>.ac-hint{margin:0}
+.ability-configuration-head>.adf-bar{margin-top:0;align-self:stretch}
+.v3-abilities-page .spl-shell{margin-top:2px}
+.v3-abilities-page .spl-item[hidden]{display:none}
+/* Every level shares the group list's inset, so pages line up with the rows they opened from. */
+.v3-abilities-page .spl-detail-body{padding-left:0;padding-right:0}
+.v3-abilities-page .ab-page{padding:0;margin:0}
+
+/* The draft editors: Save bar, collapsed file panels, forms and the change preview. */
+.adf-bar{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.adf-bar-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.adf-list{margin:0;padding-left:18px;font-size:13px;color:var(--fg-2)}
+.adf-release{font-size:13px;color:var(--fg-2)}
+.adf-failed,.adf-stale{color:var(--warning)}
+.adf-panel{border-bottom:var(--border-width) solid var(--border-soft)}
+.adf-panel>.adf-panel-body{padding:4px 0 14px 22px}
+.adf-panel>.adf-panel-body[hidden]{display:none}
+.adf-diff{margin:0;max-height:320px;overflow:auto;font-family:var(--font-mono,monospace);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;border:var(--border-width) solid var(--border-soft);border-radius:8px;padding:6px}
+.adf-diff .adf-add{color:var(--success)}.adf-diff .adf-del{color:var(--danger)}.adf-diff .adf-gap{color:var(--fg-3)}
+.adf-form,.adf-panel-body{display:flex;flex-direction:column;gap:10px}
+.adf-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.adf-label{font-size:13px;font-weight:600;color:var(--fg-2)}
+.adf-policies,.adf-limits{display:flex;flex-wrap:wrap;gap:8px}
+.adf-policies>.adf-field,.adf-limits>.adf-field{flex:1 1 140px}
+.adf-params{display:flex;flex-direction:column;gap:8px}
+.adf-param{border-top:var(--border-width) solid var(--border-soft);padding-top:8px;display:flex;flex-direction:column;gap:8px}
+.adf-param-head{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+.adf-inline{display:inline-flex;gap:6px;align-items:center;font-size:13px}
+.adf-raw{width:100%;min-height:220px;font-family:var(--font-mono,monospace);font-size:12px;box-sizing:border-box}
+.adf-raw-box{display:flex;flex-direction:column;gap:6px}
+.adf-icon{display:flex;flex-direction:column;gap:6px;min-width:0}
+.adf-icon-head{display:flex;gap:8px;align-items:center}
+.adf-icon-preview{display:inline-flex;width:24px;height:24px;color:var(--fg-1)}
+.adf-icon-results{display:flex;flex-wrap:wrap;gap:6px}
+.adf-icon-choice{width:36px;height:36px;padding:0;display:inline-flex;align-items:center;justify-content:center}
+.adf-color{width:64px;height:36px;padding:2px}
+.adf-deleted .rte{opacity:.5}

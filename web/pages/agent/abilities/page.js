@@ -9,7 +9,6 @@ import { renderMainChat } from './main-chat.js';
 import { buildPromptsGroup } from './prompts.js';
 import { buildPolicyControls, effectiveLabel, readinessLabel } from './policy.js';
 import { buildStaleSettings } from './stale-settings.js';
-import { APP_DEFAULT, APP_DEFAULTS_CSS, buildAbilityDefaultsPanels, buildAppDefaultsBar, buildGroupDefaultsPanel, buildToolDefaultsPanel, createAppDefaults, loadAppDefaults } from './app-defaults.js';
 
 import { _buildMoreButton, _buildToolRow, _buildAbilitySettingsList, closeFloatingMenu } from './ability-row-controls/ability-row-controls.js';
 import { buildSkillRow, makeRowExpandable, rowSection, readOnlyText, parameterList, rawDefinition, WRENCH_ICON } from './rows.js';
@@ -72,9 +71,7 @@ export async function renderAbilities(host, request, options) {
   host._abilityGeneration = generation;
   // Start every read at once; manager-only reads are refused for members and ignored below.
   const managed = (path, fallback) => request(scope + path).catch(() => fallback);
-  // App Default is no agent level: it edits the app's source files, for administrators only.
-  const appDefaultsRead = loadAppDefaults(request);
-  const effectiveRead = levelId && levelId !== APP_DEFAULT
+  const effectiveRead = levelId
     ? request(scope + '/abilities/effective?' + new URLSearchParams({ level_id: levelId })) : null;
   effectiveRead?.catch(() => {});
   const reads = [managed('/slots', { slots: [] }), managed('/context-composition', { tokens: 0 }),
@@ -84,9 +81,7 @@ export async function renderAbilities(host, request, options) {
   const [slotsResult, compositionResult, repository, sourceSites] = canManage
     ? await Promise.all(reads) : [{ slots: [] }, { tokens: 0 }, null, null];
   const effective = canManage && effectiveRead ? await effectiveRead : data;
-  const appDefaultsDrafts = await appDefaultsRead;
   if (host._abilityGeneration !== generation) return;
-  const appDefaults = levelId === APP_DEFAULT && appDefaultsDrafts ? createAppDefaults(request, appDefaultsDrafts) : null;
   const effectiveAbilities = effective.abilities || [];
   const projection = ability => effectiveAbilities.find(item => item.id === ability.id) || ability;
   const rerender = next => renderAbilities(host, request, { ...options, ...next });
@@ -266,15 +261,13 @@ export async function renderAbilities(host, request, options) {
   search.value = searchText;
   const prompts = canManage ? await buildPromptsGroup(request, agentId,
     { figureFor: name => tokenFigure('slot:' + name) }) : null;
-  const levelSelector = buildPolicyControls({ data, levelId, rerender, status, appDefaults: !!appDefaultsDrafts });
+  const levelSelector = buildPolicyControls({ data, levelId, rerender, status });
   if (host._abilityGeneration !== generation) return;
   // Reload sits with the level selector so it is reachable without scrolling the whole list.
   const reload = node('button', 'ac-btn ac-btn-sm', 'Reload abilities');
   reload.type = 'button';
   reload.onclick = () => rerender({ administratorNotice: '' }).catch(error => { status.textContent = error.message; });
-  const appBar = appDefaults ? buildAppDefaultsBar(appDefaults, { onStatus: message => { status.textContent = message; } }) : null;
-  if (appDefaults) appDefaults.state.error = message => { status.textContent = 'Draft not saved: ' + message; };
-  overview.querySelector('[data-tier-selector]').replaceChildren(levelSelector, ...(appBar ? [appBar] : []), reload);
+  overview.querySelector('[data-tier-selector]').replaceChildren(levelSelector, reload);
 
   // The spinner covers the control until the save returns, then a check; the page
   // keeps the returned revision instead of re-reading everything. A failure leaves
@@ -351,15 +344,6 @@ export async function renderAbilities(host, request, options) {
   const pageShell = () => { const element = node('div', 'ab-config'); return { element, body: element }; };
   const buildAbilityBody = (detail, ability) => {
     if (detail.childElementCount) return;
-    if (appDefaults) {
-      // App Default edits this ability's source files, not the agent's settings.
-      const config = pageShell();
-      config.body.append(node('p', 'ac-hint', 'App Default: edits are drafts of this ability\'s source files until you Save.'));
-      config.body.append(...buildAbilityDefaultsPanels(appDefaults, ability));
-      for (const tool of ability.tools || []) config.body.append(buildToolDefaultsPanel(appDefaults, ability, tool));
-      detail.append(config.element);
-      return;
-    }
     const config = pageShell();
     if (ability.id === 'mcp') config.body.append(buildMcpControls({ ability, request, scope,
       canManage, levelId, status }));
@@ -502,7 +486,7 @@ export async function renderAbilities(host, request, options) {
   });
   page.append(overview, search);
   // Saved settings that name a renamed or removed tool, ability or skill no longer apply.
-  const stale = canManage && !appDefaults ? buildStaleSettings({ data, abilities: data.abilities || [], request, scope, rerender, status }) : null;
+  const stale = canManage ? buildStaleSettings({ data, abilities: data.abilities || [], request, scope, rerender, status }) : null;
   if (stale) page.append(stale);
   const register = createSubpageList(page, {label: 'Ability groups', categories,
     onCategory: id => scopeChart(id?.startsWith('g-') ? id.slice(2) : null, null)});
@@ -569,8 +553,6 @@ export async function renderAbilities(host, request, options) {
     }
     // Stage 2 is the register's own row list: the same rows as the group list, with the
     // ability's switch beside each one.
-    // App Default edits the group's own card above its abilities.
-    if (appDefaults) holder.append(buildGroupDefaultsPanel(appDefaults, groupId, group.name));
     createSubpageLinks(holder, {label: group.name + ' abilities', items});
     for (const [id, info] of rowInfo) {
       const button = holder.querySelector('.spl-row[data-register-link="' + id + '"]');
@@ -624,7 +606,6 @@ export async function renderAbilities(host, request, options) {
     // The ability page sits at the register's side inset, so its rows line up with
     // the rows it opened from instead of being indented into the card.
     + '.v3-abilities-page .ab-page{padding:0;margin:0}';
-  style.textContent += APP_DEFAULTS_CSS;
   page.append(style);
   closeFloatingMenu();
   host.replaceChildren(page);

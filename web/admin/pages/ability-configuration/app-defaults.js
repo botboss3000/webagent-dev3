@@ -1,11 +1,10 @@
-// App Default: administrators edit the app's own ability source files (tool definitions
-// and skills here; manifests and groups follow) as drafts, then Save them as one release.
+// The Ability configuration page's editors: administrators edit the app's own ability source
+// files (groups, manifests, skills and tool definitions) as drafts, then Save them as one release.
 // The server owns the checks, drafts and the broker task; this page only shows and edits.
 import { createRichTextEditor } from '../../../components/rich-text-editor/rich-text-editor.js';
 import { advanceDeleteBtn, resetDeleteBtn } from '../../../components/models/delete-control.js';
-import { buildConfigRow } from './ability-row-controls/ability-row-controls.js';
+import { buildConfigRow } from '../../../pages/agent/abilities/ability-row-controls/ability-row-controls.js';
 
-export const APP_DEFAULT = 'app_default';
 const DRAFTS = '/admin/app-defaults/drafts';
 const LEVELS = ['operator', 'member', 'visitor'];
 const POLICIES = [['', 'Not set (next role down)'], ['allow', 'Allow'], ['require_approval', 'Require approval'], ['off', 'Off']];
@@ -88,7 +87,7 @@ export function createAppDefaults(request, initial) {
     onChange: listener => state.listeners.add(listener), request };
 }
 
-/** The bar beside the level selector: Save, the unsaved count and its list, Discard all and the release. */
+/** The bar at the top of the page: Save, the unsaved count and its list, Discard all and the release. */
 export function buildAppDefaultsBar(app, { onStatus }) {
   const bar = node('div', 'adf-bar');
   const row = node('div', 'adf-bar-row');
@@ -301,10 +300,10 @@ async function diagnoseFailedSave(app, job, onStatus) {
     budget -= text.length;
     return '### ' + path + '\n```\n' + text + (text.length < (draft.content || '').length ? '\n… (truncated)' : '') + '\n```';
   });
-  const message = ['An App Default Save failed and I need it diagnosed, fixed and released.',
+  const message = ['An Ability configuration Save failed and I need it diagnosed, fixed and released.',
     'Broker task: ' + job.task_id + (job.job_id ? ', job ' + job.job_id : '') + '.',
     'Reason: ' + (job.reason || 'not recorded; read the job with build_work status') + '.',
-    'The failed task belongs to the App Default Save, not to this chat, so take it over first: open your own task',
+    'The failed task belongs to the Ability configuration Save, not to this chat, so take it over first: open your own task',
     '(build_work begin, broker_id new), call build_work takeover_preview with task_id ' + job.task_id + ', and if its',
     'jobs show no live or effect-started release, call takeover with task_key (the preview\'s task.id), its',
     'expected_revision and expected_epoch, target_task_id (your task) and a reason. Its reservations then move to',
@@ -323,7 +322,7 @@ async function diagnoseFailedSave(app, job, onStatus) {
 export const toolPath = (ability, tool, kind) =>
   'abilities/' + ability.group + '/' + ability.id + '/tools/' + tool + '/' + tool + (kind === 'skill' ? '.skill.md' : '.tool.json');
 
-/** One tool's App Default panel: its tool.json as fields, its parameters, raw JSON and its skill. */
+/** One tool's panel: its tool.json as fields, its parameters, raw JSON and its skill. */
 export function buildToolDefaultsPanel(app, ability, tool) {
   const body = node('div', 'adf-panel-body', 'Loading…');
   const definitionPath = toolPath(ability, tool.name, 'definition');
@@ -334,7 +333,7 @@ export function buildToolDefaultsPanel(app, ability, tool) {
   ]).then(([definition, skill]) => {
     body.replaceChildren();
     if (!definition.exists) {
-      body.append(node('p', 'ac-hint', 'This tool has no tool.json (it is built into the app), so it has no App Default file to edit.'));
+      body.append(node('p', 'ac-hint', 'This tool has no tool.json (it is built into the app), so it has no file to edit here.'));
       return;
     }
     const original = definition.content;
@@ -727,32 +726,3 @@ function addSkillPanel(app, ability) {
   body.append(field('File name', name), editor.element, add, status);
   return collapsedPanel(app, { title: 'Add a skill', desc: 'A new skill file for this ability, created on Save', load: () => {}, body });
 }
-
-export const APP_DEFAULTS_CSS = '.adf-bar{display:flex;flex-direction:column;gap:8px;margin-top:10px}'
-  + '.adf-bar-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}'
-  + '.adf-list{margin:0;padding-left:18px;font-size:13px;color:var(--fg-2)}'
-  + '.adf-release{font-size:13px;color:var(--fg-2)}'
-  + '.adf-failed,.adf-stale{color:var(--warning)}'
-  + '.adf-panel{border-bottom:var(--border-width) solid var(--border-soft)}'
-  + '.adf-panel>.adf-panel-body{padding:4px 0 14px 22px}'
-  + '.adf-panel>.adf-panel-body[hidden]{display:none}'
-  + '.adf-diff{margin:0;max-height:320px;overflow:auto;font-family:var(--font-mono,monospace);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;border:var(--border-width) solid var(--border-soft);border-radius:8px;padding:6px}'
-  + '.adf-diff .adf-add{color:var(--success)}.adf-diff .adf-del{color:var(--danger)}.adf-diff .adf-gap{color:var(--fg-3)}'
-  + '.adf-form,.adf-panel-body{display:flex;flex-direction:column;gap:10px}'
-  + '.adf-field{display:flex;flex-direction:column;gap:4px;min-width:0}'
-  + '.adf-label{font-size:13px;font-weight:600;color:var(--fg-2)}'
-  + '.adf-policies,.adf-limits{display:flex;flex-wrap:wrap;gap:8px}'
-  + '.adf-policies>.adf-field,.adf-limits>.adf-field{flex:1 1 140px}'
-  + '.adf-params{display:flex;flex-direction:column;gap:8px}'
-  + '.adf-param{border-top:var(--border-width) solid var(--border-soft);padding-top:8px;display:flex;flex-direction:column;gap:8px}'
-  + '.adf-param-head{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}'
-  + '.adf-inline{display:inline-flex;gap:6px;align-items:center;font-size:13px}'
-  + '.adf-raw{width:100%;min-height:220px;font-family:var(--font-mono,monospace);font-size:12px;box-sizing:border-box}'
-  + '.adf-raw-box{display:flex;flex-direction:column;gap:6px}'
-  + '.adf-icon{display:flex;flex-direction:column;gap:6px;min-width:0}'
-  + '.adf-icon-head{display:flex;gap:8px;align-items:center}'
-  + '.adf-icon-preview{display:inline-flex;width:24px;height:24px;color:var(--fg-1)}'
-  + '.adf-icon-results{display:flex;flex-wrap:wrap;gap:6px}'
-  + '.adf-icon-choice{width:36px;height:36px;padding:0;display:inline-flex;align-items:center;justify-content:center}'
-  + '.adf-color{width:64px;height:36px;padding:2px}'
-  + '.adf-deleted .rte{opacity:.5}';

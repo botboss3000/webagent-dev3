@@ -363,7 +363,7 @@ test("a tool row opens its skill, parameters and definition under it", async () 
     assert.equal(result.text, 'Use the weather tool for forecasts.');
     assert.match(result.params, /city[\s\S]*string · required[\s\S]*City name/);
     assert.equal(JSON.parse(result.raw).name, 'get_weather', 'the definition sent to the model is shown as JSON');
-    assert.equal(result.editable, false, 'a read view: tool skills are edited at the App Default level');
+    assert.equal(result.editable, false, 'a read view: tool skills are edited on the Ability configuration page');
     assert.equal(result.expanded, 'true');
     assert.equal(result.after, 0, 'a second click anywhere on the row closes it');
   } finally {

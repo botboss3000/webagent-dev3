@@ -98,9 +98,9 @@ refused at execution while the live-edit check rejects that edit.
     a new tool's skill missing. With the watch off, or after a same-size rewrite
     that keeps the modification time, nothing would notice.
 - Alternative: pick up ability edits only at a release or plugin_deploy. It is
-  simpler, but App Default profile saves would then need a publish to apply.
+  simpler, but Ability configuration page saves would then need a publish to apply.
   - Benefit: the same saving, with no change detection to get wrong.
-  - Risk that stopped it: edits saved in the app (App Default profile) would not
+  - Risk that stopped it: edits saved in the app (Ability configuration page) would not
     apply until a publish, which changes what owners see after saving.
 - Before building, add tests showing each of these is seen on the next step: an
   edit, a delete, a rename-over, a watcher failure or overflow, and a release

@@ -222,6 +222,7 @@ function renderNav() {
         { iconName: 'lock', label: 'Page access', href: '#/admin/page-access' },
         { iconName: 'cpu', label: 'Model Catalog', href: '#/admin/model-catalog' },
         { iconName: 'box', label: 'Modules', href: '#/admin/modules' },
+        { iconName: 'puzzle', label: 'Ability configuration', href: '#/admin/ability-configuration' },
         { iconName: 'zap', label: 'Functions', href: '#/admin/functions' },
         { iconName: 'gauge', label: 'Capacity', href: '#/admin/capacity' },
         { iconName: 'list', label: 'Actions', href: '#/admin/actions' },

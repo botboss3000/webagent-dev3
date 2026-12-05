@@ -126,14 +126,14 @@
     "config/web/*.json": "Web chat app base, shared style recipes, whole-look presets and the setting descriptors beside them; agents change the chat through config/web/chat-ui.settings.json, administrators edit the rest in Advanced.",
     "config/web/chat/*.json": "App base for the agent web chat overlay; agents change it through config/web/chat-ui.settings.json, administrators edit it in Advanced.",
     "config/web/looks.json": "Whole-look presets for the web chat, chosen through the web.look setting; data, not a setting of its own.",
-    "abilities/*/_group.json": "Ability definitions, manifests and skills, edited on the Abilities page's App Default level, not composer settings.",
-    "abilities/*/*/*.json": "Ability definitions, manifests and skills, edited on the Abilities page's App Default level, not composer settings.",
-    "abilities/*/*/skills/*.json": "Ability definitions, manifests and skills, edited on the Abilities page's App Default level, not composer settings.",
-    "abilities/*/*/skills/*.md": "Ability definitions, manifests and skills, edited on the Abilities page's App Default level, not composer settings.",
-    "abilities/*/*/tools/*/*.json": "Ability definitions, manifests and skills, edited on the Abilities page's App Default level, not composer settings.",
-    "abilities/*/*/tools/*/*.md": "Ability definitions, manifests and skills, edited on the Abilities page's App Default level, not composer settings.",
-    "abilities/*/_group.svg": "Ability icons, edited on the Abilities page's App Default level, not composer settings.",
-    "abilities/*/*/*.svg": "Ability icons, edited on the Abilities page's App Default level, not composer settings.",
+    "abilities/*/_group.json": "Ability definitions, manifests and skills, edited on the administrator Ability configuration page, not composer settings.",
+    "abilities/*/*/*.json": "Ability definitions, manifests and skills, edited on the administrator Ability configuration page, not composer settings.",
+    "abilities/*/*/skills/*.json": "Ability definitions, manifests and skills, edited on the administrator Ability configuration page, not composer settings.",
+    "abilities/*/*/skills/*.md": "Ability definitions, manifests and skills, edited on the administrator Ability configuration page, not composer settings.",
+    "abilities/*/*/tools/*/*.json": "Ability definitions, manifests and skills, edited on the administrator Ability configuration page, not composer settings.",
+    "abilities/*/*/tools/*/*.md": "Ability definitions, manifests and skills, edited on the administrator Ability configuration page, not composer settings.",
+    "abilities/*/_group.svg": "Ability icons, edited on the administrator Ability configuration page, not composer settings.",
+    "abilities/*/*/*.svg": "Ability icons, edited on the administrator Ability configuration page, not composer settings.",
     "config/web/colour-names.json": "Colour names the composer turns into hex for the web chat's colour settings; data, not a setting of its own."
   }
 }

@@ -45,7 +45,7 @@ setting descriptor in the same patch as the value.
   skill files; every reader of tool definitions follows. An edit that fails the release
   check (`ability_problems` in `src/app.rs`: the catalog loads, schemas keep the argument
   check's rules and what the tool's code receives) is ignored and the last good version
-  stays. The App Default Save runs the same check before writing, so it refuses instead.
+  stays. The Ability configuration page's Save runs the same check before writing, so it refuses instead.
   Ability icons (`<ability>.svg`, `_group.svg`) are live too; the catalog ignores one that
   fails `icons::svg_problem`. Compiled plugin code still changes only through a release.
 - Its descriptors sit in a `<name>.settings.json` beside it (for example
