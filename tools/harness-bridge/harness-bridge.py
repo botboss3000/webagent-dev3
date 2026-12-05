@@ -280,8 +280,10 @@ OPENCODE_PROMPT = ("You are the language model behind a WebAgent agent. Act exac
     "runs it and sends the result in your next message, so after your tool calls end your turn without waiting. "
     "To run a command use webagent_shell, never bash; to read or write files use WebAgent's file tools. "
     "Never use your other tools: every use is rejected, and this computer is not the agent's workspace.")
-# The installer puts opencode in ~/.opencode/bin, which a systemd PATH usually lacks.
-OPENCODE = shutil.which("opencode") or str(Path.home() / ".opencode" / "bin" / "opencode")
+# The installer puts opencode in ~/.opencode/bin and the snap in /snap/bin, which a systemd PATH usually lacks.
+OPENCODE = shutil.which("opencode") or next(
+    (str(p) for p in (Path.home() / ".opencode" / "bin" / "opencode", Path("/snap/bin/opencode")) if p.exists()),
+    str(Path.home() / ".opencode" / "bin" / "opencode"))
 OPENCODE_HOME = RUNTIME / "opencode"
 MCP_PREFIX = "webagent_"
 
@@ -2703,35 +2705,45 @@ def answer_copilot(call, folder, state, delta):
     if fresh:
         prompt = COPILOT_PROMPT + "\n\n" + prompt
     images = re.findall(r"\[image: (/[^\]]+)\]", prompt)
-    # copilot -p reads no stdin and one argument is capped at 128 KiB, so a longer prompt goes in as
-    # an attached text file the short prompt points to.
-    attach = len(prompt.encode()) > COPILOT_ARG_BYTES
-    if attach:
-        (folder / "prompt.txt").write_text(prompt)
-        prompt = ("Your instructions and the conversation so far are in the attached file prompt.txt. "
+    # copilot -p reads no stdin, one argument is capped at 128 KiB and --attachment takes no text files
+    # (CLI 1.0.120), so a longer prompt goes in as the chat folder's AGENTS.md, which copilot loads as
+    # custom instructions. Those are not kept in its session, so that call runs in a fresh session and
+    # is not resumed: the next call starts fresh too, with the whole conversation again.
+    long = len(prompt.encode()) > COPILOT_ARG_BYTES
+    if long:
+        if not fresh:
+            prompt = COPILOT_PROMPT + "\n\n" + prompt_for(call, delta, True, listed=False)
+            fresh = True
+            images = re.findall(r"\[image: (/[^\]]+)\]", prompt)
+        (folder / "AGENTS.md").write_text(prompt)
+        prompt = ("Your instructions and the conversation so far are in your custom instructions (AGENTS.md). "
                   "Follow them exactly and decide the next assistant turn.")
     session = str(uuid.uuid4()) if fresh else state["copilot_session"]
     mcp = {"mcpServers": {"webagent": {"type": "local", "command": sys.executable, "tools": ["*"],
                                        "args": ["-B", str(Path(__file__).resolve()), "mcp", str(folder)]}}}
     command = [COPILOT, "-p", prompt,
-               "--output-format", "json", "--no-auto-update", "--no-custom-instructions", "--no-ask-user",
+               "--output-format", "json", "--no-auto-update", *([] if long else ["--no-custom-instructions"]),
+               "--no-ask-user",
                "--disable-builtin-mcps", "--disable-client-telemetry", "--additional-mcp-config", json.dumps(mcp),
                "--available-tools", *(["webagent-" + t["name"] for t in tools] or ["none"]),
                "--allow-tool", "webagent", "--usage-output-file", str(folder / "usage.json"),
                "--model", body.get("model") or "auto", "--session-id" if fresh else "--resume", session]
-    command += [f"--attachment={path}" for path in images + ([str(folder / "prompt.txt")] if attach else [])]
+    command += [f"--attachment={path}" for path in images]
     if body.get("reasoning_effort"):
         command += ["--reasoning-effort", body["reasoning_effort"]]
     started = time.time()
     try:
         text, usage = run_copilot(command, folder)
     finally:
-        (folder / "prompt.txt").unlink(missing_ok=True)
+        (folder / "AGENTS.md").unlink(missing_ok=True)
     ended = time.time()
     message = parse_reply(json.dumps({"content": text, "tool_calls": stub_calls(folder)}), body)
     post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage}, pairing=pairing_of(call))
     record(call, state, delta, started, ended)
-    state["copilot_session"] = session
+    if long:
+        state.pop("copilot_session", None)
+    else:
+        state["copilot_session"] = session
     save_state(folder, state)
     print(f"{call['id']}: answered chat {tag(call.get('session'))} ({'fresh' if fresh else 'resumed'} session {session})")
 
@@ -3371,7 +3383,7 @@ def install_service(script):
         unit = service_files()
         unit.parent.mkdir(parents=True, exist_ok=True)
         path = os.pathsep.join([str(Path.home() / ".local" / "bin"), str(Path.home() / ".opencode" / "bin"),
-                                "/usr/local/bin", "/usr/bin", "/bin"])
+                                "/usr/local/bin", "/usr/bin", "/bin", "/snap/bin"])
         unit.write_text(f"""[Unit]
 Description=WebAgent harness bridge client
 After=network-online.target
