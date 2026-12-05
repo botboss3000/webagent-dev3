@@ -233,9 +233,11 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
     },
     // Named API keys live in this agent's vault; values come back only to their owner.
     listCredentials:()=>request(vault),
-    // Bridge models: the caller's paired computers and routes, for the route picker only.
-    // Pairing and revoking happen on Account > My models.
+    // Bridge models: the caller's own paired computers (one link per user), so pairing or
+    // removing one here is the same list Account > My models shows.
     bridgeClients:()=>request('/models/bridge/clients'),
+    pairBridge:()=>request('/models/bridge/pairing','POST'),
+    revokeBridgeClient:id=>request('/models/bridge/clients/'+encodeURIComponent(id),'DELETE'),
     loadCredential:label=>request(vault+'/load','POST',{label}),
     saveCredential:({label,provider,base_url,api_key})=>request(vault,'PUT',{label,provider,base_url,api_key}),
     deleteCredential:label=>request(vault,'DELETE',{label}),
