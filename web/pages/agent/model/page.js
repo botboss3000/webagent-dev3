@@ -4,7 +4,8 @@ import { initModelAnalytics } from '../../../components/models/model-analytics.j
 import { createModelAdapter, usageFetch, usageQuery } from '../../../components/models/v3-adapter.js';
 import { mountProviderUsage, entryModel } from '../../../components/models/provider-usage.js';
 import { showNotification } from '../../../chat/core/chat-action-panel.js';
-import { mountDraftShelf } from './draft-shelf.js';
+import { mountDraftShelf, draftedEntries } from './draft-shelf.js';
+import { _markDrafted } from '../../../components/models/dom-utils.js';
 import { mountCompactionCard, createRowCompaction, compactionWarning } from './compaction.js';
 
 // Agent Models mount: analytics, compaction card, the shared model table and the save shelf,
@@ -12,11 +13,18 @@ import { mountCompactionCard, createRowCompaction, compactionWarning } from './c
 export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   let shelf=null,card=null,rowCompaction=null,table=null;
   const bridge=createModelAdapter(request,agentId,onAssignment,{
-    onDraft:()=>{shelf?.update();rowCompaction?.refresh();},
+    onDraft:()=>{shelf?.update();rowCompaction?.refresh();card?.tint();tintRows();},
     // Another manager saved the draft first: show theirs.
     onConflict:()=>{card?.refresh();table?.reload();}});
   // BRIDGE-SHARING: an agent open to other people or visitors, or with the website widget on,
   // shows the bridge model warning more prominently. Reads a manager may make; refused ones count as not shared.
+  // Tints each model row the draft changes; repainted after every draft change and table redraw.
+  let tableHost=null;
+  function tintRows(){
+    if(!tableHost||!shelf)return;
+    const ids=draftedEntries(bridge.draft.view());
+    for(const wrap of tableHost.querySelectorAll('[data-entry-id]'))_markDrafted(wrap.querySelector(':scope > .ac-saved-row'),ids.has(wrap.dataset.entryId),{fit:false});
+  }
   const id=encodeURIComponent(agentId);
   const sharing=Promise.allSettled([request('/models/agents/'+id+'/identity'),request('/agents/'+id+'/embed')]);
   await bridge.ready();
@@ -33,7 +41,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   const usageHost=document.createElement('div');usageHost.className='agent-provider-usage-host';
   const usageCss=document.createElement('link');usageCss.rel='stylesheet';usageCss.href='/web/components/models/provider-usage.css';
   const compactionHost=document.createElement('div');compactionHost.className='model-compaction-host';
-  const tableHost=document.createElement('div');tableHost.style.marginTop='8px';
+  tableHost=document.createElement('div');tableHost.style.marginTop='8px';
   // Chat modes may each use their own text model; the agent's Text role is the fallback.
   const modesLink=document.createElement('p');modesLink.className='ac-hint';modesLink.style.margin='8px 0 0';
   const modesAnchor=document.createElement('a');modesAnchor.textContent='Choose a model per chat mode';
@@ -77,7 +85,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
     await request('/usage/models/undo?'+new URLSearchParams({agent_id:agentId}),'POST');await Promise.all([table.reload(),analytics.reload()]);
   }}]});};
   const analytics=initModelAnalytics(analyticsHost,{fetchFn:usageFetch('/usage/models'),apiPath:p=>p,scope:'user',agentId,description:'Compare the daily usage of every model used with this agent.',onHistoryCleared:model=>usageCleared('Usage history cleared for '+model)});
-  table=mountModelTable(tableHost,{adapter:bridge.adapter,
+  table=mountModelTable(tableHost,{adapter:bridge.adapter,draftSaves:managed,
     ...(managed?{rowDetailExtra:(body,row,save)=>rowCompaction.mount(body,row,save),roleWarning:(role,row)=>role==='compaction'?compactionWarning(bridge.draft,row):''}:{}),sharedAgent,myModelsHref:'/app?tab=account',agentLocalRoster:true,userCatalog:true,inlineCatalogAdd:true,subscriptionScope:'agent',manualModelEntry:true,
     fetchFn:bridge.blockedFetch,onRoster:p=>analytics?.setModelLabels(p),onModelFocus:m=>analytics?.setModelFocus(m),onModelChange:()=>{analytics?.reload();},
     advancedExtra:body=>{
@@ -98,6 +106,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   function markPending(el){if(el)el.classList.add('v3-pending-feature');}
   function pending(){
     if(stopped)return;
+    tintRows();
     for(const el of group.querySelectorAll('.ac-model-meta-editable')){
       if(el.closest('.ac-model-meta-nameline'))continue;
       const line=el.closest('.ac-model-meta-line');markPending(line);el.setAttribute('aria-disabled','true');el.tabIndex=-1;el.style.pointerEvents='none';

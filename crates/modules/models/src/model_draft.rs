@@ -56,6 +56,21 @@ pub fn windows(catalog: &Catalog, roster: &AgentModels) -> BTreeMap<String, Mode
     windows
 }
 
+/// `catalog` with the draft's entry details applied (entries it does not hold are skipped),
+/// so names, capabilities and windows read as they will after Publish.
+pub fn with_details(catalog: &Catalog, draft: &ModelDraft) -> Catalog {
+    let mut catalog = catalog.clone();
+    for (id, details) in &draft.entries {
+        if let Some(entry) = catalog.entries.get_mut(id) {
+            entry.display_name = details.display_name.clone();
+            entry.capabilities = details.capabilities.clone();
+            entry.bridge_clients = details.bridge_clients.clone();
+            entry.bridge_route = details.bridge_route.clone();
+        }
+    }
+    catalog
+}
+
 /// Store `row` as `entry`'s compaction row; a blank row is dropped.
 fn set_row(roster: &mut AgentModels, entry: &str, row: ModelCompaction) {
     if row.is_blank() {
@@ -247,6 +262,8 @@ impl<C: RuntimeStorage> Repository<'_, C> {
                     let draft = ModelDraft {
                         roster: roster.clone(),
                         compaction: settings.clone(),
+                        entries: BTreeMap::new(),
+                        pending_keys: BTreeMap::new(),
                     };
                     compaction_fits(&draft, &appointed.entry_id, &windows, &defaults)
                 })

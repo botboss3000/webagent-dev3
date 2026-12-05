@@ -246,11 +246,34 @@ async fn platform_rotation_and_rollback_never_restore_a_cleared_secret() {
         .await
         .unwrap();
     assert_ne!(first, second);
-    assert!(repo.platform_tokens_pinned(&entry, &first).await.is_err());
-    repo.platform_credential_set("model", 4, None, "admin")
+    // A published entry's new key waits for Publish: the current key keeps serving.
+    assert_eq!(
+        repo.platform_tokens_pinned(&entry, &first).await.unwrap()["api_key"],
+        "synthetic-key-one"
+    );
+    assert!(repo.platform_tokens_pinned(&entry, &second).await.is_err());
+    assert_eq!(repo.platform_pending_keys().await.unwrap(), ["model"]);
+    repo.mutate_platform_roster(4, Mutation::Publish { rollback: None }, "admin")
         .await
         .unwrap();
-    repo.mutate_platform_roster(5, Mutation::Publish { rollback: Some(3) }, "admin")
+    assert!(repo.platform_pending_keys().await.unwrap().is_empty());
+    // Promoted: the new pin serves, and the pin taken before Publish keeps working.
+    for pin in [&first, &second] {
+        assert_eq!(
+            repo.platform_tokens_pinned(&entry, pin).await.unwrap()["api_key"],
+            "synthetic-key-two"
+        );
+    }
+    assert_eq!(
+        repo.platform_credential_generation(&entry).await.unwrap(),
+        second
+    );
+    // Clearing is immediate and retires every pin.
+    repo.platform_credential_set("model", 5, None, "admin")
+        .await
+        .unwrap();
+    assert!(repo.platform_tokens_pinned(&entry, &first).await.is_err());
+    repo.mutate_platform_roster(6, Mutation::Publish { rollback: Some(3) }, "admin")
         .await
         .unwrap();
     assert!(!repo.platform_credential_configured(&entry).await.unwrap());
@@ -304,10 +327,22 @@ async fn live_model_source_and_dispatch_recheck_access_and_credential_generation
     repo.platform_credential_set("model", 3, Some("synthetic-key-two"), "admin")
         .await
         .unwrap();
-    assert!(repo
-        .platform_dispatch_tokens("alice", "shared_default", &pin)
+    // Waiting for Publish: the pinned key still serves.
+    assert_eq!(
+        repo.platform_dispatch_tokens("alice", "shared_default", &pin)
+            .await
+            .unwrap()["api_key"],
+        "synthetic-key-one"
+    );
+    repo.mutate_platform_roster(4, Mutation::Publish { rollback: None }, "admin")
         .await
-        .is_err());
+        .unwrap();
+    assert_eq!(
+        repo.platform_dispatch_tokens("alice", "shared_default", &pin)
+            .await
+            .unwrap()["api_key"],
+        "synthetic-key-two"
+    );
     let fresh = repo.pin_platform_source("alice", &source).await.unwrap();
     assert!(repo
         .platform_dispatch_tokens("alice", "shared_default", &fresh)
@@ -328,4 +363,69 @@ async fn live_model_source_and_dispatch_recheck_access_and_credential_generation
         .platform_dispatch_tokens("alice", "shared_default", &fresh)
         .await
         .is_err());
+}
+
+/// A key waiting for Publish is dropped by the clear route's call and by a rollback; the
+/// published key keeps serving throughout.
+#[tokio::test]
+async fn platform_pending_keys_clear_without_touching_the_live_key() {
+    let f = Fixture::new().await;
+    let repo = f.repo();
+    let entry = Entry {
+        id: "model".into(),
+        display_name: "Published".into(),
+        upstream_model: "model-a".into(),
+        transport: Transport::Deepseek,
+        capabilities: BTreeSet::from(["text".into()]),
+        bridge_client: None,
+        bridge_route: None,
+    };
+    repo.mutate_platform_roster(
+        0,
+        Mutation::Draft {
+            entries: BTreeMap::from([("model".into(), entry.clone())]),
+        },
+        "admin",
+    )
+    .await
+    .unwrap();
+    let live = repo
+        .platform_credential_set("model", 1, Some("synthetic-key-one"), "admin")
+        .await
+        .unwrap();
+    repo.mutate_platform_roster(2, Mutation::Publish { rollback: None }, "admin")
+        .await
+        .unwrap();
+    repo.platform_credential_set("model", 3, Some("synthetic-key-two"), "admin")
+        .await
+        .unwrap();
+    assert_eq!(repo.platform_pending_keys().await.unwrap(), ["model"]);
+    assert!(repo
+        .platform_pending_clear("model", 4, "admin")
+        .await
+        .unwrap());
+    assert!(repo.platform_pending_keys().await.unwrap().is_empty());
+    assert!(!repo
+        .platform_pending_clear("model", 5, "admin")
+        .await
+        .unwrap());
+    assert_eq!(
+        repo.platform_tokens_pinned(&entry, &live).await.unwrap()["api_key"],
+        "synthetic-key-one"
+    );
+    repo.platform_credential_set("model", 5, Some("synthetic-key-three"), "admin")
+        .await
+        .unwrap();
+    repo.mutate_platform_roster(6, Mutation::Publish { rollback: Some(3) }, "admin")
+        .await
+        .unwrap();
+    assert!(repo.platform_pending_keys().await.unwrap().is_empty());
+    assert_eq!(
+        repo.platform_tokens_pinned(&entry, &live).await.unwrap()["api_key"],
+        "synthetic-key-one"
+    );
+    let roster = repo.platform_roster().await.unwrap().unwrap();
+    assert!(!serde_json::to_string(&roster)
+        .unwrap()
+        .contains("synthetic-key"));
 }

@@ -30,9 +30,10 @@ export function usageFetch(base) {
 }
 export const usageQuery=({model,entry_id,include_unassigned},extra={})=>new URLSearchParams({model:model||'',entry_id:entry_id||'',include_unassigned:include_unassigned?'1':'',...extra});
 
-// The agent Model page edits a shared draft (models, roles, backups, mode models, efforts and
-// compaction); Publish applies it. Catalog records (connections, entries) and credentials still
-// save at once. onDraft(view) gets every new draft view from the server.
+// The agent Model page edits a shared draft (models, roles, backups, mode models, efforts,
+// compaction and the details of the owner's own models); Publish applies it. New catalog records
+// save at once so the draft can name them; a key for a published model waits in the draft as a
+// pending key (sealed on the server) until Publish. onDraft(view) gets every new draft view.
 export function createModelAdapter(request, agentId, onAssignment, {onDraft, onConflict}={}) {
   let data, catalog, account, draftView=null, destroyed=false;
   // Provider names, models and effort scales come from the server's provider files
@@ -81,7 +82,9 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
     try{return setDraft(await request(draftPath,'PUT',{revision:draftView.revision,draft:next}));}
     catch(error){if(error.status===409){await read().catch(()=>{});onConflict?.();}throw error;}
   }
-  const rows=()=> (roster()?.entry_ids||[]).map(id=>catalog.entries[id]).filter(Boolean).map(e=>{
+  // An entry as this page shows it: the draft's details over the catalog record.
+  const shown=id=>{const e=catalog.entries[id];const d=draftView?.draft?.entries?.[id];return e&&d?{...e,...d,bridge_clients:d.bridge_clients||[],bridge_route:d.bridge_route}:e;};
+  const rows=()=> (roster()?.entry_ids||[]).map(shown).filter(Boolean).map(e=>{
     const c=catalog.connections[e.connection_id];
     return {entry_id:e.id,connection_id:c.id,catalog_source_id:data.adoptions?.[e.id]?.source_id||(catalog.platform_sources?.[e.id]?'':'byo:'+e.id),provider:c.transport,model:e.upstream_model,display_name:data.adoptions?.[e.id]?.alias||e.display_name,
       base_url:c.transport==='deepseek'?'https://api.deepseek.com':'codex://chatgpt',api_key:'',
@@ -117,7 +120,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       }
     }
     const next=structuredClone(catalog);
-    const rowIds=[],efforts={},known=await presets();
+    const rowIds=[],efforts={},details={},known=await presets();
     for(const p of providers){
       if(p.reference_cost_input!=null || p.reference_cost_output!=null)reject('reference pricing');
       if(!Object.hasOwn(known,p.provider))reject('provider transport');
@@ -137,11 +140,14 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       }else if(data.adoptions?.[e.id]||next.platform_sources?.[e.id]){
         if(p.api_key)throw Error('Adopted credentials cannot be replaced through the roster');
       }else if(e.owner_id===data.caller_id){
-        e.display_name=p.display_name||e.upstream_model;
-        // Bridge models: the paired computer and its route that answer this entry.
-        if(p.bridge_clients?.length)e.bridge_clients=[...p.bridge_clients];else delete e.bridge_clients;
-        if(p.bridge_route)e.bridge_route=p.bridge_route;else delete e.bridge_route;
-        e.capabilities=[['decision',!!p.decision_capable],['text',p.text_capable!==false],['vision',p.vision_capable],['image',p.image_capable],['voice',p.voice_capable],['video',p.video_capable]].filter(([,enabled])=>enabled).map(([name])=>name);
+        // Name, capabilities and the bridge computer and route are draft details, applied to
+        // the shared entry at Publish; only what differs from the entry is kept.
+        const detail={display_name:p.display_name||e.upstream_model,
+          capabilities:[['decision',!!p.decision_capable],['text',p.text_capable!==false],['vision',p.vision_capable],['image',p.image_capable],['voice',p.voice_capable],['video',p.video_capable]].filter(([,enabled])=>enabled).map(([name])=>name).sort(),
+          ...(p.bridge_clients?.length?{bridge_clients:[...p.bridge_clients]}:{}),...(p.bridge_route?{bridge_route:p.bridge_route}:{})};
+        const current={display_name:e.display_name,capabilities:[...e.capabilities].sort(),
+          ...(e.bridge_clients?.length?{bridge_clients:e.bridge_clients}:{}),...(e.bridge_route?{bridge_route:e.bridge_route}:{})};
+        if(JSON.stringify(detail)!==JSON.stringify(current))details[e.id]=detail;
       }else if(p.display_name!==e.display_name)throw Error('Only the model owner can rename this connection');
       rowIds.push(e.id);
       if(p.default_effort)efforts[e.id]=p.default_effort;
@@ -173,6 +179,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
     const compaction={};
     providers.forEach((p,i)=>{if(p.compaction&&Object.keys(p.compaction).length)compaction[rowIds[i]]=p.compaction;});
     cfg.compaction=compaction;
+    if(Object.keys(details).length)draft.entries=details;else delete draft.entries;
     if(adopted&&ownDraft)setDraft(await request(draftPath+'/discard','POST',{revision:draftView.revision}));
     await putDraft(draft);
     providers.forEach((p,i)=>{p.entry_id=rowIds[i];p.connection_id=catalog.entries[p.entry_id]?.connection_id||'';p.catalog_source_id=data.adoptions?.[p.entry_id]?.source_id||p.catalog_source_id||'';});
@@ -181,7 +188,9 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       if(p.api_key){
         const e=catalog.entries[p.entry_id];const c=catalog.connections[e.connection_id];
         if(c.owner_id!==data.caller_id)throw Error('Connection credentials are owner-only');
-        await request('/models/connections/'+encodeURIComponent(c.id)+'/api-key','PUT',{api_key:p.api_key});
+        // A published model's new key waits for Publish; any other key is used at once.
+        if(draftView.published?.roster?.entry_ids?.includes(e.id))setDraft(await request(draftPath+'/keys/'+encodeURIComponent(c.id),'PUT',{revision:draftView.revision,api_key:p.api_key}));
+        else await request('/models/connections/'+encodeURIComponent(c.id)+'/api-key','PUT',{api_key:p.api_key});
         p.api_key='';
       }
     }
@@ -301,7 +310,11 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
     saveCompaction:settings=>queued(()=>{const next=structuredClone(draftView.draft);next.compaction=settings;return putDraft(next);}),
     // The save shelf's per-change undo writes the whole draft back with one piece restored.
     save:next=>queued(()=>putDraft(next)),
-    modelName:id=>data.adoptions?.[id]?.alias||catalog.entries[id]?.display_name||id,
+    modelName:id=>data.adoptions?.[id]?.alias||shown(id)?.display_name||id,
+    // The catalog record behind a drafted entry: its published details and the agents using it.
+    entry:id=>catalog.entries[id],
+    // Drops a pending key: its sealed secret is deleted and the published key stays.
+    dropKey:connectionId=>queued(async()=>setDraft(await request(draftPath+'/keys/'+encodeURIComponent(connectionId),'DELETE',{revision:draftView.revision}))),
     publish:()=>queued(async()=>{const view=setDraft(await request(draftPath+'/publish','POST',{revision:draftView.revision}));await readCatalog();return view;}),
     discard:()=>queued(async()=>{const view=setDraft(await request(draftPath+'/discard','POST',{revision:draftView.revision}));await readCatalog();return view;}),
   };

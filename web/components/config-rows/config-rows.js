@@ -8,7 +8,8 @@
 // Saving. A row either saves as you go (pass onSave: it gets the new value and returns a
 // promise; the spinner, check and revert-on-failure come from dom-utils.js) or belongs to
 // a form (pass form from createConfigForm and a key: the form collects the draft and
-// saves it with one Save button).
+// saves it with one Save button). With draft, an onSave writes a page draft: the spinner
+// shows, but no check, since nothing is live until the page's Save.
 
 import { _markSaving, _flashSaveCheck } from '../models/dom-utils.js';
 import { tipBadge } from '../models/field-tip.js';
@@ -51,7 +52,7 @@ function shell(list, {title, hint, tip, stacked = false}) {
 }
 
 /* One save path for every row. Returns commit(value, previous, revert). */
-function saver({key, form, onSave, control, error}) {
+function saver({key, form, onSave, control, error, draft}) {
   if (form && key) form.register(key);
   return async (value, previous, revert) => {
     error.textContent = '';
@@ -60,7 +61,7 @@ function saver({key, form, onSave, control, error}) {
     _markSaving(control);
     try {
       await onSave(value);
-      _flashSaveCheck(control, true);
+      _flashSaveCheck(control, draft ? 'draft' : true);
     } catch (failure) {
       const message = failure?.message || 'Not saved';
       _flashSaveCheck(control, false, message);
@@ -71,9 +72,9 @@ function saver({key, form, onSave, control, error}) {
 }
 
 /** An on/off switch row. */
-export function createToggleRow(list, {title, hint, tip, value = false, disabled = false, key, form, onSave} = {}) {
+export function createToggleRow(list, {title, hint, tip, value = false, disabled = false, key, form, onSave, draft} = {}) {
   const {row, control, error} = shell(list, {title, hint, tip});
-  const commit = saver({key, form, onSave, control, error});
+  const commit = saver({key, form, onSave, control, error, draft});
   const toggle = createSwitch({label: title, value, disabled,
     onChange: checked => commit(checked, !checked, prior => toggle.setValue(prior))});
   // A row's switch stays in its row: a subpage only lifts an unmarked switch into its header.
@@ -87,9 +88,9 @@ export function createToggleRow(list, {title, hint, tip, value = false, disabled
  *  shows a light and a dark colour input beside the dropdown and the value is then that
  *  {light, dark} pair of hex colours (the web chat's `colour` settings). */
 export function createSelectRow(list, {title, hint, tip, options = [], value = '', colourPair = false, disabled = false,
-  key, form, onSave} = {}) {
+  key, form, onSave, draft} = {}) {
   const {row, control, error} = shell(list, {title, hint, tip});
-  const commit = saver({key, form, onSave, control, error});
+  const commit = saver({key, form, onSave, control, error, draft});
   const isPair = next => colourPair && next != null && typeof next === 'object';
   let current = value;
   const save = next => {
@@ -135,9 +136,9 @@ export function createSelectRow(list, {title, hint, tip, options = [], value = '
 
 /** A one-line text row; saves when the field is left, or 700 ms after typing stops. */
 export function createTextRow(list, {title, hint, tip, value = '', placeholder = '', maxLength, disabled = false,
-  stacked = false, key, form, onSave} = {}) {
+  stacked = false, key, form, onSave, draft} = {}) {
   const {row, control, error} = shell(list, {title, hint, tip, stacked});
-  const commit = saver({key, form, onSave, control, error});
+  const commit = saver({key, form, onSave, control, error, draft});
   let saved = value;
   let timer = null;
   const flush = () => {
@@ -165,9 +166,9 @@ export function createTextRow(list, {title, hint, tip, value = '', placeholder =
  *  unit (or a currency's prefix), when given, is drawn inside the field. With units (for
  *  example ['px', '%']) a unit dropdown sits beside the stepper and the value is {width, unit}. */
 export function createNumberRow(list, {title, hint, tip, value = 0, min, max, step = 1, unit = '', prefix = '', units = null,
-  disabled = false, key, form, onSave} = {}) {
+  disabled = false, key, form, onSave, draft} = {}) {
   const {row, control, error} = shell(list, {title, hint, tip});
-  const commit = saver({key, form, onSave, control, error});
+  const commit = saver({key, form, onSave, control, error, draft});
   const read = next => units ? {width: Number(next?.width ?? 0), unit: units.includes(next?.unit) ? next.unit : units[0]}
     : Number(next);
   let saved = read(value);
@@ -197,9 +198,9 @@ export function createNumberRow(list, {title, hint, tip, value = 0, min, max, st
 }
 
 /** A choice row: radio cards under the title; options are {value, title, hint}. */
-export function createChoiceRow(list, {title, hint, tip, options = [], value = '', disabled = false, key, form, onSave} = {}) {
+export function createChoiceRow(list, {title, hint, tip, options = [], value = '', disabled = false, key, form, onSave, draft} = {}) {
   const {row, control, error} = shell(list, {title, hint, tip, stacked: true});
-  const commit = saver({key, form, onSave, control, error});
+  const commit = saver({key, form, onSave, control, error, draft});
   let current = value;
   const cards = createChoiceCards({label: title, options, value, disabled, onChange: next => {
     const previous = current;
@@ -214,11 +215,11 @@ export function createChoiceRow(list, {title, hint, tip, options = [], value = '
 
 /** A long text row: the shared Markdown editor under the title. Saves 900 ms after typing stops. */
 export function createLongTextRow(list, {title, hint, tip, value = '', placeholder, defaultText = '', maxLength,
-  minHeight = 120, maxHeight = 340, disabled = false, key, form, onSave} = {}) {
+  minHeight = 120, maxHeight = 340, disabled = false, key, form, onSave, draft} = {}) {
   const {row, control, error} = shell(list, {title, hint, tip, stacked: true});
   let saved = value;
   let timer = null;
-  const commit = saver({key, form, onSave, control, error});
+  const commit = saver({key, form, onSave, control, error, draft});
   const editor = createRichTextEditor({value, label: title, placeholder, defaultText, maxLength, minHeight, maxHeight, disabled,
     onChange: next => {
       const text = next.replace(/\n$/, '');

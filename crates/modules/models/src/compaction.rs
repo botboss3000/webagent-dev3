@@ -4,7 +4,7 @@
 use crate::model_selection::{AgentModels, ModelRole};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Largest trigger, ceiling or output allowance a row may set, in tokens.
 pub const MAX_TOKENS: usize = 1_000_000;
@@ -199,6 +199,26 @@ pub struct ModelDraft {
     pub roster: AgentModels,
     #[serde(default)]
     pub compaction: AgentCompaction,
+    /// The owner's edits to existing catalog entries (entry id → details), applied to the
+    /// shared entries at Publish.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub entries: BTreeMap<String, EntryDetails>,
+    /// Connection id → credential reference (never a secret) of a replacement API key that
+    /// takes effect at Publish. Server controlled: a client's value is never stored.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pending_keys: BTreeMap<String, String>,
+}
+
+/// The editable details of one catalog entry, as a Model page draft holds them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EntryDetails {
+    pub display_name: String,
+    pub capabilities: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bridge_clients: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge_route: Option<String>,
 }
 
 /// What the checks need to know about one text model of the roster.
@@ -594,6 +614,8 @@ mod tests {
         let draft = ModelDraft {
             roster,
             compaction: AgentCompaction::default(),
+            entries: BTreeMap::new(),
+            pending_keys: BTreeMap::new(),
         };
         (draft, windows)
     }

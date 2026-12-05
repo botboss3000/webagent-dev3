@@ -3,6 +3,7 @@
 // and the Compaction role's size warning. Everything here edits the shared model draft; the
 // server's draft view (GET /models/agents/{id}/model-draft) supplies the app defaults, each
 // text model's window and its default limits.
+import {_markDrafted} from '../../../components/models/dom-utils.js';
 import {createConfigList, createNumberRow, createSelectRow, createTextRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
 
 const MAX_TOKENS = 1000000;
@@ -58,7 +59,7 @@ export function mountCompactionCard(host, draft, {canManage}) {
   const list = createConfigList(el, {label: 'Context compaction'});
   const rows = new Map();
   const foldValue = () => settings().fold_tasks_retained == null ? 'verbatim' : String(settings().fold_tasks_retained);
-  rows.set('fold_boundary', createSelectRow(list, {title: 'Fold boundary', disabled,
+  rows.set('fold_boundary', createSelectRow(list, {draft: true, title: 'Fold boundary', disabled,
     options: [['verbatim', 'Verbatim limit'], ['0', 'Tasks: current task'], ['1', 'Tasks: current + 1'],
       ['2', 'Tasks: current + 2'], ['3', 'Tasks: current + 3']],
     value: foldValue(),
@@ -66,13 +67,13 @@ export function mountCompactionCard(host, draft, {canManage}) {
       + 'Tasks folds whole finished tasks from the session task list when a new task starts, keeping the ones chosen here. The trigger and ceiling still apply as a safety limit.',
     onSave: (next) => save((s) => { if (next === 'verbatim') delete s.fold_tasks_retained; else s.fold_tasks_retained = Number(next); })}));
   for (const [key, title, hint, min, max] of FIELDS) {
-    rows.set(key, createNumberRow(list, {title, hint, value: value(key), min, max, disabled,
+    rows.set(key, createNumberRow(list, {draft: true, title, hint, value: value(key), min, max, disabled,
       onSave: (next) => {
         if (!Number.isSafeInteger(next) || next < min || next > max) throw Error('Enter a whole number from ' + tokens(min) + ' to ' + tokens(max) + '.');
         return save((s) => { s[key] = next; });
       }}));
   }
-  rows.set('fold_when_cache_lost', createToggleRow(list, {title: 'Fold when the cache is lost', disabled,
+  rows.set('fold_when_cache_lost', createToggleRow(list, {draft: true, title: 'Fold when the cache is lost', disabled,
     value: settings().fold_when_cache_lost !== false,
     hint: 'Before the first call after a resume past the model’s cache timeout, or on a different model (a backup taking over or a mode change), '
       + 'the Compaction model summarizes everything before the verbatim tail. Off: those folds happen only above that model’s trigger.',
@@ -81,9 +82,10 @@ export function mountCompactionCard(host, draft, {canManage}) {
   const keepList = createConfigList(el, {label: 'Cache keep-alive (experimental)'});
   const keepItem = document.createElement('div'); keepItem.className = 'ac-row';
   keepList.append(keepItem);
-  const keep = () => ({enabled: false, limit_minutes: 240, ...Object.fromEntries(KEEP_STATES.map(([k, , , on]) => [k, on])), ...(settings().keep_alive || {})});
+  const keepOf = (c) => ({enabled: false, limit_minutes: 240, ...Object.fromEntries(KEEP_STATES.map(([k, , , on]) => [k, on])), ...(c.keep_alive || {})});
+  const keep = () => keepOf(settings());
   const saveKeep = (change) => save((s) => { const next = keep(); change(next); s.keep_alive = next; });
-  rows.set('keep_alive_enabled', createToggleRow(keepItem, {title: 'Keep cache warm (experimental)', disabled, value: keep().enabled,
+  rows.set('keep_alive_enabled', createToggleRow(keepItem, {draft: true, title: 'Keep cache warm (experimental)', disabled, value: keep().enabled,
     hint: 'Shortly before the cache timeout, resend the session’s last request with a one-word question so the provider keeps it cached. '
       + 'Each ping is a small extra model call; its answer is not saved. Opening a session before its cache times out also earns it one ping.',
     onSave: (next) => saveKeep((k) => { k.enabled = next; })}));
@@ -102,14 +104,14 @@ export function mountCompactionCard(host, draft, {canManage}) {
   keepHead.addEventListener('keydown', (event) => {
     if (event.target === keepHead && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); toggleKeep(); }
   });
-  rows.set('keep_alive_limit_minutes', createNumberRow(keepBody, {title: 'Stop after (minutes)', disabled, value: keep().limit_minutes, min: 1, max: 240,
+  rows.set('keep_alive_limit_minutes', createNumberRow(keepBody, {draft: true, title: 'Stop after (minutes)', disabled, value: keep().limit_minutes, min: 1, max: 240,
     hint: 'Stop pinging this long after the session’s last real model call (at most 240).',
     onSave: (next) => {
       if (!Number.isSafeInteger(next) || next < 1 || next > 240) throw Error('Enter a whole number from 1 to 240.');
       return saveKeep((k) => { k.limit_minutes = next; });
     }}));
   for (const [key, title, hint] of KEEP_STATES) {
-    rows.set('keep_alive_' + key, createToggleRow(keepBody, {title, hint, disabled, value: keep()[key],
+    rows.set('keep_alive_' + key, createToggleRow(keepBody, {draft: true, title, hint, disabled, value: keep()[key],
       onSave: (next) => saveKeep((k) => { k[key] = next; })}));
   }
   // Shows the current draft's values; called after Publish, Discard or another manager's draft.
@@ -125,8 +127,24 @@ export function mountCompactionCard(host, draft, {canManage}) {
     rows.get('keep_alive_limit_minutes').setValue(k.limit_minutes);
     for (const [key] of KEEP_STATES) rows.get('keep_alive_' + key).setValue(k[key]);
   }
+  // Tints each setting whose draft value differs from the published one; it clears on
+  // Publish, Discard, an undo or a change back to the published value.
+  function tint() {
+    const published = draft.view()?.published?.compaction;
+    if (!published) return;
+    const now = settings(), live = keepOf(published), k = keep();
+    const differs = (a, b) => JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
+    const changed = new Map([
+      ['fold_boundary', differs(now.fold_tasks_retained, published.fold_tasks_retained)],
+      ['fold_when_cache_lost', (now.fold_when_cache_lost !== false) !== (published.fold_when_cache_lost !== false)],
+      ...FIELDS.map(([key]) => [key, differs(now[key], published[key])]),
+      ...['enabled', 'limit_minutes', ...KEEP_STATES.map(([key]) => key)].map((key) => ['keep_alive_' + key, differs(k[key], live[key])]),
+    ]);
+    for (const [key, on] of changed) _markDrafted(rows.get(key)?.row.querySelector('.ac-config-control, .cfr-field'), on);
+  }
   refresh();
-  return {refresh};
+  tint();
+  return {refresh: () => { refresh(); tint(); }, tint};
 }
 
 /** Per-row limits: blank fields show the default the server computes for this model. */
@@ -152,7 +170,7 @@ export function createRowCompaction(draft) {
       try { await save(); } catch (error) { row.compaction = before; throw error; }
     };
     const numberRow = (key, title, hint, max) => {
-      const field = createTextRow(list, {title, hint, value: current(key) == null ? '' : String(current(key)),
+      const field = createTextRow(list, {draft: true, title, hint, value: current(key) == null ? '' : String(current(key)),
         onSave: (text) => {
           const trimmed = text.trim().replaceAll(',', '');
           if (!trimmed) return store(key, undefined);
@@ -167,7 +185,7 @@ export function createRowCompaction(draft) {
     const ceiling = numberRow('ceiling_tokens', 'Ceiling', 'Request size at which the agent stops to finish the summary before its next call.', MAX_TOKENS);
     const output = numberRow('output_tokens', 'Output allowance', 'Tokens the provider is asked to allow for a reply. It counts against the same context window, so a larger allowance lowers the defaults above.', MAX_TOKENS);
     const cache = numberRow('cache_timeout_minutes', 'Cache timeout (minutes)', 'How long the provider keeps this model’s prompt cache. Blank uses the provider’s own value.', MAX_CACHE_MINUTES);
-    createSelectRow(list, {title: 'Summaries written by',
+    createSelectRow(list, {draft: true, title: 'Summaries written by',
       options: [['self_within_cache', 'Itself within its cache timeout'], ['compaction', 'Always the Compaction model']],
       value: current('summarizer') || 'self_within_cache',
       hint: 'Itself: this model summarizes its own chat while its cache is warm, reusing the cached request. Otherwise the Compaction model writes the summary.',

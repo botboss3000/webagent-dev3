@@ -189,6 +189,8 @@ mod tests {
         let draft = webagent_models::compaction::ModelDraft {
             roster: live.clone(),
             compaction: Default::default(),
+            entries: Default::default(),
+            pending_keys: Default::default(),
         };
         app.store
             .models_repository()

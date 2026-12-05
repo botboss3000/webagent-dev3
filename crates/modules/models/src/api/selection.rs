@@ -1043,11 +1043,119 @@ pub async fn connection_key<C: RuntimeStorage>(
         .await?
         .put(&reference, &json!({"api_key":api_key}))
         .await?;
-    connection.credential_ref = reference;
+    let old_reference = std::mem::replace(&mut connection.credential_ref, reference);
     app.store
         .save_model_catalog(&catalog, catalog.revision)
         .await?;
+    forget_replaced(app, &caller.user_id, &catalog, &old_reference).await?;
     Ok(Json(json!({"saved":true})))
+}
+/// Delete a replaced credential document unless another connection still names it.
+async fn forget_replaced<C: RuntimeStorage>(
+    app: &Runtime<'_, C>,
+    owner: &str,
+    catalog: &Catalog,
+    reference: &str,
+) -> Result<(), ApiError> {
+    if reference.is_empty()
+        || catalog
+            .connections
+            .values()
+            .any(|c| c.credential_ref == reference)
+    {
+        return Ok(());
+    }
+    app.store
+        .user_models(owner)
+        .await?
+        .delete(reference)
+        .await?;
+    Ok(())
+}
+/// Seal a replacement API key for one of the caller's own connections under a new credential
+/// reference and return that reference. The connection is not changed: the key waits in its
+/// sealed store until [`swap_connection_key`] makes it live (Model page Publish). Same checks
+/// as `connection_key`; bridge connections are refused (they use the paired computer).
+pub async fn stage_connection_key<C: RuntimeStorage>(
+    app: &Runtime<'_, C>,
+    identity: &Value,
+    id: &str,
+    api_key: String,
+) -> Result<String, ApiError> {
+    let caller = principal(app, identity).await?;
+    if api_key.len() < 8 || api_key.len() > 512 || !api_key.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(super::bad(
+            "Invalid API key: use 8–512 printable non-space characters",
+        ));
+    }
+    let catalog = app.store.model_catalog_of(&caller.user_id).await?;
+    let connection = catalog
+        .connections
+        .get(id)
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Connection not found".into()))?;
+    if connection.owner_id != caller.user_id {
+        return Err(denied());
+    }
+    byo_credential_permission(app, &caller).await?;
+    if connection.revoked {
+        return Err(super::conflict("Connection is revoked"));
+    }
+    let provider = connection.transport.provider_id();
+    if provider.is_bridge() {
+        return Err(super::bad(
+            "Bridge models use the paired computer, not a key",
+        ));
+    }
+    if !connection.transport.uses_api_key() {
+        return Err(super::bad("This connection does not use an API key"));
+    }
+    if provider == crate::provider::ProviderId::Loadtest && !caller.administrator() {
+        return Err(denied());
+    }
+    let reference = format!("provider_credential:{}", uuid::Uuid::new_v4());
+    app.store
+        .user_models(&caller.user_id)
+        .await?
+        .put(&reference, &json!({"api_key":api_key}))
+        .await?;
+    Ok(reference)
+}
+/// Delete a staged key's credential document (a pending key replaced, removed or discarded).
+pub async fn forget_staged_key<C: RuntimeStorage>(
+    app: &Runtime<'_, C>,
+    owner: &str,
+    reference: &str,
+) -> Result<(), ApiError> {
+    app.store
+        .user_models(owner)
+        .await?
+        .delete(reference)
+        .await?;
+    Ok(())
+}
+/// Make a staged key live: point `owner`'s connection `id` at `reference` and delete the
+/// replaced credential document. A connection that is gone, or no longer the owner's, drops
+/// the staged key instead.
+pub async fn swap_connection_key<C: RuntimeStorage>(
+    app: &Runtime<'_, C>,
+    owner: &str,
+    id: &str,
+    reference: &str,
+) -> Result<(), ApiError> {
+    let _guard = app.gate.lock().await;
+    let mut catalog = app.store.model_catalog_of(owner).await?;
+    let Some(connection) = catalog
+        .connections
+        .get_mut(id)
+        .filter(|c| c.owner_id == owner && !c.revoked)
+    else {
+        return forget_staged_key(app, owner, reference).await;
+    };
+    let old_reference = std::mem::replace(&mut connection.credential_ref, reference.to_owned());
+    app.store
+        .save_model_catalog(&catalog, catalog.revision)
+        .await?;
+    forget_replaced(app, owner, &catalog, &old_reference).await
 }
 /// The caller's one bridge link secret, created on first use: every bridge model of every
 /// bridge provider the caller saves shares it, so one paired client (with its routes) serves

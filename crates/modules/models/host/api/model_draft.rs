@@ -1,13 +1,15 @@
 //! The agent Model page's shared draft and Publish. Managers edit one draft per agent (models,
 //! roles, backups, mode models, efforts and compaction settings); runs keep using the live
-//! roster and thresholds until Publish applies both. Credentials never pass through here.
+//! roster and thresholds until Publish applies both. A replacement API key is sealed in the
+//! owner's credential store at once; the draft holds only its reference, and Publish makes it
+//! live. Keys never enter the draft, its view or events.
 use super::{authority, denied};
 use crate::model_selection::{AgentModels, Catalog, Retired};
 use crate::{Api, ApiError, App, State};
 use axum::{extract::Path, http::StatusCode, Extension, Json};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use webagent_models::compaction::{self, AppDefaults, ModelDraft};
+use webagent_models::compaction::{self, AppDefaults, EntryDetails, ModelDraft};
 use webagent_models::model_draft::{self, StoredDraft};
 
 #[derive(serde::Deserialize)]
@@ -22,6 +24,14 @@ pub(super) struct DraftSave {
 #[serde(deny_unknown_fields)]
 pub(super) struct DraftRevision {
     revision: u64,
+}
+
+/// `PUT /agents/{id}/model-draft/keys/{connection_id}`: a replacement API key for Publish.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DraftKey {
+    revision: u64,
+    api_key: String,
 }
 
 /// What is live for the agent, as the draft and its checks compare with it.
@@ -69,7 +79,12 @@ async fn load_live(app: &App, identity: &Value, agent: &str) -> Result<Live, Api
         .unwrap_or_default();
     Ok(Live {
         view,
-        draft: ModelDraft { roster, compaction },
+        draft: ModelDraft {
+            roster,
+            compaction,
+            entries: BTreeMap::new(),
+            pending_keys: BTreeMap::new(),
+        },
         defaults,
     })
 }
@@ -105,7 +120,8 @@ async fn problems(
     live: &Live,
     draft: &ModelDraft,
 ) -> Result<Vec<compaction::Problem>, ApiError> {
-    let windows = model_draft::windows(&live.view, &draft.roster);
+    let catalog = model_draft::with_details(&live.view, draft);
+    let windows = model_draft::windows(&catalog, &draft.roster);
     let fixed = fixed_tokens(app, identity, agent).await?;
     Ok(compaction::publish_problems(
         draft,
@@ -127,7 +143,8 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
         ),
         None => (live.draft.clone(), 0, live.revision()),
     };
-    let windows = model_draft::windows(&live.view, &draft.roster);
+    let catalog = model_draft::with_details(&live.view, &draft);
+    let windows = model_draft::windows(&catalog, &draft.roster);
     let fixed = fixed_tokens(app, identity, agent).await?;
     let defaults = app_defaults(&live.defaults);
     let problems = compaction::publish_problems(&draft, &windows, &defaults, fixed);
@@ -138,12 +155,11 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
             window,
             defaults.output_tokens,
         );
-        let provider_cache = live
-            .view
+        let provider_cache = catalog
             .entries
             .get(id)
             .and_then(|entry| {
-                live.view
+                catalog
                     .connections
                     .get(&entry.connection_id)
                     .map(|c| (entry, c))
@@ -166,6 +182,22 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
     let unpublished = stored.is_some() && normalized != live.draft;
     let stale = stored.is_some() && base != live.revision();
     let config = &live.defaults;
+    // References stay server side: the page sees which connections wait for a new key.
+    let pending_keys: Vec<Value> = draft
+        .pending_keys
+        .keys()
+        .map(|connection| {
+            let entry_ids: Vec<&String> = catalog
+                .entries
+                .values()
+                .filter(|entry| &entry.connection_id == connection)
+                .map(|entry| &entry.id)
+                .collect();
+            json!({"connection_id":connection,"entry_ids":entry_ids})
+        })
+        .collect();
+    let mut shown = draft;
+    shown.pending_keys.clear();
     Ok(Json(json!({
         "agent_id": agent,
         "revision": revision,
@@ -173,7 +205,8 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
         "published_revision": live.revision(),
         "unpublished": unpublished,
         "stale": stale,
-        "draft": draft,
+        "draft": shown,
+        "pending_keys": pending_keys,
         // The live setup, so the page can list and undo each change from it.
         "published": live.draft,
         "models": models,
@@ -221,8 +254,14 @@ pub(super) async fn save(
         .compaction
         .validate()
         .map_err(|error| crate::bad(&error.to_string()))?;
+    draft.entries = owned_details(&live, std::mem::take(&mut draft.entries))?;
+    // Pending keys are the server's: a client's references are never stored.
+    let stored = app.store.models_repository().model_draft(&agent).await?;
+    draft.pending_keys = stored
+        .map(|stored| stored.draft.pending_keys)
+        .unwrap_or_default();
     // The draft roster must be one the catalog would accept, over models this manager sees.
-    let mut check = live.view.clone();
+    let mut check = model_draft::with_details(&live.view, &draft);
     let mut roster = draft.roster.clone();
     roster.revision = roster.revision.max(1);
     check.agent_models.insert(agent.clone(), roster);
@@ -239,6 +278,146 @@ pub(super) async fn save(
             "Another manager changed this draft; reload it before saving",
         ));
     }
+    view(&app, &identity, &agent, &live).await
+}
+
+/// The draft's entry edits that change something, refused unless each names an entry of the
+/// agent's owner in the manager's view (never a catalog or adopted model).
+fn owned_details(
+    live: &Live,
+    entries: BTreeMap<String, EntryDetails>,
+) -> Result<BTreeMap<String, EntryDetails>, ApiError> {
+    let owner = &live.draft.roster.owner_id;
+    let mut kept = BTreeMap::new();
+    for (id, details) in entries {
+        let entry = live
+            .view
+            .entries
+            .get(&id)
+            .filter(|entry| {
+                &entry.owner_id == owner
+                    && !id.starts_with("platform:")
+                    && !live.view.platform_sources.contains_key(&id)
+            })
+            .ok_or_else(|| crate::bad("Only the owner's own models can be edited here"))?;
+        let current = EntryDetails {
+            display_name: entry.display_name.clone(),
+            capabilities: entry.capabilities.clone(),
+            bridge_clients: entry.bridge_clients.clone(),
+            bridge_route: entry.bridge_route.clone(),
+        };
+        if details != current {
+            kept.insert(id, details);
+        }
+    }
+    Ok(kept)
+}
+
+/// The caller, when they own `agent` (only the owner changes its models' keys).
+async fn agent_owner(app: &App, identity: &Value, agent: &str) -> Result<String, ApiError> {
+    let rights = authority(app, identity, agent, true).await?;
+    let caller =
+        webagent_models::api::selection::principal(&app.models_runtime(), identity).await?;
+    if rights["owner_id"].as_str() != Some(caller.user_id.as_str()) {
+        return Err(denied());
+    }
+    Ok(caller.user_id)
+}
+
+/// `PUT /models/agents/{id}/model-draft/keys/{connection_id}`: seal a replacement API key for
+/// one of the owner's connections now and hold its reference in the draft until Publish. A
+/// key already waiting for that connection is deleted.
+pub(super) async fn key_set(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path((agent, connection)): Path<(String, String)>,
+    Json(input): Json<DraftKey>,
+) -> Api {
+    let live = load_live(&app, &identity, &agent).await?;
+    let owner = agent_owner(&app, &identity, &agent).await?;
+    if !live.view.connections.contains_key(&connection) {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "Connection not found".into(),
+        ));
+    }
+    let runtime = app.models_runtime();
+    let reference = webagent_models::api::selection::stage_connection_key(
+        &runtime,
+        &identity,
+        &connection,
+        input.api_key,
+    )
+    .await?;
+    let repository = app.store.models_repository();
+    let mut draft = match repository.model_draft(&agent).await? {
+        Some(stored) if stored.revision == input.revision => Some(stored.draft),
+        None if input.revision == 0 => Some(live.draft.clone()),
+        _ => None,
+    };
+    let saved = match draft.as_mut() {
+        Some(draft) => {
+            let previous = draft
+                .pending_keys
+                .insert(connection.clone(), reference.clone());
+            let saved = repository
+                .save_model_draft(&agent, draft, input.revision, live.revision())
+                .await?;
+            if saved.is_some() {
+                if let Some(previous) = previous {
+                    webagent_models::api::selection::forget_staged_key(&runtime, &owner, &previous)
+                        .await?;
+                }
+            }
+            saved
+        }
+        None => None,
+    };
+    if saved.is_none() {
+        webagent_models::api::selection::forget_staged_key(&runtime, &owner, &reference).await?;
+        return Err(crate::conflict(
+            "Another manager changed this draft; reload it before saving",
+        ));
+    }
+    view(&app, &identity, &agent, &live).await
+}
+
+/// `DELETE /models/agents/{id}/model-draft/keys/{connection_id}`: drop the key waiting for
+/// Publish on that connection and delete its sealed copy.
+pub(super) async fn key_delete(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path((agent, connection)): Path<(String, String)>,
+    Json(input): Json<DraftRevision>,
+) -> Api {
+    let live = load_live(&app, &identity, &agent).await?;
+    let owner = agent_owner(&app, &identity, &agent).await?;
+    let repository = app.store.models_repository();
+    let stored = repository
+        .model_draft(&agent)
+        .await?
+        .filter(|stored| stored.revision == input.revision)
+        .ok_or_else(|| {
+            crate::conflict("Another manager changed this draft; reload it before saving")
+        })?;
+    let mut draft = stored.draft;
+    let Some(reference) = draft.pending_keys.remove(&connection) else {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "No key waits for this connection".into(),
+        ));
+    };
+    if repository
+        .save_model_draft(&agent, &draft, input.revision, live.revision())
+        .await?
+        .is_none()
+    {
+        return Err(crate::conflict(
+            "Another manager changed this draft; reload it before saving",
+        ));
+    }
+    webagent_models::api::selection::forget_staged_key(&app.models_runtime(), &owner, &reference)
+        .await?;
     view(&app, &identity, &agent, &live).await
 }
 
@@ -282,7 +461,10 @@ pub(super) async fn publish(
     let mut roster = stored.draft.roster.clone();
     roster.owner_id = live.draft.roster.owner_id.clone();
     roster.revision = live.revision().max(1);
-    let mut input_catalog = live.view.clone();
+    // The owner's entry edits (owned rows only, as save checked) go out with the roster.
+    let mut details = stored.draft.clone();
+    details.entries = owned_details(&live, details.entries)?;
+    let mut input_catalog = model_draft::with_details(&live.view, &details);
     let untouched_empty =
         live.revision() == 0 && roster.entry_ids.is_empty() && roster.roles.is_empty();
     if !untouched_empty {
@@ -310,6 +492,17 @@ pub(super) async fn publish(
         .models_repository()
         .delete_model_draft(&agent, stored.revision)
         .await?;
+    // Waiting keys go live last: each connection now names its new key, the old one deleted.
+    let owner = &live.draft.roster.owner_id;
+    for (connection, reference) in &stored.draft.pending_keys {
+        webagent_models::api::selection::swap_connection_key(
+            &app.models_runtime(),
+            owner,
+            connection,
+            reference,
+        )
+        .await?;
+    }
     let live = load_live(&app, &identity, &agent).await?;
     view(&app, &identity, &agent, &live).await
 }
@@ -323,15 +516,26 @@ pub(super) async fn discard(
     Json(input): Json<DraftRevision>,
 ) -> Api {
     let live = load_live(&app, &identity, &agent).await?;
-    if !app
-        .store
-        .models_repository()
+    let repository = app.store.models_repository();
+    let pending = repository
+        .model_draft(&agent)
+        .await?
+        .filter(|stored| stored.revision == input.revision)
+        .map(|stored| stored.draft.pending_keys)
+        .unwrap_or_default();
+    if !repository
         .delete_model_draft(&agent, input.revision)
         .await?
     {
         return Err(crate::conflict(
             "Another manager changed this draft; reload it before discarding",
         ));
+    }
+    // Keys waiting for Publish go with the draft.
+    let owner = &live.draft.roster.owner_id;
+    for reference in pending.values() {
+        webagent_models::api::selection::forget_staged_key(&app.models_runtime(), owner, reference)
+            .await?;
     }
     view(&app, &identity, &agent, &live).await
 }
@@ -542,6 +746,119 @@ mod tests {
         );
     }
 
+    async fn key(app: &App, revision: u64, api_key: &str) -> Result<Value, ApiError> {
+        let input = serde_json::from_value(json!({"revision":revision,"api_key":api_key})).unwrap();
+        key_set(
+            State(app.clone()),
+            Extension(admin()),
+            Path((AGENT.into(), "one".into())),
+            Json(input),
+        )
+        .await
+        .map(|json| json.0)
+    }
+
+    async fn pending_ref(app: &App) -> Option<String> {
+        app.store
+            .models_repository()
+            .model_draft(AGENT)
+            .await
+            .unwrap()
+            .and_then(|stored| stored.draft.pending_keys.get("one").cloned())
+    }
+
+    async fn secret(app: &App, reference: &str) -> Option<Value> {
+        app.store
+            .model_credential("admin", reference)
+            .await
+            .unwrap()
+    }
+
+    /// A replacement key is sealed at once but stays out of the live connection, the draft
+    /// view and client control until Publish swaps it in and deletes the old key; entry
+    /// details go live at the same Publish.
+    #[tokio::test]
+    async fn pending_keys_and_entry_details_apply_only_at_publish() {
+        let (_root, app) = fixture().await;
+        windowed(&app).await;
+        let view = key(&app, 0, "fixture-first-pending").await.unwrap();
+        assert_eq!(view["revision"], 1);
+        assert_eq!(view["unpublished"], true);
+        assert_eq!(
+            view["pending_keys"],
+            json!([{"connection_id":"one","entry_ids":["one"]}])
+        );
+        assert!(view["draft"].get("pending_keys").is_none());
+        let first = pending_ref(&app).await.unwrap();
+        assert!(!view.to_string().contains(&first));
+        assert!(!view.to_string().contains("fixture-first-pending"));
+        assert_eq!(
+            secret(&app, &first).await.unwrap()["api_key"],
+            "fixture-first-pending"
+        );
+        let live = |app: &App| {
+            let app = app.clone();
+            async move { app.store.model_catalog_of("admin").await.unwrap() }
+        };
+        assert_eq!(
+            live(&app).await.connections["one"].credential_ref,
+            "credential:one"
+        );
+        // A stale revision is refused and its sealed copy dropped; a newer key replaces the
+        // waiting one and deletes it.
+        assert_eq!(
+            key(&app, 0, "fixture-stale-key").await.unwrap_err().0,
+            StatusCode::CONFLICT
+        );
+        key(&app, 1, "fixture-second-pending").await.unwrap();
+        let second = pending_ref(&app).await.unwrap();
+        assert!(secret(&app, &first).await.is_none());
+        // A client cannot set or clear pending keys through a draft save.
+        let mut draft = get(&app).await["draft"].clone();
+        draft["pending_keys"] = json!({"two":"credential:one"});
+        draft["roster"]["roles"]["compaction"] = json!({"entry_id":"one"});
+        draft["roster"]["aliases"] = json!({});
+        draft["roster"]["compaction"] =
+            json!({"two":{"trigger_tokens":100_000,"summarizer":"compaction"}});
+        let capabilities = live(&app).await.entries["two"].capabilities.clone();
+        draft["entries"] =
+            json!({"two":{"display_name":"Renamed two","capabilities":capabilities}});
+        let saved = put(&app, 2, &draft).await.unwrap();
+        let stored = app
+            .store
+            .models_repository()
+            .model_draft(AGENT)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            stored.draft.pending_keys,
+            BTreeMap::from([("one".into(), second.clone())])
+        );
+        assert_eq!(saved["models"]["two"]["name"], "Renamed two");
+        assert_eq!(live(&app).await.entries["two"].display_name, "model-two");
+        // Details of a model the owner does not have are refused.
+        let mut foreign = draft.clone();
+        foreign["entries"] = json!({"missing":{"display_name":"X","capabilities":["text"]}});
+        assert!(put(&app, 3, &foreign).await.is_err());
+        assert_eq!(saved["can_publish"], true, "{saved}");
+        send(&app, 3, publish_action).await.unwrap();
+        let catalog = live(&app).await;
+        assert_eq!(catalog.connections["one"].credential_ref, second);
+        assert_eq!(catalog.entries["two"].display_name, "Renamed two");
+        assert!(secret(&app, "credential:one").await.is_none());
+        assert_eq!(
+            secret(&app, &second).await.unwrap()["api_key"],
+            "fixture-second-pending"
+        );
+        // Discarding a draft deletes the key waiting in it.
+        key(&app, 0, "fixture-discarded-key").await.unwrap();
+        let waiting = pending_ref(&app).await.unwrap();
+        send(&app, 1, discard_action).await.unwrap();
+        assert!(secret(&app, &waiting).await.is_none());
+        assert_eq!(live(&app).await.connections["one"].credential_ref, second);
+    }
+
     /// Restricted credentials never reach the draft routes.
     #[test]
     fn draft_routes_refuse_widget_and_agent_browser_credentials() {
@@ -550,11 +867,13 @@ mod tests {
             "/api/v3/models/agents/{id}/model-draft",
             "/api/v3/models/agents/{id}/model-draft/publish",
             "/api/v3/models/agents/{id}/model-draft/discard",
+            "/api/v3/models/agents/{id}/model-draft/keys/{connection_id}",
         ] {
             for method in [
                 axum::http::Method::GET,
                 axum::http::Method::PUT,
                 axum::http::Method::POST,
+                axum::http::Method::DELETE,
             ] {
                 assert!(!widget_may(&method, Some(path)), "{path}");
             }

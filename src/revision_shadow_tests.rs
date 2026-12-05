@@ -407,11 +407,11 @@ async fn a_platform_catalog_change_moves_the_vector_and_a_rotation_changes_the_g
             effect: false
         }
     );
-    // A rotated key refuses the pinned platform model: the vector moved with it, so the
+    // A cleared key refuses the pinned platform model: the vector moved with it, so the
     // shadow answer is "rebuild", never a disagreement.
     let start = platform_baseline(&app, &sid, &user).await;
     app.store
-        .platform_credential_set("model", 4, Some("rotated-fixture-key"), "admin")
+        .platform_credential_set("model", 4, None, "admin")
         .await
         .unwrap();
     assert_eq!(

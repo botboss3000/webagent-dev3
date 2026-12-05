@@ -4,6 +4,7 @@ import { initModelAnalytics } from '../../../components/models/model-analytics.j
 import { usageFetch, usageQuery } from '../../../components/models/v3-adapter.js';
 import { showNotification } from '../../../chat/core/chat-action-panel.js';
 import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
+import { _markDrafted } from '../../../components/models/dom-utils.js';
 import { mountProviderUsage, entryModel } from '../../../components/models/provider-usage.js';
 const MISSING='NEED BACKEND CONTRACT';
 const unavailable=async()=>new Response(JSON.stringify({error:MISSING}),{status:501,headers:{'Content-Type':'application/json'}});
@@ -13,7 +14,7 @@ const unavailable=async()=>new Response(JSON.stringify({error:MISSING}),{status:
 export async function mountAppModels(host) {
   let providers={};
   const controller=new AbortController();let disposed=false,table,analytics,observer;
-  let loadGeneration=0,roster,published={},staged=[],shelf;
+  let loadGeneration=0,roster,published={},pendingKeys=[],staged=[],shelf;
   const signal=controller.signal;
   const live=()=>!disposed;
   async function request(path,method='GET',body) {
@@ -50,7 +51,15 @@ export async function mountAppModels(host) {
   function setRoster(data) {
     roster=data.roster||{revision:0,draft:{},published_revision:null};
     published=(roster.history||[]).find(h=>h.revision===roster.published_revision)?.entries||{};
+    // Published models whose new key waits for Save (ids only; keys never reach the page).
+    pendingKeys=data.pending_keys||[];
     staged=rows(roster.draft);
+  }
+  // Drops a published model's pending key; the published key stays.
+  async function dropKey(id) {
+    const saved=await request(path+'/entries/'+encodeURIComponent(id)+'/credential/pending','DELETE',{expected_revision:roster.revision});
+    if(saved.revision)roster.revision=saved.revision;
+    pendingKeys=pendingKeys.filter(entry=>entry!==id);paint();
   }
   // Draft writes run one at a time, each over the revision the one before returned. Metadata
   // first; every key write uses the newly returned fence. Keys never enter history, and a bridge
@@ -64,6 +73,7 @@ export async function mountAppModels(host) {
       const key=await request(path+'/entries/'+encodeURIComponent(row.entry_id)+'/credential','PUT',{expected_revision:roster.revision,api_key:row.api_key});
       roster.revision=key.revision;row.api_key='';
     }
+    if(keyRows.length)pendingKeys=(await request(path)).pending_keys||[];
     staged=rows(roster.draft);paint();
   }
   const FIELD_NAMES={display_name:'name',upstream_model:'model ID',transport:'provider',capabilities:'capabilities',bridge_client:'computer',bridge_route:'route'};
@@ -79,9 +89,18 @@ export async function mountAppModels(host) {
       const fields=Object.keys(FIELD_NAMES).filter(k=>!same(now[id][k],before[id][k])).map(k=>FIELD_NAMES[k]);
       list.push({label:label(before[id])+': changed '+(fields.join(', ')||'settings'),undo:undo(n=>{n[id]=before[id];})});
     }
+    for(const id of pendingKeys)list.push({label:'API key replaced for '+label(now[id]||before[id]||{display_name:id}),undo:()=>queued(()=>dropKey(id))});
     return list;
   }
-  function paint() {if(live())shelf?.set({changes:changes(),problems:[]});}
+  function paint() {if(live())shelf?.set({changes:changes(),problems:[]});tint();}
+  // Tints each model row the draft adds or changes, or that has a pending key; repainted after
+  // every change and table redraw.
+  function tint() {
+    if(!live())return;
+    const now=entries(staged),before=entries(rows(published));
+    const ids=new Set([...Object.keys(now).filter(id=>!same(now[id],before[id])),...pendingKeys]);
+    for(const wrap of host.querySelectorAll('#ac-model-host [data-entry-id]'))_markDrafted(wrap.querySelector(':scope > .ac-saved-row'),ids.has(wrap.dataset.entryId),{fit:false});
+  }
   const adapter={
     loadConfig:async()=>({provider:'deepseek',roster:structuredClone(staged),role_assignments:{}}),
     // Provider files on the server name the platform providers; the subscription is per-account only.
@@ -143,7 +162,7 @@ export async function mountAppModels(host) {
     const data=await request(path);
     if(!live()||generation!==loadGeneration)return;
     setRoster(data);status.textContent='';
-    table=mountModelTable(q('#ac-model-host'),{adapter,catalogOnly:true,inlineCatalogAdd:true,manualModelEntry:true,usageScope:'global',fetchFn:unavailable,
+    table=mountModelTable(q('#ac-model-host'),{adapter,draftSaves:true,catalogOnly:true,inlineCatalogAdd:true,manualModelEntry:true,usageScope:'global',fetchFn:unavailable,
       onRoster:r=>analytics?.setModelLabels(r),onModelFocus:m=>analytics?.setModelFocus(m),advancedExtra:body=>body.append(extras)});
     markPending();paint();
   }
@@ -153,8 +172,8 @@ export async function mountAppModels(host) {
       await request(path+'/publish','POST',{expected_revision:roster.revision});setRoster(await request(path));paint();
       showNotification({key:'catalog-published',title:'Model catalog saved',message:'Its models are available to every user from their next model call.'});
     }),
-    onReset:()=>queued(async()=>{await putDraft(entries(rows(published)));await table?.reload();})});
-  observer=new MutationObserver(markPending);observer.observe(q('#ac-model-host'),{subtree:true,childList:true});
+    onReset:()=>queued(async()=>{for(const id of [...pendingKeys])await dropKey(id);await putDraft(entries(rows(published)));await table?.reload();})});
+  observer=new MutationObserver(()=>{markPending();tint();});observer.observe(q('#ac-model-host'),{subtree:true,childList:true});
   const dispose=()=>{if(disposed)return;disposed=true;++loadGeneration;controller.abort();observer?.disconnect();shelf?.destroy();table?.destroy();analytics?.destroy?.();staged=[];host.replaceChildren();};
   try{await load();}catch(e){error(e);}
   return dispose;

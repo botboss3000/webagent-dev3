@@ -122,6 +122,7 @@ function flashCheck(el, ok, errMsg = '') {
   clearTimeout(el._fadeT);
   el.classList.remove('saved', 'error');
   el.innerHTML = '';
+  if (ok === 'draft') { el.title = ''; return; }   // saved to a page draft: no check
   if (ok) {
     el.classList.add('saved'); el.textContent = '✓'; el.title = 'Saved';
     el._fadeT = setTimeout(() => { el.classList.remove('saved'); el.textContent = ''; }, 2200);
@@ -227,7 +228,7 @@ function _buildCapHazard(cell, onHoldComplete) {
 //   writeFlag(v)  — set the model's in-memory flag to v (applied, then prev on revert)
 //   save()        — returns the persist Promise for the current in-memory state
 //   afterChange() — optional: re-sync dependent UI (e.g. default-radio eligibility)
-function guardCapToggle(cb, { writeFlag, save, afterChange }) {
+function guardCapToggle(cb, { writeFlag, save, afterChange, saved = true }) {
   const cell = cb && cb.closest('.ac-saved-cap');
   const applied = !!(cb && cb.checked);
   const prev = !applied;
@@ -246,7 +247,7 @@ function guardCapToggle(cb, { writeFlag, save, afterChange }) {
     writeFlag(prev); cb.checked = prev; if (afterChange) afterChange();
     _markSaving(cell);                // compensating save of the reverted value
     Promise.resolve(save())
-      .then(() => _flashSaveCheck(cell, true))
+      .then(() => _flashSaveCheck(cell, saved))
       .catch((e) => _flashSaveCheck(cell, false, (e && e.message) || 'Save failed'))
       .finally(unlock);
   });
@@ -258,7 +259,7 @@ function guardCapToggle(cb, { writeFlag, save, afterChange }) {
       const settle = () => {
         if (cancelled) return;
         if (haz._holding) { setTimeout(settle, 120); return; }   // don't yank the box mid-hold
-        settled = true; haz._teardown(); _flashSaveCheck(cell, true); unlock();
+        settled = true; haz._teardown(); _flashSaveCheck(cell, saved); unlock();
       };
       setTimeout(settle, Math.max(0, _HAZ_MIN_MS - (Date.now() - startAt)));
     })
@@ -337,6 +338,9 @@ function _swallowDismissPress(event) {
 
 export function mountModelTable(host, opts = {}) {
   const adapter = opts.adapter || {};
+  // draftSaves: every save writes a page draft, so a save ends its spinner without a check
+  // (the page tints drafted rows itself) instead of confirming a live change.
+  const SAVED = opts.draftSaves ? 'draft' : true;
   const fetchFn = opts.fetchFn || ((...a) => window.fetch(...a));
   const apiPath = opts.apiPath || ((p) => p);
   const features = opts.features || {};
@@ -1782,7 +1786,7 @@ export function mountModelTable(host, opts = {}) {
     if (isSubscriptionProvider() && !single.model) return;
     markSaving(checkEl);
     Promise.resolve(adapter.saveSingle(single))
-      .then(() => flashCheck(checkEl, true))
+      .then(() => flashCheck(checkEl, SAVED))
       .catch(e => flashCheck(checkEl, false, e.message));
   }
   function scheduleAutosave(checkEl) { clearTimeout(autosaveDebounce); autosaveDebounce = setTimeout(() => autosaveSingle(checkEl), 700); }
@@ -1974,7 +1978,7 @@ export function mountModelTable(host, opts = {}) {
           body: JSON.stringify({ label }),
         },
       ));
-      flashCheck(credentialSaveCheck, true);
+      flashCheck(credentialSaveCheck, SAVED);
       pulseAdvancedCredential();
       setModelStatus(`Saved credential “${data?.credential?.label || label}”.`, true);
       if (advRow.classList.contains('expanded')) await renderSavedCredentials();
@@ -1996,7 +2000,7 @@ export function mountModelTable(host, opts = {}) {
     saveCredentialBtn.disabled = true;
     try {
       const data = await saveSavedCredential({ label, provider, base_url: urlInput.value.trim(), api_key: apiKey });
-      flashCheck(credentialSaveCheck, true);
+      flashCheck(credentialSaveCheck, SAVED);
       pulseAdvancedCredential();
       setModelStatus(`Saved credential “${data?.credential?.label || label}”.`, true);
       if (advRow.classList.contains('expanded')) await renderSavedCredentials();
@@ -2463,7 +2467,7 @@ export function mountModelTable(host, opts = {}) {
             await saveRoster();
             renderSaved();                              // the row is rebuilt collapsed
             const reopened = await _reopenSavedRow(p._uid);
-            if (reopened) _flashSaveCheck(reopened, true);
+            if (reopened) _flashSaveCheck(reopened, SAVED);
           } catch (error) {
             if (previous.in == null) delete p.reference_cost_input; else p.reference_cost_input = previous.in;
             if (previous.out == null) delete p.reference_cost_output; else p.reference_cost_output = previous.out;
@@ -2614,7 +2618,7 @@ export function mountModelTable(host, opts = {}) {
             await saveRoster();
             renderSaved();                       // the row header carries the new name
             const reopened = await _reopenSavedRow(p._uid);
-            if (reopened) _flashSaveCheck(reopened, true);
+            if (reopened) _flashSaveCheck(reopened, SAVED);
           } catch (error) {
             p.display_name = previous;
             aliasInput.replaceWith(aliasValue);
@@ -2645,7 +2649,7 @@ export function mountModelTable(host, opts = {}) {
         const previous = p.default_effort;
         if (level) p.default_effort = level; else delete p.default_effort;
         _markSaving(effortLine);
-        try { await saveRoster(); _flashSaveCheck(effortLine, true); }
+        try { await saveRoster(); _flashSaveCheck(effortLine, SAVED); }
         catch (error) {
           if (previous) p.default_effort = previous; else delete p.default_effort;
           _flashSaveCheck(effortLine, false, error?.message || 'Save failed');
@@ -2684,7 +2688,7 @@ export function mountModelTable(host, opts = {}) {
           saved.querySelectorAll('.ac-model-default-check').forEach((cb) => {
             cb.checked = String(cb.dataset.entryId || '') === S.defaultEntryId;
           });
-          _flashSaveCheck(line, true);
+          _flashSaveCheck(line, SAVED);
         } catch (error) {
           S.defaultEntryId = before;
           defaultCheck.checked = before === String(p.entry_id || '');
@@ -2773,6 +2777,7 @@ export function mountModelTable(host, opts = {}) {
     const rowWrap = document.createElement('div'); rowWrap.className = 'ac-row ac-saved-injected' + (readOnly ? ' ac-saved-inherited' : ' ac-saved-own') + (isRoleAssigned ? ' ac-saved-role' : '');
     rowWrap.dataset.mtUid = p._uid;
     rowWrap.dataset.id = String(p._uid);  // for makeRowsReorderable's rowIdList()
+    rowWrap.dataset.entryId = String(p.entry_id || '');  // a page's draft tint finds its model's row
     const row = document.createElement('div'); row.className = 'ac-ability-row ac-saved-row';
     row.style.gridTemplateColumns = SAVED_GRID;
     // Every writable roster row shares one persisted order. Role assignment is
@@ -2890,7 +2895,7 @@ export function mountModelTable(host, opts = {}) {
       _markSaving(cb.closest('.ac-saved-cap'));
       try {
         if (S.providers.length) await saveRoster();
-        _flashSaveCheck(cb.closest('.ac-saved-cap'), true);
+        _flashSaveCheck(cb.closest('.ac-saved-cap'), SAVED);
         renderSaved();
         // Re-open this row's popover — renderSaved destroys the DOM, so we
         // re-find the new row by uid and open its popover.
@@ -3379,7 +3384,7 @@ export function mountModelTable(host, opts = {}) {
     markSaving(modelCheck);
     try {
       const saved = await addModel(options);
-      if (saved) flashCheck(modelCheck, true);
+      if (saved) flashCheck(modelCheck, SAVED);
       else { modelCheck.innerHTML = ''; }
     } catch (error) {
       setModelStatus(error?.message || 'Unable to save model');

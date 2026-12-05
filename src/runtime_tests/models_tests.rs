@@ -1036,7 +1036,10 @@ async fn platform_adoption_pins_independent_credentials_and_denies_rotation() {
     let (_root, app) = fixture().await;
     let user = app
         .store
-        .create_user_account("platform_runner", concat!("fixture-only-", "pass", "word-hash"))
+        .create_user_account(
+            "platform_runner",
+            concat!("fixture-only-", "pass", "word-hash"),
+        )
         .await
         .unwrap();
     let user = user["user_id"].as_str().unwrap();
@@ -1150,7 +1153,7 @@ async fn platform_adoption_pins_independent_credentials_and_denies_rotation() {
         .unwrap()
         .contains("platform-fixture-key"));
     app.store
-        .platform_credential_set("model", 3, Some("rotated-fixture-key"), "admin")
+        .platform_credential_set("model", 3, None, "admin")
         .await
         .unwrap();
     assert!(caller.tokens_for(&selection, &run).await.is_err());
@@ -1527,7 +1530,10 @@ async fn my_models_are_managed_by_their_owner_only_without_an_agent() {
     let admin = json!({"_user_id":"admin"});
     let outsider = app
         .store
-        .create_user_account("models_outsider", concat!("fixture-only-", "pass", "word-hash"))
+        .create_user_account(
+            "models_outsider",
+            concat!("fixture-only-", "pass", "word-hash"),
+        )
         .await
         .unwrap()["user_id"]
         .as_str()

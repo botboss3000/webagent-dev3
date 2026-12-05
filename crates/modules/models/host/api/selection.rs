@@ -319,6 +319,10 @@ pub fn router() -> Router<App> {
             axum::routing::post(model_draft::discard),
         )
         .route(
+            "/agents/{id}/model-draft/keys/{connection_id}",
+            axum::routing::put(model_draft::key_set).delete(model_draft::key_delete),
+        )
+        .route(
             "/agents/{id}/credentials",
             get(credentials)
                 .put(credential_save)

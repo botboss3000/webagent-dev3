@@ -68,6 +68,21 @@ async fn credential(
     .await
     .map_err(Into::into)
 }
+async fn credential_pending_clear(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path(entry_id): Path<String>,
+    Json(input): Json<Fence>,
+) -> Api {
+    webagent_models::api::platform_catalog::credential_pending_clear(
+        &app.models_runtime(),
+        identity,
+        entry_id,
+        input,
+    )
+    .await
+    .map_err(Into::into)
+}
 async fn validate(State(app): State<App>, Extension(identity): Extension<Value>) -> Api {
     webagent_models::api::platform_catalog::validate(&app.models_runtime(), identity)
         .await
@@ -89,6 +104,10 @@ pub fn router() -> Router<App> {
         .route(
             "/entries/{entry_id}/credential",
             axum::routing::put(credential),
+        )
+        .route(
+            "/entries/{entry_id}/credential/pending",
+            axum::routing::delete(credential_pending_clear),
         )
         .route("/publish", post(publish))
         .route("/rollback", post(rollback))

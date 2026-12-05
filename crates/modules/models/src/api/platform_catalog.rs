@@ -80,7 +80,8 @@ pub async fn mutate<C: RuntimeStorage>(
 pub async fn read<C: RuntimeStorage>(app: &Runtime<'_, C>, identity: Value) -> Api {
     super::administrator(&app, &identity).await?;
     let roster = app.store.platform_roster().await?;
-    Ok(Json(json!({"roster":roster})))
+    let pending_keys = app.store.platform_pending_keys().await?;
+    Ok(Json(json!({"roster":roster,"pending_keys":pending_keys})))
 }
 /// The models the host's local models relay serves, with whether each answers, for the
 /// catalog's add form. Their addresses and keys stay on the host.
@@ -190,6 +191,34 @@ pub async fn credential<C: RuntimeStorage>(
     Ok(Json(
         json!({"saved":true,"revision":input.expected_revision+1}),
     ))
+}
+/// `DELETE /admin/models/catalog/entries/{entry_id}/credential/pending`: drop the key waiting
+/// for Publish on that entry; the published key keeps serving.
+pub async fn credential_pending_clear<C: RuntimeStorage>(
+    app: &Runtime<'_, C>,
+    identity: Value,
+    entry_id: String,
+    input: Fence,
+) -> Api {
+    let _guard = app.gate.lock().await;
+    super::administrator(app, &identity).await?;
+    if !webagent_access::valid_id(&entry_id) {
+        return Err(super::bad("Invalid catalog entry"));
+    }
+    let current = app.store.platform_roster().await?.map_or(0, |r| r.revision);
+    if current != input.expected_revision {
+        return Err(super::conflict("Catalog revision changed"));
+    }
+    let cleared = app
+        .store
+        .platform_pending_clear(
+            &entry_id,
+            input.expected_revision,
+            identity["_user_id"].as_str().unwrap_or(""),
+        )
+        .await?;
+    let revision = input.expected_revision + u64::from(cleared);
+    Ok(Json(json!({"cleared":cleared,"revision":revision})))
 }
 pub async fn validate<C: RuntimeStorage>(app: &Runtime<'_, C>, identity: Value) -> Api {
     super::administrator(&app, &identity).await?;

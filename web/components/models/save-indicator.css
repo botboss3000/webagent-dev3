@@ -36,6 +36,10 @@
 }
 .ac-save-overlay.ok  { color: var(--success); background: var(--success-soft); }
 .ac-save-overlay.err { color: var(--warning); background: var(--warning-soft); }
+/* A change saved to an unpublished page draft (_markDrafted): an orange tint and outline that
+   stay until the page's Save or Reset, an undo, or a change back to the published value. It
+   sits under the saving spinner. */
+.ac-draft-overlay { z-index: 5; background: var(--warning-soft); box-shadow: inset 0 0 0 1px var(--warning); }
 /* dom-utils.js sizes the overlay to the changed control's own outline (the switch's
    track, the field, the stepper) and copies its corner radius, so the green or
    orange tint never spills into the surrounding slot. */

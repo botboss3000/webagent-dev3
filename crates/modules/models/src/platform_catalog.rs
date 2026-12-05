@@ -282,6 +282,37 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             }
             Mutation::Publish { rollback } => {
                 roster.publish(expected, rollback)?;
+                // Keys waiting for Publish go live with it; a rollback drops them.
+                let published = roster
+                    .published()
+                    .map(|s| s.entries.clone())
+                    .unwrap_or_default();
+                let rows = sqlx::query("SELECT key,value FROM docs WHERE key LIKE ?")
+                    .bind(format!("{CREDENTIAL_PREFIX}%"))
+                    .fetch_all(&mut *tx)
+                    .await?;
+                for row in rows {
+                    let key: String = row.get("key");
+                    let mut credential: Credential =
+                        serde_json::from_value(self.unseal(&row.get::<Vec<u8>, _>("value"))?)?;
+                    let Some(pending) = credential.pending.take() else {
+                        continue;
+                    };
+                    let entry = published.get(&key[CREDENTIAL_PREFIX.len()..]);
+                    if let (None, Some(entry)) = (rollback, entry) {
+                        credential.previous_generation = Some(std::mem::replace(
+                            &mut credential.generation,
+                            pending.generation,
+                        ));
+                        credential.api_key = Some(pending.api_key);
+                        credential.transport = entry.transport.clone();
+                    }
+                    sqlx::query("UPDATE docs SET value=? WHERE key=?")
+                        .bind(self.seal(&serde_json::to_value(&credential)?)?)
+                        .bind(&key)
+                        .execute(&mut *tx)
+                        .await?;
+                }
                 "platform_catalog_publish"
             }
         };
@@ -314,6 +345,9 @@ const BRIDGE_GENERATION: &str = "bridge";
 /// under `harness_bridge_provider:<owner>`, so the two never share clients or calls.
 const BRIDGE_LINK: &str = "harness_bridge_platform:link";
 
+/// Where each entry's sealed credential is stored: this prefix plus the entry id.
+const CREDENTIAL_PREFIX: &str = "platform_credential:v1:";
+
 /// Private current credential state. Never serialized into publication metadata.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -321,10 +355,26 @@ struct Credential {
     generation: String,
     transport: Transport,
     api_key: Option<String>,
+    /// A replacement key for a published entry, served only after the next Publish.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending: Option<PendingKey>,
+    /// The generation the last Publish replaced; pins taken before it keep working.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_generation: Option<String>,
+}
+
+/// A key waiting for Publish, with the generation it will take.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingKey {
+    generation: String,
+    api_key: String,
 }
 impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
     /// The caller must authorize installation administration. Rotation advances the
-    /// catalog fence and mints a generation; clearing retains a tombstone generation.
+    /// catalog fence and mints a generation; clearing retains a tombstone generation. A new
+    /// key for a published entry waits as pending (the current key keeps serving) until the
+    /// next Publish; the returned generation is then the pending one.
     pub async fn platform_credential_set(
         &self,
         entry_id: &str,
@@ -366,12 +416,43 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             bail!("Transport does not accept API keys");
         }
         let generation = uuid::Uuid::new_v4().to_string();
-        let credential = Credential {
-            generation: generation.clone(),
-            transport: entry.transport.clone(),
-            api_key: api_key.map(str::to_owned),
+        let credential_key = format!("{CREDENTIAL_PREFIX}{entry_id}");
+        let published = roster
+            .published()
+            .is_some_and(|snapshot| snapshot.entries.contains_key(entry_id));
+        let credential = match api_key {
+            Some(key) if published => {
+                let current = sqlx::query("SELECT value FROM docs WHERE key=?")
+                    .bind(&credential_key)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                let mut credential = match current {
+                    Some(row) => {
+                        serde_json::from_value(self.unseal(&row.get::<Vec<u8>, _>("value"))?)?
+                    }
+                    None => Credential {
+                        generation: uuid::Uuid::new_v4().to_string(),
+                        transport: entry.transport.clone(),
+                        api_key: None,
+                        pending: None,
+                        previous_generation: None,
+                    },
+                };
+                credential.pending = Some(PendingKey {
+                    generation: generation.clone(),
+                    api_key: key.to_owned(),
+                });
+                credential
+            }
+            _ => Credential {
+                generation: generation.clone(),
+                transport: entry.transport.clone(),
+                api_key: api_key.map(str::to_owned),
+                pending: None,
+                previous_generation: None,
+            },
         };
-        let credential_key = format!("platform_credential:v1:{entry_id}");
+        let pending = credential.pending.is_some();
         sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
             .bind(credential_key).bind(self.seal(&serde_json::to_value(credential)?)?).execute(&mut *tx).await?;
         roster.revision = expected
@@ -384,9 +465,89 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             .await?;
         sqlx::query("INSERT INTO events(session_id,kind,payload) VALUES('','platform_credential_changed',?)")
             .bind(self.seal(&serde_json::json!({"actor":actor,"entry_id":entry_id,
-                "revision":roster.revision,"configured":api_key.is_some()}))?).execute(&mut *tx).await?;
+                "revision":roster.revision,"configured":api_key.is_some(),"pending":pending}))?)
+            .execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(generation)
+    }
+    /// Drop the key waiting for Publish on `entry_id` (administrators only, checked by the
+    /// caller). Advances the catalog fence. `false` when no key was waiting.
+    pub async fn platform_pending_clear(
+        &self,
+        entry_id: &str,
+        expected: u64,
+        actor: &str,
+    ) -> Result<bool> {
+        use sqlx::Row;
+        if !webagent_access::valid_id(entry_id) || !webagent_access::valid_id(actor) {
+            bail!("Invalid platform credential input");
+        }
+        let mut tx = self.models_pool().begin().await?;
+        sqlx::query("UPDATE docs SET value=value WHERE key=?")
+            .bind(KEY)
+            .execute(&mut *tx)
+            .await?;
+        let row = sqlx::query("SELECT value FROM docs WHERE key=?")
+            .bind(KEY)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Catalog not found"))?;
+        let mut roster: Roster =
+            serde_json::from_value(self.unseal(&row.get::<Vec<u8>, _>("value"))?)?;
+        if roster.revision != expected {
+            bail!("Catalog revision changed");
+        }
+        let credential_key = format!("{CREDENTIAL_PREFIX}{entry_id}");
+        let Some(row) = sqlx::query("SELECT value FROM docs WHERE key=?")
+            .bind(&credential_key)
+            .fetch_optional(&mut *tx)
+            .await?
+        else {
+            return Ok(false);
+        };
+        let mut credential: Credential =
+            serde_json::from_value(self.unseal(&row.get::<Vec<u8>, _>("value"))?)?;
+        if credential.pending.take().is_none() {
+            return Ok(false);
+        }
+        sqlx::query("UPDATE docs SET value=? WHERE key=?")
+            .bind(self.seal(&serde_json::to_value(&credential)?)?)
+            .bind(&credential_key)
+            .execute(&mut *tx)
+            .await?;
+        roster.revision = expected
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("Revision exhausted"))?;
+        sqlx::query("UPDATE docs SET value=? WHERE key=?")
+            .bind(self.seal(&serde_json::to_value(&roster)?)?)
+            .bind(KEY)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO events(session_id,kind,payload) VALUES('','platform_credential_pending_cleared',?)")
+            .bind(self.seal(&serde_json::json!({"actor":actor,"entry_id":entry_id,
+                "revision":roster.revision}))?)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+    /// The entry ids with a key waiting for Publish (ids only, never keys).
+    pub async fn platform_pending_keys(&self) -> Result<Vec<String>> {
+        use sqlx::Row;
+        let rows = sqlx::query("SELECT key,value FROM docs WHERE key LIKE ?")
+            .bind(format!("{CREDENTIAL_PREFIX}%"))
+            .fetch_all(self.models_pool())
+            .await?;
+        let mut ids = Vec::new();
+        for row in rows {
+            let key: String = row.get("key");
+            let credential: Credential =
+                serde_json::from_value(self.unseal(&row.get::<Vec<u8>, _>("value"))?)?;
+            if credential.pending.is_some() {
+                ids.push(key[CREDENTIAL_PREFIX.len()..].to_owned());
+            }
+        }
+        Ok(ids)
     }
     /// Internal admission metadata only. The generation invalidates accepted plans
     /// on rotation; neither this result nor publication history includes the key.
@@ -450,7 +611,9 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             .ok_or_else(|| anyhow::anyhow!("Platform credential unavailable"))?;
         let credential: Credential =
             serde_json::from_value(self.unseal(&row.get::<Vec<u8>, _>("value"))?)?;
-        if credential.generation != generation || credential.transport != entry.transport {
+        let pinned = credential.generation == generation
+            || credential.previous_generation.as_deref() == Some(generation);
+        if !pinned || credential.transport != entry.transport {
             bail!("Pinned credential revoked or replaced");
         }
         let key = credential

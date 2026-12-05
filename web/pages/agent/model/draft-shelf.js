@@ -1,6 +1,7 @@
 'use strict';
 // The agent Model page's save shelf: each difference between the shared draft and the
-// published setup, with its own undo. Save publishes the draft; Reset discards it.
+// published setup, with its own undo, including each model's drafted details and each pending
+// key (never its value). Save publishes the draft; Reset discards it.
 import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
 import { COMPACTION_TITLES } from './compaction.js';
 
@@ -13,9 +14,14 @@ const ROSTER_SKIP = new Set(['entry_ids', 'roles', 'revision', 'agent_id', 'owne
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const shown = (value) => value == null || value === '' ? 'default' : typeof value === 'object' ? 'custom' : String(value);
 const keys = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])];
+// Entry detail fields, as the shelf names them.
+const DETAIL_TITLES = {display_name: 'name', capabilities: 'capabilities', bridge_clients: 'computer', bridge_route: 'route'};
+// Draft fields with their own lines above, not the generic "Setting changed" one.
+const DRAFT_LISTED = new Set(['roster', 'compaction', 'entries', 'pending_keys']);
 
-/** The draft's changes from `view.published`: [{label, next}], `next()` being the draft without that change. */
-export function draftChanges(view, name) {
+/** The draft's changes from `view.published`: [{label, next}], `next()` being the draft without
+ * that change. `entry(id)` is the catalog record a drafted detail changes. */
+export function draftChanges(view, name, entry = () => null) {
   const draft = view?.draft, published = view?.published;
   if (!draft || !published) return [];
   const edit = (change) => () => { const next = structuredClone(draft); change(next.roster, next); return next; };
@@ -69,12 +75,37 @@ export function draftChanges(view, name) {
       if (pc[key] === undefined) delete next.compaction[key]; else next.compaction[key] = structuredClone(pc[key]);
     })});
   }
-  for (const key of keys(draft, published)) if (key !== 'roster' && key !== 'compaction' && !same(draft[key], published[key])) {
+  for (const [id, detail] of Object.entries(draft.entries || {})) {
+    const record = entry(id) || {};
+    const fields = Object.keys(DETAIL_TITLES).filter((key) => !same(detail[key], record[key]));
+    const others = [...(record.allowed_agents || [])].filter((agent) => agent !== draft.roster?.agent_id).length;
+    changes.push({label: (record.display_name || id) + ': changed ' + (fields.map((key) => DETAIL_TITLES[key]).join(', ') || 'details')
+      + (others ? ' (also used by ' + others + (others === 1 ? ' other agent)' : ' other agents)') : ''),
+    next: edit((r, next) => { next.entries = {...next.entries}; delete next.entries[id]; })});
+  }
+  for (const key of keys(draft, published)) if (!DRAFT_LISTED.has(key) && !same(draft[key], published[key])) {
     changes.push({label: 'Setting changed: ' + key, next: edit((r, next) => {
       if (published[key] === undefined) delete next[key]; else next[key] = structuredClone(published[key]);
     })});
   }
   return changes;
+}
+
+/** The entry IDs of the models the draft changes (added, details, effort, aliases, limits, a
+ * role moved to or from them, or a pending key), for the page's orange row tint. */
+export function draftedEntries(view) {
+  const draft = view?.draft, published = view?.published, ids = new Set();
+  if (!draft || !published) return ids;
+  const d = draft.roster || {}, p = published.roster || {};
+  for (const id of d.entry_ids || []) if (!(p.entry_ids || []).includes(id)) ids.add(id);
+  for (const id of Object.keys(draft.entries || {})) ids.add(id);
+  for (const [key] of PER_MODEL) for (const id of keys(d[key], p[key])) if (!same(d[key]?.[id], p[key]?.[id])) ids.add(id);
+  for (const role of keys(d.roles, p.roles)) if (!same(d.roles?.[role], p.roles?.[role])) {
+    if (d.roles?.[role]) ids.add(d.roles[role].entry_id);
+    if (p.roles?.[role]) ids.add(p.roles[role].entry_id);
+  }
+  for (const pending of view.pending_keys || []) for (const id of pending.entry_ids || []) ids.add(id);
+  return ids;
 }
 
 /** Mounts the shelf for the adapter's draft actions; `onChanged` reloads the page's setup. */
@@ -86,8 +117,11 @@ export function mountDraftShelf(host, draft, {onSaved, onChanged}) {
   });
   function update() {
     const view = draft.view();
-    const changes = draftChanges(view, draft.modelName).map((change) => ({label: change.label,
+    const changes = draftChanges(view, draft.modelName, draft.entry).map((change) => ({label: change.label,
       undo: async () => { await draft.save(change.next()); await onChanged(); }}));
+    for (const pending of view?.pending_keys || []) changes.push({
+      label: 'API key replaced for ' + ((pending.entry_ids || []).map(draft.modelName).join(', ') || 'a model'),
+      undo: async () => { await draft.dropKey(pending.connection_id); await onChanged(); }});
     const problems = [];
     if (view?.stale) problems.push('The published models changed since this draft started. Reset and start again.');
     for (const problem of view?.problems || []) problems.push(problem.message);

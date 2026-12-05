@@ -450,11 +450,18 @@ mod platform_pin_tests {
             .platform_credential_set("model", 3, Some("fixture-second-key"), "admin")
             .await
             .unwrap();
-        assert!(app
-            .store
-            .platform_dispatch_tokens(user, "shared_default", &pin)
+        app.store
+            .mutate_platform_roster(4, Mutation::Publish { rollback: None }, "admin")
             .await
-            .is_err());
+            .unwrap();
+        // Promoted at Publish: the earlier pin keeps working with the new key.
+        assert_eq!(
+            app.store
+                .platform_dispatch_tokens(user, "shared_default", &pin)
+                .await
+                .unwrap()["api_key"],
+            "fixture-second-key"
+        );
         let pin = app.store.pin_platform_source(user, &source).await.unwrap();
         app.store
             .set_agent_membership(
@@ -482,7 +489,7 @@ mod platform_pin_tests {
         // Removing a model from the published catalog withdraws it from every account.
         app.store
             .mutate_platform_roster(
-                4,
+                5,
                 Mutation::Draft {
                     entries: BTreeMap::new(),
                 },
@@ -491,7 +498,7 @@ mod platform_pin_tests {
             .await
             .unwrap();
         app.store
-            .mutate_platform_roster(5, Mutation::Publish { rollback: None }, "admin")
+            .mutate_platform_roster(6, Mutation::Publish { rollback: None }, "admin")
             .await
             .unwrap();
         assert!(app
