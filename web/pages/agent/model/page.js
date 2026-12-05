@@ -56,7 +56,15 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   modesAnchor.href='/app?tab=agents&agent='+encodeURIComponent(agentId)+'&agentView=identity&identitySection=chat-modes';
   modesLink.append(modesAnchor,' (Ask, Plan, Auto…). Modes without one use the model marked Text here.');
   group.append(barHost,analyticsHost,compactionHost,modesLink,tableHost);host.append(css,pendingCss,modelCss,group);
-  const managed=!!bridge.draft.view();
+  // OWNER-ONLY-MODELS: only the agent's owner changes its models; everyone else reads them.
+  const state=bridge.state()||{};
+  const canEdit=state.can_manage===true&&(!state.agent_owner_id||state.agent_owner_id===state.caller_id);
+  if(!canEdit){const note=document.createElement('p');note.className='ac-hint';note.style.margin='8px 0 0';
+    note.textContent='Only the agent\'s owner can change its models.';group.insertBefore(note,tableHost);}
+  else{const mine=document.createElement('p');mine.className='ac-hint';mine.style.margin='8px 0 0';
+    const a=document.createElement('a');a.href='/app?tab=account';a.textContent='My models';
+    mine.append('Add your own models and pair computers for bridge models in ',a,'.');group.insertBefore(mine,tableHost);}
+  const managed=canEdit&&!!bridge.draft.view();
   let stopGuard=()=>{};
   if(managed){
     rowCompaction=createRowCompaction(bridge.draft);
@@ -71,7 +79,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   }}]});};
   const analytics=initModelAnalytics(analyticsHost,{fetchFn:usageFetch('/usage/models'),apiPath:p=>p,scope:'user',agentId,description:'Compare the daily usage of every model used with this agent.',onHistoryCleared:model=>usageCleared('Usage history cleared for '+model)});
   table=mountModelTable(tableHost,{adapter:bridge.adapter,
-    ...(managed?{rowDetailExtra:(body,row,save)=>rowCompaction.mount(body,row,save),roleWarning:(role,row)=>role==='compaction'?compactionWarning(bridge.draft,row):''}:{}),sharedAgent,agentLocalRoster:true,userCatalog:true,inlineCatalogAdd:true,subscriptionScope:'agent',manualModelEntry:true,
+    ...(managed?{rowDetailExtra:(body,row,save)=>rowCompaction.mount(body,row,save),roleWarning:(role,row)=>role==='compaction'?compactionWarning(bridge.draft,row):''}:{}),sharedAgent,myModelsHref:'/app?tab=account',agentLocalRoster:true,userCatalog:true,inlineCatalogAdd:true,subscriptionScope:'agent',manualModelEntry:true,
     fetchFn:bridge.blockedFetch,onRoster:p=>analytics?.setModelLabels(p),onModelFocus:m=>analytics?.setModelFocus(m),onModelChange:()=>{analytics?.reload();},
     advancedExtra:body=>{
       const row=document.createElement('div');row.className='ac-row';row.dataset.ownUsage='';row.innerHTML='<div class="ac-ability-row"><span class="ac-ability-label"><span class="ac-ability-name">Reset Usage Counters</span><span class="ac-ability-desc">Clear your own usage with this agent: the tokens and cost in the table and graph above. Other users\' usage is unchanged.</span></span></div><div class="ac-ability-body"><select class="ac-input"><option value="all">All (input + output + cost)</option><option value="input">Input Tokens only</option><option value="output">Output Tokens only</option><option value="cost">Cost only</option></select> <button type="button" class="ac-btn ac-btn-ghost" style="color:var(--danger)">Reset</button> <span class="ac-ability-desc" role="status"></span></div>';
@@ -100,9 +108,9 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
       const unported=row.querySelector('.ac-ability-name')?.textContent==='Connection';
       for(const btn of row.querySelectorAll('button'))if(['Load','Save'].includes(btn.textContent)){btn.hidden=unported;btn.style.display=unported?'none':'';}
     }
-    if(!bridge.state()?.can_manage){for(const el of tableHost.querySelectorAll('.ac-model-meta-editable,.ac-saved-drag-handle')){el.style.pointerEvents='none';el.tabIndex=-1;el.setAttribute('aria-disabled','true');}}
+    if(!canEdit){for(const el of tableHost.querySelectorAll('.ac-model-meta-editable,.ac-saved-drag-handle')){el.style.pointerEvents='none';el.tabIndex=-1;el.setAttribute('aria-disabled','true');}}
     // Resetting your own usage needs no roster authority.
-    if(!bridge.state()?.can_manage){for(const el of tableHost.querySelectorAll('input,select,textarea,button'))if(!el.closest('[data-own-usage]'))el.disabled=true;}
+    if(!canEdit){for(const el of tableHost.querySelectorAll('input,select,textarea,button'))if(!el.closest('[data-own-usage]'))el.disabled=true;}
   }
   // Rebuilt rows and expanded details keep their pending color after rerender.
   const observer=new MutationObserver(pending);observer.observe(group,{childList:true,subtree:true});pending();

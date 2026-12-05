@@ -89,7 +89,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       default_effort:roster()?.efforts?.[e.id]||'',
       aliases:roster()?.aliases?.[e.id]||[],
       compaction:roster()?.compaction?.[e.id]||null,
-      bridge_clients:e.bridge_clients||[],
+      bridge_clients:e.bridge_clients||[],bridge_route:e.bridge_route||'',
       credential_configured:!!statuses.get(c.id)?.connected,
       credential_email:c.owner_id===data.caller_id ? (statuses.get(c.id)?.account_email||'') : '',
       catalog_origin:catalog.platform_sources?.[e.id]?'platform':'byo'};
@@ -132,13 +132,15 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
         next.connections[connectionId]??={id:connectionId,owner_id:data.caller_id,transport:p.provider,credential_ref:'provider_credential:'+crypto.randomUUID(),allowed_agents:[agentId],revision:1,revoked:false};
         e=next.entries[id]={id,owner_id:data.caller_id,connection_id:connectionId,upstream_model:p.model,display_name:p.display_name||p.model,capabilities:[['decision',!!p.decision_capable],['text',p.text_capable!==false],['vision',p.vision_capable],['image',p.image_capable],['voice',p.voice_capable],['video',p.video_capable]].filter(([,enabled])=>enabled).map(([name])=>name),allowed_agents:[agentId],revision:1};
         if(p.bridge_clients?.length)e.bridge_clients=[...p.bridge_clients];
+        if(p.bridge_route)e.bridge_route=p.bridge_route;
         // Hydrate reference row identity only after the catalog write succeeds below.
       }else if(data.adoptions?.[e.id]||next.platform_sources?.[e.id]){
         if(p.api_key)throw Error('Adopted credentials cannot be replaced through the roster');
       }else if(e.owner_id===data.caller_id){
         e.display_name=p.display_name||e.upstream_model;
-        // Bridge models: the paired clients that answer this entry; none listed means every client.
+        // Bridge models: the paired computer and its route that answer this entry.
         if(p.bridge_clients?.length)e.bridge_clients=[...p.bridge_clients];else delete e.bridge_clients;
+        if(p.bridge_route)e.bridge_route=p.bridge_route;else delete e.bridge_route;
         e.capabilities=[['decision',!!p.decision_capable],['text',p.text_capable!==false],['vision',p.vision_capable],['image',p.image_capable],['voice',p.voice_capable],['video',p.video_capable]].filter(([,enabled])=>enabled).map(([name])=>name);
       }else if(p.display_name!==e.display_name)throw Error('Only the model owner can rename this connection');
       rowIds.push(e.id);
@@ -231,11 +233,9 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
     },
     // Named API keys live in this agent's vault; values come back only to their owner.
     listCredentials:()=>request(vault),
-    // Bridge providers: clients pair once per provider with one-time codes and serve all of the
-    // caller's models of it; each paired client can be revoked alone.
-    bridgeClients:provider=>request('/models/bridge/'+encodeURIComponent(provider)+'/clients'),
-    pairBridge:provider=>request('/models/bridge/'+encodeURIComponent(provider)+'/pairing','POST'),
-    revokeBridgeClient:(provider,clientId)=>request('/models/bridge/'+encodeURIComponent(provider)+'/clients/'+encodeURIComponent(clientId),'DELETE'),
+    // Bridge models: the caller's paired computers and routes, for the route picker only.
+    // Pairing and revoking happen on Account > My models.
+    bridgeClients:()=>request('/models/bridge/clients'),
     loadCredential:label=>request(vault+'/load','POST',{label}),
     saveCredential:({label,provider,base_url,api_key})=>request(vault,'PUT',{label,provider,base_url,api_key}),
     deleteCredential:label=>request(vault,'DELETE',{label}),

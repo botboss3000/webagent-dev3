@@ -3,11 +3,10 @@
 import { makeRowsReorderable } from './ordering.js';
 import { tipBadge } from './field-tip.js';
 import { copyText } from './clipboard.js';
-// The harness bridge client, served by the app from its released tools/harness-bridge/.
-const BRIDGE_CLIENT_PATH = '/api/v3/harness-bridge/harness-bridge.py';
 import { icon } from './icons.js';
 import { advanceDeleteBtn, resetDeleteBtn } from './delete-control.js';
 import { modelAddGuard } from './model-add-guard.js';
+import { mountBridgeComputers, routeWarningBadge, routeLabel } from './bridge-computers.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 import { createEffortSlider, modelEfforts } from './effort-slider.js';
 
@@ -386,8 +385,8 @@ export function mountModelTable(host, opts = {}) {
     providers: [],              // the saved roster (each gets a _uid)
     roleAssignments: {},        // semantic role -> stable roster entry_id (sole role authority)
     defaultEntryId: '',         // user-catalog default for newly created agents only
-    bridgeClients: null,        // clients the add form last loaded for bridgeClientsFor (null = not loaded)
-    bridgeClientsFor: '',       // provider bridgeClients belong to, so a stale provider's list never shows
+    bridgeClients: null,        // the owner's paired computers with their routes (null = not loaded)
+    bridgeChoice: { client: '', route: '' }, // BRIDGE-ROUTE-CHOICE: computer + route the model being added runs on
     uid: 0,
   };
   // Sole role authority: `roleAssignments` (semantic role -> roster entry_id).
@@ -657,23 +656,56 @@ export function mountModelTable(host, opts = {}) {
   const bridgeClientRow = document.createElement('div');
   bridgeClientRow.className = 'ac-ability-row ac-model-cfg-row ac-model-cfg-stacked ac-row-static';
   bridgeClientRow.hidden = true;
-  // Filled with the chosen provider's Bridge clients section: pair first, then add its models.
+  // BRIDGE-ROUTE-CHOICE: the model being added runs on one computer and one of its routes for
+  // this provider. Only computers with such a route are offered; a single choice is made for you.
+  const bridgeRoutesFor = (client, provider) => (client?.routes || []).filter(r => r.provider === provider);
   const renderBridgeClients = () => {
     if (!isBridgeProvider() || typeof adapter.bridgeClients !== 'function') {
-      S.bridgeClients = null; S.bridgeClientsFor = '';
       refreshAddPairHint();
       return bridgeClientRow.replaceChildren();
     }
-    // BRIDGE-CLIENT-CHOICE: the client chosen here answers the model about to be added.
-    S.bridgeClientChoice = '';
-    // A new provider's clients are unknown until its section loads them; never
-    // judge the hint from the previous provider's list.
-    S.bridgeClients = null; S.bridgeClientsFor = '';
+    const provider = S.currentProvider;
+    const label = document.createElement('span'); label.className = 'ac-ability-label';
+    label.innerHTML = '<span class="ac-ability-name">Runs on</span>';
+    const ctrl = document.createElement('span'); ctrl.className = 'ac-model-cfg-control model-bridge-route-pick';
+    bridgeClientRow.replaceChildren(label, ctrl);
+    if (!S.bridgeClients) { ctrl.append(Object.assign(document.createElement('span'), { className: 'ac-hint', textContent: 'Loading paired computers…' })); return; }
+    const clients = S.bridgeClients.filter(c => bridgeRoutesFor(c, provider).length);
+    const choice = S.bridgeChoice;
+    if (!clients.some(c => c.id === choice.client)) choice.client = clients.length === 1 ? clients[0].id : '';
+    const routes = bridgeRoutesFor(clients.find(c => c.id === choice.client), provider);
+    if (!routes.some(r => r.id === choice.route)) choice.route = routes.length === 1 ? routes[0].id : '';
+    const select = (aria, items, value, onPick) => {
+      const el = document.createElement('select'); el.className = 'ac-input ac-input-sm'; el.setAttribute('aria-label', aria);
+      el.append(new Option(items.length ? 'Choose…' : 'None available', ''));
+      for (const [id, text] of items) el.append(new Option(text, id));
+      el.value = value; el.disabled = !items.length;
+      el.addEventListener('click', event => event.stopPropagation());
+      el.addEventListener('change', () => { onPick(el.value); renderBridgeClients(); });
+      return el;
+    };
+    ctrl.append(
+      select('Computer', clients.map(c => [c.id, c.name]), choice.client, id => { choice.client = id; choice.route = ''; }),
+      select('Route', routes.map(r => [r.id, routeLabel(r, S.presets)]), choice.route, id => { choice.route = id; }));
+    const badge = routeWarningBadge(routes.find(r => r.id === choice.route));
+    if (badge) ctrl.append(badge);
+    if (!clients.length) {
+      const hint = document.createElement('span'); hint.className = 'ac-hint';
+      hint.textContent = S.bridgeClients.length ? `No paired computer has a route for ${S.presets[provider]?.name || provider} yet.` : 'No computer is paired yet.';
+      if (typeof adapter.pairBridge !== 'function' && opts.myModelsHref) {
+        const link = document.createElement('a'); link.href = opts.myModelsHref; link.textContent = 'Pair computers in My models';
+        hint.append(' ', link);
+      }
+      ctrl.append(hint);
+    }
     refreshAddPairHint();
-    bridgeClientRow.replaceChildren(bridgeClientsSection(S.currentProvider, { choice: {
-      get: () => S.bridgeClientChoice, set: id => { S.bridgeClientChoice = id; refreshAddPairHint(); },
-    } }));
   };
+  // The owner's computers, loaded once; the Paired computers area reloads them after a change.
+  async function loadBridgeClients() {
+    if (typeof adapter.bridgeClients !== 'function') return;
+    try { S.bridgeClients = (await adapter.bridgeClients()).clients || []; } catch { S.bridgeClients = null; }
+    renderBridgeClients();
+  }
   table.insertBefore(bridgeClientRow, keyRow);
 
   // Saved-key controls get their own row so the API key input keeps the full width.
@@ -1013,6 +1045,14 @@ export function mountModelTable(host, opts = {}) {
   table.appendChild(statusEl);
 
   host.appendChild(root);
+  // BRIDGE-COMPUTERS: pages that own computers (Model Catalog, My models) pair and list them here;
+  // other pages only load them for the route picker.
+  const bridgeComputers = typeof adapter.pairBridge === 'function' && typeof adapter.bridgeClients === 'function'
+    ? mountBridgeComputers(root.insertBefore(document.createElement('div'), root.firstChild), {
+      clients: () => adapter.bridgeClients(), pair: () => adapter.pairBridge(), revoke: id => adapter.revokeBridgeClient(id),
+    }, { presets: () => S.presets, onChange: clients => { S.bridgeClients = clients; renderBridgeClients(); } })
+    : null;
+  if (!bridgeComputers) loadBridgeClients();
 
   if (window.lucide && advRow.querySelector('[data-lucide]:not(.lucide)')) {
     try { window.lucide.createIcons({ nodes: Array.from(advRow.querySelectorAll('[data-lucide]:not(.lucide)')) }); } catch {}
@@ -1326,15 +1366,18 @@ export function mountModelTable(host, opts = {}) {
   function isBridgeProvider() {
     return (S.presets[S.currentProvider]?.base_url || '').startsWith('bridge://');
   }
-  // ADD-PAIR-HINT: a bridge model needs one paired client to answer it. The row's +
-  // says what is missing only when pressed (no client paired, or none chosen); any
+  // ADD-PAIR-HINT: a bridge model needs a paired computer and route. The row's +
+  // says what is missing only when pressed (no computer, no route for the provider, none chosen); any
   // change to the clients or the choice clears that notice. An unloaded list blocks
   // nothing, so a slow fetch never shows a false warning.
   function bridgeAddBlocker() {
-    const loaded = S.bridgeClientsFor === S.currentProvider ? S.bridgeClients : null;
+    const loaded = S.bridgeClients;
     if (!isBridgeProvider() || typeof adapter.bridgeClients !== 'function' || !loaded) return '';
-    if (!loaded.length) return 'Pair a client first';
-    return S.bridgeClientChoice ? '' : 'Choose a client first';
+    if (!loaded.length) return 'Pair a computer first';
+    if (!loaded.some(c => bridgeRoutesFor(c, S.currentProvider).length)) {
+      return `Add a route for ${S.presets[S.currentProvider]?.name || S.currentProvider} first`;
+    }
+    return S.bridgeChoice.client && S.bridgeChoice.route ? '' : 'Choose a computer and route first';
   }
   function refreshAddPairHint() {
     if (!bridgeAddBlocker()) inlinePairNote.hidden = true;
@@ -2163,187 +2206,22 @@ export function mountModelTable(host, opts = {}) {
     await loadSavedDetail(provider, body, stats[0], stats[1], stats[2], false);
     return body.querySelector('.ac-model-meta-nameline');
   }
-  // BRIDGE-CLIENTS: clients pair once per bridge provider with one-time codes. Each client holds
-  // its own secret and can be revoked alone. The adapter decides whose link they pair with: the
-  // user's own, or on the Model Catalog page the catalog's, which never share clients.
-  // BRIDGE-CLIENT-CHOICE: each model row is answered by one client, like one API key. `choice`
-  // ({get, set} of the chosen id) adds a radio per client while a model is being added; `fixed`
-  // (a saved row's client ids) names the one that answers it. The same model on another client
-  // is another row.
-  // The setup prompt the person hands to a coding agent on the computer that will answer:
-  // download, review, pair under that computer's own name, run sandboxed, and report the risks.
-  function bridgeSetupPrompt(provider, code, minutes) {
-    const name = S.presets[provider]?.name || provider;
-    const url = new URL(BRIDGE_CLIENT_PATH, location.origin).href;
-    const folder = `~/webagent-bridge-${provider.replace(/_bridge$/, '')}`;
-    return [
-      `Set up the WebAgent ${name} client on this computer, so WebAgent at ${location.origin} can use this computer's harness CLI as a model.`,
-      '',
-      '1. Download the client script (Python 3, standard library only):',
-      `   ${url}`,
-      `   Save it as ${folder}/bin/harness-bridge.py.`,
-      '2. Before running anything, read the whole script and review its security. Report to me in plain words:',
-      '   - what it sends to WebAgent and what it receives;',
-      '   - what it runs on this computer, and how the bubblewrap sandbox limits that (which folders, the network, other processes);',
-      "   - how the harness's own tools (shell, file access, web) are switched off for this provider;",
-      '   - what it stores on disk, where, and for how long;',
-      '   - anything that looks unsafe or different from its setup guide at the top of the file.',
-      '   Do not continue past a concern until I agree.',
-      '3. Tell me before installing what this bridge means for my data:',
-      '   - every chat on any WebAgent agent that uses this model is answered here, including other members\' and website visitors\' chats; their messages and tool results pass through this computer and through my harness account;',
-      "   - the WebAgent server's administrator controls which calls reach this client and can read those conversations on the server;",
-      "   - the harness provider (the CLI's own service) receives every prompt under my account and its terms;",
-      "   - the sandbox still shares this computer's network, and the harness's sign-in and session store are visible inside it;",
-      '   - keeping this computer, the harness account and the client secret safe is my responsibility and yours while you set it up.',
-      '4. Check the requirements: the harness CLI installed and signed in (I sign in myself; never ask for, type or copy my passwords or keys), and bubblewrap (bwrap) installed. Prefer a separate home folder for the harness, as the setup guide describes.',
-      `5. Pair it with this one-time code, valid for ${minutes} minutes (if it expired, ask me for a new one):`,
-      `   python3 ${folder}/bin/harness-bridge.py pair ${location.origin} ${code} --name "<name>"`,
-      "   For <name> use this computer's own name (its hostname) and the harness, for example \"$(hostname) " + name.replace(/ Bridge$/, '') + "\". Do not use a generic name and do not ask me for one.",
-      `6. Run python3 ${folder}/bin/harness-bridge.py selftest, then keep "python3 ${folder}/bin/harness-bridge.py auto" running as a user service (the setup guide has a systemd example). Never start it with --personal-own-tools unless I ask.`,
-      '7. Verify: the service log shows "sandbox on for ..."; I send one message in WebAgent with this model and it gets a reply; the harness cannot list a folder outside its own with its own tools.',
-      '8. Finish with a short report: what you installed and where, each check\'s result, the security points above, and anything I should watch or decide.',
-    ].join('\n');
-  }
-  function bridgeClientsSection(provider, { choice = null, fixed = null } = {}) {
-    const section = document.createElement('div');
-    section.className = 'model-bridge-clients';
-    section.style.cssText = 'margin-top:12px;display:flex;flex-direction:column;gap:8px;';
-    const head = document.createElement('div'); head.className = 'ac-model-meta-line';
-    head.innerHTML = '<span class="ac-model-meta-k">Bridge clients:</span>';
-    const list = document.createElement('div');
-    list.style.cssText = 'display:flex;flex-direction:column;gap:6px;';
-    const actions = document.createElement('div');
-    actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;';
-    const pairBtn = document.createElement('button');
-    pairBtn.type = 'button'; pairBtn.className = 'ac-btn ac-btn-ghost ac-btn-sm'; pairBtn.textContent = 'Pair a client';
-    const download = document.createElement('a');
-    download.className = 'ac-btn ac-btn-ghost ac-btn-sm'; download.style.cssText = 'display:inline-flex;align-items:center;gap:6px;';
-    download.download = 'harness-bridge.py'; download.href = BRIDGE_CLIENT_PATH;
-    download.title = 'Download the bridge client';
-    download.innerHTML = `${icon('download', { size: '16px' })}<span>harness-bridge.py</span>`;
-    actions.append(pairBtn, download);
-    const pairing = document.createElement('div');
-    pairing.className = 'ac-hint'; pairing.style.cssText = 'margin:0;overflow-wrap:anywhere;'; pairing.hidden = true;
-    const ago = seconds => seconds < 90 ? 'just now' : seconds < 5400 ? `${Math.round(seconds / 60)} min ago`
-      : seconds < 172800 ? `${Math.round(seconds / 3600)} h ago` : `${Math.round(seconds / 86400)} days ago`;
-    async function loadClients() {
-      let clients;
-      try { ({ clients } = await adapter.bridgeClients(provider)); } catch (error) {
-        if (choice) { S.bridgeClients = null; S.bridgeClientsFor = provider; refreshAddPairHint(); }
-        list.textContent = error?.message || 'Paired clients are unavailable';
-        return;
-      }
-      list.replaceChildren();
-      if (!clients.length) {
-        const none = document.createElement('div'); none.className = 'ac-hint'; none.style.margin = '0';
-        none.textContent = 'No clients paired yet.';
-        list.appendChild(none);
-      }
-      const now = Date.now() / 1000;
-      // A single paired client is chosen for the new row without asking.
-      if (choice && clients.length === 1 && !choice.get()) choice.set(clients[0].id);
-      // ADD-PAIR-HINT: the add form judges its + hint from this provider's loaded list.
-      if (choice) { S.bridgeClients = clients; S.bridgeClientsFor = provider; refreshAddPairHint(); }
-      const radioName = `ac-bridge-client-${++S.uid}`;
-      clients.forEach(client => {
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;';
-        let name = document.createElement('span'); name.className = 'ac-model-meta-v'; name.textContent = client.name;
-        if (choice) {
-          const radio = document.createElement('input');
-          radio.type = 'radio'; radio.name = radioName; radio.className = 'ac-model-bridge-client-check';
-          radio.checked = choice.get() === client.id;
-          radio.addEventListener('click', event => event.stopPropagation());
-          radio.addEventListener('change', event => { requestTouchVibration(event); if (radio.checked) choice.set(client.id); });
-          const label = document.createElement('label');
-          label.className = 'ac-model-default-choice'; label.title = `${client.name} answers the model you add`;
-          label.style.webkitTapHighlightColor = 'transparent';
-          label.addEventListener('click', event => event.stopPropagation());
-          label.append(radio, name);
-          name = label;
-        } else if (fixed?.includes(client.id)) {
-          name.append(' (answers this model)');
-        }
-        const state = document.createElement('span'); state.className = 'ac-model-meta-k';
-        state.textContent = client.processes > 1 ? `running (${client.processes} processes)`
-          : client.processes === 1 ? 'running' : client.last_seen ? `last seen ${ago(now - client.last_seen)}` : 'never connected';
-        const revoke = document.createElement('button');
-        revoke.type = 'button'; revoke.className = 'ac-btn ac-btn-ghost ac-btn-sm';
-        revoke.style.color = 'var(--danger)'; revoke.textContent = 'Revoke';
-        revoke.addEventListener('click', async event => {
-          event.stopPropagation();
-          if (!window.confirm(`Revoke ${client.name}? It stops answering until it is paired again.`)) return;
-          revoke.disabled = true;
-          try { await adapter.revokeBridgeClient(provider, client.id); } catch (error) {
-            revoke.disabled = false;
-            _flashSaveCheck(row, false, error?.message || 'Revoke failed');
-            return;
-          }
-          loadClients();
-        });
-        row.append(name, state, revoke);
-        list.appendChild(row);
-      });
-      const hint = document.createElement('div'); hint.className = 'ac-hint'; hint.style.margin = '0';
-      if (choice && clients.length) {
-        hint.textContent = 'The chosen client answers the model you add. To use another client too, add the model '
-          + 'again with that client chosen; one can then be the other\'s alias.';
-        list.appendChild(hint);
-      } else if (fixed && !fixed.length) {
-        hint.textContent = 'Saved before each model had one client: any paired client answers it.';
-        list.appendChild(hint);
-      } else if (fixed && !clients.some(client => fixed.includes(client.id))) {
-        hint.textContent = 'The client that answered this model was revoked. Add the model again with a paired client.';
-        list.appendChild(hint);
-      }
-    }
-    let refresh = null;
-    pairBtn.addEventListener('click', async event => {
-      event.stopPropagation();
-      pairBtn.disabled = true;
-      try {
-        const { code, expires_in: expires } = await adapter.pairBridge(provider);
-        const minutes = Math.round(expires / 60);
-        const prompt = bridgeSetupPrompt(provider, code, minutes);
-        const head = document.createElement('div');
-        head.className = 'ac-bridge-handoff-head';
-        const title = document.createElement('strong');
-        title.textContent = 'Hand this to your harness agent:';
-        const copy = document.createElement('button');
-        copy.type = 'button'; copy.className = 'ac-btn ac-btn-ghost ac-btn-sm'; copy.textContent = 'Copy';
-        copy.addEventListener('click', async event => {
-          event.stopPropagation();
-          requestTouchVibration(event);
-          try { await copyText(prompt); copy.textContent = 'Copied'; } catch { copy.textContent = 'Copy failed'; }
-          setTimeout(() => { copy.textContent = 'Copy'; }, 2000);
-        });
-        head.append(title, copy);
-        const block = document.createElement('pre');
-        block.className = 'ac-bridge-handoff-prompt';
-        const text = document.createElement('code');
-        text.textContent = prompt;
-        block.appendChild(text);
-        const note = document.createElement('div');
-        note.className = 'ac-hint'; note.style.margin = '0';
-        note.textContent = `Pairing code ${code} works once, for ${minutes} minutes.`;
-        pairing.replaceChildren(head, block, note);
-        pairing.hidden = false;
-        // Show the new client as soon as it pairs and polls, while the code is valid.
-        clearInterval(refresh);
-        const until = Date.now() + expires * 1000;
-        refresh = setInterval(() => {
-          if (!section.isConnected || Date.now() > until) { clearInterval(refresh); return; }
-          loadClients();
-        }, 5000);
-      } catch (error) {
-        _flashSaveCheck(actions, false, error?.message || 'Pairing failed');
-      } finally {
-        pairBtn.disabled = false;
-      }
-    });
-    section.append(head, list, actions, pairing);
-    loadClients();
-    return section;
+  // BRIDGE-ROUTE-CHOICE: the computer and route a saved bridge row runs on, with its sandbox warning.
+  function bridgeRouteLine(p) {
+    const line = document.createElement('div'); line.className = 'ac-model-meta-line model-bridge-route';
+    line.innerHTML = '<span class="ac-model-meta-k">Runs on:</span>';
+    const value = document.createElement('span'); value.className = 'ac-model-meta-v';
+    const clientId = (p.bridge_clients || [])[0] || '';
+    const client = (S.bridgeClients || []).find(c => c.id === clientId);
+    const route = (client?.routes || []).find(r => r.id === p.bridge_route);
+    value.textContent = !clientId ? 'any paired computer'
+      : !S.bridgeClients ? `${clientId}${p.bridge_route ? ' · ' + p.bridge_route : ''}`
+        : !client ? 'a computer that was revoked: add the model again on a paired computer'
+          : `${client.name} · ${route ? routeLabel(route, S.presets) : (p.bridge_route ? p.bridge_route + ' (not reported now)' : 'any route')}`;
+    line.append(value);
+    const badge = routeWarningBadge(route);
+    if (badge) line.append(badge);
+    return line;
   }
 
   async function loadSavedDetail(p, body, statIn, statOut, statCost, readOnly) {
@@ -2684,10 +2562,10 @@ export function mountModelTable(host, opts = {}) {
       credentialRow.append(credentialState, removeCredential); body.appendChild(credentialRow);
     }
 
-    // BRIDGE-CLIENTS: the provider's paired clients, and the one that answers this model.
-    // A catalog model on an agent runs on the catalog's link, which this agent's page does not manage.
+    // BRIDGE-ROUTE-CHOICE: the computer and route this model runs on. A catalog model on an
+    // agent runs on the catalog's computers, which this agent's page does not list.
     if (p.provider?.endsWith('_bridge') && typeof adapter.bridgeClients === 'function' && (catalogOnly || !isCatalogRow(p))) {
-      body.appendChild(bridgeClientsSection(p.provider, { fixed: p.bridge_clients || [] }));
+      body.appendChild(bridgeRouteLine(p));
     }
 
     // Display name lives in the unified list above as ONE editable row. Clicking
@@ -3356,13 +3234,13 @@ export function mountModelTable(host, opts = {}) {
       platformCatalog, providers: S.providers, selectedModel: S.selectedModel,
     });
     if (guardMessage) return setModelStatus(guardMessage);
-    // BRIDGE-CLIENT-CHOICE: a bridge model needs its one client, and one row per model and client.
-    const bridgeChoice = isBridgeProvider() && typeof adapter.bridgeClients === 'function' ? S.bridgeClientChoice : '';
-    if (isBridgeProvider() && typeof adapter.bridgeClients === 'function') {
-      if (!bridgeChoice) return setModelStatus('Choose the paired client that answers this model, or pair one first.');
+    // BRIDGE-ROUTE-CHOICE: a bridge model runs on one computer + route; one row per model and route.
+    const bridgeChoice = isBridgeProvider() && typeof adapter.bridgeClients === 'function' ? { ...S.bridgeChoice } : null;
+    if (bridgeChoice) {
+      if (!bridgeChoice.client || !bridgeChoice.route) return setModelStatus(bridgeAddBlocker() || 'Choose a computer and route first');
       const same = S.providers.find(row => row.provider === provider && row.model === S.selectedModel
-        && (row.bridge_clients || []).length === 1 && row.bridge_clients[0] === bridgeChoice);
-      if (same) return setModelStatus(`${same.display_name || same.model} already runs this model on that client.`);
+        && (row.bridge_clients || [])[0] === bridgeChoice.client && row.bridge_route === bridgeChoice.route);
+      if (same) return setModelStatus(`${same.display_name || same.model} already runs this model on that route.`);
     }
     {
       const requestedName = displayNameInput.value.trim() || (free ? nextFreeSlotLabel() : '');
@@ -3376,7 +3254,7 @@ export function mountModelTable(host, opts = {}) {
       newP.video_capable = free ? false : !!chosen.video_capable;
       newP.decision_capable = !!chosen.decision_capable;
       if (pendingEffort) newP.default_effort = pendingEffort;
-      if (bridgeChoice) newP.bridge_clients = [bridgeChoice];
+      if (bridgeChoice) { newP.bridge_clients = [bridgeChoice.client]; newP.bridge_route = bridgeChoice.route; }
       const previousRoles = { ...S.roleAssignments };
       S.providers.push(newP);
       try {
@@ -3622,6 +3500,7 @@ export function mountModelTable(host, opts = {}) {
         catalog_source_id: p.catalog_source_id || '',
         aliases: Array.isArray(p.aliases) ? p.aliases.map(String) : [],
         bridge_clients: Array.isArray(p.bridge_clients) ? p.bridge_clients.map(String) : [],
+        bridge_route: p.bridge_route || '',
         display_name: p.display_name || '',
         // MODEL-NAME-LEVELS: the catalog's own model name for a catalog row (its
         // authored alias). Blank on a BYO row, whose model name is the real model id.
@@ -3695,6 +3574,7 @@ export function mountModelTable(host, opts = {}) {
     modelDd.remove();
     provDd.remove();   // portaled to body when open, so it needs removing too
     clearTimeout(credentialValidationTimer);
+    bridgeComputers?.destroy();
     host.innerHTML = '';
   }
 

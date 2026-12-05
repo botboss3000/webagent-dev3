@@ -109,6 +109,9 @@ export function mountAccount(mount) {
     csrf = me.csrf_token || '';
     render();
     disposers.push(mountAvailableModels($('account-available-models'), api));
+    void import('./my-models.js').then(({ mountMyModels }) => {
+      if (current === generation) disposers.push(mountMyModels($('account-my-models'), api));
+    }).catch(() => {});
     // Loaded when the page opens, so they stay out of the start-up module graph.
     void import('./linked-browsers.js').then(({ mountLinkedBrowsers }) => {
       if (current === generation) disposers.push(mountLinkedBrowsers($('account-linked-browsers'), api));
