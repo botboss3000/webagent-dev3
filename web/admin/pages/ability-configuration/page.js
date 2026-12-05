@@ -1,10 +1,11 @@
 // Ability configuration: administrators edit the app's own ability source files (groups,
-// manifests, skills and tool definitions) as drafts, then Save them as one release. Gated by web/admin/.
+// manifests, skills and tool definitions) as drafts, then Save them as one release from the shared
+// save shelf. Gated by web/admin/.
 
 import { api } from '../../../shell/api.js';
 import { mountPageAssets } from '../../../shell/page-assets.js';
 import { createSubpageLinks, createSubpageList, createSubpage } from '../../../components/subpage-list/subpage-list.js';
-import { buildAbilityDefaultsPanels, buildAppDefaultsBar, buildGroupDefaultsPanel, buildToolDefaultsPanel, createAppDefaults } from './app-defaults.js';
+import { buildAbilityDefaultsPanels, buildAppDefaultsShelf, buildGroupDefaultsPanel, buildToolDefaultsPanel, createAppDefaults } from './app-defaults.js';
 
 export const meta = { title: 'Ability configuration' };
 
@@ -21,7 +22,8 @@ const groupHint = group => {
 };
 
 export async function start(mount) {
-  await mountPageAssets(mount, import.meta.url, { css: ['page.css', '../../../pages/agent/abilities/ability-table.css'] });
+  await mountPageAssets(mount, import.meta.url,
+    { css: ['page.css', '../../../pages/agent/abilities/ability-table.css', '../../../components/save-shelf/save-shelf.css'] });
   return renderAbilityConfiguration(mount);
 }
 
@@ -39,8 +41,7 @@ async function renderAbilityConfiguration(host) {
   reload.type = 'button';
   reload.onclick = () => renderAbilityConfiguration(host).catch(error => { status.textContent = error.message; });
   const head = node('div', 'ability-configuration-head');
-  head.append(node('p', 'ac-hint', 'Edit the app\'s default tool and ability files. Edits are drafts until you Save; Save checks them and applies them at once.'),
-    buildAppDefaultsBar(app, { onStatus: message => { status.textContent = message; } }), reload);
+  head.append(node('p', 'ac-hint', 'Edit the app\'s default tool and ability files. Edits are drafts until you Save; Save checks them and applies them at once.'));
   const search = node('input', 'ac-input v3-ability-search');
   search.type = 'search';
   search.placeholder = 'Search abilities and tools';
@@ -105,6 +106,8 @@ async function renderAbilityConfiguration(host) {
     }
   });
   page.append(status);
+  // The shelf goes last so it can stick to the bottom of the page's column.
+  head.append(buildAppDefaultsShelf(app, page, { onStatus: message => { status.textContent = message; } }), reload);
   host.replaceChildren(page);
   window.lucide?.createIcons({ nodes: [...page.querySelectorAll('[data-lucide]:not(.lucide)')] });
   register.present();

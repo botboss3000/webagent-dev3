@@ -5,13 +5,15 @@
 // While there are changes, closing or reloading the tab and in-app links ask before leaving.
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 
-/** Asks `prompt` before leaving while `pending()`; stops itself once `host` is gone. */
+/** Asks `prompt` before leaving while `pending()` and `host` is on screen; stops itself once
+ *  `host` is gone. The shell keeps a visited page mounted but hidden, and it asks nothing then. */
 function guardLeaving(host, prompt, pending) {
-  const onUnload = (event) => { if (!host.isConnected) { stop(); return; } if (pending()) { event.preventDefault(); event.returnValue = ''; } };
+  const asks = () => pending() && !host.closest('[hidden]');
+  const onUnload = (event) => { if (!host.isConnected) { stop(); return; } if (asks()) { event.preventDefault(); event.returnValue = ''; } };
   const onClick = (event) => {
     if (!host.isConnected) { stop(); return; }
     const target = event.target.closest?.('a[href^="#"],[data-href]');
-    if (!target || !pending()) return;
+    if (!target || !asks()) return;
     const next = target.getAttribute('href') || target.dataset.href || '';
     if (next === location.hash) return;
     if (!confirm(prompt)) { event.preventDefault(); event.stopPropagation(); }

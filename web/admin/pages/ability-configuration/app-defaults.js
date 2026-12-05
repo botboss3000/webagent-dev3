@@ -2,7 +2,7 @@
 // files (groups, manifests, skills and tool definitions) as drafts, then Save them as one release.
 // The server owns the checks, drafts and the broker task; this page only shows and edits.
 import { createRichTextEditor } from '../../../components/rich-text-editor/rich-text-editor.js';
-import { advanceDeleteBtn, resetDeleteBtn } from '../../../components/models/delete-control.js';
+import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
 import { buildConfigRow } from '../../../pages/agent/abilities/ability-row-controls/ability-row-controls.js';
 
 const DRAFTS = '/admin/app-defaults/drafts';
@@ -42,14 +42,9 @@ const text = (value, label, type = 'text') => {
 };
 const pretty = value => JSON.stringify(value, null, 2) + '\n';
 
-/** The caller's draft state, or null when they are not an app administrator. */
-export async function loadAppDefaults(request) {
-  try { return await request(DRAFTS); } catch { return null; }
-}
-
-/** Shared state for one page: drafts, the bar to refresh, and debounced draft writes. */
+/** Shared state for one page: drafts, the shelf to refresh, and debounced draft writes. */
 export function createAppDefaults(request, initial) {
-  const state = { drafts: initial, listeners: new Set(), timers: new Map(), pending: Promise.resolve() };
+  const state = { drafts: initial, listeners: new Set(), timers: new Map(), reloaders: new Map(), pending: Promise.resolve() };
   const notify = () => { for (const listener of state.listeners) listener(state.drafts); };
   const refresh = async () => { state.drafts = await request(DRAFTS); notify(); return state.drafts; };
   // Writes run one at a time so each carries the revision the previous one returned.
@@ -83,71 +78,88 @@ export function createAppDefaults(request, initial) {
     state.timers.delete(path);
     return write(path, null);
   };
-  return { state, refresh, edit, write, revert, draftOf,
+  /** Redraw the open panels that show any of `paths`, after their drafts changed from outside them. */
+  const reloadPanels = paths => {
+    const reloads = new Set(paths.flatMap(path => [...(state.reloaders.get(path) || [])]));
+    for (const reload of reloads) reload();
+  };
+  const onReload = (path, reload) => {
+    if (!state.reloaders.has(path)) state.reloaders.set(path, new Set());
+    state.reloaders.get(path).add(reload);
+  };
+  return { state, refresh, edit, write, revert, draftOf, reloadPanels, onReload,
     onChange: listener => state.listeners.add(listener), request };
 }
 
-/** The bar at the top of the page: Save, the unsaved count and its list, Discard all and the release. */
-export function buildAppDefaultsBar(app, { onStatus }) {
-  const bar = node('div', 'adf-bar');
-  const row = node('div', 'adf-bar-row');
-  const save = node('button', 'ac-btn ac-btn-primary', 'Save');
-  save.type = 'button';
-  const count = node('button', 'ac-btn ac-btn-sm adf-count');
-  count.type = 'button';
-  count.setAttribute('aria-expanded', 'false');
-  const discard = node('button', 'ac-btn ac-btn-sm adf-discard');
-  discard.type = 'button';
-  discard.title = 'Discard all drafts';
-  discard.innerHTML = '<i data-lucide="trash-2"></i>';
+/** The page's save shelf, one line per drafted file with its own undo (Reset discards every
+ *  draft), mounted at the end of `shelfHost`; and the returned header for what the shelf cannot
+ *  hold: the preview of what Save would change, other administrators' drafts and the last release. */
+export function buildAppDefaultsShelf(app, shelfHost, { onStatus }) {
+  const head = node('div', 'adf-head');
   const previewButton = node('button', 'ac-btn ac-btn-sm', 'Preview changes');
   previewButton.type = 'button';
   previewButton.setAttribute('aria-expanded', 'false');
-  row.append(save, count, previewButton, discard);
-  const list = node('ul', 'adf-list');
-  list.hidden = true;
-  const release = node('div', 'adf-release');
   const preview = node('div', 'adf-form');
   preview.hidden = true;
-  bar.append(row, list, preview, release);
+  const others = node('p', 'ac-hint');
+  const release = node('div', 'adf-release');
+  head.append(previewButton, preview, others, release);
+  const shelf = mountSaveShelf(shelfHost, {
+    leavePrompt: 'Ability configuration has unsaved edits. They stay as drafts. Leave the page?',
+    onSave: async () => {
+      await app.state.pending;
+      try {
+        const saved = await app.request('/admin/app-defaults/save', 'POST', { note: '', expected_revision: app.state.drafts.revision });
+        app.state.drafts.revision = saved.revision;
+        onStatus(saved.live
+          ? 'Saved live: ' + (saved.live.length === 1 ? '1 file' : saved.live.length + ' files') + '. Agents use it from their next model call; Reload abilities to see it here.'
+          : 'Save started a release. Track it on the Builds page.');
+      } finally {
+        await app.refresh().catch(() => {});
+      }
+    },
+    onReset: async () => {
+      await app.state.pending;
+      const paths = Object.keys(app.state.drafts.files || {});
+      try {
+        await app.request(DRAFTS, 'DELETE', { expected_revision: app.state.drafts.revision });
+        onStatus('Drafts discarded.');
+      } finally {
+        await app.refresh().catch(() => {});
+        app.reloadPanels(paths);
+      }
+    },
+  });
   const paint = drafts => {
     const paths = Object.keys(drafts.files || {});
-    const releasing = drafts.release?.status === 'releasing';
-    count.textContent = paths.length === 1 ? '1 unsaved edit' : paths.length + ' unsaved edits';
-    count.disabled = !paths.length;
+    shelf.set({
+      changes: paths.map(path => ({
+        label: path.replace(/^abilities\//, '') + (drafts.files[path].stale ? ' · changed on the server since you started; Save overwrites it' : ''),
+        undo: async () => { await app.revert(path); app.reloadPanels([path]); },
+      })),
+      problems: drafts.release?.status === 'releasing' ? ['Your last Save is still releasing; Save again once it finishes.'] : [],
+    });
     previewButton.hidden = !paths.length;
-    if (!paths.length) preview.hidden = true;
-    discard.hidden = !paths.length;
-    save.disabled = !paths.length || releasing;
-    save.textContent = releasing ? 'Saving…' : 'Save';
-    list.replaceChildren(...paths.map(path => {
-      const item = node('li', '', path.replace(/^abilities\//, ''));
-      if (drafts.files[path].stale) item.append(node('span', 'adf-stale', ' · changed on the server since you started; Save overwrites it'));
-      return item;
-    }));
-    for (const other of drafts.others || []) {
-      list.append(node('li', 'ac-hint', other.user + ' is drafting ' + other.paths.length + ' file(s)'));
-    }
+    if (!paths.length) { preview.hidden = true; previewButton.setAttribute('aria-expanded', 'false'); }
+    others.textContent = (drafts.others || []).map(other => other.user + ' is drafting ' + other.paths.length + ' file(s)').join(' · ');
+    others.hidden = !others.textContent;
     release.replaceChildren();
     const job = drafts.release;
     if (job) {
       const link = node('a', '', 'Open in Builds');
       link.href = '/app?tab=builds' + (job.job_id ? '&job_id=' + encodeURIComponent(job.job_id) : '');
-      const label = job.status === 'releasing' ? 'Releasing your last Save. ' : 'Your last Save did not release: ' + (job.reason || 'see Builds') + '. Drafts are kept. ';
+      const label = job.status === 'releasing' ? 'Releasing your last Save. '
+        : 'Your last Save did not release: ' + (job.reason || 'see Builds') + '. Drafts are kept; Save again to retry. ';
       release.append(node('span', job.status === 'releasing' ? '' : 'adf-failed', label), link);
       if (job.status === 'failed') {
         const diagnose = node('button', 'ac-btn ac-btn-sm', 'Diagnose in a new chat');
         diagnose.type = 'button';
         diagnose.title = 'Start a chat where the agent finds why this Save failed, fixes it and releases it';
         diagnose.onclick = () => diagnoseFailedSave(app, job, onStatus).catch(error => onStatus('Could not start the chat: ' + error.message));
-        const retry = node('button', 'ac-btn ac-btn-sm', 'Retry Save');
-        retry.type = 'button';
-        retry.title = 'Save the same drafts again: the failed task is ended first, so the new one does not wait for it';
-        retry.disabled = save.disabled;
-        retry.onclick = () => save.click();
-        release.append(' ', retry, ' ', diagnose);
+        release.append(' ', diagnose);
       }
     }
+    release.hidden = !job;
   };
   // What Save would change: each drafted file against the checkout, as added and removed lines.
   previewButton.onclick = async () => {
@@ -167,50 +179,15 @@ export function buildAppDefaultsBar(app, { onStatus }) {
     }));
     preview.replaceChildren(...blocks);
   };
-  count.onclick = () => {
-    list.hidden = !list.hidden;
-    count.setAttribute('aria-expanded', String(!list.hidden));
-  };
-  save.onclick = async () => {
-    save.disabled = true;
-    await app.state.pending;
-    try {
-      const saved = await app.request('/admin/app-defaults/save', 'POST', { note: '', expected_revision: app.state.drafts.revision });
-      onStatus(saved.live
-        ? 'Saved live: ' + (saved.live.length === 1 ? '1 file' : saved.live.length + ' files') + '. Agents use it from their next model call; Reload abilities to see it here.'
-        : 'Save started a release. Track it on the Broker card.');
-      app.state.drafts.revision = saved.revision;
-    } catch (error) {
-      onStatus('Save failed: ' + error.message);
-    }
-    await app.refresh().catch(() => {});
-  };
-  discard.onclick = () => advanceDeleteBtn(discard, {
-    armTitle: 'Click again to discard every draft',
-    onConfirm: async () => {
-      try {
-        await app.state.pending;
-        await app.request(DRAFTS, 'DELETE', { expected_revision: app.state.drafts.revision });
-        onStatus('Drafts discarded.');
-      } catch (error) {
-        onStatus('Could not discard drafts: ' + error.message);
-      }
-      resetDeleteBtn(discard);
-      discard.innerHTML = '<i data-lucide="trash-2"></i>';
-      await app.refresh().catch(() => {});
-      window.lucide?.createIcons({ nodes: [discard] });
-      return true;
-    },
-  });
   app.onChange(paint);
   paint(app.state.drafts);
   // A running Save has no push source on this page: check its state while it runs and
-  // the page is visible, patching only this bar.
+  // the page is visible, patching only the shelf and this header.
   const timer = setInterval(() => {
-    if (!bar.isConnected) { clearInterval(timer); return; }
+    if (!head.isConnected) { clearInterval(timer); shelf.destroy(); return; }
     if (document.visibilityState === 'visible' && app.state.drafts.release?.status === 'releasing') app.refresh().catch(() => {});
   }, 20000);
-  return bar;
+  return head;
 }
 
 /** Added and removed lines between two texts, with two lines of context around each change. */
@@ -264,6 +241,8 @@ function collapsedPanel(app, { title, desc = '', paths = [], load, body }) {
   };
   app.onChange(sync);
   sync();
+  // The shelf's undo and Reset drop this panel's drafts from outside it.
+  for (const path of paths) app.onReload(path, () => { if (loaded) load(); });
   const row = buildConfigRow({ name: title, desc, descTitle: desc, control: revert, className: 'adf-row' });
   row.classList.add('conn-card-header-clickable');
   row.setAttribute('role', 'button');

@@ -1,19 +1,19 @@
 /* Ability configuration page: the Save bar on top, the group list, and the file editors. */
 .ability-configuration-head{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-bottom:10px}
 .ability-configuration-head>.ac-hint{margin:0}
-.ability-configuration-head>.adf-bar{margin-top:0;align-self:stretch}
 .v3-abilities-page .spl-shell{margin-top:2px}
 .v3-abilities-page .spl-item[hidden]{display:none}
 /* Every level shares the group list's inset, so pages line up with the rows they opened from. */
 .v3-abilities-page .spl-detail-body{padding-left:0;padding-right:0}
 .v3-abilities-page .ab-page{padding:0;margin:0}
 
-/* The draft editors: Save bar, collapsed file panels, forms and the change preview. */
-.adf-bar{display:flex;flex-direction:column;gap:8px;margin-top:10px}
-.adf-bar-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.adf-list{margin:0;padding-left:18px;font-size:13px;color:var(--fg-2)}
+/* The draft editors: the header above the shelf, collapsed file panels, forms and the change preview. */
+.adf-head{display:flex;flex-direction:column;align-items:flex-start;gap:8px;align-self:stretch}
+.adf-head>[hidden]{display:none}
+.adf-head>.ac-hint{margin:0}
 .adf-release{font-size:13px;color:var(--fg-2)}
-.adf-failed,.adf-stale{color:var(--warning)}
+.adf-bar-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.adf-failed{color:var(--warning)}
 .adf-panel{border-bottom:var(--border-width) solid var(--border-soft)}
 .adf-panel>.adf-panel-body{padding:4px 0 14px 22px}
 .adf-panel>.adf-panel-body[hidden]{display:none}
