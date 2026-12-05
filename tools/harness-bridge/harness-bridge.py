@@ -166,7 +166,7 @@ Per-chat files: work/harness-bridge/sessions/<webagent-session>/. `usage [--json
 bridge keeps on this computer (per-chat folders and the harnesses' session stores); `cleanup [--dry-run]`
 runs the clean-up that also runs on its schedule (cleanup.json; daily 03:00 by default).
 """
-import base64, calendar, ctypes, difflib, hashlib, hmac, http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import base64, calendar, ctypes, datetime, difflib, hashlib, hmac, http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from pathlib import Path
 
 try:  # POSIX only; Windows has neither
@@ -385,6 +385,29 @@ def route_for(call, routes):
 
 def current_route():
     return getattr(CURRENT, "route", None)
+
+
+# Each route's latest limit snapshot (route id, or the provider for a call without a route):
+# {"provider", "status": "ok"|"over", "windows": [{"name", "used_percent", "resets_at"}],
+#  "detail", "updated"}. Sent with every poll and in each reply's usage as "limits".
+LIMITS, LIMITS_LOCK = {}, threading.Lock()
+
+
+def note_limits(provider, windows=None, status=None, detail=None, key=None):
+    """Record what a harness reported about its account's limits for the current route."""
+    route = current_route()
+    key = key or (route["id"] if route else provider)
+    windows = [w for w in windows or [] if isinstance(w.get("used_percent"), (int, float))]
+    if status is None:
+        status = "over" if any(w["used_percent"] >= 100 for w in windows) else "ok"
+    with LIMITS_LOCK:
+        LIMITS[key] = {"provider": provider, "status": status, "windows": windows,
+                       **({"detail": detail[:260]} if detail else {}), "updated": int(time.time())}
+
+
+def limits_of(keys):
+    with LIMITS_LOCK:
+        return {key: LIMITS[key] for key in keys if key in LIMITS}
 
 
 def route_root():
@@ -962,6 +985,12 @@ def post(path, body, timeout=60, url=None, pairing=None):
         pairing = pairing or default_pairing()
         headers["Authorization"] = "Bearer " + pairing["secret"]
         url = pairing["url"]
+    # A reply carries the route's latest limits in its usage (shown beside the call's cache share).
+    if path == "/api/v3/harness-bridge/reply" and "message" in body:
+        route = current_route()
+        snapshot = limits_of([route["id"] if route else None]).get(route["id"] if route else None)
+        if snapshot:
+            body = {**body, "usage": {**(body.get("usage") or {}), "limits": snapshot}}
     # A manual `reply` answers as the process that fetched the call (saved with it).
     data = json.dumps({"instance": INSTANCE, **body}).encode()
     base = url.rstrip("/")
@@ -1153,6 +1182,8 @@ def fetch(session=None, forks=(), pairing=None, routes=None):
     request["confined"] = confined(attached)
     while True:
         try:
+            if attached:
+                request["limits"] = limits_of([r["id"] for r in attached])
             response = post("/api/v3/harness-bridge/next", request, timeout=POLL_TIMEOUT, pairing=pairing)
             stop_calls(response.get("cancelled") or [])
             apply_settings(response.get("settings"))
@@ -2031,6 +2062,8 @@ def answer(call):
               file=sys.stderr)
         source = {"source": error.source, "category": error.category, "retry_after": error.retry_after} \
             if isinstance(error, HarnessFailure) else {"source": "harness"}
+        if isinstance(error, HarnessFailure) and error.category == "quota":
+            note_limits(call.get("provider"), status="over", detail=detail)
         if call["id"] in GONE:
             # WebAgent already gave up on this call (its own retry is running); nothing to report.
             print(f"{call['id']}: WebAgent no longer waits for this call; failure not reported", file=sys.stderr)
@@ -2054,7 +2087,8 @@ def claude_command(body, stub):
     # The CLI reserves the server name "webagent" and silently skips it.
     mcp = {"mcpServers": {"harness": {"command": sys.executable,
                                       "args": ["-B", str(Path(__file__).resolve()), "mcp", str(stub)]}}}
-    command = ["claude", "-p", "--output-format", "json", "--system-prompt", AUTO_PROMPT, "--tools", "Read",
+    command = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--system-prompt", AUTO_PROMPT,
+               "--tools", "Read",
                "--mcp-config", json.dumps(mcp), "--allowedTools", "mcp__harness", "--model", body.get("model", ""),
                *BARE]
     if body.get("reasoning_effort"):
@@ -2073,9 +2107,19 @@ def run_claude(command, prompt, folder):
         interrupt(process)
         stdout, stderr = process.communicate()
     check_stopped()
-    try:
-        output = json.loads(stdout)
-    except ValueError:
+    output = None
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "result":
+            output = event
+        elif event.get("type") == "rate_limit_event":
+            claude_limits(event.get("rate_limit_info") or {})
+    if output is None:
         if limit_notice(stderr, stdout):
             raise limit_failure("claude", process.returncode, stderr[:300], stdout)
         raise RuntimeError(f"claude failed ({process.returncode}): {stderr[:300]}")
@@ -2085,6 +2129,21 @@ def run_claude(command, prompt, folder):
         raise RuntimeError(f"claude error: {str(output.get('result'))[:300]}")
     output["_started"] = started
     return output
+
+
+CLAUDE_WINDOWS = {"five_hour": "5h", "seven_day": "week", "seven_day_opus": "week (Opus)",
+                  "seven_day_sonnet": "week (Sonnet)"}
+
+
+def claude_limits(info):
+    """Claude Code's rate_limit_event: each window's utilization (0-1) and reset time."""
+    windows = [{"name": CLAUDE_WINDOWS.get(name, name), "used_percent": round(100 * w["utilization"], 1),
+                "resets_at": w.get("resetsAt")}
+               for name, w in (info.get("unifiedWindows") or {}).items()
+               if isinstance(w, dict) and isinstance(w.get("utilization"), (int, float))]
+    over = info.get("status") == "rejected" or any(
+        isinstance(w, dict) and w.get("status") == "rejected" for w in (info.get("unifiedWindows") or {}).values())
+    note_limits("claude_bridge", windows, "over" if over else None)
 
 
 def claude_session_usage(folder, session, since, project=None):
@@ -2367,6 +2426,83 @@ def codex_off():
         ["-c", "web_search=" + toml_value("disabled"), "-c", "tools.view_image=false"]
 
 
+CODEX_WINDOWS = {300: "5h", 10080: "week"}
+
+
+def codex_limits(thread=None):
+    """Codex writes its account's rate limits into its session log (sessions/YYYY/MM/DD/rollout-…-<thread>
+    .jsonl): the newest `rate_limits` with a primary or secondary window is this account's state."""
+    days = sorted((codex_home() / "sessions").glob("*/*/*"))[-2:]
+    files = sorted((f for day in days for f in day.glob("rollout-*.jsonl") if not thread or thread in f.name),
+                   key=lambda f: f.stat().st_mtime)
+    for log in reversed(files[-3:]):
+        try:
+            lines = log.read_text(errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            if '"rate_limits"' not in line:
+                continue
+            try:
+                limits = json.loads(line)
+                stack = [limits]
+                while stack:
+                    item = stack.pop()
+                    if isinstance(item, dict):
+                        if isinstance(item.get("rate_limits"), dict):
+                            limits = item["rate_limits"]
+                            break
+                        stack.extend(item.values())
+                else:
+                    continue
+            except ValueError:
+                continue
+            windows = []
+            for slot in ("primary", "secondary"):
+                w = limits.get(slot)
+                if isinstance(w, dict) and isinstance(w.get("used_percent"), (int, float)):
+                    minutes = w.get("window_minutes")
+                    windows.append({"name": CODEX_WINDOWS.get(minutes, f"{minutes} min" if minutes else slot),
+                                    "used_percent": w["used_percent"], "resets_at": w.get("resets_at")})
+            if windows or limits.get("rate_limit_reached_type"):
+                note_limits("codex_bridge", windows, "over" if limits.get("rate_limit_reached_type") else None)
+                return
+            break
+
+
+AGY_USAGE_SECS = 600
+
+
+def agy_limits():
+    """`agy usage` lists each model family's weekly limit: "<family>\tWeekly Limit Remaining\t97%\t<ISO reset>"."""
+    routes = [r for r in load_routes() if r["provider"] == "antigravity_bridge"]
+    if not routes or cli_of("antigravity_bridge") is None:
+        return
+    done = run_quiet([AGY, "usage"], timeout=60)
+    windows = []
+    for line in done.stdout.splitlines():
+        parts = [p.strip() for p in line.split("\t")]
+        if len(parts) >= 4 and parts[2].endswith("%"):
+            try:
+                remaining = float(parts[2][:-1])
+                reset = int(datetime.datetime.fromisoformat(parts[3].replace("Z", "+00:00")).timestamp())
+            except ValueError:
+                continue
+            windows.append({"name": f"week ({parts[0]})", "used_percent": round(100 - remaining, 1),
+                            "resets_at": reset})
+    for route in routes:
+        note_limits("antigravity_bridge", windows, key=route["id"])
+
+
+def limits_scheduler():
+    while True:
+        try:
+            agy_limits()
+        except Exception as error:  # a usage read never stops the client
+            print(f"agy usage failed ({type(error).__name__})", file=sys.stderr)
+        time.sleep(AGY_USAGE_SECS)
+
+
 def codex_home():
     route = current_route()
     if route and route.get("home"):
@@ -2434,7 +2570,10 @@ def answer_codex(call, folder, state, delta):
     prompt = prompt_for(call, delta, fresh, listed=False)
     then = ["-"] if fresh else ["resume", state["codex_session"], "-"]
     started = time.time()
-    thread, text, usage = run_codex(codex_command(body, folder, then), prompt, folder)
+    try:
+        thread, text, usage = run_codex(codex_command(body, folder, then), prompt, folder)
+    finally:
+        codex_limits(state.get("codex_session"))
     ended = time.time()
     message = parse_reply(json.dumps({"content": text, "tool_calls": stub_calls(folder)}), body)
     post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage}, pairing=pairing_of(call))
@@ -2752,8 +2891,9 @@ def run_copilot(command, folder):
         (folder / "usage.json").unlink(missing_ok=True)
     tokens = u.get("tokenDetails") or {}
     cached = (tokens.get("cache_read") or {}).get("tokenCount", 0)
-    prompt_tokens = (tokens.get("input") or {}).get("tokenCount", 0) + cached + \
-        (tokens.get("cache_write") or {}).get("tokenCount", 0)
+    # Copilot's input already counts the tokens read from cache (12-05: a repeated 19k prompt read
+    # 18,176 from cache inside 35,774 input), unlike Claude's and Grok's.
+    prompt_tokens = (tokens.get("input") or {}).get("tokenCount", 0)
     completion = (tokens.get("output") or {}).get("tokenCount", 0)
     return "\n\n".join(final or texts[-1:]), {
         "prompt_tokens": prompt_tokens, "completion_tokens": completion, "total_tokens": prompt_tokens + completion,
@@ -2829,6 +2969,7 @@ def cmd_auto(session):
     reattach_servers()
     threading.Thread(target=reap_servers, daemon=True).start()
     threading.Thread(target=cleanup_scheduler, daemon=True).start()
+    threading.Thread(target=limits_scheduler, daemon=True).start()
     forks = fork_support()
     if not PAIRINGS:
         sys.exit("not paired: run `harness-bridge.py pair URL CODE` with the code from the Models page")
@@ -3082,6 +3223,19 @@ def selftest():
     assert (copilot_error.source, copilot_error.category) == ("upstream", "quota")
     assert limit_notice("\n".join([said, tail])) is None
     assert limit_failure("claude", 1, "5-hour limit reached \u2219 resets 3pm").category == "quota"
+    # Limit snapshots: Claude's rate_limit_event, keyed by the current route; "over" from a rejected window.
+    CURRENT.route = {"id": "r1", "provider": "claude_bridge"}
+    claude_limits({"status": "allowed", "unifiedWindows": {
+        "five_hour": {"utilization": 0.11, "resetsAt": 100, "status": "allowed"},
+        "seven_day": {"utilization": 0.61, "resetsAt": 200, "status": "allowed"}}})
+    snap = limits_of(["r1"])["r1"]
+    assert (snap["status"], snap["windows"]) == ("ok", [{"name": "5h", "used_percent": 11.0, "resets_at": 100},
+                                                        {"name": "week", "used_percent": 61.0, "resets_at": 200}])
+    claude_limits({"status": "rejected", "unifiedWindows": {"five_hour": {"utilization": 1.0, "status": "rejected"}}})
+    assert limits_of(["r1"])["r1"]["status"] == "over"
+    CURRENT.route = None
+    with LIMITS_LOCK:
+        LIMITS.clear()
     apply_settings({"heartbeat_seconds": 7, "stall_seconds": "x", "probe_seconds": 0})
     assert (HEARTBEAT_SECS, STALL_SECS, PROBE_SECS) == (7, 120, 30)
     # Bridge sandbox (bridge hardening): the arguments hide /home and /var, bind only the folders
