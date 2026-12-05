@@ -10,7 +10,7 @@ const DEFAULTS = {
   handle: { linear_px: 80, resistance_px: 40 },
   edge: { linear_px: 0, resistance_px: 60 },
   overswipe: { enabled: true, linear_px: 0, resistance_px: 40 },
-  wheel_settle_ms: 2500,
+  wheel_settle_ms: 150,
   edge_swipe: { start_zone_px: 36, distance_px: 56, lock_px: 10, horizontal_ratio: 0.7, reverse_px: 8 },
 };
 
@@ -114,13 +114,21 @@ export function overscroll(scroller, { axis = 'y', target = scroller, busy = () 
   };
 
   const wheel = (delta, event) => {
-    if (settling) { if (pastEnd(delta)) event.preventDefault(); return pastEnd(delta); }
+    if (settling) {
+      // Swallow only the momentum tail: it ends after wheel_settle_ms without wheel events, or
+      // at once when the wheel turns away from the end.
+      clearTimeout(settleTimer);
+      if (!pastEnd(delta)) { settling = false; return false; }
+      settleTimer = setTimeout(() => { settling = false; }, rubberBand().wheel_settle_ms);
+      event.preventDefault();
+      return true;
+    }
     if (!pastEnd(delta)) { if (pulled) release(); return false; }
     event.preventDefault();
     pulled -= delta;
     stretch.pull(pulled, 'edge');
     clearTimeout(wheelTimer);
-    // Trackpad momentum can run for seconds: once sprung back, ignore the tail.
+    // Trackpad momentum can run on after the spring back: ignore that tail, not later scrolls.
     wheelTimer = setTimeout(() => {
       release();
       settling = true;
