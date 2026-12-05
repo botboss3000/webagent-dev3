@@ -79,7 +79,8 @@
 #   b. The harness's own tools stay off: Codex by its feature switches (shell_tool and the other
 #      tool families, web search, image viewing); OpenCode paid models "deny", free models "ask"
 #      (refused, nobody answers); Grok `--tools mcp__webagent`; Copilot `--available-tools` listing only
-#      WebAgent's tools; Antigravity has no switch, so the sandbox is what limits it.
+#      WebAgent's tools (with "toolSearch": false in its settings.json, so small models take many tools);
+#      Antigravity has no switch, so the sandbox is what limits it.
 #   c. Chats leave nothing on disk: chat folders live in the user's runtime folder (tmpfs), no copy
 #      of a request is kept (except for Muse and the manual `next`), idle chats are removed after
 #      2 hours (cleanup.json), logs name chats by a digest, and no core dumps are written.
@@ -2698,9 +2699,26 @@ def copilot_home():
     return Path(os.environ.get("COPILOT_HOME") or Path.home() / ".copilot")
 
 
+def copilot_no_tool_search():
+    """With many tools copilot defers them behind its own tool_search, which small models reject
+    ("Tool 'tool_search' is not supported with gpt-5.4-nano"); it has no flag for this, only the
+    `toolSearch` setting in its home's settings.json, so that is set to false (other settings kept).
+    A route without its own --home shares the account's ~/.copilot, so this applies there too."""
+    path = copilot_home() / "settings.json"
+    try:
+        settings = json.loads(path.read_text()) if path.exists() else {}
+    except (OSError, ValueError):
+        return
+    if isinstance(settings, dict) and settings.get("toolSearch") is not False:
+        settings["toolSearch"] = False
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(settings, indent=2) + "\n")
+
+
 def run_copilot(command, folder):
     """Run one `copilot -p --output-format json` (JSON lines); return (final text, usage). The
     usage comes from the --usage-output-file the command names (folder/usage.json)."""
+    copilot_no_tool_search()
     package = Path(real_cli(COPILOT)).parent
     process = start_harness(sandboxed(command, "copilot_bridge", [folder, copilot_home()], [package], cwd=folder),
                             cwd=folder)
