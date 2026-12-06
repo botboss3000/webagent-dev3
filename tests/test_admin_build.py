@@ -1474,6 +1474,18 @@ class BuildTests(unittest.TestCase):
             pending["status"] = "completed"
             self.assertNotIn("next", self.broker.unified_build(request, read))
 
+    def test_reconcile_with_a_phase_id_reaches_the_resource_scheduler(self):
+        request = {"name": "build_work", "trusted": self.trusted, "workspace": self.workspace}
+        phase = {"action": "reconcile", "job_id": "j", "phase_id": "a" * 64,
+                 "request_id": "phase-reconcile-1", "expected_revision": 0}
+        with patch.object(self.broker.scheduler, "handle", return_value={"state": "failed"}) as scheduled, \
+                patch.object(self.broker, "_session_reconcile") as release:
+            self.assertEqual({"state": "failed"}, self.broker.unified_build(request, phase))
+            scheduled.assert_called_once()
+            release.assert_not_called()
+            self.broker.unified_build(request, {"action": "reconcile", "job_id": "j", "reconcile": "adopt"})
+            release.assert_called_once()
+
     def test_isolated_tasks_release_in_order_while_other_work_remains_open(self):
         first = self.call("v3_build_work", {"action": "begin", "task_id": "isolated-one",
             "summary": "First", "mode": "isolated"})

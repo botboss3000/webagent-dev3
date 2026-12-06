@@ -6448,7 +6448,9 @@ class Broker:
     def unified_build(self, request, args):
         action = args.get("action")
         if action=="reconcile_release":return self.reconcile_release(request,args)
-        if action=="reconcile":return self._session_reconcile(args,request["trusted"],request["workspace"])
+        # A reconcile naming a resource phase (README "Waiting for phase_recovery") is the scheduler's
+        # orphan-phase cleanup; any other reconcile settles an uncertain release.
+        if action=="reconcile" and "phase_id" not in args:return self._session_reconcile(args,request["trusted"],request["workspace"])
         if action=="rebuild_checkout":return self._rebuild_checkout_session(args,request["trusted"],request["workspace"])
         if action=="successor_task":return self.successor_task(request,args)
         if action=="release_claims":return self.release_claims(request,args)
