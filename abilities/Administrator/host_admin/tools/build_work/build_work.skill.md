@@ -20,8 +20,8 @@ is what each action takes besides `broker_id`.
 | `review`, `reservations` | none |
 | `preflight` | none (`offset` pages a long result) |
 | `check` | `check` (check, test, fmt, clippy, crate, ui_test), `expected_inputs_sha256`; optional `test_filter` (test only), `feature_profile` (check only), `timeout_seconds` (1–600) |
-| `finish` | `expected_inputs_sha256` |
-| `decide` | `sync_decision` (synchronize, proceed, cancel), `expected_sync_digest` |
+| `finish` | `expected_inputs_sha256`; when it answers `needs_decision` for checkout drift, send it again with `sync_decision` and the `expected_sync_digest` from that reply |
+| `decide` | `sync_decision` (synchronize, proceed, cancel), `expected_sync_digest`; only for a paused job |
 | `reconcile` | `job_id` (your own uncertain release), `reconcile` (adopt, mark_not_installed), `reason` |
 | `rebuild_checkout` | `request_id`, `expected_sync_digest` (the checkout drift digest a preflight reported) |
 | `wait` | `job_id`, or none to follow your queued claim request |
