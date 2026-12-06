@@ -31,7 +31,7 @@ pub(crate) mod session;
 mod session_messaging;
 #[path = "../../crates/modules/chat/host/storage/task_list.rs"]
 mod task_list;
-pub(crate) use task_list::{TaskGate, RECORD_MESSAGE_REQUESTS};
+pub(crate) use task_list::RECORD_MESSAGE_REQUESTS;
 pub(crate) use webagent_notifications as notifications;
 #[path = "../../crates/modules/actions/host/storage.rs"]
 mod actions;
@@ -69,12 +69,9 @@ pub(crate) mod storage_limits;
 mod user_notices;
 
 use crate::access;
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
-use sqlx::{
-    sqlite::{SqliteConnectOptions, SqliteRow},
-    Row, SqlitePool,
-};
+use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use std::path::Path;
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::RwLock;
@@ -94,8 +91,6 @@ use webagent_storage::{
 pub(crate) use webagent_storage::settings::{
     admin_encryption_enabled, read_settings, settings_path,
 };
-
-/// Project retrieval diagnostics onto fixed content-free status and stage enums.
 
 const PROMPT_SLOT_NAME_MAX: usize = 128;
 const PROMPT_SLOT_CONTENT_MAX: usize = 16 * 1024;
@@ -1608,8 +1603,6 @@ impl Store {
             .save_run_override(run, kind, payload)
             .await
     }
-    /// Commit run-owned effects and publication only after revision, generation, lease and participation fences pass.
-
     // Take temporary ownership of queued work in one transaction. A new
     // generation, lease epoch, and revision fence out a previous loop worker.
     pub async fn claim_run(&self, run: &mut Value, owner: &str, generation: &str) -> Result<bool> {
@@ -1677,7 +1670,7 @@ impl Store {
         // tool authorization, ...): counts and microseconds only, the 40 with the most wait,
         // read here when the row is written (the gate already records them; no new lock).
         let mut sites = webagent_gate::sites();
-        sites.sort_by(|a, b| b.2.wait_us.cmp(&a.2.wait_us));
+        sites.sort_by_key(|site| std::cmp::Reverse(site.2.wait_us));
         counters["gate_sites"] = sites
             .into_iter()
             .take(40)
@@ -4368,14 +4361,14 @@ impl webagent_manager::storage::RecordEffects for Store {
         'c: 'a,
     {
         self.require_active_session(tx, sid).await?;
-        self.require_participation(tx, &run).await?;
+        self.require_participation(tx, run).await?;
         let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM run_index WHERE session_id=? AND status NOT IN ('completed','cancelled','failed','parked')")
                 .bind(sid).fetch_one(&mut **tx).await?;
         if count != 0 {
             return Err(anyhow!("Session already has unresolved work"));
         }
-        self.write_document(tx, &format!("run:{id}"), &run).await?;
-        self.index_run(tx, &run).await?;
+        self.write_document(tx, &format!("run:{id}"), run).await?;
+        self.index_run(tx, run).await?;
         self.write_document(
             tx,
             &format!("message_meta:{id}"),
