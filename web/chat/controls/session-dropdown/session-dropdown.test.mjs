@@ -1,51 +1,10 @@
-// The session list's row block helpers and its layered configuration. The old dropdown controller
-// and list were replaced by the session shelf (shelf.browser.test.mjs); these two modules remain.
+// The session list's row block helpers. The old dropdown controller and list were replaced by the
+// session shelf (shelf.browser.test.mjs); this module remains.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.location = { search: '', origin: 'http://localhost' };
-const { loadSessionDropdownConfig, sessionDropdownConfig, setSessionDropdownOverlay } = await import('./config.js');
 const { rowFlag, isLive, elapsed, duration, flagToggle } = await import('./row.js');
-
-function serve(handler) {
-  globalThis.fetch = async (url) => handler(String(url));
-}
-const json = (body, ok = true) => ({ ok, json: async () => body });
-
-test('configuration deep-merges the surface overlay over the common settings', async () => {
-  serve(() => json({ common: { menu: { rename: true, delete: true }, footer: { enabled: true } }, mobile: { menu: { delete: false }, footer: { enabled: false } } }));
-  assert.equal(await loadSessionDropdownConfig(), true);
-  assert.deepEqual(sessionDropdownConfig('chat_mobile'), { menu: { rename: true, delete: false }, footer: { enabled: false } });
-  assert.deepEqual(sessionDropdownConfig('chat_desktop'), { menu: { rename: true, delete: true }, footer: { enabled: true } });
-  assert.deepEqual(sessionDropdownConfig('unknown'), { menu: { rename: true, delete: true }, footer: { enabled: true } });
-  assert.equal(await loadSessionDropdownConfig(), false, 'an identical reload reports no change');
-});
-
-test('a failed or invalid reload keeps the last good settings', async () => {
-  const good = sessionDropdownConfig('chat_mobile');
-  const warn = console.warn;
-  console.warn = () => {};
-  try {
-    serve(() => json({}, false));
-    assert.equal(await loadSessionDropdownConfig(), false);
-    serve(() => json({ nope: true }));
-    assert.equal(await loadSessionDropdownConfig(), false);
-    serve(() => { throw new Error('offline'); });
-    assert.equal(await loadSessionDropdownConfig(), false);
-  } finally {
-    console.warn = warn;
-  }
-  assert.deepEqual(sessionDropdownConfig('chat_mobile'), good);
-});
-
-test('the agent overlay layers over the file and cannot poison prototypes', () => {
-  setSessionDropdownOverlay(JSON.parse('{"common":{"menu":{"delete":false}},"__proto__":{"polluted":true},"mobile":{"footer":{"enabled":true}}}'));
-  assert.equal(sessionDropdownConfig('chat_desktop').menu.delete, false);
-  assert.equal(sessionDropdownConfig('chat_mobile').footer.enabled, true);
-  assert.equal(({}).polluted, undefined);
-  setSessionDropdownOverlay(['not', 'an', 'object']);
-  assert.equal(sessionDropdownConfig('chat_desktop').menu.delete, true, 'a non-object overlay is dropped');
-});
 
 test('a row shows the queued or approval flag, else the undismissed settled flag, and none while live', () => {
   assert.equal(rowFlag({ run_status: 'queued', flag: 'done' }), 'queued');

@@ -51,8 +51,6 @@
     "config/system/*.settings.json",
     "config/system/capacity.json",
     "config/ui/*.json",
-    "config/ui/chat/chat.json",
-    "config/ui/chat/controls/session-dropdown/*.json",
     "config/web/*.json",
     "config/web/chat/*.json",
     "config/webapp/*.settings.json",
