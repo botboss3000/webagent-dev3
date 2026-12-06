@@ -1889,8 +1889,12 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                         # Telemetry failure is explicit, content-free and observational.
                         job.setdefault("execution_observation", {})["reporting"] = "unavailable"
             def retain(text):
+                nonlocal first_error
                 output.extend(text.encode("utf-8"))
                 if len(output) > MAX_LOG:
+                    # Observed job commands (every check) trim here; keep the first diagnostic first.
+                    if first_error is None:
+                        first_error = first_diagnostic(bytes(output[:-MAX_LOG]))
                     del output[:-MAX_LOG]
             output_parser = CommandOutput(self.secrets, retain) if observer is not None else None
             outcome = "interrupted"
