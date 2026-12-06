@@ -7,7 +7,7 @@ pub(crate) use webagent_files::uploads::{allowed_media, metadata, AttachmentLimi
 use webagent_files::{
     agent_quota_key, attachment_key, message_files_key, reply_files_key, QUOTA_KEY,
 };
-/// Limits come from the session agent's effective chat.json on every admission; browsers cannot raise them.
+/// Limits come from the session agent's effective chat-preferences.json on every admission; browsers cannot raise them.
 pub(crate) async fn limits(app: &App, sid: &str) -> Result<AttachmentLimits, ApiError> {
     let agent = session_agent_id(app, sid)
         .await

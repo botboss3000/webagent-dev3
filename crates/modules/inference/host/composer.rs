@@ -6,7 +6,7 @@
 //! fence, broker write), agent settings through the agent identity update (its revision and
 //! management check), the per-model compaction limits (trigger, ceiling, output allowance)
 //! through the row of the model the agent's chats run on (the live roster's revision fence),
-//! an agent's `chat.json`, model backup policy values and the web chat's
+//! an agent's `chat-preferences.json`, model backup policy values and the web chat's
 //! appearance through that agent's overlay of that document (the chat module's per-agent
 //! overrides, which `reset` removes so the app value applies again),
 //! and the display name through the profile update. Nothing else writes.

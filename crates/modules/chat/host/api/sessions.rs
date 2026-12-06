@@ -888,7 +888,7 @@ async fn change_session_mode_authorized(
     let named = webagent_agents::modes::resolve(&config, mode)
         .map_err(|_| bad("Unknown execution mode"))?;
     // Entering Auto skips approvals, so it crosses a human checkpoint unless the
-    // agent's effective chat.json waives the browser confirmation. Revision fencing
+    // agent's effective chat-preferences.json waives the browser confirmation. Revision fencing
     // and model-call authorization remain mandatory.
     let entering_auto = named["id"] == "auto" && current["execution_mode"] != "auto";
     if tool.is_none()

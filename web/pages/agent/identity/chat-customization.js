@@ -15,7 +15,7 @@ import { SURFACES, createComposerBox, createRawRows, createSettingRow, createSet
   settingTitle, webSettingTitle } from '../../../components/config-rows/settings-page.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 
-const CHAT = 'config/chat/chat.json';
+const CHAT = 'config/chat/chat-preferences.json';
 // The web chat's appearance overlay (its own store, not an overlaid config file).
 const WEB = 'agent_web_overlay';
 const node = (tag, className = '', text = '') => {

@@ -239,7 +239,7 @@ overlay save (fence, validator, contrast warnings) as the API and the editor.
   `overlay_pointer` in the agent's sparse overlay (`/<component>/{layer}/...`). The save nests a
   merge patch along `overlay_pointer`, so `null` deletes just that key and the app's value applies.
 - The `layer` parameter (`common`, `desktop`, `mobile`, `widget`) is read from the request the way
-  `surface` is for `config/chat/chat.json` ("on my phone" → `mobile`, otherwise `common`).
+  `surface` is for `config/chat/chat-preferences.json` ("on my phone" → `mobile`, otherwise `common`).
 - `type: "colour"` accepts a tone name (`page`, `elev`, `tint`, `tint_2`, `tint_strong`, `accent`,
   `accent_soft`, `danger`), a `{light, dark}` pair, or nothing painted. One named colour is not a
   value: the matcher asks for a light and a dark colour rather than guessing one. A pair side may
@@ -289,9 +289,9 @@ An open chat repaints itself when its look changes, without a reload and without
   draft is typed (the existing focus check repaints then), and otherwise waits a random part of
   `live_update.jitter_ms` before the same revalidation the focus check uses. The jitter keeps a
   whole user base from requesting the same files at once; a failed refetch keeps the current look.
-- **Setting.** `chat_common.live_update` in `config/chat/chat.json`
+- **Setting.** `chat_common.live_update` in `config/chat/chat-preferences.json`
   (`enabled` default true, `jitter_ms` default 5000, bounded 0–30000) is described in
-  `config/chat/chat.settings.json`. `enabled: false` stops the server sending the frame and the
+  `config/chat/chat-preferences.settings.json`. `enabled: false` stops the server sending the frame and the
   client acting on it; mount and focus revalidation still run.
 - **Embedded widget visitors** keep mount and focus revalidation: their iframe has no session
   stream to push on.

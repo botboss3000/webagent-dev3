@@ -22,7 +22,7 @@
     "config/browser/browser-limits.json",
     "config/browser/browser-pages.json",
     "config/chat/*.settings.json",
-    "config/chat/chat.json",
+    "config/chat/chat-preferences.json",
     "config/chat/model-backup.json",
     "config/configuration/prompts/*.json",
     "config/configuration/prompts/*.md",

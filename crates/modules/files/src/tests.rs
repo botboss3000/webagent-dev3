@@ -58,7 +58,7 @@ async fn raw(pool: &SqlitePool, key: &str) -> Option<Vec<u8>> {
 
 #[test]
 fn envelope_follows_chat_attachment_limits() {
-    // Chat reads chat.json (with per-agent overlays) and owns the limit semantics.
+    // Chat reads chat-preferences.json (with per-agent overlays) and owns the limit semantics.
     let parse = |value: Value| webagent_chat::configuration::parse_attachment_limits(&value);
     let open = parse(json!({})).unwrap();
     assert_eq!(

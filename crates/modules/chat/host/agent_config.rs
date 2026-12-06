@@ -120,11 +120,14 @@ pub(crate) async fn look(store: &Store, agent: &str) -> Result<Value> {
 
 /// `chat_common.live_update` from the app's chat settings; on by default, 5 s of jitter.
 fn live_update() -> Value {
-    let settings =
-        webagent_configuration::live::read("config/chat/chat.json", 64 * 1024, |_| Ok(()))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .unwrap_or(Value::Null);
+    let settings = webagent_configuration::live::read(
+        webagent_chat::configuration::LIVE_PREFERENCES,
+        64 * 1024,
+        |_| Ok(()),
+    )
+    .ok()
+    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+    .unwrap_or(Value::Null);
     let found = &settings["chat_common"]["live_update"];
     json!({
         "enabled": found["enabled"].as_bool().unwrap_or(true),

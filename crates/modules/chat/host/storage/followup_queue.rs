@@ -518,7 +518,7 @@ impl Store {
                     .ok_or_else(|| anyhow!("Invalid follow-up queue"))
             })
             .sum::<Result<usize>>()?;
-        // Queued batches use the session agent's effective chat.json, as upload admission does.
+        // Queued batches use the session agent's effective chat-preferences.json, as upload admission does.
         let session: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
             .bind(format!("session:{s}"))
             .fetch_one(&mut *t)

@@ -1,5 +1,5 @@
 //! Chat-owned execution-mode preferences, attachment limits and Main Chat skill prompt loading,
-//! read from `config/chat/chat.json`. Chat presentation belongs to the web chat files
+//! read from `config/chat/chat-preferences.json`. Chat presentation belongs to the web chat files
 //! (`config/web/chat/`); named mode definitions belong to Agents.
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
@@ -41,7 +41,7 @@ pub fn parse_chat_preferences(document: &Value) -> Result<ChatModePreferences> {
 
 /// Chat's own preferences file (`live-files.json`), relative to the checkout: the new-session
 /// execution mode and the attachment limits, the only chat values the server decides on.
-pub const LIVE_PREFERENCES: &str = "config/chat/chat.json";
+pub const LIVE_PREFERENCES: &str = "config/chat/chat-preferences.json";
 
 /// The chat preferences file (`LIVE_PREFERENCES`), parsed again only when it changes; per-agent
 /// overlays merge over this base. A missing file means defaults; a broken live edit keeps the

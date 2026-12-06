@@ -1,4 +1,4 @@
-//! Per-agent sparse overlays of `config/chat/chat.json` (`chat`: execution-mode preferences
+//! Per-agent sparse overlays of `config/chat/chat-preferences.json` (`chat`: execution-mode preferences
 //! and attachment limits), the web chat appearance overlay (`web`, validated and resolved
 //! by the webapp module's `web_config`) and the model backup policy (`model_backup`, owned by
 //! the models module), stored encrypted in that agent's database. The base JSON stays
@@ -120,7 +120,7 @@ fn reserved_key(value: &Value) -> bool {
     }
 }
 
-/// Check one overlay against the current base; a chat overlay must leave a valid merged chat.json.
+/// Check one overlay against the current base; a chat overlay must leave a valid merged chat-preferences.json.
 pub fn validate(document: &str, base: &Value, overlay: &Value) -> Result<(), String> {
     if !overlay.is_object() {
         return Err("Overlay must be an object".into());

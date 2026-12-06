@@ -2,8 +2,8 @@
   "_instructions": "Setting descriptor catalog for the configuration composer. Each owner keeps a *.settings.json beside its configuration; the composer merges them at runtime. Every leaf of an owner's config must be described or excluded with a reason, and every live file must be an owner or excluded here (webagent_configuration::catalog tests).",
   "owners": [
     {
-      "config": "config/chat/chat.json",
-      "descriptors": "config/chat/chat.settings.json"
+      "config": "config/chat/chat-preferences.json",
+      "descriptors": "config/chat/chat-preferences.settings.json"
     },
     {
       "config": "config/chat/model-backup.json",

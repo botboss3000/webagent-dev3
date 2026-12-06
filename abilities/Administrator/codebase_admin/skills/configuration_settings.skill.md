@@ -49,7 +49,7 @@ setting descriptor in the same patch as the value.
   Ability icons (`<ability>.svg`, `_group.svg`) are live too; the catalog ignores one that
   fails `icons::svg_problem`. Compiled plugin code still changes only through a release.
 - Its descriptors sit in a `<name>.settings.json` beside it (for example
-  `config/chat/chat.settings.json`). Owners whose module is busy may keep them in
+  `config/chat/chat-preferences.settings.json`). Owners whose module is busy may keep them in
   `config/configuration/settings/`.
 - `config/configuration/settings-catalog.json` lists every owner:
   `{"config": "<live file>", "descriptors": "<settings file>"}`, or `{"store":
@@ -100,7 +100,7 @@ setting descriptor in the same patch as the value.
   numbers only, so say in `notes` how to make it unlimited.
 - Descriptors hold no default or current values; those are always read live.
 
-Chat settings (`config/chat/chat.json`) take a `surface` parameter
+Chat settings (`config/chat/chat-preferences.json`) take a `surface` parameter
 (`common`, `desktop`, `mobile`, `widget`) with `"pointer": "/chat_{surface}/..."` and
 `"inherit_pointer": "/chat_common/..."`: a surface without its own value shows Common's, and
 saving creates it. The matcher reads the surface from the request ("on my phone" → mobile) and
