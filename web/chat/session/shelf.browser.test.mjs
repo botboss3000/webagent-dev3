@@ -119,12 +119,25 @@ try {
     assert.equal(await page.locator('.chat-shelf').count(), 1, 'the shelf stays open');
     await newButton().click();
     await page.waitForSelector('.chat-shelf-agent');
-    // Choosing an agent starts its session and closes the shelf.
+    // Clicking + again while the agent picker is open starts a new session with the
+    // current (pre-highlighted) agent, so two quick taps on + open a session fast.
+    await newButton().click();
+    await page.waitForFunction(() => window.started !== null);
+    assert.deepEqual(await page.evaluate(() => window.started), { agent: 'shared_default', item: { id: 'new-shared_default', agent_id: 'shared_default', title: 'New chat' } });
+    await page.waitForFunction(() => document.querySelectorAll('.chat-shelf, .chat-shelf-backdrop').length === 0);
+    await page.waitForSelector('.popover', { state: 'detached' });
+    const firstPost = (await page.evaluate(() => window.calls)).find((call) => call.method === 'POST');
+    assert.equal(firstPost.body.agent_id, 'shared_default', 'double-plus starts a session for the current agent');
+    // Reopen: choosing a different agent still starts its session and closes the shelf.
+    await page.evaluate(() => { window.started = null; window.openIt(); });
+    await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 2);
+    await newButton().click();
+    await page.waitForSelector('.chat-shelf-agent');
     await page.locator('.chat-shelf-agent', { hasText: 'Beta' }).click();
     await page.waitForFunction(() => window.started !== null);
     assert.deepEqual(await page.evaluate(() => window.started), { agent: 'agent-b', item: { id: 'new-agent-b', agent_id: 'agent-b', title: 'New chat' } });
-    const post = (await page.evaluate(() => window.calls)).find((call) => call.method === 'POST');
-    assert.equal(post.body.agent_id, 'agent-b', 'the session belongs to the chosen agent');
+    const posts = (await page.evaluate(() => window.calls)).filter((call) => call.method === 'POST');
+    assert.equal(posts.at(-1).body.agent_id, 'agent-b', 'the session belongs to the chosen agent');
     // The shelf closes after starting: it slides out, then is removed.
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf, .chat-shelf-backdrop').length === 0);
     await page.waitForSelector('.popover', { state: 'detached' });

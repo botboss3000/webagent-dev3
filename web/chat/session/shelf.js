@@ -238,7 +238,10 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     return row;
   };
   async function openAgents() {
-    if (agentMenu) { agentMenu.close(); return; }
+    // A second click on + while the agent picker is open selects the current
+    // (pre-highlighted) agent and starts a new session, so two quick taps on +
+    // open a session with the same agent.
+    if (agentMenu) { agentMenu.close(); agentMenu = null; void create(agentId); return; }
     const menu = document.createElement('div');
     menu.className = 'chat-shelf-agents';
     const note = document.createElement('p');
