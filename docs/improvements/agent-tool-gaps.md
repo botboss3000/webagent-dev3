@@ -68,4 +68,26 @@ fixes, commits `582371fd`, `99c11dfe`).
 - **Pitfalls:** a permanent trace must stay off by default and log no message
   content.
 
+## 4. Live-file guidance names a tool agents do not have
+
+- **Status:** open
+- **Category:** guidance gap
+- **Symptom:** the `file_edit`/`file_list` skills say live files (listed in
+  `/code/live-files.json`) "are edited with checkout_edit", and the Codebase
+  Admin skill says they "are edited in place". No `checkout_edit` tool is in the
+  agent's tool list, and a plain `file_write` to `docs/improvements/...` was
+  refused.
+- **Evidence:** `file_write docs/improvements/broker-release-reporting.md`
+  returned `error_kind: broker_rejected`, "No current broker work; start with
+  action=begin". The same write succeeded inside broker work
+  `improvement-specs-and-guidance` and shipped as `plugin_deploy`
+  (job `b11ecb1d`).
+- **Proposed fix:** state the working path in the `file_edit`, `file_write` and
+  Codebase Admin guidance: live files are changed inside broker work like any
+  source and ship alone in the fast `plugin_deploy` lane; drop the
+  `checkout_edit` reference unless that tool is granted.
+- **Acceptance:** guidance names only tools the agent has; following it on a
+  live file succeeds on the first call.
+- **Release lane:** live file (guidance).
+
 Back to [improvements](README.md).
