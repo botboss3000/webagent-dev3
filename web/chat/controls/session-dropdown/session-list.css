@@ -36,15 +36,7 @@
 .auto-device-chip svg, .sess-device-badge svg { width: 11px; height: 11px; flex: 0 0 auto; }
 /* ── Chat header label rows: the dropdown flex-fills the row ── */
   #agent-label,
-/* Session dropdown — a flex row of chevron + trigger + menu. Can shrink so the label truncates.
-   ⚠️  HEADER/FOOTER CONTROL SIZING IS GOVERNED BY data/config/chat_ui.json — NOT THIS CSS.
-   The _sizeControl() JS in chat-header-config.js / chat-controls-config.js applies
-   min_width, max_width, container_size, and element_size from that file with !important.
-   This includes ALL controls placed in the header (rows), footer, above_pill, below_pill,
-   and pill zones — session_dropdown, agent_name, changes, new_session, buttons, etc.
-   To adjust any control's dimensions, edit its entry under chat_desktop.chat_header.controls
-   (or chat_mobile / chat_common) in chat_ui.json. CSS here only provides structural defaults
-   that JS overrides at runtime. */
+/* Session dropdown — a flex row of chevron + trigger + menu. Can shrink so the label truncates. */
 #session-dropdown { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; }
 /* ── Session nav arrows (prev/next pinned session) ── */
 

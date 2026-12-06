@@ -1,4 +1,4 @@
-// Display policy from config/ui/chat/chat.json -> chat_common.screen_display, merged with desktop/mobile/widget overrides; on/dim/off modes and activity/input timeouts adopt with the chat profile.
+// Display policy from the chat profile's screen_display (no config/web/chat file sets it today, so the code's defaults apply); on/dim/off modes and activity/input timeouts adopt with the chat profile.
 const ACTIVE = new Set(['queued', 'running', 'waiting_gate', 'waiting_external']);
 const WAITING = new Set(['waiting_approval', 'recovery']);
 const MODES = new Set(['on', 'dim', 'off']);
@@ -14,7 +14,7 @@ export function screenPolicy(value) {
   if (!Number.isFinite(value.dim_opacity) || value.dim_opacity < 0 || value.dim_opacity > 0.95) return null;
   return {...value};
 }
-/** Resolve the already-merged chat profile without refetching chat.json or changing its surface precedence. */
+/** Resolve the already-merged chat profile without refetching chat config or changing its surface precedence. */
 export function profileScreenPolicy(profile) {
   if (!profile) return null;
   const value = profile.screen_display;
@@ -124,11 +124,9 @@ export function createScreenAwake({config, doc = document, nav = navigator, win 
   function destroy() { disposed = true; ++epoch; refresh(); for (const remove of listeners) remove(); }
   return {select, runs, attention, configure, destroy};
 }
-// Display policy from config/ui/chat/chat.json -> chat_common.screen_display, merged with desktop/mobile/widget overrides; on/dim/off modes and activity/input timeouts adopt with the chat profile.
-// Display policy from config/ui/chat/chat.json -> chat_common.screen_display, merged with desktop/mobile/widget overrides; on/dim/off modes and activity/input timeouts adopt with the chat profile.
 /** Calls from panel select/runs/live message callbacks; only changed notice text restores brightness. */
 export function mountScreenAwake(root, {getProfile = () => null} = {}) {
-  // chat.json is the only source: there is no per-device override or settings panel.
+  // The chat profile is the only source: there is no per-device override or settings panel.
   let policy = profileScreenPolicy(getProfile());
   const overlay = document.createElement('div'); overlay.dataset.screenDim = ''; overlay.setAttribute('aria-hidden', 'true');
   Object.assign(overlay.style, {position:'fixed', inset:'0', background:'#000', pointerEvents:'none', zIndex:'2147483647', display:'none'});

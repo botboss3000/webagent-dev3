@@ -3093,11 +3093,6 @@ async function saveTab(path) {
     updateStatusBar(tab);
     // Saving changes the file's line count vs HEAD — refresh the tree badges.
     loadLineStats();
-    // If the saved file is chat_ui.json, notify the chat panel so in-memory
-    // snapshots and pill toggles re-read the fresh value without a refresh.
-    if (path === 'data/config/chat_ui.json' || path.endsWith('/data/config/chat_ui.json')) {
-      try { window.dispatchEvent(new CustomEvent('chat-ui-file-saved', { detail: { path } })); } catch (_) {}
-    }
   } catch (e) {
     alert('Save failed: ' + e.message);
   }

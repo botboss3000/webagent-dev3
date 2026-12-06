@@ -1,5 +1,5 @@
-// Pauses an unused chat tab's server traffic. Config: config/ui/chat/chat.json ->
-// chat_common.idle_pause ({enabled, hidden_ms, idle_ms}; 0 turns either rule off).
+// Pauses an unused chat tab's server traffic. Config: config/web/chat/chat-session.json ->
+// idle_pause ({enabled, hidden_ms, idle_ms}; 0 turns either rule off).
 // A tab in the background for hidden_ms, or visible with no input for idle_ms, stops
 // polling and closes its event stream; the next input or showing the tab resumes it.
 

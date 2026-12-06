@@ -42,7 +42,7 @@ search this checkout instead.
 | --- | --- |
 | Panel, session switching, transcript | `panels/panels.js`, `session/session.js`, `core/transcript-window.js`, `core/transcript-anchor.js`, `messages/messages.js`, `messages/bubble.js` |
 | Composer text area `#chat-input` | `core/composer-draft.js`, `core/composer-enter.js`, `controls/composer-media.js` |
-| Composer layout and the rows under it (`#chat-input-row`, `#chat-pill-stats-row`, `#chat-footer-row`) | `controls/chat-config.js`, `controls/chat-pill-config.js`, `controls/footer-handle.js` |
+| Composer layout (a grid of three rows of three control cells) | `composer/composer.js` (cells from `config/web/chat/chat-footer.json`), `composer/composer.css`, one module per control under `controls/<id>/` |
 | Scroll and drag gestures on header/footer | `core/footer-gesture-forward.js` |
 | Header chips | `controls/broker-chip.js`, `controls/session-dropdown/`, `elements/main-notes/` |
 | Transport | `core/client.js`, `core/fetch-stream.js` |

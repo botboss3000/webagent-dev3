@@ -1,19 +1,19 @@
 # V3 chat widget
 
-The widget mounts the actual V3 chat panel. `ui/chat/core/panel.js` owns chat behavior in docked, floating and iframe views; `ui/chat/widget/window.js` owns only window geometry and launchers. Float/Dock moves the mounted native panel, retaining its stream, draft and attachments. Minimize and Close hide it without cancelling a run. Stop remains explicit.
+The widget mounts the actual V3 chat panel. `mountChat` in `web/chat/chat.js` owns chat behavior in docked, floating and iframe views; `web/chat/widget/window.js` owns only window geometry and launchers. Float/Dock moves the mounted native panel, retaining its stream, draft and attachments. Minimize and Close hide it without cancelling a run. Stop remains explicit.
 
 ## Configure
 
-Presentation reads the live `config/ui/chat/chat.json`: merge `chat_common` with `chat_widget`. Existing widget formatting stays supported. Add these optional fields under `chat_widget` (shown defaults):
+Presentation reads the live `config/web/chat/chat-widget.json` (served at `/config/web/chat/chat-widget.json`); `window` and `launcher` sit under its `common` block, and a widget agent may override only those two. Shipped values (abridged):
 
 ```json
 {
-  "window": {"width":440,"height":620,"min_width":300,"min_height":320,"movable":true,"resizable":true,"radius":16,"background":"","theme":""},
+  "window": {"width":440,"height":620,"min_width":300,"min_height":320,"movable":true,"resizable":true,"radius":null,"background":null,"theme":null},
   "launcher": {"mode":"button","shape":"circle","position":"right","label":"Chat","placeholder":"Type a message"}
 }
 ```
 
-Launcher modes are `button` and `pill`; shapes are `circle`, `rounded-square`, and `pill`. Position accepts `left`/`right` or `bottom-left`, `bottom-right`, `top-left`, `top-right`. Pill click expands the input; submission opens the same conversation and sends through normal admission. Failed sends retain the text. Configure header `rows` with `session_dropdown` and `new_session` to expose conversation controls; `minimize` and `close` are supported in the widget header. The shell always has accessible window controls. Launcher corner actions (`launcher.corner_buttons`, e.g. sessions, new_session, open_all/close_all, element_pickup) are rendered by `ui/chat/widget/window.js` and enabled where configured. Dimensions are CSS pixels, clamped to viewport and minimums. `window.radius` sets the outer corner radius in pixels (0–64). `window.background` is a CSS colour for the window and the chat surface, which derives its panel tints from it; `window.theme` (`light` or `dark`) fixes the text theme to suit that colour instead of following the visitor's stored preference. Empty or invalid values keep the defaults. Arrow keys on the window grip move it; Shift+Arrow resizes it.
+Launcher modes are `button` and `pill`; shapes are `circle`, `rounded-square`, and `pill`. Position accepts `left`/`right` or `bottom-left`, `bottom-right`, `top-left`, `top-right`. Pill click expands the input; submission opens the same conversation and sends through normal admission. Failed sends retain the text. Configure header `rows` with `session_dropdown` and `new_session` to expose conversation controls; `minimize` and `close` are supported in the widget header. The shell always has accessible window controls. Launcher corner actions (`launcher.corner_buttons`, e.g. sessions, new_session, open_all/close_all, element_pickup) are rendered by `web/chat/widget/window.js` and enabled where configured. Dimensions are CSS pixels, clamped to viewport and minimums. `window.radius` sets the outer corner radius in pixels (0–64). `window.background` is a CSS colour for the window and the chat surface, which derives its panel tints from it; `window.theme` (`light` or `dark`) fixes the text theme to suit that colour instead of following the visitor's stored preference. Empty or invalid values keep the defaults. Arrow keys on the window grip move it; Shift+Arrow resizes it.
 
 On Agents → Identity → Website chat widget, explicitly enable embedding and list exact allowed origins, such as `https://example.com`. HTTP is accepted only for localhost development. Guest chat additionally requires the agent’s explicit “Allow guest chat” setting and the installation’s existing guest admission mode. New guest accounts receive only this agent’s visitor membership; no abilities or tool permissions are added. Saving settings uses revision fencing and invalidates existing embed credentials. This authorizes a website location, never an agent ability.
 

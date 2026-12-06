@@ -34,7 +34,7 @@
     /* Smooth transition for idle ↔ active footer mode switches */
     transition: opacity 0.3s ease, max-height 0.3s ease, margin 0.3s ease;
     overflow: hidden;
-    /* Room for up to five 28px rows (see above_pill.rows in chat_ui.json).
+    /* Room for up to five 28px rows (above_pill.rows; web/chat/session/progress.js sets them).
        The expanded tool-call panel overrides this via #chat-above-pill.expanded. */
     max-height: 200px;
     opacity: 1;

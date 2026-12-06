@@ -516,8 +516,8 @@ body.light-mode #chat-input-area {
    LLM errors emit two system rows:
    • A user-facing "system:retry" or "system:error" row — always shown,
      with retry count and a human-readable description.
-   • A "system:debug:llm_error" row — hidden unless the chat_ui.json
-     debug toggle is on.  Contains the raw provider diagnostic. */
+   • A "system:debug:llm_error" row (.system-debug below) that
+     contains the raw provider diagnostic. */
 
 .chat-bubble.info.system-error {
   color: var(--danger);

@@ -104,7 +104,7 @@ test('reopening the same conversation preserves its last-input deadline', async(
   await f.advance(89999);assert.equal(f.sentinels[0].released,false);await f.advance(1);assert.equal(f.sentinels[0].released,true);
 });
 
-// chat.json is the only source of the display policy.
+// The chat profile is the only source of the display policy.
 test('chat profile policy merges defaults',()=>{
   assert.equal(context.profileScreenPolicy(null),null);
   assert.equal(context.profileScreenPolicy({screen_display:{after_input_ms:60000}}).after_input_ms,60000);

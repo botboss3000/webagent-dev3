@@ -1,4 +1,4 @@
-// Locates the composer activity summary and current-run tool details Config: config/ui/chat/chat.json -> chat_common.active_footer.above_pill and chat_common.idle_footer.above_pill (rows and…
+// Locates the composer activity summary and current-run tool details. Placement: the profile's active_footer/idle_footer above_pill rows, which web/chat/session/progress.js sets in code.
 'use strict';
 // V2 centered progress control adapted to V3 snapshots. Never publishes chat.
 import {activityRows,watchActivity} from './activity.js';
