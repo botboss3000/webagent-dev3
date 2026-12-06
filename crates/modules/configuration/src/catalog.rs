@@ -547,6 +547,54 @@ mod tests {
     }
 
     #[test]
+    fn every_web_config_header_names_an_existing_file() {
+        let Some(root) = checkout() else { return };
+        fn walk(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with('.') || name == "node_modules" {
+                    continue;
+                }
+                if path.is_dir() {
+                    walk(&path, found);
+                } else if [".js", ".mjs", ".cjs", ".css", ".html"]
+                    .iter()
+                    .any(|ext| name.ends_with(ext))
+                {
+                    found.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(&root.join("web"), &mut files);
+        let mut missing = Vec::new();
+        for file in files {
+            let Ok(text) = std::fs::read_to_string(&file) else {
+                continue;
+            };
+            for (at, _) in text.match_indices("Config: config/") {
+                let named: String = text[at + "Config: ".len()..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || "_./-".contains(*c))
+                    .collect();
+                let named = named.trim_end_matches('.');
+                if named.ends_with(".json") && !root.join(named).is_file() {
+                    missing.push(format!(
+                        "{} -> {named}",
+                        file.strip_prefix(&root).unwrap_or(&file).display()
+                    ));
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "Point these Config: headers at the current config file or drop them: {missing:?}"
+        );
+    }
+
+    #[test]
     fn patterns_match_whole_segments() {
         assert!(matches("/tiers/*/tools/**", "/tiers/basic/tools/shell"));
         assert!(matches("/a/**", "/a/b/c"));
