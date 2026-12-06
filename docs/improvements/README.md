@@ -12,7 +12,11 @@ conversation that found them. Find new items with the `codebase_admin` skill
 3. Follow "Proposed fix" and "Acceptance"; release by the lane in "Release".
 4. When released, set the spec's **Status** to `done (<job id or commit>)` and
    update the table below in the same patch. Once every spec in a topic is done,
-   move it to `archive/` with completion notes (dates, jobs, commits) and drop its row.
+   write `archive/<topic>.md` with completion notes (dates, jobs, commits), delete
+   the whole `<topic>/` folder (specs and any other files), drop its table row and
+   add an Archive line. Leave no empty topic folder behind: Git does not track
+   empty folders, so after the release also `rmdir` it in the live checkout if a
+   removed folder is still there.
 
 ## Spec template
 
