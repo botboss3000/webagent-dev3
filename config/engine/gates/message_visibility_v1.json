@@ -3,7 +3,5 @@
   "id": "message_visibility_v1",
   "checkpoint": "model_dispatch",
   "runtime": "rust",
-  "config": {
-    "tool_name": "publish_main_message"
-  }
+  "config": {}
 }

@@ -49,6 +49,63 @@ pub fn preceding_message(input: &[Value], call_id: &str) -> (String, Vec<usize>)
     (text(reply), ordinals)
 }
 
+/// Mark each earlier assistant message in the model's copy of the history as private or
+/// published. A reply's messages are published when the reply made no tool call (a final
+/// reply) or when a later call in it publishes them (`publish_tool` without `text`); every
+/// other message stayed private. Only the copy sent to the model is changed, never storage.
+/// Returns the JSON bytes the labels added, so context accounting can count them.
+pub fn label_history(
+    input: &mut [Value],
+    publish_tool: &str,
+    private: &str,
+    published: &str,
+) -> usize {
+    // A label's bytes inside a JSON string, plus the space after it.
+    let json_len = |label: &str| serde_json::to_string(label).map_or(0, |s| s.len() - 2) + 1;
+    let mut added = 0;
+    let mut start = 0;
+    while start < input.len() {
+        let assistant = |item: &Value| {
+            item["type"] == "function_call"
+                || item["type"] == "reasoning"
+                || (item["type"] == "message" && item["role"] == "assistant")
+        };
+        if !assistant(&input[start]) {
+            start += 1;
+            continue;
+        }
+        let end = input[start..]
+            .iter()
+            .position(|item| !assistant(item))
+            .map_or(input.len(), |offset| start + offset);
+        let calls = input[start..end]
+            .iter()
+            .any(|item| item["type"] == "function_call");
+        for index in start..end {
+            if input[index]["type"] != "message" {
+                continue;
+            }
+            let shown = !calls
+                || input[index + 1..end].iter().any(|item| {
+                    item["type"] == "function_call"
+                        && item["name"] == publish_tool
+                        && item["arguments"]
+                            .as_str()
+                            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                            .is_none_or(|args| args.get("text").is_none())
+                });
+            let label = if shown { published } else { private };
+            if let Some(text) = input[index]["content"][0]["text"].as_str() {
+                let labelled = format!("{label} {text}");
+                input[index]["content"][0]["text"] = Value::String(labelled);
+                added += json_len(label);
+            }
+        }
+        start = end;
+    }
+    added
+}
+
 pub fn continuation(output: &[Value], control_name: &str) -> bool {
     (!output.is_empty() && output.iter().all(|item| item["type"] == "reasoning"))
         || output.iter().any(|item| item["name"] == control_name)
@@ -77,6 +134,36 @@ pub fn message_exceeds(output: &[Value], max_bytes: usize) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn said(text: &str) -> Value {
+        json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]})
+    }
+
+    #[test]
+    fn history_labels_mark_published_and_private_agent_messages() {
+        let mut input = vec![
+            json!({"role":"user","content":"go"}),
+            said("working"),
+            json!({"type":"function_call","name":"read","call_id":"a","arguments":"{}"}),
+            json!({"type":"function_call_output","call_id":"a","output":"x"}),
+            said("milestone"),
+            json!({"type":"function_call","name":"publish_main_message","call_id":"b","arguments":"{}"}),
+            json!({"type":"function_call_output","call_id":"b","output":"ok"}),
+            said("retyped"),
+            json!({"type":"function_call","name":"publish_main_message","call_id":"c","arguments":"{\"text\":\"other\"}"}),
+            json!({"type":"function_call_output","call_id":"c","output":"ok"}),
+            said("final"),
+        ];
+        let before = serde_json::to_vec(&input).unwrap().len();
+        let added = label_history(&mut input, "publish_main_message", "(p)", "(P)");
+        assert_eq!(serde_json::to_vec(&input).unwrap().len(), before + added);
+        let text = |i: usize| input[i]["content"][0]["text"].as_str().unwrap().to_owned();
+        assert_eq!(text(1), "(p) working");
+        assert_eq!(text(4), "(P) milestone");
+        assert_eq!(text(7), "(p) retyped");
+        assert_eq!(text(10), "(P) final");
+        assert_eq!(input[0]["content"], "go");
+    }
 
     #[test]
     fn tool_calls_preserve_order_and_exclude_private_controls() {

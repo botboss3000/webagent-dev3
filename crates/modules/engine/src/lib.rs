@@ -3,6 +3,7 @@
 compile_error!("Choose exactly one engine mode: linked-context or live-context");
 #[cfg(not(any(feature = "linked-context", feature = "live-context")))]
 compile_error!("Choose an engine mode: linked-context or live-context");
+pub mod agent_output;
 pub mod components;
 pub mod context_ledger;
 pub mod defaults;

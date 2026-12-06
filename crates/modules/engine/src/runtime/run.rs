@@ -756,10 +756,35 @@ impl<
             run["task_work_calls"] = json!(run["task_work_calls"].as_u64().unwrap_or(0) + 1);
         }
         let call_id = run["pending"]["call_id"].clone();
+        // A milestone result (config/chat/agent-output.json publish_hints) ends with one
+        // reminder to publish, unless this step already published.
+        let mut output = result.to_string();
+        if let (Some(name), Ok(config)) =
+            (run["pending"]["name"].as_str(), crate::agent_output::read())
+        {
+            let published = run["input"].as_array().is_some_and(|input| {
+                input
+                    .iter()
+                    .rev()
+                    .take_while(|item| {
+                        matches!(
+                            item["type"].as_str(),
+                            Some("function_call" | "function_call_output" | "reasoning")
+                        ) || item["role"] == "assistant"
+                    })
+                    .any(|item| {
+                        item["type"] == "function_call" && item["name"] == config.publish_tool.name
+                    })
+            });
+            if let Some(hint) = config.matching_hint(name, result).filter(|_| !published) {
+                output.push('\n');
+                output.push_str(&hint);
+            }
+        }
         run["input"]
-        .as_array_mut()
-        .expect("run input is an array")
-        .push(json!({"type":"function_call_output","call_id":call_id,"output":result.to_string()}));
+            .as_array_mut()
+            .expect("run input is an array")
+            .push(json!({"type":"function_call_output","call_id":call_id,"output":output}));
         run["call_index"] = json!(
             run["call_index"]
                 .as_u64()
@@ -3622,6 +3647,26 @@ impl<
                         &owned_history
                     }
                 };
+                // The model's copy marks its earlier messages private or published before
+                // projection; assembly and compaction keep the stored history, and count the
+                // label bytes as projection extras below.
+                let labelled_history;
+                let mut label_bytes = 0;
+                let placement_history: &[Value] = match crate::agent_output::read() {
+                    Ok(output) if output.history_labels.enabled => {
+                        let mut history = placement_history.to_vec();
+                        let labels = &output.history_labels;
+                        label_bytes = crate::output::label_history(
+                            &mut history,
+                            &output.publish_tool.name,
+                            &labels.private,
+                            &labels.published,
+                        );
+                        labelled_history = history;
+                        &labelled_history
+                    }
+                    _ => placement_history,
+                };
                 let placement_identity = context_input::CallIdentity {
                     turn: run["turns"].as_u64().unwrap_or(0),
                     call: call_number,
@@ -3667,7 +3712,7 @@ impl<
                     instruction_parts,
                 } = projection;
                 gate_schemas = ordered_schemas;
-                context_accounting.projection_extra_bytes = extra_json_bytes;
+                context_accounting.projection_extra_bytes = extra_json_bytes + label_bytes;
                 context_accounting.contributions_projected = contributions_projected;
                 // MODEL-CONTEXT-CEILING: runtime profiles bound the entire envelope;
                 // compaction JSON still owns folding policy and summary reserves.

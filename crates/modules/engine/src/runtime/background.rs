@@ -513,9 +513,12 @@ impl<
         let sid = task["session_id"].as_str().unwrap_or("").to_owned();
         let id = task["id"].as_str().unwrap_or("").to_owned();
         let reply = text_of(&task["result"]);
+        let hint = crate::agent_output::read().ok().and_then(|config| {
+            config.matching_hint(task["name"].as_str().unwrap_or(""), &task["result"])
+        });
         self.stage_background_notice(&sid, &format!("tool:{id}"), json!({
             "source":"tool","title":task["name"],"status":task["result"]["status"].as_str().unwrap_or("completed"),
-            "task_id":id,"call_id":task["call_id"],"run_id":task["run_id"],"reply":reply}))
+            "task_id":id,"call_id":task["call_id"],"run_id":task["run_id"],"reply":reply,"hint":hint}))
             .await
     }
     /// Stage one background notice for a conversation. The chat delivers staged notices as
@@ -535,6 +538,20 @@ impl<
                 .is_some()
         {
             return Ok(());
+        }
+        // A milestone notice (config/chat/agent-output.json publish_hints) ends with one
+        // reminder to publish; a build notice is matched on its own status.
+        if record["hint"].is_null() && record["source"] == "build" {
+            if let Some(hint) = crate::agent_output::read()
+                .ok()
+                .and_then(|config| config.matching_hint("build_work", &record))
+            {
+                record["hint"] = json!(hint);
+            }
+        }
+        if let Some(hint) = record["hint"].as_str().map(str::to_owned) {
+            let reply = record["reply"].as_str().unwrap_or("");
+            record["reply"] = json!(format!("{reply}\n{hint}"));
         }
         record["key"] = json!(key);
         record["event_key"] = json!(event);

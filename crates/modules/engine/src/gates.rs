@@ -107,10 +107,7 @@ pub fn validate_manifest(id: &str, item: &Manifest) -> Result<()> {
             if item.checkpoint != Checkpoint::ModelDispatch || item.runtime != Runtime::Rust {
                 bail!("Invalid message-visibility gate binding");
             }
-            let config: VisibilityConfig = serde_json::from_value(item.config.clone())?;
-            if config.tool_name != "publish_main_message" {
-                bail!("Invalid message-visibility gate config");
-            }
+            serde_json::from_value::<VisibilityConfig>(item.config.clone())?;
         }
         CLOSING_STATUS => {
             if item.checkpoint != Checkpoint::Publication || item.runtime != Runtime::Rust {
@@ -139,17 +136,20 @@ pub struct SizeConfig {
     pub max_text_bytes: usize,
 }
 
+/// The visibility gate's settings, with the publish tool named by `config/chat/agent-output.json`.
 pub fn visibility_config() -> Result<VisibilityConfig> {
-    Ok(serde_json::from_value(
-        manifest(MESSAGE_VISIBILITY)?.config,
-    )?)
+    let mut config: VisibilityConfig =
+        serde_json::from_value(manifest(MESSAGE_VISIBILITY)?.config)?;
+    config.tool_name = crate::agent_output::read()?.publish_tool.name;
+    Ok(config)
 }
 pub fn closing_config() -> Result<ClosingConfig> {
     Ok(serde_json::from_value(manifest(CLOSING_STATUS)?.config)?)
 }
-/// The live near-duplicate threshold for kept closing messages; an unreadable config keeps 0.8.
+/// The live near-duplicate threshold for kept published messages, from
+/// `config/chat/agent-output.json`; an unreadable file keeps 0.8.
 pub fn repeat_similarity() -> f64 {
-    closing_config().map_or(0.8, |config| config.repeat_similarity)
+    crate::agent_output::read().map_or(0.8, |config| config.near_duplicate.threshold)
 }
 
 pub fn parse_selection(checkpoint: Checkpoint, configured: &str) -> Result<Selection> {
@@ -215,12 +215,18 @@ mod tests {
         close.config["notification"]["target_words"] = json!(5);
         close.config["fallback_flag"] = json!("complete");
         assert!(validate_manifest(CLOSING_STATUS, &close).is_err());
+        // The threshold moved to config/chat/agent-output.json; the old key still loads.
+        let mut moved = manifest(CLOSING_STATUS).unwrap();
+        moved.config["repeat_similarity"] = json!(0.8);
+        assert!(validate_manifest(CLOSING_STATUS, &moved).is_ok());
         let mut visibility = manifest(MESSAGE_VISIBILITY).unwrap();
         // A gate file from before the default moved to the prompt files still loads.
         visibility.config["guidance"] = json!("older guidance");
         assert!(validate_manifest(MESSAGE_VISIBILITY, &visibility).is_ok());
-        visibility.config["tool_name"] = json!("publish_something_else");
-        assert!(validate_manifest(MESSAGE_VISIBILITY, &visibility).is_err());
+        // The publish tool moved to config/chat/agent-output.json (which rejects any other
+        // tool); a gate file that still names it loads, and the name is replaced on read.
+        visibility.config["tool_name"] = json!("publish_main_message");
+        assert!(validate_manifest(MESSAGE_VISIBILITY, &visibility).is_ok());
         let mut size = manifest(PUBLICATION_SIZE).unwrap();
         size.config["max_text_bytes"] = json!(262145);
         assert!(validate_manifest(PUBLICATION_SIZE, &size).is_err());
@@ -269,6 +275,9 @@ mod initial {
     #[derive(Debug, Clone, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct VisibilityConfig {
+        /// Set from `config/chat/agent-output.json`; a gate file from before the move still
+        /// carries the key, which is read and replaced.
+        #[serde(default)]
         pub tool_name: String,
         /// Gate files from before the default moved to the prompt files still carry it;
         /// it is read and ignored.
@@ -532,14 +541,11 @@ mod closing {
         /// Flag shown when the closer gives no valid status within its attempts; `null`
         /// shows none.
         pub fallback_flag: Option<String>,
-        /// Share of distinct words a final reply must have in common with the kept closing
-        /// message before it replaces it; 0 turns the check off. Missing means 0.8.
-        #[serde(default = "default_repeat_similarity")]
-        pub repeat_similarity: f64,
+        /// Moved to `config/chat/agent-output.json`. A release reads the live file before
+        /// promotion replaces it, so the old key is accepted and ignored.
+        #[serde(default, rename = "repeat_similarity", skip_serializing)]
+        pub retired_repeat_similarity: Option<f64>,
         pub flags: Vec<FlagSpec>,
-    }
-    fn default_repeat_similarity() -> f64 {
-        0.8
     }
 
     impl ClosingConfig {
@@ -559,7 +565,6 @@ mod closing {
             }
             if !(1..=50).contains(&self.notification.target_words)
                 || !(20..=1000).contains(&self.notification.max_chars)
-                || !(0.0..=1.0).contains(&self.repeat_similarity)
             {
                 bail!("closing notification limits are out of range");
             }

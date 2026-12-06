@@ -12,7 +12,6 @@
       "max_chars": 200
     },
     "fallback_flag": "unflagged",
-    "repeat_similarity": 0.8,
     "flags": [
       {
         "key": "complete",
