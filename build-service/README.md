@@ -372,7 +372,18 @@ the refusal. When a task's host-lane broker files already match the installed
 broker, its other files alone choose the lane (a broker + UI task publishes as
 ui_deploy); the changed paths still list every file. Any other release touching
 build-service/ records broker_install.required, and a host_service_deploy
-records the installed service_dir.
+records the installed service_dir. The local operator and administrator sessions
+both use this lane: once a Host Admin `broker_install` has installed a task's tree,
+the same task's `finish` publishes it as host_service_deploy (commit and claim
+release included), so the next install is not refused as stale. The installed
+bytes were already approved and health-tested, so publishing them adds no code.
+
+Preflight also reports `checkout_drift` (digest, total, paths) when the checkout
+differs from the deployed release on its own; that digest is the
+`expected_sync_digest` an administrator's `rebuild_checkout` quotes. A `finish`
+that answers `needs_decision` for drift is answered by sending `finish` again with
+`sync_decision` and `expected_sync_digest` (its reply says so in `next`); `decide`
+answers only a paused job.
 
 # Host build service
 All maintained host build and legacy source-workspace code lives here.

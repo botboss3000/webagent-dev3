@@ -420,9 +420,13 @@ class InstalledWorkspacePublicationTests(unittest.TestCase):
     with patch.object(fixtures.host,"CONFIG",{**fixtures.host.CONFIG,"service_dir":str(root)}),patch.object(fixtures.host.os,"fstat",return_value=protected):
      self.assertTrue(broker.host_source_only(changed,blob,{"local_caller":True}))
      self.assertFalse(broker.host_source_only(changed,blob,{}))
+     # An administrator session publishes the installed bytes too; other sessions never.
+     self.assertTrue(broker.host_source_only(changed,blob,{"administrator":True}))
+     self.assertFalse(broker.host_source_only(changed,blob,{"administrator":False}))
      self.assertFalse(broker.host_source_only(changed+["v3/sandbox.py"],blob,{"local_caller":True}))
      (root/"workspace.py").write_bytes(b"different")
      self.assertFalse(broker.host_source_only(changed,blob,{"local_caller":True}))
+     self.assertFalse(broker.host_source_only(changed,blob,{"administrator":True}))
      # A module that was never installed is not installed code: refused, not a crash.
      (root/"workspace.py").unlink()
      self.assertFalse(broker.host_source_only(changed,blob,{"local_caller":True}))

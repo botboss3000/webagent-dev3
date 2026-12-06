@@ -6598,7 +6598,7 @@ class Broker:
             # A build_deploy would rebuild unchanged app images and still not install the broker.
             refusal=("Broker-only change is not installed: build_deploy would rebuild app images and leave the old broker running. "
                      +("Install this task tree while idle (lifecycle.py install --install-tree <task tree hash>), then finish again to publish as host_service_deploy."
-                       if trusted.get("local_caller")else"A local operator must install the task tree and publish it."))
+                       if trusted.get("local_caller")else"Request host_admin broker_install with this task_id and its tree_hash; once it is installed, finish again to publish it as host_service_deploy."))
         if leaked:
             # Paths only: matched bytes never enter receipts or replies.
             refusal=("Possible credentials in changed files: "+", ".join(p.removeprefix("v3/")for p in leaked[:20])
@@ -6632,8 +6632,10 @@ class Broker:
         # This operator path can publish only already-installed host code and its
         # own docs/tests and paired ownership classifier. Each changed executable
         # must match protected installation. Worker, policy and app changes still build.
+        # An administrator session may use it too: the bytes it publishes were already
+        # approved on Host Admin and health-tested by broker_install, so it adds no code.
         review_modules,allowed=self.host_source_scope()
-        if not trusted.get("local_caller") or not changed or not set(changed)<=allowed:return False
+        if not self.administrator(trusted) or not changed or not set(changed)<=allowed:return False
         try:files=release.entries(blob,context_digest)
         except (ValueError,tarfile.TarError):return False
         selected=sorted(n for n in review_modules if "v3/build-service/"+n in changed)+["host.py"]+[name for name in ("ownership.py","boot_host.py")if "v3/build-service/"+name in changed]
@@ -8006,13 +8008,18 @@ class Broker:
                         if refusal is None and authorship.get("mode") == "enforce" and (authorship.get("count") or authorship.get("error")):
                             refusal = ("Checkout paths changed with no authorship entry: " + ", ".join(authorship.get("unjournaled", [])[:10])
                                        + "; record operator edits with buildctl authorship-adopt PATH --reason TEXT")
-                        return {"task_id": task_id, "synchronization": report, "authorship": authorship,
+                        # rebuild_checkout quotes the checkout's own drift (live against live), not this task's.
+                        own_drift = self._sync_report(live, live, (), base=None)
+                        checkout_drift = ({"checkout_drift": {"digest": own_drift["digest"], "total": own_drift["total"],
+                                                              "paths": [row["path"] for row in own_drift["files"]]}}
+                                          if own_drift["total"] else {})
+                        return {"task_id": task_id, "synchronization": report, "authorship": authorship, **checkout_drift,
                                 "release_plan": {"inputs_sha256": context_digest(task)[0], "operation": plan["operation"], "changed_paths": plan["changed_paths"],
                                     "refusal": refusal, "broker_install_required": plan.get("broker_install_required", False)},
                                 **({"rebased": item["rebased"]} if item.get("rebased") else {}),
                                 **({"waiting_overlaps": waiting[:20]} if waiting else {})}
                     if not job or job["status"] != "needs_decision":
-                        raise ValueError("Only a paused pre-effect job can be decided")
+                        raise ValueError("Only a paused pre-effect job can be decided; a finish that answered needs_decision is answered by finish again with sync_decision and expected_sync_digest")
                     if args.get("expected_sync_digest") != report["digest"]:
                         return {"task_id": task_id, "status": "needs_decision", "reason": "Synchronization decision is stale", "synchronization": report}
                     decision = args.get("sync_decision")
@@ -8224,13 +8231,14 @@ class Broker:
                         raise ValueError("Choose synchronize, proceed or cancel")
                     if report["total"] or decision is not None:
                         if args.get("expected_sync_digest") != report["digest"]:
-                            return {"task_id": task_id, "status": "needs_decision", "reason": "Fresh synchronization decision required", "synchronization": report}
+                            return {"task_id": task_id, "status": "needs_decision", "reason": "Fresh synchronization decision required", "synchronization": report,
+                                    "next": "Send finish again with sync_decision (synchronize, proceed or cancel) and expected_sync_digest from this report; decide answers only a paused job."}
                         if decision == "cancel":
                             item.update(status="abandoned", finished_at=time.time())
                             self._save_work()
                             return {"task_id": task_id, "status": "abandoned", "synchronization": report}
                         if decision is None:
-                            return {"task_id": task_id, "status": "needs_decision", "synchronization": report}
+                            return {"task_id": task_id, "status": "needs_decision", "synchronization": report, "next": "Send finish again with sync_decision (synchronize, proceed or cancel) and expected_sync_digest from this report; decide answers only a paused job."}
                         if decision == "synchronize":
                             return {"task_id": task_id, "status": "needs_synchronization", "synchronization": report}
                     package_cap=executor_module.package_cap(args.get("package_memory_cap"))

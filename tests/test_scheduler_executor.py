@@ -776,6 +776,12 @@ class FailedTestReportTests(unittest.TestCase):
         self.assertIn("matched no test",module.test_summary("running 0 tests\n"))
         many="".join("test t%d ... ok\n"%i for i in range(12))
         self.assertTrue(module.test_summary(many).endswith("(+2 more)\n"))
+    def test_lint_findings_say_when_they_are_cut_and_where(self):
+        out="".join("Diff in /build/src/a.rs:%d:\n"%i for i in range(401))+"Diff in /build/src/b.rs:1:\n"
+        fake=types.SimpleNamespace(phase=lambda *args:out)
+        with self.assertRaises(ValueError)as raised:
+            module.Executor.lint(fake,{"lint_paths":["src/a.rs","src/b.rs"]},None,None,"fmt",60)
+        self.assertIn("(cut: 2 more lines not shown, in src/a.rs, src/b.rs)",str(raised.exception))
     def test_crate_packages_names_files_no_package_owns(self):
         import pathlib,tempfile
         with tempfile.TemporaryDirectory()as folder:

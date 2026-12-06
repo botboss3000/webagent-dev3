@@ -379,6 +379,11 @@ class BuildTests(unittest.TestCase):
         self.runner.blob = context(extra={"v3/README.md":"private local work"})
         result = self.call("v3_build_work", {"action":"finish", "task_id":"sync-task", "expected_inputs_sha256":digest})
         self.assertEqual("needs_decision", result["status"])
+        # The reply names the call that answers it; decide only answers a paused job.
+        self.assertIn("finish again with sync_decision", result["next"])
+        with self.assertRaisesRegex(ValueError, "finish again with sync_decision"):
+            self.call("v3_build_work", dict(action="decide", task_id="sync-task", sync_decision="proceed",
+                                            expected_sync_digest=result["synchronization"]["digest"]))
         report = result["synchronization"]
         self.assertEqual(2, report["total"])
         self.assertEqual(1, report["promotion_conflicts"])
@@ -393,6 +398,19 @@ class BuildTests(unittest.TestCase):
         choice["sync_decision"] = "cancel"
         self.assertEqual("abandoned", self.call("v3_build_work", choice)["status"])
         self.assertFalse(self.runner.calls)
+
+    def test_preflight_reports_the_checkout_drift_digest_rebuild_checkout_accepts(self):
+        self.drift_fixture()
+        self.assertNotIn("checkout_drift", self.call("v3_build_work", {"action":"preflight", "task_id":"sync-task"}))
+        self.runner.blob = context(extra={"v3/README.md":"local"})
+        drift = self.call("v3_build_work", {"action":"preflight", "task_id":"sync-task"})["checkout_drift"]
+        self.assertIn("README.md", drift["paths"])
+        admin = {"user_id": "admin", "administrator": True, "session_id": host.ADMIN_WORKSPACE,
+                 "lease_until": time.time() + 30, "access_fingerprint": "e" * 64}
+        with patch.object(self.broker, "rebuild_checkout", return_value={"status": "queued"}) as rebuild:
+            self.call("build_work", {"action":"rebuild_checkout", "request_id":"drift-digest", "expected_sync_digest":drift["digest"]},
+                      trusted=admin, workspace=host.ADMIN_WORKSPACE)
+        rebuild.assert_called_once()
 
     def test_sync_decision_is_bound_to_checkout_and_task(self):
         base, digest = self.drift_fixture()
