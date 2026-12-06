@@ -92,6 +92,14 @@ class UITestProgressTests(unittest.TestCase):
         self.assertEqual((progress["completed"], progress["failed"]), (2, 1))
         self.assertEqual(job_value["execution_observation"]["last_progress_at"], 1030.0)
 
+    def test_the_failing_tests_summary_does_not_count_a_failure_twice(self):
+        observer, job_value, _ = self.observer("ui_test")
+        observer.feed("✖ closes the editor (3ms)\n".encode())
+        observer.feed("✖ failing tests:\n\ntest at web/a.test.mjs:1:1\n✖ closes the editor (3ms)\n".encode())
+        observer.flush(final=True, outcome="failed")
+        progress = job_value["execution_observation"]["test_progress"]
+        self.assertEqual((progress["completed"], progress["failed"]), (1, 1))
+
     def test_node_lines_are_not_counted_for_rust_tests(self):
         observer, job_value, _ = self.observer("test")
         observer.feed("✔ opens the editor (12.5ms)\n".encode())

@@ -608,6 +608,7 @@ class CommandObservation:
         self.completed = self.failed = self.ignored = 0
         self.active = None
         self.slowest = []
+        self.previous_line = ""
         self.pid = pid
         self.parser = CommandOutput(runner.secrets, self.line)
 
@@ -619,7 +620,10 @@ class CommandObservation:
             self.append(chunk)
         # node --test prints one top-level line per finished test: "✔ name (1.2ms)" or "✖ name (3ms)".
         node = re.fullmatch(r"([\u2714\u2716]) .{1,256} \([0-9.]+ms\)\s*", text)
-        if self.scope.get("kind") == "ui_test" and node:
+        # The closing "failing tests:" summary repeats each failure after a "test at <file>" line.
+        repeated = self.previous_line.startswith("test at ")
+        self.previous_line = text
+        if self.scope.get("kind") == "ui_test" and node and not repeated:
             self.completed += 1
             self.failed += node.group(1) == "\u2716"
             self.last_progress = self.wall()
@@ -6155,8 +6159,10 @@ class Broker:
                 "hunks": sum(1 for line in patch.splitlines() if line.startswith("@@ ")),
             },
         }
-        result["diff"] = patch[:16000]
-        result["diff_truncated"] = len(patch) > 16000
+        # A deletion's diff is the whole old file; one line keeps the result's digest in view.
+        shown = "deleted %s (%d lines)\n" % (path, result["write_receipt"]["lines_before"]) if delete else patch
+        result["diff"] = shown[:16000]
+        result["diff_truncated"] = len(shown) > 16000
         result["task_created"] = created
         item["applies"][args["request_id"]].update(result)
         self._save_work()
