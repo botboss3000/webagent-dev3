@@ -439,6 +439,15 @@ fn search_honours_globs_comments_and_regex_options() {
     assert_eq!(comments.lines().count(), 1);
     let empty = fixture.call("file_search", json!({"path":folder,"query":""}));
     assert_eq!(empty["output"], "query must not be empty: pass the text to find as query (file_list with pattern finds files by name)");
+    // A brace glob would match nothing, so it is refused with the way forward.
+    let braces = fixture.call(
+        "file_search",
+        json!({"path":folder,"query":"note","file_glob":"*.{rs,py}"}),
+    );
+    assert_eq!(
+        braces["output"],
+        "file_glob does not support {a,b} braces: search once per pattern, for example *.js then *.mjs"
+    );
     // file_list with a pattern lists matching paths recursively.
     let names = fixture.call("file_list", json!({"path":folder,"pattern":"*.py"}));
     let names = names["output"].as_str().expect("text");

@@ -504,7 +504,7 @@ mod tests {
         let missing = uncovered(&root).unwrap();
         assert!(
             missing.is_empty(),
-            "Describe these in the owner's *.settings.json or exclude them with a reason: {missing:?}"
+            "A live file path: give it an owner or an excluded_files reason in config/configuration/settings-catalog.json, or drop it from live-files.json if the file was renamed or deleted. A value pointer: describe it in the owner's *.settings.json or exclude it with a reason. Uncovered: {missing:?}"
         );
     }
 

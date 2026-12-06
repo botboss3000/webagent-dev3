@@ -1963,6 +1963,12 @@ fn search(
     if file_glob.contains(['\\', '\0']) {
         return Err(rejected("invalid file glob"));
     }
+    // A brace pattern matches nothing here, so refuse it instead of returning an empty search.
+    if file_glob.contains(['{', '}']) {
+        return Err(rejected(
+            "file_glob does not support {a,b} braces: search once per pattern, for example *.js then *.mjs",
+        ));
+    }
     let target = open_at(
         directory,
         leaf,
