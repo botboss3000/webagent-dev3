@@ -70,7 +70,9 @@ fixes, commits `582371fd`, `99c11dfe`).
 
 ## 4. Live-file guidance names a tool agents do not have
 
-- **Status:** open
+- **Status:** done 2026-12-06: `checkout_edit` carries its own guidance when
+  enabled, so every mention was removed from the `file_edit`, `file_list`,
+  `file_write`, `python` and `shell` skills. Rule: no other guidance names it.
 - **Category:** guidance gap
 - **Symptom:** the `file_edit`/`file_list` skills say live files (listed in
   `/code/live-files.json`) "are edited with checkout_edit", and the Codebase
@@ -82,10 +84,8 @@ fixes, commits `582371fd`, `99c11dfe`).
   action=begin". The same write succeeded inside broker work
   `improvement-specs-and-guidance` and shipped as `plugin_deploy`
   (job `b11ecb1d`).
-- **Proposed fix:** state the working path in the `file_edit`, `file_write` and
-  Codebase Admin guidance: live files are changed inside broker work like any
-  source and ship alone in the fast `plugin_deploy` lane; drop the
-  `checkout_edit` reference unless that tool is granted.
+- **Fix:** removed the `checkout_edit` references; live files are changed
+  inside broker work like any source and ship in the fast `plugin_deploy` lane.
 - **Acceptance:** guidance names only tools the agent has; following it on a
   live file succeeds on the first call.
 - **Release lane:** live file (guidance).
