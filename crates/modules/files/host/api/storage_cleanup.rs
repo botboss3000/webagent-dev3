@@ -207,7 +207,7 @@ async fn delete_session(app: &App, sid: &str) -> Result<(), ApiError> {
             client_request_id: format!("storage-cleanup-archive-{}", uuid::Uuid::new_v4()),
             expected_revision: session["metadata_revision"].as_u64().unwrap_or(0),
         };
-        crate::api::chat_sessions::archive_session_api(
+        let _ = crate::api::chat_sessions::archive_session_api(
             State(app.clone()),
             axum::extract::Path(sid.to_owned()),
             Json(body),
@@ -219,7 +219,7 @@ async fn delete_session(app: &App, sid: &str) -> Result<(), ApiError> {
         client_request_id: format!("storage-cleanup-delete-{}", uuid::Uuid::new_v4()),
         expected_revision: session["metadata_revision"].as_u64().unwrap_or(0),
     };
-    crate::api::chat_sessions::delete_session_api(
+    let _ = crate::api::chat_sessions::delete_session_api(
         State(app.clone()),
         axum::extract::Path(sid.to_owned()),
         Json(body),

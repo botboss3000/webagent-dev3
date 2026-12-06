@@ -770,14 +770,14 @@ mod tests {
             shared_chat::AccessKind::Observer
         );
         let reply = json!({"text":"Operator response","client_message_id":"operator-once"});
-        operator_reply(
+        let _ = operator_reply(
             Extension(scoped.clone()),
             Path("staff-chat".into()),
             Json(reply.clone()),
         )
         .await
         .unwrap();
-        operator_reply(Extension(scoped), Path("staff-chat".into()), Json(reply))
+        let _ = operator_reply(Extension(scoped), Path("staff-chat".into()), Json(reply))
             .await
             .unwrap();
         let (messages, _) = owner.chat_snapshot("staff-chat").await.unwrap();

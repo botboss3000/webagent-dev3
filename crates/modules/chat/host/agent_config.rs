@@ -666,7 +666,7 @@ mod tests {
         let (status, _, _) = fetch(&app, &uri, Some("v3_session=expired"), None).await;
         assert_eq!(status, StatusCode::OK);
         // Saving again moves the tag even when the document text is the same shape.
-        patch(
+        let _ = patch(
             State(app.clone()),
             path(),
             body(

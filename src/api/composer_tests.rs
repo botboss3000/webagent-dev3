@@ -24,7 +24,7 @@ async fn tool_screenshots_attach_only_to_the_final_reply_as_sent_files() {
     let other_sid = session(&app).await;
     let id = uuid();
     let upload = json!({"client_upload_id":id,"name":"notes.md","media_type":"text/markdown","data":STANDARD.encode(b"notes")});
-    uploads::upload(State(app.clone()), Path(sid.clone()), Json(upload))
+    let _ = uploads::upload(State(app.clone()), Path(sid.clone()), Json(upload))
         .await
         .unwrap();
     let (_, Json(sent)) = send(

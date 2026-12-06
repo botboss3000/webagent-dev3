@@ -136,14 +136,14 @@ async fn admissions_take_no_exclusive_hold() {
     let sid = session(&app).await;
     let before = app.gate.exclusive_count();
     let text = message("first");
-    chat::send_message(app.clone(), sid.clone(), text.clone())
+    let _ = chat::send_message(app.clone(), sid.clone(), text.clone())
         .await
         .unwrap();
     // The same message again (its receipt) and a second one behind the first's run.
-    chat::send_message(app.clone(), sid.clone(), text)
+    let _ = chat::send_message(app.clone(), sid.clone(), text)
         .await
         .unwrap();
-    chat::send_message(app.clone(), sid, message("second"))
+    let _ = chat::send_message(app.clone(), sid, message("second"))
         .await
         .unwrap();
     assert_eq!(app.gate.exclusive_count(), before);
@@ -561,7 +561,7 @@ async fn an_owners_message_is_counted_once_and_old_counts_are_pruned() {
         crate::now() - 40 * 86_400
     );
     app.store.put(&old, &json!(0)).await.unwrap();
-    chat::send_message(app.clone(), sid, message("Hello"))
+    let _ = chat::send_message(app.clone(), sid, message("Hello"))
         .await
         .unwrap();
     let turns = admin_turns(&app).await;
@@ -580,15 +580,15 @@ async fn a_snapshot_shares_the_gate_and_an_exclusive_holder_keeps_it_out() {
     // An admission (or another snapshot) holds the gate shared: the snapshot still runs.
     let admitting = app.gate.shared().await;
     let (first, second) = tokio::join!(take(), take());
-    first.unwrap();
-    second.unwrap();
+    let _ = first.unwrap();
+    let _ = second.unwrap();
     drop(admitting);
     // An exclusive holder keeps it out until it lets go.
     let held = app.gate.lock().await;
     let mut waiting = Box::pin(take());
     assert!(tokio::time::timeout(SHORT, &mut waiting).await.is_err());
     drop(held);
-    waiting.await.unwrap();
+    let _ = waiting.await.unwrap();
     assert_eq!(
         app.gate.exclusive_count(),
         before + 1,
@@ -619,11 +619,11 @@ async fn an_observers_snapshot_is_audited_once_under_the_shared_gate() {
         kind: crate::shared_chat::AccessKind::Observer,
     });
     let take = || snapshot(State(observer.clone()), Path(sid.clone()));
-    take().await.unwrap();
+    let _ = take().await.unwrap();
     assert_eq!(audit_rows(&app, &sid).await, 1);
     let (first, second) = tokio::join!(take(), take());
-    first.unwrap();
-    second.unwrap();
+    let _ = first.unwrap();
+    let _ = second.unwrap();
     assert_eq!(audit_rows(&app, &sid).await, 3);
 }
 
@@ -669,7 +669,7 @@ async fn a_message_admitted_during_a_snapshot_is_in_it_or_the_next_poll() {
             poll(since),
             chat::send_message(app.clone(), sid.clone(), message(&text))
         );
-        sent.unwrap();
+        let _ = sent.unwrap();
         let after = poll(during["last_seq"].as_i64().unwrap()).await;
         assert!(
             texts(&during).contains(&text) || texts(&after).contains(&text),

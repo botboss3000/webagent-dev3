@@ -677,7 +677,7 @@ async fn runtime_restart_resumes_model_once_but_preserves_intentional_stops() {
                 app.stop.cancel();
             }
             "cancel" => {
-                command(
+                let _ = command(
                     State(app.clone()),
                     Path((id.clone(), action.into())),
                     Json(json!({"client_request_id":uuid()})),
@@ -687,7 +687,7 @@ async fn runtime_restart_resumes_model_once_but_preserves_intentional_stops() {
                 app.stop.cancel(); // A concurrent deployment must not undo the user's choice.
             }
             "shutoff" => {
-                control(
+                let _ = control(
                     State(app.clone()),
                     Json(json!({"client_request_id":uuid(),"shutoff":true})),
                 )
@@ -1740,7 +1740,7 @@ async fn recovery_sorts_calls_a_restart_left_executing() {
     ]);
     app.save(&mut run).await.unwrap();
     // Low-risk writes and reads need no review: any decision resumes the run.
-    command(
+    let _ = command(
         State(app.clone()),
         Path((id.clone(), "recovery".into())),
         Json(json!({"client_request_id":"sort-executing","decision":"retry"})),

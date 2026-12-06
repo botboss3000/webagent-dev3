@@ -82,7 +82,7 @@ async fn vision_capable_candidates_receive_sent_images_and_others_keep_text() {
     for (sees, generation) in [(true, "vision"), (false, "text-only")] {
         let sid = conversation(&app).await;
         let aid = uuid();
-        crate::api::upload(
+        let _ = crate::api::upload(
             State(app.clone()),
             Path(sid.clone()),
             Json(json!({"client_upload_id":aid,
@@ -1317,7 +1317,7 @@ async fn provider_recovery_exhaustion_persists_and_explicit_resume_is_idempotent
     recover(&reopened, true).await.unwrap();
     assert_eq!(reopened.run(&id).await.unwrap()["status"], "stopped");
     let body = json!({"client_request_id":"provider-resume"});
-    command(
+    let _ = command(
         State(reopened.clone()),
         Path((id.clone(), "resume".into())),
         Json(body.clone()),
@@ -1330,7 +1330,7 @@ async fn provider_recovery_exhaustion_persists_and_explicit_resume_is_idempotent
     assert_eq!(resumed["selection_plan"], run["selection_plan"]);
     model_failure(&mut resumed, &error).unwrap();
     reopened.save(&mut resumed).await.unwrap();
-    command(
+    let _ = command(
         State(reopened.clone()),
         Path((id.clone(), "resume".into())),
         Json(body),
@@ -1341,7 +1341,7 @@ async fn provider_recovery_exhaustion_persists_and_explicit_resume_is_idempotent
         reopened.run(&id).await.unwrap()["failover_state"]["retries"],
         1
     );
-    control(
+    let _ = control(
         State(reopened.clone()),
         Json(json!({"client_request_id":uuid(),"shutoff":true})),
     )
@@ -1407,7 +1407,7 @@ async fn provider_recovery_never_marks_partial_or_uncertain_or_contract_failures
     assert_eq!(run["status"], "stopped");
     assert_eq!(run["provider_recovery"]["system"], true);
     app.save(&mut run).await.unwrap();
-    command(
+    let _ = command(
         State(app.clone()),
         Path((id.clone(), "resume".into())),
         Json(json!({"client_request_id":uuid()})),
@@ -1627,7 +1627,7 @@ async fn my_models_are_managed_by_their_owner_only_without_an_agent() {
     assert!(connection_key(&runtime, admin.clone(), "one".into(), key)
         .await
         .is_err()); // subscription
-    connection_key_delete(&runtime, admin.clone(), "one".into())
+    let _ = connection_key_delete(&runtime, admin.clone(), "one".into())
         .await
         .unwrap();
     let mine = read(admin.clone()).await;

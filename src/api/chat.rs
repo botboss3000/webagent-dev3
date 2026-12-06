@@ -948,7 +948,7 @@ mod shared_command_projection_tests {
         assert_eq!(app.run(&rid).await.unwrap()["status"], "paused");
         assert_eq!(released().await, 2);
         crate::store::FAIL_RETAKE.lock().unwrap().remove(&rid);
-        command(
+        let _ = command(
             State(app.clone()),
             Path((rid.clone(), "resume".into())),
             Json(json!({"client_request_id":"resume-2"})),

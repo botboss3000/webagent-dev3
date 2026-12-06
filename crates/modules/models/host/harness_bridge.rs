@@ -1982,7 +1982,7 @@ mod route_tests {
         assert_eq!(offered["call"]["id"], json!(id));
         assert_eq!(offered["call"]["route"], "main");
         // Revoking returns the call to the queue; the owner may revoke.
-        revoke_any(
+        let _ = revoke_any(
             State(app.clone()),
             Extension(admin.clone()),
             Path(admin_client),

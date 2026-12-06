@@ -40,7 +40,7 @@ async fn tool_reply_must_match_the_dispatched_request() {
 async fn saved_approval_lets_matching_calls_run_without_asking() {
     use axum::routing::post;
     let (_root, mut app) = fixture().await;
-    settings(State(app.clone()), Json(json!({"model":"pinned-model"})))
+    let _ = settings(State(app.clone()), Json(json!({"model":"pinned-model"})))
         .await
         .unwrap();
     fixture_model(&app, "pinned-model").await;
@@ -97,7 +97,7 @@ async fn saved_approval_lets_matching_calls_run_without_asking() {
                 .is_err()
         );
     }
-    approval(
+    let _ = approval(
         State(app.clone()),
         Path(approval_id),
         Json(json!({"client_request_id":"save","decision":"approve","remember":remember})),
@@ -156,7 +156,7 @@ async fn saved_approval_lets_matching_calls_run_without_asking() {
 async fn plan_exit_needs_a_plan_and_can_continue_in_ask_mode() {
     use axum::routing::post;
     let (_root, mut app) = fixture().await;
-    settings(State(app.clone()), Json(json!({"model":"pinned-model"})))
+    let _ = settings(State(app.clone()), Json(json!({"model":"pinned-model"})))
         .await
         .unwrap();
     fixture_model(&app, "pinned-model").await;
@@ -185,7 +185,7 @@ async fn plan_exit_needs_a_plan_and_can_continue_in_ask_mode() {
     });
     app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
     let sid = conversation(&app).await;
-    session_mode_set(
+    let _ = session_mode_set(
         State(app.clone()),
         Path(sid.clone()),
         Json(SessionModeBody {
@@ -225,7 +225,7 @@ async fn plan_exit_needs_a_plan_and_can_continue_in_ask_mode() {
     )
     .await
     .is_err());
-    approval(
+    let _ = approval(
         State(app.clone()),
         Path(approval_id),
         Json(json!({"client_request_id":"ask","decision":"approve","alternate_mode":"ask"})),
@@ -346,7 +346,7 @@ async fn agent_loop_gates_tool_and_denial_continues_without_worker() {
     });
     app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
     let sid = conversation(&app).await;
-    session_mode_set(
+    let _ = session_mode_set(
         State(app.clone()),
         Path(sid.clone()),
         Json(SessionModeBody {
@@ -484,7 +484,7 @@ async fn prompt_slot_tool_in_auto_writes_once_without_approval() {
     });
     app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
     let sid = conversation(&app).await;
-    session_mode_set(
+    let _ = session_mode_set(
         State(app.clone()),
         Path(sid.clone()),
         Json(SessionModeBody {
@@ -573,7 +573,7 @@ async fn task_gate_files_the_request_before_the_first_change_without_an_extra_ca
     });
     app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
     let sid = conversation(&app).await;
-    session_mode_set(
+    let _ = session_mode_set(
         State(app.clone()),
         Path(sid.clone()),
         Json(SessionModeBody {
@@ -1081,7 +1081,7 @@ async fn parallel_writes_need_independent_approvals_and_return_uncertain_call_to
         .insert("file_write".into(), "concurrent".into());
     config.persist(&app.runtime_path).unwrap();
     let sid = conversation(&app).await;
-    session_mode_set(
+    let _ = session_mode_set(
         State(app.clone()),
         Path(sid.clone()),
         Json(SessionModeBody {
@@ -1164,7 +1164,7 @@ async fn parallel_writes_need_independent_approvals_and_return_uncertain_call_to
             assert_eq!(waiting["batch"][1]["state"], "waiting");
         }
         let approval_id = waiting["pending"]["id"].as_str().unwrap().to_owned();
-        approval(
+        let _ = approval(
             State(app.clone()),
             Path(approval_id),
             Json(json!({
@@ -1250,7 +1250,7 @@ async fn parallel_writes_need_independent_approvals_and_return_uncertain_call_to
 async fn existing_auto_approval_is_requeued_without_reusing_its_decision() {
     let (_root, app) = fixture().await;
     let sid = conversation(&app).await;
-    session_mode_set(
+    let _ = session_mode_set(
         State(app.clone()),
         Path(sid.clone()),
         Json(SessionModeBody {
@@ -1374,7 +1374,7 @@ async fn switching_waiting_parallel_writes_to_auto_runs_without_approval() {
         .insert("file_write".into(), "concurrent".into());
     config.persist(&app.runtime_path).unwrap();
     let sid = conversation(&app).await;
-    session_mode_set(
+    let _ = session_mode_set(
         State(app.clone()),
         Path(sid.clone()),
         Json(SessionModeBody {
@@ -1425,7 +1425,7 @@ async fn switching_waiting_parallel_writes_to_auto_runs_without_approval() {
     let revision = session_mode(&app, &sid).await.unwrap()["revision"]
         .as_u64()
         .unwrap();
-    session_mode_set(
+    let _ = session_mode_set(
         State(app.clone()),
         Path(sid.clone()),
         Json(SessionModeBody {
@@ -1622,7 +1622,7 @@ async fn parallel_batch_read_completes_before_independent_write_approval() {
     config.tools.parallel_modes.remove("file_list");
     config.persist(&app.runtime_path).unwrap();
     let sid = conversation(&app).await;
-    session_mode_set(
+    let _ = session_mode_set(
         State(app.clone()),
         Path(sid.clone()),
         Json(SessionModeBody {
@@ -1712,7 +1712,7 @@ async fn parallel_batch_read_completes_before_independent_write_approval() {
     assert_eq!(waiting["batch"][1]["state"], "done");
     assert_eq!(waiting["batch"][1]["result"]["output"], "read completed");
     let approval_id = waiting["pending"]["id"].as_str().unwrap().to_owned();
-    approval(
+    let _ = approval(
         State(app.clone()),
         Path(approval_id),
         Json(json!({

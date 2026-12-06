@@ -1002,7 +1002,7 @@ mod tests {
             "codebase_admin".into(),
             "file_read".into(),
         );
-        result_deduplication_set(
+        let _ = result_deduplication_set(
             State(app.clone()),
             Extension(identity.clone()),
             Path(path.clone()),
@@ -1061,7 +1061,7 @@ mod tests {
             "file_read".into(),
         );
         let settings = json!({"mode":"foreground","max_concurrency":2});
-        execution_set(
+        let _ = execution_set(
             State(app.clone()),
             Extension(identity.clone()),
             Path(path.clone()),
@@ -1166,7 +1166,7 @@ mod tests {
         .err()
         .unwrap();
         assert_eq!(stale.0, StatusCode::CONFLICT);
-        execution_set(
+        let _ = execution_set(
             State(app.clone()),
             Extension(identity.clone()),
             Path(path.clone()),
@@ -1297,7 +1297,7 @@ mod tests {
             "file_list".into(),
         );
         let identity = json!({"_user_id":app.store.current_user_id()});
-        execution_set(
+        let _ = execution_set(
             State(app.clone()),
             Extension(identity.clone()),
             Path(path.clone()),
@@ -1309,7 +1309,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(app.run(&rid).await.unwrap(), before_run);
-        execution_set(
+        let _ = execution_set(
             State(app.clone()),
             Extension(identity),
             Path(path),
@@ -1336,7 +1336,7 @@ mod tests {
             "codebase_admin".into(),
             "ui_design".into(),
         );
-        skill_named_set(
+        let _ = skill_named_set(
             State(app.clone()),
             Extension(identity.clone()),
             Path(path.clone()),

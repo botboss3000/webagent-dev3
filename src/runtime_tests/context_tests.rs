@@ -945,7 +945,7 @@ async fn retained_read_recall_resolves_only_verified_same_session_origin() {
         .await
         .unwrap();
     activate_codebase(&app, &sid).await;
-    session_ability_set(
+    let _ = session_ability_set(
         State(app.clone()),
         Path((sid.clone(), "base".into())),
         Json(SessionAbilityBody {

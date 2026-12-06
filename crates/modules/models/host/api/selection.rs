@@ -401,7 +401,7 @@ mod tests {
             app.login.read().await.as_ref().unwrap()["status"],
             "pending"
         );
-        connection_authorization_reset(
+        let _ = connection_authorization_reset(
             State(app.clone()),
             Extension(admin.clone()),
             Path("two".into()),
@@ -412,7 +412,7 @@ mod tests {
             app.login.read().await.as_ref().unwrap()["status"],
             "pending"
         );
-        connection_authorization_reset(
+        let _ = connection_authorization_reset(
             State(app.clone()),
             Extension(admin.clone()),
             Path("one".into()),
@@ -420,9 +420,13 @@ mod tests {
         .await
         .unwrap();
         assert!(app.login.read().await.is_none());
-        connection_authorization_reset(State(app.clone()), Extension(admin), Path("one".into()))
-            .await
-            .unwrap();
+        let _ = connection_authorization_reset(
+            State(app.clone()),
+            Extension(admin),
+            Path("one".into()),
+        )
+        .await
+        .unwrap();
         assert!(app.login.read().await.is_none());
     }
     #[tokio::test]
@@ -625,7 +629,7 @@ mod tests {
         let store = |input: Catalog, agent: &'static str| {
             let (app, admin) = (app.clone(), admin.clone());
             async move {
-                save(
+                let _ = save(
                     State(app),
                     Extension(admin),
                     agent_query(agent),
@@ -760,7 +764,7 @@ mod tests {
             .is_err());
         assert_eq!(app.store.model_catalog_of("admin").await.unwrap(), before);
         // The same connection with an ordinary provider is accepted: the refusal is the rule's.
-        attempt(crate::model_selection::Transport::Deepseek)
+        let _ = attempt(crate::model_selection::Transport::Deepseek)
             .await
             .unwrap();
     }

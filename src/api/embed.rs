@@ -1038,7 +1038,7 @@ mod tests {
         let identity = json!({"_user_id":member,"generation":generation,"_auth_key":source_key,"expires":now()+3600});
         let admin = json!({"_user_id":"admin"});
         let config = json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}});
-        config_put(
+        let _ = config_put(
             State(app.clone()),
             Extension(admin.clone()),
             Path("shared_default".into()),
@@ -1078,7 +1078,7 @@ mod tests {
         .0;
         assert_eq!(review["origin"], "https://example.com");
         assert_eq!(review["agent"]["id"], "shared_default");
-        authorize(
+        let _ = authorize(
             State(app.clone()),
             Extension(identity.clone()),
             Json(json!({"challenge_id":id})),
@@ -1336,7 +1336,7 @@ mod tests {
                 .status(),
             StatusCode::FORBIDDEN
         );
-        config_put(State(app.clone()),Extension(admin.clone()),Path("shared_default".into()),Json(json!({"expected_revision":1,"config":{"enabled":false,"allowed_origins":["https://example.com"]}}))).await.unwrap();
+        let _ = config_put(State(app.clone()),Extension(admin.clone()),Path("shared_default".into()),Json(json!({"expected_revision":1,"config":{"enabled":false,"allowed_origins":["https://example.com"]}}))).await.unwrap();
         assert_eq!(
             router(app.clone())
                 .oneshot(request(
@@ -1350,7 +1350,7 @@ mod tests {
             StatusCode::UNAUTHORIZED
         );
         // Issued credential can also be explicitly revoked by its owner.
-        revoke(
+        let _ = revoke(
             State(app.clone()),
             Extension(identity),
             Path(credential["credential_id"].as_str().unwrap().into()),
@@ -1393,7 +1393,7 @@ mod tests {
             .await
             .unwrap();
         let admin = json!({"_user_id":"admin","generation":"fixture-generation","_auth_key":source_key,"expires":now()+3600});
-        config_put(State(app.clone()),Extension(admin.clone()),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
+        let _ = config_put(State(app.clone()),Extension(admin.clone()),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
         let verifier = "fixture-verifier-abcdefghijklmnopqrstuvwxyz-0123456789";
         let challenge=challenge(State(app.clone()),Path("shared_default".into()),None, HeaderMap::new(),Json(json!({"origin":"https://example.com","code_challenge":URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))}))).await.unwrap().0;
         let id = challenge["challenge_id"].as_str().unwrap();
@@ -1477,7 +1477,7 @@ mod tests {
             .await
             .unwrap();
         let admin = json!({"_user_id":"admin","generation":"fixture-generation","_auth_key":source_key,"expires":now()+3600});
-        config_put(State(app.clone()),Extension(admin),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
+        let _ = config_put(State(app.clone()),Extension(admin),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
         app.store
             .save_entitlement_tier(
                 crate::access::Tier {
@@ -1557,7 +1557,7 @@ mod tests {
         use tower::ServiceExt;
         let (_root, app) = crate::runtime_tests::fixture().await;
         app.store.set_registration_policy("open").unwrap();
-        config_put(State(app.clone()),Extension(json!({"_user_id":"admin"})),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"guest_access":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
+        let _ = config_put(State(app.clone()),Extension(json!({"_user_id":"admin"})),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"guest_access":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
         let issued = guest(
             State(app.clone()),
             Path("shared_default".into()),
@@ -1679,7 +1679,7 @@ mod tests {
     #[tokio::test]
     async fn malformed_challenges_do_not_spend_valid_admission() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        config_put(State(app.clone()), Extension(json!({"_user_id":"admin"})), Path("shared_default".into()),
+        let _ = config_put(State(app.clone()), Extension(json!({"_user_id":"admin"})), Path("shared_default".into()),
             Json(json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
         for _ in 0..35 {
             assert!(challenge(
@@ -1706,7 +1706,7 @@ mod tests {
     async fn guest_and_descriptor_fail_closed() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let identity = json!({"_user_id":"admin"});
-        config_put(State(app.clone()),Extension(identity.clone()),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
+        let _ = config_put(State(app.clone()),Extension(identity.clone()),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
         assert!(guest(
             State(app.clone()),
             Path("shared_default".into()),
@@ -1726,7 +1726,7 @@ mod tests {
         )
         .await
         .is_err());
-        config_put(State(app.clone()),Extension(identity),Path("shared_default".into()),Json(json!({"expected_revision":1,"config":{"enabled":true,"guest_access":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
+        let _ = config_put(State(app.clone()),Extension(identity),Path("shared_default".into()),Json(json!({"expected_revision":1,"config":{"enabled":true,"guest_access":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
         let issued = guest(
             State(app.clone()),
             Path("shared_default".into()),
@@ -1802,7 +1802,7 @@ mod tests {
         assert!(!credential_valid(&app, &doc).await);
         app.store.set_registration_policy("open").unwrap();
         assert!(credential_valid(&app, &doc).await);
-        revoke(
+        let _ = revoke(
             State(app.clone()),
             Extension(json!({"_user_id":issued["user"]["user_id"]})),
             Path(issued["credential_id"].as_str().unwrap().into()),
@@ -2281,7 +2281,7 @@ mod tests {
 
         // An administrator-owned agent's widget has no trial and serves.
         let admin = json!({"_user_id":"admin"});
-        config_put(
+        let _ = config_put(
             State(app.clone()),
             Extension(admin.clone()),
             Path("shared_default".into()),
@@ -2432,7 +2432,7 @@ mod shared_scope_tests {
         use tower::ServiceExt;
         let (_root, app) = crate::runtime_tests::fixture().await;
         app.store.set_registration_policy("open").unwrap();
-        config_put(State(app.clone()),Extension(json!({"_user_id":"admin"})),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"guest_access":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
+        let _ = config_put(State(app.clone()),Extension(json!({"_user_id":"admin"})),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"guest_access":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
         let issued = guest(
             State(app.clone()),
             Path("shared_default".into()),

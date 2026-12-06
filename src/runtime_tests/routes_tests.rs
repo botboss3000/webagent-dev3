@@ -1435,7 +1435,7 @@ async fn workflow_policy_is_authenticated_validated_and_live() {
         .unwrap();
     let mut loop_peer = app.clone();
     loop_peer.runtime = Arc::new(RwLock::new(loop_runtime::Config::default()));
-    workflow_policy_set(State(app.clone()), Json(json!({"max_turns":2})))
+    let _ = workflow_policy_set(State(app.clone()), Json(json!({"max_turns":2})))
         .await
         .unwrap();
     let current = current_workflow_policy(&app).await.unwrap();

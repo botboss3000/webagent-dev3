@@ -974,7 +974,7 @@ mod tests {
             .connections
             .contains_key("fixture"));
         drop(lease);
-        task.await.unwrap().unwrap();
+        let _ = task.await.unwrap().unwrap();
         assert!(load(&app, "shared_default")
             .await
             .unwrap()

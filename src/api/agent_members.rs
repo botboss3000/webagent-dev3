@@ -910,7 +910,7 @@ mod reassignment_tests {
             serde_json::from_value(saved["capability_levels"].clone()).unwrap();
         levels.levels.remove("custom");
         levels.order.retain(|id| id != "custom");
-        ladder(
+        let _ = ladder(
             State(app.clone()),
             Extension(identity),
             Path(agent.into()),

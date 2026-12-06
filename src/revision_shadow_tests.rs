@@ -138,7 +138,7 @@ async fn each_access_record_family_moves_the_vector_without_a_disagreement() {
         .iter()
         .find_map(|schema| schema["ability_id"].as_str().map(str::to_owned));
     if let Some(ability) = ability {
-        agent_ability_visibility_set(
+        let _ = agent_ability_visibility_set(
             State(app.clone()),
             Path((AGENT.into(), ability)),
             Json(AbilityVisibilityBody {
@@ -161,7 +161,7 @@ async fn each_access_record_family_moves_the_vector_without_a_disagreement() {
 
     // Session mode, through the session handler.
     let baseline = step(&app, &sid, "admin").await;
-    session_mode_set(
+    let _ = session_mode_set(
         State(app.clone()),
         Path(sid.clone()),
         Json(SessionModeBody {
@@ -493,7 +493,7 @@ async fn a_change_during_a_skipped_check_is_no_disagreement_and_a_missed_revisio
     // the session mode changes, and the step's fence check is skipped.
     assert!(!sampler.step_top(0));
     assert!(shadow::step_baseline(run, None).is_none());
-    session_mode_set(
+    let _ = session_mode_set(
         State(app.clone()),
         Path(sid.clone()),
         Json(SessionModeBody {

@@ -2711,7 +2711,7 @@ mod email_verification {
                 .await
                 .is_err()
         );
-        email::remove(&f.repo(), &h, &attempts, &person(&id), &body, 14)
+        let _ = email::remove(&f.repo(), &h, &attempts, &person(&id), &body, 14)
             .await
             .unwrap();
         assert!(f.repo().account_by_id(&id).await.unwrap().unwrap()["email"].is_null());
@@ -3082,7 +3082,7 @@ mod email_verification {
     async fn enable(f: &Fixture, id: &str, doc: &Value, now: u64) -> Vec<String> {
         let h = host();
         let attempts = LoginAttempts::default();
-        crate::second_factor::reauth(
+        let _ = crate::second_factor::reauth(
             &f.repo(),
             &h,
             &attempts,
@@ -3375,7 +3375,7 @@ mod email_verification {
         assert!(off.is_err());
         // With a fresh proof (password and a code), allowed.
         let secret = secret_of(&f, &id).await;
-        crate::second_factor::reauth(
+        let _ = crate::second_factor::reauth(
             &f.repo(),
             &h,
             &attempts,
@@ -3457,7 +3457,7 @@ mod email_verification {
             true
         );
         h.admin.store(true, Ordering::SeqCst);
-        crate::second_factor::admin_remove(&f.repo(), &h, &identity, &id)
+        let _ = crate::second_factor::admin_remove(&f.repo(), &h, &identity, &id)
             .await
             .unwrap();
         assert_eq!(
@@ -3572,7 +3572,7 @@ mod email_verification {
         let secret = secret_of(&f, &id).await;
         let h = host();
         // A fresh proof (password and code), so only the "already on" rule can refuse.
-        crate::second_factor::reauth(
+        let _ = crate::second_factor::reauth(
             &f.repo(),
             &h,
             &LoginAttempts::default(),
@@ -3603,7 +3603,7 @@ mod email_verification {
         let f = Fixture::new().await;
         let (id, doc) = person_with_password(&f, "enablelate").await;
         let h = host();
-        crate::second_factor::reauth(
+        let _ = crate::second_factor::reauth(
             &f.repo(),
             &h,
             &LoginAttempts::default(),
@@ -3613,7 +3613,7 @@ mod email_verification {
         )
         .await
         .unwrap();
-        crate::second_factor::totp_setup(&f.repo(), &h, &doc, 1_000)
+        let _ = crate::second_factor::totp_setup(&f.repo(), &h, &doc, 1_000)
             .await
             .unwrap();
         let secret = secret_of(&f, &id).await;
@@ -3644,7 +3644,7 @@ mod email_verification {
         let f = Fixture::new().await;
         let (id, doc) = person_with_password(&f, "enablewrong").await;
         let h = host();
-        crate::second_factor::reauth(
+        let _ = crate::second_factor::reauth(
             &f.repo(),
             &h,
             &LoginAttempts::default(),
@@ -3654,7 +3654,7 @@ mod email_verification {
         )
         .await
         .unwrap();
-        crate::second_factor::totp_setup(&f.repo(), &h, &doc, 1_000)
+        let _ = crate::second_factor::totp_setup(&f.repo(), &h, &doc, 1_000)
             .await
             .unwrap();
         let secret = secret_of(&f, &id).await;
@@ -3685,7 +3685,6 @@ mod email_verification {
         assert!(enable_with(&f, &doc, &right, 1_010).await.is_ok());
     }
 }
-
 
 #[test]
 fn hmac_sha256_matches_rfc_4231_test_case_one() {

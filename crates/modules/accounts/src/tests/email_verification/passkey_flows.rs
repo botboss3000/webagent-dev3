@@ -202,7 +202,7 @@ impl Authenticator {
 fn same(_: &mut Shape) {}
 
 async fn reauth_by_password(f: &Fixture, doc: &Value, now: u64) {
-    crate::second_factor::reauth(
+    let _ = crate::second_factor::reauth(
         &f.repo(),
         &host(),
         &LoginAttempts::default(),
@@ -651,7 +651,7 @@ async fn reauth_by_passkey(f: &Fixture, doc: &Value, authenticator: &mut Authent
     .unwrap()
     .0;
     let assertion = authenticator.get(&options, same);
-    crate::second_factor::reauth_any(
+    let _ = crate::second_factor::reauth_any(
         &f.repo(),
         &host(),
         &LoginAttempts::default(),
@@ -817,7 +817,7 @@ async fn renaming_and_administrator_removal() {
         .as_str()
         .unwrap()
         .to_owned();
-    passkeys::rename(&f.repo(), &doc, &credential, &json!({"label": "Phone"}))
+    let _ = passkeys::rename(&f.repo(), &doc, &credential, &json!({"label": "Phone"}))
         .await
         .unwrap();
     assert!(passkeys::rename(
@@ -846,7 +846,7 @@ async fn renaming_and_administrator_removal() {
             .is_err()
     );
     h.admin.store(true, std::sync::atomic::Ordering::SeqCst);
-    crate::second_factor::admin_remove(&f.repo(), &h, &identity, &id)
+    let _ = crate::second_factor::admin_remove(&f.repo(), &h, &identity, &id)
         .await
         .unwrap();
     assert_eq!(
@@ -893,7 +893,7 @@ async fn passkey_routes_need_a_domain_name() {
 }
 
 async fn reauth_with_code(f: &Fixture, doc: &Value, secret: &[u8], now: u64) {
-    crate::second_factor::reauth(
+    let _ = crate::second_factor::reauth(
         &f.repo(),
         &host(),
         &LoginAttempts::default(),

@@ -538,7 +538,7 @@ mod tests {
         let mut run = app.run(sent["run_id"].as_str().unwrap()).await.unwrap();
         let original = run["selection_plan"].clone();
         let system = run["system_selection_plan"].clone();
-        chat_model_set(
+        let _ = chat_model_set(
             State(app.clone()),
             Path(sid.clone()),
             Json(ChatModelBody {
@@ -687,7 +687,7 @@ mod tests {
             .await
             .unwrap();
         // The mode comes first: a later mode switch would drop the chat's own model pick.
-        session_mode_set(
+        let _ = session_mode_set(
             State(app.clone()),
             Path(sid.clone()),
             Json(SessionModeBody {
@@ -698,7 +698,7 @@ mod tests {
         )
         .await
         .unwrap();
-        chat_model_set(
+        let _ = chat_model_set(
             State(app.clone()),
             Path(sid.clone()),
             Json(ChatModelBody {
@@ -841,7 +841,7 @@ mod tests {
             client_request_id: uuid(),
             effort: None,
         };
-        chat_model_set(State(app.clone()), Path(sid.clone()), Json(pick))
+        let _ = chat_model_set(State(app.clone()), Path(sid.clone()), Json(pick))
             .await
             .unwrap();
         let mode = SessionModeBody {
@@ -849,7 +849,7 @@ mod tests {
             expected_revision: Some(0),
             confirm_write: false,
         };
-        session_mode_set(State(app.clone()), Path(sid.clone()), Json(mode))
+        let _ = session_mode_set(State(app.clone()), Path(sid.clone()), Json(mode))
             .await
             .unwrap();
         let Json(options) = chat_controls_get(State(app.clone()), Path(sid))
@@ -895,7 +895,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(controls["confirm_auto_mode"], false);
-        session_mode_set(
+        let _ = session_mode_set(
             State(app.clone()),
             Path(sid.clone()),
             Json(SessionModeBody {
@@ -917,7 +917,7 @@ mod tests {
         )
         .await
         .is_err());
-        session_mode_set(
+        let _ = session_mode_set(
             State(app.clone()),
             Path(sid.clone()),
             Json(SessionModeBody {
@@ -928,7 +928,7 @@ mod tests {
         )
         .await
         .unwrap();
-        session_mode_set(
+        let _ = session_mode_set(
             State(app.clone()),
             Path(sid.clone()),
             Json(SessionModeBody {
@@ -955,7 +955,7 @@ mod tests {
         )
         .await
         .is_err());
-        session_mode_set(
+        let _ = session_mode_set(
             State(app.clone()),
             Path(sid.clone()),
             Json(SessionModeBody {

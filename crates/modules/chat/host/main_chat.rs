@@ -78,7 +78,7 @@ pub(crate) async fn follow_ability(app: &App, agent: &str, on: bool) -> Result<(
     };
     let body = json!({"expected_revision":state["revision"],"expected_session_revision":state["session_metadata_revision"],
         "request_id":uuid::Uuid::new_v4().to_string(),"settings":settings,"skill_overrides":overrides,"confirm_deactivation":true});
-    Box::pin(configure_api(Extension(scoped), Json(body)))
+    let _ = Box::pin(configure_api(Extension(scoped), Json(body)))
         .await
         .map_err(|ApiError(_, message)| anyhow::anyhow!(message))?;
     Ok(())
@@ -787,7 +787,7 @@ mod api_tests {
         .0;
         assert_ne!(first["session_id"], second["session_id"]);
         let c = json!({"topic_id":"topic","title":"Topic","scope":"Track a goal","entry":{"id":"action","text":"Ask about the goal","state":"open"}});
-        write_api(
+        let _ = write_api(
             Extension(app.clone()),
             Json(json!({"expected_revision":1,"request_id":"human-note","contribution":c})),
         )
@@ -843,10 +843,10 @@ mod api_tests {
         );
         let mut disable = disable;
         disable["confirm_deactivation"] = json!(true);
-        configure_api(Extension(app.clone()), Json(disable.clone()))
+        let _ = configure_api(Extension(app.clone()), Json(disable.clone()))
             .await
             .unwrap();
-        configure_api(Extension(app.clone()), Json(disable))
+        let _ = configure_api(Extension(app.clone()), Json(disable))
             .await
             .unwrap();
         let session = app.store.get(&key("session", sid)).await.unwrap().unwrap();
@@ -867,7 +867,7 @@ mod api_tests {
             .await
             .unwrap()
             .is_none());
-        write_api(
+        let _ = write_api(
             Extension(app.clone()),
             Json(json!({"expected_revision":3,"request_id":"disabled-note","contribution":c})),
         )
@@ -931,7 +931,7 @@ mod api_tests {
                 .await
                 .is_ok()
         );
-        configure_api(
+        let _ = configure_api(
             Extension(other.clone()),
             Json(config(0, Value::Null, "enable", true)),
         )
@@ -939,7 +939,7 @@ mod api_tests {
         .unwrap();
         let mut updated = config(1, json!(0), "override", true);
         updated["skill_overrides"] = json!({"contribute":"Updated sentinel","review":null});
-        configure_api(Extension(other.clone()), Json(updated))
+        let _ = configure_api(Extension(other.clone()), Json(updated))
             .await
             .unwrap();
         assert_eq!(

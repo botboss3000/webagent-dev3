@@ -1619,7 +1619,7 @@ pub(crate) async fn guarded_turn(verdict: &'static str) -> (App, Value, Vec<Valu
     });
     app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
     let sid = conversation(&app).await;
-    session_mode_set(
+    let _ = session_mode_set(
         State(app.clone()),
         Path(sid.clone()),
         Json(SessionModeBody {

@@ -28,7 +28,7 @@ async fn recall_fixture() -> (tempfile::TempDir, App, String, String) {
         .unwrap();
     let sid = crate::runtime_tests::conversation(&app).await;
     crate::runtime_tests::activate_codebase(&app, &sid).await;
-    crate::session_ability_set(
+    let _ = crate::session_ability_set(
         crate::State(app.clone()),
         crate::Path((sid.clone(), "base".into())),
         crate::Json(crate::SessionAbilityBody {

@@ -943,7 +943,7 @@ mod tests {
         // Access granted only by app login stays gone too.
         let outsider = json!({"_user_id":tenant_user(&app, "archive-outsider").await});
         if sees(outsider.clone()).await {
-            remove_agent(
+            let _ = remove_agent(
                 State(app.clone()),
                 Extension(outsider.clone()),
                 Path(id.clone()),
@@ -1030,7 +1030,7 @@ mod tests {
             StatusCode::CONFLICT,
             "only an archived agent can be deleted"
         );
-        remove_agent(
+        let _ = remove_agent(
             State(app.clone()),
             Extension(owner.clone()),
             Path(id.clone()),
@@ -1259,7 +1259,7 @@ mod tests {
             .0,
             StatusCode::CONFLICT
         );
-        identity_put(
+        let _ = identity_put(
             State(app.clone()),
             Extension(identity.clone()),
             Path(id.clone()),
@@ -1851,7 +1851,7 @@ mod tests {
         assert_eq!(mode["definition"]["prompt"], "Inspect only");
         let mut modes = saved["execution_modes"].clone();
         modes.as_array_mut().unwrap().last_mut().unwrap()["prompt"] = json!("Inspect again");
-        identity_put(
+        let _ = identity_put(
             State(app.clone()),
             Extension(identity.clone()),
             Path("shared_default".into()),
@@ -2100,7 +2100,7 @@ mod tests {
                     .unwrap()
             }
         };
-        remove_agent(
+        let _ = remove_agent(
             State(app.clone()),
             Extension(owner.clone()),
             Path(id.clone()),

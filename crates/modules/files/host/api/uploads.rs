@@ -646,7 +646,7 @@ mod shared_upload_tests {
         let mut uploader = app.clone();
         uploader.chat_actor = Some("alice".into());
         let input = json!({"client_upload_id":aid,"name":"draft.txt","media_type":"text/plain","data":STANDARD.encode(b"private draft sentinel")});
-        upload(
+        let _ = upload(
             State(uploader.clone()),
             Path(sid.into()),
             Json(input.clone()),
