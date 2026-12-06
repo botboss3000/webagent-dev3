@@ -796,13 +796,13 @@ impl<
             let reply = Self::replay(app, run, sid, edit).await;
             tracing::info!(task, status = %reply["status"], "claim wait sent the queued edit again");
             match replayed(&reply) {
-                Replayed::Queued => return Ok(BuildPoll::Waiting(None)),
                 outcome @ (Replayed::Applied(_) | Replayed::NoLongerFits(..)) => {
                     return Ok(BuildPoll::Done(granted(task, edit, &outcome)));
                 }
-                // Refused before the grant (for example the task changed since): keep the
-                // request alive below; once granted the edit is sent once more.
-                Replayed::NotApplied(_) => {}
+                // Still queued, or refused before the grant (for example the task changed
+                // since): retry the reservation below, which takes a claim freed meanwhile;
+                // once granted the edit is sent once more.
+                Replayed::Queued | Replayed::NotApplied(_) => {}
             }
         }
         let revision = &row["revision"];
@@ -823,6 +823,10 @@ impl<
         tracing::info!(task, status = %reply["status"], acquired = %reply["output"]["acquired"],
             "claim wait retried the reservation");
         if reply["output"]["acquired"] == true {
+            if replay.is_some() {
+                // The next poll sends the queued edit once more and reports what became of it.
+                return Ok(BuildPoll::Waiting(None));
+            }
             return done("claims_granted", format!("Task {task} now holds its claims. Reread the files, then apply your edits again."));
         }
         if reply["status"] == "success" || reply["output"]["kind"] == "ownership_conflict" {
@@ -1319,9 +1323,15 @@ fn passed_check_next(follow: &Value) -> Option<String> {
         ),
         _ => "build_work action=finish with this task's broker_id".to_owned(),
     };
+    // Cargo checks claim the shared Rust roots; a UI test claims only the changed paths.
+    let claims = if args["check"] == "ui_test" {
+        ""
+    } else {
+        " Until then the task keeps src, Cargo.toml and Cargo.lock claimed, so other tasks' edits to them queue."
+    };
     Some(format!(
         "The check passed but did not release, so the task stays open. To ship these inputs, call \
-         {finish}; otherwise keep editing and check again."
+         {finish}; otherwise keep editing and check again.{claims}"
     ))
 }
 
@@ -2121,5 +2131,19 @@ mod tests {
             false,
             &mine
         ));
+    }
+
+    #[test]
+    fn a_passed_rust_check_names_the_claims_it_keeps_and_a_ui_test_does_not() {
+        let kept = "keeps src, Cargo.toml and Cargo.lock claimed";
+        let follow = |check: &str| {
+            serde_json::json!({"pending":{"arguments":{"action":"check","check":check,
+                "expected_inputs_sha256":"ab"}}})
+        };
+        let rust = passed_check_next(&follow("test")).unwrap();
+        assert!(rust.contains(kept), "{rust}");
+        assert!(rust.contains("expected_inputs_sha256 ab"), "{rust}");
+        let ui = passed_check_next(&follow("ui_test")).unwrap();
+        assert!(!ui.contains(kept), "{ui}");
     }
 }

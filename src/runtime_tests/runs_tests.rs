@@ -1980,9 +1980,14 @@ async fn a_claim_wait_sends_the_refused_edit_and_reports_its_receipt() {
             if call["name"] == "file_edit" {
                 sent.push(call);
             } else {
-                assert_eq!(
-                    call["arguments"]["action"], "reservations",
-                    "no bare reserve"
+                // While the edit stays queued the wait also retries the reservation, which
+                // takes a claim freed meanwhile.
+                assert!(
+                    matches!(
+                        call["arguments"]["action"].as_str(),
+                        Some("reservations" | "reserve")
+                    ),
+                    "{call}"
                 );
             }
         }
