@@ -174,6 +174,34 @@ pub fn uncovered(root: &Path) -> Result<Vec<String>> {
     Ok(missing)
 }
 
+/// excluded_files reasons whose path live-files.json no longer lists, left behind by a rename or delete.
+pub fn stale_exclusions(root: &Path) -> Result<Vec<String>> {
+    let index = crate::read(&root.join(INDEX))?;
+    let live = crate::read(&root.join(LIVE_FILES))?;
+    let listed: Vec<&str> = array(&live, "files")?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    Ok(object(&index, "excluded_files")?
+        .keys()
+        .filter(|key| !listed.iter().any(|entry| live_entry_covers(entry, key)))
+        .cloned()
+        .collect())
+}
+
+/// Whether a live-files.json entry (an exact path or one `*` within a directory) covers a path.
+fn live_entry_covers(entry: &str, path: &str) -> bool {
+    match entry.split_once('*') {
+        None => entry == path,
+        Some((head, tail)) => {
+            path.len() >= head.len() + tail.len()
+                && path.starts_with(head)
+                && path.ends_with(tail)
+                && !path[head.len()..path.len() - tail.len()].contains('/')
+        }
+    }
+}
+
 struct Owner {
     file: String,
     config_path: Option<String>,
@@ -505,6 +533,16 @@ mod tests {
         assert!(
             missing.is_empty(),
             "A live file path: give it an owner or an excluded_files reason in config/configuration/settings-catalog.json, or drop it from live-files.json if the file was renamed or deleted. A value pointer: describe it in the owner's *.settings.json or exclude it with a reason. Uncovered: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn every_excluded_file_is_still_a_live_file() {
+        let Some(root) = checkout() else { return };
+        let stale = stale_exclusions(&root).unwrap();
+        assert!(
+            stale.is_empty(),
+            "Remove these excluded_files entries from config/configuration/settings-catalog.json; live-files.json no longer lists them: {stale:?}"
         );
     }
 
