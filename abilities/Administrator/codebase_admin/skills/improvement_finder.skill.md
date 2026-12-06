@@ -62,7 +62,7 @@ Write for a session with none of your context:
 - quote exact refusal or error text and job, release or commit IDs;
 - name files and functions, and say "near line N" (lines drift);
 - state what is verified and what is assumed; list unknowns as questions;
-- give the release lane (app `finish`, broker install plus operator publish,
+- give the release lane (app `finish`, broker install then `finish`,
   live file) and the checks that prove the fix;
 - record decisions the user already made, including rejected options.
 

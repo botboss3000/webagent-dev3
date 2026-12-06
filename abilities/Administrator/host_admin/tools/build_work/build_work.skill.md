@@ -23,7 +23,7 @@ is what each action takes besides `broker_id`.
 | `finish` | `expected_inputs_sha256`; when it answers `needs_decision` for checkout drift, send it again with `sync_decision` and the `expected_sync_digest` from that reply |
 | `decide` | `sync_decision` (synchronize, proceed, cancel), `expected_sync_digest`; only for a paused job |
 | `reconcile` | `job_id` (your own uncertain release), `reconcile` (adopt, mark_not_installed), `reason` |
-| `rebuild_checkout` | `request_id`, `expected_sync_digest` (the checkout drift digest a preflight reported) |
+| `rebuild_checkout` | `request_id`, `expected_sync_digest` (preflight's `checkout_drift.digest`, not its task `synchronization` digest) |
 | `wait` | `job_id`, or none to follow your queued claim request |
 | `cancel` | `job_id` |
 | `receipt` | `request_id` |
@@ -161,8 +161,14 @@ accepts it as the queue base while the checkout still conflicts), and
 rebuilds, restores or rolls back; backend recovery and a checkout you do not own stay
 with the local operator.
 
-When the checkout holds unpublished source of its own, `preflight` reports the drift and
-`rebuild_checkout` ships it as an ordinary release once you quote that digest. That is how
+A task that changes only broker files (`build-service/` and its tests and docs) is
+refused by `finish` until Host Admin `broker_install` installs its tree; after that,
+`finish` on the same task publishes it as host_service_deploy. Do not abandon it for
+an operator.
+
+When the checkout holds unpublished source of its own, `preflight` reports it as
+`checkout_drift` (digest and paths) and `rebuild_checkout` ships it as an ordinary
+release once you quote `checkout_drift.digest`. That is how
 a drifted checkout stops blocking your own release instead of being overwritten by it.
 
 Never abandon another writer's task unless the user asks you to clear it (administrator

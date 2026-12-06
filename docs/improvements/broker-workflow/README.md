@@ -36,7 +36,7 @@ this whole file before starting any one.
 
 ## 1. Every broker install needs a manual operator publish (s15.5)
 
-**Status:** open · **Category:** workflow inefficiency
+**Status:** done (2fbab27): after a Host Admin `broker_install`, an administrator session's `finish` on the same task publishes it as host_service_deploy; no operator step · **Category:** workflow inefficiency
 
 **Symptom.** After a successful `broker_install`, the next install is refused
 as `stale_tree` until a local operator copies the installed tree into the
@@ -75,7 +75,7 @@ writers' work).
 
 ## 2. `finish` with drift returns needs_decision but `decide` cannot answer it (s15.7)
 
-**Status:** open (workaround documented) · **Category:** tool failure
+**Status:** done (2fbab27): the `needs_decision` reply has `next` naming `finish` with `sync_decision`; `decide`'s refusal says the same · **Category:** tool failure
 
 **Symptom.** `build_work finish` on a task whose checkout has drifted returns
 `needs_decision` with an `expected_sync_digest`, but creates no paused job.
@@ -98,7 +98,7 @@ call that works, and that call succeeds.
 
 ## 3. Preflight hides the checkout-only digest `rebuild_checkout` needs (s15.6)
 
-**Status:** open · **Category:** tool failure (partial)
+**Status:** done (2fbab27): preflight reports `checkout_drift` (digest, total, paths) · **Category:** tool failure (partial)
 
 **Symptom.** `rebuild_checkout` requires `expected_sync_digest` of the
 checkout's own drift, but `preflight` inside a task reports only the task's
@@ -155,7 +155,7 @@ completes and the tree matches the inputs.
 
 ## 6. Notices show only the log tail (s15.8)
 
-**Status:** probably fixed by `ab0c207b`; verify only · **Category:** workflow
+**Status:** done: lint cut-off test added in 2fbab27; confirm the `Tests:` line on the next filtered test check · **Category:** workflow
 
 **Symptom.** Confirming one filtered test passed meant paging job status.
 

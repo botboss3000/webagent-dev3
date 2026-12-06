@@ -24,7 +24,7 @@ Release lane, Pitfalls.
 
 | Topic | Specs | Category | Status |
 | --- | --- | --- | --- |
-| [broker-workflow](broker-workflow/README.md) | 6 broker gaps (manual publish, drift decide, preflight digest, idle claims, partial rebuild, notice tail) | workflow / tool failure | open |
+| [broker-workflow](broker-workflow/README.md) | 6 broker gaps (manual publish, drift decide, preflight digest, idle claims, partial rebuild, notice tail) | workflow / tool failure | 1-3, 6 done; 4-5 open |
 | [build-warnings](build-warnings/spec.md) | Leftover clippy and 324 unused `axum::Json` warnings | code quality | open |
 | [flaky-press-browser-test](flaky-press-browser-test/spec.md) | `press.browser.test.mjs` intermittent failure | tests | open (diagnostic shipped) |
 | [deferred-features](deferred-features/spec.md) | Per-tool `tool.json` publish hints; unused web module finder | feature | deferred |

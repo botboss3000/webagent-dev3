@@ -22,9 +22,9 @@
   release itself if the test fails. `host_revert {"request_id"}` of a finished install
   restores the release it replaced. Add `"allow_stale_tree": true` only for a deliberate
   rollback the user asked for. Request it only when none of your jobs run or queue: a job
-  whose receipt changes during the restart fails the health test. An installed tree is not
-  in the checkout until a local operator publishes it, and the next install is refused as
-  stale until then: ask for that publish, abandon the task when they are ready, then wait.
+  whose receipt changes during the restart fails the health test. Once it is installed,
+  `build_work finish` on the same task publishes it (host_service_deploy, commit and claim
+  release included); do that before the next install, which is refused as stale until then.
 - `supervisor_update {}`: replace the host helper with the installed broker release's copy
   (after a broker_install that changed `host_helper.py`); the old copy comes back if the
   new one does not answer within 30 seconds.
