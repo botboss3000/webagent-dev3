@@ -2396,6 +2396,12 @@ class FailureFieldTests(unittest.TestCase):
   typed="error[E0308]: mismatched types\nerror: aborting due to 1 previous error\nerror: could not compile `x`\n"
   self.assertEqual(self.fields(typed)["failure_line"],"error[E0308]: mismatched types")
   self.assertEqual(self.fields("error: could not compile `x` due to previous error")["failure_line"],"error: could not compile `x` due to previous error")
+ def test_the_first_diagnostic_survives_a_trimmed_log(self):
+  first=fixtures.host.first_diagnostic
+  head=b"warning: unused\nerror: this loop never actually loops\n  --> src/b.rs:9:5\n"
+  self.assertEqual(first(head),"error: this loop never actually loops")
+  self.assertEqual(first(b"error[E0308]: mismatched types\n"),"error[E0308]: mismatched types")
+  self.assertIsNone(first(b"warning: x\nerror: could not compile `x`\nerror: aborting due to 1 previous error\n"))
  def test_compile_drift_and_authority_kinds(self):
   self.assertEqual(self.fields("error[E0432]: unresolved import `x`")["failure_kind"],"compile")
   self.assertEqual(self.fields("error: could not compile `webagent-v3` due to previous error")["failure_kind"],"compile")

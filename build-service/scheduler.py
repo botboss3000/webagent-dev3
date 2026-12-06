@@ -101,7 +101,9 @@ class Scheduler:
         try:value=self.store.get(key)
         except ValueError:value=self.store.begin(key,owner,item["task_id"],"scheduler-begin-"+key[:48])
         if value["owner"]!=owner:raise PermissionError("Logical task owner changed")
-        if "ownership_epoch"not in item:
+        # An orphan release retires the claims and raises the store epoch; the same owner's recover
+        # continues at that epoch, so the cached copy follows it (another owner was refused above).
+        if item.get("ownership_epoch")!=value["epoch"]and value["epoch"]>item.get("ownership_epoch",-1):
             item["ownership_epoch"]=value["epoch"];self.broker._save_work()
         return value
     def task_jobs(self,item):

@@ -192,6 +192,13 @@ class SchedulerBrokerTests(unittest.TestCase):
             with store.transaction()as db:db.execute("UPDATE tasks SET heartbeat=? WHERE id=?",(store.clock()-600,item["key"]))
             self.call(name,{"job_id":"progress-job"})
             self.assertGreater(store.get(item["key"])["heartbeat"],store.clock()-60,name)
+    def test_an_orphan_release_moves_the_cached_epoch_for_the_same_owner(self):
+        item=self.begin("orphan-epoch-task");self.write(item,"README.md","before\n")
+        store=self.broker.scheduler.store;before=item["ownership_epoch"]
+        store.retire(item["key"],"Fixture orphan release")
+        self.assertGreater(store.get(item["key"])["epoch"],before)
+        self.broker.scheduler.ensure(item,{"user_id":"codex-local"},self.workspace)
+        self.assertEqual(item["ownership_epoch"],store.get(item["key"])["epoch"])
     def test_unhealthy_release_is_not_committed(self):
         self.assertIn("not healthy",self.closeout("unhealthy-closeout-task",healthy=False))
     def test_changed_checkout_is_not_committed(self):

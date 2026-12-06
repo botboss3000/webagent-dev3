@@ -761,6 +761,13 @@ FAILURE_DRIFT_MARKERS=(
     "build inputs changed","changed before deployment","Checkout differs from the deployed release",
     "release snapshot changed","rebased release snapshot changed","Retained artifact changed","Retained engine")
 FAILURE_TEST_MARKERS=("panicked at","test result: FAILED","failures:","has overflowed its stack","fatal runtime error")
+def first_diagnostic(data):
+    """The first `error[E...]:` or `error: ...` line in command output, never cargo's closing summary."""
+    for raw in data.decode("utf-8","replace").splitlines():
+        line=raw.strip()
+        if re.match(r"error(\[[A-Z]+[0-9]+\])?: ",line)and not line.startswith(("error: could not compile","error: aborting due to")):
+            return line[:500]
+    return None
 FAILURE_COMPILE_MARKERS=("error[E","error: could not compile","error: linking with","error: linking")
 FAILURE_LINE_MARKERS=FAILURE_COMPILE_MARKERS+("panicked at","fatal runtime error","has overflowed its stack")
 FAILED_RELEASE_REOPEN="This task's last release failed and nothing was deployed. Reopen it with build_work action=reopen (expected_revision, expected_epoch and request_id from build_work status); it keeps your draft and claims. Use broker_id=new only for separate work."
@@ -1868,6 +1875,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         with subprocess.Popen(argv, cwd=self.source, env=env, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True) as proc:
             output = bytearray()
+            first_error = None
             observer = None
             scope = getattr(self.job_context, "observation_scope", None)
             job = getattr(self.job_context, "job", None)
@@ -1934,6 +1942,10 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                             else:
                                 output.extend(data)
                                 if len(output) > MAX_LOG:
+                                    # The first compiler or clippy diagnostic usually comes before the warnings
+                                    # that push it out of the kept tail; keep it for the failure line.
+                                    if first_error is None:
+                                        first_error = first_diagnostic(bytes(output[:-MAX_LOG]))
                                     del output[:-MAX_LOG]
                     elif proc.poll() is not None:
                         continue
@@ -1944,7 +1956,8 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 writer.join(timeout=5)
                 text = scrub(bytes(output).decode("utf-8", "replace"), self.secrets)
                 if code:
-                    error = RuntimeError("fixed private command failed" if private_raw else "fixed command failed: " + text)
+                    lead = first_error + "\n" if first_error and first_error not in text else ""
+                    error = RuntimeError("fixed private command failed" if private_raw else "fixed command failed: " + lead + text)
                     error.exit_code = code
                     raise error
                 return bytes(output).decode("utf-8", "strict") if private_raw else text
