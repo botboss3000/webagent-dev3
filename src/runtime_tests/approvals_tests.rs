@@ -814,7 +814,7 @@ async fn phase3_http_tier_tools_and_agent_disable_reject_stale_approval() {
         .await
         .unwrap();
     // Administrator abilities need an administrator caller, whatever the agent grants.
-    for (name, is_read) in [("file_read", true), ("file_write", false), ("shell", false)] {
+    for (name, _is_read) in [("file_read", true), ("file_write", false), ("shell", false)] {
         let decision =
             access.tool_decision_for_abilities(name, &["codebase_admin".into()], true, true);
         assert_eq!(decision.permission, access::Permission::Off, "{name}");

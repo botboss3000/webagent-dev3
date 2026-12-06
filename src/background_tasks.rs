@@ -1,5 +1,7 @@
 //! Root composition for the actual Engine background service and lifecycle.
+#[cfg(test)]
 use crate::tool_execution::Settings;
+#[cfg(test)]
 use crate::*;
 #[cfg(test)]
 use webagent_engine::runtime::background::owns;
@@ -7,9 +9,11 @@ use webagent_engine::runtime::background::owns;
 fn identity(rid: &str, call_id: &str) -> String {
     webagent_engine::runtime::background::fixture_task_identity(rid, call_id)
 }
+#[cfg(test)]
 pub(crate) async fn permitted(app: &App, task: &Value) -> Result<bool> {
     app.engine().background_permitted(task).await
 }
+#[cfg(test)]
 pub(crate) async fn dispatch_authorized(
     app: &App,
     sid: &str,
@@ -23,6 +27,7 @@ pub(crate) async fn dispatch_authorized(
         .background_dispatch_authorized(sid, rid, generation, pending_id, name, args)
         .await
 }
+#[cfg(test)]
 pub(crate) async fn submit(
     app: &App,
     sid: &str,
@@ -47,24 +52,15 @@ pub(crate) async fn submit(
         )
         .await
 }
-pub(crate) async fn control(
-    app: &App,
-    sid: &str,
-    _rid: &str,
-    name: &str,
-    args: &Value,
-    cancel: CancellationToken,
-) -> Result<Value> {
-    app.engine()
-        .background_control(sid, _rid, name, args, cancel)
-        .await
-}
+#[cfg(test)]
 pub(crate) async fn collect(app: &App, run: &mut Value) -> Result<bool> {
     app.engine().background_collect(run).await
 }
+#[cfg(test)]
 pub(crate) async fn service(app: App) {
     app.engine().background_service().await
 }
+#[cfg(test)]
 async fn service_with_hints(app: App, hints: tokio::sync::watch::Receiver<u64>) {
     app.engine().background_service_with_hints(hints).await
 }
@@ -295,6 +291,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
 /// Bound individual timer allocations, never the configured rescan interval.
 /// Intermediate chunks stay inside this future and cannot trigger durable scans.
 async fn wait_for_background_retry(milliseconds: u64) {

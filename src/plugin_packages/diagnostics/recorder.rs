@@ -1,9 +1,5 @@
 //! Fixed-admin bounded recording and archive reads; owner handles are borrowed.
-use crate::{
-    bridge,
-    config::{self, Config},
-    Error, SnapshotStore,
-};
+use crate::{bridge, config::Config, Error, SnapshotStore};
 use context_assembly::Prepared;
 use context_input::Request;
 use serde::Serialize;
@@ -807,7 +803,7 @@ pub async fn read<S: SnapshotStore>(
     recorder: Option<&Recorder<S>>,
     filter: Filter,
 ) -> Result<Value, Error> {
-    let Some(r) = recorder else {
+    let Some(_r) = recorder else {
         return Ok(json!({"enabled":false,"records":[]}));
     };
     for id in [&filter.run_id, &filter.session_id].into_iter().flatten() {
@@ -890,7 +886,7 @@ pub async fn context<S: SnapshotStore>(
             "Fixed admin account required".into(),
         ));
     }
-    let Some(r) = recorder else {
+    let Some(_r) = recorder else {
         return Err(Error(
             axum::http::StatusCode::NOT_FOUND,
             "Snapshot unavailable".into(),

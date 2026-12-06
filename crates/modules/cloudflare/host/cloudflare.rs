@@ -18,6 +18,7 @@ use webagent_native_tools::{Call, NativeHost};
 /// Tools this adapter runs; each has its folder under the ability.
 pub const TOOLS: &[&str] = rules::TOOLS;
 
+#[cfg(test)]
 /// Argument types of this family's tools, checked against their tool.json by the crate test.
 pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = &[
     webagent_abilities::argument_type!("cf_account", AccountArgs),
@@ -289,6 +290,10 @@ pub fn owns(name: &str) -> bool {
 }
 
 /// One argument set across the actions of a merged tool.
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AccountArgs {
@@ -299,6 +304,10 @@ struct AccountArgs {
     account_id: Option<String>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PagesReadArgs {
@@ -319,6 +328,10 @@ struct PagesReadArgs {
     per_page: Option<u64>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WorkersReadArgs {
@@ -335,6 +348,10 @@ struct WorkersReadArgs {
     script: Option<String>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ZoneReadArgs {
@@ -351,6 +368,10 @@ struct ZoneReadArgs {
     name: Option<String>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct KvReadArgs {
@@ -369,6 +390,10 @@ struct KvReadArgs {
     key: Option<String>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct D1ReadArgs {
@@ -385,6 +410,10 @@ struct D1ReadArgs {
     params: Option<Vec<Value>>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PagesWriteArgs {
@@ -413,6 +442,10 @@ struct PagesWriteArgs {
     vault_key: Option<String>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WorkersWriteArgs {
@@ -449,6 +482,10 @@ struct WorkersWriteArgs {
     vault_key: Option<String>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct KvWriteArgs {
@@ -469,6 +506,10 @@ struct KvWriteArgs {
     expiration_ttl: Option<u64>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct D1WriteArgs {
@@ -487,6 +528,10 @@ struct D1WriteArgs {
     params: Option<Vec<Value>>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct QueueWriteArgs {
@@ -503,6 +548,10 @@ struct QueueWriteArgs {
     body: Option<String>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PagesDeployArgs {
@@ -525,6 +574,10 @@ struct PagesDeployArgs {
     deployment_id: Option<String>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WorkersReleaseArgs {
@@ -547,6 +600,10 @@ struct WorkersReleaseArgs {
     percentage: Option<u64>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DnsWriteArgs {
@@ -575,6 +632,10 @@ struct DnsWriteArgs {
     confirm_name: Option<String>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PagesDeleteArgs {
@@ -593,6 +654,10 @@ struct PagesDeleteArgs {
     confirm_name: Option<String>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WorkersDeleteArgs {
@@ -615,6 +680,10 @@ struct WorkersDeleteArgs {
     confirm_name: Option<String>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StorageDeleteArgs {
@@ -3214,6 +3283,10 @@ struct WorkerCreateArgs {
     compatibility_date: Option<String>,
 }
 
+#[expect(
+    dead_code,
+    reason = "argument contract: deny_unknown_fields accepts what tool.json allows; the action reads only some fields"
+)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WorkerDeployArgs {

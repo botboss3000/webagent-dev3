@@ -6,13 +6,10 @@ use crate::{context_compaction, provider};
 #[cfg(test)]
 use anyhow::Result;
 #[cfg(test)]
-use serde_json::{json, Value};
-#[cfg(all(feature = "linked-context", not(test)))]
-pub use webagent_engine::context::assembly::prepare_incremental;
-pub use webagent_engine::context::assembly::{
-    compaction_error, failure_code, model_metadata, pinned_instructions, Envelope, Failure,
-    Prepared,
-};
+use serde_json::json;
+#[cfg(test)]
+pub use webagent_engine::context::assembly::{failure_code, model_metadata};
+pub use webagent_engine::context::assembly::{pinned_instructions, Prepared};
 
 #[cfg(test)]
 /// Preserve the existing test/diagnostics convenience path with fresh disposable accounting.

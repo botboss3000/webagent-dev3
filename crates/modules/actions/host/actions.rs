@@ -53,10 +53,6 @@ pub(crate) async fn finish(
 pub(crate) async fn reconcile(app: &App, run: &Value, action: &Value) -> Result<Option<Value>> {
     reconcile_on(&app.store, run, action).await
 }
-#[cfg(test)]
-pub(crate) async fn interrupt_run(app: &App, run: &Value) -> Result<()> {
-    interrupt_run_on(&app.store, run).await
-}
 /// Status of action `id` for the run's requester, reconciled when unsettled; `null` when it
 /// is absent, foreign or its tool is no longer allowed in this session.
 pub(crate) async fn lookup(app: &App, run: &Value, id: &str) -> Result<Value> {

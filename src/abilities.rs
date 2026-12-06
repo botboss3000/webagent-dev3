@@ -5,9 +5,7 @@ use std::path::PathBuf;
 #[derive(Clone)]
 pub(crate) struct NativeHost;
 pub(crate) type Catalog = webagent_abilities::Catalog<NativeHost>;
-pub(crate) use webagent_abilities::{
-    near_word, public_context, search_words, AbilityContext, AbilityInclusion, SkillInclusion,
-};
+pub(crate) use webagent_abilities::{near_word, public_context, search_words};
 /// The folder holding the shipped abilities of a desktop install (`V3_ABILITIES_ROOT` is
 /// its `abilities/`), only in the desktop process role.
 fn desktop_base() -> Option<PathBuf> {

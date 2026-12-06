@@ -8,12 +8,6 @@ pub(crate) struct SessionSearchArgs {
     limit: Option<usize>,
     continuation: Option<String>,
 }
-pub(crate) async fn session_search_api(
-    State(app): State<App>,
-    Query(args): Query<SessionSearchArgs>,
-) -> Api {
-    session_search_scoped(app, args, None).await
-}
 pub(crate) async fn session_search_scoped(
     app: App,
     args: SessionSearchArgs,
@@ -74,7 +68,7 @@ pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionL
         "archived" => true,
         _ => return Err(bad("Invalid session status")),
     };
-    let mut list = app.store.ordered_visible_sessions_status(archived).await?;
+    let list = app.store.ordered_visible_sessions_status(archived).await?;
     let actor = crate::shared_chat::actor(&app);
     let mut allowed = Vec::new();
     for row in list {
@@ -502,6 +496,7 @@ pub(crate) enum SnapshotView {
 /// Messages a delta snapshot always resends in full, because recent ones can still change
 /// in place (admission status, decorations) without a new sequence number.
 const SNAPSHOT_RECENT: i64 = 50;
+#[cfg(test)]
 /// The full conversation snapshot.
 pub(crate) async fn snapshot(state: State<App>, path: Path<String>) -> Api {
     snapshot_query(state, path, Query(SnapshotArgs::default())).await

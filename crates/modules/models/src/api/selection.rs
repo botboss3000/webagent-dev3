@@ -1,13 +1,10 @@
 //! Models endpoint policy and mutations. Root supplies authenticated identity and route extraction.
 use super::{Api, ApiError};
-use crate::account_catalog::Preferences;
-use crate::platform_catalog::{Entry, Mutation};
 use crate::{model_selection::Catalog, runtime::Runtime, storage::RuntimeStorage};
 use axum::{http::StatusCode, Json};
-use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
-use webagent_access::{Principal, Relationship};
+use webagent_access::Principal;
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApiKey {

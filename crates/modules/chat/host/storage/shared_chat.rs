@@ -29,6 +29,7 @@ impl Store {
     pub async fn shared_participants(&self, sid: &str) -> Result<Vec<Value>> {
         self.directory_repository().participants(sid).await
     }
+    #[cfg(test)]
     pub async fn shared_join(&self, sid: &str, user: &str) -> Result<bool> {
         if let Some(directory) = self.directory_repository().directory(sid).await? {
             self.refuse_test_mix(directory["owner_id"].as_str().unwrap_or(""), user)

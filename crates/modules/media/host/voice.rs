@@ -96,7 +96,7 @@ struct Slot;
 impl Slot {
     fn take(max: usize) -> Option<Self> {
         OPEN_DICTATIONS
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |open| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |open| {
                 (open < max).then_some(open + 1)
             })
             .ok()
@@ -118,6 +118,7 @@ enum Role {
 }
 
 impl Role {
+    #[cfg(not(test))]
     fn name(self) -> &'static str {
         match self {
             Role::Dictation => "dictation",

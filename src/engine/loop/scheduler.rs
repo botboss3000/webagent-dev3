@@ -1,6 +1,7 @@
 //! Root role composition only; Engine owns claims, execution and supervision.
 use super::*;
 use crate::engine_runtime::Engine;
+#[cfg(test)]
 pub(crate) async fn requeue_auto_approval(app: &App, id: &str) -> Result<()> {
     Engine::requeue_auto_approval(&app.engine(), id)
         .await

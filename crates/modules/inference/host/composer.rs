@@ -12,7 +12,6 @@
 //! and the display name through the profile update. Nothing else writes.
 //! `GET /config/settings` lists every setting a page can change with its current value and
 //! revision, for the settings pages' rows; each row saves through `apply`.
-use std::path::Path as FilePath;
 
 use axum::extract::{Extension, Path, Query};
 use axum::http::StatusCode;

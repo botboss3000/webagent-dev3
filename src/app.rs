@@ -421,9 +421,6 @@ fn required<'a>(body: &'a Value, name: &str, max: usize) -> std::result::Result<
     }
     Ok(s)
 }
-async fn assembled_instructions(store: &Store) -> Result<String> {
-    assembled_agent_instructions(store, "shared_default").await
-}
 async fn assembled_agent_instructions(store: &Store, agent_id: &str) -> Result<String> {
     context_assembly::pinned_instructions(
         provider::DEFAULT_INSTRUCTIONS,
@@ -435,24 +432,12 @@ fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
     webagent_engine::runtime::failure::model_failure(run, error)
 }
 // Diagnostic ownership comes from the caller's Store, never model/run arguments.
-fn trusted_model_failure(
-    store: &Store,
-    run: &mut Value,
-    error: &anyhow::Error,
-    role: Option<model_selection::ModelRole>,
-) -> Result<()> {
-    webagent_engine::runtime::failure::trusted_model_failure(
-        &diagnostics::EngineModelDiagnostics,
-        store,
-        run,
-        error,
-        role,
-    )
-}
 // System calls have their own pinned cursor. Failover must never rewrite the chat role.
+#[cfg(test)]
 fn system_dispatch_run(run: &Value) -> Result<Value> {
     webagent_engine::runtime::failure::system_dispatch_run(run)
 }
+#[cfg(test)]
 fn system_model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
     webagent_engine::runtime::failure::system_model_failure(run, error)
 }
@@ -474,6 +459,7 @@ fn system_summary_input(
     )?;
     Ok(input)
 }
+#[cfg(test)]
 /// Validate the complete summary envelope, including current instructions, against the System model and workflow byte ceilings.
 fn validate_system_summary_input(
     context: &loop_runtime::Context,
@@ -741,10 +727,6 @@ impl App {
         self.models_runtime()
             .tokens_for(selection, run, &ModelSessionAuthority(&self.store))
             .await
-    }
-
-    pub(crate) async fn tokens_at(&self, owner: &str, reference: &str) -> Result<Value> {
-        self.models_runtime().tokens_at(owner, reference).await
     }
 }
 // Exit fixed offline smoke before state initialization; otherwise initialize the selected role at the shared v3 root.

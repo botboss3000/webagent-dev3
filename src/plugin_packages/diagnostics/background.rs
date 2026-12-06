@@ -1,7 +1,7 @@
 //! Browser reports are untrusted operational observations, never runtime authority.
 use crate::{
     bridge,
-    recorder::{self, permits, scope, settings, Recorder},
+    recorder::{permits, scope, settings, Recorder},
     Error, SnapshotStore,
 };
 use serde_json::{json, Value};

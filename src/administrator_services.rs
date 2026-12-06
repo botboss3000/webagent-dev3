@@ -6,7 +6,6 @@ use crate::tools::administrator::Host;
 use crate::App;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use webagent_accounts_host::AccountsStore;
 
 /// Run `pass` for every user every `period` until the application stops.
 async fn every_user(app: App, period: Duration, pass: Pass) {

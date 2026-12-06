@@ -25,10 +25,6 @@ pub(crate) fn published_root() -> Option<PathBuf> {
 fn published_root_at(ui: &std::path::Path) -> Result<PathBuf> {
     webagent_configuration::prompts::published_root_at(ui)
 }
-/// Explicit call snapshots and configured publication are authoritative; only an unconfigured installation uses packaged defaults.
-fn default_source(source: Option<&std::path::Path>) -> Result<Option<PathBuf>> {
-    webagent_configuration::prompts::default_source(source)
-}
 
 /// Main Chat guidance semantics are Chat-owned; the host supplies the installed defaults directory.
 pub(crate) fn main_chat_prompts(root: &std::path::Path) -> Result<Value> {

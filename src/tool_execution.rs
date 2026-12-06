@@ -1,10 +1,11 @@
 //! Root Action/read-classification composition for Engine-owned settings and one shared limiter.
 use anyhow::Result;
 use serde_json::Value;
+#[cfg(test)]
 use tokio_util::sync::CancellationToken;
-pub use webagent_engine::tools::execution::{
-    background_capable, concurrent_capable, max_supported_concurrency, Permit,
-};
+#[cfg(test)]
+pub use webagent_engine::tools::execution::Permit;
+pub use webagent_engine::tools::execution::{background_capable, max_supported_concurrency};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NativeActions;
 impl webagent_engine::tools::execution::ActionCatalog for NativeActions {
@@ -29,6 +30,7 @@ pub fn advanced_policies(name: &str) -> Value {
 pub fn resolve(value: &Value, name: &str) -> Result<Settings> {
     webagent_engine::tools::execution::resolve::<NativeActions>(value, name)
 }
+#[cfg(test)]
 pub async fn acquire(
     scope: &std::path::Path,
     user: &str,
@@ -38,20 +40,6 @@ pub async fn acquire(
     cancel: &CancellationToken,
 ) -> Result<Permit> {
     webagent_engine::tools::execution::acquire(scope, user, agent, name, settings, cancel).await
-}
-pub async fn acquire_with_budget(
-    scope: &std::path::Path,
-    user: &str,
-    agent: &str,
-    name: &str,
-    settings: &Settings,
-    cancel: &CancellationToken,
-    max_total: usize,
-) -> Result<Permit> {
-    webagent_engine::tools::execution::acquire_with_budget(
-        scope, user, agent, name, settings, cancel, max_total,
-    )
-    .await
 }
 #[cfg(test)]
 mod tests {

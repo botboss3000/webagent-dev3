@@ -72,7 +72,13 @@ async fn list_in(
 pub(crate) enum TaskGate {
     Pass,
     /// It filed the unfiled requests (this revision) and the call goes ahead.
-    Filed(u64),
+    Filed(
+        #[cfg_attr(
+            not(test),
+            expect(dead_code, reason = "the revision is asserted by tests only")
+        )]
+        u64,
+    ),
 }
 
 /// Whether stored user messages become task gate requests: on in the app. Runtime test

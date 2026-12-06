@@ -5,8 +5,7 @@
 //! origin or a Docker command.
 use super::failure::{boundary, request, Code, Delivery, Failure, Stage};
 use crate::{
-    ability_controls, access, live_tool_decision, session_agent_id, session_mode, task_progress,
-    tools, App,
+    ability_controls, access, live_tool_decision, session_agent_id, session_mode, tools, App,
 };
 use anyhow::{bail, Result};
 use serde_json::{json, Value};

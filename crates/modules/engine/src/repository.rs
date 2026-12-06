@@ -181,9 +181,6 @@ impl<
             usage,
         }
     }
-    pub(crate) fn current_user_id(&self) -> &str {
-        self.records.current_user_id()
-    }
     pub async fn read_run(&self, rid: &str) -> Result<Option<Value>> {
         let mut tx = self.pool.begin().await?;
         let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")

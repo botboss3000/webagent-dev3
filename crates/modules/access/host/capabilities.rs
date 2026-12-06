@@ -1,7 +1,7 @@
 //! The root resolves existing agent pools; Access owns capability authority and persistence.
 pub use crate::access::capabilities::*;
 #[cfg(test)]
-use crate::access::{self, Permission, Relationship};
+use crate::access::{self, Permission};
 use crate::store::Store;
 use anyhow::Result;
 #[cfg(test)]

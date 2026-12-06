@@ -9,11 +9,8 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::{
     future::Future,
-    path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    path::PathBuf,
+    sync::{atomic::AtomicBool, Arc},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{Mutex, RwLock};
@@ -93,7 +90,7 @@ pub struct Runtime<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: 
 }
 impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtime<C, A, P> {
     pub fn repository(&self) -> Repository<'_, C> {
-        Repository::new(&self.root, &self.user_pool, &self.owner, &self.storage)
+        Repository::new(&self.user_pool, &self.storage)
     }
     pub(crate) fn model_repository(&self) -> ModelRepository<'_, C> {
         ModelRepository::new(

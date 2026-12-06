@@ -5,20 +5,16 @@ use crate::context::{
     accounting as context_accounting, assembly as context_assembly,
     compaction as context_compaction, input as context_input,
 };
-use crate::{defaults as live_assets, digest};
+use crate::defaults as live_assets;
 use crate::{status, uuid};
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+#[cfg(not(feature = "live-context"))]
 use sha2::Digest;
 use std::collections::BTreeMap;
 use std::sync::{Mutex as StdMutex, OnceLock};
-use std::{
-    io::Write,
-    path::PathBuf,
-    sync::{atomic::Ordering, Arc},
-    time::Duration,
-};
+use std::{io::Write, path::PathBuf, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 pub const CONTEXT: &str = "context-assembly";
 pub const BACKGROUND: &str = "background-dispatch";
@@ -461,6 +457,7 @@ pub fn catalog() -> Result<Arc<Catalog>> {
     }
 }
 /// Runtime dependency graphs are independent of process hierarchy and compilation dependencies.
+#[cfg(test)]
 fn validate_graph(entries: &BTreeMap<String, Descriptor>) -> Result<()> {
     validate_graph_with_withdrawals(entries, &Default::default())
 }
@@ -601,6 +598,7 @@ static PURE_FAILURE_UNTIL: OnceLock<StdMutex<BTreeMap<(PathBuf, String), std::ti
     OnceLock::new();
 /// The latest failed component and its bounded cause, so a paused run can name it.
 static LAST_FAILURE: OnceLock<StdMutex<Option<(String, String)>>> = OnceLock::new();
+#[cfg(any(feature = "live-context", test))]
 /// Log a component failure and keep its cause; the cooldown that follows otherwise hides it.
 fn note_failure(id: &str, error: &anyhow::Error) {
     let cause: String = format!("{error:#}").chars().take(300).collect();
@@ -622,6 +620,7 @@ pub fn last_failure() -> Option<(String, String)> {
 pub fn working_component(id: &str) -> bool {
     WORKING_COMPONENTS.contains(&id)
 }
+#[cfg(any(feature = "live-context", test))]
 /// A malformed reply or failed IPC must not immediately restart the same work.
 fn record_pure_failure(root: &std::path::Path, id: &str) {
     if !matches!(id, ASSETS | CAPABILITY | PROJECTION) {
@@ -654,6 +653,7 @@ enum Availability {
     /// Missing, disabled or a requirement is: only an administrator can restore it.
     Unusable,
 }
+#[cfg(feature = "live-context")]
 /// Cool the context component after one failed call. A cancelled call is not a component
 /// failure: its run is stopping, restarting or losing its lease, and unrelated runs must not
 /// pause for it.
@@ -722,10 +722,6 @@ fn availability_of(root: &std::path::Path, id: &str) -> Availability {
         (Ok(controls), Ok(catalog)) => availability(&catalog, &controls, root, id),
         _ => Availability::Unusable,
     }
-}
-/// Include transient failures throughout the validated runtime dependency closure.
-fn runtime_available(c: &Catalog, controls: &Controls, root: &std::path::Path, id: &str) -> bool {
-    availability(c, controls, root, id) == Availability::Usable
 }
 /// Require every model-loop component, with no fallback on removal or cooldown.
 pub fn available(root: &std::path::Path) -> bool {
@@ -1655,7 +1651,9 @@ pub async fn context_smoke() -> Result<Value> {
     }
     Ok(result)
 }
-/// A generation owns one isolated reusable service and a bounded request gate.
+/// A generation owns one isolated reusable service and a bounded request gate. Linked builds
+/// only construct it for the smoke checks, so its connection fields are read in live builds.
+#[cfg_attr(not(feature = "live-context"), allow(dead_code))]
 struct Service {
     connection: tokio::sync::Mutex<
         Option<(
@@ -1678,11 +1676,13 @@ struct Service {
 }
 /// Marks the pipe suspect when a request was written but its call future was dropped before
 /// the reply was read.
+#[cfg(any(feature = "live-context", test))]
 struct SuspectGuard<'a> {
     flag: &'a std::sync::atomic::AtomicBool,
     wrote: &'a std::sync::atomic::AtomicBool,
     clean: bool,
 }
+#[cfg(any(feature = "live-context", test))]
 impl Drop for SuspectGuard<'_> {
     fn drop(&mut self) {
         if !self.clean && self.wrote.load(std::sync::atomic::Ordering::Acquire) {
@@ -1692,6 +1692,7 @@ impl Drop for SuspectGuard<'_> {
 }
 type Services = BTreeMap<String, Arc<Service>>;
 static SERVICES: OnceLock<StdMutex<Services>> = OnceLock::new();
+#[cfg(any(feature = "live-context", test))]
 /// Retain admitted generation references; retire unused old processes on catalog changes.
 fn service(c: &Catalog, d: &Descriptor) -> Result<Arc<Service>> {
     let key = crate::digest(&serde_json::to_value(d)?);
@@ -1782,6 +1783,7 @@ impl Service {
     /// load or a closed pipe clears the same way, and no other run should pause for it. A call
     /// future dropped from outside marks the pipe suspect, so the next call never reads the
     /// reply that outlived it.
+    #[cfg(any(feature = "live-context", test))]
     async fn call<T: serde::Serialize>(
         &self,
         run_key: &str,
@@ -1926,6 +1928,7 @@ impl Service {
         }
     }
 }
+#[cfg(any(feature = "live-context", test))]
 /// Failures that a fresh connection and one retry can clear. Fixed host limits and an explicit
 /// cancellation repeat, so they are not retried.
 fn transient_call_error(error: &anyhow::Error) -> bool {
@@ -1937,6 +1940,7 @@ fn transient_call_error(error: &anyhow::Error) -> bool {
     let text = format!("{error:#}");
     !FIXED.iter().any(|fixed| text.starts_with(fixed))
 }
+#[cfg(any(feature = "live-context", test))]
 /// Decode a closed response envelope before any typed contract result is accepted.
 fn decode_pure_response<R: serde::de::DeserializeOwned>(
     response: &Value,
@@ -1955,6 +1959,7 @@ fn decode_pure_response<R: serde::de::DeserializeOwned>(
     }
     Ok(serde_json::from_value(response[field].clone())?)
 }
+#[cfg(any(feature = "live-context", test))]
 /// Bind the typed response to its complete host-owned input before exposing it.
 fn checked_pure_response<T, R: serde::de::DeserializeOwned>(
     input: &T,
@@ -2106,7 +2111,7 @@ pub async fn provider_project(
 /// Invoke the registered planner and verify its safety contract before host-owned effects.
 pub async fn background_plan(
     root: &std::path::Path,
-    stop: &CancellationToken,
+    #[cfg_attr(not(feature = "live-context"), allow(unused_variables))] stop: &CancellationToken,
     input: &webagent_background_contracts::Request,
 ) -> Result<webagent_background_contracts::Plan> {
     webagent_background_contracts::validate_request(input)?;
@@ -2175,6 +2180,7 @@ pub async fn release_run(run_key: &str) {
         let _ = service.release(run_key).await;
     }
 }
+#[cfg(any(feature = "live-context", test))]
 /// Independently enforce the contract; service reports cannot authorize oversized requests or unsafe folding.
 fn validated<'a>(
     request: context_input::Request<'a>,
@@ -2327,7 +2333,7 @@ pub async fn tool_results_plan(
 /// Pin the validated generation before IO and keep borrowed durable inputs at the host.
 pub async fn prepare<'a>(
     root: &std::path::Path,
-    run: &Value,
+    #[cfg_attr(not(feature = "live-context"), allow(unused_variables))] run: &Value,
     request: context_input::Request<'a>,
     state: &mut context_accounting::ContextAccounting,
     cancel: &tokio_util::sync::CancellationToken,

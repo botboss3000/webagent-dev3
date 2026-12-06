@@ -5,11 +5,11 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
 };
 struct Fixture {
-    root: tempfile::TempDir,
+    _root: tempfile::TempDir,
     pool: SqlitePool,
     agent: SqlitePool,
     reconcile_error: AtomicBool,
@@ -36,7 +36,7 @@ impl Fixture {
             .await
             .unwrap();
         let f = Self {
-            root,
+            _root: root,
             pool,
             agent,
             reconcile_error: AtomicBool::new(false),
@@ -49,7 +49,7 @@ impl Fixture {
         f
     }
     fn repo(&self) -> Repository<'_, Self> {
-        Repository::new(self.root.path(), &self.pool, "owner", self)
+        Repository::new(&self.pool, self)
     }
     async fn put(&self, key: &str, value: &Value) {
         sqlx::query(
@@ -266,7 +266,7 @@ mod independent_runtime_io {
     use std::{
         collections::{BTreeMap, BTreeSet},
         future::Future,
-        path::{Path, PathBuf},
+        path::PathBuf,
         sync::{
             atomic::{AtomicBool, AtomicU64, Ordering},
             Arc, Mutex as SyncMutex,

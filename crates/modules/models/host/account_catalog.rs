@@ -1,12 +1,16 @@
 //! Root composition delegates Models domain and persistence to its independently compiled package.
 use crate::store::Store;
 use anyhow::Result;
-use serde_json::{json, Value};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::Value;
+#[cfg(test)]
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 use webagent_accounts_host::AccountsStore;
 pub use webagent_models::account_catalog::*;
 impl Store {
+    #[cfg(test)]
     pub async fn save_account_model_preferences(
         &self,
         user: &str,
@@ -16,14 +20,17 @@ impl Store {
             .save_account_model_preferences(user, input)
             .await
     }
+    #[cfg(test)]
     pub async fn account_model_choices(&self, user: &str) -> Result<Value> {
         self.models_repository().account_model_choices(user).await
     }
+    #[cfg(test)]
     pub async fn account_model_preferences(&self, user: &str) -> Result<Preferences> {
         self.models_repository()
             .account_model_preferences(user)
             .await
     }
+    #[cfg(test)]
     pub async fn resolve_account_model_source(
         &self,
         user: &str,
@@ -33,11 +40,13 @@ impl Store {
             .resolve_account_model_source(user, source)
             .await
     }
+    #[cfg(test)]
     pub async fn delete_byo_entry(&self, user: &str, source_id: &str) -> Result<Value> {
         self.models_repository()
             .delete_byo_entry(user, source_id)
             .await
     }
+    #[cfg(test)]
     pub async fn adopt_byo_source(
         &self,
         user: &str,
@@ -57,6 +66,7 @@ impl Store {
             .seed_new_agent_default(user, agent)
             .await
     }
+    #[cfg(test)]
     pub async fn agent_model_adoptions(&self, user: &str, agent: &str) -> Result<Value> {
         self.for_agent(agent)
             .await?
@@ -76,6 +86,7 @@ impl Store {
             .platform_dispatch_tokens(user, agent, pin)
             .await
     }
+    #[cfg(test)]
     pub(crate) async fn pin_platform_source(
         &self,
         user: &str,

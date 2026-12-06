@@ -3,7 +3,7 @@
 //! field the host would otherwise trust.
 use anyhow::{anyhow, bail, Result};
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use webagent_configuration::digest;
 
 /// A caller-chosen idempotency key: 1–80 ASCII letters, digits, `_` or `-`.
@@ -18,17 +18,6 @@ pub fn request_id(args: &Value) -> Result<&str> {
         bail!("Canonical bounded request_id required");
     }
     Ok(value)
-}
-
-/// Copy the keys of `object` named in `keys` into a new object.
-fn pick(object: &Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
-    let mut picked = Map::new();
-    for key in keys {
-        if let Some(value) = object.get(*key) {
-            picked.insert((*key).into(), value.clone());
-        }
-    }
-    picked
 }
 
 /// The source-relative path of a `file_edit`/`file_write` that enters an owned broker

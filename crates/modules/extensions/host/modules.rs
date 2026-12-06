@@ -447,9 +447,6 @@ fn write_health(
     forget_available();
     Ok(())
 }
-pub(crate) async fn binding_lease(app: &App, run: &Value) -> Result<Option<File>> {
-    binding_lease_store(&app.store, run).await
-}
 pub(crate) async fn binding_lease_store(store: &Store, run: &Value) -> Result<Option<File>> {
     if run["module_binding"].is_null() {
         return Ok(None);

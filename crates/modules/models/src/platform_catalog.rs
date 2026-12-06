@@ -332,10 +332,6 @@ pub enum Mutation {
     Draft { entries: BTreeMap<String, Entry> },
     Publish { rollback: Option<u64> },
 }
-#[cfg(test)]
-mod persistence_tests {
-    use super::*;
-}
 
 /// The fixed credential generation of keyless local entries.
 const LOCAL_GENERATION: &str = "local";
@@ -664,8 +660,4 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             .await?;
         Ok(Some(secret))
     }
-}
-#[cfg(test)]
-mod credential_tests {
-    use super::*;
 }

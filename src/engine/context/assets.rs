@@ -1,15 +1,18 @@
 //! Root compatibility for Engine-owned Context asset assembly and permanent selection staging.
 use crate::*;
-use webagent_assets_contracts::{Operation, State};
+#[cfg(test)]
+use webagent_assets_contracts::Operation;
+#[cfg(test)]
+use webagent_assets_contracts::State;
+#[cfg(test)]
 use webagent_capability_contracts::{Guidance, PreparedCapability};
-pub use webagent_engine::context::assets::{record_tool_operation, Working};
+#[cfg(test)]
+pub use webagent_engine::context::assets::record_tool_operation;
+#[cfg(test)]
+pub use webagent_engine::context::assets::Working;
+#[cfg(test)]
 use webagent_provider_contracts::ProfileV1;
-pub(crate) fn catalog(app: &App) -> Result<crate::abilities::Catalog> {
-    app.engine().asset_catalog()
-}
-pub(crate) fn source_fence(app: &App) -> Result<String> {
-    app.engine().source_fence()
-}
+#[cfg(test)]
 pub(crate) async fn hydrate(app: &App, run: &mut Value) -> Result<State> {
     app.engine().hydrate_context(run).await
 }
@@ -36,6 +39,7 @@ pub(crate) async fn fingerprint(
         )
         .await
 }
+#[cfg(test)]
 pub(crate) async fn prepare_capability(
     app: &App,
     run: &Value,
@@ -49,6 +53,7 @@ pub(crate) async fn prepare_capability(
         .prepare_capability(run, schemas, guidance, menu, sourcefingerprint, cancel)
         .await
 }
+#[cfg(test)]
 pub(crate) async fn project(
     app: &App,
     run: &mut Value,

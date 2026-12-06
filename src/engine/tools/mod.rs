@@ -41,8 +41,10 @@ pub(crate) mod failure;
 #[path = "../../../crates/modules/abilities/host/web_search.rs"]
 pub(crate) mod web_search;
 #[cfg(test)]
+pub(crate) use dispatch::call;
+pub(crate) use dispatch::call_foreground;
+#[cfg(test)]
 pub(crate) use dispatch::call_raw;
-pub(crate) use dispatch::{call, call_foreground};
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 /// A tool's repeat policy: reads are never repeat-guarded; a write uses its `<tool>.tool.json`

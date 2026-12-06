@@ -49,7 +49,7 @@ impl<
         if app.active.lock().await.contains_key(id) {
             return Ok(None);
         }
-        let mut run = app.run(id).await?;
+        let run = app.run(id).await?;
         if status(&run) != "waiting_approval" {
             return Ok(None);
         }

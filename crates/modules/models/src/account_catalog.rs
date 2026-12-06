@@ -341,15 +341,6 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         Ok(json!({"entry_id":source_id,"agents":agents}))
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-}
-
-#[cfg(test)]
-mod source_tests {
-    use super::*;
-}
 
 /// Typed adoption input. Upstream/provider/credential data never comes from this request.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -667,10 +658,6 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         Ok(result)
     }
 }
-#[cfg(test)]
-mod adoption_tests {
-    use super::*;
-}
 
 /// Private admission snapshot. Serializable for encrypted run storage, never an
 /// account response; it pins metadata and credential generation without secrets.
@@ -876,9 +863,4 @@ pub fn drop_local_sources(
             next.platform_sources.remove(&id);
         }
     }
-}
-
-#[cfg(test)]
-mod platform_pin_tests {
-    use super::*;
 }

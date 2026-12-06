@@ -1,9 +1,11 @@
 //! Application-wide records for who people are, what their tier permits, and
 //! which agents they may use. Conversations themselves belong to user storage.
-use crate::access::{AccountStatus, Relationship, Role, Tier};
+use crate::access::{AccountStatus, Relationship, Tier};
 use crate::store::Store;
 use anyhow::Result;
-use serde_json::{json, Value};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::Value;
 #[cfg(test)]
 use webagent_accounts_host::AccountsStore;
 
@@ -713,9 +715,6 @@ impl Store {
     pub(crate) fn access_policy_path(&self) -> std::path::PathBuf {
         self.access_repository().access_policy_path()
     }
-    pub(crate) fn policy_lock(&self) -> Result<std::fs::File> {
-        self.access_repository().policy_lock()
-    }
     pub(crate) fn read_access_policy(&self) -> Result<Value> {
         self.access_repository().read_access_policy()
     }
@@ -725,6 +724,7 @@ impl Store {
     pub(crate) async fn init_policy_tiers(&self) -> Result<()> {
         self.access_repository().init_policy_tiers().await
     }
+    #[cfg(test)]
     pub(crate) fn write_access_policy(&self, value: &Value) -> Result<()> {
         self.access_repository().write_access_policy(value)
     }

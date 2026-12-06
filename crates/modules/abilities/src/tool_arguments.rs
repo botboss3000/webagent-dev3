@@ -9,7 +9,6 @@
 use crate::tool_definitions;
 use anyhow::{anyhow, Result};
 use serde::de::DeserializeOwned;
-use serde::Deserialize;
 use serde_json::{Map, Value};
 
 /// Reads checked arguments into `T`, naming the tool in a failure.
@@ -147,7 +146,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[derive(Debug, Deserialize)]
+    #[derive(Debug, serde::Deserialize)]
     #[allow(dead_code)]
     #[serde(deny_unknown_fields)]
     struct Probe {

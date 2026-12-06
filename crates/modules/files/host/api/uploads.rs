@@ -3,7 +3,7 @@
 //! gate, the Storage document/event primitives and the media lane used for image descriptions.
 use super::*;
 use webagent_files::uploads::{self as files, Rejected, UploadInput};
-pub(crate) use webagent_files::uploads::{allowed_media, metadata, AttachmentLimits};
+pub(crate) use webagent_files::uploads::{metadata, AttachmentLimits};
 use webagent_files::{
     agent_quota_key, attachment_key, message_files_key, reply_files_key, QUOTA_KEY,
 };

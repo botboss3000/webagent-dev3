@@ -22,7 +22,7 @@ use crate::{
 };
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 use webagent_access as access;
 use webagent_models::compaction::ModelSummarizer;
@@ -1841,7 +1841,7 @@ impl<
             }
             return Ok(std::ops::ControlFlow::Continue(None));
         }
-        let (mode_revision, mut visibility, ability_state) = app
+        let (mode_revision, visibility, ability_state) = app
             .ability_controls_for(
                 &sid,
                 run["requester_user_id"]
@@ -2429,7 +2429,7 @@ impl<
             }
             return Ok(std::ops::ControlFlow::Break(()));
         }
-        let mut held = None;
+        let held;
         match result {
             Ok(value) => {
                 if matches!(name.as_str(), "file_edit" | "file_write") {

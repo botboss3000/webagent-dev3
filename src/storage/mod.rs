@@ -31,6 +31,7 @@ pub(crate) mod session;
 mod session_messaging;
 #[path = "../../crates/modules/chat/host/storage/task_list.rs"]
 mod task_list;
+#[cfg(test)]
 pub(crate) use task_list::RECORD_MESSAGE_REQUESTS;
 pub(crate) use webagent_notifications as notifications;
 #[path = "../../crates/modules/actions/host/storage.rs"]
@@ -1605,11 +1606,13 @@ impl Store {
     }
     // Take temporary ownership of queued work in one transaction. A new
     // generation, lease epoch, and revision fence out a previous loop worker.
+    #[cfg(test)]
     pub async fn claim_run(&self, run: &mut Value, owner: &str, generation: &str) -> Result<bool> {
         self.engine_repository()
             .claim_run(run, owner, generation)
             .await
     }
+    #[cfg(test)]
     /// Reserve the SQLite writer before checking ownership so queue commits cannot stale the renewal snapshot.
     pub async fn renew_run_lease(
         &self,
@@ -1716,9 +1719,11 @@ impl Store {
     }
     // Validate and mark accepted commands as seen. The queued run remains the
     // authority for execution, so acknowledging a command does not erase work.
+    #[cfg(test)]
     pub async fn acknowledge_loop_commands(&self) -> Result<usize> {
         self.engine_repository().acknowledge_loop_commands().await
     }
+    #[cfg(test)]
     /// Read a bounded authenticated session-event delta after a sequence cursor.
     pub async fn events(&self, sid: &str, after: i64) -> Result<Vec<Value>> {
         docs::session_events(&self.pool, sid, after)

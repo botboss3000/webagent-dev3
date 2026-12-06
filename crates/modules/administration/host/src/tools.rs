@@ -1,7 +1,7 @@
 //! The Administrator tool handlers. The root has already checked that the run belongs to
 //! the session and routed Source Control adapter calls elsewhere.
 use crate::find_log;
-use crate::{trusted, workspace_host, AdministrationHost};
+use crate::{trusted, AdministrationHost};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 use webagent_administration::arguments;
 use webagent_administration::find_ranking::Ranking;
 use webagent_administration::tools::{authority_name, renews};
-use webagent_host_core::{digest, now};
+use webagent_host_core::digest;
 
 /// One Administrator tool call in a run.
 pub struct Call<'a> {

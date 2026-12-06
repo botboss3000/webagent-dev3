@@ -1,8 +1,11 @@
 //! Root composition delegates Models domain and persistence to its independently compiled package.
 use crate::store::Store;
+#[cfg(test)]
 use anyhow::Result;
+#[cfg(test)]
 pub use webagent_models::platform_catalog::*;
 impl Store {
+    #[cfg(test)]
     pub async fn mutate_platform_roster(
         &self,
         expected: u64,
@@ -13,28 +16,17 @@ impl Store {
             .mutate_platform_roster(expected, operation, actor)
             .await
     }
+    #[cfg(test)]
     pub async fn platform_roster(&self) -> Result<Option<Roster>> {
         self.models_repository().platform_roster().await
     }
+    #[cfg(test)]
     pub async fn platform_credential_configured(&self, entry: &Entry) -> Result<bool> {
         self.models_repository()
             .platform_credential_configured(entry)
             .await
     }
-    pub(crate) async fn platform_tokens_pinned(
-        &self,
-        entry: &Entry,
-        generation: &str,
-    ) -> Result<serde_json::Value> {
-        self.models_repository()
-            .platform_tokens_pinned(entry, generation)
-            .await
-    }
-    pub(crate) async fn platform_credential_generation(&self, entry: &Entry) -> Result<String> {
-        self.models_repository()
-            .platform_credential_generation(entry)
-            .await
-    }
+    #[cfg(test)]
     pub async fn platform_credential_set(
         &self,
         entry_id: &str,

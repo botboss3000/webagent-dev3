@@ -10,7 +10,6 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use webagent_access::storage::RecordCodec;
 
 #[tokio::test]
 async fn first_catalog_write_is_revision_fenced_and_credentials_remain_separate() {

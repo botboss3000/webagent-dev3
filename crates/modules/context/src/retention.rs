@@ -9,7 +9,6 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
-    fs,
     path::Path,
 };
 use webagent_access::storage::RecordCodec;
@@ -1513,6 +1512,7 @@ pub async fn dedup_summary_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::future::{ready, Future};
 
     /// A result stored with the old publish hint line verifies as its fingerprinted original;

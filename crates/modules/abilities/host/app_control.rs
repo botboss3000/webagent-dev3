@@ -1,36 +1,8 @@
 //! Root entry points for app navigation requests; the logic lives in
 //! `webagent_native_tools::app_control`.
 use crate::*;
-use webagent_native_tools::{app_control, Call};
+use webagent_native_tools::app_control;
 
-/// Only fixed native handlers can request these caller-bound surfaces; no model URL is accepted.
-pub async fn enqueue(
-    app: &App,
-    sid: &str,
-    rid: &str,
-    generation: &str,
-    pending: &str,
-    tool: &str,
-    args: &Value,
-    destination: &str,
-    cancel: CancellationToken,
-) -> Result<Value> {
-    let call = Call {
-        sid,
-        run_id: rid,
-        generation,
-        pending_id: pending,
-    };
-    app_control::enqueue(
-        &super::native_host::Host(app),
-        call,
-        tool,
-        args,
-        destination,
-        cancel,
-    )
-    .await
-}
 pub async fn projection(app: &App, sid: &str) -> Result<Value> {
     app_control::projection(&super::native_host::Host(app), sid).await
 }

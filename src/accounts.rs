@@ -49,6 +49,7 @@ impl Store {
         let legacy = self.get("auth:registration_policy").await?;
         self.access_repository().init_access_policy(legacy.as_ref())
     }
+    #[cfg(test)]
     pub(crate) fn set_registration_policy(&self, registration: &str) -> Result<()> {
         self.access_repository()
             .set_registration_policy(registration)

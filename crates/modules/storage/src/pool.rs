@@ -1070,7 +1070,7 @@ mod registry_tests {
             .expect("the first waiter gets the slot");
         assert!(!second.is_finished());
         drop(first);
-        second.await.unwrap().expect("then the second");
+        let _ = second.await.unwrap().expect("then the second");
         assert_eq!(queue.waiting(), 0);
         assert_eq!(queue.available(), 1);
     }

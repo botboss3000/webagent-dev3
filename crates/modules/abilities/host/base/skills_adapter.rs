@@ -521,10 +521,12 @@ fn skill_acknowledgment(asset: &Value, catalog_version: &str) -> Value {
     }
     ack
 }
+#[cfg(test)]
 /// Rehydrate guidance under current authority at every model boundary.
 pub(crate) async fn active_guidance(app: &App, sid: &str, run_id: &str) -> Result<String> {
     Ok(context_guidance(app, sid, run_id).await?.0)
 }
+#[cfg(test)]
 /// Return the exact included selectors beside their rebuilt guidance.
 pub(crate) async fn context_guidance(
     app: &App,

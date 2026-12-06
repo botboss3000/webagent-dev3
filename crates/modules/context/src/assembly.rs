@@ -8,7 +8,7 @@ use crate::input::Request;
 #[cfg(any(feature = "linked-context", test, feature = "test-support"))]
 use anyhow::Result;
 #[cfg(test)]
-use serde_json::{json, Value};
+use serde_json::json;
 pub use webagent_context_contracts::context_assembly::{
     compaction_error, failure_code, pinned_instructions, Envelope, Failure, Prepared,
 };

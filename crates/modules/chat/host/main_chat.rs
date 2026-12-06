@@ -93,6 +93,7 @@ pub(crate) async fn enable_ability_for_test(store: &Store, agent: &str) {
     value["revision"] = json!(revision + 1);
     scoped.save_agent_abilities(&value, revision).await.unwrap();
 }
+#[cfg(test)]
 pub(crate) async fn guidance(app: &App, agent: &str, sid: &str) -> Result<Option<String>> {
     guidance_store(&app.store, agent, sid).await
 }

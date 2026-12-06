@@ -202,9 +202,6 @@ impl<C: RuntimeStorage> Repository<'_, C> {
     pub(crate) async fn entitlement_tier(&self, id: &str) -> Result<Option<webagent_access::Tier>> {
         self.access().entitlement_tier(id).await
     }
-    pub(crate) async fn entitlement_tiers(&self) -> Result<Vec<webagent_access::Tier>> {
-        self.access().entitlement_tiers().await
-    }
     pub(crate) async fn agent_authority(&self, user: &str, agent: &str) -> Result<Value> {
         let pool = self.storage.agent_pool(agent).await?;
         AccessRepository::new(

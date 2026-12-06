@@ -1244,7 +1244,9 @@ pub fn resolve_theme_palette(base: &Value, overlay: &Value, dark: bool) -> Optio
             let t = if dark { "dark" } else { "light" };
             pair.get(t)
                 .and_then(Value::as_str)
-                .and_then(|s| tone_rgb(s, dark).or_else(|| parse_literal(s).map(|[r,g,b,_]|[r,g,b])))
+                .and_then(|s| {
+                    tone_rgb(s, dark).or_else(|| parse_literal(s).map(|[r, g, b, _]| [r, g, b]))
+                })
                 .unwrap_or(ink_default)
         }
         _ => ink_default,
@@ -1256,7 +1258,9 @@ pub fn resolve_theme_palette(base: &Value, overlay: &Value, dark: bool) -> Optio
             let t = if dark { "dark" } else { "light" };
             pair.get(t)
                 .and_then(Value::as_str)
-                .and_then(|s| tone_rgb(s, dark).or_else(|| parse_literal(s).map(|[r,g,b,_]|[r,g,b])))
+                .and_then(|s| {
+                    tone_rgb(s, dark).or_else(|| parse_literal(s).map(|[r, g, b, _]| [r, g, b]))
+                })
                 .unwrap_or(ink)
         }
         _ => ink,
@@ -1298,7 +1302,7 @@ pub fn themed_tone_rgb(tone: &str, dark: bool, palette: Option<&ThemePalette>) -
         return tone_rgb(tone, dark);
     };
     let white = [255.0, 255.0, 255.0];
-    let black = [0.0, 0.0, 0.0];
+    let _black = [0.0, 0.0, 0.0];
     match tone {
         "page" => Some(p.page),
         "elev" => Some(oklab_mix(p.page, white, p.lift / 100.0)),
@@ -1430,7 +1434,12 @@ fn surface_value<'a>(surface: &'a Value, styles: &'a Value, key: &str) -> Option
     })
 }
 
-fn contrast_of(surface: &Value, styles: &Value, dark: bool, palette: Option<&ThemePalette>) -> Option<f64> {
+fn contrast_of(
+    surface: &Value,
+    styles: &Value,
+    dark: bool,
+    palette: Option<&ThemePalette>,
+) -> Option<f64> {
     let fill = colour_in(surface_value(surface, styles, "fill")?, dark, palette)?;
     let ink = ink_in(surface_value(surface, styles, "ink")?, dark, palette)?;
     let alpha = surface_value(surface, styles, "fill_alpha")

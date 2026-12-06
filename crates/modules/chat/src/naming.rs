@@ -2,7 +2,7 @@
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{io::Write, path::Path};
+use std::path::Path;
 use webagent_models::model_selection::{FailoverState, ModelRole, SelectionPlan};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

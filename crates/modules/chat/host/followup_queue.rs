@@ -119,9 +119,6 @@ pub(crate) async fn submit(
     api::chat::record_admitted_turn(app, &agent, &message_id).await;
     Ok(result)
 }
-pub(crate) async fn apply_steering(app: &App, run: &mut Value) -> Result<bool> {
-    app.engine().apply_steering(run).await
-}
 async fn review_entry(app: App, s: String, e: Value) -> Result<()> {
     static REVIEW_LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let Ok(_permit) = REVIEW_LIMIT.try_acquire() else {

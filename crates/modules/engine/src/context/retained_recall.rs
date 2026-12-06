@@ -2,9 +2,8 @@ use crate::context::abilities::Catalog;
 use crate::ports::*;
 use crate::runtime::{config, models::ModelRecords, ports::*, Runtime};
 use crate::tool_output;
-use crate::tools::execution::ActionCatalog;
 use anyhow::Result;
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use webagent_access as access;
 impl<

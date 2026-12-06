@@ -16,7 +16,7 @@ async fn warm_cache(app: &App, sid: &str, run: &Value) {
 /// Verify compaction preserves chat history, measures the dispatched envelope, and keeps call-scoped mode guidance outside durable history.
 async fn long_run_compacts_before_model_and_keeps_full_message_history() {
     use axum::routing::post;
-    let (root, mut app) = fixture().await;
+    let (_root, mut app) = fixture().await;
     let config_path = app.compaction_config_path.clone();
     let mut config = context_compaction::Config::read(&config_path).unwrap();
     config.tail_tokens = 20000;
@@ -174,7 +174,7 @@ async fn long_run_compacts_before_model_and_keeps_full_message_history() {
 #[tokio::test]
 async fn failed_context_summary_keeps_original_input_for_resume() {
     use axum::routing::post;
-    let (root, mut app) = fixture().await;
+    let (_root, mut app) = fixture().await;
     // Test invalid summaries, independently of Luna's smaller context budget.
     fixture_model(&app, "fixture").await;
     let config_path = app.compaction_config_path.clone();
@@ -513,7 +513,7 @@ async fn completed_run_memory_is_scoped_and_frozen_for_next_message() {
 #[tokio::test]
 async fn rolling_compaction_uses_the_compaction_model_and_persists_checkpoint() {
     use axum::routing::post;
-    let (root, mut app) = fixture().await;
+    let (_root, mut app) = fixture().await;
     let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
     let standard_id = catalog.agent_models["shared_default"].roles
         [&model_selection::ModelRole::Standard]

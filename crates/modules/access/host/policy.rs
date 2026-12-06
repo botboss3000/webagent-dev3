@@ -1,12 +1,10 @@
 //! Root composition: Access owns the decisions, SQL and revisions.
-pub use crate::access::authority::{caller_map, permission_map, AccessRevision, LiveAccess};
-use crate::access::{self, Permission, Relationship};
+pub use crate::access::authority::LiveAccess;
 #[cfg(test)]
-use crate::access::{AccountStatus, Principal, Tier, ToolDecision, ToolFactors};
+pub use crate::access::authority::{caller_map, permission_map};
+use crate::access::{Permission, Relationship};
 use crate::store::Store;
 use anyhow::Result;
-#[cfg(test)]
-use serde_json::json;
 use serde_json::Value;
 #[cfg(test)]
 use webagent_accounts_host::AccountsStore;
@@ -101,7 +99,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::access::{AccountStatus, Reason, Role};
+    use crate::access::{AccountStatus, Reason};
 
     #[test]
     fn malformed_permission_and_caller_maps_fail_closed() {

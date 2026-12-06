@@ -1,6 +1,9 @@
 //! Thin role composition for the independently compiled Engine execution.
+#[cfg(test)]
 use super::*;
+#[cfg(test)]
 use crate::engine_runtime::Engine;
+#[cfg(test)]
 pub(crate) async fn execute_run(
     app: App,
     id: String,
@@ -9,17 +12,13 @@ pub(crate) async fn execute_run(
 ) -> Result<()> {
     Engine::execute_run(app.engine(), id, generation, cancel).await
 }
+#[cfg(test)]
 fn record_tool_interruption(run: &mut Value, reason: &str) {
     Engine::record_tool_interruption(run, reason)
 }
+#[cfg(test)]
 fn record_interrupted_tool(run: &mut Value, name: &str) -> Result<Option<Value>> {
     Engine::record_interrupted_tool(run, name)
-}
-async fn preserve_restart_interruption(app: &App, run: &mut Value) -> Result<bool> {
-    Engine::preserve_restart_interruption(&app.engine(), run).await
-}
-async fn commit_tool_transport_failure(app: &App, run: &mut Value, name: &str) -> Result<()> {
-    Engine::commit_tool_transport_failure(&app.engine(), run, name).await
 }
 #[cfg(test)]
 fn execute_run_inner(

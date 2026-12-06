@@ -1,5 +1,7 @@
 //! Agent-scoped model administration. Installation oversight never implies credential ownership.
-use crate::access::{Principal, Relationship};
+#[cfg(test)]
+use crate::access::Principal;
+use crate::access::Relationship;
 use crate::model_selection::Catalog;
 use crate::State;
 use crate::{Api, ApiError, App};
@@ -18,6 +20,7 @@ pub use webagent_models::api::selection::{ApiKey, Discovery};
 mod model_draft;
 
 // MODEL-IDENTITY: reload account status before trusting the authenticated identity.
+#[cfg(test)]
 async fn principal(app: &App, identity: &Value) -> Result<Principal, ApiError> {
     webagent_models::api::selection::principal(&app.models_runtime(), identity)
         .await
@@ -28,12 +31,6 @@ fn denied() -> ApiError {
         StatusCode::FORBIDDEN,
         "Agent or model administration unavailable".into(),
     )
-}
-fn selected(params: &HashMap<String, String>) -> &str {
-    params
-        .get("agent_id")
-        .map(String::as_str)
-        .unwrap_or("shared_default")
 }
 // AGENT-AUTHORITY: resolve the requested tenant before opening model records.
 async fn authority(

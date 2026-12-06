@@ -19,6 +19,7 @@ use webagent_native_tools::{Call, NativeHost};
 /// Tools this adapter runs; each has its folder under the ability.
 pub const TOOLS: &[&str] = rules::TOOLS;
 
+#[cfg(test)]
 /// Argument types of this family's tools, checked against their tool.json by the crate test.
 pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = &[
     webagent_abilities::argument_type!("gh_access", AccessArgs),

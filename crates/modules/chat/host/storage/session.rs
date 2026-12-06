@@ -572,6 +572,7 @@ impl Store {
         webagent_chat::session::require_active_session(self, tx, sid).await
     }
 
+    #[cfg(test)]
     /// Check the current persisted lifecycle state without trusting a cached run snapshot.
     pub(crate) async fn session_available(&self, sid: &str) -> Result<bool> {
         Ok(self
@@ -1165,16 +1166,6 @@ impl Store {
             .unwrap()
             .invalidate(&self.context_cache_key(sid));
         Ok(SessionPatchOutcome::Saved(result))
-    }
-
-    /// Merge partial writes without restoring stale lifecycle, history, queue or personal-read authorities.
-    pub(super) async fn prepare_session_document(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        key: &str,
-        value: &Value,
-    ) -> Result<Value> {
-        webagent_chat::session::prepare_session_document(self, tx, key, value, crate::now()).await
     }
 
     /// Transactional, retry-safe backfill on first use of each user database.

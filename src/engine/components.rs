@@ -1,34 +1,14 @@
 //! Root compatibility for the independently compiled Engine component owner.
+#[cfg(test)]
 use crate::*;
 pub(crate) use webagent_engine::components::*;
+#[cfg(test)]
 pub(crate) async fn pause(app: &App, run: &mut Value) -> Result<()> {
     app.engine().component_pause(run).await
 }
+#[cfg(test)]
 pub(crate) async fn restore(app: &App, id: &str) -> Result<()> {
     app.engine().component_restore(id).await
-}
-pub(crate) async fn background_plan(
-    app: &App,
-    input: &webagent_background_contracts::Request,
-) -> Result<webagent_background_contracts::Plan> {
-    webagent_engine::components::background_plan(&app.store.root, &app.stop, input).await
-}
-pub(crate) async fn tool_results_plan(
-    app: &App,
-    run: &Value,
-    input: &webagent_context_contracts::tool_results::Request,
-    cancel: &CancellationToken,
-) -> Result<webagent_context_contracts::tool_results::Plan> {
-    webagent_engine::components::tool_results_plan(&app.store.root, run, input, cancel).await
-}
-pub(crate) async fn prepare<'a>(
-    app: &App,
-    run: &Value,
-    request: context_input::Request<'a>,
-    state: &mut context_accounting::ContextAccounting,
-    cancel: &CancellationToken,
-) -> Result<context_assembly::Prepared<'a>> {
-    webagent_engine::components::prepare(&app.store.root, run, request, state, cancel).await
 }
 #[cfg(test)]
 mod lifecycle_tests {

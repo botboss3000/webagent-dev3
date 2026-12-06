@@ -102,6 +102,7 @@ pub(crate) async fn ability_catalog(State(app): State<App>) -> Api {
         "visibility_revision":visibility["revision"],
         "abilities":app.abilities.catalog_with(&visibility, &Value::Null)})))
 }
+#[cfg(test)]
 pub(crate) async fn agent_ability_catalog(State(app): State<App>, Path(id): Path<String>) -> Api {
     let app = admin_agent_view(&app, &id).await?;
     let visibility = agent_abilities(&app).await?;
@@ -337,6 +338,7 @@ pub(crate) struct AbilityVisibilityBody {
     pub(crate) visibility: String,
     pub(crate) expected_revision: u64,
 }
+#[cfg(test)]
 pub(crate) async fn agent_ability_visibility_set(
     State(app): State<App>,
     Path((id, ability_id)): Path<(String, String)>,
@@ -376,44 +378,7 @@ pub(crate) async fn agent_ability_visibility_set(
     .await?;
     Ok(Json(value))
 }
-pub(crate) async fn agent_ability_skill_visibility_set(
-    State(app): State<App>,
-    Path((id, ability_id)): Path<(String, String)>,
-    Json(body): Json<AbilityVisibilityBody>,
-) -> Api {
-    let app = admin_agent_view(&app, &id).await?;
-    if !app.abilities.known(&ability_id) {
-        return Err(bad("Unknown ability ID"));
-    }
-    if !matches!(body.visibility.as_str(), "off" | "loaded" | "on_request") {
-        return Err(bad("Invalid skill visibility"));
-    }
-    if app.abilities.skill_is_core(&ability_id) {
-        return Err(bad("Core skills are always loaded"));
-    }
-    let _guard = app.gate.lock().await;
-    let mut value = agent_abilities(&app).await?;
-    if value["revision"] != body.expected_revision {
-        return Err(conflict("Agent ability revision changed"));
-    }
-    let old = value["skill_visibility"][&ability_id]
-        .as_str()
-        .unwrap_or(app.abilities.skill_default_mode(&ability_id));
-    if old == body.visibility {
-        return Ok(Json(value));
-    }
-    value["revision"] = json!(body.expected_revision + 1);
-    value["skill_visibility"][&ability_id] = json!(body.visibility);
-    app.store
-        .save_agent_abilities(&value, body.expected_revision)
-        .await?;
-    // Configuration applies at the next step: policy and tool decisions are re-read per
-    // model call and before every tool, so running work is not stopped; only approvals
-    // waiting under the old settings are revoked.
-    phase3_api::revoke_waiting_approvals(&app, Some(&id), "this agent's skill visibility changed")
-        .await?;
-    Ok(Json(value))
-}
+#[cfg(test)]
 pub(crate) async fn agent_tool_mode_set(
     State(app): State<App>,
     Path((id, ability_id, tool_name)): Path<(String, String, String)>,
@@ -456,17 +421,6 @@ pub(crate) async fn provider_start(State(app): State<App>) -> Api {
     Err(conflict(
         "Use the selected agent's Models page to authorize a connection",
     ))
-}
-/// A device authorization belongs to one connection. Never copy subscription tokens.
-pub(crate) async fn provider_start_for(
-    app: App,
-    credential_ref: String,
-    connection_id: Option<String>,
-) -> Api {
-    app.models_runtime()
-        .provider_start_for(credential_ref, connection_id)
-        .await
-        .map_err(Into::into)
 }
 pub(crate) async fn provider_logout(State(app): State<App>) -> Api {
     require_agent_operator(&app, "shared_default").await?;

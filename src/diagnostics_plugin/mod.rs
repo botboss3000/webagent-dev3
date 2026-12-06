@@ -3,7 +3,6 @@ use crate::{context_assembly::Prepared, context_input::Request, Store};
 use axum::{extract::Query, routing::get, Extension, Json, Router};
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
-use webagent_accounts_host::AccountsStore;
 use webagent_diagnostics::{self as package, Recorder};
 static RECORDER: OnceLock<Recorder<Store>> = OnceLock::new();
 mod background;
@@ -216,6 +215,7 @@ pub(crate) fn background_router() -> Router<crate::App> {
 fn scope(store: &Store) -> bool {
     package::scope(store)
 }
+#[cfg(test)]
 fn settings() -> Option<package::Settings> {
     package::settings(RECORDER.get())
 }
@@ -225,16 +225,13 @@ use package::bridge;
 use package::config;
 #[cfg(test)]
 use package::test_support::{
-    assembled_instructions, event_allowed, identifier, insert_snapshot, measure, open, permits,
-    prune, seed, snapshot_allowed, Capture, Config, Settings,
+    assembled_instructions, event_allowed, insert_snapshot, measure, open, permits, prune, seed,
+    snapshot_allowed, Capture, Config, Settings,
 };
 #[cfg(test)]
 use sqlx::SqlitePool;
 #[cfg(test)]
-use std::{
-    sync::{atomic::Ordering, Arc},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 #[cfg(test)]
 use tokio::sync::{mpsc, Semaphore};
 #[cfg(test)]

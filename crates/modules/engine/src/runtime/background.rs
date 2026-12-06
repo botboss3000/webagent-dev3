@@ -930,7 +930,7 @@ impl<
                 // Its call lived only in the process that started it; once that lease
                 // lapses (a restart) settle it as cut off, never run it again.
                 if task["lease_until"].as_u64().unwrap_or(0) <= now() {
-                    let revision = task["revision"].as_u64().unwrap_or(0);
+                    let _revision = task["revision"].as_u64().unwrap_or(0);
                     task["result"] = detached_failure::<A>(task["name"].as_str().unwrap_or(""));
                     task["status"] = json!("completed");
                     task["completed_at"] = json!(now());

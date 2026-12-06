@@ -6,7 +6,6 @@ compile_error!("Choose exactly one engine mode: linked-context or live-context")
 #[cfg(not(any(feature = "linked-context", feature = "live-context")))]
 compile_error!("Choose an engine mode: linked-context or live-context");
 use webagent_access as access;
-use webagent_engine::output as engine_output;
 use webagent_usage as usage;
 mod abilities;
 mod ability_drift;
@@ -31,12 +30,12 @@ mod administrator_services;
 mod agent_storage;
 #[path = "../crates/modules/agents/host/api.rs"]
 mod agents_api;
-mod background_followup;
 mod background_tasks;
 #[path = "../crates/modules/access/host/capabilities.rs"]
 mod capabilities;
 #[path = "../crates/modules/chat/host/agent_config.rs"]
 mod chat_config;
+#[cfg(test)]
 #[path = "engine/context/accounting.rs"]
 mod context_accounting;
 #[path = "../crates/modules/access/host/credential_authorization.rs"]
@@ -191,7 +190,6 @@ use std::{
 use store::Store;
 use tokio::sync::{Mutex, RwLock, Semaphore};
 use tokio_util::sync::CancellationToken;
-use tower_http::services::ServeDir;
 use uuid::Uuid;
 
 // Shared state stays at crate root so API and loop modules use one authority.

@@ -1,5 +1,7 @@
 //! Actual journal and live authority remain scoped by the Engine consumer.
+#[cfg(test)]
 use crate::*;
+#[cfg(test)]
 pub async fn restore(
     app: &App,
     sid: &str,

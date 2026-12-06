@@ -153,9 +153,6 @@ pub(crate) fn prompt_slot_error(error: anyhow::Error) -> ApiError {
         error.into()
     }
 }
-pub(crate) async fn execute_prompt_slot(app: &App, name: &str, args: &Value) -> Result<Value> {
-    execute_prompt_slot_receipted(app, name, args, None).await
-}
 pub(crate) async fn execute_prompt_slot_receipted(
     app: &App,
     name: &str,

@@ -62,7 +62,7 @@ impl InFlight {
     /// Takes a slot when fewer than `limit` are in use.
     fn take(count: &'static AtomicUsize, limit: usize) -> Option<Self> {
         count
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < limit).then_some(n + 1)
             })
             .ok()

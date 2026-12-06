@@ -1,10 +1,10 @@
 //! Root compatibility for Engine-owned lifetime and duplicate result context.
-use crate::*;
 #[cfg(test)]
-use std::fs;
+use crate::*;
 #[cfg(test)]
 use webagent_engine::context::retention::fixture_record_dedup_origin as record_dedup_origin;
 pub use webagent_engine::context::retention::*;
+#[cfg(test)]
 pub async fn dedup_prepare(
     app: &crate::App,
     run: &mut Value,
@@ -13,23 +13,13 @@ pub async fn dedup_prepare(
 ) -> Result<Vec<Value>> {
     app.engine().dedup_prepare(run, preview_bytes, cancel).await
 }
+#[cfg(test)]
 pub async fn pause_dedup(app: &crate::App, run: &mut Value, error: &anyhow::Error) -> Result<()> {
     app.engine().pause_dedup(run, error).await
-}
-pub async fn dedup_summary_source(
-    app: &crate::App,
-    run: &Value,
-    source: &[Value],
-) -> Result<Vec<Value>> {
-    app.engine().dedup_summary_source(run, source).await
-}
-pub async fn dedup_config_fingerprint(app: &crate::App, agent: &str, sid: &str) -> Result<String> {
-    app.engine().dedup_config_fingerprint(agent, sid).await
 }
 #[cfg(test)]
 mod dedup_tests {
     use super::*;
-    const TEMPLATE: &str = "Call {current_call_id} equals {reference_call_id} from {tool}.";
     #[tokio::test]
     async fn lifetime_policy_is_disabled_by_the_shipped_live_file() {
         let (_root, app) = crate::runtime_tests::fixture().await;

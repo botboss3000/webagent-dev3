@@ -288,7 +288,7 @@ impl Fixture {
 /// Alice's partition with one connection and one model.
 pub(crate) fn byo_catalog() -> crate::model_selection::Catalog {
     use crate::model_selection::*;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
     let mut catalog = Catalog {
         owner_id: "alice".into(),
         ..Catalog::default()

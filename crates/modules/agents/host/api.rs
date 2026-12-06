@@ -101,7 +101,6 @@ async fn agents(
     Extension(identity): Extension<Value>,
     Query(query): Query<RosterQuery>,
 ) -> Api {
-    use sqlx::Row;
     let caller = principal(&app, &identity).await?;
     let mut values = Vec::new();
     for id in app.store.agent_ids().await? {
@@ -134,7 +133,6 @@ async fn identity_get(
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
 ) -> Api {
-    use sqlx::Row;
     let rights = authority(&app, &identity, &id, true).await?;
     let store = app.store.for_agent(&id).await?;
     let owned = webagent_agents::repository::Repository::new(&store.agent_pool, &id, &store)?

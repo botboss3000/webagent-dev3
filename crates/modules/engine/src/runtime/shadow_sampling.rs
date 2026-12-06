@@ -267,7 +267,7 @@ impl Sampler {
             // This read spends one from the mark; the last one drops it and restarts the
             // kind's countdown, so a rare kind cannot keep every step top reading.
             let left = self.budget[index]
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                     Some(value.saturating_sub(1))
                 })
                 .unwrap_or(0)
@@ -291,7 +291,7 @@ impl Sampler {
         let every = self.sample_every.load(Ordering::Relaxed).max(1);
         let left = &self.left[kind as usize];
         let wanted = &self.wanted[kind as usize];
-        match left.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+        match left.try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
             if value == 0 {
                 has_baseline.then_some(every - 1)
             } else {
@@ -317,7 +317,6 @@ impl Sampler {
     pub fn wanted(&self, kind: Kind) -> bool {
         self.wanted[kind as usize].load(Ordering::Relaxed)
     }
-
 
     /// The per-loop report row as last evaluated.
     #[must_use]

@@ -234,7 +234,7 @@ impl<
         let app = self;
         let (sid, agent, requester) = app.asset_identity(run)?;
         let scoped = app.store.for_agent(&agent).await?;
-        let fresh = app.asset_catalog()?;
+        let _fresh = app.asset_catalog()?;
         let slots = app.native.prompt_slots(scoped.records(), &agent).await?;
         let live_slots = context_assembly::pinned_instructions("", &slots)?;
         // There is no base prompt: instructions are the agent's prompt slots and skills.

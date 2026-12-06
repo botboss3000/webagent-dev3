@@ -1,10 +1,14 @@
 //! Root composition delegates Models domain and persistence to its independently compiled package.
 use crate::store::Store;
 use anyhow::Result;
-use serde_json::{json, Value};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::Value;
+#[cfg(test)]
 use std::collections::{BTreeMap, BTreeSet};
 pub use webagent_models::model_selection::*;
 impl Store {
+    #[cfg(test)]
     pub async fn save_model_catalog(
         &self,
         catalog: &Catalog,
@@ -14,17 +18,7 @@ impl Store {
             .save_model_catalog(catalog, expected_revision)
             .await
     }
-    /// Save `owner`'s partition (see `webagent_models::agent_rosters`).
-    pub async fn save_owner_catalog(
-        &self,
-        owner: &str,
-        catalog: &Catalog,
-        expected_revision: u64,
-    ) -> Result<Catalog> {
-        self.models_repository()
-            .save_owner_catalog(owner, catalog, expected_revision)
-            .await
-    }
+    #[cfg(test)]
     /// `owner`'s own models: their partition and the rosters of every agent they own.
     pub async fn model_catalog_of(&self, owner: &str) -> Result<Catalog> {
         self.models_repository().model_catalog_of(owner).await
@@ -38,6 +32,7 @@ impl Store {
             .get(reference)
             .await
     }
+    #[cfg(test)]
     /// Write credential `reference` into `owner`'s own model database.
     pub async fn put_model_credential(
         &self,

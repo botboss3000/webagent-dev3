@@ -111,7 +111,7 @@ pub fn new_upload(
     let hash = hex::encode(Sha256::digest(&bytes));
     let fingerprint = webagent_chat::digest(&json!([input.name, media, hash]));
     // Schema 3 keeps the bytes in a file named by the attachment id, not in the record.
-    let mut record = json!({"schema_version":3,"id":input.id,"session_id":input.session_id,"run_id":null,"uploader_id":input.uploader_id,"name":input.name,"media_type":media,
+    let record = json!({"schema_version":3,"id":input.id,"session_id":input.session_id,"run_id":null,"uploader_id":input.uploader_id,"name":input.name,"media_type":media,
         "bytes":bytes.len(),"sha256":hash,"upload_digest":fingerprint,"created_at":input.created_at,"text":"",
         "preview":matches!(media,"image/png"|"image/jpeg"|"image/gif"|"image/webp")});
     // Text content stays only in the file; `file_text` reads it back when a message needs it.

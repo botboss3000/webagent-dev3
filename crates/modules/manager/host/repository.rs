@@ -1,15 +1,35 @@
 //! Root compatibility delegates; Manager owns all review SQL and transitions.
 use super::*;
 impl Store {
- pub(crate) fn manager_repository(&self)->webagent_manager::storage::Repository<'_,Self> {webagent_manager::storage::Repository::new(&self.root,&self.pool,self.current_user_id(),self)}
- pub(crate) async fn claim_manager_review(&self,id:&str)->Result<Option<Value>> {self.manager_repository().claim_manager_review(id).await}
- pub(crate) async fn finish_manager_review(&self,observed:&Value,state:&str,verdict:Option<crate::manager::Verdict>)->Result<bool> {self.manager_repository().finish_manager_review(observed,state,verdict).await}
+    pub(crate) fn manager_repository(&self) -> webagent_manager::storage::Repository<'_, Self> {
+        webagent_manager::storage::Repository::new(&self.pool, self)
+    }
+    #[cfg(test)]
+    pub(crate) async fn claim_manager_review(&self, id: &str) -> Result<Option<Value>> {
+        self.manager_repository().claim_manager_review(id).await
+    }
+    #[cfg(test)]
+    pub(crate) async fn finish_manager_review(
+        &self,
+        observed: &Value,
+        state: &str,
+        verdict: Option<crate::manager::Verdict>,
+    ) -> Result<bool> {
+        self.manager_repository()
+            .finish_manager_review(observed, state, verdict)
+            .await
+    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     async fn submitted(store: &Store, sid: &str, id: &str) -> Value {
-        if store.account_by_id("admin").await.unwrap().is_none(){store.create_admin_account("root","long-hash-placeholder","generation").await.unwrap();}
+        if store.account_by_id("admin").await.unwrap().is_none() {
+            store
+                .create_admin_account("root", "long-hash-placeholder", "generation")
+                .await
+                .unwrap();
+        }
         store
             .put(
                 &format!("session:{sid}"),
@@ -146,21 +166,82 @@ mod tests {
     }
     #[tokio::test]
     async fn late_manager_verdict_abort_rolls_back_actual_owner_effects_and_preserves_submission() {
-        let root=tempfile::tempdir().unwrap();let store=Store::open(root.path()).await.unwrap();
-        let record=submitted(&store,"session","review").await;
-        let before_docs:Vec<(String,Vec<u8>)>=sqlx::query_as("SELECT key,value FROM docs ORDER BY key").fetch_all(&store.pool).await.unwrap();
-        let before_events:Vec<(i64,String,String,Vec<u8>)>=sqlx::query_as("SELECT seq,session_id,kind,payload FROM events ORDER BY seq").fetch_all(&store.pool).await.unwrap();
-        let notifications:i64=sqlx::query_scalar("SELECT COUNT(*) FROM notification_stage").fetch_one(&store.pool).await.unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        let record = submitted(&store, "session", "review").await;
+        let before_docs: Vec<(String, Vec<u8>)> =
+            sqlx::query_as("SELECT key,value FROM docs ORDER BY key")
+                .fetch_all(&store.pool)
+                .await
+                .unwrap();
+        let before_events: Vec<(i64, String, String, Vec<u8>)> =
+            sqlx::query_as("SELECT seq,session_id,kind,payload FROM events ORDER BY seq")
+                .fetch_all(&store.pool)
+                .await
+                .unwrap();
+        let notifications: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notification_stage")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
         sqlx::raw_sql("CREATE TRIGGER reject_manager_verdict BEFORE INSERT ON events WHEN NEW.kind='manager_verdict' BEGIN SELECT RAISE(ABORT,'fixture late verdict abort'); END;").execute(&store.pool).await.unwrap();
-        assert!(store.finish_manager_review(&record,"acceptable",Some(crate::manager::Verdict::Acceptable)).await.is_err());
-        let after_docs:Vec<(String,Vec<u8>)>=sqlx::query_as("SELECT key,value FROM docs ORDER BY key").fetch_all(&store.pool).await.unwrap();assert_eq!(after_docs,before_docs);
-        let after_events:Vec<(i64,String,String,Vec<u8>)>=sqlx::query_as("SELECT seq,session_id,kind,payload FROM events ORDER BY seq").fetch_all(&store.pool).await.unwrap();assert_eq!(after_events,before_events);
-        assert!(store.context("session").await.unwrap().is_empty());assert!(store.active_runs().await.unwrap().is_empty());
-        let commands:i64=sqlx::query_scalar("SELECT COUNT(*) FROM loop_commands WHERE command_id='manager:review'").fetch_one(&store.pool).await.unwrap();assert_eq!(commands,0);
-        assert_eq!(store.chat_snapshot("session").await.unwrap().0.len(),1);
-        sqlx::query("DROP TRIGGER reject_manager_verdict").execute(&store.pool).await.unwrap();
-        assert!(store.finish_manager_review(&record,"acceptable",Some(crate::manager::Verdict::Acceptable)).await.unwrap());
-        assert!(!store.finish_manager_review(&record,"acceptable",Some(crate::manager::Verdict::Acceptable)).await.unwrap());
-        let after_notifications:i64=sqlx::query_scalar("SELECT COUNT(*) FROM notification_stage").fetch_one(&store.pool).await.unwrap();assert_eq!(after_notifications,notifications,"acceptance must not restage original message notification");
+        assert!(store
+            .finish_manager_review(
+                &record,
+                "acceptable",
+                Some(crate::manager::Verdict::Acceptable)
+            )
+            .await
+            .is_err());
+        let after_docs: Vec<(String, Vec<u8>)> =
+            sqlx::query_as("SELECT key,value FROM docs ORDER BY key")
+                .fetch_all(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(after_docs, before_docs);
+        let after_events: Vec<(i64, String, String, Vec<u8>)> =
+            sqlx::query_as("SELECT seq,session_id,kind,payload FROM events ORDER BY seq")
+                .fetch_all(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(after_events, before_events);
+        assert!(store.context("session").await.unwrap().is_empty());
+        assert!(store.active_runs().await.unwrap().is_empty());
+        let commands: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM loop_commands WHERE command_id='manager:review'",
+        )
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!(commands, 0);
+        assert_eq!(store.chat_snapshot("session").await.unwrap().0.len(), 1);
+        sqlx::query("DROP TRIGGER reject_manager_verdict")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        assert!(store
+            .finish_manager_review(
+                &record,
+                "acceptable",
+                Some(crate::manager::Verdict::Acceptable)
+            )
+            .await
+            .unwrap());
+        assert!(!store
+            .finish_manager_review(
+                &record,
+                "acceptable",
+                Some(crate::manager::Verdict::Acceptable)
+            )
+            .await
+            .unwrap());
+        let after_notifications: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM notification_stage")
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            after_notifications, notifications,
+            "acceptance must not restage original message notification"
+        );
     }
 }

@@ -2,8 +2,8 @@
 //! enforcement and UI serving, and the agent-manager API. Chat owns the merge rules.
 use crate::{
     admin_agent_view, bad, conflict, json, now, Api, ApiError, App, Deserialize, Digest, HeaderMap,
-    HeaderValue, IntoResponse, Json, Path, PathBuf, Query, Response, Result, Sha256, State,
-    StatusCode, Store, Value,
+    HeaderValue, IntoResponse, Json, Path, Query, Response, Result, Sha256, State, StatusCode,
+    Store, Value,
 };
 #[cfg(test)]
 use webagent_accounts_host::AccountsStore;

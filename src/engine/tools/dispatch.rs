@@ -1,5 +1,6 @@
 //! Root composition for Engine-owned dispatch; foreign handlers stay in owner adapters.
 use crate::*;
+#[cfg(test)]
 pub(crate) async fn call(
     app: App,
     sid: String,
@@ -48,6 +49,7 @@ pub(crate) async fn call_foreground(
         )
         .await
 }
+#[cfg(test)]
 pub(crate) async fn call_raw(
     app: App,
     sid: String,
@@ -72,6 +74,7 @@ pub(crate) async fn call_raw(
         )
         .await
 }
+#[cfg(test)]
 async fn foreground_authorized(
     app: &App,
     sid: &str,
