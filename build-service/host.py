@@ -5411,7 +5411,8 @@ class Broker:
 
     def _incoming_lease(self, trusted):
         deadline, fingerprint = trusted.get("lease_until"), trusted.get("access_fingerprint")
-        max_lease = 4 * 3600 if trusted.get("local_caller") is True or trusted.get("bridge_caller") is True else 35
+        # App callers renew every few seconds; 200 s lets running jobs outlive a short app restart.
+        max_lease = 4 * 3600 if trusted.get("local_caller") is True or trusted.get("bridge_caller") is True else 200
         now = getattr(_ARRIVAL, "at", None) or time.time()
         if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not now < deadline <= now + max_lease:
             raise ValueError("current bounded host authorization lease required")
