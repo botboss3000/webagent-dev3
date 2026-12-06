@@ -30,7 +30,7 @@ export function createScreenAwake({config, doc = document, nav = navigator, win 
   mobile = () => win.matchMedia('(pointer: coarse)').matches, setDim = () => {}}) {
   let session = '', active = false, waiting = '', epoch = 0, lock = null;
   let lastInput = -Infinity, lastNotice = -Infinity, lastIdle = -Infinity, lastBright = clock();
-  let pending = false, timer = null, disposed = false, suspended = false, blocked = false;
+  let pending = false, timer = null, disposed = false, suspended = false, blocked = false, held = false;
   let policy = screenPolicy(config);
   const listeners = [];
   /** Register removable passive input/lifecycle handlers without interfering with their original actions. */
@@ -47,7 +47,7 @@ export function createScreenAwake({config, doc = document, nav = navigator, win 
   /** Only selected conversations in eligible foreground documents can hold a lease. */
   function eligible() {
     return !!policy?.enabled && !disposed && !suspended && !!session && doc.visibilityState === 'visible' &&
-      (!policy.mobile_only || mobile()) && (mode() !== 'off' || clock() < deadline());
+      (!policy.mobile_only || mobile()) && (held || mode() !== 'off' || clock() < deadline());
   }
   /** Clear identity before asynchronous release so an old release event cannot clear a replacement. */
   function release() {
@@ -61,8 +61,8 @@ export function createScreenAwake({config, doc = document, nav = navigator, win 
     const wanted = eligible(), now = clock();
     if (!wanted) { release(); setDim(false, policy?.dim_opacity || 0); return; }
     const brightDeadline = lastBright + policy.dim_after_ms;
-    setDim(!!lock && mode() === 'dim' && policy.dim_after_ms > 0 && now >= brightDeadline, policy.dim_opacity);
-    const next = Math.min(mode() !== 'off' ? Infinity : deadline(), mode() === 'dim' && policy.dim_after_ms > 0 && brightDeadline > now ? brightDeadline : Infinity);
+    setDim(!!lock && !held && mode() === 'dim' && policy.dim_after_ms > 0 && now >= brightDeadline, policy.dim_opacity);
+    const next = held ? Infinity : Math.min(mode() !== 'off' ? Infinity : deadline(), mode() === 'dim' && policy.dim_after_ms > 0 && brightDeadline > now ? brightDeadline : Infinity);
     if (Number.isFinite(next)) timer = later(refresh, Math.max(1, next - now));
     if (lock || pending || blocked || !nav.wakeLock?.request) return;
     pending = true;
@@ -108,6 +108,13 @@ export function createScreenAwake({config, doc = document, nav = navigator, win 
     }
     active = next; waiting = nextWaiting; refresh();
   }
+  /** Dictation keeps the screen on and bright while the microphone is in use; on release the input grace applies. */
+  function hold(on) {
+    if (held === !!on) return;
+    held = !!on;
+    if (!held) lastInput = clock();
+    lastBright = clock(); blocked = false; refresh();
+  }
   /** Adopt validated settings immediately without manufacturing chat activity or altering phone brightness. */
   function configure(value) {
     const next = screenPolicy(value);
@@ -122,7 +129,7 @@ export function createScreenAwake({config, doc = document, nav = navigator, win 
   listen(win, 'pageshow', () => { suspended = false; lastBright = clock(); blocked = false; refresh(); });
   /** Stop timers/listeners and fence outstanding asynchronous acquisition. */
   function destroy() { disposed = true; ++epoch; refresh(); for (const remove of listeners) remove(); }
-  return {select, runs, attention, configure, destroy};
+  return {select, runs, attention, hold, configure, destroy};
 }
 /** Calls from panel select/runs/live message callbacks; only changed notice text restores brightness. */
 export function mountScreenAwake(root, {getProfile = () => null} = {}) {

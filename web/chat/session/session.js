@@ -106,8 +106,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // A chat opened by its tail loads older pages from the server as the reader scrolls up; set
   // before the first draw so a saved place older than the loaded part opens at the end.
   transcript.setOlder?.({ has: () => client.hasOlder(session.id), load: () => client.older(session.id) });
-  // Keeps a phone's screen on (dimmed) while a run works, as the old chat did; default policy.
-  const awake = mountScreenAwake(surface);
+  // Keeps a phone's screen on (dimmed) while a run works, as the old chat did. No chat config sets
+  // screen_display, so an empty profile gives the default policy (a null profile disables it).
+  const awake = mountScreenAwake(surface, { getProfile: () => ({}) });
   awake.select(session.id);
   let panels = null;
   let history = null;
@@ -142,7 +143,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // The shelf shows them for the open session (a phone header has no room beside the title).
   surface.shareControls = shareSlot;
   void sharing.open(session.id).catch(() => {});
-  const dictation = mountDictation({ composer, sessionId: session.id, client, note: (message) => progress.note(message) });
+  const dictation = mountDictation({ composer, sessionId: session.id, client, note: (message) => progress.note(message), onActive: (on) => awake.hold(on) });
   const keys = createKeys();
   const note = (message) => progress.note(message);
   const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (error) { note(error.message); } };

@@ -17,7 +17,7 @@ const FLOOR_DB = -55;
 const CEIL_DB = -15;
 const DECAY = 0.8;
 
-export function mountDictation({ composer, sessionId, client, note }) {
+export function mountDictation({ composer, sessionId, client, note, onActive = () => {} }) {
   const field = () => composer.querySelector('.composer-input');
   const mic = () => composer.querySelector('.composer-btn-mic');
   // Composer text around the insertion point, captured when dictation starts, and the
@@ -58,6 +58,8 @@ export function mountDictation({ composer, sessionId, client, note }) {
   }
   function state(value) {
     voiceState = value;
+    // The screen stays awake from the microphone request until the transcript is finished.
+    onActive(value !== 'idle');
     if (value === 'idle') {
       lagging = false;
       stopTyping();
