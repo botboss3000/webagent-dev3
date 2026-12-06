@@ -39,6 +39,8 @@ Release lane, Pitfalls.
 | [compiler-warnings](compiler-warnings.md) | 171 remaining warning lines (unused imports and variables, dead fields, deprecated atomics) | code quality | open |
 | [flaky-press-browser-test](flaky-press-browser-test.md) | `press.browser.test.mjs` intermittent failure | tests | open (diagnostic shipped) |
 | [deferred-features](deferred-features.md) | Per-tool `tool.json` publish hints; unused web module finder | feature | deferred |
+| [broker-release-reporting](broker-release-reporting.md) | Commit missing from release notice; failing test missing from check notice; no check against live source; reused results unlabelled; test selection undocumented | workflow friction | open |
+| [agent-tool-gaps](agent-tool-gaps.md) | `request_credential` refuses `_action`; `publish_main_message` publishes the wrong draft; no browser for UI diagnosis | tools | open |
 
 ## Archive
 

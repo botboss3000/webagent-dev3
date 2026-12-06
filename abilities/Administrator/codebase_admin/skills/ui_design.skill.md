@@ -184,6 +184,14 @@ notification badges, panels) follows one strategy:
   `_patchRows()` in the Agents → Sessions page.
 - A write that returns the updated record (rename, pin, dismiss) patches that
   record in place; it does not trigger a list reload.
+- Never move or re-insert a node that is already in place: `after()`,
+  `insertBefore()` or `replaceWith()` on a node holding focus drops that focus
+  and shifts the scroll. Placement code must be a no-op when nothing changed and
+  must skip any node containing `document.activeElement` (reference:
+  `placedAfter()` and `holdsFocus()` in `web/chat/transcript/placement.js`).
+  Text written into a label (`textContent =`) likewise deletes an inline editor
+  inside it; skip the write while one is open (`fillBlock()` in
+  `web/chat/controls/session-dropdown/row.js`).
 
 ## Theming and surfaces
 

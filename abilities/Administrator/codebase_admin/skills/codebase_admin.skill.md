@@ -96,6 +96,19 @@ names already say what they do.
   unverified: say so, do not mark the work complete, and ask the user to confirm
   on their device. When the user reports a fix still fails, find what your checks
   miss on their device instead of repeating the checks that passed.
+- Call an untested cause a guess. Before building on it, name the cheapest
+  observation that would tell the candidate causes apart and ask for it.
+
+## Improvements as you go
+
+When something in the app, a tool, the broker or guidance costs you a retry, a
+workaround, a guess or a wrong answer, record it while it is fresh: a refused or
+mismatched tool call, a notice missing what you need, a result you had to page
+for, a guidance gap, a flaky test. Tell the user in one line in your next
+message and add it as a spec under `docs/improvements/` (load
+`improvement_finder` for the format) in its own broker work, never mixed into a
+code task, so it ships in the fast live-file lane. Do not let it derail the
+user's task: record and continue; fix it only when the user picks it.
 
 ## Scope and efficiency
 

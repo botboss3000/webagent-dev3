@@ -1,7 +1,7 @@
 ---
 id: improvement_finder
 title: Finding and recording app improvements
-when_to_use: Use after completing work in WebAgent to find what should be improved (errors, failing or flaky tests, build warnings, tool refusals, guidance gaps, workflow friction, other ideas) and record each as a handoff spec.
+when_to_use: Use whenever WebAgent work hits friction (record it then), and after completing work, to find what should be improved (errors, failing or flaky tests, build warnings, tool refusals, guidance gaps, workflow friction, other ideas) and record each as a handoff spec.
 default_mode: on_request
 examples: review the work just done for improvements; record follow-ups for another session; audit tool failures and guidance gaps
 keywords: improvement, audit, follow-up, handoff, spec, friction, flaky, warnings, guidance gap
@@ -15,6 +15,14 @@ as a spec in `docs/improvements/`. Its `README.md` defines the layout, the spec
 template and how topics are closed and archived; read it first and extend an
 existing topic instead of duplicating one. Recording is not fixing: fix only
 what the user picks.
+
+## As you go
+
+Do not save issues for the end. When a step is refused, retried, worked around
+or answered wrongly, tell the user in one line in your next message (what
+happened and the improvement), then write or extend the spec in its own broker
+work (docs only, so it ships in the live-file lane) and return to the user's
+task. At the end of the work, list every spec you added or extended.
 
 ## Where to look
 
