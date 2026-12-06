@@ -11,8 +11,8 @@ conversation that found them. Find new items with the `codebase_admin` skill
 2. Re-verify the "Evidence" section against current source: line numbers drift.
 3. Follow "Proposed fix" and "Acceptance"; release by the lane in "Release".
 4. When released, set the spec's **Status** to `done (<job id or commit>)` and
-   update the table below in the same patch. Delete a topic folder once every
-   spec in it is done and nothing else links to it.
+   update the table below in the same patch. Once every spec in a topic is done,
+   move it to `archive/` with completion notes (dates, jobs, commits) and drop its row.
 
 ## Spec template
 
@@ -24,10 +24,13 @@ Release lane, Pitfalls.
 
 | Topic | Specs | Category | Status |
 | --- | --- | --- | --- |
-| [broker-workflow](broker-workflow/README.md) | 6 broker gaps (manual publish, drift decide, preflight digest, idle claims, partial rebuild, notice tail) | workflow / tool failure | 1-3, 6 done; 4-5 open |
 | [build-warnings](build-warnings/spec.md) | Leftover clippy and 324 unused `axum::Json` warnings | code quality | open |
 | [flaky-press-browser-test](flaky-press-browser-test/spec.md) | `press.browser.test.mjs` intermittent failure | tests | open (diagnostic shipped) |
 | [deferred-features](deferred-features/spec.md) | Per-tool `tool.json` publish hints; unused web module finder | feature | deferred |
+
+## Archive
+
+- [broker-workflow](archive/broker-workflow.md): 6 broker gaps, all done 2026-12-06.
 
 Found 2026-12-06 in session "Agent output optimization" (task list s15).
 

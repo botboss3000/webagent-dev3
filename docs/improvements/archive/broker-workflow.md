@@ -1,4 +1,8 @@
-# Broker workflow gaps
+# Broker workflow gaps (archived)
+
+**Archived 2026-12-06.** All six gaps are fixed and released; completion notes are
+at the end. Kept for history; the current behaviour is in `build-service/README.md`
+and the `build_work` and `host_admin` tool skills.
 
 Six related gaps in the build broker (`build-service/`), found 2026-12-06 while
 shipping a series of broker and app releases. None breaks the app; each costs
@@ -36,7 +40,7 @@ this whole file before starting any one.
 
 ## 1. Every broker install needs a manual operator publish (s15.5)
 
-**Status:** done (2fbab27): after a Host Admin `broker_install`, an administrator session's `finish` on the same task publishes it as host_service_deploy; no operator step · **Category:** workflow inefficiency
+**Status:** done 2026-12-06 (commit `2fbab27`, job `cfb3ac7b`) · **Category:** workflow inefficiency
 
 **Symptom.** After a successful `broker_install`, the next install is refused
 as `stale_tree` until a local operator copies the installed tree into the
@@ -75,7 +79,7 @@ writers' work).
 
 ## 2. `finish` with drift returns needs_decision but `decide` cannot answer it (s15.7)
 
-**Status:** done (2fbab27): the `needs_decision` reply has `next` naming `finish` with `sync_decision`; `decide`'s refusal says the same · **Category:** tool failure
+**Status:** done 2026-12-06 (commit `2fbab27`, job `cfb3ac7b`) · **Category:** tool failure
 
 **Symptom.** `build_work finish` on a task whose checkout has drifted returns
 `needs_decision` with an `expected_sync_digest`, but creates no paused job.
@@ -98,7 +102,7 @@ call that works, and that call succeeds.
 
 ## 3. Preflight hides the checkout-only digest `rebuild_checkout` needs (s15.6)
 
-**Status:** done (2fbab27): preflight reports `checkout_drift` (digest, total, paths) · **Category:** tool failure (partial)
+**Status:** done 2026-12-06 (commit `2fbab27`, job `cfb3ac7b`) · **Category:** tool failure (partial)
 
 **Symptom.** `rebuild_checkout` requires `expected_sync_digest` of the
 checkout's own drift, but `preflight` inside a task reports only the task's
@@ -115,7 +119,7 @@ that `rebuild_checkout` then accepts.
 
 ## 4. Idle drafts are orphan-released after ~2 h and lose their claims (s15.9)
 
-**Status:** open (edits fixed, claims still lapse) · **Category:** workflow
+**Status:** done 2026-12-06 (commit `e3d2c08`, job `22dca8f4`) · **Category:** workflow
 
 **Symptom.** A draft idle about two hours is orphan-released. The cached
 `ownership_epoch` refresh in `scheduler.ensure()` (shipped this session) lets
@@ -136,7 +140,7 @@ re-takes free claims and reports which were lost to another task.
 
 ## 5. A rebuild stopped partway cannot resume (s15.4)
 
-**Status:** open · **Category:** tool failure
+**Status:** done 2026-12-06 (commit `e3d2c08`, job `22dca8f4`) · **Category:** tool failure
 
 **Symptom.** If `rebuild_checkout` (or a release writing the checkout) stops
 midway, checkout files left mode 0444 block the rewrite on retry, and the task
@@ -155,7 +159,7 @@ completes and the tree matches the inputs.
 
 ## 6. Notices show only the log tail (s15.8)
 
-**Status:** done: lint cut-off test added in 2fbab27; confirm the `Tests:` line on the next filtered test check · **Category:** workflow
+**Status:** done 2026-12-06 (`Tests:` line from `ab0c207b`; lint test in `2fbab27`); not yet seen on a live check · **Category:** workflow
 
 **Symptom.** Confirming one filtered test passed meant paging job status.
 
@@ -166,5 +170,68 @@ fmt/clippy findings say when cut at 400 lines; crate checks name unowned files.
 **Remaining.** Run any `build_work check=test test_filter=...` and confirm the
 notice ends with the `Tests:` line. If so, mark this done. The cut-off note in
 `executor.lint()` has no test of its own; add one.
+
+## Completion notes (2026-12-06)
+
+Done in Claude Code session "Broker in-app gaps" in four broker tasks. Each release
+was health-checked; the broker made each commit and released the claims.
+
+| Task | What | Broker install | Job | Commit |
+| --- | --- | --- | --- | --- |
+| `broker-inapp` | Specs 1-3 code, spec 6 test | `a2c59cc0` (replaced `a40cd4af`) | `cfb3ac7b` (host_service_deploy, 0.2 min) | `2fbab27` |
+| `broker-inapp-docs` | Guidance for 1-3: `build_work` and `host_admin` skills, tool hint, improvement finder | none | `430f8e05` (plugin_deploy, 0.3 min) | `1b78e36` |
+| `broker-gaps45` | Specs 4-5 code and tests | `6ceef7ff` (replaced `a2c59cc0`) | `22dca8f4` (host_service_deploy, 0.2 min) | `e3d2c08` |
+| `broker-spec-archive` | This archive move | none | see the commit that adds this file | |
+
+**1. Manual publish.** The root cause was narrower than this spec said. The broker
+already published an installed broker tree as host_service_deploy when every changed
+broker file matched the root-owned installed copy (`host.py` `host_source_only`), but
+only for the local operator. Now an administrator session may use it too
+(`self.administrator(trusted)`). After a Host Admin `broker_install`, the same task's
+`finish` publishes, commits and releases the claims. Option A is met without new
+commit code. Proven live: `broker-inapp` itself and `broker-gaps45` were published
+this way. Security: the bytes must still equal the installed copy, which exists only
+after a Host Admin approval (HOSTACT-1/2) and the install health test (BUILD-7), and
+publication is the normal task commit (BUILD-1/4/5). Non-administrator sessions are
+still refused (test `InstalledWorkspacePublicationTests`).
+
+**2. Drift decision.** Option B. A `finish` that answers `needs_decision` carries
+`next` naming `finish` again with `sync_decision` and `expected_sync_digest`; `decide`'s
+"Only a paused pre-effect job" refusal says the same. Test:
+`test_sync_guard_reports_conflicts_without_effects_and_can_cancel`.
+
+**3. Preflight digest.** Preflight adds `checkout_drift` (`digest`, `total`, `paths`)
+when the checkout differs from the deployed release on its own. Test:
+`test_preflight_reports_the_checkout_drift_digest_rebuild_checkout_accepts`. The
+`rebuild_checkout` hint in `build_work.tool.json` names it.
+
+**4. Idle claims.** Automatic re-take, as preferred. When an orphan release drops a
+draft's claims, `scheduler.settle` records them on the work item (`lost_claims`). On
+the draft's next edit, `reserve` takes back those still free (new read-only
+`ownership.free_scopes`, the same blocker rules as acquisition: a claim another task
+holds or queued for first is never taken). `reservations` reports
+`claims_after_orphan` (`retaken`, `taken_by_others`). Test:
+`test_an_orphaned_draft_retakes_its_free_claims_on_the_next_edit`.
+
+**5. Partial rebuild.** This spec's diagnosis was off. A rebuild writes the checkout's
+bytes into its own task tree, not the checkout. A file copied with mode 0444 could
+not be rewritten on the retry, and the `rebuild` marker was saved only after every
+write, so a press stopped partway was treated as a waiting draft with foreign edits.
+Fix in `rebuild_checkout`: save the marker first, add owner write before rewriting.
+`require_clean_waiter` and `refresh_waiter` skip the edit check for rebuild tasks.
+That is safe because the rebuild tree is rewritten from the checkout on every press,
+and only the operator or an administrator can start one. Test:
+`test_a_rebuild_stopped_before_finish_resumes_over_its_read_only_writes`, which fails
+with the reported `PermissionError` without the fix.
+
+**6. Notice tail.** The `Tests:` summary line was already in `ab0c207b`. The missing
+lint cut-off test was added (`test_lint_findings_say_when_they_are_cut_and_where`).
+Not seen live yet: the last filtered test check (`e35af6a5`, 12:11) ran before that
+fix (12:47), and none has run since. The next `check=test test_filter=...` notice
+should end with the `Tests:` line.
+
+**Checks.** The six broker Python suites ran on the local mirror, compared against
+the unchanged base, with no new failures. Ten tests that need the server's Docker
+fail on both. Each install ran the broker's own health test.
 
 Back to [improvements](../README.md) · [documentation index](../../index.md).
