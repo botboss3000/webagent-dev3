@@ -162,9 +162,19 @@ def test_failure_report(output):
     if not names:return {}
     return {"failed_tests":names,"failure_excerpt":"\n".join(blocks).strip()[-FAILURE_EXCERPT_CHARS:]}
 def test_failure_reason(report,text):
-    """A bounded reason: the failed tests first, then the end of the output, where the cause usually is."""
+    """A bounded reason: the failed tests first, then the first panic with its assertion lines, then the end of the output."""
     names=report.get("failed_tests")
-    if names:return "failing tests: "+", ".join(names[:5])+(" (+%d more)"%(len(names)-5)if len(names)>5 else"")+"\n"+text[-FAILURE_REASON_CHARS:]
+    if names:
+        head="failing tests: "+", ".join(names[:5])+(" (+%d more)"%(len(names)-5)if len(names)>5 else"")+"\n"
+        lines=report.get("failure_excerpt","").splitlines();cause=[]
+        for index,line in enumerate(lines):
+            if "panicked at" in line:
+                cause=[line.strip()[:500]]
+                for following in lines[index+1:index+6]:
+                    if not following.strip()or following.startswith("note:"):break
+                    cause.append(following.strip()[:500])
+                break
+        return head+("\n".join(cause)+"\n"if cause else"")+text[-FAILURE_REASON_CHARS:]
     return text if len(text)<=FAILURE_REASON_CHARS else text[:120]+" ... "+text[-(FAILURE_REASON_CHARS-125):]
 # Kept per failed repetition in the receipt: the start of libtest's failures section and its end,
 # where the panic text is (the old job log cut it off).

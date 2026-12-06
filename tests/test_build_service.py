@@ -2387,6 +2387,15 @@ class FailureFieldTests(unittest.TestCase):
   fields=self.fields("fixed command failed: \ntest alpha ... FAILED\ntest beta ... ok\nfailures:\n    gamma::delta\n    epsilon\n\n")
   self.assertEqual(fields["failure_kind"],"test")
   self.assertEqual(fields["failing_tests"],["gamma::delta","epsilon"])
+ def test_the_cause_line_is_the_first_diagnostic_not_cargos_summary(self):
+  clippy=("fixed command failed: \nsrc/a.rs:3:5: warning: unused `axum::Json` that must be used\n"
+          "error: this loop never actually loops\n  --> src/b.rs:9:5\nwarning: `webagent-v3` generated 1 warning\n"
+          "error: could not compile `webagent-v3` (bin \"webagent-v3\" test) due to 1 previous error\n")
+  self.assertEqual(self.fields(clippy)["failure_line"],"error: this loop never actually loops")
+  self.assertEqual(self.fields(clippy)["failure_kind"],"compile")
+  typed="error[E0308]: mismatched types\nerror: aborting due to 1 previous error\nerror: could not compile `x`\n"
+  self.assertEqual(self.fields(typed)["failure_line"],"error[E0308]: mismatched types")
+  self.assertEqual(self.fields("error: could not compile `x` due to previous error")["failure_line"],"error: could not compile `x` due to previous error")
  def test_compile_drift_and_authority_kinds(self):
   self.assertEqual(self.fields("error[E0432]: unresolved import `x`")["failure_kind"],"compile")
   self.assertEqual(self.fields("error: could not compile `webagent-v3` due to previous error")["failure_kind"],"compile")

@@ -829,7 +829,13 @@ def failure_fields(error,limit=5):
     elif any(marker in text for marker in FAILURE_TEST_MARKERS):kind="test"
     else:kind="contract"
     line=""
+    # A compiler or clippy diagnostic (`error[E0308]: ...`, `error: <lint message>`) names the cause;
+    # cargo's closing "could not compile" summary is only the fallback.
     for candidate in text.splitlines():
+        stripped=candidate.strip()
+        if re.match(r"error(\[[A-Z]+[0-9]+\])?: ",stripped)and not stripped.startswith(("error: could not compile","error: aborting due to")):
+            line=stripped[:500];break
+    for candidate in []if line else text.splitlines():
         if any(marker in candidate for marker in FAILURE_LINE_MARKERS):
             line=candidate.strip()[:500];break
     # The executor names the failed tests from the whole output; this text may keep only its end.
@@ -5289,6 +5295,9 @@ class Broker:
         while len(tail.encode("utf-8")) > PUBLIC_LOG:
             tail = tail[1:]
         view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "early_work", "finished_at", "rebuild_closeout") if key in job}
+        if isinstance(view.get("compiler_runtime"),dict):
+            # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
+            view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
         for key in ("publication_wait","resource_waiting"):
             if view.get(key,{}).get("state","waiting")=="waiting"and view.get(key,{}).get("since"):
                 view[key]={**view[key],"elapsed_seconds":round(max(0,time.time()-view[key]["since"]),3)}
@@ -5411,7 +5420,7 @@ class Broker:
 
     def _incoming_lease(self, trusted):
         deadline, fingerprint = trusted.get("lease_until"), trusted.get("access_fingerprint")
-        # App callers renew every few seconds; 200 s lets running jobs outlive a short app restart.
+        # App callers renew every few seconds with a 180 s lease, which outlives a short app restart; still bounded.
         max_lease = 4 * 3600 if trusted.get("local_caller") is True or trusted.get("bridge_caller") is True else 200
         now = getattr(_ARRIVAL, "at", None) or time.time()
         if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not now < deadline <= now + max_lease:
@@ -7089,9 +7098,9 @@ class Broker:
             status="completed"
         except Exception as error:
             log=scrub(str(error));status="cancelled"if isinstance(error,PermissionError)else"failed"
-            if getattr(error,"failed_tests",None):
-                job.update({key:(scrub(value,self.runner.secrets)if isinstance(value,str)else[scrub(name,self.runner.secrets)for name in value])
-                            for key,value in failure_fields(error).items()})
+            # Every failed check records its cause (compile and clippy errors as well as failed tests).
+            job.update({key:(scrub(value,self.runner.secrets)if isinstance(value,str)else[scrub(name,self.runner.secrets)for name in value])
+                        for key,value in failure_fields(error).items()})
             if root is not None and log.startswith(executor_module.DEPENDENCY_MISS):
                 job["failure_kind"]="dependency"
                 try:

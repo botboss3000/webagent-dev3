@@ -762,6 +762,14 @@ class FailedTestReportTests(unittest.TestCase):
     def test_reason_leads_with_names_and_ends_with_the_tail(self):
         text=libtest_output("a::one");reason=module.test_failure_reason(module.test_failure_report(text),text)
         self.assertTrue(reason.startswith("failing tests: a::one\n"));self.assertTrue(reason.endswith(text[-200:]))
+    def test_reason_quotes_the_panic_and_assertion_lines_cut_from_the_tail(self):
+        text=("running 1 test\ntest a::one ... FAILED\n\nfailures:\n\n---- a::one stdout ----\n"
+              "thread 'a::one' panicked at src/a.rs:9:5:\nassertion `left == right` failed\n  left: 1\n right: 2\n"
+              "note: run with `RUST_BACKTRACE=1`\n\nfailures:\n    a::one\n\n"+"padding line\n"*400+"test result: FAILED.\n")
+        reason=module.test_failure_reason(module.test_failure_report(text),text)
+        self.assertTrue(reason.startswith("failing tests: a::one\nthread 'a::one' panicked at src/a.rs:9:5:\n"
+                                          "assertion `left == right` failed\nleft: 1\nright: 2\n"))
+        self.assertNotIn("note: run with",reason[:300]);self.assertTrue(reason.endswith(text[-200:]))
     def test_non_test_error_is_unchanged(self):
         error="Registered retained host test binary unavailable"
         self.assertEqual(module.test_failure_reason({},error),error)

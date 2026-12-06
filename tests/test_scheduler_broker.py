@@ -179,6 +179,10 @@ class SchedulerBrokerTests(unittest.TestCase):
         host._ARRIVAL.at=time.time()-20
         try:self.broker._incoming_lease(trusted)
         finally:host._ARRIVAL.at=None
+    def test_an_app_lease_may_outlive_a_short_restart_but_stays_bounded(self):
+        self.broker._incoming_lease({"lease_until":time.time()+180,"access_fingerprint":"f"*64})
+        with self.assertRaisesRegex(ValueError,"lease"):
+            self.broker._incoming_lease({"lease_until":time.time()+300,"access_fingerprint":"f"*64})
     def test_following_job_progress_keeps_its_task_alive(self):
         item=self.begin("progress-liveness-task");self.write(item,"README.md","followed\n")
         store=self.broker.scheduler.store
