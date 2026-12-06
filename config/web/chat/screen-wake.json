@@ -1,0 +1,18 @@
+{
+  "_instructions": "Keeps the screen awake in the web chat. screen_display: enabled false turns it off; mobile_only true limits it to touch devices. While a run works the screen uses active, otherwise inactive: on keeps it bright, dim keeps it on and dims the app after dim_after_ms to dim_opacity (0 to 0.95 black overlay), off lets it sleep once after_input_ms has passed since your last touch or typing and after_activity_ms since the last new message, notice or run change. While dictation records the screen always stays on and bright. Times are in milliseconds. Each mount (common, desktop, mobile) can override the block; a malformed value turns the feature off.",
+  "version": 1,
+  "common": {
+    "screen_display": {
+      "enabled": true,
+      "mobile_only": true,
+      "active": "dim",
+      "inactive": "off",
+      "after_activity_ms": 120000,
+      "after_input_ms": 120000,
+      "dim_after_ms": 30000,
+      "dim_opacity": 0.6
+    }
+  },
+  "desktop": {},
+  "mobile": {}
+}

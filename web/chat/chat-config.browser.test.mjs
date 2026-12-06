@@ -16,7 +16,7 @@ import path from 'node:path';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
-const FILES = ['chat-footer', 'chat-header', 'chat-messages', 'chat-scroll', 'chat-session', 'chat-shell'];
+const FILES = ['chat-footer', 'chat-header', 'chat-messages', 'chat-scroll', 'chat-session', 'chat-shell', 'screen-wake'];
 
 // The app's files, reduced to what this fixture exercises. The UI-test container mounts only the web
 // tree, so the real config/web/chat files are not there to read; the shapes are the same as theirs
@@ -43,6 +43,7 @@ const BASE = {
   },
   'chat-scroll': { common: { user_turn_anchor: { enabled: true } }, desktop: {}, mobile: {}, widget: {} },
   'chat-session': { common: { zoom: {} }, desktop: {}, mobile: {}, widget: {} },
+  'screen-wake': { common: { screen_display: { enabled: true } }, desktop: {}, mobile: {}, widget: {} },
 };
 
 // What each fixture agent saved: a user bubble colour pair, and for one a composer bar colour.
@@ -84,7 +85,7 @@ async function withPage(viewport, run) {
     // The other two files the chat reads outside web/: the shared style recipes and the touch feedback.
     if (url.pathname === '/config/web/styles.json') { response.writeHead(200, { 'content-type': TYPES['.json'] }); return response.end(JSON.stringify({ styles: { flat: { elevation: 0 } } })); }
     if (url.pathname === '/config/ui/vibrate.json') { response.writeHead(200, { 'content-type': TYPES['.json'] }); return response.end(JSON.stringify({ enabled: false, duration_ms: 0 })); }
-    const named = url.pathname.match(/^\/config\/web\/chat\/(chat-[a-z]+)\.json$/);
+    const named = url.pathname.match(/^\/config\/web\/chat\/((?:chat|screen)-[a-z]+)\.json$/);
     if (named) {
       const [agent, profile] = [url.searchParams.get('agent'), url.searchParams.get('profile')];
       const document = BASE[named[1]];

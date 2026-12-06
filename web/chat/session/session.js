@@ -106,9 +106,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // A chat opened by its tail loads older pages from the server as the reader scrolls up; set
   // before the first draw so a saved place older than the loaded part opens at the end.
   transcript.setOlder?.({ has: () => client.hasOlder(session.id), load: () => client.older(session.id) });
-  // Keeps a phone's screen on (dimmed) while a run works, as the old chat did. No chat config sets
-  // screen_display, so an empty profile gives the default policy (a null profile disables it).
-  const awake = mountScreenAwake(surface, { getProfile: () => ({}) });
+  // Keeps a phone's screen on (dimmed) while a run works or dictation records, as the old chat did;
+  // settings from config/web/chat/screen-wake.json.
+  const awake = mountScreenAwake(surface, { profile: surface.dataset.profile || 'desktop' });
   awake.select(session.id);
   let panels = null;
   let history = null;

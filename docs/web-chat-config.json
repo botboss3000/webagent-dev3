@@ -238,6 +238,10 @@
       "components": {},
       "note": "session behaviour is not agent-overridable"
     },
+    "config/web/chat/screen-wake.json": {
+      "components": {},
+      "note": "screen wake is not agent-overridable"
+    },
     "$comment": "Each file declares a top-level components block: component name -> the keys of its common/desktop/mobile/widget blocks an agent may override. A test checks every listed key exists in the file."
   },
   "agent_config": {

@@ -1,4 +1,5 @@
-// Display policy from the chat profile's screen_display (no config/web/chat file sets it today, so the code's defaults apply); on/dim/off modes and activity/input timeouts adopt with the chat profile.
+// Display policy from config/web/chat/screen-wake.json -> screen_display, resolved for the mount's profile; on/dim/off modes and activity/input timeouts adopt when the chat config is reapplied.
+import { loadChatConfig } from '../../components/chat-config/chat-config.js';
 const ACTIVE = new Set(['queued', 'running', 'waiting_gate', 'waiting_external']);
 const WAITING = new Set(['waiting_approval', 'recovery']);
 const MODES = new Set(['on', 'dim', 'off']);
@@ -132,9 +133,10 @@ export function createScreenAwake({config, doc = document, nav = navigator, win 
   return {select, runs, attention, hold, configure, destroy};
 }
 /** Calls from panel select/runs/live message callbacks; only changed notice text restores brightness. */
-export function mountScreenAwake(root, {getProfile = () => null} = {}) {
-  // The chat profile is the only source: there is no per-device override or settings panel.
-  let policy = profileScreenPolicy(getProfile());
+export function mountScreenAwake(root, {profile = 'desktop'} = {}) {
+  // screen-wake.json is the only source: there is no per-device override or settings panel. Until it
+  // loads, or when it cannot be read, the defaults apply.
+  let policy = profileScreenPolicy({});
   const overlay = document.createElement('div'); overlay.dataset.screenDim = ''; overlay.setAttribute('aria-hidden', 'true');
   Object.assign(overlay.style, {position:'fixed', inset:'0', background:'#000', pointerEvents:'none', zIndex:'2147483647', display:'none'});
   document.body.append(overlay);
@@ -148,9 +150,12 @@ export function mountScreenAwake(root, {getProfile = () => null} = {}) {
   }});
   /** Adopt merged profile updates, including resize/widget transitions, without renewing activity clocks. */
   function profileChanged() {
-    policy = profileScreenPolicy(getProfile()); controller.configure(policy);
+    loadChatConfig('screen-wake.json', {profile}).then(doc => {
+      policy = profileScreenPolicy(doc || {}); controller.configure(policy);
+    }).catch(() => {});
   }
   document.addEventListener('v3:chat-config-applied', profileChanged);
+  profileChanged();
   // Notice observation excludes streaming content, run repaint and initial/restored transcript history.
   const regions = [document.getElementById('notice'), root.querySelector('#chat-action-panel'), root.querySelector('#chat-above-pill')].filter(Boolean);
   // The above-pill host also owns an elapsed-work clock: only its explicit notice children count.

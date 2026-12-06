@@ -18,7 +18,7 @@ const BASE = '/config/web/chat/';
 export const AGENT_FILES = ['chat-footer.json', 'chat-header.json', 'chat-messages.json', 'chat-shell.json'];
 
 /** The files that own no agent-overridable component: every agent reads the app's values. */
-export const SHARED_FILES = ['chat-scroll.json', 'chat-session.json'];
+export const SHARED_FILES = ['chat-scroll.json', 'chat-session.json', 'screen-wake.json'];
 
 /** How many (profile, agent) pairs stay in memory: this mount, its agent-less pair and a few neighbours. */
 export const KEEP_PAIRS = 8;

@@ -1,7 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
 const source = fs.readFileSync(__dirname + '/screen-awake.js', 'utf8');
-const context = vm.createContext({}); vm.runInContext(source.replace(/export /g, ''), context);
+const context = vm.createContext({}); vm.runInContext(source.replace(/^import .*$/gm, '').replace(/export /g, ''), context);
 const policy = {enabled:true, mobile_only:true, after_activity_ms:120000, after_input_ms:120000, dim_after_ms:30000, dim_opacity:0.8, active:'dim', inactive:'off'};
 // Drain the asynchronous request/release boundary without advancing the simulated clock.
 const settle = async () => { for (let i=0; i<12; i++) await Promise.resolve(); };
