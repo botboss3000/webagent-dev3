@@ -52,6 +52,9 @@ test('press: shrink and wash on down, activate once, cancel on drag-off, vibrate
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(String(error)));
+    // A reload resets the recorded pulses, so failures name any navigation after the first load.
+    const navigations = [];
+    page.on('framenavigated', (frame) => frame === page.mainFrame() && navigations.push(frame.url()));
     page.setDefaultTimeout(8000);
     await page.addInitScript(() => {
       window.__pulses = [];
@@ -127,7 +130,11 @@ test('press: shrink and wash on down, activate once, cancel on drag-off, vibrate
     await touch('touchMove', { x: round.x + 80, y: round.y });
     await touch('touchEnd');
     await page.waitForTimeout(400);
-    assert.deepEqual(await page.evaluate(() => window.__pulses), [10], 'a cancelled touch pulses only on down');
+    assert.deepEqual(
+      await page.evaluate(() => window.__pulses),
+      [10],
+      `a cancelled touch pulses only on down (main-frame navigations: ${JSON.stringify(navigations)})`,
+    );
     assert.equal(await page.evaluate(() => window.__clicks), 2, 'a cancelled touch does not activate');
 
     assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);
