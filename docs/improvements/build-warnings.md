@@ -73,4 +73,4 @@ Normal app release (`build_work finish`). No broker install.
 - Tests that change from discard to assert may reveal real failures: fix the
   product bug, not the assertion.
 
-Back to [improvements](../README.md) · [documentation index](../../index.md).
+Back to [improvements](README.md) · [documentation index](../index.md).

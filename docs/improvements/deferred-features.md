@@ -80,4 +80,4 @@ HTML page, import, or `<link>` reaches, starting from `web/index.html`,
 Runs on current source with zero false positives on known live pages; each
 reported file is confirmed unused by search before anyone removes it.
 
-Back to [improvements](../README.md) · [documentation index](../../index.md).
+Back to [improvements](README.md) · [documentation index](../index.md).

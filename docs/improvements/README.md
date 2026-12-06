@@ -1,41 +1,47 @@
 # Improvement specs
 
-Working handoff documents for known improvements that have no release yet. Each
-topic folder holds one or more specs a fresh session can pick up without the
-conversation that found them. Find new items with the `codebase_admin` skill
-`improvement_finder`; record each one here before fixing it.
+Handoff specs for known improvements that have no release yet, written so a
+fresh session can pick one up without the conversation that found it. Agents
+with the `codebase_admin` skill `improvement_finder` add them here.
 
-## How to use a spec
+## Layout
 
-1. Read the topic's `README.md` (if any), then the spec.
-2. Re-verify the "Evidence" section against current source: line numbers drift.
-3. Follow "Proposed fix" and "Acceptance"; release by the lane in "Release".
-4. When released, set the spec's **Status** to `done (<job id or commit>)` and
-   update the table below in the same patch. Once every spec in a topic is done,
-   write `archive/<topic>.md` with completion notes (dates, jobs, commits), delete
-   the whole `<topic>/` folder (specs and any other files), drop its table row and
-   add an Archive line. Leave no empty topic folder behind: Git does not track
-   empty folders, so after the release also `rmdir` it in the live checkout if a
-   removed folder is still there.
+One file per topic: `docs/improvements/<topic>.md`. A topic file holds one
+item or several related ones (numbered, when they share code); split unrelated
+items into their own topic files. Extend an existing topic rather than
+duplicating it.
 
 ## Spec template
 
-Every spec uses these headings: Status, Category, Symptom, Evidence, Root cause
+Every item uses these headings: Status, Category, Symptom, Evidence, Root cause
 (or Unknowns), Code locations, Proposed fix (with alternatives), Acceptance,
 Release lane, Pitfalls.
 
+## Picking up a spec
+
+1. Re-verify the Evidence against current source: line numbers drift.
+2. Follow Proposed fix and Acceptance; release by the Release lane.
+
+## Closing a topic
+
+1. When an item's fix is released, set its **Status** to
+   `done (<job id or commit>)` and update the table below in the same patch.
+2. Once every item in a topic is done, move the file to `archive/<topic>.md`,
+   add completion notes (dates, jobs, commits), drop its table row and add an
+   Archive line. Leave nothing else behind: no old file and no empty folder (Git
+   does not track empty folders, so `rmdir` one in the live checkout if it
+   remains after the release).
+
 ## Topics
 
-| Topic | Specs | Category | Status |
+| Topic | Items | Category | Status |
 | --- | --- | --- | --- |
-| [build-warnings](build-warnings/spec.md) | Leftover clippy and 324 unused `axum::Json` warnings | code quality | open |
-| [flaky-press-browser-test](flaky-press-browser-test/spec.md) | `press.browser.test.mjs` intermittent failure | tests | open (diagnostic shipped) |
-| [deferred-features](deferred-features/spec.md) | Per-tool `tool.json` publish hints; unused web module finder | feature | deferred |
+| [build-warnings](build-warnings.md) | Leftover clippy and 324 unused `axum::Json` warnings | code quality | open |
+| [flaky-press-browser-test](flaky-press-browser-test.md) | `press.browser.test.mjs` intermittent failure | tests | open (diagnostic shipped) |
+| [deferred-features](deferred-features.md) | Per-tool `tool.json` publish hints; unused web module finder | feature | deferred |
 
 ## Archive
 
 - [broker-workflow](archive/broker-workflow.md): 6 broker gaps, all done 2026-12-06.
-
-Found 2026-12-06 in session "Agent output optimization" (task list s15).
 
 Back to the [documentation index](../index.md).

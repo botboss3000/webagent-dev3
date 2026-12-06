@@ -61,4 +61,4 @@ without a reproduced failure is reported as unverified.
 
 UI/test change: `check=ui_test`, then `build_work finish`.
 
-Back to [improvements](../README.md) · [documentation index](../../index.md).
+Back to [improvements](README.md) · [documentation index](../index.md).
