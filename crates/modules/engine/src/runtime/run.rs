@@ -4895,7 +4895,8 @@ impl<
                     )
                 });
                 // A fork shares its original's subscription cache key; a bridge learns of an
-                // Undo (history revision) and of the chat a fork came from.
+                // Undo (history revision), of the chat a fork came from, and of the latest
+                // fold (its compaction segment), so it tells a fold from other rewrites.
                 let lineage = if selection.provider.is_bridge()
                     || selection.provider
                         == webagent_models::provider::ProviderId::OpenaiSubscription
@@ -4915,7 +4916,10 @@ impl<
                 .with_history(
                     lineage["cache_key"].as_str(),
                     json!({"revision":lineage["history_revision"].as_u64().unwrap_or(0),
-                        "fork_of":lineage["forked_from"]["session_id"]}),
+                        "fork_of":lineage["forked_from"]["session_id"],
+                        "fold":lineage["compaction_segments"].as_array()
+                            .and_then(|entries| entries.last())
+                            .map_or(Value::Null, |entry| entry["segment_id"].clone())}),
                 )
                 .with_reasoning_effort(core_effort.as_deref())
                 .with_output_cap(Some(output_allowance(
@@ -5456,6 +5460,7 @@ impl<
                                     .await
                                     {
                                         Ok(true) => {
+                                            let output = mark_step_end(&mut run, output);
                                             app.store
                                                 .save_run_observed(
                                                     &mut run,
@@ -5778,6 +5783,32 @@ fn task_left_flag(run: &Value, status: &mut Value) {
     }
 }
 
+/// A reply the turn-end check sent back ended its step but not the run: its assistant
+/// messages get the `STEP_END` mark (provider-contracts), in the run's input and in the
+/// output saved for later runs, so the next step's tool calls never join them and the
+/// history already sent stays the same (bridge sessions and provider caches see an append).
+fn mark_step_end(run: &mut Value, output: &[Value]) -> Vec<Value> {
+    use webagent_provider_contracts::{item_type, role, STEP_END};
+    let mut marked = output.to_vec();
+    for item in &mut marked {
+        if item_type(item) == "message" && role(item) == "assistant" {
+            item[STEP_END] = json!(true);
+        }
+    }
+    // The output is the end of the input: it was added when the reply arrived.
+    if let Some(input) = run["input"].as_array_mut() {
+        let start = input.len().saturating_sub(output.len());
+        for (current, (original, marked)) in
+            input[start..].iter_mut().zip(output.iter().zip(&marked))
+        {
+            if current == original {
+                current.clone_from(marked);
+            }
+        }
+    }
+    marked
+}
+
 /// A final reply's run status block: the output with the `flag:`/`note:` lines cut from
 /// its last text, and the status they give (`None` when they are invalid). `None` when
 /// the reply has no such block, calls tools, or the agent's status is off or bridged.
@@ -5848,5 +5879,27 @@ fn held_none(flow: std::ops::ControlFlow<()>) -> std::ops::ControlFlow<(), Optio
     match flow {
         std::ops::ControlFlow::Continue(()) => std::ops::ControlFlow::Continue(None),
         std::ops::ControlFlow::Break(()) => std::ops::ControlFlow::Break(()),
+    }
+}
+
+#[cfg(test)]
+mod step_end_tests {
+    use super::mark_step_end;
+    use serde_json::json;
+
+    /// A nudged reply's assistant message is marked in the run input and the saved output;
+    /// earlier history and its other items stay as they were.
+    #[test]
+    fn a_nudged_reply_is_marked_where_it_was_added() {
+        let reply = json!({"type":"message","role":"assistant","content":"done"});
+        let reasoning = json!({"type":"reasoning","summary":[]});
+        let earlier = json!({"type":"message","role":"assistant","content":"done"});
+        let mut run = json!({"input":[earlier.clone(), reasoning.clone(), reply.clone()]});
+        let marked = mark_step_end(&mut run, &[reasoning.clone(), reply.clone()]);
+        assert_eq!(marked[0], reasoning);
+        assert_eq!(marked[1]["step_end"], true);
+        assert_eq!(run["input"][0], earlier);
+        assert_eq!(run["input"][1], reasoning);
+        assert_eq!(run["input"][2], marked[1]);
     }
 }

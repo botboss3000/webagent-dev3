@@ -450,7 +450,10 @@ shown as the run's live message and the next call's per-step guidance message ca
 `turn_end_nudge` after the step line (`run["task_nudge"]`, cleared when the model answers).
 At most `turn_end_nudges` per turn (Task Progress setting, default 2); then the turn ends and
 `closing_left` joins the run status request. Each reminder is one extra model call; nothing
-else is added to the history. Details: docs/taskprogress.md.
+else is added to the history. The reminded reply's assistant message carries `step_end`
+(provider-contracts `STEP_END`, stripped before any provider sees it), so chat-completions
+endpoints and bridges give the next step's tool calls a message of their own instead of
+joining them to it: the history already sent stays unchanged. Details: docs/taskprogress.md.
 
 **Compaction.** A fold keeps every task list change from its range and the verbatim tail
 (agent writes and user-edit rows) as one combined `task_list_read` exchange among its
@@ -507,6 +510,10 @@ harness session, which it resumes while the history only grows.
   `evidence` should name result ids. Step times record the evidence window without ids.
 - A fold changes the history prefix, so the next call starts a fresh harness session with
   the compacted history (or a fork of a checkpoint session where the harness supports it).
+  The call names the latest fold (`webagent_history.fold`, its compaction segment); any
+  other rewrite (an Undo, a changed earlier message) starts a plain fresh session, since a
+  harness fork tells the model it is a copy whose original may still be running. A
+  checkpoint fork's first prompt says it is the same chat, continued.
 - Private requests never enter the chat's harness session: a background summary is answered
   from a throwaway fork on Claude, OpenCode and Codex while that model's cache is warm, and
   otherwise by the Compaction model; the run status call is answered from a throwaway fork

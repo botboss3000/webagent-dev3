@@ -117,8 +117,9 @@ impl<'a> CallDraft<'a> {
     }
 
     /// The chat's history identity: a subscription's prompt cache key (a fork shares its
-    /// original's; default the session), and for a bridge `{"revision", "fork_of"}` so its
-    /// client starts a fresh harness session after an Undo and can fork the original's.
+    /// original's; default the session), and for a bridge `{"revision", "fork_of", "fold"}` so
+    /// its client starts a fresh harness session after an Undo, can fork the original's, and
+    /// keeps its checkpoint sessions for folds (`fold`: the latest compaction segment).
     pub fn with_history(mut self, cache_key: Option<&'a str>, history: Value) -> Self {
         self.cache_key = cache_key;
         self.history = history;

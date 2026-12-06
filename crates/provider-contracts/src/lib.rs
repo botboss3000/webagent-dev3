@@ -290,6 +290,14 @@ pub fn item_type(item: &Value) -> &str {
 pub fn role(item: &Value) -> &str {
     item["role"].as_str().unwrap_or("user")
 }
+/// App metadata on an assistant message that ended a model step without tool calls but did
+/// not end the run (a reply the turn-end check sent back). The next step's tool calls then
+/// start a message of their own, so the history the model already saw is resent unchanged.
+pub const STEP_END: &str = "step_end";
+/// Whether `item` carries [`STEP_END`].
+pub fn ends_step(item: &Value) -> bool {
+    item[STEP_END] == true
+}
 /// Require existing textual IDs/arguments without copying their content into errors.
 fn required<'a>(item: &'a Value, field: &str) -> Result<&'a str> {
     item.get(field)
@@ -409,7 +417,10 @@ pub fn validate_result(request: &RequestV1, result: &ResultV1) -> Result<()> {
                         if *provider == ProviderIdV1::Deepseek {
                             group_reasoning(input, *message, calls)?;
                         }
-                        prior_assistant = true;
+                        // A reply that ended its step takes no later calls (`STEP_END`).
+                        prior_assistant = !(calls.is_empty()
+                            && message
+                                .is_some_and(|index| source(input, index).is_ok_and(ends_step)));
                     }
                     SourceGroupV1::ResponseItem { .. } => {
                         bail!("Provider transport reference rejected")
@@ -505,6 +516,7 @@ fn normalize_response_item(item: &mut Value) {
                 "participation_generation",
                 "context_eligible",
                 "queued",
+                STEP_END,
             ] {
                 object.remove(key);
             }

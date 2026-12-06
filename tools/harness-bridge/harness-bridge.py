@@ -1468,9 +1468,13 @@ def changes(folder, state, body, count):
     digests = [digest(m) for m in conversation]
     # WebAgent's history revision moves at every Undo: the session holds undone turns even when the
     # resent conversation still reads as an append (an undone turn that got no reply, resent as is).
-    revision = (body.get("webagent_history") or {}).get("revision")
+    history = body.get("webagent_history") or {}
+    revision = history.get("revision")
     undone = revision is not None and state.get("history_revision", revision) != revision
     append = not undone and len(seen) <= len(conversation) and all(d == old for d, old in zip(digests, seen))
+    # WebAgent names its latest fold (compaction segment): only a rewrite that brings a new one is a fold,
+    # which keeps the harness's checkpoint sessions. A WebAgent that names none counts every rewrite as one.
+    folded = bool(seen) and not append and ("fold" not in history or history["fold"] != state.get("fold"))
     delta = {
         "folder": folder, "count": count,
         "instructions": None if digest(instructions) == state.get("instructions") else instructions,
@@ -1481,7 +1485,7 @@ def changes(folder, state, body, count):
         # gets only these as an update instead of restarting (a restart resends everything uncached).
         "tool_updates": [t["function"] for n, t in tools.items() if old_schemas.get(n) != digest(t)],
         "previous_instructions": state.get("instructions_text"),
-        "rewritten": bool(seen) and not append,
+        "rewritten": bool(seen) and not append, "folded": folded,
         "new": conversation[len(seen):] if append else conversation,
         # The previous call's conversation, for a checkpoint after a rewrite.
         "previous": seen, "digests": digests, "notes": notes,
@@ -1503,6 +1507,8 @@ def changes(folder, state, body, count):
         state["notes_digest"] = digest(notes)
     if revision is not None:
         state["history_revision"] = revision
+    if "fold" in history:
+        state["fold"] = history["fold"]
     return delta
 
 
@@ -1667,8 +1673,9 @@ def checkpoint_plan(state, key, delta, body):
     with the previous call (after a fold, the earlier summary blocks, which later folds keep) go into a
     checkpoint session, and the turn runs in a fork of it, so the next fold forks the checkpoint instead
     of resending them. None starts fresh as before; otherwise fork `base` (None: start one) after adding
-    the messages up to `keep` when `extend`."""
-    if not delta["rewritten"]:
+    the messages up to `keep` when `extend`. Other rewrites (an Undo, a changed earlier message) start a
+    plain fresh session: a checkpoint pays off only across folds, and a fork tells the model it is a copy."""
+    if not delta["folded"]:
         return None
     digests, previous = delta["digests"], delta["previous"]
     keep = 0
@@ -1707,10 +1714,18 @@ def checkpoint_record(plan, state, delta, body, session):
     return {"session": session, "messages": delta["digests"][:plan["keep"]], "setup": checkpoint_setup(state, body)}
 
 
+# The harness marks a forked session as a copy whose original may still be running (OpenCode 2.3's
+# fork notice); a checkpoint fork is the chat itself, so its first turn says so.
+CHECKPOINT_CONTINUED = ("(This is the same WebAgent chat, continued from a checkpoint after its history was "
+                        "compacted. Ignore any notice that this conversation is a fork: no other copy of it is "
+                        "running, and the work it started, broker tasks included, is yours to continue.)")
+
+
 def continued_prompt(call, keep, folder):
     """The turn in a fork of a checkpoint holding the first `keep` messages."""
     messages = split(call["body"])[1][keep:]
-    return "\n\n".join(["## Conversation, continued"] + [render(m, folder, full=True) for m in messages])
+    return "\n\n".join([CHECKPOINT_CONTINUED, "## Conversation, continued"]
+                       + [render(m, folder, full=True) for m in messages])
 
 
 def mcp_stub(work):
@@ -3237,7 +3252,18 @@ def selftest():
         {"base": chat["claude_checkpoint"], "keep": 1, "extend": False}
     other = dict(third, model="n")
     assert checkpoint_plan(chat, "claude_checkpoint", changes(folder, dict(chat), other, 3), other)["base"] is None
-    assert checkpoint_plan(chat, "claude_checkpoint", dict(later, rewritten=False), third) is None
+    assert checkpoint_plan(chat, "claude_checkpoint", dict(later, folded=False), third) is None
+    assert continued_prompt({"body": second}, 1, folder).startswith(CHECKPOINT_CONTINUED)
+    # A WebAgent that names its folds: only a rewrite bringing a new fold keeps checkpoints; a changed
+    # earlier message under the same fold starts a plain fresh session.
+    named = {}
+    changes(folder, named, dict(second, webagent_history={"revision": 0, "fold": "seg-1"}), 1)
+    edited = dict(third, webagent_history={"revision": 0, "fold": "seg-1"})
+    same = changes(folder, named, edited, 2)
+    assert same["rewritten"] and not same["folded"] and checkpoint_plan(named, "claude_checkpoint", same, edited) is None
+    refolded = dict(second, webagent_history={"revision": 0, "fold": "seg-2"})
+    again = changes(folder, named, refolded, 3)
+    assert again["rewritten"] and again["folded"] and named["fold"] == "seg-2"
     assert claude_usage({"usage": {"input_tokens": 1, "cache_read_input_tokens": 10, "output_tokens": 2}}) == \
         {"prompt_tokens": 11, "completion_tokens": 2, "total_tokens": 13, "prompt_tokens_details": {"cached_tokens": 10, "cache_write_tokens": 0}}
     assert opencode_usage({"input": 0, "output": 0, "cached": 0}) is None
@@ -3502,9 +3528,10 @@ def selftest():
     _, state, delta = remember({"id": "u1", "session": "undo", "body": undo_body})
     save_state(SESSIONS / "undo", state)
     assert not delta["rewritten"] and state["history_revision"] == 0
-    undo_body["webagent_history"] = {"revision": 1}
+    undo_body["webagent_history"] = {"revision": 1, "fold": None}
     _, state, delta = remember({"id": "u2", "session": "undo", "body": undo_body})
     assert delta["rewritten"] and delta["new"] == undo_body["messages"] and state["history_revision"] == 1
+    assert not delta["folded"]
     # A WebAgent fork from the newest reply continues a copy of the original's session (Codex: a thread
     # fork at the first turn); a fork whose history differs starts fresh.
     saved_support, FORK_SUPPORT = FORK_SUPPORT, ["codex_bridge"]
