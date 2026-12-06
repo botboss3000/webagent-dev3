@@ -68,3 +68,39 @@ test('a panel whose run drew no row sits by its stored position, not at the end'
   assert.deepEqual(list.children.map((node) => node.dataset.componentId || node.dataset.seq), ['1', '2', 'p', '9']);
   assert.equal(list.children[2].hidden, false);
 });
+
+const order = (list) => list.children.map((node) => node.dataset.componentId || node.dataset.seq || node.dataset.group);
+
+test('a placed panel is not moved again when an activity group sits between it and its run', () => {
+  const list = fakeList([
+    { runId: 'a', seq: '1' }, { group: 'g' },
+    { componentId: 'p', componentRun: 'a', componentCreated: '1' },
+  ]);
+  const card = list.children[2];
+  let moves = 0;
+  const after = list.children[0].after;
+  list.children[0].after = (other) => { moves++; after(other); };
+  placeCards(list);
+  placeCards(list);
+  assert.equal(moves, 0);
+  assert.deepEqual(order(list), ['1', 'g', 'p']);
+  assert.equal(list.children[2], card);
+});
+
+test('a panel holding the focused field stays put; without focus it is placed once', () => {
+  const specs = [
+    { runId: 'a', seq: '1' }, { runId: 'c', seq: '9' },
+    { componentId: 'p', componentRun: 'a', componentCreated: '1' },
+  ];
+  const field = {};
+  const held = fakeList(specs);
+  held.children[2].contains = (node) => node === field;
+  const previous = globalThis.document;
+  globalThis.document = { activeElement: field };
+  try { placeCards(held); } finally { globalThis.document = previous; }
+  assert.deepEqual(order(held), ['1', '9', 'p']);
+  const free = fakeList(specs);
+  placeCards(free);
+  placeCards(free);
+  assert.deepEqual(order(free), ['1', 'p', '9']);
+});

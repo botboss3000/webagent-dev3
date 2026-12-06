@@ -229,6 +229,46 @@ test('redrawing the same session keeps unchanged rows and a panel being typed in
   });
 });
 
+test('a panel field keeps focus and text while messages and activity arrive below it', async () => {
+  await withPage({ width: 390, height: 844 }, async (page, requests, errors) => {
+    await mount(page, 'mobile', 'fixture-a');
+    const results = await page.evaluate(async () => {
+      const panel = document.querySelector('#chat-panel');
+      const host = panel.querySelector('#chat-messages');
+      const list = host.querySelector('.chat-messages-inner') || host;
+      panel.dataset.session = 's1';
+      host.showTranscript([{ id: 'm1', role: 'user', content: 'show me a panel', seq: 1, run_id: 'r1' }]);
+      const card = document.createElement('div');
+      card.className = 'chat-panel-card';
+      Object.assign(card.dataset, { componentId: 'c1', componentRun: 'r1', componentAfter: '1', componentCreated: '1' });
+      const textarea = document.createElement('textarea');
+      const comment = document.createElement('input');
+      const select = document.createElement('select');
+      select.append(new Option('Red'), new Option('Blue'));
+      card.append(textarea, comment, select);
+      // An activity group between the run's row and its panel, as a live run draws it.
+      const group = document.createElement('div');
+      group.className = 'activity-group';
+      list.append(group, card);
+      const out = [];
+      let seq = 2;
+      for (const [name, field, value] of [['textarea', textarea, 'half typed'], ['comment', comment, 'a comment'], ['select', select, 'Blue']]) {
+        field.focus();
+        field.value = value;
+        for (let i = 0; i < 3; i++, seq++) {
+          host.addMessage({ id: `m${seq}`, role: 'assistant', content: `poem line ${seq}`, seq, run_id: 'r2' });
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
+        out.push({ name, focused: document.activeElement === field, value: field.value, sameCard: card.isConnected && list.contains(card) });
+      }
+      return out;
+    });
+    for (const result of results) assert.deepEqual(result, { name: result.name, focused: true, value: result.value, sameCard: true }, JSON.stringify(result));
+    assert.deepEqual(results.map((r) => r.value), ['half typed', 'a comment', 'Blue']);
+    assert.deepEqual(errors, [], JSON.stringify(requests.filter((entry) => entry.missing)));
+  });
+});
+
 test('every file the mount reads is asked with its profile', async () => {
   await withPage({ width: 1200, height: 800 }, async (page, requests) => {
     await mount(page, 'desktop', 'fixture-a');
