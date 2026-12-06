@@ -283,14 +283,21 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
       else url.searchParams.delete('session_id');
       history.replaceState(history.state, '', url.pathname + url.search + url.hash);
     } catch {}
-    host.disconnectChat?.();
-    host.disconnectChat = null;
-    return connectSession(host, agentId, chosen, transport || {})
-      .then((disconnect) => { host.disconnectChat = disconnect; })
-      .catch((error) => {
-        console.warn('chat: session unavailable', error);
-        host.querySelector('#chat-messages')?.showStatus?.(`This session could not open: ${error?.message || error}`);
-      });
+    // Attaches run one after another: one started while another still connects (a phone waking
+    // fires focus and visibilitychange, and each may remount) would find no disconnect yet and
+    // leave both views drawing activity groups into the same transcript.
+    const run = (host.chatAttaching || Promise.resolve()).then(() => {
+      host.disconnectChat?.();
+      host.disconnectChat = null;
+      return connectSession(host, agentId, chosen, transport || {})
+        .then((disconnect) => { host.disconnectChat = disconnect; })
+        .catch((error) => {
+          console.warn('chat: session unavailable', error);
+          host.querySelector('#chat-messages')?.showStatus?.(`This session could not open: ${error?.message || error}`);
+        });
+    });
+    host.chatAttaching = run;
+    return run;
   };
   host.attachChat = attach;
   // A remount for another agent replaces the previous mount's listeners.
