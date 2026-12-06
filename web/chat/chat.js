@@ -310,7 +310,16 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   // chat's runs; a settled run reads the summary once more in case a push was missed.
   let row = null;
   let live = false;
-  const showRow = () => host.querySelector('.chat-session-title')?.showSession?.(row, meta);
+  // Redraws the header title only when the row it shows actually changed.
+  let shownRow = '';
+  const showRow = () => {
+    const title = host.querySelector('.chat-session-title');
+    const drawn = JSON.stringify(row);
+    if (!title?.showSession || (drawn === shownRow && title.dataset.shown === '1')) return;
+    shownRow = drawn;
+    title.dataset.shown = '1';
+    title.showSession(row, meta);
+  };
   // A summary has every list-row field but the run state, which the runs keep current.
   const adopt = (summary) => {
     if (!summary?.id || summary.id !== host.dataset.session) return;

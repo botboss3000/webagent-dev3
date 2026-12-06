@@ -138,6 +138,8 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     // run's live slot). Rows outside the drawn window wait until the reader scrolls to them.
     if (!scroll.windowing.accept(message) || answers.hides(message)) return;
     const existing = rowFor(list, message.id);
+    // A message already drawn exactly as delivered keeps its row, its fields and their focus.
+    if (existing && drawnAs.get(existing) === JSON.stringify(message)) return;
     const row = createRow(message);
     if (!row) { existing?.remove(); return; }
     drawnAs.set(row, JSON.stringify(message));

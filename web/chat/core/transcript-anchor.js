@@ -4,7 +4,7 @@
 /** Coordinates user-turn landing, tail following, and directional settle snaps for a transcript. Call destroy when its panel is unmounted. */
 export function mountTranscriptAnchor({scroller,inner,header,getProfile,userSelector='.chat-bubble.user[data-public-id]'}) {
   const abort=new AbortController();
-  let focusedId=null,deadline=0,active=false,following=true,intentUntil=0,snapTimer=0,snapFallback=0,snapping=false,frame=0;
+  let focusedId=null,landedAt=null,deadline=0,active=false,following=true,intentUntil=0,snapTimer=0,snapFallback=0,snapping=false,frame=0;
   /** Accepts only finite nonnegative pixel values, otherwise using the configured fallback. */
   const px=(value,fallback)=>Number.isFinite(Number(value))&&Number(value)>=0?Number(value):fallback;
   /** Reads the live user-turn anchor profile on each decision. */
@@ -35,7 +35,7 @@ export function mountTranscriptAnchor({scroller,inner,header,getProfile,userSele
   /** Cancels anchoring after reader input and holds a short intent window against recapture. */
   function release(){intent();following=false;}
   /** Lands the focused row while its hold window or active run remains valid. */
-  function land(){if(!focusedId||config().enabled===false)return;const row=users().find(row=>row.dataset.publicId===focusedId);if(!row)return;if(!active&&performance.now()>deadline){focusedId=null;return;}const top=target(row);reachable(top);scroller.scrollTop=top;neighborhoodLanding=top;consumed.up.add(row.dataset.publicId);consumed.down.add(row.dataset.publicId);}
+  function land(){if(!focusedId||config().enabled===false)return;const row=users().find(row=>row.dataset.publicId===focusedId);if(!row)return;if(!active&&performance.now()>deadline){focusedId=null;return;}const top=target(row);reachable(top);scroller.scrollTop=top;landedAt=scroller.scrollTop;neighborhoodLanding=top;consumed.up.add(row.dataset.publicId);consumed.down.add(row.dataset.publicId);}
   /** Recomputes the landing or tail position on the next animation frame after layout changes. */
   function changed(){cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(focusedId)land();else if(following)scroller.scrollTop=scroller.scrollHeight;});}
   /** Focuses a user row for a bounded interval, or restores tail following if none is eligible. */
@@ -94,6 +94,9 @@ export function mountTranscriptAnchor({scroller,inner,header,getProfile,userSele
       scroller.scrollTo({top:scroller.scrollHeight,behavior:'instant'});
     }else if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))release();
   },{signal:abort.signal});
+  // Any scroll away from the landed position (scrollbar drag, momentum, find-in-page) is the
+  // reader's, so it ends the landing instead of being pulled back on the next tick.
+  scroller.addEventListener('scroll',()=>{if(focusedId&&!snapping&&landedAt!==null&&Math.abs(scroller.scrollTop-landedAt)>2){landedAt=null;release();}},{passive:true,signal:abort.signal});
   scroller.addEventListener('scroll',()=>{if(snapping||performance.now()>intentUntil)return;rearm();following=scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<=setting('tail_follow_distance_px',12);clearTimeout(snapTimer);snapTimer=setTimeout(settle,px(config().snap_settle_ms,120));},{passive:true,signal:abort.signal});
   scroller.addEventListener('scrollend',finishSnap,{signal:abort.signal});
   // A scroller-only resize (mobile keyboard, browser chrome) keeps rows fixed under the
