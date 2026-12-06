@@ -412,9 +412,39 @@ async fn notify_trigger_operators<S: ScopedStorage>(
         .await
 }
 
+/// Whether the current step (the items since the last user message) already called
+/// `publish_tool`.
+fn published_this_step(input: &Value, publish_tool: &str) -> bool {
+    input.as_array().is_some_and(|input| {
+        input
+            .iter()
+            .rev()
+            .take_while(|item| {
+                matches!(
+                    item["type"].as_str(),
+                    Some("function_call" | "function_call_output" | "reasoning")
+                ) || item["role"] == "assistant"
+            })
+            .any(|item| item["type"] == "function_call" && item["name"] == publish_tool)
+    })
+}
+
 #[cfg(test)]
 mod assembly_failure_tests {
     use super::*;
+    /// A publish in the current step suppresses the hint; one before the last user message
+    /// (including an earlier hint) does not.
+    #[test]
+    fn only_a_publish_in_this_step_counts() {
+        let call = |name: &str| json!({"type":"function_call","call_id":name,"name":name});
+        let output = |id: &str| json!({"type":"function_call_output","call_id":id,"output":"{}"});
+        let this_step = json!([{"role":"user","content":"go"}, call("publish"), output("publish"),
+            call("host_admin")]);
+        assert!(published_this_step(&this_step, "publish"));
+        let earlier = json!([call("publish"), output("publish"),
+            {"role":"user","content":"Milestone: x"}, call("host_admin")]);
+        assert!(!published_this_step(&earlier, "publish"));
+    }
     /// A summary that outlives its time limit is a temporary failure that sent no effect: a
     /// hard-limit fold queues a retry naming the limit instead of compacting for ever.
     #[test]
@@ -756,35 +786,35 @@ impl<
             run["task_work_calls"] = json!(run["task_work_calls"].as_u64().unwrap_or(0) + 1);
         }
         let call_id = run["pending"]["call_id"].clone();
-        // A milestone result (config/chat/agent-output.json publish_hints) ends with one
-        // reminder to publish, unless this step already published.
-        let mut output = result.to_string();
-        if let (Some(name), Ok(config)) =
-            (run["pending"]["name"].as_str(), crate::agent_output::read())
-        {
-            let published = run["input"].as_array().is_some_and(|input| {
-                input
-                    .iter()
-                    .rev()
-                    .take_while(|item| {
-                        matches!(
-                            item["type"].as_str(),
-                            Some("function_call" | "function_call_output" | "reasoning")
-                        ) || item["role"] == "assistant"
-                    })
-                    .any(|item| {
-                        item["type"] == "function_call" && item["name"] == config.publish_tool.name
-                    })
-            });
-            if let Some(hint) = config.matching_hint(name, result).filter(|_| !published) {
-                output.push('\n');
-                output.push_str(&hint);
-            }
+        // A milestone result (config/chat/agent-output.json publish_hints) is followed by one
+        // reminder to publish, unless this step already published. The reminder is its own
+        // user message, never part of the output: the journal and the provenance fingerprint
+        // keep the tool's exact text, and a bridge client receives it as an appended message.
+        // In a parallel batch the message waits for the last result, so the batch's results
+        // stay together after their calls.
+        let batch_continues = run["batch"].as_array().is_some_and(|batch| {
+            batch
+                .last()
+                .is_some_and(|last| last["pending"]["call_id"] != call_id)
+        });
+        let hint = match (run["pending"]["name"].as_str(), crate::agent_output::read()) {
+            _ if batch_continues => None,
+            (Some(name), Ok(config)) => config
+                .matching_hint(name, result)
+                .filter(|_| !published_this_step(&run["input"], &config.publish_tool.name)),
+            _ => None,
+        };
+        let input = run["input"].as_array_mut().expect("run input is an array");
+        input.push(
+            json!({"type":"function_call_output","call_id":call_id,"output":result.to_string()}),
+        );
+        if let Some(hint) = hint {
+            input.push(json!({"role":"user","content":hint}));
+            // The journal saves the result before this message (repository.rs).
+            run["publish_hint_call"] = call_id;
+        } else {
+            run["publish_hint_call"] = Value::Null;
         }
-        run["input"]
-            .as_array_mut()
-            .expect("run input is an array")
-            .push(json!({"type":"function_call_output","call_id":call_id,"output":output}));
         run["call_index"] = json!(
             run["call_index"]
                 .as_u64()

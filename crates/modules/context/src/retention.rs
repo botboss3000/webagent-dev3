@@ -432,6 +432,22 @@ fn trimmed_original(text: &str) -> Option<Option<String>> {
     )
 }
 
+/// Until 2026-12-06 the engine appended a publish hint line to a milestone result after
+/// fingerprinting it, so the stored copy failed verification. The original is the copy
+/// without that last line when that copy matches the recorded fingerprint.
+fn without_publish_hint(raw: String, sha256: &str) -> String {
+    use webagent_context_contracts::tool_results as contract;
+    if contract::fingerprint(&raw) == sha256 {
+        return raw;
+    }
+    match raw.rsplit_once("\nMilestone: ") {
+        Some((text, hint)) if !hint.contains('\n') && contract::fingerprint(text) == sha256 => {
+            text.to_owned()
+        }
+        _ => raw,
+    }
+}
+
 fn hash_output(output: &Value) -> String {
     hex::encode(Sha256::digest(output_text(output).as_bytes()))
 }
@@ -1306,6 +1322,10 @@ pub async fn dedup_prepare(
             scopes.insert(source_run.clone(), scope.clone());
             scope
         };
+        let raw = match origin.as_ref().filter(|_| !trimmed) {
+            Some(origin) => without_publish_hint(raw, origin["sha256"].as_str().unwrap_or("")),
+            None => raw,
+        };
         let sha = contract::fingerprint(&raw);
         if trimmed {
             // The planner fingerprinted the trimmed original; its stand-in is this copy.
@@ -1494,6 +1514,21 @@ pub async fn dedup_summary_source(
 mod tests {
     use super::*;
     use std::future::{ready, Future};
+
+    /// A result stored with the old publish hint line verifies as its fingerprinted original;
+    /// any other changed text still fails.
+    #[test]
+    fn an_appended_publish_hint_is_dropped_only_when_the_rest_matches() {
+        let original = r#"{"status":"failed"}"#;
+        let sha = webagent_context_contracts::tool_results::fingerprint(original);
+        let hinted = format!("{original}\nMilestone: host_admin request finished. Publish.");
+        assert_eq!(without_publish_hint(hinted, &sha), original);
+        assert_eq!(without_publish_hint(original.to_owned(), &sha), original);
+        let tampered = format!("{original}x\nMilestone: done.");
+        assert_eq!(without_publish_hint(tampered.clone(), &sha), tampered);
+        let two_lines = format!("{original}\nMilestone: done.\nmore");
+        assert_eq!(without_publish_hint(two_lines.clone(), &sha), two_lines);
+    }
 
     /// The error text stays the same; only the operator detail names the repeated id, bounded
     /// and printable only. A call without an id names none.

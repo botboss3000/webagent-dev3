@@ -1390,11 +1390,26 @@ impl<
         'tx: 's,
     {
         async move {
-            let Some(item) = run["input"]
+            let items = run["input"]
                 .as_array()
-                .and_then(|items| items.last())
-                .filter(|item| item["type"] == "function_call_output")
-            else {
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            // A publish hint (run.rs `append_tool`) follows its result as a user message; the
+            // result is still the output to journal, and the hint joins history after it.
+            let hint = items
+                .last()
+                .filter(|item| item["role"] == "user")
+                .filter(|_| items.len() >= 2)
+                .filter(|_| {
+                    run["publish_hint_call"].is_string()
+                        && items[items.len() - 2]["call_id"] == run["publish_hint_call"]
+                });
+            let output = if hint.is_some() {
+                items.get(items.len() - 2)
+            } else {
+                items.last()
+            };
+            let Some(item) = output.filter(|item| item["type"] == "function_call_output") else {
                 return Ok(());
             };
             let call_id = item["call_id"]
@@ -1402,6 +1417,10 @@ impl<
                 .ok_or_else(|| anyhow!("Tool output has no call ID"))?;
             let step = format!("tool:{call_id}");
             crate::send_future(self.chat.insert_interaction(tx, sid, rid, &step, item)).await?;
+            if let Some(hint) = hint {
+                let step = format!("hint:{call_id}");
+                crate::send_future(self.chat.insert_interaction(tx, sid, rid, &step, hint)).await?;
+            }
             if let Some(metadata) = run["_tool_execution_metadata"].get(call_id) {
                 crate::send_future(
                     self.chat
