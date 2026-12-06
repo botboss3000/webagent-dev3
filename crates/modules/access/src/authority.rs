@@ -977,7 +977,7 @@ impl<C: RecordCodec> Repository<'_, C> {
 }
 
 pub fn validate_set_agent_tool_callers(
-    agent_id: &str,
+    _agent_id: &str,
     expected_revision: u64,
     callers: &std::collections::BTreeMap<String, Vec<Relationship>>,
 ) -> Result<()> {

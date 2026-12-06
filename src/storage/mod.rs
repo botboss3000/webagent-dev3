@@ -357,9 +357,10 @@ impl Store {
     async fn open_user(&self, user_id: &str) -> Result<Self> {
         let deadline = tokio::time::Instant::now()
             + std::time::Duration::from_millis(webagent_storage::pool::connect_wait_ms());
-        let state = loop {
+        // Every path yields the user's plane once, so this is a block, not a loop.
+        let state = 'open: {
             if let Some(state) = self.user_states.read().await.get(user_id).cloned() {
-                break state;
+                break 'open state;
             }
             // A slot is taken before the database opens, so concurrent requests cannot pass
             // the bound between the check and the open.
@@ -367,7 +368,7 @@ impl Store {
             {
                 let mut states = self.user_states.write().await;
                 if let Some(state) = states.get(user_id) {
-                    break state.clone();
+                    break 'open state.clone();
                 }
                 webagent_storage::pool::retain_active_users(&mut states);
                 let path = self
@@ -397,7 +398,7 @@ impl Store {
                 state.context_cache = self.context_cache.clone();
                 state.slot = Some(Arc::new(slot));
                 states.insert(user_id.to_owned(), state.clone());
-                break state;
+                state
             }
         };
         state.touch();
