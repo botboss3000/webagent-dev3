@@ -2402,6 +2402,11 @@ class FailureFieldTests(unittest.TestCase):
   self.assertEqual(first(head),"error: this loop never actually loops")
   self.assertEqual(first(b"error[E0308]: mismatched types\n"),"error[E0308]: mismatched types")
   self.assertIsNone(first(b"warning: x\nerror: could not compile `x`\nerror: aborting due to 1 previous error\n"))
+  short=("src/a.rs:3:5: warning: unused `axum::Json` that must be used\n"
+         "src/b.rs:9:5: error: this loop never actually loops\n"
+         "error: could not compile `webagent-v3` (bin \"webagent-v3\" test) due to 1 previous error\n")
+  self.assertEqual(first(short.encode()),"src/b.rs:9:5: error: this loop never actually loops")
+  self.assertEqual(self.fields("fixed command failed: "+short)["failure_line"],"src/b.rs:9:5: error: this loop never actually loops")
  def test_compile_drift_and_authority_kinds(self):
   self.assertEqual(self.fields("error[E0432]: unresolved import `x`")["failure_kind"],"compile")
   self.assertEqual(self.fields("error: could not compile `webagent-v3` due to previous error")["failure_kind"],"compile")

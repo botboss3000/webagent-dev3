@@ -765,7 +765,8 @@ def first_diagnostic(data):
     """The first `error[E...]:` or `error: ...` line in command output, never cargo's closing summary."""
     for raw in data.decode("utf-8","replace").splitlines():
         line=raw.strip()
-        if re.match(r"error(\[[A-Z]+[0-9]+\])?: ",line)and not line.startswith(("error: could not compile","error: aborting due to")):
+        # --message-format=short prefixes the location: `src/a.rs:3:5: error: ...`.
+        if re.search(r"(^|: )error(\[[A-Z]+[0-9]+\])?: ",line)and not any(summary in line for summary in ("error: could not compile","error: aborting due to")):
             return line[:500]
     return None
 FAILURE_COMPILE_MARKERS=("error[E","error: could not compile","error: linking with","error: linking")
@@ -840,7 +841,7 @@ def failure_fields(error,limit=5):
     # cargo's closing "could not compile" summary is only the fallback.
     for candidate in text.splitlines():
         stripped=candidate.strip()
-        if re.match(r"error(\[[A-Z]+[0-9]+\])?: ",stripped)and not stripped.startswith(("error: could not compile","error: aborting due to")):
+        if re.search(r"(^|: )error(\[[A-Z]+[0-9]+\])?: ",stripped)and not any(summary in stripped for summary in ("error: could not compile","error: aborting due to")):
             line=stripped[:500];break
     for candidate in []if line else text.splitlines():
         if any(marker in candidate for marker in FAILURE_LINE_MARKERS):
