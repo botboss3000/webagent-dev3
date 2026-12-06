@@ -51,6 +51,8 @@ Rules for every tool call. Each tool's own skill states how it runs.
 
 ## Final report
 
+- Text between tool calls is private; the user sees only your final reply and
+  messages you publish with `publish_main_message`.
 - Publish progress only at real milestones. Give one final report, and end the
   run with it: it is the last thing the user reads, so never follow it with a
   pointer to an earlier message.

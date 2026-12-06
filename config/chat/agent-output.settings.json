@@ -1,0 +1,71 @@
+{
+  "_instructions": "Setting descriptors for the configuration composer (see config/configuration/settings-catalog.json). Current values are always read live; descriptors hold no defaults.",
+  "settings": [
+    {
+      "id": "chat.agent_output.near_duplicate.threshold",
+      "description": "How alike, from 0 to 1, a published working message and the final reply may be before the published one is kept and the reply's copy is dropped.",
+      "type": "number",
+      "pointer": "/near_duplicate/threshold",
+      "layers": ["app"],
+      "examples": ["drop near-identical repeated replies", "be stricter about duplicate messages", "repeat similarity threshold"],
+      "areas": ["chat", "messages", "publishing"],
+      "min": 0,
+      "max": 1,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.agent_output.history_labels.enabled",
+      "description": "Mark the agent's earlier messages in its own history as private or published, so it knows what the user has seen.",
+      "type": "boolean",
+      "pointer": "/history_labels/enabled",
+      "layers": ["app"],
+      "examples": ["tell the agent which messages the user saw", "turn off private and published labels"],
+      "areas": ["chat", "messages", "publishing"],
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.agent_output.history_labels.private",
+      "description": "Label added to an agent message the user did not see.",
+      "type": "string",
+      "pointer": "/history_labels/private",
+      "layers": ["app"],
+      "examples": ["change the private message label"],
+      "areas": ["chat", "messages", "publishing"],
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.agent_output.history_labels.published",
+      "description": "Label added to an agent message shown to the user.",
+      "type": "string",
+      "pointer": "/history_labels/published",
+      "layers": ["app"],
+      "examples": ["change the published message label"],
+      "areas": ["chat", "messages", "publishing"],
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.agent_output.publish_hints.enabled",
+      "description": "After a milestone tool result (a release ending, a failed check, a finished host request), remind the agent once to publish a message for the user.",
+      "type": "boolean",
+      "pointer": "/publish_hints/enabled",
+      "layers": ["app"],
+      "examples": ["remind the agent to tell me when a release ends", "stop publish reminders"],
+      "areas": ["chat", "messages", "publishing"],
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.agent_output.publish_hints.text",
+      "description": "The reminder line; {event} becomes the milestone's name and {tool} the publish tool.",
+      "type": "string",
+      "pointer": "/publish_hints/text",
+      "layers": ["app"],
+      "examples": ["reword the publish reminder"],
+      "areas": ["chat", "messages", "publishing"],
+      "bounds": "validator"
+    }
+  ],
+  "excluded": {
+    "/publish_tool/name": "The engine binds this tool name; changing it is a code change, not a setting.",
+    "/publish_hints/rules/**": "Milestone rules (tool, result field, values) are edited in this file or as publish_hints in a tool's tool.json, not as single settings."
+  }
+}

@@ -6,6 +6,10 @@
       "descriptors": "config/chat/chat-preferences.settings.json"
     },
     {
+      "config": "config/chat/agent-output.json",
+      "descriptors": "config/chat/agent-output.settings.json"
+    },
+    {
       "config": "config/chat/model-backup.json",
       "descriptors": "config/chat/model-backup.settings.json"
     },

@@ -1,0 +1,35 @@
+{
+  "_instructions": "How the agent's own output reaches the user and the model: the publish tool, near-duplicate replacement, the private/published labels on the agent's earlier messages, and publish hints after milestone results. Descriptors in agent-output.settings.json. Per-tool hint overrides go in a tool's tool.json as publish_hints {\"<result field path>\": [values]}.",
+  "publish_tool": {
+    "name": "publish_main_message"
+  },
+  "near_duplicate": {
+    "threshold": 0.8
+  },
+  "history_labels": {
+    "enabled": true,
+    "private": "(private, not user facing)",
+    "published": "(published, user facing)"
+  },
+  "publish_hints": {
+    "enabled": true,
+    "text": "Milestone: {event}. If the user would act on this, write a short message and publish it with {tool}.",
+    "rules": {
+      "build_work release ended": {
+        "tool": "build_work",
+        "field": "status",
+        "values": ["completed", "failed", "cancelled"]
+      },
+      "build_work check failed": {
+        "tool": "build_work",
+        "field": "status",
+        "values": ["failed"]
+      },
+      "host_admin request finished": {
+        "tool": "host_admin",
+        "field": "output.state",
+        "values": ["done", "failed", "denied"]
+      }
+    }
+  }
+}
