@@ -63,7 +63,8 @@ the agent in time, and keep nothing in two places. Details: `docs/tool-policy.md
 ## Smallest complete change
 
 Solve the whole problem with the least new code. Before writing, list every
-place the change must reach (callers, tests, fixtures, config). Reuse what the
+place the change must reach (callers, tests, fixtures, config, and the docs,
+skills and comments that name a file you rename or delete). Reuse what the
 codebase already has; add no unrequested option, abstraction or dependency;
 finish every caller and test the change breaks; fix a bug's root cause once in
 shared code. Never cut validation at trust boundaries, error handling that

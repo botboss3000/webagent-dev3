@@ -30,7 +30,8 @@ is what each action takes besides `broker_id`.
 | `reopen` | `expected_revision`, `expected_epoch`, `request_id` (all from status) |
 | `reserve` | `paths`, `expected_revision`, `expected_epoch` (from `reservations`) (a Cargo.toml edit may add only crates already pinned in Cargo.lock; new crates are refused at edit time) |
 | `abandon`, `suspend` | none for your own task |
-| `note`, `notes`, `note_remove` | see Blocker board |
+| `note` | `target_task_id` (the blocking task), `reason` (what you need and can give up) |
+| `notes`, `note_remove` | see Blocker board |
 | `production_request`, `production_status`, `production_list` | see Production releases |
 
 Administrator-only: `takeover_preview`, `maintenance`, `reconcile`, `rebuild_checkout`,

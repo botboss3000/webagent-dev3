@@ -54,7 +54,9 @@ setting descriptor in the same patch as the value.
 - `config/configuration/settings-catalog.json` lists every owner:
   `{"config": "<live file>", "descriptors": "<settings file>"}`, or `{"store":
   "agent_metadata"|"user_profile"|"agent_web_overlay", "descriptors": ...}`. Files that are not settings (prompts,
-  generated data) go in its `excluded_files` with a reason.
+  generated data) go in its `excluded_files` with a reason. Renaming or deleting a live file
+  changes its `live-files.json` entry and its catalog entry in the same task; prove both
+  with `check=test` `test_filter=catalog`.
 - A save path: the composer writes app-layer values through the administrator configuration save
   (`crates/modules/configuration/host/api.rs`: `IDS`, `live()`, `validate()`). A new live file
   needs an id there and its owner's validator, or the change tools answer that it can't change
