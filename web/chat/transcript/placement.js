@@ -10,6 +10,16 @@ const holdsFocus = (card) => {
   return Boolean(focused && focused !== card && typeof card.contains === 'function' && card.contains(focused));
 };
 
+// Whether the card already follows `anchor` with only non-message nodes (activity groups) between:
+// such a card is in place, and moving it again would jump the view and drop focus.
+const placedAfter = (anchor, card) => {
+  for (let node = anchor.nextElementSibling; node; node = node.nextElementSibling) {
+    if (node === card) return true;
+    if (node.dataset?.publicId || node.dataset?.seq || node.dataset?.componentId) return false;
+  }
+  return false;
+};
+
 /** Moves every panel card in `list` to its place. `hasEarlier()` tells whether older rows are undrawn. */
 export function placeCards(list, hasEarlier = () => false) {
   const chained = new Map();
@@ -29,7 +39,7 @@ export function placeCards(list, hasEarlier = () => false) {
     card.hidden = false;
     const anchor = chained.get(after) || after;
     // Moving a node drops the focus inside it, so a card someone is typing in stays where it is.
-    if (anchor.nextElementSibling !== card && !holdsFocus(card)) anchor.after(card);
+    if (!placedAfter(anchor, card) && !holdsFocus(card)) anchor.after(card);
     chained.set(after, card);
   }
 }
