@@ -9,8 +9,10 @@ def check_profile(value=None):
     return value
 
 LINT_TASKS={"fmt","clippy","crate"}
-def crate_packages(application,paths):
-    """The Cargo package owning each changed Rust file: the nearest manifest above it with a package name."""
+def crate_packages(application,paths,unowned=None):
+    """The Cargo package owning each changed Rust file: the nearest manifest above it with a package name.
+
+    Files no package owns are appended to `unowned` when given, so the check can name what it skipped."""
     names=[]
     for path in paths:
         folder=(application/path).parent
@@ -21,7 +23,20 @@ def crate_packages(application,paths):
                 if name not in names:names.append(name)
                 break
             folder=folder.parent
+        else:
+            if unowned is not None:unowned.append(path)
     return names
+def test_summary(output,limit=10):
+    """One closing line for a test check: run, passed and failed counts and the tests that ran.
+
+    Notices keep only the end of the log, so this line is what shows a filtered test passed."""
+    rows=re.findall(r"^test (\S+) \.\.\. (ok|FAILED|ignored)\s*$",output,re.M)
+    ran=[(name,result)for name,result in rows if result!="ignored"]
+    if not ran:return "Tests: 0 run; the filter matched no test.\n"
+    passed=sum(result=="ok"for _,result in ran)
+    names=[name for name,_ in ran]
+    shown=", ".join(names[:limit])+(" (+%d more)"%(len(names)-limit)if len(names)>limit else"")
+    return "Tests: %d run, %d passed, %d failed: %s\n"%(len(ran),passed,len(ran)-passed,shown)
 def check_argv(task,profile=None):
     """Preserve default check/test commands and expose live compilation as a standalone check."""
     selected=check_profile(profile)
@@ -1580,12 +1595,14 @@ class Executor:
         if task=="fmt":argv=["rustfmt","--edition","2021","--check",*paths];phase="fmt";recipe="engine:rust1.90:fmt"
         elif task=="crate":
             log=self.dependencies(job,application,output,prepare=False,timeout=min(timeout,600))
-            packages=crate_packages(application,paths)
+            skipped=[];packages=crate_packages(application,paths,skipped)
             argv=["cargo","check","--locked","--offline","--tests","--message-format=short"]+[part for name in packages for part in ("-p",name)]
             phase="compile_test";recipe="engine:rust1.90:crate"
             # A compile error raises from phase with the compiler's error lines; warnings never fail this check.
             self.phase(job,phase,"engine",application,output,argv,recipe,max(1,timeout-int(time.monotonic()-start)))
-            return log+"Compiled "+", ".join(packages)+" with tests: no errors. Run check=test for behaviour and check=check before finishing.\n"
+            return (log+"Compiled "+", ".join(packages)+" with tests: no errors."
+                    +(" Not compiled (no owning package): "+", ".join(skipped)+"."if skipped else"")
+                    +" Run check=test for behaviour and check=check before finishing.\n")
         else:
             log=self.dependencies(job,application,output,prepare=False,timeout=min(timeout,600))
             # --tests mirrors the release's test compile; --all-targets also checks the plain binary with dev-only features on.
@@ -1604,7 +1621,12 @@ class Executor:
                 if keep:mine.append(line)
             elif line.startswith(prefixes):mine.append(line)
         # The instruction goes last: the broker keeps only the tail of a long failure reason.
-        if mine:raise ValueError(task+" findings in this task's changed Rust files:\n"+"\n".join(mine[:400])+("\nApply these exact changes with file_edit; rustfmt never rewrites draft files here." if task=="fmt"else""))
+        # Say when the list was cut, and which files the dropped lines were in, so none is mistaken for clean.
+        cut=""
+        if len(mine)>400:
+            dropped=sorted({line.split(":",1)[0].removeprefix("Diff in /build/")for line in mine[400:]if":"in line})
+            cut="\n(cut: "+str(len(mine)-400)+" more lines not shown, in "+", ".join(dropped[:20])+")"
+        if mine:raise ValueError(task+" findings in this task's changed Rust files:\n"+"\n".join(mine[:400])+cut+("\nApply these exact changes with file_edit; rustfmt never rewrites draft files here." if task=="fmt"else""))
         return log+"No "+task+" findings in this task's "+str(len(paths))+" changed Rust files.\n"
     @staticmethod
     def artifact_hashes(folder):

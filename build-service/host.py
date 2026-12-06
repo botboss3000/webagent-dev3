@@ -7111,7 +7111,10 @@ class Broker:
                 if task=="runtime_readability":
                     previous={role:self.runner.inspect(name)for role,name in zip(("api","loop"),TARGETS)}
                     self.runner.preflight_runtime_mounts(job,previous,self.runner.current_asset_id());log="Published runtime mount readability passed as application and worker identities"
-                else:log=self.runner.executor.probe(job)if task in {"resource_probe","execution_probe"}else self.runner.executor.check(job,blob,task,timeout,lambda p,b:release.extract(p,b,context_digest))
+                else:
+                    log=self.runner.executor.probe(job)if task in {"resource_probe","execution_probe"}else self.runner.executor.check(job,blob,task,timeout,lambda p,b:release.extract(p,b,context_digest))
+                    # Last, because a notice shows only the end of the log.
+                    if task=="test":log+=executor_module.test_summary(log)
             else:log=self.runner.cargo_task(root,self.state/"checks"/job_id,task,timeout)
             status="completed"
         except Exception as error:

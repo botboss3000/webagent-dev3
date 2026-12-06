@@ -770,6 +770,20 @@ class FailedTestReportTests(unittest.TestCase):
         self.assertTrue(reason.startswith("failing tests: a::one\nthread 'a::one' panicked at src/a.rs:9:5:\n"
                                           "assertion `left == right` failed\nleft: 1\nright: 2\n"))
         self.assertNotIn("note: run with",reason[:300]);self.assertTrue(reason.endswith(text[-200:]))
+    def test_summary_counts_and_names_the_tests_that_ran(self):
+        out="test a::one ... ok\ntest a::two ... FAILED\ntest a::skip ... ignored\n"
+        self.assertEqual(module.test_summary(out),"Tests: 2 run, 1 passed, 1 failed: a::one, a::two\n")
+        self.assertIn("matched no test",module.test_summary("running 0 tests\n"))
+        many="".join("test t%d ... ok\n"%i for i in range(12))
+        self.assertTrue(module.test_summary(many).endswith("(+2 more)\n"))
+    def test_crate_packages_names_files_no_package_owns(self):
+        import pathlib,tempfile
+        with tempfile.TemporaryDirectory()as folder:
+            root=pathlib.Path(folder)/"v3";(root/"crates/a/src").mkdir(parents=True)
+            (root/"crates/a/Cargo.toml").write_text('[package]\nname="a"\n')
+            skipped=[]
+            self.assertEqual(module.crate_packages(root,["crates/a/src/lib.rs","loose.rs"],skipped),["a"])
+            self.assertEqual(skipped,["loose.rs"])
     def test_non_test_error_is_unchanged(self):
         error="Registered retained host test binary unavailable"
         self.assertEqual(module.test_failure_reason({},error),error)
