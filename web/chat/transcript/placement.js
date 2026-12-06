@@ -4,6 +4,12 @@
 // places the panel after the last row of any run at or before `after_seq`. A panel with no place
 // yet waits hidden while older rows are still undrawn.
 
+// Whether the field with focus sits inside this card (false where there is no document).
+const holdsFocus = (card) => {
+  const focused = globalThis.document?.activeElement;
+  return Boolean(focused && focused !== card && typeof card.contains === 'function' && card.contains(focused));
+};
+
 /** Moves every panel card in `list` to its place. `hasEarlier()` tells whether older rows are undrawn. */
 export function placeCards(list, hasEarlier = () => false) {
   const chained = new Map();
@@ -22,7 +28,8 @@ export function placeCards(list, hasEarlier = () => false) {
     if (!after) { card.hidden = hasEarlier(); continue; }
     card.hidden = false;
     const anchor = chained.get(after) || after;
-    if (anchor.nextElementSibling !== card) anchor.after(card);
+    // Moving a node drops the focus inside it, so a card someone is typing in stays where it is.
+    if (anchor.nextElementSibling !== card && !holdsFocus(card)) anchor.after(card);
     chained.set(after, card);
   }
 }
