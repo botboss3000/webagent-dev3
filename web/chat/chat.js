@@ -404,15 +404,32 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
    session; the partial structure of a swapped look is not repainted piecemeal. A draft being typed
    is never thrown away: the check simply waits for the next time the tab is shown. */
 function watchConfig(host, { mount, agent, configAgent, profile, signal, transport, current }) {
+  // Whether the person is typing anywhere on the page (a panel field, a rename field) or holds a
+  // composer draft: a remount would drop that field, so the look waits until they leave it.
+  const editing = () => {
+    const active = document.activeElement;
+    return Boolean(host.querySelector('.composer-input')?.value)
+      || Boolean(active && (active.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)));
+  };
+  let deferred = false;
   const check = async () => {
     if (document.visibilityState === 'hidden' || !host.isConnected || host.dataset.chatMount !== `${profile}|${agent}`) return;
+    // Checked before revalidating: a revalidated file answers unchanged next time, so a skipped
+    // remount would never come back.
+    if (editing()) { deferred = true; return; }
     if (!(await refreshMount(configAgent, profile))) return;
-    if (host.querySelector('.composer-input')?.value) return;
+    if (editing()) { deferred = true; return; }
+    deferred = false;
     host.dataset.chatMount = '';
     await mountChat(host, mount, agent, transport, current());
   };
   document.addEventListener('visibilitychange', check, { signal });
   window.addEventListener('focus', check, { signal });
+  // A look held back while typing applies once focus leaves every field.
+  document.addEventListener('focusout', () => {
+    if (!deferred) return;
+    setTimeout(() => { if (deferred && !editing()) void check().catch(() => {}); }, 0);
+  }, { signal });
   // Push: the chat stream says the look moved. The tab that painted it knows the version it
   // drew, so an equal version is ignored; a hidden tab waits for its existing focus check, a
   // typed draft is never thrown away, and the repaint waits a random moment so a whole user
@@ -428,7 +445,8 @@ function watchConfig(host, { mount, agent, configAgent, profile, signal, transpo
     if (event.detail?.live_update) liveUpdate = event.detail.live_update;
     const decision = lookAction({version: event.detail?.version || '', painted, liveUpdate, waiting,
       hidden: document.visibilityState === 'hidden' || !host.isConnected,
-      draft: !!(host.querySelector('.composer-input')?.value)});
+      draft: editing()});
+    if (decision.action === 'defer') deferred = true;
     if (decision.action !== 'wait') return;
     waiting = window.setTimeout(() => {
       waiting = null;
