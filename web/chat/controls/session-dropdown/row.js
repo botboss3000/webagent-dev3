@@ -58,7 +58,8 @@ export function createBlock() {
 /** Fill a block from one session row; `title` overrides the label text. */
 export function fillBlock(block, item, title = item?.title || 'New Session') {
   const label = block.querySelector('.session-row-title-label');
-  if (label && label.textContent !== title) label.textContent = title;
+  // An open inline rename field owns the label until it closes; a refresh must not delete it.
+  if (label && !label.querySelector('input') && label.textContent !== title) label.textContent = title;
   const key = rowFlag(item), spec = catalog.get(key);
   const flag = block.querySelector('.srow-flag');
   flag.hidden = !key;
