@@ -5650,6 +5650,12 @@ class Broker:
             tree = Path(begun["workspace_path"]).parent
         if tree.parent != self.work_dir / "trees" or tree.is_symlink():
             raise ValueError("Rebuild task tree outside the broker work directory")
+        # Mark the task as a rebuild before writing: a press that stops partway resumes as one,
+        # so its own partial writes are not taken for a waiting draft's edits.
+        item = self.work[key]
+        item.update(release_mode=args["mode"], rebuild={"request_id": args["request_id"], "mode": args["mode"],
+                                                         "requested_by": "administrator" if admin else "local-operator"})
+        self._save_work()
         for name in release.entries(release.snapshot(tree, TASK_CONTEXT, context_digest), context_digest):
             if name not in files and not release.inspection_path(name):
                 (tree / name).unlink()
@@ -5658,12 +5664,11 @@ class Broker:
             if any(part in ("..", "") for part in name.split("/")) or path.is_symlink():
                 raise ValueError("Rebuild path invalid")
             path.parent.mkdir(parents=True, exist_ok=True)
+            # A read-only checkout file was copied with its mode; a resumed press must be able to rewrite it.
+            if path.exists():
+                path.chmod(path.stat().st_mode | 0o200)
             path.write_bytes(body)
             path.chmod(mode)
-        item = self.work[key]
-        item.update(release_mode=args["mode"], rebuild={"request_id": args["request_id"], "mode": args["mode"],
-                                                         "requested_by": "administrator" if admin else "local-operator"})
-        self._save_work()
         expected = context_digest(release.snapshot(tree, TASK_CONTEXT, context_digest))[0]
         finished = call({"action": "finish", "task_id": task_id, "expected_inputs_sha256": expected})
         report = finished.get("synchronization") or {}

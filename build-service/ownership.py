@@ -309,6 +309,11 @@ class Ownership:
             if any(scope_overlap(a,b)for a in scopes for b in candidates):
                 result.append({"task_id":other["id"],"label":other["label"],"state":other["state"],"scopes":other["scopes"]})
         return result
+    def free_scopes(self,task,scopes):
+        """The scopes no other task holds or queued ahead of this one; reads only, queues nothing."""
+        with self.transaction()as db:
+            value=self.get(task,db)
+            return [s for s in scopes if not self.blockers(value,[s],db)]
     def check(self,task,owner,revision,epoch,db):
         """Fence stale owners and generations before any reservation or completion mutation."""
         value=self.get(task,db)

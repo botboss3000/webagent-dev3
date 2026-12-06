@@ -2054,6 +2054,24 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         with patch.object(store,"clock",return_value=store.clock()+scheduler.orphan_release+1):scheduler.settle()
         after=store.get(item["key"])
         self.assertEqual((after["state"],after["scopes"],after["epoch"]),("waiting",[],before["epoch"]+1))
+    def test_an_orphaned_draft_retakes_its_free_claims_on_the_next_edit(self):
+        scheduler=self.broker.scheduler;store=scheduler.store
+        item=self.begin("orphan-retake");self.write(item,"README.md","mine\n");self.write(item,"docs/keep.md","keep\n")
+        before=store.get(item["key"])
+        with store.transaction()as db:store.update(db,before,state="orphaned")
+        with patch.object(store,"clock",return_value=store.clock()+scheduler.orphan_release+1):scheduler.settle()
+        self.assertEqual(store.get(item["key"])["scopes"],[])
+        # Another task takes one of the dropped claims meanwhile; it is never taken back.
+        thief=self.begin("orphan-thief");self.write(thief,"README.md","theirs\n")
+        stolen=set(store.get(thief["key"])["scopes"])&set(before["scopes"])
+        self.write(item,"docs/next.md","next\n")
+        report=item["claims_after_orphan"];after=set(store.get(item["key"])["scopes"])
+        self.assertEqual(set(report["taken_by_others"]),stolen)
+        self.assertTrue(report["retaken"]);self.assertLessEqual(set(report["retaken"]),after)
+        self.assertFalse(stolen&after)
+        self.assertEqual(set(store.get(thief["key"])["scopes"])&stolen,stolen)
+        rows=self.call("build_work",{"action":"reservations","task_id":item["task_id"]})
+        self.assertEqual(rows["tasks"][0]["claims_after_orphan"],report)
     def test_completed_release_keeps_claims_until_commit_release(self):
         item,before=self.failed(status="completed")
         with patch.object(self.broker.scheduler.store,"clock",return_value=time.time()+86400):self.broker.scheduler.settle()

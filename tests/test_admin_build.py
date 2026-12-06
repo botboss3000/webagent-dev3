@@ -2209,6 +2209,26 @@ class BuildTests(unittest.TestCase):
     def test_rebuild_without_drift_reports_no_changes(self):
         self.assertEqual(self.rebuild("dev", "request-nodrift")["status"], "no_changes")
 
+    def test_a_rebuild_stopped_before_finish_resumes_over_its_read_only_writes(self):
+        self.deployed_baseline()
+        entries = host.release.entries(self.broker._current_release_blob(), host.context_digest)
+        entries.update({"v3/src/locked.rs": (0o444, b"fn locked() {}"), "v3/src/open.rs": (0o644, b"fn open() {}")})
+        self.runner.blob = host.release.archive(entries, host.context_digest)
+        handle = self.broker.handle
+        def stop_at_finish(request):
+            if request.get("name") == "v3_build_work" and request["arguments"].get("action") == "finish":
+                raise RuntimeError("press stopped")
+            return handle(request)
+        with patch.object(self.broker, "handle", side_effect=stop_at_finish):
+            with self.assertRaisesRegex(RuntimeError, "press stopped"):
+                self.rebuild("dev", "request-resume")
+        task = next(i for i in self.broker.work.values() if i["task_id"].startswith("rebuild-"))
+        self.assertEqual("request-resume", task["rebuild"]["request_id"])
+        resumed = self.rebuild("dev", "request-resume")
+        self.assertEqual((resumed["status"], resumed["changed_paths"]), ("closed", ["v3/src/locked.rs", "v3/src/open.rs"]))
+        tree = Path(task["workspace_path"]).parent
+        self.assertEqual(b"fn locked() {}", (tree / "v3/src/locked.rs").read_bytes())
+
     def test_rebuild_releases_checkout_drift_commits_and_closes(self):
         self.deployed_baseline();self.drift(**{"v3/src/rebuilt.rs": "fn rebuilt() {}"})
         first = self.rebuild("dev", "request-drift")

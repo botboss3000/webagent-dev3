@@ -385,6 +385,13 @@ that answers `needs_decision` for drift is answered by sending `finish` again wi
 `sync_decision` and `expected_sync_digest` (its reply says so in `next`); `decide`
 answers only a paused job.
 
+An orphaned draft whose claims were dropped after `orphan_release_seconds` re-takes
+them on its next edit where nothing else holds or queued them first; claims
+another task took stay with it. `reservations` reports the outcome as
+`claims_after_orphan` (`retaken`, `taken_by_others`). A checkout rebuild marks its
+task before writing the tree and makes read-only files writable before rewriting
+them, so a press that stops partway resumes with the same `request_id`.
+
 # Host build service
 All maintained host build and legacy source-workspace code lives here.
 Administrator tools are protocol clients. Ordinary shell, browser, Git and live

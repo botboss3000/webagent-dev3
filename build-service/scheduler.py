@@ -141,6 +141,8 @@ class Scheduler:
             item=items.get(key)
             # A completed release keeps its claims for the commit's release_claims.
             if item is not None and(not self.settled(item)or self.broker.jobs.get(item.get("job_id"),{}).get("status")=="completed"):continue
+            # The draft's next edit re-takes these where still free (reserve); never ones another task took.
+            if item is not None and value["scopes"]:item["lost_claims"]=value["scopes"];self.broker._save_work()
             self.store.retire(key,"Orphaned task released its claims after "+str(self.orphan_release//60)+" minutes without a heartbeat")
     def trim_registry(self):
         """Hourly, or at once above the high-water mark: forget finished tasks that nothing on disk still uses.
@@ -202,7 +204,7 @@ class Scheduler:
 
     def require_clean_waiter(self,item,value):
         """Reject an edited waiting draft before acquiring claims that require a source refresh."""
-        if value["state"]=="waiting"and value["requested"]and self.waiter_changes(item):
+        if value["state"]=="waiting"and value["requested"]and not item.get("rebuild")and self.waiter_changes(item):
             raise ValueError("Waiting task contains edits; preserve and replan before acquiring current source")
 
     # Operator recovery preserves a dirty draft and compensates its exact committed acquisition; authority, ownership and retry bindings are invariants.
@@ -313,7 +315,8 @@ class Scheduler:
             baseline=self.broker.scheduler_entries((tree/"baseline.tar").read_bytes())
             old=self.broker.scheduler_entries(self.broker.scheduler_task_snapshot(tree))
             changed=[p for p in set(baseline)|set(old)if p.startswith("v3/")and not p.startswith("v3/data/")and baseline.get(p)!=old.get(p)]
-            if changed:raise ValueError("Waiting task contains edits; preserve and replan before acquiring current source")
+            # A rebuild's tree is rewritten from the checkout on every press, so its partial writes are not edits.
+            if changed and not item.get("rebuild"):raise ValueError("Waiting task contains edits; preserve and replan before acquiring current source")
             # Pin the same read-only inspection snapshot; it never becomes an application build input.
             live=self.broker.scheduler_preserve_inspection(self.broker._current_release_blob(),tree)
             captured.write_bytes(live)
@@ -348,6 +351,13 @@ class Scheduler:
         """Acquire before edits; failed expansion returns concrete blockers without changing source."""
         value=self.ensure(item,trusted,workspace);self.refresh_waiter(item,value);scopes=self.components(item).scopes(paths,patch)if patch is not None else self.components(item).scopes(paths)
         self.require_clean_waiter(item,value)
+        lost=item.get("lost_claims")if value["state"]=="waiting"and not value["requested"]else None
+        if lost:
+            # An orphan release dropped this draft's claims: take back those still free, report the rest.
+            free=self.store.free_scopes(value["id"],[s for s in lost if s not in scopes])
+            item["claims_after_orphan"]={"retaken":free,"taken_by_others":sorted(set(lost)-set(free)-set(scopes))}
+            item.pop("lost_claims");self.broker._save_work()
+            scopes=sorted(set(scopes)|set(free))
         if value["state"]not in {"waiting","owned"}:
             self.store.assert_owned(value["id"],value["owner"],item["ownership_epoch"],scopes)
             return value
@@ -403,6 +413,9 @@ class Scheduler:
             if r["state"]in {"complete","abandoned"}:continue
             result.append({k:r[k]for k in ["id","label","state","revision","epoch","generation","heartbeat","created","scopes","requested"]}|{"session":self.session(r["id"]),"origin":self.origin(r["id"]),"owned_by_caller":r["owner"]==self.owner(trusted,workspace)})
         if task_id is not None:result=[r for r in result if r["label"]==task_id or r["id"]==task_id]
+        after={i.get("key"):i["claims_after_orphan"]for i in self.broker.work.values()if i.get("claims_after_orphan")}
+        for r in result:
+            if r["id"]in after:r["claims_after_orphan"]=after[r["id"]]
         legacy=[{"task_id":i["task_id"],"state":"legacy_review_required"}for i in self.broker.work.values()if i.get("mode")=="isolated"and i.get("status")!="abandoned"and not any(r["id"]==i["key"]for r in rows)]
         total=len(result);paged=result[offset:offset+limit]
         for r in paged:
