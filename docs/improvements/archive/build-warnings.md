@@ -1,6 +1,6 @@
 # Build warnings cleanup
 
-**Status:** open · **Category:** code quality (no build fails today)
+**Status:** done (A 056fc10, B b398040, C bb7b43c) · **Category:** code quality
 
 Covers task-list items s15.1, s15.2, s15.3 from session "Agent output
 optimization" (2026-12-06).
@@ -73,4 +73,19 @@ Normal app release (`build_work finish`). No broker install.
 - Tests that change from discard to assert may reveal real failures: fix the
   product bug, not the assertion.
 
-Back to [improvements](README.md) · [documentation index](../index.md).
+## Completion notes (2026-12-06, session "Improvements docs cleanup")
+
+- **A** `authority.rs`: unused `agent_id`/`agent` prefixed `_` (callers unchanged),
+  needless borrows, collapsed guest `if`, `contains`. Job `46234d50`, commit `056fc10`.
+- **B** `src/storage/mod.rs`: unused `TaskGate` re-export, `SqliteConnectOptions` and
+  `Context` imports, two orphaned doc comments, `sort_by_key`, needless `&run`.
+  Kept on purpose: too-many-arguments (8/7) near line 763 (signature change) and four
+  `async fn` suggestions near line 4230 (trait impls spell out a `Send` bound).
+  Job `9bb56c5a`, commit `b398040`. Not moved out of root `src/`.
+- **C** 112 unique sites in 26 files (the 324 count repeated them per build target):
+  `let _ =` on handler results whose errors already propagate through `?`/`unwrap`.
+  Job `d2159b6a`, commit `bb7b43c`. Asserting on response bodies was not done.
+- Warning lines in a local `cargo test --workspace --no-run` (Rust 1.99.1): 283 before,
+  171 after; none are `axum::Json`. The rest is in [compiler-warnings](../compiler-warnings.md).
+
+Back to [improvements](../README.md) · [documentation index](../../index.md).

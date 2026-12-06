@@ -36,12 +36,13 @@ Release lane, Pitfalls.
 
 | Topic | Items | Category | Status |
 | --- | --- | --- | --- |
-| [build-warnings](build-warnings.md) | Leftover clippy and 324 unused `axum::Json` warnings | code quality | open |
+| [compiler-warnings](compiler-warnings.md) | 171 remaining warning lines (unused imports and variables, dead fields, deprecated atomics) | code quality | open |
 | [flaky-press-browser-test](flaky-press-browser-test.md) | `press.browser.test.mjs` intermittent failure | tests | open (diagnostic shipped) |
 | [deferred-features](deferred-features.md) | Per-tool `tool.json` publish hints; unused web module finder | feature | deferred |
 
 ## Archive
 
 - [broker-workflow](archive/broker-workflow.md): 6 broker gaps, all done 2026-12-06.
+- [build-warnings](archive/build-warnings.md): authority, storage and 112 `Json` sites, done 2026-12-06.
 
 Back to the [documentation index](../index.md).
