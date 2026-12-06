@@ -510,10 +510,8 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         // Guest policy is rechecked by the loop as well as HTTP authentication.
         let (policy, policy_digest) = self.read_access_policy_digested()?;
-        if principal.role == access::Role::Guest {
-            if policy["registration"] != "open" {
-                return Err(anyhow!("Guest access is not enabled"));
-            }
+        if principal.role == access::Role::Guest && policy["registration"] != "open" {
+            return Err(anyhow!("Guest access is not enabled"));
         }
         let tier = crate::account_ladder::effective(&policy, &principal.tier_id)?;
         tier.validate()?;
@@ -986,7 +984,7 @@ pub fn validate_set_agent_tool_callers(
         || callers.iter().any(|(name, roles)| {
             (name != "*" && !access::valid_id(name))
                 || roles.len() > 3
-                || roles.iter().any(|role| *role == Relationship::Revoked)
+                || roles.contains(&Relationship::Revoked)
                 || roles
                     .iter()
                     .enumerate()
@@ -999,7 +997,7 @@ pub fn validate_set_agent_tool_callers(
 }
 
 pub fn validate_set_agent_ability_permissions(
-    agent_id: &str,
+    _agent_id: &str,
     expected_revision: u64,
     permissions: &std::collections::BTreeMap<String, Permission>,
 ) -> Result<()> {
@@ -1032,13 +1030,13 @@ pub fn validate_set_agent_tool_permissions(
 }
 
 pub fn validate_set_agent_permissions(
-    agent: &str,
+    _agent: &str,
     expected: u64,
     abilities: &Value,
     tools: &Value,
 ) -> Result<()> {
-    permission_map(&abilities)?;
-    permission_map(&tools)?;
+    permission_map(abilities)?;
+    permission_map(tools)?;
     if !abilities.is_object() || !tools.is_object() || expected >= i64::MAX as u64 {
         return Err(anyhow!("Invalid permission maps"));
     }
