@@ -335,7 +335,19 @@ impl AdministrationHost for Host<'_> {
         run_id: &'a str,
         name: &'a str,
     ) -> Pending<'a, Result<String>> {
-        Box::pin(host_fingerprint(self.0, sid, run_id, name))
+        Box::pin(async move {
+            // A refusal keeps its typed failure; any other error (store, I/O) is only
+            // unavailable, so renewal skips the job instead of revoking it.
+            host_fingerprint(self.0, sid, run_id, name)
+                .await
+                .map_err(|error| {
+                    if error.downcast_ref::<Failure>().is_some() {
+                        error
+                    } else {
+                        error.context(webagent_administration_host::Unavailable)
+                    }
+                })
+        })
     }
     fn admit<'a>(
         &'a self,

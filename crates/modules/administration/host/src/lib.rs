@@ -29,6 +29,22 @@ pub use workspace::workspace_host;
 /// A boxed `Send` future borrowed from the host.
 pub type Pending<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// Context on an authority lookup that failed for a reason other than refused authority
+/// (a store or transport error). Renewal skips such a job for one pass instead of revoking
+/// it; its lease still lapses if the lookup keeps failing.
+#[derive(Debug)]
+pub struct Unavailable;
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("authority lookup unavailable")
+    }
+}
+
+/// Seconds a broker job's lease runs ahead of each renewal: long enough to outlive a short
+/// application restart, within the broker's 200-second bound for app callers.
+pub const LEASE_SECONDS: u64 = 180;
+
 /// The caller's live access in one session: one decision per requested tool and a
 /// fingerprint of every control the decisions read, so a caller can detect a change
 /// across slow I/O.
@@ -188,7 +204,7 @@ pub trait AdministrationHost: Sync {
 #[must_use]
 pub fn trusted(user: &str, sid: &str, fingerprint: &Value, administrator: bool) -> Value {
     serde_json::json!({"user_id":user,"session_id":sid,"administrator":administrator,
-        "lease_until":webagent_host_core::now()+30,"access_fingerprint":fingerprint})
+        "lease_until":webagent_host_core::now()+LEASE_SECONDS,"access_fingerprint":fingerprint})
 }
 
 #[cfg(test)]

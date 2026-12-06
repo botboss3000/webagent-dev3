@@ -33,6 +33,8 @@ struct Fake {
     administrator: bool,
     /// When set, authority is refused with this message.
     refuse: Option<&'static str>,
+    /// When set, the authority lookup fails as unavailable rather than refused.
+    unavailable: bool,
     settings: Value,
     /// Whether Codebase Admin supplies the call, so live-checkout tools get the grant.
     checkout: bool,
@@ -52,6 +54,7 @@ impl Fake {
             permission: Permission::Auto,
             administrator: true,
             refuse: None,
+            unavailable: false,
             settings: json!({}),
             checkout: false,
             broker_reply: |_, _| json!({"status":"success","output":{"status":"success"}}),
@@ -119,6 +122,9 @@ impl AdministrationHost for Fake {
         name: &'a str,
     ) -> Pending<'a, Result<String>> {
         Box::pin(async move {
+            if self.unavailable {
+                return Err(anyhow::anyhow!("store busy").context(crate::Unavailable));
+            }
             match self.refuse {
                 Some(message) => bail!(message),
                 None => Ok(format!("authority:{name}")),
@@ -535,6 +541,35 @@ async fn renewal_revokes_jobs_whose_authority_changed() {
         .await
         .unwrap()
         .is_none());
+}
+
+#[tokio::test]
+async fn renewal_skips_a_job_whose_authority_lookup_is_unavailable() {
+    let dir = root();
+    let mut host = Fake::new(dir.path()).await;
+    let record = json!({"session_id":SID,"run_id":RUN,"tool_name":"build_work",
+        "access_fingerprint":"authority:build_work"});
+    host.store
+        .put(&format!("administrator_host:{SID}"), &record)
+        .await
+        .unwrap();
+    host.unavailable = true;
+    watch::renew_jobs(&host).await.unwrap();
+    // Neither renewed nor revoked, and the record stays for the next pass.
+    assert!(host.sent().is_empty());
+    assert!(host
+        .store
+        .get(&format!("administrator_host:{SID}"))
+        .await
+        .unwrap()
+        .is_some());
+    host.unavailable = false;
+    watch::renew_jobs(&host).await.unwrap();
+    assert_eq!(host.sent()[0].name, "administrator_host_lease");
+    let lease = host.sent()[0].trusted.as_ref().unwrap()["lease_until"]
+        .as_u64()
+        .unwrap();
+    assert!(lease > webagent_host_core::now() + crate::LEASE_SECONDS - 10);
 }
 
 #[tokio::test]

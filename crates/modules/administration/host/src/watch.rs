@@ -10,8 +10,9 @@ use webagent_access::Permission;
 use webagent_host_core::now;
 
 /// Renew each admitted job whose authority fingerprint is unchanged; revoke the rest and
-/// drop their renewal records.
+/// drop their renewal records. A lookup that is only unavailable skips the job this pass.
 pub async fn renew_jobs(host: &dyn AdministrationHost) -> Result<()> {
+    let started = std::time::Instant::now();
     let store = host.store();
     let empty = json!({});
     for record in store
@@ -28,6 +29,12 @@ pub async fn renew_jobs(host: &dyn AdministrationHost) -> Result<()> {
             continue;
         };
         let fresh = host.fingerprint(sid, run_id, name).await;
+        if let Err(error) = &fresh {
+            if error.downcast_ref::<crate::Unavailable>().is_some() {
+                tracing::warn!(sid, error = %error, "renewal skipped: lookup unavailable");
+                continue;
+            }
+        }
         let valid = fresh.is_ok_and(|value| record["access_fingerprint"] == value.as_str());
         let identity = trusted(
             store.current_user_id(),
@@ -47,10 +54,19 @@ pub async fn renew_jobs(host: &dyn AdministrationHost) -> Result<()> {
             Some(identity),
             CancellationToken::new(),
         );
-        let _ = tokio::time::timeout(Duration::from_secs(2), request).await;
+        let sent = tokio::time::timeout(Duration::from_secs(2), request).await;
+        if !matches!(sent, Ok(Ok(_))) {
+            tracing::warn!(sid, command, "renewal request failed");
+        }
         if !valid {
+            tracing::warn!(sid, "authority changed: jobs revoked");
             store.delete(&format!("administrator_host:{sid}")).await?;
         }
+    }
+    // A pass slower than a fraction of the lease risks letting jobs lapse.
+    if started.elapsed() > Duration::from_secs(crate::LEASE_SECONDS / 6) {
+        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        tracing::warn!(elapsed_ms, "job renewal pass was slow");
     }
     // A running App Default Save has no agent run behind it; it renews on its own terms.
     crate::app_defaults::renew(host).await
