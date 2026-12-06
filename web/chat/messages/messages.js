@@ -108,18 +108,6 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     config: (await loadSessionConfig(profile)).zoom,
   });
   host.disposeScroll = () => { scroll.destroy(); stopZoom(); host.stopGutterClock?.(); };
-  // Temporary debug aid: with localStorage 'webagent.debug.focus' set to '1', logs to the console
-  // what moves the transcript's scroll, takes focus, or removes a row holding a field.
-  if (globalThis.localStorage?.getItem('webagent.debug.focus') === '1') {
-    let last = host.scrollTop;
-    host.addEventListener('scroll', () => { console.log('[focus-debug] scroll', last, '→', host.scrollTop, new Error().stack); last = host.scrollTop; }, { passive: true });
-    document.addEventListener('focusout', (event) => console.log('[focus-debug] blur', event.target, 'to', event.relatedTarget, 'connected', event.target.isConnected, new Error().stack), true);
-    new MutationObserver((records) => {
-      for (const record of records) for (const node of record.removedNodes) {
-        if (node.matches?.('input,textarea,[contenteditable]') || node.querySelector?.('input,textarea,[contenteditable]')) console.log('[focus-debug] removed', node, 'still connected', node.isConnected, 'from', record.target);
-      }
-    }).observe(list, { childList: true, subtree: true });
-  }
   host.showTranscript = (messages) => {
     const session = host.closest('[data-session]')?.dataset.session || null;
     // Redrawing the same session (a reopen after undo or a rewritten history) patches it: rows
