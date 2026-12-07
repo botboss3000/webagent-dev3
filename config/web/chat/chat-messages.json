@@ -14,6 +14,7 @@
       }
     },
     "agent": {
+      "edge_px": 8,
       "surface": {
         "fill": null
       }
