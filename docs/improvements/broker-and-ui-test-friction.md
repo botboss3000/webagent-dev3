@@ -46,7 +46,10 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 3. `build_work check` and `finish` argument refusals (seen again 2026-12-07)
 
-- **Status:** open
+- **Status:** done (`607cfbb3`): the `build_work` skill now states that `check` and
+  `finish` need `expected_inputs_sha256` and that `finish` takes no `acceptance` or
+  `summary`. The refusal-text change (drop "Cargo", name the digest) was not made;
+  item 1 still covers the `finish` refusal wording.
 - **Category:** tool refusal / guidance
 - **Symptom:** in session "Mobile Swipe Navigation and URLs" (task
   `phone-chat-swipe-back-main`) `check` without `expected_inputs_sha256` was refused

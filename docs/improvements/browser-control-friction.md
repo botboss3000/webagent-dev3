@@ -60,4 +60,27 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 - **Pitfalls:** security-relevant: a test as a lower tier that silently runs as
   admin proves nothing about that tier's access.
 
+## 4. Signed-in navigate refuses every form of the app address
+
+- **Status:** open
+- **Category:** bug / guidance gap
+- **Symptom:** on 2026-12-07 (session "Mobile Swipe Navigation and URLs", verifying
+  release `b74f81be` at phone width) `browser_read` `navigate` with `signed_in: true`
+  was refused for every address tried, so the release could not be checked live:
+  - `https://dev.webagent.live/web/index.html#/wiki` → "Only exact relative
+    development routes are supported"
+  - `/web/index.html#/wiki` and `/#/wiki` → "Navigate needs a full http or https URL"
+- **Evidence:** the two refusals contradict each other: the signed-in path wants a
+  relative route, the URL parser wants an absolute one. Unknown: which "exact relative
+  development routes" are accepted (a list, a prefix, hash routes or not).
+- **Code locations:** the signed-in navigate check near `signs_in()` in
+  `crates/modules/browser/src/lib.rs`; `browser_read` skill and `tool.json` hints.
+- **Proposed fix:** first find the accepted route form and state it in the refusal
+  ("use url: \"https://<origin>/<route>\" with one of: …"); accept hash routes of the
+  shell (`/web/index.html#/<route>`) if they are allowed pages. Extends item 1.
+- **Acceptance:** a signed-in `navigate` to the app's Wiki page at phone width opens
+  it, or its refusal names a URL that then works.
+- **Release lane:** Rust (full release) for the check; skill text is a live file.
+- **Pitfalls:** keep the closed pages (settings, Administrator, Builds, Host Admin) closed.
+
 Back to the [improvements list](README.md).

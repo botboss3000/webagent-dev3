@@ -38,10 +38,9 @@ Release lane, Pitfalls.
 | --- | --- | --- | --- |
 | [deferred-features](deferred-features.md) | Per-tool `tool.json` publish hints; unused web module finder | feature | deferred |
 | [broker-release-reporting](broker-release-reporting.md) | No check against live source (4 of 5 items done) | workflow friction | open |
-| [browser-control-friction](browser-control-friction.md) | App address missing from guidance; `emulate`/`viewport` confusion; admin after `test_login` | guidance gap, bug | open |
-| [broker-and-ui-test-friction](broker-and-ui-test-friction.md) | `finish` refuses `summary`; brittle scroll-anchor test stand-in; `check`/`finish` argument refusals | workflow friction, flaky | open |
+| [browser-control-friction](browser-control-friction.md) | App address missing from guidance; `emulate`/`viewport` confusion; admin after `test_login`; signed-in navigate refuses every app address | guidance gap, bug | open |
+| [broker-and-ui-test-friction](broker-and-ui-test-friction.md) | `finish` refuses `summary`; brittle scroll-anchor test stand-in; `check`/`finish` argument refusals (done) | workflow friction, flaky | open (1 of 3 done) |
 | [stale-base-and-closed-gallery](stale-base-and-closed-gallery.md) | Broker task base behind a release without warning; agent browser cannot open the Components page | workflow friction, verification gap | open |
-| [phone-view-swipe](phone-view-swipe.md) | Swipe test; follow-finger switch; breakpoint mismatch; main page kept across resize and sidebar links | verification gap, UX, bug | open |
 
 ## Archive
 
@@ -49,6 +48,7 @@ Release lane, Pitfalls.
 - [broker-workflow](archive/broker-workflow.md): 6 broker gaps, all done 2026-12-06.
 - [build-warnings](archive/build-warnings.md): authority, storage and 112 `Json` sites, done 2026-12-06.
 - [compiler-warnings](archive/compiler-warnings.md): all remaining warnings in test, release and default builds, done 2026-12-06.
+- [phone-view-swipe](archive/phone-view-swipe.md): swipe test, follow-finger switch, 800 px breakpoint, main page kept across resize and sidebar links, plus a reload regression, done 2026-12-07 (`b74f81be`).
 - [flaky-press-browser-test](archive/flaky-press-browser-test.md): Chromium back swipe and fixed waits in the press fixture, done 2026-12-06.
 
 Back to the [documentation index](../index.md).
