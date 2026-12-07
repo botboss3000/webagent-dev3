@@ -70,6 +70,15 @@ export function accessRequest(snapshot,identity){
   };
 }
 
+// The Allow site panel is session state as well: it stays until allowed, allowed once or dismissed.
+export function siteRequest(snapshot,identity){
+  const request=snapshot?.request;
+  if(!request||request.destination!=='site_allow'||request.actor_id!==identity?.user_id)return null;
+  if(typeof request.request_id!=='string'||!/^[a-f0-9]{64}$/.test(request.request_id))return null;
+  if(typeof request.host!=='string'||!/^[a-z0-9.-]{1,253}$/.test(request.host))return null;
+  return {requestId:request.request_id,host:request.host,reason:typeof request.reason==='string'?request.reason.slice(0,300):''};
+}
+
 export function createAppViewDispatcher(){
   const revisions=new Map();
   return (snapshot,identity,dispatch,now=Date.now())=>{

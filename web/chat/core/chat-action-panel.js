@@ -493,5 +493,39 @@ export function mountChatActionPanel({root,guard,request,note}) {
   function clearTools(){toolSlot.replaceChildren();toolCards.clear();pendingApprovals=false;updateRoutesVisibility();}
   // Cancel pending confirmation and remove both slots from the supplied composer host.
   function destroy(){cycle=null;roomObserver?.disconnect();globalThis.visualViewport?.removeEventListener?.('resize',fitRoom);messagingRoutes.destroy();cancelMode();clearRuns();clearSendError();clearCredential();host.replaceChildren();}
-  return {confirmMode,cancelMode,showTool,clearTools,showRun,clearRuns,beginRuns,endRuns,showSendError,clearSendError,showCredential,clearCredential,showAccess,clearAccess,messagingRoutes,destroy};
+  // The Browser Control Allow site panel: an agent editor allows the site for the agent, for this
+  // conversation only, or dismisses it. Session state like the access panel, so it follows every device.
+  const siteSlot=document.createElement('div');host.insertBefore(siteSlot,credentialSlot);let siteKey='',siteDone=false;
+  function clearSite(){siteSlot.replaceChildren();siteKey='';siteDone=false;}
+  function showSite(detail,session){
+    if(!detail){if(!siteDone)clearSite();return;}
+    const key=session+':'+detail.requestId;if(key===siteKey)return;
+    siteKey=key;siteDone=false;
+    const body=document.createElement('div');body.className='chat-action-site';
+    const where=document.createElement('p');where.className='chat-action-message';
+    where.textContent='The agent asks to open '+detail.host+' and its subdomains in its private browser.';
+    body.append(where);
+    if(detail.reason){const why=document.createElement('p');why.className='chat-action-message';why.textContent=detail.reason;body.append(why);}
+    const status=document.createElement('p');status.className='chat-action-message';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+    body.append(status);
+    const decide=decision=>async()=>{
+      status.textContent=decision==='dismiss'?'Closing…':'Saving…';
+      let saved;
+      try{saved=await request('/browser/site-request','POST',{session,request_id:detail.requestId,decision});}
+      catch(error){status.textContent=error.message;return;}
+      if(decision==='dismiss'){clearSite();return;}
+      siteDone=true;
+      const message=decision==='once'?'Allowed for this conversation. Tell the agent to continue.'
+        :saved?.saved===false?'This agent already allows any public site. Tell the agent to continue.'
+        :'Added to this agent’s allowed sites. Tell the agent to continue.';
+      siteSlot.replaceChildren(card({title:detail.host+' allowed',message,actions:[{label:'Dismiss',kind:'neutral',run:clearSite}]}));
+    };
+    siteSlot.replaceChildren(card({title:'Allow site',body,actions:[
+      {label:'Allow',kind:'approve',run:decide('allow')},
+      {label:'Allow once',kind:'neutral',run:decide('once')},
+      // Dismiss clears the request server-side, so the panel disappears on every device.
+      {label:'Dismiss',kind:'neutral',run:decide('dismiss')},
+    ]}));
+  }
+  return {confirmMode,cancelMode,showTool,clearTools,showRun,clearRuns,beginRuns,endRuns,showSendError,clearSendError,showCredential,clearCredential,showAccess,clearAccess,showSite,clearSite,messagingRoutes,destroy};
 }

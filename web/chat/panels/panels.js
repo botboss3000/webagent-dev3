@@ -162,5 +162,7 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   function credential(detail, session) { actions.showCredential(detail, session); }
   /* The provider access panel, or null to clear it. */
   function access(detail, session) { actions.showAccess(detail, session); }
-  return { runs, components, credential, access, destroy() { actions.destroy(); host.remove(); } };
+  /* The Browser Control Allow site panel, or null to clear it. */
+  function site(detail, session) { actions.showSite(detail, session); }
+  return { runs, components, credential, access, site, destroy() { actions.destroy(); host.remove(); } };
 }
