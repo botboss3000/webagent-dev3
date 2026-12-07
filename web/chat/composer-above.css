@@ -1,13 +1,8 @@
-/* The band above the chat composer: stop and continue buttons, the above-pill row, the
-   old action row (kept for the embed widget) and the preview bar. */
+/* The band above the chat composer: the above-pill row and the preview bar. */
 
-/* ── Stop + Continue action buttons ─────────────────────────────────────────
-   MOVED: Stop/Continue now live INSIDE the chat pill (.chat-pill-controls) as
-   small icon-only circle buttons — red octagon (stop) and brand play triangle
-   (continue). Only one is visible at a time: stop while processing, continue
-   while idle. Both hidden when no agent is selected.
-   The old .chat-action-row and .chat-stop-btn / .chat-continue-btn styles are
-   kept below for the embed chat widget, which still uses the above-pill layout. */
+/* The composer's stop button shows only while the open session is live (isLive in
+   controls/session-dropdown/row.js; chat.js sets .session-live on the chat host). */
+.composer-btn-stop:not(.session-live *) { display: none; }
 
 /* CHAT-ABOVE-PILL: the band directly above the pill that holds the
    activity bar (the "Thinking…"/tool-call chip + chevron) and the
@@ -15,9 +10,7 @@
    fill the band from the left; the scroll button sits on the right edge.
    Capped to the pill width and centred per CHAT-PILL-ALIGN. pointer-events:none
    lets the empty band pass clicks through to the messages behind; the
-   bar and panel each re-enable their own.
-   NOTE: Stop/Continue buttons have moved INSIDE the chat pill itself
-   (.chat-pill-controls) — see the block above for those styles. */
+   bar and panel each re-enable their own. */
 .chat-above-pill {
     position: relative;
     display: flex;
@@ -71,102 +64,6 @@
    are no longer direct children, so they render normally. */
 .chat-above-pill > .chat-header-row { align-self: stretch; }
 .chat-above-pill > [data-header-control] { display: none !important; }
-/* Hidden when no agent is selected (toggled by chat.js). */
-.chat-pill-stop,
-.chat-pill-continue {
-    align-items: center;
-    justify-content: center;
-    width: 30px;
-    height: 30px;
-    padding: 0;
-    border-radius: 50%;
-    cursor: pointer;
-    border: none;
-    background: transparent;
-    color: var(--fg-3);
-    transition: color 0.15s, background 0.15s, opacity 0.15s;
-    flex-shrink: 0;
-  }
-.chat-pill-stop {
-    color: var(--danger);
-  }
-.chat-pill-stop:hover {
-    background: rgba(var(--danger-rgb), 0.12);
-    color: var(--danger);
-  }
-.chat-pill-continue {
-    color: var(--fg-3);
-  }
-.chat-pill-continue:hover {
-    background: rgba(var(--brand-rgb), 0.08);
-    color: var(--brand);
-  }
-/* Visible state: remove hidden attr so the grid cell occupies space */
-.chat-pill-stop:not([hidden]),
-.chat-pill-continue:not([hidden]) {
-    display: inline-flex;
-  }
-
-/* ── Old above-pill action row buttons — keep for embed widget compatibility ── */
-.chat-continue-btn,
-.chat-stop-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: calc(13px * var(--font-scale, 1));
-    font-weight: 600;
-    padding: 5px 16px;
-    height: 28px;
-    border-radius: 14px;
-    cursor: pointer;
-    line-height: 1.5;
-    user-select: none;
-    -webkit-user-select: none;
-    font-family: inherit;
-    opacity: 1;
-    background: var(--chat-pill-bg, color-mix(in oklab, var(--bg-elev) 82%, transparent));
-    border: var(--border-width) solid color-mix(in oklab, currentColor 12%, transparent);
-    backdrop-filter: blur(12px) saturate(140%);
-    -webkit-backdrop-filter: blur(12px) saturate(140%);
-    transition: background 0.15s, border-color 0.15s, opacity 0.2s, box-shadow 0.2s;
-  }
-body.light-mode .chat-continue-btn,
-body.light-mode .chat-stop-btn {
-    background: var(--chat-pill-bg, color-mix(in oklab, var(--bg-elev) 85%, transparent));
-  }
-.chat-continue-btn.active,
-.chat-stop-btn.active {
-    opacity: 1;
-    box-shadow: 0 0 0 1px color-mix(in oklab, currentColor 50%, transparent),
-                0 0 10px -1px color-mix(in oklab, currentColor 60%, transparent);
-  }
-.chat-continue-btn {
-    color: var(--brand);
-  }
-.chat-continue-btn:hover {
-    color: color-mix(in srgb, var(--brand) 45%, black);
-    border-color: rgba(var(--brand-rgb), 0.45);
-  }
-.chat-continue-btn:active {
-    color: color-mix(in srgb, var(--brand) 30%, black);
-    border-color: rgba(var(--brand-rgb), 0.6);
-  }
-body.light-mode .chat-continue-btn {
-    color: var(--brand);
-  }
-body.light-mode .chat-continue-btn:hover {
-    color: color-mix(in srgb, var(--brand) 30%, black);
-    border-color: rgba(var(--brand-rgb), 0.45);
-  }
-.chat-stop-btn {
-    color: var(--danger);
-  }
-.chat-stop-btn:hover {
-    border-color: rgba(var(--danger-rgb), 0.38);
-  }
-.chat-stop-btn:active {
-    border-color: rgba(var(--danger-rgb), 0.56);
-  }
 
 /* ── Preview bar (absolute, sits above the pill, overlaps action row at higher z) ── */
   #chat-preview-bar {

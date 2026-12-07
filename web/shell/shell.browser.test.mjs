@@ -442,6 +442,13 @@ for (const viewport of VIEWPORTS) {
             'focus survives the idle to active switch',
           );
 
+          // Stop shows only while the session is live (.session-live); mark it live to lay it out.
+          assert.equal(
+            await page.$eval('.composer-btn-stop', (b) => getComputedStyle(b).display),
+            'none',
+            'stop is hidden while the session is idle',
+          );
+          await page.evaluate(() => document.body.classList.add('session-live'));
           // The composer dock is a 3x3 grid: empty rows collapse, row 3 holds the buttons.
           const composer = await page.evaluate(() => {
             const grid = document.querySelector('#composer .composer-grid');
@@ -1042,6 +1049,8 @@ test('with no chat config the composer and bubbles use the coded defaults', asyn
     await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
     await page.waitForSelector('.composer-surface .composer-input');
     await drawFixtureMessages(page);
+    // Show the stop button as during a live run, so every button is measured.
+    await page.evaluate(() => document.body.classList.add('session-live'));
     const buttons = await page.$$eval('.composer-surface .composer-btn', (nodes) => nodes.length);
     assert.ok(buttons >= 2, `the built-in composer layout has its buttons (${buttons})`);
     // With no config the bubbles are transparent and the buttons are solid circles in the page

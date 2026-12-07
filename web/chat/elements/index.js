@@ -123,8 +123,8 @@ async function refresh() {
   if(epoch!==generation)return;
   if(changed)persist(id);
   if(pending){pending=false;void refresh();}
-  // A refresh with no new summaries, messages, error or progress change leaves the DOM untouched.
-  if(changed || error!==before || (document.querySelector('#chat-above-pill.visible')!==null)!==paintedProgress)paint();
+  // A refresh with no new summaries, messages or error leaves the DOM untouched.
+  if(changed || error!==before)paint();
   // Share the newest group's counts so the session dropdown shows them without its own request.
   const latest=changed&&[...summaries.values()].find(summary=>summary.latest);
   if(latest)document.dispatchEvent(new CustomEvent('v3:activity-latest',{detail:{session_id:id,run_id:latest.run_id,counts:latest.counts}}));
@@ -219,12 +219,12 @@ function watchOpening(element) {
     far.observe(element);
   });
 }
-// Progress-pill state at the last paint, so a poll repaints when the pill toggles.
-let paintedProgress=null;
+// The glimmer follows the session's live state, set by chat.js from isLive (the session list's signal).
+document.addEventListener('chat:session-live',()=>paint());
 // Place groups after matching public-message anchors and refresh labels from summary state.
 function paint() {
   if(!enabled || !publicState || !container || session!==app.currentSessionId) return;
-  const progressActive=document.querySelector('#chat-above-pill.visible')!==null;paintedProgress=progressActive;
+  const progressActive=document.querySelector('.session-live')!==null;
   document.querySelector('#session-dropdown-icon')?.classList.toggle('activity-running',progressActive);
   const rows=new Map([...container.children].map(n=>[n.dataset.publicId,n]));
   const ordered=[...summaries.values()].sort((a,b)=>a.first_seq-b.first_seq);

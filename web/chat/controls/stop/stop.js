@@ -1,4 +1,4 @@
-// Stop: the red square. Rendered in its resting state; there is no run to stop yet.
+// Stop: the red square. Shown only while the session is live (.session-live, composer-above.css).
 
 import { icon } from '../../../components/icon/icon.js';
 

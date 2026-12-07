@@ -332,6 +332,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     const { session } = event.detail;
     row = session;
     live = false;
+    host.classList.remove('session-live');
     showRow();
     void loadFlagCatalog(transport?.request || api).then(showRow);
     void fetchRow(session.id);
@@ -365,7 +366,13 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     const status = active?.status || detail.runs[0]?.status;
     if (status) row = { ...row, run_status: status, run_started_at: active ? active.created_at || row.run_started_at : null };
     showRow();
-    if (!!active !== live) { live = !!active; if (!live) void fetchRow(row.id); }
+    if (!!active !== live) {
+      live = !!active;
+      // The one session-activity signal: the stop button, activity glimmer and title spinner follow it.
+      host.classList.toggle('session-live', live);
+      document.dispatchEvent(new CustomEvent('chat:session-live', { detail: { live } }));
+      if (!live) void fetchRow(row.id);
+    }
   }, { signal });
   // The app lists every agent's sessions, so opening another agent's session mounts that agent's
   // chat; a widget stays bound to the agent it was installed for and only has its own rows.
