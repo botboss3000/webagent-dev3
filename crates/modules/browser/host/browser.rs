@@ -1095,6 +1095,11 @@ async fn execute_server(
     .await?;
     if let Some(fields) = output.as_object_mut() {
         fields.insert("test_sign_in".into(), test_sign_in);
+        // `user_id` names the browser's owner; a test-account browser's page is signed in as
+        // the test account, so name it too.
+        if let Some(account) = authority["signed_in_as"].as_str() {
+            fields.insert("signed_in_as".into(), json!(account));
+        }
     }
     if let Some(login) = output.as_object_mut().and_then(|o| o.remove("site_login")) {
         let refused = save_site(&store, args, &login).await?;
