@@ -187,6 +187,11 @@ class UIPublication:
             with self.broker.lock:
                 job.setdefault("ui_verification_history",[]).append({"attempt":attempt,"base_release_id":revision,"result":test_result})
                 job["ui_test_evidence"]=test_result
+                if test_result.get("reused"):
+                    # Every fixture's result came from earlier jobs: the stage time is lookup, not a run.
+                    sources=sorted({row.get("reused_from")for row in (test_result.get("fixtures")or{}).values()if row.get("reused_from")})
+                    for timing in reversed(job.get("phase_timings")or[]):
+                        if timing.get("phase")=="frontend_tests":timing["reused_from"]=sources[:5]or["earlier job"];break
                 job["preparation"]["frontend_tests_seconds"]=clock()-test_started
                 job["preparation"].update(attempts=attempt,source_preparation_seconds=indexed,validation_seconds=validated,
                     total_seconds=clock()-started,dependency_sha256=evidence["sha256"],

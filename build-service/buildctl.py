@@ -379,7 +379,8 @@ def stage_table(progress):
     def label(name):
         name = LABELS.get(name, name)
         return name[0].upper() + name[1:]
-    rows = ([(s, " ✅", minutes(s.get("seconds"))) for s in progress.get("finished_stages", [])]
+    rows = ([(s, " ✅" + (" reused from " + ", ".join(str(j)[:8] for j in s["reused_from"]) if s.get("reused_from") else ""),
+              minutes(s.get("seconds"))) for s in progress.get("finished_stages", [])]
             + [(s, " ⏳", minutes(s.get("seconds"))) for s in progress.get("running_stages", [])]
             + [(s, "", "TBD") for s in progress.get("upcoming_stages", [])])
     if all(s.get("id") for s, _, _ in rows):

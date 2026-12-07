@@ -760,7 +760,7 @@ FAILURE_DRIFT_MARKERS=(
     "source conflict:","release base changed","frozen release changed","frozen UI release changed",
     "build inputs changed","changed before deployment","Checkout differs from the deployed release",
     "release snapshot changed","rebased release snapshot changed","Retained artifact changed","Retained engine")
-FAILURE_TEST_MARKERS=("panicked at","test result: FAILED","failures:","has overflowed its stack","fatal runtime error")
+FAILURE_TEST_MARKERS=("panicked at","test result: FAILED","failures:","failing tests:","has overflowed its stack","fatal runtime error")
 def first_diagnostic(data):
     """The first `error[E...]:` or `error: ...` line in command output, never cargo's closing summary."""
     for raw in data.decode("utf-8","replace").splitlines():
@@ -863,7 +863,24 @@ def failure_fields(error,limit=5):
             match=re.match(r"test (.+?) \.\.\. FAILED",candidate)
             if match:tests.append(match.group(1)[:160])
             if len(tests)>=limit:break
+    if not tests and "failing tests:" in text:
+        # node:test's closing summary: `test at <file>:<line>:<col>`, then `✖ <name> (<ms>)`,
+        # then the assertion. Each entry names the test and where it is.
+        where=""
+        for candidate in text.rsplit("failing tests:",1)[1].splitlines():
+            entry=candidate.strip()
+            at=re.match(r"test at (\S+?)(?::\d+)?$",entry)
+            name=re.match(r"\u2716 (.+?)(?: \([\d.]+m?s\))?$",entry)
+            if at:where=at.group(1).removeprefix("/candidate/").removeprefix("v3/")
+            elif name and len(tests)<limit:tests.append((name.group(1)[:120]+(" ("+where+")"if where else""))[:160]);where=""
+            elif tests and not line and re.match(r"\w*Error\b",entry):line=entry[:500]
+        if tests:kind="test"
     return {"failure_kind":kind,"failing_tests":tests[:limit],"failure_line":line}
+
+def stage_summary(timing):
+    """One finished phase as {phase, seconds}, naming the earlier job whose results it reused."""
+    return {"phase": timing.get("phase"), "seconds": timing.get("seconds"),
+            **({"reused_from": timing["reused_from"]} if timing.get("reused_from") else {})}
 
 @contextlib.contextmanager
 def host_phase(job,name):
@@ -3802,7 +3819,8 @@ def job_progress(job, baselines, now):
             running.append(row(name, seconds=round(max(0.0, now - spans[name][0] - wait)),
                                **({"waited_seconds": round(wait)} if wait else {})))
         else:
-            finished.append(row(name, seconds=round(spans[name][1] - spans[name][0])))
+            reused = [s for t in job.get("phase_timings") or [] if STAGE_OF.get(t.get("phase")) == name for s in t.get("reused_from") or []]
+            finished.append(row(name, seconds=round(spans[name][1] - spans[name][0]), **({"reused_from": reused} if reused else {})))
     current = running[-1] if running else None
     elapsed = current["seconds"] if current else 0
     stat = stats.get(current["stage"]) if current else None
@@ -5399,6 +5417,17 @@ class Broker:
         view["execution_history"] = job.get("execution_history", [])[-1:] if administrator else job.get("execution_history", [])
         view["task_id"] = job.get("task_id")
         view["phase_history"] = job.get("phase_history", [])[-32:]
+        # Readers see a bounded preview: lead with what a finished job means (state, commit,
+        # stages, failing tests) and keep the large records (preparation lists required_tests,
+        # plugin_artifacts) last. Every field stays; only the order changes.
+        closeout = job.get("rebuild_closeout") or {}
+        summary = {"status": job.get("status"), "phase": job.get("phase"),
+                   **({"commit": closeout["commit"]} if closeout.get("commit") else {}),
+                   **({"closeout": closeout["status"]} if closeout.get("status") else {}),
+                   "stages": [stage_summary(t) for t in job.get("phase_timings") or [] if t.get("seconds") is not None][-12:],
+                   **({"failing_tests": view["failing_tests"]} if view.get("failing_tests") else {})}
+        heavy = ("preparation", "plugin_artifacts", "engine_artifacts", "compiler_runtime", "phase_timings")
+        view = {"summary": summary, **{k: v for k, v in view.items() if k not in heavy}, **{k: view[k] for k in heavy if k in view}}
         return view | ({"log": tail, "log_truncated": len(raw) > PUBLIC_LOG, "log_bytes": len(raw)} if log_cursor is None else {"legacy_log_omitted": True})
 
     def _rust_test_result(self, job):

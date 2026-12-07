@@ -2409,6 +2409,13 @@ class FailureFieldTests(unittest.TestCase):
   fields=self.fields("fixed command failed: \ntest alpha ... FAILED\ntest beta ... ok\nfailures:\n    gamma::delta\n    epsilon\n\n")
   self.assertEqual(fields["failure_kind"],"test")
   self.assertEqual(fields["failing_tests"],["gamma::delta","epsilon"])
+ def test_failing_tests_are_named_from_node_test_output(self):
+  fields=self.fields("fixed command failed: \n    at Test.runInAsyncScope (node:async_hooks:211:14)\n\u2716 failing tests:\n\n"
+                     "test at /candidate/v3/web/chat/transcript/transcript.test.mjs:60:1\n"
+                     "\u2716 a panel sits by its stored position (3.1ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n")
+  self.assertEqual(fields["failure_kind"],"test")
+  self.assertEqual(fields["failing_tests"],["a panel sits by its stored position (web/chat/transcript/transcript.test.mjs:60)"])
+  self.assertEqual(fields["failure_line"],"AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:")
  def test_the_cause_line_is_the_first_diagnostic_not_cargos_summary(self):
   clippy=("fixed command failed: \nsrc/a.rs:3:5: warning: unused `axum::Json` that must be used\n"
           "error: this loop never actually loops\n  --> src/b.rs:9:5\nwarning: `webagent-v3` generated 1 warning\n"
