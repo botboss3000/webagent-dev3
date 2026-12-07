@@ -27,11 +27,12 @@ import { loadSessionConfig } from './session-config.js';
 import { mountSharedChat } from '../sharing/sharing.js';
 import { mountScreenAwake } from '../screen-awake/screen-awake.js';
 import { mountDetails } from './details.js';
+import { isLive } from '../controls/session-dropdown/row.js';
 
 // Markdown for agent replies; the libraries come from web/vendor/.
 const LIBRARIES = ['/web/vendor/marked.min.js', '/web/vendor/purify.min.js'];
-// Run states that a Stop press can still cancel.
-const ACTIVE = new Set(['queued', 'running', 'waiting_approval', 'waiting_gate', 'waiting_external', 'finalizing']);
+// A live run (isLive, docs/live-activity.md) is busy and is what a Stop press cancels.
+const live = (status) => isLive({ run_status: status });
 
 function loadScript(src) {
   if (document.querySelector(`script[src="${src}"]`)) return Promise.resolve();
@@ -250,7 +251,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const lastSeq = () => client.lastSeq(session.id) || Math.max(0, ...[...transcript.querySelectorAll('#chat-messages-inner > [data-seq]')].map((row) => Number(row.dataset.seq) || 0));
   surface.chatHistory = createHistoryActions({
     client, keys, composer, getSession: () => session.id, getLastSeq: lastSeq, note,
-    isBusy: () => [...runs.values()].some((status) => ACTIVE.has(status) || status === 'recovery'),
+    isBusy: () => [...runs.values()].some(live),
     reopen: openClient,
     openSession: async (id) => { const data = await request(`/sessions/${encodeURIComponent(id)}?view=summary`); await surface.attachChat({ ...(data.session || {}), id }); },
   });
@@ -308,7 +309,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     const snapshot = await client.snapshot(session.id).catch(() => null);
     if (snapshot) runs = new Map((snapshot.runs || []).map((run) => [run.id, run.status]));
     for (const [id, status] of runs) {
-      if (ACTIVE.has(status)) await client.cancel(id, { client_request_id: crypto.randomUUID() }).catch(() => {});
+      if (live(status)) await client.cancel(id, { client_request_id: crypto.randomUUID() }).catch(() => {});
     }
   }
 

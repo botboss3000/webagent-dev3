@@ -60,6 +60,8 @@ Both the progress bar and the activity group read `PHASE`; add or reword a statu
 | Session row block and flag chip | `controls/session-dropdown/row.js`: `fillBlock()` draws the live row, `rowFlag()` hides the settled flag while live, `flagToggle()` refuses to dismiss a live row's flag | `isLive(row)` | — |
 | Progress bar above the composer | `web/chat/core/composer-progress.js` | follows the first `isLive` run | `PHASE`, plus its own detail |
 | Run poll rate | `web/chat/session/progress.js` | 3 s while any run `isLive`, else 15 s | — |
+| Typing ellipsis in the transcript | `web/chat/elements/typing-ellipsis/index.js` `update()`, called from `renderActivity()` in `elements/index.js` | any run `isLive` (raw `status`, else `state`) | — |
+| Busy check and Stop's cancel set | `web/chat/session/session.js`: `isBusy` (undo and fork wait) and `stop()` cancel every `isLive` run | `isLive(status)` | — |
 
 ### Stop button wiring
 
@@ -93,8 +95,10 @@ groups show their outcome instead: nothing for completed or finished, otherwise 
 
 ### Not on the shared signal
 
-The typing ellipsis (`elements/typing-ellipsis/index.js`) keeps its own `ACTIVE` set of the
-group's mapped states and does not include `recovery`, `ready` or `resuming`.
+`web/chat/screen-awake/screen-awake.js` keeps its own `ACTIVE` and `WAITING` sets on purpose:
+it holds the screen on for working runs but treats `waiting_approval` and `recovery` as
+waiting, governed by `config/web/chat/screen-wake.json`. `controls/broker-chip.js` has an
+`ACTIVE` list for broker tasks and jobs, which are not session runs.
 
 ## Tests
 
