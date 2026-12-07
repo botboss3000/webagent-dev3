@@ -336,8 +336,8 @@
       "refresh": "refresh applies only to prepare_dependency_cache: true rebuilds the runtime bases from current packages (needed when a failure says they expired); limited to once a day while the bases are fresh.",
       "candidate_job": "candidate_job applies only to prepare_dependency_cache: your task's failed build_deploy job ID, when its change edited the Dockerfile's pinned bases.",
       "rebuild_if_stale": "rebuild_if_stale applies only to retry_verified_failed_release: true allows a fresh compile when the failed job's compiled images cannot be reused.",
-      "ui_tests": "check=ui_test only: run just these fixtures, as web/x.test.mjs or web/x.test.mjs::exact test name. The result is a PARTIAL run that lists skipped fixtures; it never counts as the release gate.",
-      "ui_waivers": "ui_waivers only: the full list of waived tests, each {test: 'web/x.test.mjs::exact test name as the failure summary prints it', reason: 10-300 characters}; [] clears them."
+      "ui_tests": "ui_tests is for check=ui_test only: 1-16 entries, each a fixture path under web/ or ui/ (web/x.test.mjs) or one exact test (web/x.test.mjs::full test name). A path that is not a UI fixture is refused by name. The result is a PARTIAL run listing skipped fixtures: use it to retry quickly, never as evidence that the change passed; run check=ui_test without ui_tests (or the release) for that.",
+      "ui_waivers": "ui_waivers is the complete list for your task, at most 8 rows, each exactly {test, reason} and nothing else. test is the fixture path, two colons, then the test's full name exactly as the failing-tests summary prints it after the cross mark, for example web/shell/shell.browser.test.mjs::phone edge swipes switch between the main page and the chat, kept in the address (a path alone, a partial name, or a path outside web/ or ui/ is refused). reason is 10-300 characters saying why the failure is unrelated. Send [] to clear. If a row is refused, fix that row and resend the whole list; do not drop the waiver to get a pass."
     },
     "actions": {
       "begin": "begin takes broker_id new, label and summary, nothing else. It opens one independently deployable outcome; it never builds or deploys.",
@@ -363,7 +363,7 @@
       "production_request": "production_request takes optional bump (patch by default; minor or major only when the user says) and notes (release notes). It only records the request: an administrator approves it on the Host Admin page, and you cannot. After requesting, tell the user to approve it there and end your turn. Only one release can wait or run at a time.",
       "production_status": "production_status takes release_id, the id production_request returned.",
       "production_list": "production_list takes no arguments and shows recent releases and the published version.",
-      "ui_waivers": "ui_waivers takes broker_id and ui_waivers. It records on your task the known failing tests unrelated to your change. Waived tests still run in check=ui_test and in the release; a run whose only failures are exactly those tests reports status passed_with_waivers with each waiver's outcome, and any other failure still fails. Report every waiver you set."
+      "ui_waivers": "ui_waivers takes your broker_id (omit it to use your current task; it must be an open task, suspended is fine) and ui_waivers, nothing else. It records known failing tests unrelated to your change. Waived tests still run in check=ui_test and in the release; a run whose only failures are exactly those tests reports passed_with_waivers with each waiver's outcome, and any other failure still fails. If it is refused: an 'unexpected' field means remove that field; 'Open isolated task required' means the broker_id names no open task of yours (check status); a test-ID or reason error names the rule to fix. Set waivers before check=ui_test or finish, and report every waiver you set."
     }
   },
   "match": {
