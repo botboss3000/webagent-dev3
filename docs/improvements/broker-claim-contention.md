@@ -100,4 +100,23 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
   have prevented the second.
 - **Release lane:** host prompt text (milestone); no change for agent errors.
 
+## 7. Claim wait notifies late, with advice for a refused edit
+
+- **Status:** open (wake-up part tracked in
+  [broker-and-ui-test-friction](broker-and-ui-test-friction.md), "`wait` never woke
+  queued tasks"; this item adds the wrong advice)
+- **Category:** misleading result, workflow friction
+- **Symptom:** `wait` (background call `bg_3272c3ae…`) stayed `running` after the
+  blocking task released its claims. A manual `check=crate` then started at once (job
+  `b46f4a5b…`); only after that did the wait end with `claims_granted`, saying "Reread
+  the files, then apply your edits again." No edit had been refused (only a check), and
+  the input digest `aa4ab93f…` was unchanged, so following that advice would redo
+  edits already in the draft.
+- **Proposed fix:** wake the waiter as soon as claims are free; word the notice by what
+  was queued: for a check or finish, "claims held: run the check again"; only for a
+  refused edit, say whether it was applied.
+- **Acceptance:** a task queued after a refused check is woken within a minute of the
+  blocker releasing, and the notice does not mention edits.
+- **Release lane:** broker.
+
 Back to the [improvements README](README.md).
