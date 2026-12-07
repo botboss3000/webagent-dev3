@@ -786,6 +786,13 @@ impl<
         {
             run["task_work_calls"] = json!(run["task_work_calls"].as_u64().unwrap_or(0) + 1);
         }
+        // Failed tool calls this run, so a reply's `failed` status is checked against them.
+        if matches!(
+            result["status"].as_str(),
+            Some("rejected" | "failed" | "error" | "denied")
+        ) {
+            run["task_failures"] = json!(run["task_failures"].as_u64().unwrap_or(0) + 1);
+        }
         let call_id = run["pending"]["call_id"].clone();
         // A milestone result (config/chat/agent-output.json publish_hints) is followed by one
         // reminder to publish, unless this step already published. The reminder is its own
@@ -1157,8 +1164,9 @@ impl<
     /// task work undone gets a nudge (`true`: the run continues) instead of ending the turn.
     /// Work is left when an open section has steps not finished, or, after the Task Progress
     /// setting `steps_after_calls` tool calls of work, an open section has no steps. A status
-    /// naming a blocker (`needs_input`, `waiting`, `failed`) ends the turn: it comes from the
-    /// reply's own status lines, or for a bridge from its status call, asked now. After
+    /// naming a blocker (`needs_input`, `waiting`, `failed`) ends the turn only when the run
+    /// bears it out ([`closing_holds`]): it comes from the reply's own status lines, or for a
+    /// bridge from its status call, asked now. After
     /// `turn_end_nudges` nudges the turn ends and `task_left` names the work for the status.
     #[allow(clippy::too_many_arguments)]
     async fn task_turn_end(
@@ -1226,11 +1234,19 @@ impl<
                 }
             }
         }
-        if matches!(
-            run["closing"]["flag"].as_str(),
-            Some("needs_input" | "waiting" | "failed")
-        ) {
-            return Ok(false);
+        let flag = run["closing"]["flag"].as_str().unwrap_or("").to_owned();
+        if matches!(flag.as_str(), "needs_input" | "waiting" | "failed") {
+            let running = flag == "waiting"
+                && app
+                    .store
+                    .background_scan(Some(sid))
+                    .await?
+                    .iter()
+                    .any(|task| !super::background::finished(task));
+            let failures = run["task_failures"].as_u64().unwrap_or(0);
+            if closing_holds(&flag, running, failures) {
+                return Ok(false);
+            }
         }
         if used < of {
             run["task_nudges"] = json!(used + 1);
@@ -6075,6 +6091,41 @@ fn held_none(flow: std::ops::ControlFlow<()>) -> std::ops::ControlFlow<(), Optio
     match flow {
         std::ops::ControlFlow::Continue(()) => std::ops::ControlFlow::Continue(None),
         std::ops::ControlFlow::Break(()) => std::ops::ControlFlow::Break(()),
+    }
+}
+
+/// Whether a blocker status a reply claims holds against the run: `waiting` needs a
+/// background call or build still running, `failed` a tool call that failed this run;
+/// `needs_input` stays the model's judgement. A claim that does not hold gets the reminder.
+fn closing_holds(flag: &str, running: bool, failures: u64) -> bool {
+    match flag {
+        "waiting" => running,
+        "failed" => failures > 0,
+        "needs_input" => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod closing_holds_tests {
+    use super::closing_holds;
+
+    #[test]
+    fn waiting_holds_only_while_work_runs() {
+        assert!(closing_holds("waiting", true, 0));
+        assert!(!closing_holds("waiting", false, 3));
+    }
+
+    #[test]
+    fn failed_holds_only_after_a_failed_call() {
+        assert!(closing_holds("failed", false, 1));
+        assert!(!closing_holds("failed", true, 0));
+    }
+
+    #[test]
+    fn needs_input_holds_and_other_flags_do_not() {
+        assert!(closing_holds("needs_input", false, 0));
+        assert!(!closing_holds("complete", true, 1));
     }
 }
 
