@@ -58,4 +58,52 @@
   a real-shaped key at a word start still fails; the refusal names file and line.
 - **Release lane:** code (worker guard, shared broker samples must match).
 
+## 4. The turn-end reminder shows friction, docs and improvement instructions
+
+- **Status:** open (design agreed with the user, 2026-12-07)
+- **Category:** feature (Task Progress gates)
+- **Symptom:** the turn-end reminder (nudge) names only unfinished steps. Friction and
+  docs appear only in the Close out step, settled at the end of the task. Friction is often
+  why a run stalls (a refusal, an empty search streak), and improvements are best recorded
+  early, so the reminder should surface them.
+- **Agreed design:**
+  - Every time the gate fires, it shows all its notices: open steps, unsettled friction,
+    undecided docs and the owner's improvement instructions text.
+  - At a reminder: steps must continue; friction is shown to act on or record, and friction
+    existing at that point may be settled then; docs are information only ("decide at the
+    end"), since later steps may change them.
+  - At the end of the task: friction that appeared after the last reminder must still be
+    settled, and every doc decided, as now.
+  - Keep the reminder short: counts and the top few keys, with the full list on the Close
+    out step.
+- **Where:** `task_turn_end` in `crates/modules/engine/src/runtime/run.rs` and the reminder
+  text from `session_tasks_left` (task list rules in `crates/modules/chat/src/task_list.rs`).
+- **Acceptance:** a test where a run with open steps, two friction keys and one doc gets a
+  reminder naming all three kinds and the instructions text; friction settled then is not
+  asked again; friction added later is asked at the end.
+- **Release lane:** code plus Task Progress guidance.
+
+## 5. Friction detection as its own process, separate from tasks
+
+- **Status:** open (out of scope for now, user 2026-12-07)
+- **Category:** feature (architecture)
+- **Idea:** friction detection now rides on the session task list (the Close out step). Run
+  it as a separate process that observes every run, whether or not it keeps a task list, and
+  records friction on its own schedule, so detection does not depend on task sections.
+- **Unknowns:** where records live without a section; how it hands off to item 1 (non-admin
+  submission) and item 4 (reminder notices).
+- **Release lane:** code (engine).
+
+## 6. A blocked step must record the friction that blocked it
+
+- **Status:** open (depends on item 1)
+- **Category:** feature (Task Progress gates)
+- **Idea:** when a step is marked `blocked` and the run recorded friction (for example a tool
+  refusal), require that friction to be settled before the block is accepted, so the cause
+  is recorded as an improvement.
+- **Dependency:** administrators record improvements as `docs/` files on the server;
+  non-administrator sessions cannot, so this would block them. Item 1 (submitting
+  improvements to a location other than server docs) must land first.
+- **Release lane:** code (task list rules) plus guidance.
+
 Back to the [improvement specs](README.md).
