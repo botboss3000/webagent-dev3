@@ -802,3 +802,37 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.assertEqual(self.broker.wait_cycles(mine["key"]),[])
 
 if __name__=="__main__":unittest.main()
+
+class DependencyPreparationAccessTests(unittest.TestCase):
+    """Administrator agents may prepare runtime bases; members may not (BUILD-6, TOOL-3)."""
+    def setUp(self):SchedulerBrokerTests.setUp(self)
+    def tearDown(self):SchedulerBrokerTests.tearDown(self)
+    def call(self,*args):return SchedulerBrokerTests.call(self,*args)
+    def as_app(self,administrator):
+        self.trusted={"user_id":"admin-user"if administrator else"member-user","session_id":self.workspace,
+            "administrator":administrator,"lease_until":time.time()+120,"access_fingerprint":"f"*64}
+    def test_cache_status_reads_for_administrators_only(self):
+        from types import SimpleNamespace
+        self.broker.package_cache=SimpleNamespace(enabled=True,status=lambda:{"generation":3})
+        self.as_app(True)
+        self.assertEqual(self.call("build_work",{"action":"dependency_cache_status"})["generation"],3)
+        self.as_app(False)
+        with self.assertRaisesRegex(PermissionError,"Administrator dependency cache read"):
+            self.call("build_work",{"action":"dependency_cache_status"})
+    def test_members_cannot_prepare_and_administrators_refresh_once_a_day(self):
+        self.as_app(False)
+        with self.assertRaisesRegex(PermissionError,"administrator cache preparation"):
+            self.call("build_work",{"action":"prepare_dependency_cache","task_id":"any","request_id":"member-prepare","refresh":True})
+        self.as_app(True)
+        self.call("build_work",{"action":"begin","task_id":"admin-prepare","summary":"Prepare fixture"})
+        self.broker.resources.enabled=True
+        self.broker.package_cache.fresh=lambda blob,seconds:True
+        with patch.object(self.broker,"_current_release_blob",return_value=self.runner.blob):
+            with self.assertRaisesRegex(ValueError,"limited to one a day"):
+                self.call("build_work",{"action":"prepare_dependency_cache","task_id":"admin-prepare","request_id":"admin-refresh","refresh":True})
+            self.broker.package_cache.fresh=lambda blob,seconds:False
+            with patch.object(self.broker.pool,"submit")as submit:
+                job=self.call("build_work",{"action":"prepare_dependency_cache","task_id":"admin-prepare","request_id":"admin-refresh-2","refresh":True})
+            self.assertEqual(job["phase"],"preparing_dependency_cache");submit.assert_called_once()
+            with self.assertRaisesRegex(ValueError,"already running"):
+                self.call("build_work",{"action":"prepare_dependency_cache","task_id":"admin-prepare","request_id":"admin-refresh-3"})

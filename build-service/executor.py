@@ -277,7 +277,7 @@ class Executor:
         if cache is not None and cache.enabled:
             try:job["dependency_bases"]=cache.ready(blob)
             except (KeyError,OSError,ValueError) as error:
-                raise ValueError("Verified runtime dependency bases unavailable; run supported dependency preparation before compiling") from error
+                raise ValueError("Verified runtime dependency bases unavailable ("+str(error)+"); run build_work prepare_dependency_cache on this task (refresh: true when they expired), then retry the release") from error
         job["packaging_preflight"]={"version":1,"source_sha256":hashlib.sha256(blob).hexdigest(),"images":retained,"verified_at":time.time()}
         getattr(self.runner,"resource_progress",lambda _:None)(job)
         return job["packaging_preflight"]

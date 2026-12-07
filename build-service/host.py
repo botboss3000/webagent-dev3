@@ -6751,8 +6751,8 @@ class Broker:
                 or type(args.get("recover_preparation",False)) is not bool
                 or type(args.get("rebuild_if_stale",False)) is not bool
                 or ("lineage_job_id" in args and (not isinstance(args["lineage_job_id"],str) or not re.fullmatch(r"[0-9a-f-]{36}",args["lineage_job_id"])))
-                or not request["trusted"].get("local_caller")):
-            raise PermissionError("Exact operator retry request required")
+                or not self.administrator(request["trusted"])):
+            raise PermissionError("Exact administrator retry request required")
         trusted=request["trusted"];workspace=request["workspace"];owner=self.scheduler.owner(trusted,workspace)
         self.scheduler.journal_path(owner,args["request_id"],"failed-image-retry")
         packaging_only=args["action"]=="retry_packaging_release"
@@ -6873,8 +6873,10 @@ class Broker:
 
     def prepare_dependency_cache(self,request,args):
         """Operator schedules pinned runtime dependency preparation before an application build."""
-        if set(args)-{"action","task_id","request_id","refresh","candidate_job"} or not {"action","task_id","request_id"}<=set(args) or not request["trusted"].get("local_caller") or type(args.get("refresh",False))is not bool:
-            raise PermissionError("Bounded operator cache preparation required")
+        # Administrator agents may prepare too (security spec BUILD-6, TOOL-3): it changes only
+        # broker-held images, never the host or a live container.
+        if set(args)-{"action","task_id","request_id","refresh","candidate_job"} or not {"action","task_id","request_id"}<=set(args) or not self.administrator(request["trusted"]) or type(args.get("refresh",False))is not bool:
+            raise PermissionError("Bounded administrator cache preparation required")
         trusted=request["trusted"];workspace=request["workspace"];owner=self.scheduler.owner(trusted,workspace)
         self.scheduler.journal_path(owner,args["request_id"],"dependency-cache")
         request_key="dependency-cache-"+hashlib.sha256(canonical([owner,args["task_id"],args["request_id"],args.get("refresh",False)])).hexdigest()
@@ -6885,8 +6887,14 @@ class Broker:
             if previous:return self._view(previous)
             if item["status"]!="open" or not self.resources.enabled:raise ValueError("Open owned task and enforced resource admission required")
             state=self.scheduler.ensure(item,trusted,workspace)
-            self.scheduler.store.assert_owned(item["key"],owner,item["ownership_epoch"],["module:broker"])
+            # The cache's own BuildKit lock serializes preparations, so no source claim is needed:
+            # only this caller's current ownership of the task, claimed or still waiting.
+            held=self.scheduler.store.get(item["key"])
+            if held["owner"]!=owner or held["epoch"]!=item["ownership_epoch"]or held["state"]not in {"waiting","owned","validating"}:
+                raise PermissionError("Active matching ownership of this task required")
             if self._maintenance()["drained"]:raise ValueError("Broker maintenance drain prevents cache preparation")
+            if any(j.get("phase")=="preparing_dependency_cache"and j["status"]=="running"for j in self.jobs.values()):
+                raise ValueError("A dependency preparation is already running; wait for it, then retry the release")
             blob=self._current_release_blob()
             if "candidate_job" in args:
                 # A release that changes the Dockerfile's pinned bases cannot build until they
@@ -6899,6 +6907,8 @@ class Broker:
                 if path.is_symlink() or not path.is_file():raise ValueError("Sealed build candidate unavailable")
                 blob=path.read_bytes()
                 if context_digest(blob)[0]!=candidate["inputs_sha256"]:raise ValueError("Build candidate changed")
+            if args.get("refresh",False)and not trusted.get("local_caller")and self.package_cache.fresh(blob,86400):
+                raise ValueError("Runtime dependency bases are under a day old; a forced refresh is limited to one a day")
             identity=str(uuid.uuid4());event=threading.Event()
             job={"job_id":identity,"task_id":item["task_id"],"request_key":request_key,"user_id":trusted["user_id"],"workspace":workspace,
                  "operation":"check","status":"running","phase":"preparing_dependency_cache","created_at":time.time(),"started_at":time.time(),
@@ -7316,7 +7326,7 @@ class Broker:
         if name=="build_work"and args.get("action") in {"retry_verified_failed_release","retry_packaging_release"}:
             return self.retry_verified_failed_release(request,args)
         if name=="build_work"and args.get("action")=="dependency_cache_status":
-            if set(args)!={"action"} or not trusted.get("local_caller"):raise PermissionError("Operator dependency cache read required")
+            if set(args)!={"action"} or not self.administrator(trusted):raise PermissionError("Administrator dependency cache read required")
             return self.package_cache.status()
         if name=="build_work"and args.get("action")=="prepare_dependency_cache":return self.prepare_dependency_cache(request,args)
         if name=="build_work"and args.get("action")=="prepare_ui_test_runtime":return self.provision_ui_test_runtime(request,args)

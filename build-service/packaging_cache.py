@@ -326,6 +326,14 @@ class PackagingCache:
             return {role: self.check(state["bases"][recipe["key"]], recipe)
                     for role, recipe in desired.items()}
 
+    def fresh(self, blob, seconds):
+        """True when every required base is verified and was prepared within seconds."""
+        try:
+            rows = self.ready(blob)
+        except (KeyError, OSError, ValueError):
+            return False
+        return all(time.time() - row["created_at"] < seconds for row in rows.values())
+
     @contextlib.contextmanager
     def claim(self, job):
         """One daemon owns this disk database; no publication or cleanup lock is held here."""
