@@ -565,7 +565,81 @@ pub async fn execute(
         pending_id,
         policy_version,
     };
-    webagent_administration_host::tools::execute(&Host(app), call, cancel).await
+    let reply = webagent_administration_host::tools::execute(&Host(app), call, cancel).await?;
+    Box::pin(record_doc(app, sid, run_id, &run, name, args, pending_id, &reply)).await;
+    Ok(reply)
+}
+
+/// Add the app doc a successful file call opened or changed to the session's task list, so
+/// its section ends with a doc closeout step. Only agents Codebase Admin lets edit the
+/// checkout are asked to close docs out; a failure here never fails the call itself.
+#[allow(clippy::too_many_arguments)]
+async fn record_doc(
+    app: &App,
+    sid: &str,
+    run_id: &str,
+    run: &Value,
+    name: &str,
+    args: &Value,
+    pending_id: &str,
+    reply: &Value,
+) {
+    let edited = match name {
+        "file_read" => false,
+        "file_edit" | "file_write" => true,
+        _ => return,
+    };
+    if reply["status"] != "success" || !args["root"].is_null() {
+        return;
+    }
+    let Some(path) = args["path"].as_str().map(|path| {
+        path.trim()
+            .trim_start_matches("/code/")
+            .trim_start_matches("./")
+    }) else {
+        return;
+    };
+    if !path.starts_with("docs/") || path.split('/').any(|part| part == "..") {
+        return;
+    }
+    if !codebase_admin_supplies(app, sid, run, "file_edit")
+        .await
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let Ok(Some(document)) = app.store.task_list(sid, run_id, None).await else {
+        return;
+    };
+    let Ok(list) =
+        serde_json::from_value::<webagent_chat::task_list::List>(document["list"].clone())
+    else {
+        return;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64);
+    let Ok(Some((next, changes))) =
+        webagent_chat::task_list::record_doc(&list, path, edited, now)
+    else {
+        return;
+    };
+    let marks = webagent_chat::task_list::marks(&list, &next);
+    // The list is only a record of the work: a lost write leaves the call's effect intact.
+    let _ = app
+        .store
+        .task_list_write(
+            sid,
+            run_id,
+            pending_id,
+            run["generation"].as_str().unwrap_or_default(),
+            "docs",
+            list.revision,
+            &json!(next),
+            &json!(changes),
+            &marks,
+        )
+        .await;
 }
 
 #[cfg(test)]

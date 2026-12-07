@@ -38,9 +38,14 @@ list, so `expected_revision` is optional and never refused.
   Task Progress skill). To close one earlier, give
   `"status":"done"` and a `summary` of what was done, decisions and where results live;
   every step must be done, blocked or cancelled first.
-  `cancelled` drops the whole section. A section's status is only `open`, `done` or
-  `cancelled` (steps take `in_progress`). Reopen a closed section with `"status":"open"`
-  when a follow-up needs it.
+  `cancelled` drops the whole section, except while a doc still needs a decision. A
+  section's status is only `open`, `done` or `cancelled` (steps take `in_progress`).
+  Reopen a closed section with `"status":"open"` when a follow-up needs it.
+- Docs: `"docs":[{"path":"README.md","scope":"external"}]` adds a doc (`scope` is `app`,
+  the default, `user`, `workspace` or `external`); the app adds `docs/` files itself.
+  Decide one with `{"path":…,"decision":"updated|archived|deleted|unchanged","reason":…}`
+  (`unchanged` needs a reason). The app's "Close out docs" step finishes when every doc
+  is decided, reopens when a decided doc changes, and refuses `cancelled`.
 
 When to keep the list and how is in the Task Progress skill. A plan the user approved
 already has its section, and that section's progress also updates the plan's checklist. The user can tick, add and remove steps in the chat's task panel; each change reaches

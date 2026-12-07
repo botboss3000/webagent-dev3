@@ -307,7 +307,7 @@ impl Store {
             || !pending_id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-            || !matches!(receipt, "tasks" | "plan_tasks")
+            || !matches!(receipt, "tasks" | "plan_tasks" | "docs")
         {
             return Err(anyhow!("Invalid task list write"));
         }

@@ -32,4 +32,12 @@ other tool calls.
 - The list outlives a fold of earlier work, your own re-reading does not. Keep a `Resume:` line in
   the open section's `notes` (files already edited, the next concrete step), and after a fold
   start from it instead of re-reading the files it names.
+- Docs your work opens or changes get a closeout. When you may edit the app's `docs/`, the
+  app lists each `docs/` file you open or change on the section in progress; add any other
+  doc you may edit (user, workspace, or an external repo) yourself with `docs` in
+  `task_list_write`. The section then ends with a "Close out docs" step that cannot be
+  cancelled and finishes only when every doc has a decision: `updated` (it now describes
+  the work), `archived` (its work is complete; for `docs/improvements` follow its README),
+  `deleted` (obsolete, nothing to keep), or `unchanged` with a reason (it still matches).
+  Update a changed doc's `docs/index.md` row. A doc you only read and cannot edit needs nothing.
 - Statuses are your claims: report what checks proved.

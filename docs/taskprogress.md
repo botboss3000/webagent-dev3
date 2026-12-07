@@ -53,6 +53,26 @@ is the feature's scope and requirements. Mechanics live where they are used:
   user's own panel edits are not checked.
 - A refused write is an ordinary failed tool call: the agent reads the hint and carries on.
 
+### Doc closeout
+
+Work that opens or changes a doc the agent may edit ends by settling that doc.
+
+- **Recorded docs.** Each section keeps its docs (scope `app`, `user`, `workspace` or
+  `external`, and a path or URL). After a successful `file_read`, `file_edit` or
+  `file_write` on a `docs/` path, the app records the file on the open section with a step
+  in progress (else the newest open section), but only when Codebase Admin lets the agent
+  edit the checkout (`record_doc` in `src/engine/tools/administrator.rs`). Agents add other
+  docs they may edit with `docs` in `task_list_write`. A doc the agent can only read is never
+  recorded, so read-only agents work as before.
+- **The closeout step.** While a section has docs, the app keeps one last step, "Close out
+  docs: …". It cannot be cancelled and is refused `done` until every doc has a decision:
+  `updated`, `archived`, `deleted`, or `unchanged` with a reason. It finishes itself when
+  the last doc is decided and reopens when a decided doc changes again. A section with an
+  undecided doc cannot be cancelled.
+- **No new gate.** The step is an ordinary open step: the turn-end settle keeps its section
+  open and the turn-end check below names it, so the existing reminders enforce it.
+- The app records decisions, not their truth: it cannot verify that a doc changed.
+
 ### Turn end
 
 When a final reply publishes, the app settles the list: unfiled requests are set aside, and

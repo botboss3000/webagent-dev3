@@ -74,6 +74,9 @@ pub struct Step {
     /// The user requests (`u7`) this step answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requests: Vec<String>,
+    /// Whether the app added it to close out the section's docs (see [`sync_closeout`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closeout: bool,
 }
 
 /// One piece of work: a user request or the agent's own investigation.
@@ -96,7 +99,51 @@ pub struct Section {
     /// The user requests (`u7`) this section answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requests: Vec<String>,
+    /// Docs the work opened or changed, which its closeout step settles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub docs: Vec<Doc>,
 }
+
+/// What became of a doc a section's work opened or changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Updated,
+    Archived,
+    Deleted,
+    Unchanged,
+}
+
+impl Decision {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Updated => "updated",
+            Self::Archived => "archived",
+            Self::Deleted => "deleted",
+            Self::Unchanged => "unchanged",
+        }
+    }
+}
+
+/// A doc a section's work opened or changed, which its closeout step settles.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Doc {
+    /// Where it lives: `app` (the app's `docs/`), `user`, `workspace` or `external`.
+    pub scope: String,
+    /// Its path or URL.
+    pub path: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edited: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<Decision>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+}
+
+/// Where a doc can live.
+const DOC_SCOPES: &[&str] = &["app", "user", "workspace", "external"];
+/// Docs one section keeps.
+const MAX_DOCS: usize = 16;
 
 /// A session's task list at one revision.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -139,6 +186,19 @@ pub struct SectionWrite {
     pub requests: Option<Vec<String>>,
 }
 
+/// One doc of a write: adds the doc at `path` to the section, or records its decision.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocWrite {
+    pub path: String,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub decision: Option<Decision>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
 /// One step of a write: `id` names an existing step of the section, otherwise a new one.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -168,6 +228,9 @@ pub struct Write {
     pub section: SectionWrite,
     #[serde(default)]
     pub steps: Vec<StepWrite>,
+    /// Docs to add to the section or decide.
+    #[serde(default)]
+    pub docs: Vec<DocWrite>,
     #[serde(default)]
     pub set_aside: Vec<SetAside>,
     /// Set-aside requests to make unfiled again (the user's undo in the Tasks panel).
@@ -290,7 +353,8 @@ pub fn apply(list: &List, write: Write, now: u64) -> Result<(List, Vec<String>)>
         || write.section.status.is_some()
         || write.section.summary.is_some()
         || write.section.requests.is_some()
-        || !write.steps.is_empty();
+        || !write.steps.is_empty()
+        || !write.docs.is_empty();
     if !section_part {
         if changes.is_empty() {
             bail!("The write changes nothing");
@@ -335,6 +399,7 @@ pub fn apply(list: &List, write: Write, now: u64) -> Result<(List, Vec<String>)>
                 next_step: 0,
                 plan: write.plan,
                 requests: Vec::new(),
+                docs: Vec::new(),
             };
             changes.push(format!("{} added: {}", section.id, section.title));
             next.sections.push(section);
@@ -367,6 +432,10 @@ pub fn apply(list: &List, write: Write, now: u64) -> Result<(List, Vec<String>)>
         }
         cited.extend(added);
     }
+    // Decisions first, so the same write can finish the closeout step.
+    for doc in write.docs {
+        changes.push(write_doc(section, doc)?);
+    }
     for step in write.steps {
         let labels = step.requests.clone();
         let (index, line) = write_step(section, step, now)?;
@@ -380,6 +449,7 @@ pub fn apply(list: &List, write: Write, now: u64) -> Result<(List, Vec<String>)>
             cited.extend(added);
         }
     }
+    changes.extend(sync_closeout(section, now));
     if let Some(summary) = write.section.summary.as_deref() {
         section.summary = text(&cut(summary, 1200), 20, 1200, "A section summary")?;
     }
@@ -435,7 +505,18 @@ fn set_section_status(section: &mut Section, status: Status, now: u64) -> Result
         Status::InProgress | Status::Blocked => {
             bail!("A section is open, done or cancelled; set its steps' status instead");
         }
-        Status::Open | Status::Cancelled => {}
+        Status::Cancelled => {
+            let undecided = undecided_docs(section);
+            if !undecided.is_empty() {
+                bail!(
+                    "{} has docs to close out ({}): give each a decision in `docs` before \
+                     cancelling it",
+                    section.id,
+                    undecided.join(", ")
+                );
+            }
+        }
+        Status::Open => {}
     }
     section.status = status;
     Ok(())
@@ -498,12 +579,31 @@ fn write_step(section: &mut Section, write: StepWrite, now: u64) -> Result<(usiz
                     started_at: None,
                     finished_at: None,
                     requests: Vec::new(),
+                    closeout: false,
                 });
                 section.steps.len() - 1
             }
         };
     let new = found.is_none();
+    let undecided = undecided_docs(section);
     let step = &mut section.steps[index];
+    // The closeout step finishes only through a decision for every doc.
+    if step.closeout {
+        match write.status {
+            Some(Status::Cancelled) => bail!(
+                "{} closes out the section's docs and cannot be cancelled: give each doc a \
+                 decision in `docs`, or mark it blocked with an outcome",
+                step.id
+            ),
+            Some(Status::Done) if !undecided.is_empty() => bail!(
+                "{} needs a decision for {} first: give each in `docs` (updated, archived, \
+                 deleted, or unchanged with a reason)",
+                step.id,
+                undecided.join(", ")
+            ),
+            _ => {}
+        }
+    }
     if !new {
         if let Some(label) = write.label.as_deref() {
             step.label = text(label, 3, 240, "A step label")?;
@@ -533,6 +633,182 @@ fn write_step(section: &mut Section, write: StepWrite, now: u64) -> Result<(usiz
         format!("{} {}", step.id, step.status.word())
     };
     Ok((index, line))
+}
+
+/// The paths of `section`'s docs that still need a decision.
+fn undecided_docs(section: &Section) -> Vec<String> {
+    section
+        .docs
+        .iter()
+        .filter(|doc| doc.decision.is_none())
+        .map(|doc| doc.path.clone())
+        .collect()
+}
+
+/// Add the doc a write names to `section`, or record its decision; the change line.
+fn write_doc(section: &mut Section, write: DocWrite) -> Result<String> {
+    if section.status != Status::Open {
+        bail!(
+            "{} is {}; reopen it before changing its docs",
+            section.id,
+            section.status.word()
+        );
+    }
+    let path = text(&write.path, 1, 500, "A doc path")?;
+    let reason = match write.reason.as_deref() {
+        Some(reason) => text(&cut(reason, 200), 0, 200, "A doc reason")?,
+        None => String::new(),
+    };
+    if write.decision == Some(Decision::Unchanged) && reason.len() < 3 {
+        bail!("Doc {path} marked unchanged needs a reason saying why it still matches the work");
+    }
+    let index = match section.docs.iter().position(|doc| doc.path == path) {
+        Some(index) => index,
+        None => {
+            let scope = write.scope.as_deref().unwrap_or("app");
+            if !DOC_SCOPES.contains(&scope) {
+                bail!("A doc scope is one of {}", DOC_SCOPES.join(", "));
+            }
+            if section.docs.len() >= MAX_DOCS {
+                bail!("{} already keeps {MAX_DOCS} docs", section.id);
+            }
+            section.docs.push(Doc {
+                scope: scope.to_owned(),
+                path: path.clone(),
+                edited: false,
+                decision: None,
+                reason: String::new(),
+            });
+            if write.decision.is_none() {
+                return Ok(format!("{} doc added: {path}", section.id));
+            }
+            section.docs.len() - 1
+        }
+    };
+    let Some(decision) = write.decision else {
+        return Ok(format!("{} doc already listed: {path}", section.id));
+    };
+    let doc = &mut section.docs[index];
+    doc.decision = Some(decision);
+    doc.reason = reason;
+    Ok(format!("{} doc {path} {}", section.id, decision.word()))
+}
+
+/// Keep `section`'s closeout step in line with its docs: while it has docs, one app-added
+/// last step lists them, done once each has a decision and open again when one has none.
+fn sync_closeout(section: &mut Section, now: u64) -> Vec<String> {
+    let mut changes = Vec::new();
+    if section.docs.is_empty() || section.status != Status::Open {
+        return changes;
+    }
+    let paths = section
+        .docs
+        .iter()
+        .map(|doc| doc.path.as_str())
+        .collect::<Vec<_>>();
+    let label = cut(&format!("Close out docs: {}", paths.join(", ")), 240);
+    let index = match section.steps.iter().position(|step| step.closeout) {
+        Some(index) => index,
+        None => {
+            section.next_step += 1;
+            let id = format!("{}.{}", section.id, section.next_step);
+            changes.push(format!("{id} added: {label}"));
+            section.steps.push(Step {
+                id,
+                label: label.clone(),
+                status: Status::Open,
+                outcome: String::new(),
+                evidence: Vec::new(),
+                started_at: None,
+                finished_at: None,
+                requests: Vec::new(),
+                closeout: true,
+            });
+            section.steps.len() - 1
+        }
+    };
+    let mut step = section.steps.remove(index);
+    step.label = label;
+    let decided = section.docs.iter().all(|doc| doc.decision.is_some());
+    if decided && step.status != Status::Done {
+        step.started_at.get_or_insert(now);
+        step.finished_at = Some(now);
+        step.status = Status::Done;
+        changes.push(format!("{} done", step.id));
+    } else if !decided && step.status == Status::Done {
+        step.status = Status::Open;
+        step.finished_at = None;
+        changes.push(format!("{} open", step.id));
+    }
+    section.steps.push(step);
+    changes
+}
+
+/// The list after the agent opened (`edited` false) or changed the app doc at `path` at
+/// time `now`, recorded on the open section with a step in progress (else the newest open
+/// one) so its closeout step lists it; `None` when no section is open or nothing changes.
+/// A change after a decision clears it, so the doc needs a new one.
+///
+/// # Errors
+/// When the list's revision is exhausted.
+pub fn record_doc(
+    list: &List,
+    path: &str,
+    edited: bool,
+    now: u64,
+) -> Result<Option<(List, Vec<String>)>> {
+    let open = |section: &&Section| section.status == Status::Open;
+    let Some(id) = list
+        .sections
+        .iter()
+        .filter(open)
+        .find(|section| {
+            section
+                .steps
+                .iter()
+                .any(|step| step.status == Status::InProgress)
+        })
+        .or_else(|| list.sections.iter().rev().find(open))
+        .map(|section| section.id.clone())
+    else {
+        return Ok(None);
+    };
+    let mut next = list.clone();
+    let Some(section) = next.sections.iter_mut().find(|section| section.id == id) else {
+        return Ok(None);
+    };
+    let mut changes = Vec::new();
+    match section.docs.iter_mut().find(|doc| doc.path == path) {
+        Some(doc) => {
+            if !edited || (doc.edited && doc.decision.is_none()) {
+                return Ok(None);
+            }
+            doc.edited = true;
+            doc.decision = None;
+            doc.reason.clear();
+            changes.push(format!("{id} doc changed: {path}"));
+        }
+        None => {
+            if section.docs.len() >= MAX_DOCS {
+                return Ok(None);
+            }
+            section.docs.push(Doc {
+                scope: "app".to_owned(),
+                path: path.to_owned(),
+                edited,
+                decision: None,
+                reason: String::new(),
+            });
+            let verb = if edited { "changed" } else { "opened" };
+            changes.push(format!("{id} doc {verb}: {path}"));
+        }
+    }
+    changes.extend(sync_closeout(section, now));
+    next.revision = list
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| anyhow!("Task list revision exhausted"))?;
+    Ok(Some((next, changes)))
 }
 
 /// The write that seeds a user-requested section from an approved plan's checklist.
@@ -1709,6 +1985,72 @@ mod tests {
             .unwrap();
         assert!(cut_list.sections[0].summary.len() <= SETTLE_SUMMARY);
         assert!(cut_list.sections[0].summary.ends_with('…'));
+    }
+
+    /// Docs the work opened get a last closeout step that only a decision per doc finishes,
+    /// and a change after a decision needs a new one.
+    #[test]
+    fn opened_docs_need_a_closeout_decision_each() {
+        let (list, _) = apply(
+            &List::default(),
+            write(serde_json::json!({"section":{"title":"Fix the swipe"},
+                "steps":[{"label":"Edit code","status":"in_progress"}]})),
+            1,
+        )
+        .unwrap();
+        let (list, changes) = record_doc(&list, "docs/a.md", false, 2).unwrap().unwrap();
+        assert!(changes.contains(&"s1.2 added: Close out docs: docs/a.md".to_owned()));
+        assert!(record_doc(&list, "docs/a.md", false, 3).unwrap().is_none());
+        // A later step stays ahead of the closeout step.
+        let (list, _) = apply(
+            &list,
+            write(serde_json::json!({"section":{"id":"s1"},"steps":[{"label":"Verify"}]})),
+            3,
+        )
+        .unwrap();
+        assert!(list.sections[0].steps.last().unwrap().closeout);
+        for refused in [
+            serde_json::json!({"section":{"id":"s1"},
+                "steps":[{"id":"s1.2","status":"cancelled","outcome":"not needed"}]}),
+            serde_json::json!({"section":{"id":"s1"},"steps":[{"id":"s1.2","status":"done"}]}),
+            serde_json::json!({"section":{"id":"s1","status":"cancelled"}}),
+            serde_json::json!({"section":{"id":"s1"},
+                "docs":[{"path":"docs/a.md","decision":"unchanged"}]}),
+        ] {
+            assert!(apply(&list, write(refused), 4).is_err());
+        }
+        let (list, _) = apply(
+            &list,
+            write(serde_json::json!({"section":{"id":"s1"},
+                "steps":[{"id":"s1.1","status":"done"},{"id":"s1.3","status":"done"}]})),
+            4,
+        )
+        .unwrap();
+        // The turn end leaves the section open while the doc is undecided.
+        assert!(settle(&list, &Requests::default(), Some("done"), 5)
+            .unwrap()
+            .is_none());
+        let (list, changes) = apply(
+            &list,
+            write(serde_json::json!({"section":{"id":"s1"},"docs":[{"path":"docs/a.md",
+                "decision":"unchanged","reason":"still matches the code"}]})),
+            5,
+        )
+        .unwrap();
+        assert!(changes.contains(&"s1.2 done".to_owned()));
+        let (list, changes) = record_doc(&list, "docs/a.md", true, 6).unwrap().unwrap();
+        assert!(changes.contains(&"s1.2 open".to_owned()));
+        let (list, _) = apply(
+            &list,
+            write(serde_json::json!({"section":{"id":"s1"},
+                "docs":[{"path":"docs/a.md","decision":"updated"}]})),
+            7,
+        )
+        .unwrap();
+        let (settled, _) = settle(&list, &Requests::default(), Some("done"), 8)
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled.sections[0].status, Status::Done);
     }
 
     /// A guessed step id with a label adds a step, and an over-long outcome is cut.
