@@ -1037,6 +1037,15 @@ async fn execute_server(
     use tools::native::NativeHost;
     let host = tools::native_host::Host(app);
     host.authorize(call, name, args, &cancel).await?;
+    // Whether this session holds a test sign-in (Diagnostics `test_login`) when the call starts:
+    // reported on the result so a test that runs as the wrong account shows why. Never the cookie.
+    let test_sign_in = match app.store.get(&persona_key(call.sid)).await? {
+        None => json!("none"),
+        Some(persona) => match persona_ended(&persona, call.run_id, now()) {
+            Some(reason) => json!(format!("ended: {reason}")),
+            None => json!("active"),
+        },
+    };
     let authority = server_authority(&host, app, call.sid, call.run_id, args).await?;
     // Signed out, the caller's own vault values and saved sign-in go to the worker for this
     // call only; the model never sees them.
@@ -1084,6 +1093,9 @@ async fn execute_server(
         },
     )
     .await?;
+    if let Some(fields) = output.as_object_mut() {
+        fields.insert("test_sign_in".into(), test_sign_in);
+    }
     if let Some(login) = output.as_object_mut().and_then(|o| o.remove("site_login")) {
         let refused = save_site(&store, args, &login).await?;
         if refused.is_null() {
