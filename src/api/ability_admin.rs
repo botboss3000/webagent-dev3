@@ -1421,10 +1421,7 @@ pub(crate) async fn settings_set(
             .tier_ability_permission("codebase_admin")
             != Permission::Off;
         if !administrator {
-            for (key, default) in admin_only {
-                let stored = &value["settings"][&ability][&key];
-                body.settings[&key] = if stored.is_null() { default } else { stored.clone() };
-            }
+            keep_admin_only(&mut body.settings, &value["settings"][&ability], admin_only);
         }
     }
     let valid = match ability.as_str() {
@@ -1748,6 +1745,39 @@ mod optional_package_settings_authority_tests {
         assert_eq!(
             app.store.agent_abilities().await.unwrap()["revision"],
             revision + 1
+        );
+    }
+}
+
+/// Put back each admin-only setting in a non-administrator's `settings` save: its `stored`
+/// value, else its default, whatever the request sent.
+fn keep_admin_only(settings: &mut Value, stored: &Value, admin_only: Vec<(String, Value)>) {
+    for (key, default) in admin_only {
+        let kept = &stored[&key];
+        settings[&key] = if kept.is_null() { default } else { kept.clone() };
+    }
+}
+
+#[cfg(test)]
+mod admin_only_tests {
+    use super::keep_admin_only;
+    use serde_json::json;
+
+    /// A non-administrator's save keeps admin-only values (stored, else default) and
+    /// changes only the other settings.
+    #[test]
+    fn admin_only_settings_keep_their_stored_values() {
+        let mut settings = json!({"doc_closeout":false,"friction_review":false,
+            "friction_pages":99});
+        let stored = json!({"friction_review":true});
+        let admin_only = vec![
+            ("friction_review".to_owned(), json!(true)),
+            ("friction_pages".to_owned(), json!(3)),
+        ];
+        keep_admin_only(&mut settings, &stored, admin_only);
+        assert_eq!(
+            settings,
+            json!({"doc_closeout":false,"friction_review":true,"friction_pages":3})
         );
     }
 }

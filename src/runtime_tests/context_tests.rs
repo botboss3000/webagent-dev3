@@ -1172,6 +1172,23 @@ async fn a_reply_with_task_work_left_is_reminded_twice_then_marked_incomplete() 
     );
     assert!(last(2).contains("Reminder 2 of 2"), "{}", last(2));
     assert!(!last(3).contains("Reminder"), "{}", last(3));
+    // Each reminder is the last history row: a task_list_read call by the turn-end check and
+    // its result, with only the per-step guidance after it.
+    for (i, n) in [(1, "Reminder 1 of 2"), (2, "Reminder 2 of 2")] {
+        let input = bodies[i]["input"].as_array().unwrap();
+        let at = input
+            .iter()
+            .rposition(|item| item["type"] == "function_call_output")
+            .unwrap();
+        assert!(input[at]["output"].as_str().unwrap().contains(n), "{}", input[at]);
+        assert_eq!(input[at - 1]["name"], "task_list_read", "{}", input[at - 1]);
+        assert!(
+            input[at - 1]["arguments"].as_str().unwrap().contains("the turn-end check"),
+            "{}",
+            input[at - 1]
+        );
+        assert!(input[at + 1..].iter().all(|item| item["type"] != "function_call"));
+    }
     assert_eq!(runs[0]["status"], "completed");
     assert_eq!(
         runs[0]["closing"]["flag"], "incomplete",

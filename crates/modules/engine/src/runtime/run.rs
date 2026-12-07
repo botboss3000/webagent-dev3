@@ -1110,100 +1110,7 @@ impl<
     /// write, slow calls and result sizes as metrics that
     /// [`Self::friction_flush`] compares with the agent's thresholds.
     fn friction_observe(run: &mut Value, result: &Value) {
-        let Some(name) = run["pending"]["name"].as_str().map(str::to_owned) else {
-            return;
-        };
-        let args = match &run["pending"]["arguments"] {
-            Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
-            Value::Null => run["pending"]["args"].clone(),
-            other => other.clone(),
-        };
-        let status = result["status"].as_str().unwrap_or("");
-        let mut events = Vec::new();
-        if matches!(
-            status,
-            "rejected" | "failed" | "error" | "not_run" | "held" | "denied"
-        ) {
-            let kind = result["error_kind"]
-                .as_str()
-                .filter(|kind| !kind.is_empty())
-                .unwrap_or(status);
-            events.push(json!({"key": format!("{name}: {kind}")}));
-        }
-        // A bounded page that names its next offset, or a ranked find capped by design, is not
-        // cut short; only a result that lost content is.
-        let paged = !result["next_offset"].is_null() || !result["output"]["next_offset"].is_null();
-        let ranked = name == "file_search" && args["find"] == true;
-        if result["output"]["context_truncated"] == true
-            || (result["truncated"] == true && !paged && !ranked)
-        {
-            events.push(json!({"key": format!("{name}: result cut short")}));
-        }
-        // Token waste: the result's full size, a cut result paged back, a whole-file rewrite
-        // for a small change.
-        let bytes = result["output"]["full_output_bytes"]
-            .as_u64()
-            .unwrap_or_else(|| result.to_string().len() as u64);
-        events.push(json!({"metric":"bytes","tool":name,"n":bytes}));
-        if name == "recall_compacted" && args["tool_call_id"].is_string() {
-            events.push(json!({"key":"recall_compacted: cut result paged back"}));
-        }
-        if name == "file_write" && status == "success" {
-            let receipt = &result["output"]["write_receipt"];
-            let before = receipt["lines_before"].as_u64().unwrap_or(0);
-            let changed = receipt["diff_summary"]["added"].as_u64().unwrap_or(0)
-                + receipt["diff_summary"]["removed"].as_u64().unwrap_or(0);
-            if receipt["mode"] == "replace" && before >= 40 && changed * 4 < before {
-                events.push(json!({"key":"file_write: whole file rewritten for a small change"}));
-            }
-        }
-        if name == "file_read" && status == "success" {
-            let path = args["path"].as_str().unwrap_or("").to_owned();
-            let offset = args["offset"].as_u64().unwrap_or(1);
-            let at = json!(format!("{path}@{offset}"));
-            let mut reads = run["friction_reads"].as_array().cloned().unwrap_or_default();
-            if reads.contains(&at) {
-                events.push(json!({"key":"file_read: same range reread"}));
-            } else if reads.len() < 256 {
-                reads.push(at);
-                run["friction_reads"] = json!(reads);
-            }
-            let paging = offset > 1 && run["friction_last_read"] == json!(path);
-            let pages = if paging {
-                run["friction_pages"].as_u64().unwrap_or(1) + 1
-            } else {
-                1
-            };
-            run["friction_pages"] = json!(pages);
-            run["friction_last_read"] = json!(path);
-            if paging {
-                events.push(json!({"metric":"pages","tool":name,"n":pages}));
-            }
-        }
-        if name == "file_search" && status == "success" {
-            let empty = result["output"]
-                .as_str()
-                .is_some_and(|output| output.is_empty() || output.starts_with("No matches"));
-            let streak = if empty {
-                run["friction_empty"].as_u64().unwrap_or(0) + 1
-            } else {
-                0
-            };
-            run["friction_empty"] = json!(streak);
-            if empty {
-                events.push(json!({"metric":"empty","tool":name,"n":streak}));
-            }
-        }
-        if name == "task_list_write" {
-            run["friction_step_calls"] = json!(0);
-        } else if !webagent_abilities::tool_definitions::is_core(&name) {
-            let calls = run["friction_step_calls"].as_u64().unwrap_or(0) + 1;
-            run["friction_step_calls"] = json!(calls);
-            events.push(json!({"metric":"calls","tool":name,"n":calls}));
-        }
-        if let Some(ms) = result["elapsed_ms"].as_u64() {
-            events.push(json!({"metric":"wait","tool":name,"n":ms / 1000}));
-        }
+        let events = friction_events(run, result);
         if events.is_empty() {
             return;
         }
@@ -1234,52 +1141,8 @@ impl<
         if run["task_admin"] != true || settings["friction_review"] == false {
             return;
         }
-        let empty = Vec::new();
-        let events = events.as_array().unwrap_or(&empty);
-        let number = |key: &str, default: u64| {
-            settings[key]
-                .as_u64()
-                .or_else(|| settings[key].as_str().and_then(|text| text.parse().ok()))
-                .unwrap_or(default)
-        };
-        let limits = [
-            ("empty", number("friction_empty_searches", 3)),
-            ("pages", number("friction_pages", 3)),
-            ("calls", number("friction_calls_per_step", 15)),
-            ("wait", number("friction_wait_seconds", 60)),
-            ("bytes", number("friction_result_bytes", 8192)),
-        ];
-        let mut keys: Vec<String> = builds
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|key| key.as_str().map(str::to_owned))
-            .collect();
-        for event in events {
-            if let Some(key) = event["key"].as_str() {
-                keys.push(key.to_owned());
-                continue;
-            }
-            let (Some(metric), Some(n)) = (event["metric"].as_str(), event["n"].as_u64()) else {
-                continue;
-            };
-            let Some(&(_, limit)) = limits.iter().find(|(name, _)| *name == metric) else {
-                continue;
-            };
-            // A streak counts once, when it reaches its threshold; every slow call counts.
-            let each = matches!(metric, "wait" | "bytes");
-            if (each && n < limit) || (!each && n != limit) {
-                continue;
-            }
-            let tool = event["tool"].as_str().unwrap_or("tool");
-            keys.push(match metric {
-                "empty" => format!("{tool}: {limit} empty searches in a row"),
-                "pages" => format!("{tool}: one result paged {limit}+ times"),
-                "calls" => format!("step: {limit}+ tool calls"),
-                "bytes" => format!("{tool}: result over {limit} bytes"),
-                _ => format!("{tool}: call over {limit}s"),
-            });
-        }
+        let events = events.as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let keys = friction_keys(events, &builds, settings);
         if keys.is_empty() {
             return;
         }
@@ -6212,6 +6075,291 @@ fn held_none(flow: std::ops::ControlFlow<()>) -> std::ops::ControlFlow<(), Optio
     match flow {
         std::ops::ControlFlow::Continue(()) => std::ops::ControlFlow::Continue(None),
         std::ops::ControlFlow::Break(()) => std::ops::ControlFlow::Break(()),
+    }
+}
+
+/// The friction events tool result `result` shows for the pending call on `run`, updating the
+/// run's streak counters (rereads, paging, empty searches, calls since the last list write).
+fn friction_events(run: &mut Value, result: &Value) -> Vec<Value> {
+    let Some(name) = run["pending"]["name"].as_str().map(str::to_owned) else {
+        return Vec::new();
+    };
+    let args = match &run["pending"]["arguments"] {
+        Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
+        Value::Null => run["pending"]["args"].clone(),
+        other => other.clone(),
+    };
+    let status = result["status"].as_str().unwrap_or("");
+    let mut events = Vec::new();
+    if matches!(
+        status,
+        "rejected" | "failed" | "error" | "not_run" | "held" | "denied"
+    ) {
+        let kind = result["error_kind"]
+            .as_str()
+            .filter(|kind| !kind.is_empty())
+            .unwrap_or(status);
+        events.push(json!({"key": format!("{name}: {kind}")}));
+    }
+    // A bounded page that names its next offset, or a ranked find capped by design, is not
+    // cut short; only a result that lost content is.
+    let paged = !result["next_offset"].is_null() || !result["output"]["next_offset"].is_null();
+    let ranked = name == "file_search" && args["find"] == true;
+    if result["output"]["context_truncated"] == true
+        || (result["truncated"] == true && !paged && !ranked)
+    {
+        events.push(json!({"key": format!("{name}: result cut short")}));
+    }
+    // Token waste: the result's full size, a cut result paged back, a whole-file rewrite
+    // for a small change.
+    let bytes = result["output"]["full_output_bytes"]
+        .as_u64()
+        .unwrap_or_else(|| result.to_string().len() as u64);
+    events.push(json!({"metric":"bytes","tool":name,"n":bytes}));
+    if name == "recall_compacted" && args["tool_call_id"].is_string() {
+        events.push(json!({"key":"recall_compacted: cut result paged back"}));
+    }
+    if name == "file_write" && status == "success" {
+        let receipt = &result["output"]["write_receipt"];
+        let before = receipt["lines_before"].as_u64().unwrap_or(0);
+        let changed = receipt["diff_summary"]["added"].as_u64().unwrap_or(0)
+            + receipt["diff_summary"]["removed"].as_u64().unwrap_or(0);
+        if receipt["mode"] == "replace" && before >= 40 && changed * 4 < before {
+            events.push(json!({"key":"file_write: whole file rewritten for a small change"}));
+        }
+    }
+    if name == "file_read" && status == "success" {
+        let path = args["path"].as_str().unwrap_or("").to_owned();
+        let offset = args["offset"].as_u64().unwrap_or(1);
+        let at = json!(format!("{path}@{offset}"));
+        let mut reads = run["friction_reads"].as_array().cloned().unwrap_or_default();
+        if reads.contains(&at) {
+            events.push(json!({"key":"file_read: same range reread"}));
+        } else if reads.len() < 256 {
+            reads.push(at);
+            run["friction_reads"] = json!(reads);
+        }
+        let paging = offset > 1 && run["friction_last_read"] == json!(path);
+        let pages = if paging {
+            run["friction_pages"].as_u64().unwrap_or(1) + 1
+        } else {
+            1
+        };
+        run["friction_pages"] = json!(pages);
+        run["friction_last_read"] = json!(path);
+        if paging {
+            events.push(json!({"metric":"pages","tool":name,"n":pages}));
+        }
+    }
+    if name == "file_search" && status == "success" {
+        let empty = result["output"]
+            .as_str()
+            .is_some_and(|output| output.is_empty() || output.starts_with("No matches"));
+        let streak = if empty {
+            run["friction_empty"].as_u64().unwrap_or(0) + 1
+        } else {
+            0
+        };
+        run["friction_empty"] = json!(streak);
+        if empty {
+            events.push(json!({"metric":"empty","tool":name,"n":streak}));
+        }
+    }
+    if name == "task_list_write" {
+        run["friction_step_calls"] = json!(0);
+    } else if !webagent_abilities::tool_definitions::is_core(&name) {
+        let calls = run["friction_step_calls"].as_u64().unwrap_or(0) + 1;
+        run["friction_step_calls"] = json!(calls);
+        events.push(json!({"metric":"calls","tool":name,"n":calls}));
+    }
+    if let Some(ms) = result["elapsed_ms"].as_u64() {
+        events.push(json!({"metric":"wait","tool":name,"n":ms / 1000}));
+    }
+    events
+}
+
+#[cfg(test)]
+mod friction_events_tests {
+    use super::friction_events;
+    use serde_json::{json, Value};
+
+    fn keys(run: &mut Value, name: &str, args: Value, result: Value) -> Vec<String> {
+        run["pending"] = json!({"name":name,"arguments":args.to_string()});
+        friction_events(run, &result)
+            .iter()
+            .filter_map(|event| event["key"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// Refusals name their error kind; only results that lost content count as cut short.
+    #[test]
+    fn refusals_and_cut_results_are_keys_but_pages_and_finds_are_not() {
+        let mut run = json!({});
+        let refused = json!({"status":"rejected","error_kind":"invalid_arguments"});
+        assert_eq!(keys(&mut run, "file_edit", json!({}), refused), ["file_edit: invalid_arguments"]);
+        let cut = json!({"status":"success","output":{"context_truncated":true}});
+        assert_eq!(keys(&mut run, "file_write", json!({}), cut), ["file_write: result cut short"]);
+        let page = json!({"status":"success","truncated":true,"next_offset":200});
+        assert!(keys(&mut run, "file_read", json!({"path":"a.rs"}), page).is_empty());
+        let find = json!({"status":"success","truncated":true,"output":"x"});
+        assert!(keys(&mut run, "file_search", json!({"find":true}), find).is_empty());
+        let lost = json!({"status":"success","truncated":true,"output":"x"});
+        assert_eq!(keys(&mut run, "file_search", json!({}), lost), ["file_search: result cut short"]);
+    }
+
+    /// Token waste: a cut result paged back, a whole-file rewrite for a small change (not a
+    /// big one or a small file), and every result's size as a metric.
+    #[test]
+    fn token_waste_kinds_are_noted() {
+        let mut run = json!({});
+        assert_eq!(
+            keys(&mut run, "recall_compacted", json!({"tool_call_id":"c1"}), json!({"status":"success"})),
+            ["recall_compacted: cut result paged back"]
+        );
+        let write = |before: u64, added: u64| json!({"status":"success","output":{"write_receipt":{
+            "mode":"replace","lines_before":before,"diff_summary":{"added":added,"removed":added}}}});
+        assert_eq!(
+            keys(&mut run, "file_write", json!({}), write(200, 3)),
+            ["file_write: whole file rewritten for a small change"]
+        );
+        assert!(keys(&mut run, "file_write", json!({}), write(200, 60)).is_empty());
+        assert!(keys(&mut run, "file_write", json!({}), write(20, 1)).is_empty());
+        run["pending"] = json!({"name":"file_read","arguments":"{}"});
+        let events = friction_events(&mut run, &json!({"output":{"full_output_bytes":9000}}));
+        assert!(events.contains(&json!({"metric":"bytes","tool":"file_read","n":9000})));
+    }
+
+    /// Rereads, paging streaks, empty-search streaks, calls since the last list write and
+    /// slow calls are tracked on the run.
+    #[test]
+    fn streaks_are_counted_on_the_run() {
+        let mut run = json!({});
+        let ok = json!({"status":"success"});
+        assert!(keys(&mut run, "file_read", json!({"path":"a.rs"}), ok.clone()).is_empty());
+        assert_eq!(
+            keys(&mut run, "file_read", json!({"path":"a.rs"}), ok.clone()),
+            ["file_read: same range reread"]
+        );
+        keys(&mut run, "file_read", json!({"path":"a.rs","offset":100}), ok.clone());
+        keys(&mut run, "file_read", json!({"path":"a.rs","offset":200}), ok.clone());
+        assert_eq!(run["friction_pages"], 3);
+        let none = json!({"status":"success","output":""});
+        keys(&mut run, "file_search", json!({}), none.clone());
+        keys(&mut run, "file_search", json!({}), none);
+        assert_eq!(run["friction_empty"], 2);
+        keys(&mut run, "file_search", json!({}), json!({"status":"success","output":"a.rs:1"}));
+        assert_eq!(run["friction_empty"], 0);
+        assert!(run["friction_step_calls"].as_u64().unwrap() >= 7);
+        keys(&mut run, "task_list_write", json!({}), ok);
+        assert_eq!(run["friction_step_calls"], 0);
+        run["pending"] = json!({"name":"build_work","arguments":"{}"});
+        let events = friction_events(&mut run, &json!({"status":"success","elapsed_ms":90500}));
+        assert!(events.contains(&json!({"metric":"wait","tool":"build_work","n":90})));
+    }
+}
+
+/// Turn noted friction `events` and pending build keys `builds` into task list friction keys,
+/// comparing metrics with the Task Progress thresholds in `settings`: a streak counts once,
+/// when it reaches its threshold; every slow call and oversized result counts.
+fn friction_keys(events: &[Value], builds: &Value, settings: &Value) -> Vec<String> {
+    let number = |key: &str, default: u64| {
+        settings[key]
+            .as_u64()
+            .or_else(|| settings[key].as_str().and_then(|text| text.parse().ok()))
+            .unwrap_or(default)
+    };
+    let limits = [
+        ("empty", number("friction_empty_searches", 3)),
+        ("pages", number("friction_pages", 3)),
+        ("calls", number("friction_calls_per_step", 15)),
+        ("wait", number("friction_wait_seconds", 60)),
+        ("bytes", number("friction_result_bytes", 8192)),
+    ];
+    let mut keys: Vec<String> = builds
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|key| key.as_str().map(str::to_owned))
+        .collect();
+    for event in events {
+        if let Some(key) = event["key"].as_str() {
+            keys.push(key.to_owned());
+            continue;
+        }
+        let (Some(metric), Some(n)) = (event["metric"].as_str(), event["n"].as_u64()) else {
+            continue;
+        };
+        let Some(&(_, limit)) = limits.iter().find(|(name, _)| *name == metric) else {
+            continue;
+        };
+        let each = matches!(metric, "wait" | "bytes");
+        if (each && n < limit) || (!each && n != limit) {
+            continue;
+        }
+        let tool = event["tool"].as_str().unwrap_or("tool");
+        keys.push(match metric {
+            "empty" => format!("{tool}: {limit} empty searches in a row"),
+            "pages" => format!("{tool}: one result paged {limit}+ times"),
+            "calls" => format!("step: {limit}+ tool calls"),
+            "bytes" => format!("{tool}: result over {limit} bytes"),
+            _ => format!("{tool}: call over {limit}s"),
+        });
+    }
+    keys
+}
+
+#[cfg(test)]
+mod friction_keys_tests {
+    use super::friction_keys;
+    use serde_json::json;
+
+    /// Keys pass through, pending builds come first, streaks count once at their threshold,
+    /// and slow calls and oversized results count each time at or over theirs.
+    #[test]
+    fn metrics_become_keys_at_their_thresholds() {
+        let events = [
+            json!({"key":"file_edit: invalid_arguments"}),
+            json!({"metric":"empty","tool":"file_search","n":2}),
+            json!({"metric":"empty","tool":"file_search","n":3}),
+            json!({"metric":"empty","tool":"file_search","n":4}),
+            json!({"metric":"pages","tool":"file_read","n":3}),
+            json!({"metric":"calls","tool":"file_read","n":15}),
+            json!({"metric":"wait","tool":"build_work","n":59}),
+            json!({"metric":"wait","tool":"build_work","n":90}),
+            json!({"metric":"bytes","tool":"file_read","n":8191}),
+            json!({"metric":"bytes","tool":"file_read","n":20000}),
+            json!({"metric":"unknown","tool":"x","n":99}),
+        ];
+        let builds = json!(["build_work: check failed"]);
+        assert_eq!(
+            friction_keys(&events, &builds, &json!({})),
+            [
+                "build_work: check failed",
+                "file_edit: invalid_arguments",
+                "file_search: 3 empty searches in a row",
+                "file_read: one result paged 3+ times",
+                "step: 15+ tool calls",
+                "build_work: call over 60s",
+                "file_read: result over 8192 bytes",
+            ]
+        );
+    }
+
+    /// Thresholds come from the agent's settings, as numbers or numeric text.
+    #[test]
+    fn settings_change_the_thresholds() {
+        let events = [
+            json!({"metric":"bytes","tool":"file_read","n":2000}),
+            json!({"metric":"empty","tool":"file_search","n":2}),
+        ];
+        let settings = json!({"friction_result_bytes":1024,"friction_empty_searches":"2"});
+        assert_eq!(
+            friction_keys(&events, &json!(null), &settings),
+            [
+                "file_read: result over 1024 bytes",
+                "file_search: 2 empty searches in a row",
+            ]
+        );
     }
 }
 

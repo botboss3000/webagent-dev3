@@ -555,16 +555,13 @@ impl<
         }
         // A failed or stale build is friction for the session's next friction write
         // (`friction_flush` in run.rs, which applies the admin and setting checks).
-        if record["source"] == "build" {
-            if let Some(status @ ("failed" | "stale")) = record["status"].as_str() {
-                let pending = format!("task_friction_pending:{sid}");
-                let mut keys = self.store.get(&pending).await?.unwrap_or(json!([]));
-                let title = record["title"].as_str().unwrap_or("job");
-                if let Some(list) = keys.as_array_mut().filter(|list| list.len() < 32) {
-                    list.push(json!(format!("build_work: {title} {status}")));
-                }
-                self.store.put(&pending, &keys).await?;
+        if let Some(key) = build_friction_key(&record) {
+            let pending = format!("task_friction_pending:{sid}");
+            let mut keys = self.store.get(&pending).await?.unwrap_or(json!([]));
+            if let Some(list) = keys.as_array_mut().filter(|list| list.len() < 32) {
+                list.push(json!(key));
             }
+            self.store.put(&pending, &keys).await?;
         }
         record["key"] = json!(key);
         record["event_key"] = json!(event);
@@ -1212,5 +1209,44 @@ mod stop_tests {
         external["parked_approval"] = json!(false);
         external["external_pending"] = json!({});
         assert!(!orphaned_placeholder(&external, &active));
+    }
+}
+
+/// The friction key a background notice adds for the session's next friction write: a broker
+/// build that ended failed or stale, named by its title and status.
+fn build_friction_key(record: &serde_json::Value) -> Option<String> {
+    if record["source"] != "build" {
+        return None;
+    }
+    let status @ ("failed" | "stale") = record["status"].as_str()? else {
+        return None;
+    };
+    let title = record["title"].as_str().unwrap_or("job");
+    Some(format!("build_work: {title} {status}"))
+}
+
+#[cfg(test)]
+mod build_friction_tests {
+    use super::build_friction_key;
+    use serde_json::json;
+
+    /// Failed and stale builds are friction; finished builds and other notices are not.
+    #[test]
+    fn only_failed_or_stale_builds_are_friction() {
+        let build = |status: &str| json!({"source":"build","title":"check","status":status});
+        assert_eq!(
+            build_friction_key(&build("failed")).as_deref(),
+            Some("build_work: check failed")
+        );
+        assert_eq!(
+            build_friction_key(&build("stale")).as_deref(),
+            Some("build_work: check stale")
+        );
+        assert_eq!(build_friction_key(&build("completed")), None);
+        assert_eq!(build_friction_key(&build("stalled")), None);
+        assert_eq!(
+            build_friction_key(&json!({"source":"tool","status":"failed"})),
+            None
+        );
     }
 }

@@ -614,7 +614,7 @@ async fn record_doc(
         let mut scoped = app.clone();
         scoped.store = app.store.for_agent(&agent).await.ok()?;
         let (_, visibility, _) = ability_controls(&scoped, sid).await.ok()?;
-        Some(visibility["settings"]["task_progress"]["doc_closeout"] == false)
+        Some(doc_closeout_off(&visibility))
     };
     if Box::pin(closeout_off).await.unwrap_or(false) {
         return;
@@ -736,5 +736,30 @@ mod tests {
             .map(Value::from)
             .to_vec();
         assert_eq!(names, expected);
+    }
+}
+
+/// Whether an agent's ability `visibility` turns doc recording off: only a saved Task Progress
+/// `doc_closeout` of false does; missing means on.
+fn doc_closeout_off(visibility: &serde_json::Value) -> bool {
+    visibility["settings"]["task_progress"]["doc_closeout"] == false
+}
+
+#[cfg(test)]
+mod doc_closeout_tests {
+    use super::doc_closeout_off;
+    use serde_json::json;
+
+    /// Doc recording is on by default and off only when Doc Closeout is saved off.
+    #[test]
+    fn doc_recording_stops_only_when_switched_off() {
+        assert!(!doc_closeout_off(&json!({})));
+        assert!(!doc_closeout_off(&json!({"settings":{"task_progress":{}}})));
+        assert!(!doc_closeout_off(
+            &json!({"settings":{"task_progress":{"doc_closeout":true}}})
+        ));
+        assert!(doc_closeout_off(
+            &json!({"settings":{"task_progress":{"doc_closeout":false}}})
+        ));
     }
 }
