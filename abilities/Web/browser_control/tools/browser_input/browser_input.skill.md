@@ -44,6 +44,9 @@ Browser Extension ability). Read the target first with `browser_read`; input is
 - `save_login` runs only once the page shows the user signed in; it saves the
   site's cookies and the steps since the last navigate, after approval.
 - A failed input did nothing; an uncertain one may have. Read before repeating it.
+- Do not guess selectors: `browser_read` `measure` a broad one (`button`, `[role]`) to see
+  each element's label, then target it by label. App list rows are buttons labelled
+  "Open <name>" (`button[aria-label="Open Task Progress"]`).
 
 For a known sequence, use one `script` call: up to 20 steps run in order in one
 call and are approved once. Steps may be this tool's actions or `browser_read`

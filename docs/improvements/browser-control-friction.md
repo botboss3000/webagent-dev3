@@ -42,7 +42,11 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 
 ## 3. Browser opened as admin after `test_login`
 
-- **Status:** open
+- **Status:** done (2026-12-07, releases `49e887e5`, `b2cf75ea`, `8470278d`): not an admin
+  sign-in. The page was the test account ("Test (free)", `identity_verified: true`); the
+  result's `user_id` names the browser's owner. Results now also carry `signed_in_as`
+  (the account the page is signed in as) and `test_sign_in` (`none`/`active`/`ended: …`),
+  and a lapsed test sign-in is refused instead of falling back to the caller.
 - **Category:** bug (needs reproduction)
 - **Symptom:** after Diagnostics `test_login` with tier `free` (account
   `test_free`), navigating to `https://dev.webagent.live/` showed the app signed in
@@ -62,7 +66,14 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 
 ## 4. Signed-in navigate refuses every form of the app address
 
-- **Status:** open
+- **Status:** partly explained (2026-12-07); guidance still open. Signed in, `navigate`
+  accepts the full app address with an `/app` route and query, no `#` fragment and no
+  `/web/index.html`: `https://<origin>/app?tab=<page>` (agent pages:
+  `/app?tab=agents&agent=<id>&agentView=abilities`). A relative URL is refused as signed
+  out. An ordinary signed-in browser opens only the pages in
+  `config/browser/browser-pages.json` (today only `session-metrics`); a `test_login`
+  browser opens any page and `/api/v3/` route as the test account. Remaining fix: put the
+  address form and that file in the `browser_read` skill and the refusal texts.
 - **Category:** bug / guidance gap
 - **Symptom:** on 2026-12-07 (session "Mobile Swipe Navigation and URLs", verifying
   release `b74f81be` at phone width) `browser_read` `navigate` with `signed_in: true`
@@ -82,5 +93,33 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
   it, or its refusal names a URL that then works.
 - **Release lane:** Rust (full release) for the check; skill text is a live file.
 - **Pitfalls:** keep the closed pages (settings, Administrator, Builds, Host Admin) closed.
+
+## 5. `test_login` and browser calls in one step race
+
+- **Status:** open
+- **Category:** guidance gap / race
+- **Symptom:** 2026-12-07, same session: `test_login` and a `browser_read` `navigate` sent in
+  one model step ran concurrently. The navigate found the previous run's stored test
+  sign-in, refused it (`test_sign_in_ended: belongs to another run`, before release
+  `c4c5b41d` only a generic "Execution/InternalError") and deleted it. Sent in a later step,
+  the same navigate opened as `test_free`.
+- **Proposed fix:** the `test_login` result and the `browser_read` skill say: call
+  `test_login` first and make browser calls in a later step, never in the same one;
+  optionally make `persona_authority` wait briefly for a sign-in being written.
+- **Acceptance:** guidance names the rule; or a same-step pair opens as the test account.
+- **Release lane:** skill and tool result text (live/plugin); host code for the wait.
+
+## 6. App rows have labels, not the selectors agents guess
+
+- **Status:** open
+- **Category:** guidance gap
+- **Symptom:** same session: three `browser_input` clicks failed on guessed selectors
+  (`.ac-category-summary`, `#g-core`, `[data-register-for="g-core"]`) on the agent
+  Abilities page. `measure` showed the rows are buttons labelled "Open <ability>" and group
+  rows carry `data-register-for`; `button[aria-label="Open Task Progress"]` worked.
+- **Proposed fix:** the `browser_input` skill says to `measure` a broad selector first and
+  click by `aria-label` (subpage rows are "Open <name>").
+- **Acceptance:** the skill line exists.
+- **Release lane:** skill (live file).
 
 Back to the [improvements list](README.md).

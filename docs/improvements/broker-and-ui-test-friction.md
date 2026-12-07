@@ -206,4 +206,26 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
   owner (done); a queued task survives a long wait; `recover` names its effect.
 - **Release lane:** broker.
 
+## 14. `wait` never woke queued tasks when the blocker released
+
+- **Status:** open
+- **Category:** missing notice / workflow
+- **Symptom:** 2026-12-07, session "Mobile Swipe Navigation and URLs": tasks
+  `browser-restart-wait-exit` and `test-login-test-agent` were refused with
+  `ownership_conflict` behind another session's tasks (`reminder-shows-closeout-notices`,
+  `closeout-full-list-reminder`) and called `wait`. Both blockers completed (releases
+  `20a9f998`, `9ab57825`) and freed `src`, but neither queued task got its claim or a
+  notice. Only a direct retry acquired `src`. The `claims_granted` notices arrived much
+  later, after the retry, and one asked to redo an edit that had already been applied
+  directly.
+- **Proposed fix:** when a task's claims are released, grant the oldest queued request for
+  those paths and send its notice at once; a notice for a request already superseded by a
+  direct write says so instead of asking to reapply.
+- **Acceptance:** a queued task gets `claims_granted` within a minute of its blocker's
+  release, with no direct retry.
+- **Release lane:** broker (`build-service/`, needs `broker_install`).
+- **Also seen:** item 9's dependency failure was fixable by the agent (`build_work`
+  `prepare_dependency_cache`, then `retry_verified_failed_release`); the agent handed it to an
+  operator because it had not loaded the `build_work` skill.
+
 Back to the [improvements list](README.md).

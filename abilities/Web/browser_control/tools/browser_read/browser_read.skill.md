@@ -57,7 +57,13 @@ steps in a `browser_input` script, which is approved once.
   sign-in fields with `browser_input` `vault` entries, then `save_login` after they approve.
 - Signed in to the WebAgent app: only when an administrator enables it; settings,
   Administrator, Builds and Host Admin pages stay closed. A blocked page closes the browser.
-- Test account: after Diagnostics `test_login`, an app navigation opens as that account.
+- Test account: after Diagnostics `test_login`, an app navigation opens as that account
+  (results name it in `signed_in_as`; `user_id` is the browser's owner). Call `test_login`
+  in one step and browser calls in a later step, never together: calls in one step run at
+  once. Use its `test_agent_id` for agent pages, never a real agent.
+- App addresses: `https://<app origin>/app?tab=<page>` (agent pages
+  `/app?tab=agents&agent=<id>&agentView=<view>`); no `#` routes, no `/web/index.html`.
+  Ordinary signed-in browsers open only the pages in `config/browser/browser-pages.json`.
 
 Rare arguments and outcomes are in the rejection hint or the result. For app routes and
 allowed read APIs, follow the navigation result and the refusal text.
