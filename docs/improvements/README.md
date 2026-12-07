@@ -40,6 +40,7 @@ Release lane, Pitfalls.
 | [broker-release-reporting](broker-release-reporting.md) | No check against live source (4 of 5 items done) | workflow friction | open |
 | [browser-control-friction](browser-control-friction.md) | App address missing from guidance; `emulate`/`viewport` confusion; admin after `test_login` | guidance gap, bug | open |
 | [broker-and-ui-test-friction](broker-and-ui-test-friction.md) | `finish` refuses `summary`; brittle scroll-anchor test stand-in | workflow friction, flaky | open |
+| [stale-base-and-closed-gallery](stale-base-and-closed-gallery.md) | Broker task base behind a release without warning; agent browser cannot open the Components page | workflow friction, verification gap | open |
 
 ## Archive
 
