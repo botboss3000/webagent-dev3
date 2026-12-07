@@ -537,6 +537,45 @@ async function activityPanel() {
   return wrap;
 }
 
+// A finished run's activity, grouped by the chat's own activityGroups, for the activity group and
+// mini transcript specimens: a finished read, a failed browser read and a site request.
+async function sampleActivityGroup() {
+  const { activityGroups } = await import(new URL('core/activity.js', CHAT_BASE).href);
+  const event = (seq, kind, payload) => ({ seq, kind, event_id: 'g' + seq, run_id: 'run', payload });
+  const events = [
+    event(1, 'tool_call', { tool: 'file_read', tool_call_id: 't1' }),
+    event(2, 'tool_result', { tool_call_id: 't1', output: JSON.stringify({ status: 'success', output: 'ok' }) }),
+    event(3, 'tool_call', { tool: 'browser_read', tool_call_id: 't2' }),
+    event(4, 'tool_result', { tool_call_id: 't2', output: JSON.stringify({ status: 'error', output: 'site not allowed' }) }),
+    event(5, 'tool_call', { tool: 'request_site', tool_call_id: 't3' }),
+    event(6, 'tool_result', { tool_call_id: 't3', output: JSON.stringify({ status: 'success', output: { state: 'requested' } }) }),
+  ];
+  const activity = { events, segments: [{ id: 'segment', run_id: 'run', first_seq: 1, last_seq: 6, closed: true }] };
+  return activityGroups(activity, [{ id: 'run', state: 'completed' }])[0];
+}
+
+// The activity group's counter summary, closed, or opened onto its mini transcript.
+async function activityGroupSpecimen(open) {
+  linkCss(new URL('elements/activity-group/style.css', CHAT_BASE).href);
+  linkCss(new URL('elements/mini-transcript/style.css', CHAT_BASE).href);
+  const { createActivityGroup } = await import(new URL('elements/activity-group/index.js', CHAT_BASE).href);
+  const { createMiniTranscript } = await import(new URL('elements/mini-transcript/index.js', CHAT_BASE).href);
+  const group = createActivityGroup({ transcript: createMiniTranscript() });
+  group.update(await sampleActivityGroup());
+  if (open) group.element.open = true;
+  return group.element;
+}
+
+// The mini transcript on its own, as any trigger opens it.
+async function miniTranscriptSpecimen() {
+  linkCss(new URL('elements/mini-transcript/style.css', CHAT_BASE).href);
+  const { createMiniTranscript } = await import(new URL('elements/mini-transcript/index.js', CHAT_BASE).href);
+  const transcript = createMiniTranscript();
+  transcript.update(await sampleActivityGroup());
+  transcript.open();
+  return transcript.element;
+}
+
 function panelCard(id, title, node) {
   const article = document.createElement('article');
   article.className = 'card gallery-panel';
@@ -581,6 +620,17 @@ async function mountActionPanels(host) {
     host.append(panelCard('activity', 'Activity panel: tool calls this run', await activityPanel()));
   } catch {
     host.append(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'The activity panel needs the running chat to draw.' }));
+  }
+  for (const [id, title, make] of [
+    ['activity-group', 'Activity group: counter summary', () => activityGroupSpecimen(false)],
+    ['activity-group-open', 'Activity group: opened', () => activityGroupSpecimen(true)],
+    ['mini-transcript', 'Activity mini transcript', miniTranscriptSpecimen],
+  ]) {
+    try {
+      host.append(panelCard(id, title, await make()));
+    } catch {
+      host.append(Object.assign(document.createElement('p'), { className: 'card-note', textContent: title + ' needs the running chat to draw.' }));
+    }
   }
 }
 
