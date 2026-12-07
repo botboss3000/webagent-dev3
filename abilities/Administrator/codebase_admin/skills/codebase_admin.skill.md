@@ -59,6 +59,11 @@ the agent in time, and keep nothing in two places. Details: `docs/tool-policy.md
 - `docs/index.md` indexes every document with its status and last-updated.
   When a change edits any indexed doc, update that doc's row in `docs/index.md`
   in the same patch (and the doc's footer points back at the index).
+- Reviewing or updating a feature: first read `docs/index.md` and the docs it
+  lists for that feature, then search the code to verify each doc against the
+  implementation. When the feature changes, or verification finds a doc wrong,
+  correct those docs and their `docs/index.md` row (status, last updated) in the
+  same patch.
 
 ## Smallest complete change
 
