@@ -13,6 +13,10 @@ Companion documents:
 - Coding rules: app skill `abilities/Administrator/codebase_admin/skills/security_practices.skill.md`
   (identity, per-user stores, ID binding, SQL, UI escaping, file confinement, outbound requests).
   This spec states *what* must hold; that skill states *how* to write code that keeps it.
+- Host administration: `docs/host-administrator.md` describes the administrator services (broker,
+  host helper, host file service), how they are separated from the app, what in-app agents,
+  administrators and operators can do through them, and the undo for each layer, citing the IDs
+  below. Keep both files in step.
 - Audit evidence: operator notes kept on the T480 control project under `work/security-audit/`
   (`sec-host/plan.md`, `sec-browser/findings.md`, `sec-anon/anonymous-routes.md`,
   `sec-sweep/report.md`); not part of this checkout.

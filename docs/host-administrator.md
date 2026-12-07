@@ -1,9 +1,50 @@
-# Host control specification
+# Host administrator specification
 
 Scope: what in-app agents and operators can do to the development host `ar-server`
 (100.87.9.65) and its build broker, through which channel, with which approval, and how each
 change can be undone. The requirements themselves live in `docs/security-spec.md`; this file
 cites their IDs and describes the mechanism. Production and v2 are out of scope.
+
+## 0. Administrator services are separate from the app
+
+The app's own services are the four containers `webagent-dev-v3` (API), `-loop` (agent loop),
+`-worker` (tool worker) and `-browser` (agent browser). Everything that can change the host,
+the source or a release runs outside them, as separate host services:
+
+| Service (systemd unit) | Runs as | Role |
+| --- | --- | --- |
+| `webagent-build-development` | root (main process) | build broker: tasks, compiles, tests, releases, dependency bases |
+| `webagent-host-helper` | root | approved host actions (section 3) |
+| `webagent-host-files` | root | File Manager outside the checkout (section 3a) |
+| `webagent-board-development` | root | blocker board notes between tasks |
+| `webagent-boot-development` | root | boot supervisor (`docs/boot-supervisor.md`) |
+| `webagent-local-models-development` | root | local model relay |
+| `webagent-development-tunnel` | systemd credential | Cloudflare connector (HOST-5) |
+
+How the separation holds:
+
+- **No shared process or privilege.** App containers run unprivileged with `cap_drop ALL`,
+  no-new-privileges, a read-only root filesystem and no Docker socket (BUILD-2). They reach the
+  administrator services only through one Unix socket each, mounted per folder (BUILD-3), and
+  cannot open connections to the host or Tailscale peers (HOST-11, TOOL-15).
+- **The service decides, not the caller.** Each service authenticates its peer by
+  `SO_PEERCRED` uid and grants per-uid, per-action operations (BUILD-6). A compromised app can
+  ask, but cannot approve its own root actions or open allow windows without a factor it does
+  not hold (HOSTACT-5).
+- **Separate code and release path.** Administrator service code lives in `build-service/` and
+  is installed by a supervised `broker_install` or `supervisor_update` that health-tests and
+  reverts (BUILD-7), never by an app release; app releases cannot replace it.
+- **Separate surface in the app.** Administrator pages and APIs (Builds, Host Admin, File
+  Manager, App Defaults) sit behind `admin_auth` in `src/api/mod.rs`; administrator abilities
+  (Host Admin, Codebase Admin) run only for an administrator owner and caller (TOOL-3, TOOL-4).
+- **Separate data.** The services keep their state outside app data: broker
+  `build-jobs/`, host helper `/var/lib/webagent-host/`, profile `/etc/webagent/` (root-owned).
+  The app's `state/` is closed to the tool worker (DATA-5) and to the File Manager (FILES-1).
+
+Known gaps (security spec Targets): the services run as root and `ar` has passwordless sudo and
+the `docker` group, so an operator account compromise is a host compromise (HOST-7, HOST-8; plan
+`trust-boundary` step 7). Hosted multi-tenant servers must not expose these services or the
+Administrator abilities at all (security spec section 4).
 
 ## 1. The two control planes
 
