@@ -96,7 +96,8 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 
 ## 5. `test_login` and browser calls in one step race
 
-- **Status:** open
+- **Status:** guidance done (`9ee939f8`, `browser_read` skill); the optional host-side wait
+  is open
 - **Category:** guidance gap / race
 - **Symptom:** 2026-12-07, same session: `test_login` and a `browser_read` `navigate` sent in
   one model step ran concurrently. The navigate found the previous run's stored test
@@ -111,7 +112,7 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 
 ## 6. App rows have labels, not the selectors agents guess
 
-- **Status:** open
+- **Status:** done (`9ee939f8`, `browser_input` skill)
 - **Category:** guidance gap
 - **Symptom:** same session: three `browser_input` clicks failed on guessed selectors
   (`.ac-category-summary`, `#g-core`, `[data-register-for="g-core"]`) on the agent
@@ -121,5 +122,25 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
   click by `aria-label` (subpage rows are "Open <name>").
 - **Acceptance:** the skill line exists.
 - **Release lane:** skill (live file).
+
+## 7. A new sign-in on an open browser fails to start; pages lost between calls
+
+- **Status:** fix released, unverified (`005695c0`)
+- **Category:** bug
+- **Symptom:** 2026-12-07, same session: with a browser open, a `test_login` (new cookie)
+  followed by `navigate` often failed `browser_startup_failed`; closing the browser first
+  avoided it. Some calls in a later step found a blank `/app` page (browser restarted).
+- **Suspected cause (unconfirmed, no worker logs):** `kill` in
+  `crates/modules/worker/src/browser/service.rs` sent SIGTERM, quit the driver and removed
+  the profile without waiting for Chrome to exit; the restart reused the same profile folder
+  at once. `005695c0` saves the leader pid, waits up to 3 s for the process group to exit,
+  then SIGKILLs it.
+- **To verify:** with a test-account browser open on an app page, call `test_login` again,
+  then in a later step `navigate` and `read`; repeat three times. Pass: no
+  `browser_startup_failed`, and the page is kept between steps.
+- **Also open:** `Fault::Startup` and `Fault::Authentication` carry no cause, so a failure
+  cannot be told apart from the result; name the stage (launch, identity check) in the
+  result without secrets.
+- **Release lane:** Rust (worker) for the fault detail.
 
 Back to the [improvements list](README.md).
