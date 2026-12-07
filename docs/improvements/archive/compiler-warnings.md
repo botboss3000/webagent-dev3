@@ -1,10 +1,10 @@
 # Remaining compiler warnings
 
-**Status:** open · **Category:** code quality (no build fails today)
+**Status:** done (broker job `7d9dbcdf`, commit `07e1146`) · **Category:** code quality (no build fails today)
 
 ## Symptom
 
-After the [build-warnings](archive/build-warnings.md) cleanup, a local
+After the [build-warnings](build-warnings.md) cleanup, a local
 `cargo test --locked --workspace --no-run` (Rust 1.99.1, 2026-12-06) still prints
 171 warning lines (with duplicates per build target). They hide new problems in
 build logs as the old 324 did.
@@ -55,4 +55,15 @@ Normal app release (`build_work finish`).
 - An unused variable can mean a missing check; read the code before prefixing `_`.
 - No blanket `#[allow]`.
 
-Back to [improvements](README.md) · [documentation index](../index.md).
+## Completion notes (2026-12-06)
+
+`cargo test --workspace --no-run`, `cargo check --no-default-features --features live-context`
+and `cargo check --workspace` all print 0 warnings (were 171 lines, 124 and 133).
+Unused imports, variables and `mut` removed; `fetch_update` became `try_update`; about 40
+functions dead in every build deleted; items used only by tests gated `#[cfg(test)]` and
+live-only engine component code `#[cfg(feature = "live-context")]`. The Cloudflare argument
+types keep their unread fields under `#[expect(dead_code, reason = ...)]`: `deny_unknown_fields`
+needs them to accept what `tool.json` allows. Check all three profiles after any automated
+`cargo fix`: run on the default build it removed names only the live build uses.
+
+Back to [improvements](../README.md) · [documentation index](../../index.md).

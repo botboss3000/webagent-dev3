@@ -36,8 +36,6 @@ Release lane, Pitfalls.
 
 | Topic | Items | Category | Status |
 | --- | --- | --- | --- |
-| [compiler-warnings](compiler-warnings.md) | 171 remaining warning lines (unused imports and variables, dead fields, deprecated atomics) | code quality | open |
-| [flaky-press-browser-test](flaky-press-browser-test.md) | `press.browser.test.mjs` intermittent failure | tests | open (diagnostic shipped) |
 | [deferred-features](deferred-features.md) | Per-tool `tool.json` publish hints; unused web module finder | feature | deferred |
 | [broker-release-reporting](broker-release-reporting.md) | Commit missing from release notice; failing test missing from check notice; no check against live source; reused results unlabelled; test selection undocumented | workflow friction | open |
 | [agent-tool-gaps](agent-tool-gaps.md) | `request_credential` refuses `_action`; `publish_main_message` publishes the wrong draft; no browser for UI diagnosis; live-file guidance names `checkout_edit` | tools | open |
@@ -46,5 +44,7 @@ Release lane, Pitfalls.
 
 - [broker-workflow](archive/broker-workflow.md): 6 broker gaps, all done 2026-12-06.
 - [build-warnings](archive/build-warnings.md): authority, storage and 112 `Json` sites, done 2026-12-06.
+- [compiler-warnings](archive/compiler-warnings.md): all remaining warnings in test, release and default builds, done 2026-12-06.
+- [flaky-press-browser-test](archive/flaky-press-browser-test.md): Chromium back swipe and fixed waits in the press fixture, done 2026-12-06.
 
 Back to the [documentation index](../index.md).

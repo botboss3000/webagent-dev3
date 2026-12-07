@@ -52,7 +52,7 @@ test('press: shrink and wash on down, activate once, cancel on drag-off, vibrate
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(String(error)));
-    // A reload resets the recorded pulses, so failures name any navigation after the first load.
+    // A navigation resets the recorded pulses, so failures name any after the first load.
     const navigations = [];
     page.on('framenavigated', (frame) => frame === page.mainFrame() && navigations.push(frame.url()));
     page.setDefaultTimeout(8000);
@@ -65,6 +65,9 @@ test('press: shrink and wash on down, activate once, cancel on drag-off, vibrate
       });
     });
     await page.goto(`${origin}/web/admin/gallery/index.html`, { waitUntil: 'load' });
+    // A sideways touch drag at a page that cannot scroll sideways is Chromium's back swipe: on a
+    // busy runner it navigated back to about:blank and cleared the recorded pulses.
+    await page.addStyleTag({ content: 'html, body { overscroll-behavior: none; }' });
     await page.waitForSelector(ROUND);
     await page.waitForTimeout(200);
 
@@ -74,6 +77,14 @@ test('press: shrink and wash on down, activate once, cancel on drag-off, vibrate
         wash: Number(getComputedStyle(node, '::before').opacity),
         scale: getComputedStyle(node).scale,
       }));
+    // Transitions are awaited per frame in the page rather than by fixed waits, which a busy
+    // runner can outlast or fall short of.
+    const settled = (selector, scale) =>
+      page.waitForFunction(
+        ([target, value]) => getComputedStyle(document.querySelector(target)).scale === value,
+        [selector, scale],
+        { polling: 'raf' },
+      );
     const centre = async (selector) => {
       await page.locator(selector).scrollIntoViewIfNeeded();
       const box = await page.locator(selector).boundingBox();
@@ -84,18 +95,28 @@ test('press: shrink and wash on down, activate once, cancel on drag-off, vibrate
     const round = await centre(ROUND);
     await page.mouse.move(round.x, round.y);
     await page.mouse.down();
-    await page.waitForTimeout(250);
+    await settled(ROUND, '0.92');
+    await page.waitForTimeout(100);
     const held = await look(ROUND);
     assert.equal(held.state, 'down', 'the control is pressed');
     assert.equal(held.scale, '0.92', `round controls shrink to scale_round ${JSON.stringify(held)}`);
     assert.ok(Math.abs(held.wash - 0.14) < 0.01, `the wash fades in to wash_opacity ${JSON.stringify(held)}`);
     await page.mouse.up();
-    await page.waitForTimeout(60);
-    const released = await look(ROUND);
-    assert.equal(released.state, null, 'release springs back');
-    assert.ok(released.wash > 0.1, `the wash holds after release ${JSON.stringify(released)}`);
-    await page.waitForTimeout(600);
-    assert.equal((await look(ROUND)).wash, 0, 'then fades out');
+    // Checked on every frame in the page: a fixed wait plus a read-back can outlast hold_ms
+    // on a busy runner and see the wash already fading.
+    await page.waitForFunction(
+      (selector) => {
+        const node = document.querySelector(selector);
+        return !node.dataset.pressState && Number(getComputedStyle(node, '::before').opacity) > 0.1;
+      },
+      ROUND,
+      { polling: 'raf' },
+    );
+    await page.waitForFunction(
+      (selector) => Number(getComputedStyle(document.querySelector(selector), '::before').opacity) === 0,
+      ROUND,
+      { polling: 'raf' },
+    );
     assert.equal(await page.evaluate(() => window.__clicks), 1, 'a full press activates once');
     assert.deepEqual(await page.evaluate(() => window.__pulses), [], 'a mouse never vibrates');
 
@@ -103,8 +124,7 @@ test('press: shrink and wash on down, activate once, cancel on drag-off, vibrate
     const wide = await centre(WIDE);
     await page.mouse.move(wide.x, wide.y);
     await page.mouse.down();
-    await page.waitForTimeout(250);
-    assert.equal((await look(WIDE)).scale, '0.98', 'wide controls shrink to scale_wide');
+    await settled(WIDE, '0.98');
 
     // Drag off past the slop and release: cancelled, no click, and coming back does not re-press.
     await page.mouse.move(wide.x, wide.y + 120, { steps: 4 });

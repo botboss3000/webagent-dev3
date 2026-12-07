@@ -1,6 +1,6 @@
 # Flaky `press.browser.test.mjs`
 
-**Status:** open (diagnostic shipped, root cause unknown) · **Category:** tests
+**Status:** done (press-test-timing) · **Category:** tests
 
 Task-list item s15.10, session "Agent output optimization" (2026-12-06).
 
@@ -61,4 +61,15 @@ without a reproduced failure is reported as unverified.
 
 UI/test change: `check=ui_test`, then `build_work finish`.
 
-Back to [improvements](README.md) · [documentation index](../index.md).
+## Completion notes (2026-12-06)
+
+Reproduced in the pinned UI test image at `--cpus 0.3`: 2 of 25 runs failed with
+`got=[]` after a main-frame navigation to `about:blank` and no crash. The drag-off touch
+(80 px sideways) is Chromium's back-swipe overscroll gesture; history held only the tab's
+initial `about:blank`, so the init script ran again and cleared `window.__pulses`. The fixture
+now sets `overscroll-behavior: none` on its page, and its fixed waits (round shrink, held wash,
+fade-out, wide shrink) became per-frame `waitForFunction` checks, which removed a second flake
+(wash already faded after the 60 ms wait). 50 of 50 runs passed at 1 and 0.3 CPU. The
+navigation log in the pulse assertion stays as a diagnostic.
+
+Back to [improvements](../README.md) · [documentation index](../../index.md).
