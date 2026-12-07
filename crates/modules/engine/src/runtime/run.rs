@@ -3142,6 +3142,10 @@ impl<
                 // lacks is switched off here.
                 app.hide_without_model_role(&agent_id, &mut visibility, &ability_state)
                     .await?;
+                // The owner's improvement instructions, for the Close out hint in this step's
+                // task line (context/assets.rs).
+                run["improvement_instructions"] =
+                    visibility["settings"]["task_progress"]["improvement_instructions"].clone();
                 // LOOP-CPU fix 2: one read of what decides "installed" (drift, live module and
                 // MCP names) for this step's selection, gates, description and guidance, so they
                 // agree; the next step reads it again. Execution-time tool decisions read their own.

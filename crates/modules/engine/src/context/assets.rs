@@ -298,12 +298,13 @@ impl<
         // the end of this call's history as a task_list_read row, so it shows in the activity
         // group (docs/task-progress.md).
         let nudge = run["task_nudge"].as_str().map(str::to_owned);
+        let instructions = improvement_instructions(&run["improvement_instructions"]);
         for (index, content) in task_lines.into_iter().enumerate() {
             contributions.push(context_input::Contribution {
                 id: format!("session_tasks_{index}"),
                 source: "native_session_tasks".into(),
                 lifetime: context_input::Lifetime::Call,
-                content,
+                content: content.replace("{improvement_instructions}", &instructions),
                 turn: call.turn,
                 call: call.call,
             });
@@ -576,5 +577,30 @@ mod fence_tests {
             old_fence(("r1", &same_a), ("r2", &same_b), &base, "e1", &controls),
             None
         );
+    }
+}
+
+/// The text that fills `{improvement_instructions}` in the Close out hint: the owner's
+/// Task Progress improvement instructions after a label, or nothing when none are set.
+fn improvement_instructions(setting: &Value) -> String {
+    match setting.as_str().map(str::trim) {
+        Some(text) if !text.is_empty() => format!(" Improvement instructions: {text}"),
+        _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod improvement_instructions_tests {
+    use super::improvement_instructions;
+    use serde_json::json;
+
+    #[test]
+    fn the_close_out_hint_gets_the_instructions_only_when_set() {
+        assert_eq!(
+            improvement_instructions(&json!(" Record specs early. ")),
+            " Improvement instructions: Record specs early."
+        );
+        assert_eq!(improvement_instructions(&json!("  ")), "");
+        assert_eq!(improvement_instructions(&serde_json::Value::Null), "");
     }
 }
