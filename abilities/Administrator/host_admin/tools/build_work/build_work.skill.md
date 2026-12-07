@@ -34,6 +34,10 @@ is what each action takes besides `broker_id`.
 | `notes`, `note_remove` | see Blocker board |
 | `production_request`, `production_status`, `production_list` | see Production releases |
 
+`check` and `finish` both need `expected_inputs_sha256`: the `workspace_inputs_sha256`
+of your latest file write. `finish` never takes `acceptance` or `summary`: a completed
+release closes the task itself.
+
 Administrator-only: `takeover_preview`, `maintenance`, `reconcile`, `rebuild_checkout`,
 and `abandon` or `suspend` on another caller's task.
 
