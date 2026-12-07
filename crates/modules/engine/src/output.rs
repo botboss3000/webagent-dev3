@@ -143,6 +143,89 @@ pub fn continuation(output: &[Value], control_name: &str) -> bool {
         || output.iter().any(|item| item["name"] == control_name)
 }
 
+/// True when a reply has items but carries no text and no call: an empty assistant message,
+/// with or without reasoning (session 40953d49, 12-07). Like a reasoning-only reply, it is
+/// retried before the run fails.
+pub fn empty_reply(output: &[Value]) -> bool {
+    !output.is_empty()
+        && text(output).trim().is_empty()
+        && output
+            .iter()
+            .all(|item| item["type"] == "message" || item["type"] == "reasoning")
+}
+
+/// The operator detail for a run that failed because the model gave no reply: which model
+/// call it was, what the reply held, the tool calls just before it, any background work still
+/// open, and what resuming risks. `input` is the run's input; `open_work` names unfinished
+/// background tasks.
+pub fn no_reply_detail(
+    output: &[Value],
+    input: &[Value],
+    turn: u64,
+    model: &str,
+    retries: u64,
+    open_work: &[String],
+) -> String {
+    let held = if output.is_empty() {
+        "nothing".to_owned()
+    } else {
+        let mut kinds = std::collections::BTreeMap::<&str, usize>::new();
+        for item in output {
+            *kinds
+                .entry(item["type"].as_str().unwrap_or("unknown"))
+                .or_default() += 1;
+        }
+        kinds
+            .iter()
+            .map(|(kind, count)| format!("{count} empty {kind}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    // The batch of tool calls answered just before this model call: the calls after the
+    // last assistant message in the input, with whether each has a result.
+    let start = input
+        .iter()
+        .rposition(|item| item["type"] == "message" && item["role"] == "assistant")
+        .map_or(0, |at| at + 1);
+    let recent = &input[start..];
+    let tools = recent
+        .iter()
+        .filter(|item| item["type"] == "function_call")
+        .rev()
+        .take(5)
+        .map(|call| {
+            let name = call["name"].as_str().unwrap_or("unknown");
+            let answered = recent.iter().any(|item| {
+                item["type"] == "function_call_output" && item["call_id"] == call["call_id"]
+            });
+            format!(
+                "{name} ({})",
+                if answered {
+                    "result saved"
+                } else {
+                    "no result"
+                }
+            )
+        })
+        .collect::<Vec<_>>();
+    let tools = if tools.is_empty() {
+        "none".to_owned()
+    } else {
+        tools.into_iter().rev().collect::<Vec<_>>().join(", ")
+    };
+    let work = if open_work.is_empty() {
+        "none".to_owned()
+    } else {
+        open_work.join(", ")
+    };
+    format!(
+        "Model call {turn} ({model}) returned {held}: no text and no tool call, after {retries} \
+         retries. Tool calls just before it: {tools}. Background work still open: {work}. \
+         Resume risk: the run stopped at a model call, not a tool call, so resuming repeats no \
+         tool call; check that open background work is not started again."
+    )
+}
+
 pub fn message_exceeds(output: &[Value], max_bytes: usize) -> bool {
     output
         .iter()
@@ -299,6 +382,41 @@ mod tests {
             preceding_message(&input, "missing"),
             (String::new(), vec![])
         );
+    }
+
+    #[test]
+    fn empty_reply_is_an_item_list_without_text_or_calls() {
+        let empty = json!({"type":"message","content":[{"text":"  "}]});
+        assert!(empty_reply(&[empty.clone()]));
+        assert!(empty_reply(&[json!({"type":"reasoning"}), empty]));
+        assert!(!empty_reply(&[]));
+        assert!(!empty_reply(&[
+            json!({"type":"message","content":[{"text":"hi"}]})
+        ]));
+        assert!(!empty_reply(&[json!({"type":"function_call","name":"x"})]));
+    }
+
+    #[test]
+    fn no_reply_detail_names_the_call_tools_work_and_risk() {
+        let input = vec![
+            json!({"type":"message","role":"assistant","content":[{"text":"old"}]}),
+            json!({"type":"function_call","call_id":"a","name":"build_work"}),
+            json!({"type":"function_call_output","call_id":"a","output":"ok"}),
+            json!({"type":"function_call","call_id":"b","name":"file_read"}),
+        ];
+        let detail = no_reply_detail(
+            &[json!({"type":"message","content":[]})],
+            &input,
+            6,
+            "gpt-x",
+            2,
+            &["build_work (running)".to_owned()],
+        );
+        assert!(detail.starts_with("Model call 6 (gpt-x) returned 1 empty message"));
+        assert!(detail.contains("build_work (result saved), file_read (no result)"));
+        assert!(detail.contains("Background work still open: build_work (running)"));
+        assert!(detail.contains("resuming repeats no tool call"));
+        assert!(no_reply_detail(&[], &[], 1, "m", 0, &[]).contains("returned nothing"));
     }
 
     #[test]

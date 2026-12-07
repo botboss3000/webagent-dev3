@@ -5603,10 +5603,11 @@ impl<
                             if text.trim().is_empty() {
                                 let continuations =
                                     run["reasoning_only_completions"].as_u64().unwrap_or(0);
-                                if engine_output::continuation(
+                                if (engine_output::continuation(
                                     output,
                                     crate::tool_output::CONTROL_NAME,
-                                ) && continuations < 2
+                                ) || engine_output::empty_reply(output))
+                                    && continuations < 2
                                 {
                                     run["reasoning_only_completions"] = json!(continuations + 1);
                                     run["phase"] = json!("model");
@@ -5628,8 +5629,35 @@ impl<
                                     .collect::<Vec<_>>();
                                 tracing::warn!(run_id=%id, output_types=?kinds,
                                 "Provider completed without an assistant message or tool call");
+                                let (task_sid, _, _) = webagent_context::assets::identity(
+                                    &run,
+                                    app.store.current_user_id(),
+                                )?;
+                                let open_work = app
+                                    .store
+                                    .background_scan(Some(&task_sid))
+                                    .await?
+                                    .iter()
+                                    .filter(|task| !super::background::finished(task))
+                                    .map(|task| {
+                                        format!(
+                                            "{} ({})",
+                                            task["name"].as_str().unwrap_or("task"),
+                                            task["status"].as_str().unwrap_or("open")
+                                        )
+                                    })
+                                    .collect::<Vec<_>>();
+                                let detail = engine_output::no_reply_detail(
+                                    output,
+                                    run["input"].as_array().map_or(&[][..], Vec::as_slice),
+                                    model_turn(&run),
+                                    &selection.model,
+                                    continuations,
+                                    &open_work,
+                                );
                                 run["status"] = json!("failed");
                                 run["error"] = json!("Provider completed without a final reply; verify the selected model");
+                                super::failure::set_operator_detail(&mut run, Some(detail));
                                 app.store
                                     .save_run_observed(
                                         &mut run,
@@ -6118,10 +6146,19 @@ mod improvement_instructions_tests {
             "Reminder".into(),
             &json!({"improvement_instructions": " Record specs early. "}),
         );
-        assert_eq!(with, "Reminder\n\nImprovement instructions: Record specs early.");
+        assert_eq!(
+            with,
+            "Reminder\n\nImprovement instructions: Record specs early."
+        );
         let blank = json!({"improvement_instructions": "  "});
-        assert_eq!(with_improvement_instructions("Reminder".into(), &blank), "Reminder");
-        assert_eq!(with_improvement_instructions("Reminder".into(), &json!({})), "Reminder");
+        assert_eq!(
+            with_improvement_instructions("Reminder".into(), &blank),
+            "Reminder"
+        );
+        assert_eq!(
+            with_improvement_instructions("Reminder".into(), &json!({})),
+            "Reminder"
+        );
     }
 }
 
@@ -6214,7 +6251,10 @@ fn friction_events(run: &mut Value, result: &Value) -> Vec<Value> {
         let path = args["path"].as_str().unwrap_or("").to_owned();
         let offset = args["offset"].as_u64().unwrap_or(1);
         let at = json!(format!("{path}@{offset}"));
-        let mut reads = run["friction_reads"].as_array().cloned().unwrap_or_default();
+        let mut reads = run["friction_reads"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         if reads.contains(&at) {
             events.push(json!({"key":"file_read: same range reread"}));
         } else if reads.len() < 256 {
@@ -6278,15 +6318,24 @@ mod friction_events_tests {
     fn refusals_and_cut_results_are_keys_but_pages_and_finds_are_not() {
         let mut run = json!({});
         let refused = json!({"status":"rejected","error_kind":"invalid_arguments"});
-        assert_eq!(keys(&mut run, "file_edit", json!({}), refused), ["file_edit: invalid_arguments"]);
+        assert_eq!(
+            keys(&mut run, "file_edit", json!({}), refused),
+            ["file_edit: invalid_arguments"]
+        );
         let cut = json!({"status":"success","output":{"context_truncated":true}});
-        assert_eq!(keys(&mut run, "file_write", json!({}), cut), ["file_write: result cut short"]);
+        assert_eq!(
+            keys(&mut run, "file_write", json!({}), cut),
+            ["file_write: result cut short"]
+        );
         let page = json!({"status":"success","truncated":true,"next_offset":200});
         assert!(keys(&mut run, "file_read", json!({"path":"a.rs"}), page).is_empty());
         let find = json!({"status":"success","truncated":true,"output":"x"});
         assert!(keys(&mut run, "file_search", json!({"find":true}), find).is_empty());
         let lost = json!({"status":"success","truncated":true,"output":"x"});
-        assert_eq!(keys(&mut run, "file_search", json!({}), lost), ["file_search: result cut short"]);
+        assert_eq!(
+            keys(&mut run, "file_search", json!({}), lost),
+            ["file_search: result cut short"]
+        );
     }
 
     /// Token waste: a cut result paged back, a whole-file rewrite for a small change (not a
@@ -6295,11 +6344,18 @@ mod friction_events_tests {
     fn token_waste_kinds_are_noted() {
         let mut run = json!({});
         assert_eq!(
-            keys(&mut run, "recall_compacted", json!({"tool_call_id":"c1"}), json!({"status":"success"})),
+            keys(
+                &mut run,
+                "recall_compacted",
+                json!({"tool_call_id":"c1"}),
+                json!({"status":"success"})
+            ),
             ["recall_compacted: cut result paged back"]
         );
-        let write = |before: u64, added: u64| json!({"status":"success","output":{"write_receipt":{
-            "mode":"replace","lines_before":before,"diff_summary":{"added":added,"removed":added}}}});
+        let write = |before: u64, added: u64| {
+            json!({"status":"success","output":{"write_receipt":{
+            "mode":"replace","lines_before":before,"diff_summary":{"added":added,"removed":added}}}})
+        };
         assert_eq!(
             keys(&mut run, "file_write", json!({}), write(200, 3)),
             ["file_write: whole file rewritten for a small change"]
@@ -6322,14 +6378,29 @@ mod friction_events_tests {
             keys(&mut run, "file_read", json!({"path":"a.rs"}), ok.clone()),
             ["file_read: same range reread"]
         );
-        keys(&mut run, "file_read", json!({"path":"a.rs","offset":100}), ok.clone());
-        keys(&mut run, "file_read", json!({"path":"a.rs","offset":200}), ok.clone());
+        keys(
+            &mut run,
+            "file_read",
+            json!({"path":"a.rs","offset":100}),
+            ok.clone(),
+        );
+        keys(
+            &mut run,
+            "file_read",
+            json!({"path":"a.rs","offset":200}),
+            ok.clone(),
+        );
         assert_eq!(run["friction_pages"], 3);
         let none = json!({"status":"success","output":""});
         keys(&mut run, "file_search", json!({}), none.clone());
         keys(&mut run, "file_search", json!({}), none);
         assert_eq!(run["friction_empty"], 2);
-        keys(&mut run, "file_search", json!({}), json!({"status":"success","output":"a.rs:1"}));
+        keys(
+            &mut run,
+            "file_search",
+            json!({}),
+            json!({"status":"success","output":"a.rs:1"}),
+        );
         assert_eq!(run["friction_empty"], 0);
         assert!(run["friction_step_calls"].as_u64().unwrap() >= 7);
         keys(&mut run, "task_list_write", json!({}), ok);
