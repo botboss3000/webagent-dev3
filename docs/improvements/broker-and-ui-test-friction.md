@@ -228,4 +228,69 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
   `prepare_dependency_cache`, then `retry_verified_failed_release`); the agent handed it to an
   operator because it had not loaded the `build_work` skill.
 
+## 15. Full UI checks can fail on an unrelated fixture timeout
+
+- **Status:** open
+- **Category:** flaky UI test / verification
+- **Symptom:** During composer fade task `composer-scroll-top-fade`, full UI check
+  `fe36fe54-79e9-46c3-a649-87b2deff872f` reported 53 passes and one timeout at
+  `web/shell/shell.browser.test.mjs:932`, the phone edge-swipe test. The composer fade
+  browser fixture passed in the same run.
+- **Evidence:** The app marked the full UI check failed; the focused fade fixture later
+  passed in job `1173358b-a453-4d05-a13a-af1d5b050e99`. The unrelated timeout also appeared
+  in earlier composer work.
+- **Root cause:** Unknown. The timeout may be suite load or shared browser state, but the
+  evidence does not establish product code as the cause.
+- **Code locations:** `web/shell/shell.browser.test.mjs:932`; broker UI fixture selection;
+  `web/chat/session/composer-draft.browser.test.mjs`.
+- **Proposed fix:** Preserve focused-pass evidence in failed full gates and surface the
+  exact failing fixture clearly. Optionally rerun the unrelated timeout alone before classing
+  it as product failure; isolate shared phone-swipe setup if it remains flaky.
+- **Acceptance:** A full UI failure distinguishes touched fixture passes, unrelated fixture
+  failures, and focused rerun results; repeated timeout evidence is not mislabeled as a
+  regression.
+- **Release lane:** broker reporting plus UI test fixture fixes, if needed.
+- **Pitfalls:** A passing focused fixture is partial validation, not a full gate waiver.
+
+## 16. Editing a task during a running check makes the check stale
+
+- **Status:** open
+- **Category:** workflow friction / stale verification
+- **Symptom:** A focused UI check `79a96b96-b207-479b-9274-def991bb09a0` was invalidated
+  as stale after documentation was edited while the check was running.
+- **Evidence:** The app returned `Task changed during check`; the later check against a
+  frozen digest `1173358b-a453-4d05-a13a-af1d5b050e99` passed.
+- **Root cause:** Task inputs change while the broker is verifying an earlier digest.
+- **Code locations:** Broker check lifecycle and task input digest handling.
+- **Proposed fix:** At check start, tell the caller no edits are expected until completion;
+  warn on a task write while a check is running and name the job. Preferably freeze and
+  clearly report partial verification against the digest.
+- **Acceptance:** Agents receive a stale-risk warning before or during a running check, and
+  writes either block with a clear next step or deliberately invalidate the check with that
+  fact named.
+- **Release lane:** broker notice/text and task-write warning.
+- **Pitfalls:** Do not silently mix results from multiple task digests.
+
+## 17. Composer fade browser test should cover real overflow and rendering
+
+- **Status:** open
+- **Category:** test coverage / verification gap
+- **Symptom:** The released composer fade fixture manually sets `scrollTop` and dispatches
+  a synthetic scroll event. It verifies class toggling and configuration but not real overflow
+  behavior or that the CSS mask renders as intended.
+- **Evidence:** `web/chat/session/composer-draft.browser.test.mjs` checks initial, scrolled,
+  returned, 4px, and 0px states using a synthetic field scroll value.
+- **Root cause:** The fixture was added to isolate behavior quickly and does not exercise
+  native textarea overflow or computed CSS mask rendering.
+- **Code locations:** `web/chat/session/composer-draft.browser.test.mjs`,
+  `web/chat/controls/input/input.js`, `web/chat/controls/input/input.css`.
+- **Proposed fix:** Create real overflowing textarea text, set a bounded height, verify
+  native `scrollHeight > clientHeight`, scroll it with browser input, and assert computed
+  `maskImage`/`webkitMaskImage` and class state at scrollTop zero and above zero.
+- **Acceptance:** The test fails if native overflow does not activate the fade, if scrollTop
+  return removes it, or if the CSS mask declaration is absent or wrong at the configured px.
+- **Release lane:** UI test fixture (`ui_test`).
+- **Pitfalls:** Browser mask-style parsing varies; assert the configured mask stop and class
+  behavior while allowing vendor-property representation differences.
+
 Back to the [improvements list](README.md).
