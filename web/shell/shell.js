@@ -372,9 +372,28 @@ function syncChatSwitch() {
   button.innerHTML = onChat ? BACK_ICON : CHAT_ICON;
 }
 
-/** Leave the chat page for the panel without adding another history entry. */
+// The phone chat page keeps the main page it was opened from in the address (?main=), so the
+// address holds both views and the chat can swipe back to that page.
+function savedMainRoute() {
+  const main = new URL(window.location.href).searchParams.get('main') || '';
+  return main.startsWith('/') && !main.startsWith('/chat') ? main : '/sessions';
+}
+
+/** The address of the chat page (toChat) or of the saved main page, keeping the chat session. */
+function phoneViewUrl(toChat) {
+  const url = new URL(window.location.href);
+  if (toChat) {
+    url.searchParams.set('main', currentRoute());
+    url.hash = '#/chat';
+  } else {
+    url.hash = '#' + savedMainRoute();
+  }
+  return url.href;
+}
+
+/** Leave the chat page for the saved main page without adding another history entry. */
 function closeChatPage() {
-  history.replaceState(history.state, '', '#/sessions');
+  history.replaceState(history.state, '', phoneViewUrl(false));
   void renderRoute();
 }
 
@@ -499,7 +518,13 @@ async function boot() {
     isOpen: () => document.body.classList.contains('menu-open'),
     open: () => document.dispatchEvent(new CustomEvent('shell:sidebar')),
     close: closeMenu,
-    enabled: noDialog,
+    enabled: () => noDialog() && !currentRoute().startsWith('/chat'),
+  });
+  // On the phone chat page the left edge goes back to the saved main page instead.
+  addDrawer({
+    side: 'left',
+    enabled: () => noDialog() && currentRoute().startsWith('/chat'),
+    trigger: () => document.dispatchEvent(new CustomEvent('shell:chat')),
   });
   addDrawer({
     side: 'right',
@@ -575,7 +600,7 @@ async function boot() {
       applyChatHidden();
       return;
     }
-    window.location.hash = currentRoute().startsWith('/chat') ? '#/sessions' : '#/chat';
+    window.location.assign(phoneViewUrl(!currentRoute().startsWith('/chat')));
   });
 
   state.me = await loadMe();
