@@ -655,8 +655,10 @@ class Scheduler:
         return {"execution:rust-build"}if job["operation"]=="build_deploy"else{"module:legacy-publication"}
     def assert_job(self,job):
         """A revoked/transferred source epoch cannot publish a previously compiled candidate."""
-        value=self.store.get(job["ownership_id"])
-        self.store.assert_owned(value["id"],self.owner({"user_id":job["user_id"]},job["workspace"]),job["ownership_epoch"],[])
+        value=self.store.get(job["ownership_id"]);owner=self.owner({"user_id":job["user_id"]},job["workspace"])
+        # Dependency preparation changes no source, so its task may hold no claims (still waiting).
+        if job.get("phase")=="preparing_dependency_cache"and value["state"]=="waiting"and value["owner"]==owner and value["epoch"]==job["ownership_epoch"]:return
+        self.store.assert_owned(value["id"],owner,job["ownership_epoch"],[])
     def execution_eligible(self,job,active):
         """Independent component work bypasses unrelated blocked work; conflicting artifacts sequence."""
         try:

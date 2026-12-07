@@ -835,5 +835,7 @@ class DependencyPreparationAccessTests(unittest.TestCase):
             with patch.object(self.broker.pool,"submit")as submit:
                 job=self.call("build_work",{"action":"prepare_dependency_cache","task_id":"admin-prepare","request_id":"admin-refresh-2","refresh":True})
             self.assertEqual(job["phase"],"preparing_dependency_cache");submit.assert_called_once()
+            # The running job keeps passing its ownership check on the claim-free task.
+            self.broker._lease(self.broker.jobs[job["job_id"]])
             with self.assertRaisesRegex(ValueError,"already running"):
                 self.call("build_work",{"action":"prepare_dependency_cache","task_id":"admin-prepare","request_id":"admin-refresh-3"})
