@@ -46,7 +46,7 @@ inside a live allow window (HOSTACT-1).
 | `packages_upgrade` | yes | best effort | `apt-get update` + `upgrade -y`; saves `dpkg-query` package list first |
 | `broker_install` | yes | exact | supervised: drains, installs, health-tests, reverts itself on failure (BUILD-7) |
 | `supervisor_update` | yes | exact | replaces the helper; old copy returns if the new one is silent for 30 s |
-| `files_grant`, `terminal_grant` | passphrase always | exact (revoke) | File Manager only; agents and SSH cannot request them (FILES-2) |
+| `files_grant`, `terminal_grant` | passphrase always | exact (revoke) | File Manager only; agents and SSH cannot request them (FILES-2); see section 3a |
 
 Root-equivalent actions need the passphrase from the app unless an allow window covers the
 request. Windows are opened by the profile's `window_openers` (dev: `app` with the passphrase,
@@ -59,6 +59,63 @@ agents: decisions belong to the human administrator.
 Profile: root-owned `/etc/webagent/host-profile.json` (`window_openers`, `approvers`, `units`,
 `containers`, `operator_account`, `allow_max_seconds`, `terminal_drop_groups`). Log:
 `/var/lib/webagent-host/log.jsonl`.
+
+## 3a. File Manager outside the checkout (humans only)
+
+The File Manager page (`/app?tab=files`) reaches the whole computer, not just the checkout. It is
+for a signed-in administrator in a browser; in-app agents and SSH requests can never use it or
+request its grants (FILES-2). Code: `crates/modules/files/host/api/file_manager.rs` (routing),
+`build-service/host_files.py` (service, root, `webagent-host-files.service`).
+
+Routing. Paths under `/live-checkout` stay with the tool worker and the broker (checkout edits
+are broker-written, BUILD-4; its Git runs through the broker, BUILD-10). Any other absolute path
+(`/`, `/home/ar`, `/etc`, ...) goes to the host file service over `runtime/files/files.sock`,
+which answers only uid 1100 (the app). The sidebar can step up from the checkout to its parent
+(`locate`) and from there anywhere on the disk.
+
+### Sidebar browsing and editing (`files_grant`)
+
+- The first request outside the checkout files a `files_grant` on Host Admin and the page says
+  it is waiting. Approval needs the host approval passphrase every time; no allow window covers
+  it. The approver sets its length (1 h default, 24 h maximum); Host Admin revokes it without
+  the passphrase. Live grants: `/var/lib/webagent-host/file-grants.json`.
+- Operations: `tree` (at most 2000 entries, hidden files on request), `read` and `write` (files
+  up to 1 MB; a write states the digest it read, so a changed file is not overwritten),
+  `create`, `rename`, `delete`. `/` itself cannot be changed.
+- Each operation first runs in a child process as the operator account `ar`, with its groups
+  minus `terminal_drop_groups` (`docker`, which is root without a password). New files are
+  `ar:ar 600`, folders 700; edits keep owner and mode.
+- When `ar` is denied, the operation can run as root after a sudo check: at once while `ar` has
+  passwordless sudo (true on the development host, HOST-7), otherwise after the page asks for
+  `ar`'s sudo password (checked by sudo itself, never stored or logged), then without asking for
+  15 minutes. Five wrong passwords lock it for 15 minutes. Results run as root carry
+  `as_root: true`.
+- Always refused, even as root: app data (`webagent-dev3/state`), sockets
+  (`webagent-dev3/runtime`), `/proc`, `/sys`, `/dev`, the checkout by its real path (open it as
+  `/live-checkout`), and deleting or moving a folder that contains any of them.
+- Every write, create, rename and delete is logged to `/var/lib/webagent-host/files-log.jsonl`
+  and shown on Host Admin. Reads are not logged.
+
+### Terminals (`terminal_grant`)
+
+- A separate grant, approved like `files_grant` (passphrase, 1 to 24 h, revocable). Live grants:
+  `/var/lib/webagent-host/terminal-grants.json`.
+- Each terminal is a login shell on a pseudo-terminal as `ar` without the `docker` group,
+  starting in the folder the page is showing (the checkout's real path for `/live-checkout`).
+  `sudo` works as in any login: with no password while `ar` has passwordless sudo, otherwise it
+  asks in the shell.
+- At most 4 per administrator; they survive a page reload and close when the grant ends, after 30
+  idle minutes, or on request. Opening and closing are logged; input and output are not.
+
+### What this access means
+
+While either grant is live, the administrator in the browser can do anything `ar` can, and root
+through sudo: edit the live checkout by its real path from a terminal (bypassing broker tasks),
+install packages, change `/etc`. This is the accepted risk in security spec section 6 (FILES-1,
+FILES-3). Changes made this way have no automatic undo; `/etc` changes are traceable only once
+etckeeper is installed (section 5), and package changes through `/var/log/apt/history.log`.
+Use host_admin requests where one exists (exact undo, recorded decision) and the terminal for
+what they cannot do.
 
 ## 4. Broker actions (`build_work` tool)
 
@@ -140,7 +197,7 @@ Planned: etckeeper, which keeps `/etc` in Git and commits before and after every
 | HOSTACT-1..6 | decisions, passphrase, windows, logging (section 3) |
 | HOST-7 | `ar` still has passwordless sudo and docker during development (Target) |
 | HOST-11 | containers reach the host only through sockets |
-| FILES-1..3 | File Manager grants are human-only and passphrase-bound |
+| FILES-1..3 | File Manager grants are human-only and passphrase-bound (section 3a) |
 | BROWSER-8 | unblocked: refreshing bases no longer needs a `module:broker` claim |
 
 Changes to host control cite these IDs in their broker task summary and update this file and
