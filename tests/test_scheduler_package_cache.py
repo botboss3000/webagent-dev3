@@ -280,3 +280,17 @@ class RuntimeRecipeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RefreshLimitTests(unittest.TestCase):
+    def test_only_runtime_bases_count_towards_the_daily_refresh_limit(self):
+        from types import SimpleNamespace
+        spec = importlib.util.spec_from_file_location("packaging_cache_limit_under_test", Path(__file__).resolve().parents[1] / "build-service/packaging_cache.py")
+        packaging = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(packaging)
+        now=__import__("time").time()
+        role=next(iter(packaging.ROLES))
+        stub=SimpleNamespace(ready=lambda blob:{role:{"created_at":now-60},"voice":{"created_at":now-20*86400}})
+        self.assertTrue(packaging.PackagingCache.fresh(stub,b"",86400))
+        stub.ready=lambda blob:{role:{"created_at":now-2*86400}}
+        self.assertFalse(packaging.PackagingCache.fresh(stub,b"",86400))

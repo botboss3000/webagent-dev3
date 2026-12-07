@@ -327,12 +327,13 @@ class PackagingCache:
                     for role, recipe in desired.items()}
 
     def fresh(self, blob, seconds):
-        """True when every required base is verified and was prepared within seconds."""
+        """True when every required base is verified and each APT runtime base (the ones a
+        refresh rebuilds) was prepared within seconds; pinned dependency stages are not."""
         try:
             rows = self.ready(blob)
         except (KeyError, OSError, ValueError):
             return False
-        return all(time.time() - row["created_at"] < seconds for row in rows.values())
+        return all(time.time() - row["created_at"] < seconds for role, row in rows.items() if role in ROLES)
 
     @contextlib.contextmanager
     def claim(self, job):
