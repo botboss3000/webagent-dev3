@@ -1,0 +1,47 @@
+# Broker finish and UI test stand-in friction
+
+Found 2026-12-06 in session "First User Bubble Positioning" (broker task
+`chat-first-bubble-anchor-pad`, release job `40d36a47`).
+
+## 1. `build_work finish` refuses `summary` with no warning beforehand
+
+- **Status:** open
+- **Category:** tool refusal / guidance
+- **Symptom:** `finish` was sent with a `summary` (as `begin` takes one) and was
+  refused by argument name; it had to be sent again without it.
+- **Evidence:** the `build_work` skill's argument table lists `finish` as taking
+  only `expected_inputs_sha256` (plus sync fields), but `summary` is in the shared
+  schema, so nothing stops the call before the refusal.
+- **Proposed fix:** either accept `summary` on `finish` as the release note (it is
+  a natural place for one), or make the refusal say "finish takes no summary; the
+  task's begin summary is used". Prefer the second: smallest change.
+- **Acceptance:** `finish` with `summary` either succeeds or is refused with text
+  naming the begin summary and the exact working call.
+- **Release lane:** `tool.json` hint (live file) if the refusal reads hints;
+  otherwise broker (`build-service/`, needs `broker_install`).
+
+## 2. Scroll-anchor test stand-in breaks on any new browser function
+
+- **Status:** open
+- **Category:** flaky / brittle fixture
+- **Symptom:** the first `ui_test` (job `d68cb28e`) failed because
+  `web/chat/core/transcript-anchor.js` started calling
+  `inner.getBoundingClientRect()` and `getComputedStyle()`, which the hand-made
+  stand-in page in `web/chat/core/transcript-anchor.test.cjs` did not provide. The
+  product code was correct; the fixture lagged. Fixed in job `38f8bbfa` by adding
+  both stubs (`paddingTop:'0px', rowGap:'0px'`).
+- **Root cause:** the test builds its own minimal fake DOM object by object, so every
+  DOM API the module adopts needs a matching stub, and the failure message is a
+  `TypeError` deep in the module rather than "stub missing".
+- **Proposed fix:** give the stand-in elements a shared base with safe defaults for
+  common layout APIs (`getBoundingClientRect` returning a zero rect,
+  `getComputedStyle` returning zero-px values), so tests override only what they
+  assert. Alternative: run this test in the real browser fixture the other chat
+  tests use.
+- **Acceptance:** adding a call to `getBoundingClientRect` on another element in
+  `transcript-anchor.js` does not fail the test unless an assertion depends on it.
+- **Release lane:** UI test files (UI lane; `ui_test` check).
+- **Pitfalls:** defaults must not hide real assertions: tests that check positions
+  still set their own rects.
+
+Back to the [improvements list](README.md).
