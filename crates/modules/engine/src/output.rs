@@ -49,6 +49,38 @@ pub fn preceding_message(input: &[Value], call_id: &str) -> (String, Vec<usize>)
     (text(reply), ordinals)
 }
 
+/// When a publish call without `text` would publish a short message while an earlier, longer
+/// assistant message of the same turn (after the last user input and the last publish call)
+/// lies outside its reply, return the start of that earlier message: the caller refuses and
+/// asks for `text`, since the model most likely meant that one.
+pub fn skipped_longer_message(
+    input: &[Value],
+    call_id: &str,
+    publish_tool: &str,
+) -> Option<String> {
+    let end = input
+        .iter()
+        .position(|item| item["type"] == "function_call" && item["call_id"] == call_id)?;
+    let preceding = preceding_message(input, call_id).0;
+    let turn = input[..end]
+        .iter()
+        .rposition(|item| {
+            item["role"] == "user"
+                || (item["type"] == "function_call" && item["name"] == publish_tool)
+        })
+        .map_or(0, |index| index + 1);
+    let reply = input[..end]
+        .iter()
+        .rposition(|item| item["type"] == "function_call_output")
+        .unwrap_or(0);
+    input[turn..reply.max(turn)]
+        .iter()
+        .filter(|item| item["type"] == "message" && item["role"] == "assistant")
+        .map(|item| text(std::slice::from_ref(item)))
+        .filter(|earlier| earlier.trim().len() > preceding.trim().len())
+        .last()
+}
+
 /// Mark each earlier assistant message in the model's copy of the history as private or
 /// published. A reply's messages are published when the reply made no tool call (a final
 /// reply) or when a later call in it publishes them (`publish_tool` without `text`); every
@@ -137,6 +169,51 @@ mod tests {
 
     fn said(text: &str) -> Value {
         json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]})
+    }
+
+    #[test]
+    fn publishing_without_text_refuses_when_a_longer_message_came_before_a_tool_call() {
+        let call = |name: &str, id: &str| json!({"type":"function_call","name":name,"call_id":id,"arguments":"{}"});
+        let output = |id: &str| json!({"type":"function_call_output","call_id":id,"output":"ok"});
+        let poem = "Roses lean on the fence at dusk and the long light folds them in";
+        let input = vec![
+            json!({"role":"user","content":"write a poem"}),
+            said(poem),
+            call("read", "a"),
+            output("a"),
+            said("Poem 1 is posted below."),
+            call("publish_main_message", "p"),
+        ];
+        assert_eq!(
+            skipped_longer_message(&input, "p", "publish_main_message").as_deref(),
+            Some(poem)
+        );
+        // The long message in the call's own reply is what gets published: no refusal.
+        let input = vec![
+            json!({"role":"user","content":"write a poem"}),
+            said("Poem 1 is posted below."),
+            call("read", "a"),
+            output("a"),
+            said(poem),
+            call("publish_main_message", "p"),
+        ];
+        assert_eq!(
+            skipped_longer_message(&input, "p", "publish_main_message"),
+            None
+        );
+        // A message an earlier publish call already covered does not count.
+        let input = vec![
+            json!({"role":"user","content":"go"}),
+            said(poem),
+            call("publish_main_message", "q"),
+            output("q"),
+            said("Done."),
+            call("publish_main_message", "p"),
+        ];
+        assert_eq!(
+            skipped_longer_message(&input, "p", "publish_main_message"),
+            None
+        );
     }
 
     #[test]

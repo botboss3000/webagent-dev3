@@ -6,7 +6,7 @@ changes (jobs `d7830625`, `926d294e`, `7e15ba51`, `023cfd1f`, `23714c48`,
 
 ## 1. Release end notice and status bury the commit
 
-- **Status:** open
+- **Status:** done 2026-12-06: broker `8b8d99f` leads `status` with a `summary` (state, commit, closeout, stages, failing tests) and moves the large records last; the app's end notice adds `Commit <sha> (closeout ...)` and a `Stages:` line.
 - **Category:** workflow friction (broker reporting)
 - **Symptom:** the "Broker release build ... ended: completed" notice carries no
   commit, closeout or stage timings. `build_work status` with `job_id` returns
@@ -35,7 +35,7 @@ changes (jobs `d7830625`, `926d294e`, `7e15ba51`, `023cfd1f`, `23714c48`,
 
 ## 2. Failed check notice omits the failing test
 
-- **Status:** open
+- **Status:** done 2026-12-06 (broker `8b8d99f`): node:test's `failing tests:` block is parsed into `failing_tests` as `name (file:line)`, with the assertion as `failure_line`.
 - **Category:** workflow friction (broker reporting)
 - **Symptom:** the failure notice for ui_test job `b10e0284` showed only a stack
   tail (`mjs:68:10) at Test.runInAsyncScope ...`), no test name, though the
@@ -71,7 +71,7 @@ changes (jobs `d7830625`, `926d294e`, `7e15ba51`, `023cfd1f`, `23714c48`,
 
 ## 4. Reused test results look like real runs
 
-- **Status:** open
+- **Status:** done 2026-12-06: a reused UI stage carries `reused_from` (broker `8b8d99f`), shown as `reused from <job>` in the stage table and notice and `(reused)` on the chat Broker card.
 - **Category:** reporting clarity
 - **Symptom:** release stages show "frontend_tests 0.15 s" when results were
   reused from the earlier check; it reads as if tests ran.
@@ -83,7 +83,7 @@ changes (jobs `d7830625`, `926d294e`, `7e15ba51`, `023cfd1f`, `23714c48`,
 
 ## 5. Test selection rules are undocumented
 
-- **Status:** open
+- **Status:** done 2026-12-06: the `build_work` tool skill explains which UI tests a change selects and when a pass is reused.
 - **Category:** guidance gap
 - **Symptom:** an agent could not say which tests a change outside `web/chat/`
   runs (the user asked whether chat tests are mandated for every chat UI change).

@@ -108,6 +108,21 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     config: (await loadSessionConfig(profile)).zoom,
   });
   host.disposeScroll = () => { scroll.destroy(); stopZoom(); host.stopGutterClock?.(); };
+  // Opt-in focus and scroll trace for diagnosing UI bugs (ui_design skill): with localStorage
+  // 'webagent.debug.focus' set to '1' the console shows what scrolled the transcript, what took
+  // focus and which row holding a field was removed. It names elements only, never their text.
+  if (globalThis.localStorage?.getItem('webagent.debug.focus') === '1') {
+    const name = (node) => node ? node.tagName?.toLowerCase() + (node.id ? '#' + node.id : '') + [...(node.classList || [])].map(c => '.' + c).join('') : 'none';
+    const caller = () => new Error().stack.split('\n').slice(2, 6).map(line => line.trim()).join(' < ');
+    let last = host.scrollTop;
+    host.addEventListener('scroll', () => { console.log('[focus-debug] scroll', last, '→', host.scrollTop, caller()); last = host.scrollTop; }, { passive: true });
+    document.addEventListener('focusout', (event) => console.log('[focus-debug] blur', name(event.target), 'to', name(event.relatedTarget), 'connected', event.target.isConnected, caller()), true);
+    new MutationObserver((records) => {
+      for (const record of records) for (const node of record.removedNodes) {
+        if (node.matches?.('input,textarea,[contenteditable]') || node.querySelector?.('input,textarea,[contenteditable]')) console.log('[focus-debug] removed', name(node), 'still connected', node.isConnected, 'from', name(record.target));
+      }
+    }).observe(list, { childList: true, subtree: true });
+  }
   host.showTranscript = (messages) => {
     const session = host.closest('[data-session]')?.dataset.session || null;
     // Redrawing the same session (a reopen after undo or a rewritten history) patches it: rows

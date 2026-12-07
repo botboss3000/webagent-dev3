@@ -1794,20 +1794,33 @@ impl<
                 // Every message is already shown to the user; the call changes nothing.
                 json!({"status":"ok","output":"Every message is already shown to the user; nothing to publish."})
             } else {
-                let (preceding, ordinals) = engine_output::preceding_message(
-                    run["input"].as_array().map_or(&[][..], Vec::as_slice),
-                    call_id,
-                );
-                match gate_controls::working_text(&args, &preceding) {
-                    Ok(text) => {
-                        if args.get("text").is_none() {
-                            echoed = ordinals;
+                let input = run["input"].as_array().map_or(&[][..], Vec::as_slice);
+                let (preceding, ordinals) = engine_output::preceding_message(input, call_id);
+                let skipped = args
+                    .get("text")
+                    .is_none()
+                    .then(|| engine_output::skipped_longer_message(input, call_id, &name))
+                    .flatten();
+                if let Some(earlier) = skipped {
+                    // Without text the call publishes only this reply's own messages; a longer
+                    // message before an earlier tool call is not part of it.
+                    json!({"status":"denied","output":format!(
+                        "Not published: without text this call publishes only the message just before it ({:?}), \
+                         but an earlier, longer message in this turn starts {:?}. Call again with text set to exactly what to publish.",
+                        preceding.chars().take(60).collect::<String>(),
+                        earlier.chars().take(60).collect::<String>())})
+                } else {
+                    match gate_controls::working_text(&args, &preceding) {
+                        Ok(text) => {
+                            if args.get("text").is_none() {
+                                echoed = ordinals;
+                            }
+                            working_text = Some(text);
+                            json!({"status":"ok","output":"Working message published"})
                         }
-                        working_text = Some(text);
-                        json!({"status":"ok","output":"Working message published"})
-                    }
-                    Err(error) => json!({"status":"denied",
+                        Err(error) => json!({"status":"denied",
                         "output":format!("Invalid working message: {error}")}),
+                    }
                 }
             };
             Self::append_tool(&mut run, &result)?;

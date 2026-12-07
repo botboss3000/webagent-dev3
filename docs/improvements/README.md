@@ -37,11 +37,11 @@ Release lane, Pitfalls.
 | Topic | Items | Category | Status |
 | --- | --- | --- | --- |
 | [deferred-features](deferred-features.md) | Per-tool `tool.json` publish hints; unused web module finder | feature | deferred |
-| [broker-release-reporting](broker-release-reporting.md) | Commit missing from release notice; failing test missing from check notice; no check against live source; reused results unlabelled; test selection undocumented | workflow friction | open |
-| [agent-tool-gaps](agent-tool-gaps.md) | `request_credential` refuses `_action`; `publish_main_message` publishes the wrong draft; no browser for UI diagnosis; live-file guidance names `checkout_edit` | tools | open |
+| [broker-release-reporting](broker-release-reporting.md) | No check against live source (4 of 5 items done) | workflow friction | open |
 
 ## Archive
 
+- [agent-tool-gaps](archive/agent-tool-gaps.md): wrong-draft publish guard, focus trace, `checkout_edit` guidance; `_action` not reproduced, done 2026-12-06.
 - [broker-workflow](archive/broker-workflow.md): 6 broker gaps, all done 2026-12-06.
 - [build-warnings](archive/build-warnings.md): authority, storage and 112 `Json` sites, done 2026-12-06.
 - [compiler-warnings](archive/compiler-warnings.md): all remaining warnings in test, release and default builds, done 2026-12-06.

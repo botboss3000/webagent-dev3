@@ -5,7 +5,7 @@ fixes, commits `582371fd`, `99c11dfe`).
 
 ## 1. `request_credential` refuses the `_action` its schema lists
 
-- **Status:** open
+- **Status:** not reproduced 2026-12-06: no schema offers `_action` to `request_credential`. Since `ef1d7d4e` (2026-11-03) only `test_owner_purchase` gets it (`crates/modules/actions/src/lib.rs` `supported`), so the model invented the argument and the refusal was correct. Reopen with the tool list the session was sent if it recurs.
 - **Category:** tool schema mismatch
 - **Symptom:** the tool schema offers `_action` (stable intended-action ID), but
   the call is rejected.
@@ -28,7 +28,7 @@ fixes, commits `582371fd`, `99c11dfe`).
 
 ## 2. `publish_main_message` without text published the wrong draft
 
-- **Status:** open
+- **Status:** done 2026-12-06: without `text`, the call is refused when an earlier, longer message of the same turn sits before a tool call (outside the reply it would publish); the refusal quotes both and asks for `text` (`skipped_longer_message` in `crates/modules/engine/src/output.rs`).
 - **Category:** tool behaviour
 - **Symptom:** called with no `text` to publish the message written just
   before it, it published a different, short status line from the same step,
@@ -48,7 +48,7 @@ fixes, commits `582371fd`, `99c11dfe`).
 
 ## 3. No browser for diagnosing UI bugs
 
-- **Status:** open
+- **Status:** done 2026-12-06 (trace option): `localStorage` `webagent.debug.focus` = `1` turns on a permanent `[focus-debug]` console trace in the chat (`web/chat/messages/messages.js`), naming elements only; the `ui_design` skill says how to ask the user for it. Browser access for diagnosis stays a policy decision.
 - **Category:** workflow friction (diagnosis)
 - **Symptom:** the agent could not reproduce a panel field losing focus. It
   took two wrong hypotheses, a release adding console logging
@@ -90,4 +90,8 @@ fixes, commits `582371fd`, `99c11dfe`).
   live file succeeds on the first call.
 - **Release lane:** live file (guidance).
 
-Back to [improvements](README.md).
+## Completion
+
+Closed 2026-12-06 by broker task `spec-agent-gaps` (session "Improvement specs"): items 2 and 3 released together with the release-notice commit and stage line; item 4 earlier in `improvement-specs-and-guidance` (job `b11ecb1d`); item 1 not reproduced.
+
+Back to [improvements](../README.md).

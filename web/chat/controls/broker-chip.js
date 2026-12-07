@@ -123,7 +123,8 @@ function stageRows(snapshot, age, slowNow, failed = false) {
     if (state === 'running') { time.dataset.base = stage.seconds || 0; slowNow.push([stage, row]); }
     time.textContent = state === 'upcoming' ? '—' : minutes(state === 'running' ? (stage.seconds || 0) + age : stage.seconds) + ' min';
     const normal = stage.normal ? minutes(stage.normal[0]) + '–' + minutes(stage.normal[1]) : (stage.samples ? '' : 'no history');
-    row.append(el('span', 'broker-id', stage.id || ''), el('span', 'broker-name', stageName(stage)), time, el('span', 'broker-normal', normal),
+    // A stage whose results came from an earlier job says so: its time is a lookup, not a run.
+    row.append(el('span', 'broker-id', stage.id || ''), el('span', 'broker-name', stageName(stage) + (stage.reused_from?.length ? ' (reused)' : '')), time, el('span', 'broker-normal', normal),
       el('span', 'broker-state', state === 'running' ? stageVerdict(stage, (stage.seconds || 0) + age) : state));
     table.append(row);
   }

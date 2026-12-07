@@ -1349,6 +1349,48 @@ fn ended_summary(output: &Value, job_id: &str) -> String {
             reason.chars().take(300).collect::<String>()
         ));
     }
+    // The broker's summary (since broker 8b8d99f) names the release commit and each stage,
+    // so the agent needs no status read to report them.
+    let summary = &output["summary"];
+    if let Some(commit) = summary["commit"].as_str() {
+        text.push_str(&format!(
+            "
+Commit {} (closeout {}).",
+            commit.get(..8).unwrap_or(commit),
+            summary["closeout"].as_str().unwrap_or("unknown")
+        ));
+    }
+    let stages: Vec<String> = summary["stages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|stage| {
+            let reused = stage["reused_from"]
+                .as_array()
+                .filter(|jobs| !jobs.is_empty())
+                .map(|jobs| {
+                    let jobs: Vec<&str> = jobs
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|job| job.get(..8).unwrap_or(job))
+                        .collect();
+                    format!(", reused from {}", jobs.join(", "))
+                })
+                .unwrap_or_default();
+            format!(
+                "{} {:.0}s{reused}",
+                stage["phase"].as_str().unwrap_or("?"),
+                stage["seconds"].as_f64().unwrap_or(0.0)
+            )
+        })
+        .collect();
+    if !stages.is_empty() {
+        text.push_str(&format!(
+            "
+Stages: {}.",
+            stages.join("; ")
+        ));
+    }
     if let Some(log) = output["log"].as_str().filter(|log| !log.is_empty()) {
         text.push_str(&format!(
             "\n\n{}",
@@ -1661,6 +1703,23 @@ pub fn restart_cause_name() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finished_release_notice_names_its_commit_and_stages() {
+        let output = json!({"status":"completed","summary":{"commit":"1b867d4b0000","closeout":"complete",
+            "stages":[{"phase":"frontend_tests","seconds":0.2,"reused_from":["d7830625-aaaa"]},
+                      {"phase":"deploy","seconds":31.4}]}});
+        let text = ended_summary(&output, "926d294e-0000");
+        assert!(text.starts_with("Job 926d294e completed."), "{text}");
+        assert!(
+            text.contains("\nCommit 1b867d4b (closeout complete)."),
+            "{text}"
+        );
+        assert!(
+            text.contains("Stages: frontend_tests 0s, reused from d7830625; deploy 31s."),
+            "{text}"
+        );
+    }
 
     #[test]
     fn recovery_takes_back_a_running_run_only_after_its_lease_lapsed_or_its_loop_died() {

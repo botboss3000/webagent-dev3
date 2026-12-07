@@ -74,6 +74,16 @@ on the same unchanged input digest (from a fresh review, list or read):
 5. check=ui_test for UI changes: it runs the browser fixtures the changed paths
    select and its log excerpt carries page errors a failed release may cut off.
 
+Which UI tests run: the broker follows imports, `src`/`href` and CSS `url()`
+references under `web/` and `ui/`. A changed file affects itself and every file that
+imports it, directly or through others. A `*.test.mjs`/`.js`/`.cjs` runs when it sits
+in the same folder as an affected file. If any UI file loads code it cannot follow (a
+computed `import()`, `fetch`, file reads), or a changed UI file is outside the served
+trees, every UI test runs. So a change to `web/components/x/x.js` runs the chat
+browser tests only when a file in `web/chat/` imports it. A test's earlier pass is
+reused while the test and every file it reads are byte-identical; the release's
+stages then show `reused from <job>` instead of a run.
+
 Guidance, JSON, UI and other non-Rust changes need no Rust checks; their lane runs
 its own tests. One check runs beside a running build; a second queues. No
 arbitrary commands, auto-formatting, benchmarks or profiling are offered.

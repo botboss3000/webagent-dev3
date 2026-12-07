@@ -121,6 +121,17 @@ These examples do not limit the properties or elements you can investigate.
   state-controlled variable or another deliberate override. If control or icon
   sizes change, keep their geometry and centering calculated from rendered sizes.
 
+### Diagnosing focus and scroll bugs without a release
+
+The chat transcript has an opt-in trace. Ask the user to run
+`localStorage.setItem('webagent.debug.focus', '1')` in the browser console and reload:
+the console then logs `[focus-debug]` lines for each transcript scroll (old and new
+position, with the calling code), each blur (the element that lost focus, where focus
+went, and whether it was still in the page) and each removed row that held a field. It
+names elements only, never message text. Ask the user to reproduce the bug and paste
+those lines; `localStorage.removeItem('webagent.debug.focus')` turns it off. Do not
+release temporary logging for this.
+
 ### Verification before release
 
 - Check default, hover, pressed, keyboard focus, expanded, closing, and restored
