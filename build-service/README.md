@@ -94,6 +94,9 @@ the live checkout or containers by hand. All commands below run **on the server*
    A release runs the full suite anyway; use checks to catch errors before queueing.
    `ui_test` runs the browser fixtures the task's changed paths select, exactly as a
    release's UI stage does, and never deploys; a failure's output is in `log_excerpt`.
+   `--ui-test FILE[::exact test name]` (repeatable; API `ui_tests`) runs only those
+   fixtures or tests. That result says `PARTIAL run, not a full gate`, lists skipped
+   fixtures, and records nothing for reuse; releases ignore it.
 6. `preflight TASK`. A change confined to `build-service/` is a broker-only task:
    `install-broker TASK` while the broker is idle (it drains, installs from the
    task tree and always restarts the service; the app keeps running), then preflight again.
@@ -826,6 +829,23 @@ Source-stability and compiled-input checks still use raw file hashes.
 A failed UI fixture run reruns only its failing files once. If they fail again, a `build_deploy` pauses before any deployment effect (`needs_decision`, phase `awaiting_ui_test_decision`, `ui_test_failure` with the files, output tail and recent pass/fail history); unparseable failures and other lanes still fail.
 Only the local operator may resume it with `buildctl decide JOB_ID --accept-ui-failure FILE [...] --reason "10-300 chars"`, naming exactly the failing files. The `ui_test_override` record stays in the receipt and binds to the job's `inputs_sha256`; any changed candidate reruns every fixture.
 Rust tests, compilation, health checks, promotion and every other decision cannot be overridden.
+
+## Per-test UI waivers
+
+For one known failing test unrelated to the change, the task owner (local operator or the
+in-app agent that owns the task) records a waiver on the task before `check --check ui_test`
+or `finish`: `buildctl ui-waive TASK --test "web/x.test.mjs::exact test name" --reason "10-300 chars"`
+(API: `action=ui_waivers`, `ui_waivers=[{test, reason}]`, at most 8; an empty list or no
+`--test` clears them). The waived test still runs every time:
+
+- A run whose only failures are exactly the waived tests (file and full name, as node's
+  failing-tests summary prints them) passes with status `passed_with_waivers`; each waiver
+  reports `failed`, `passed` or `not_run`. A check's log says `PASSED WITH WAIVERS` and names
+  each waived test and reason; a release's `ui_test_evidence` carries the same `waived` list.
+- Any other failure, or a summary that cannot be parsed, fails as before (and a release can
+  still pause for `--accept-ui-failure`).
+- A fixture file with a waived failure is not recorded for reuse, so the next run executes it.
+- A waived suite (`describe`) that node also lists as failed needs its own waiver.
 
 ## Cross-release UI fixture reuse
 

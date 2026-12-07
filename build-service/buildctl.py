@@ -841,6 +841,11 @@ def main():
     check.add_argument("--feature-profile",choices=("default","live"))
     check.add_argument("--timeout",type=int,default=600)
     check.add_argument("--compiler-memory-cap",type=int)
+    check.add_argument("--ui-test",action="append",metavar="FILE[::NAME]",help="check=ui_test only: run just this fixture file, or one exact test in it (repeatable); the result is marked partial and lists skipped fixtures")
+    waive=commands.add_parser("ui-waive",help="set the task's per-test UI waivers (README \"Per-test UI waivers\"); no --test clears them")
+    waive.add_argument("task_id")
+    waive.add_argument("--test",action="append",default=[],metavar="FILE::NAME",help="exact failing test to let through; it still runs")
+    waive.add_argument("--reason",help="10-300 characters, required with --test")
     args = parser.parse_args()
     if args.command == "decide":
         if args.accept_ui_failure:
@@ -865,7 +870,12 @@ def main():
         if args.test_filter is not None:request["test_filter"]=args.test_filter
         if args.feature_profile is not None:request["feature_profile"]=args.feature_profile
         if args.compiler_memory_cap is not None:request["compiler_memory_cap"]=args.compiler_memory_cap
+        if args.ui_test:request["ui_tests"]=args.ui_test
         print(json.dumps(call("build_work",request),sort_keys=True));return 0
+    if args.command=="ui-waive":
+        if args.test and not args.reason:parser.error("--reason is required with --test")
+        rows=[{"test":t,"reason":args.reason}for t in args.test]
+        print(json.dumps(call("build_work",{"action":"ui_waivers","task_id":args.task_id,"ui_waivers":rows}),sort_keys=True));return 0
     if args.command=="checkout-git-owner":
         print(json.dumps(call("build_work",{"action":"checkout_git_owner"}),sort_keys=True));return 0
     if args.command=="authorship-adopt":

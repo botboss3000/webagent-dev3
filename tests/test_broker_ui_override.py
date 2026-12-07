@@ -43,7 +43,7 @@ class Runner:
 
 def unit(outcomes, operation="build_deploy", jobs=None):
     saves = []
-    broker = SimpleNamespace(lock=threading.RLock(), _save=saves.append, runner=Runner(outcomes), jobs=jobs or {})
+    broker = SimpleNamespace(lock=threading.RLock(), _save=saves.append, runner=Runner(outcomes), jobs=jobs or {}, task_ui_waivers=lambda job: [])
     job = {"job_id": "j", "operation": operation, "inputs_sha256": "1" * 64, "status": "running"}
     return publication.UIPublication(broker, None, None, None, None, None), broker, job, saves
 

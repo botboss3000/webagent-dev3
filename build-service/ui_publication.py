@@ -13,6 +13,7 @@ class PublicationWaitTimeout(TimeoutError):
     """Pre-effect publication admission can resume through the existing decision lane."""
 
 UI_TEST_AT=re.compile(r"test at (?:file://)?(\S+?):\d+:\d+")
+UI_FAILED_TEST=re.compile(r"^test at (?:file://)?(\S+?):\d+:\d+\n\u2716 (.+?) \(\d+(?:\.\d+)?ms\)$",re.M)
 UI_HISTORY_JOBS=40
 # Phases of a job whose UI tests passed and whose publication is imminent or under way.
 PUBLISHING_PHASES=frozenset({"installing_prepared_assets","switching_ui"})
@@ -41,6 +42,15 @@ def failing_fixtures(text,tests,strict=True):
             continue
         found.add(path)
     return sorted(found)or None
+
+def failing_tests(text):
+    """(file, test name) pairs from node's failing-tests summary; None whenever any doubt remains."""
+    if "failing tests:"not in text:return None
+    tail=text.rsplit("failing tests:",1)[1]
+    found=UI_FAILED_TEST.findall(tail)
+    if not found or len(found)!=tail.count("test at "):return None
+    norm=lambda path:(lambda p:p if p.startswith("v3/")else "v3/"+p)(path.removeprefix("/candidate/"))
+    return sorted({(norm(path),name)for path,name in found})
 
 
 
@@ -246,7 +256,16 @@ class UIPublication:
 
         Passing fixtures are recorded by exact input hash, so the publication-time run reuses them
         and reruns only fixtures whose inputs the later rebase changed. That run stays the gate."""
-        evidence=self.policy.dependencies(self.release.entries(blob,self.validate),job.get("changed_paths",()))
+        selection=job.get("ui_test_selection")or{}
+        files=selection.get("files")or[]
+        # An explicit check selection adds its files to the changed paths so they are selected with
+        # their inputs, then runs only them; the result says partial and lists what it skipped.
+        evidence=self.policy.dependencies(self.release.entries(blob,self.validate),[*job.get("changed_paths",()),*files])
+        skipped=[]
+        if files:
+            skipped=[t for t in evidence["tests"]if t not in files]
+            if set(files)-set(evidence["tests"]):raise ValueError("Not UI fixtures: "+", ".join(sorted(set(files)-set(evidence["tests"]))))
+            evidence={**evidence,"tests":[t for t in evidence["tests"]if t in files],"test_names":selection.get("names")or[]}
         if not evidence["tests"]:return None
         folder=self.assets/"preparation-attempts"/job["job_id"]/("early-"+uuid.uuid4().hex)
         try:
@@ -255,7 +274,8 @@ class UIPublication:
             # modes (some owner-only), so make it readable as staged publication assets are.
             for path in [folder,*folder.rglob("*")]:
                 if not path.is_symlink():path.chmod(0o755 if path.is_dir()else path.stat().st_mode&0o777|0o444)
-            return self.broker.runner.validate_selected_tests(job["job_id"],folder,{**evidence,"runtime_images":{}})
+            result=self.broker.runner.validate_selected_tests(job["job_id"],folder,{**evidence,"runtime_images":{},"ui_waivers":self.broker.task_ui_waivers(job)})
+            return {**result,"partial":True,"skipped_tests":skipped}if files else result
         finally:shutil.rmtree(folder,ignore_errors=True)
 
     def frontend_tests(self,job,destination,evidence,attempt,revision):
@@ -264,6 +284,8 @@ class UIPublication:
         Returns None after a durable needs_decision pause. No lock is held here and no effect has started.
         """
         run=self.broker.runner.validate_selected_tests;tests=evidence["tests"]
+        # Waived tests still run; only a failure of exactly those tests is let through, and reported.
+        evidence={**evidence,"ui_waivers":self.broker.task_ui_waivers(job)}
         override=job.get("ui_test_override")or{}
         # An acceptance covers only the exact candidate and failing files it was granted for.
         accepted=sorted(override["files"])if override.get("inputs_sha256")==job["inputs_sha256"]and override.get("files")and set(override["files"])<=set(tests)else[]
@@ -305,7 +327,8 @@ class UIPublication:
                 if entry.get("result",{}).get("status")=="failed":failed.update(entry["result"].get("tests",()))
             failed.update(failing_fixtures(job.get("reason",""),set(files),strict=False)or ())
             final=job.get("ui_test_evidence",{})
-            passed=set(final.get("tests",()))-set(final.get("accepted_files",()))if final.get("status")in {"passed","accepted_override"}else set()
+            passed=(set(final.get("tests",()))-set(final.get("accepted_files",()))-{w["test"]for w in final.get("waived",())if w.get("outcome")=="failed"}
+                    if final.get("status")in {"passed","accepted_override","passed_with_waivers"}else set())
             for f in files:
                 if f in failed:counts[f]["failed"]+=1
                 if f in passed:counts[f]["passed"]+=1

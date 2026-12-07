@@ -870,7 +870,7 @@ class PrewarmTests(unittest.TestCase):
         files={name:(0o644,data.encode())for name,data in {"v3/Dockerfile":"FROM test","v3/Cargo.toml":"fixture","v3/Cargo.lock":"locked"}.items()}
         files["v3/ui/app.test.js"]=(0o600,b"test\n")  # owner-only in the source, as some fixtures are
         blob=fixtures.host.release.archive(files,fixtures.host.context_digest)
-        broker=types.SimpleNamespace(runner=types.SimpleNamespace(validate_selected_tests=validate))
+        broker=types.SimpleNamespace(runner=types.SimpleNamespace(validate_selected_tests=validate),task_ui_waivers=lambda job:[])
         policy=types.SimpleNamespace(dependencies=lambda entries,changed:{"tests":tests,"sha256":"x"})
         publication=fixtures.host.ui_publication_module.UIPublication(broker,fixtures.host.release,fixtures.host.context_digest,None,root,policy)
         return publication,blob,seen,root

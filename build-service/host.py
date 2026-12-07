@@ -1678,6 +1678,17 @@ def replace_bytes(path, body, mode, owner=None):
         temporary.unlink(missing_ok=True)
 
 
+def ui_check_summary(result):
+    """One-line ui_test check outcome; a partial or waived pass never reads as a plain full pass."""
+    if not result:return "No UI fixtures depend on this task's changed paths"
+    status={"passed":"UI fixtures passed","passed_with_waivers":"UI fixtures PASSED WITH WAIVERS"}.get(result.get("status","passed"),"UI fixtures "+str(result.get("status")))
+    if result.get("partial"):status="PARTIAL run, not a full gate: "+status
+    log=status+": "+", ".join(result["executed_tests"])+("; reused: "+", ".join(result["reused_tests"])if result["reused_tests"]else"")
+    if result.get("test_names"):log+="; only tests named: "+" | ".join(result["test_names"])
+    if result.get("skipped_tests"):log+="; skipped fixtures: "+", ".join(result["skipped_tests"])
+    for w in result.get("waived",()):log+="; waived "+w["test"]+"::"+w["name"]+" ("+w["outcome"]+"): "+w["reason"]
+    return log
+
 class Runner:
     """Own fixed host recipes, confined snapshots, measured execution and verified publication effects."""
     def __init__(self, source=SOURCE, snapshot_helper=None, snapshot_socket=None):
@@ -2567,6 +2578,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
     def validate_selected_tests(self,job_id,root,evidence):
         """Execute dependency-selected frontend fixtures in one isolated browser-capable worker."""
         tests=evidence["tests"]
+        names=evidence.get("test_names")or[];waivers=evidence.get("ui_waivers")or[]
         image=CONFIG.get("scheduler",{}).get("ui_test_image")
         recipe="node:experimental-vm-modules:test-concurrency=1:network-none:ui-trees-v1"
         import inspect
@@ -2598,7 +2610,10 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 if proof else None)
             saved=prior.get(test,{})
             stored=Runner.ui_test_record(store,reuse_key)if reuse_key else None
-            if saved.get("status")=="passed" and saved.get("binding")==binding:
+            if names:
+                # A name-filtered run proves only the named tests: no reuse either way.
+                fixtures[test]={"binding":binding,"reuse_key":None,"status":"pending","reused":False,"conservative":True};pending.append(test)
+            elif saved.get("status")=="passed" and saved.get("binding")==binding:
                 fixtures[test]={**saved,"reused":True};reused.append(test)
             elif stored:
                 fixtures[test]={"binding":binding,"reuse_key":reuse_key,"status":"passed","reused":True,"reused_from":stored["verified_job_id"],
@@ -2612,6 +2627,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         if tests:
             if not isinstance(image,str)or not re.fullmatch(r"sha256:[a-f0-9]{64}",image):raise ValueError("Protected pinned UI test runtime required")
             if len(tests)>256 or len(set(tests))!=len(tests)or any(not p.startswith(UI_SOURCE_PREFIXES)or ".."in Path(p).parts or not(root/p).is_file()for p in tests):raise ValueError("Bounded selected frontend fixtures required")
+        waived_failed=set()
         if pending:
             # The container sees only the candidate's UI trees: fixture results cannot
             # depend on backend sources, which lets fixtures reuse evidence across
@@ -2628,7 +2644,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                     if path.is_dir()and not path.is_symlink():path.chmod(0o755)
                 (mount/".ui-trace.cjs").chmod(0o644)
                 # No application credentials, mounts, authentication state or external network.
-                reply=self.index_command(["docker","run","--rm","--network","none","--init","--read-only","--cap-drop","ALL",
+                try:reply=self.index_command(["docker","run","--rm","--network","none","--init","--read-only","--cap-drop","ALL",
                     "--security-opt","no-new-privileges","--user",str(CONFIG["app_uid"])+":"+str(CONFIG["app_gid"]),
                     "--memory","1g","--pids-limit","256","--cpus","1","--shm-size","256m",
                     "--tmpfs","/tmp:rw,size=512m,mode=1777","--env","HOME=/tmp","--env","NODE_PATH=/opt/ui-tests/node_modules",
@@ -2636,7 +2652,13 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                     "--env","CHROMIUM_PATH=/opt/ui-tests/chromium","--env","BROWSER_EXECUTABLE=/opt/ui-tests/chromium",
                     "--env","NODE_OPTIONS=--require=/candidate/.ui-trace.cjs",
                     "--mount","type=bind,src="+str(mount)+",dst=/candidate,readonly","--workdir","/candidate/v3",
-                    "--entrypoint","node",image,"--experimental-vm-modules","--test","--test-concurrency=1",*["/candidate/"+p for p in pending]],timeout=self.ui_test_timeout(pending),kind="ui_test",traces=True)
+                    "--entrypoint","node",image,"--experimental-vm-modules","--test","--test-concurrency=1",
+                    *["--test-name-pattern=^"+re.escape(n)+"$"for n in names],*["/candidate/"+p for p in pending]],timeout=self.ui_test_timeout(pending),kind="ui_test",traces=True)
+                except RuntimeError as error:
+                    failed=ui_publication_module.failing_tests(str(error))
+                    waived_ids={(w["test"],w["name"])for w in waivers}
+                    if not failed or any(f not in waived_ids for f in failed):raise
+                    waived_failed=set(failed);reply=None
             finally:
                 shutil.rmtree(mount,ignore_errors=True)
             recorded=reply[1]if isinstance(reply,tuple)and len(reply)==2 else None
@@ -2651,7 +2673,11 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 files,folders=reads.setdefault(rel(row["test"]),(set(),set()))
                 files.update(rel(p)for p in row.get("touched",())if mounted(p))
                 folders.update(rel(p)for p in row.get("listed",())if mounted(p))
+            failed_files={f for f,_ in waived_failed}
             for test in pending:
+                if names or test in failed_files:
+                    # Partial or waived evidence is never recorded for reuse.
+                    fixtures[test].update(status="partial"if names else"waived",verified_job_id=job_id,verified_at=time.time());continue
                 fixtures[test].update(status="passed",verified_job_id=job_id,verified_at=time.time())
                 if fixtures[test].get("reuse_key"):Runner.record_ui_test(store,fixtures[test]["reuse_key"],test,job_id,fixtures[test]["verified_at"])
                 proof=evidence.get("test_inputs",{}).get(test)
@@ -2662,8 +2688,12 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                     inventory=Runner.ui_trace_inventory(Path(root),files|set(proof.get("static_inputs",()))|{test},folders)
                     if inventory:Runner.record_ui_trace(trace_store,trace_key(test),test,job_id,fixtures[test]["verified_at"],inventory)
         binding=hashlib.sha256(canonical({p:row["binding"]for p,row in fixtures.items()})).hexdigest()
-        return {"binding":binding,"image":image,"recipe":recipe,"tests":tests,"status":"passed"if tests else"not_applicable",
-                "reused":bool(tests)and not pending,"reused_tests":reused,"executed_tests":pending,"fixtures":fixtures}
+        hit=waived_failed
+        waived=[{**w,"outcome":"failed"if(w["test"],w["name"])in hit else"passed"if w["test"]in pending else"not_run"}for w in waivers]
+        status="not_applicable"if not tests else"passed_with_waivers"if hit else"passed"
+        return {"binding":binding,"image":image,"recipe":recipe,"tests":tests,"status":status,
+                "reused":bool(tests)and not pending,"reused_tests":reused,"executed_tests":pending,"fixtures":fixtures,
+                **({"waived":waived}if waived else{}),**({"test_names":names,"partial":True}if names else{})}
 
     def validate_ui(self, job_id, changed, *, root=None, baseline=False):
         """Validate complete candidate assets and registered packages against the owning runtime before activation.
@@ -5179,6 +5209,58 @@ class Broker:
                 sync["guidance"] = ("This attempt failed before any deployment effect and promoted nothing; "
                                     "reopen or abandon the task before another release.")
 
+    @staticmethod
+    def _ui_test_id(value):
+        """'web/x.test.mjs' or 'web/x.test.mjs::exact test name' -> (v3/ path, name or None)."""
+        if not isinstance(value, str) or not 1 <= len(value) <= 600 or any(ord(c) < 32 for c in value):
+            raise ValueError("UI test IDs are FILE or FILE::exact test name")
+        path, _, name = value.partition("::")
+        path = path if path.startswith("v3/") else "v3/" + path
+        if (not path.startswith(UI_SOURCE_PREFIXES) or ".." in Path(path).parts or not path.endswith((".mjs", ".js"))
+                or (_ and not 1 <= len(name.strip()) <= 300)):
+            raise ValueError("UI test IDs are FILE or FILE::exact test name under web/ or ui/: " + value)
+        return path, (name.strip() if _ else None)
+
+    def task_ui_waivers(self, job):
+        """The waivers recorded on the job's task (README "Per-test UI waivers"); a list, possibly empty."""
+        key = hashlib.sha256(canonical([job.get("user_id"), job.get("workspace"), job.get("task_id")])).hexdigest()
+        with self.lock:
+            return [dict(row) for row in (self.work.get(key) or {}).get("ui_waivers", ())]
+
+    def set_ui_waivers(self, args, trusted, workspace):
+        """Replace the open task's per-test UI waivers; an empty list clears them."""
+        if set(args) - {"action", "task_id", "ui_waivers"} or not isinstance(args.get("ui_waivers"), list):
+            raise ValueError("ui_waivers takes task_id and a ui_waivers list of {test, reason}")
+        rows = []
+        for row in args["ui_waivers"]:
+            if not isinstance(row, dict) or set(row) != {"test", "reason"}:
+                raise ValueError("Each waiver is {test: 'FILE::exact test name', reason}")
+            path, name = self._ui_test_id(row["test"])
+            reason = row["reason"].strip() if isinstance(row["reason"], str) else ""
+            if name is None:
+                raise ValueError("A waiver names one test: FILE::exact test name")
+            if not 10 <= len(reason) <= 300 or any(ord(c) < 32 for c in reason):
+                raise ValueError("Waiver reason of 10-300 characters required")
+            rows.append({"test": path, "name": name, "reason": reason})
+        if len(rows) > 8 or len({(r["test"], r["name"]) for r in rows}) != len(rows):
+            raise ValueError("At most 8 distinct waived tests")
+        with self.lock:
+            self._incoming_lease(trusted)
+            key = hashlib.sha256(canonical([trusted["user_id"], workspace, args.get("task_id")])).hexdigest()
+            item = self.work.get(key)
+            if not item or item.get("mode") != "isolated" or item["status"] != "open":
+                raise ValueError("Open isolated task required")
+            now = time.time()
+            if rows:
+                item["ui_waivers"] = [{**r, "set_at": now, "by": trusted["user_id"]} for r in rows]
+            else:
+                item.pop("ui_waivers", None)
+            self._save_work()
+            return {"task_id": item["task_id"], "ui_waivers": item.get("ui_waivers", []),
+                    "note": ("Waived tests still run. A run whose only failures are these exact tests reports "
+                             "status passed_with_waivers with each waiver's outcome; any other failure still fails. "
+                             "Releases always run every selected fixture.")}
+
     def _accept_ui_failure(self, args, trusted, workspace):
         """Operator judgement passes only the exact twice-failed UI fixtures of one paused pre-effect build_deploy."""
         files, reason = args["accept_ui_failure"], args["reason"]
@@ -5333,7 +5415,7 @@ class Broker:
         # the public byte limit. Storage can retain a larger bounded log.
         while len(tail.encode("utf-8")) > PUBLIC_LOG:
             tail = tail[1:]
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "early_work", "finished_at", "rebuild_closeout") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "early_work", "finished_at", "rebuild_closeout") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -6485,6 +6567,7 @@ class Broker:
         if action=="reconcile" and "phase_id" not in args:return self._session_reconcile(args,request["trusted"],request["workspace"])
         if action=="rebuild_checkout":return self._rebuild_checkout_session(args,request["trusted"],request["workspace"])
         if action=="successor_task":return self.successor_task(request,args)
+        if action=="ui_waivers":return self.set_ui_waivers(args,request["trusted"],request["workspace"])
         if action=="release_claims":return self.release_claims(request,args)
         if action=="maintenance":
             # Administrators drain or resume the broker like the local operator; mode is status, drain or resume.
@@ -6494,7 +6577,7 @@ class Broker:
         if action=="reload_memory_policy":return self.reload_memory_policy(args,request["trusted"])
         if action in self.scheduler.actions:return self.scheduler.handle(args,request["trusted"],request["workspace"])
         allowed = {"action", "task_id", "summary", "expected_inputs_sha256", "sync_decision",
-            "expected_sync_digest", "offset", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "expected_paths", "expected_operation"}
+            "expected_sync_digest", "offset", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation"}
         if action in ("abandon", "suspend", "reconcile"):
             allowed |= {"task_key", "reason"}
         if set(args) - allowed:
@@ -6512,7 +6595,7 @@ class Broker:
         if action == "check":
             return call("v3_cargo_task", {"task_id": args.get("task_id"),
                 "task": args.get("check", "check"), "expected_inputs_sha256": args.get("expected_inputs_sha256"),
-                "timeout_seconds": args.get("timeout_seconds", 600),**({"request_id":args["request_id"]}if "request_id"in args else{}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{})})
+                "timeout_seconds": args.get("timeout_seconds", 600),**({"request_id":args["request_id"]}if "request_id"in args else{}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{})})
         if action == "receipt":
             return call("v3_source_receipt", {"task_id": args.get("task_id"), "request_id": args.get("request_id")})
         if action == "review":
@@ -7010,7 +7093,7 @@ class Broker:
 
     def cargo_request(self,args,trusted,workspace):
         """Capture under the coordinator lock; compile an isolated copy outside it and attest unchanged inputs."""
-        if set(args)-{"task_id","task","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile"}or not{"task_id","task","expected_inputs_sha256"}<=set(args):
+        if set(args)-{"task_id","task","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests"}or not{"task_id","task","expected_inputs_sha256"}<=set(args):
             raise ValueError("Task-scoped Cargo check arguments required")
         task_id,task=args["task_id"],args["task"];expected=args["expected_inputs_sha256"];timeout=args.get("timeout_seconds",600)
         if not isinstance(task_id,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",task_id)or task not in {"check","test","fmt","clippy","crate","ui_test","resource_probe","execution_probe","dependencies","runtime_readability"}or not isinstance(expected,str)or not re.fullmatch(r"[a-f0-9]{64}",expected)or type(timeout)is not int or not 1<=timeout<=600:
@@ -7027,12 +7110,19 @@ class Broker:
         selected=executor_module.test_filter(args.get("test_filter"))
         # The filter is one bounded positional name; enforced admission is what runs it (the legacy runner ignores it).
         if selected is not None and task!="test":raise ValueError("Test filters apply only to test checks")
+        selection=None
+        if "ui_tests"in args:
+            # Explicit fixtures (FILE or FILE::exact test name) for a partial ui_test check; releases ignore it.
+            if task!="ui_test"or not isinstance(args["ui_tests"],list)or not 1<=len(args["ui_tests"])<=16:raise ValueError("ui_tests is a list of 1-16 UI test IDs for check=ui_test")
+            ids=[self._ui_test_id(v)for v in args["ui_tests"]]
+            selection={"files":sorted({p for p,_ in ids}),"names":sorted({n for _,n in ids if n})}
         if selected is not None and not(trusted.get("local_caller")is True or self.resources.enabled):raise PermissionError("Filtered tests require enforced resource admission")
         if task in executor_module.LINT_TASKS and not self.resources.enabled:raise PermissionError("Format, Clippy and crate checks require enforced resource admission")
         cap=executor_module.compiler_cap(args.get("compiler_memory_cap"))
         if cap is not None and (trusted.get("local_caller")is not True or not self.resources.enabled):raise PermissionError("Enforced compiler cap requires local operator")
         signature=[task_id,task,expected,timeout]if cap is None else[task_id,task,expected,timeout,cap]
         if selected is not None:signature+=[selected]
+        if selection:signature+=[{"ui_tests":selection}]
         if profile!="default":signature+=[{"feature_profile":profile}]
         request_signature=hashlib.sha256(canonical(signature)).hexdigest()
         with self.lock:
@@ -7073,7 +7163,7 @@ class Broker:
             job={"job_id":job_id,"request_key":request_key or "check-"+job_id,"check_signature":request_signature,"task_id":task_id,"user_id":trusted["user_id"],"workspace":workspace,
                 "operation":"check","check_task":task,"status":"queued","phase":"queued_check","created_at":time.time(),"started_at":None if request_id else time.time(),
                 "inputs_sha256":before,"lease_until":time.time()+(900 if task=="ui_test"else timeout)+120,"access_fingerprint":trusted["access_fingerprint"],
-                "images":{},"log":"","phase_history":[],"summary":"Isolated Cargo "+task,"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{})}
+                "images":{},"log":"","phase_history":[],"summary":"Isolated Cargo "+task,"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{})}
             if ownership_value:
                 job.update(ownership_id=key,ownership_epoch=ownership_value["epoch"],source_generation=ownership_value["generation"])
             self.jobs[job_id]=job;self._save(job)
@@ -7157,7 +7247,8 @@ class Broker:
                 # its own fixture timeout (at most 900 s) applies, which the lease above covers.
                 # Inspection snapshots stay out of the fixture copy.
                 result=self.ui_publication.prewarm(job,release.snapshot(root,CONTEXT,context_digest))
-                log=("UI fixtures passed: "+", ".join(result["executed_tests"])+("; reused: "+", ".join(result["reused_tests"])if result["reused_tests"]else""))if result else "No UI fixtures depend on this task's changed paths"
+                log=ui_check_summary(result)
+                if result:job["ui_test_result"]={k:result[k]for k in("status","tests","executed_tests","reused_tests","waived","partial","skipped_tests","test_names")if k in result}
             elif self.resources.enabled:
                 if task=="runtime_readability":
                     previous={role:self.runner.inspect(name)for role,name in zip(("api","loop"),TARGETS)}
@@ -7342,9 +7433,10 @@ class Broker:
         if name=="build_service_sidekick":
             return self.sidekick_switch(trusted,args)
         if name=="build_work"and args.get("action")=="test_group":return self.test_group_request(args,trusted,workspace)
+        if name=="build_work"and args.get("action")=="ui_waivers":return self.set_ui_waivers(args,trusted,workspace)
         if name=="build_work"and args.get("action")=="check":
-            if set(args)-{"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile"}:raise ValueError("Unsupported check arguments")
-            return self.cargo_request({"task_id":args.get("task_id"),"task":args.get("check","check"),"expected_inputs_sha256":args.get("expected_inputs_sha256"),"timeout_seconds":args.get("timeout_seconds",600),**({"request_id":args["request_id"]} if "request_id" in args else {}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{})},trusted,workspace)
+            if set(args)-{"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests"}:raise ValueError("Unsupported check arguments")
+            return self.cargo_request({"task_id":args.get("task_id"),"task":args.get("check","check"),"expected_inputs_sha256":args.get("expected_inputs_sha256"),"timeout_seconds":args.get("timeout_seconds",600),**({"request_id":args["request_id"]} if "request_id" in args else {}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{})},trusted,workspace)
         with self.lock:
             if name == "build_service_maintenance":
                 if not(trusted.get("local_caller") or self.administrator(trusted)) or set(args)-{"action","task_id"} or args.get("action") not in {"status","drain","resume"}:raise PermissionError("Operator or administrator maintenance required")
