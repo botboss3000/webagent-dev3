@@ -17,15 +17,20 @@ there and every indicator below follows.
 
 ## How the open chat learns it
 
-1. `web/chat/session/session.js` polls and streams the session's runs and dispatches
-   `chat:runs` with the run snapshots.
-2. `web/chat/chat.js` (the `chat:runs` listener) finds the first run for which `isLive` holds.
-   When the answer changes it:
+1. `web/chat/session/session.js` (`connectSession`, near line 172) polls and streams the
+   session's runs and dispatches `chat:runs` with `{ runs }`. `controls/context-summary/
+   context-summary.js` also listens to `chat:runs`, for context size only; it is not part of
+   the live signal.
+2. `web/chat/chat.js` (`mountChat`, the `chat:runs` listener near line 363) finds the first run
+   for which `isLive` holds. On every update it sets the header row's `run_status` and
+   `run_started_at` (drawn by `showRow()` into the header title). When live changes it:
    - toggles the class **`session-live`** on the chat host element, and
    - dispatches **`chat:session-live`** on `document` with `{ live }`.
-   Opening another session clears `session-live` until its runs arrive.
+   The `chat:session` listener (near line 335) clears `session-live` when another session
+   opens, until its runs arrive.
 3. Elements read `.session-live` for their state and listen to `chat:session-live` to redraw
-   at once (no polling).
+   at once (no polling). Readers match the class on any ancestor (`.session-live *` in CSS,
+   `document.querySelector('.session-live')` in `paint()`), so tests may set it on `body`.
 
 ## Status words: `PHASE`
 
@@ -48,12 +53,22 @@ Both the progress bar and the activity group read `PHASE`; add or reword a statu
 
 | Element | Code | Live state from | Words |
 | --- | --- | --- | --- |
-| Composer stop button | `web/chat/controls/stop/stop.js`, rule in `web/chat/composer-above.css` | hidden unless inside `.session-live` | — |
-| Activity group glimmer (newest group) and its cluster | `web/chat/elements/index.js` `paint()`, `elements/activity-group/` | `.session-live`, redrawn on `chat:session-live` | `activityLabel()`: counts, then `PHASE` |
-| Session dropdown icon (`#session-dropdown-icon.activity-running`) | `web/chat/elements/index.js` `paint()` | `.session-live` | — |
-| Header title, session shelf, Sessions page avatars (`session-row-agent-running`) | `controls/session-title/session-title.js`, `session/shelf.js`, `web/pages/sessions/js/sessions-page.js` | `isLive(row)` on each row | — |
+| Composer stop button | `web/chat/controls/stop/stop.js`; hide rule `.composer-btn-stop:not(.session-live *)` in `web/chat/composer-above.css` | hidden unless inside `.session-live` | — |
+| Activity group glimmer (newest group) and its cluster | `web/chat/elements/index.js` `paint()` and `cluster()`; `update()` in `elements/activity-group/index.js`; `.v2-activity-group-glimmer` in `elements/activity-group/style.css` | `.session-live`, redrawn on `chat:session-live` | `activityLabel()`: counts, then `PHASE` |
+| Session dropdown icon (`#session-dropdown-icon.activity-running`) | set in `web/chat/elements/index.js` `paint()`, cleared in `stopActivity()`; `.session-row-agent-icon.activity-running` in `elements/activity-group/style.css` | `.session-live` | — |
+| Header title, session shelf, Sessions page avatars (`session-row-agent-running`) | `controls/session-title/session-title.js` `create()`, `session/shelf.js` `rowFor()`, `web/pages/sessions/js/sessions-page.js` `_renderTitleCell()`; `.session-row-agent-running` in `controls/session-dropdown/row.css` | `isLive(row)` on each row | — |
+| Session row block and flag chip | `controls/session-dropdown/row.js`: `fillBlock()` draws the live row, `rowFlag()` hides the settled flag while live, `flagToggle()` refuses to dismiss a live row's flag | `isLive(row)` | — |
 | Progress bar above the composer | `web/chat/core/composer-progress.js` | follows the first `isLive` run | `PHASE`, plus its own detail |
 | Run poll rate | `web/chat/session/progress.js` | 3 s while any run `isLive`, else 15 s | — |
+
+### Stop button wiring
+
+The button is built by `controls/stop/stop.js`, placed in the composer's right zone by
+`web/chat/composer/composer.js` (layouts `idle` and `active`, from
+`config/web/chat/chat-footer.json`), disabled without `can_control` by
+`web/chat/session/access.js` `apply()`, and handled by the `.composer-btn-stop` click in
+`web/chat/session/session.js` (`onClick`, near line 322), which calls `stop()`. Its
+visibility comes only from `.session-live`.
 
 ### What the progress bar adds
 
