@@ -7326,7 +7326,8 @@ class Broker:
         if name=="build_work"and args.get("action") in {"retry_verified_failed_release","retry_packaging_release"}:
             return self.retry_verified_failed_release(request,args)
         if name=="build_work"and args.get("action")=="dependency_cache_status":
-            if set(args)!={"action"} or not self.administrator(trusted):raise PermissionError("Administrator dependency cache read required")
+            # The app adds request_id and the task to every build_work call.
+            if set(args)-{"action","request_id","task_id"} or not self.administrator(trusted):raise PermissionError("Administrator dependency cache read required")
             return self.package_cache.status()
         if name=="build_work"and args.get("action")=="prepare_dependency_cache":return self.prepare_dependency_cache(request,args)
         if name=="build_work"and args.get("action")=="prepare_ui_test_runtime":return self.provision_ui_test_runtime(request,args)

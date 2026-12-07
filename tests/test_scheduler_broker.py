@@ -816,6 +816,7 @@ class DependencyPreparationAccessTests(unittest.TestCase):
         self.broker.package_cache=SimpleNamespace(enabled=True,status=lambda:{"generation":3})
         self.as_app(True)
         self.assertEqual(self.call("build_work",{"action":"dependency_cache_status"})["generation"],3)
+        self.assertEqual(self.call("build_work",{"action":"dependency_cache_status","request_id":"app-read"})["generation"],3)
         self.as_app(False)
         with self.assertRaisesRegex(PermissionError,"Administrator dependency cache read"):
             self.call("build_work",{"action":"dependency_cache_status"})
