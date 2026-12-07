@@ -1252,21 +1252,22 @@ fn exchanges(items: &[Value]) -> Vec<(&Value, &Value)> {
 }
 
 /// Call-id prefix of the `load_skill` exchanges the host adds when a skill is loaded or
-/// changed on the ability page mid-chat (`loaded` with the text, `updated` with a diff).
+/// changed on the ability page mid-chat (`loaded` with the text, `updated` with a diff,
+/// `removed` with no text).
 /// A major reorder drops them: the rebuilt instructions carry the current texts.
 pub const SKILL_SYNC_PREFIX: &str = "skill_sync-";
 
 /// Whether a `load_skill` output still carries the skill text the model reads: the text,
-/// or (`updated`) a diff against the text it read earlier.
+/// (`updated`) a diff against the text it read earlier, or (`removed`) the ability page's
+/// notice that a skill no longer applies.
 fn skill_loaded(output: &Value) -> bool {
     output["output"]
         .as_str()
         .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .is_some_and(|result| {
-            matches!(
-                result["output"]["status"].as_str(),
-                Some("loaded" | "updated")
-            ) && result["output"]["text"].is_string()
+        .is_some_and(|result| match result["output"]["status"].as_str() {
+            Some("loaded" | "updated") => result["output"]["text"].is_string(),
+            Some("removed") => result["output"]["source"] == "ability_page",
+            _ => false,
         })
 }
 
@@ -1889,6 +1890,10 @@ mod tests {
         assert!(super::skill_loaded(&output("updated")));
         assert!(super::skill_loaded(&output("loaded")));
         assert!(!super::skill_loaded(&output("unloaded")));
+        let removed = json!({"type":"function_call_output","call_id":"c","output":
+            json!({"status":"success","output":{"status":"removed","source":"ability_page"}})
+                .to_string()});
+        assert!(super::skill_loaded(&removed));
     }
 
     /// A major reorder keeps only the blocks at the start and drops the server's notes rows;

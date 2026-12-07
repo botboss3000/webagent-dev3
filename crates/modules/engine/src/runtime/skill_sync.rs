@@ -4,13 +4,14 @@
 //! or last major reorder, so the provider's cached prefix stays valid. At the start of the
 //! next turn a skill newly loaded on the ability page joins the history as a `load_skill`
 //! exchange with its text, and a changed one as an `updated` exchange whose text is a diff
-//! against the text the model last read. A major reorder clears the state, and the next call
-//! freezes the current texts again.
+//! against the text the model last read. A skill switched off keeps its frozen text in the
+//! instructions and gets a `removed` exchange telling the model to stop following it. A major
+//! reorder clears the state, and the next call freezes the current texts again.
 use crate::context_compaction::SKILL_SYNC_PREFIX;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
-use webagent_capability_contracts::Guidance;
+use std::collections::{BTreeMap, BTreeSet};
+use webagent_capability_contracts::{Guidance, GuidanceKind};
 
 /// Store key of a session's frozen skill texts.
 pub fn key(session: &str) -> String {
@@ -23,6 +24,12 @@ pub struct State {
     pub prompt: BTreeMap<String, String>,
     /// The latest text the history gave the model for a skill (a later load or diff).
     pub delivered: BTreeMap<String, String>,
+    /// Frozen skill ids in instruction order, so a removed skill keeps its place.
+    #[serde(default)]
+    pub order: Vec<String>,
+    /// Skills the history has told the model are removed.
+    #[serde(default)]
+    pub removed: BTreeSet<String>,
 }
 
 /// Apply `state` to this step's guidance: prompt-mode skills keep their frozen text, and one
@@ -37,24 +44,28 @@ pub fn apply(
     stamp: &str,
 ) -> (Vec<Value>, bool) {
     let Some(frozen) = state else {
-        let prompt = guidance
-            .iter()
-            .filter(|block| block.natural)
-            .map(|block| (block.id.clone(), block.body.clone()))
-            .collect();
+        let natural = guidance.iter().filter(|block| block.natural);
         *state = Some(State {
-            prompt,
+            prompt: natural
+                .clone()
+                .map(|block| (block.id.clone(), block.body.clone()))
+                .collect(),
             delivered: BTreeMap::new(),
+            order: natural.map(|block| block.id.clone()).collect(),
+            removed: BTreeSet::new(),
         });
         return (Vec::new(), true);
     };
     let mut rows = Vec::new();
     if turn_start {
         for block in guidance.iter().filter(|block| block.natural) {
+            // A skill switched back on after its removal is read again in full.
+            let restored = frozen.removed.remove(&block.id);
             let seen = frozen
                 .delivered
                 .get(&block.id)
-                .or_else(|| frozen.prompt.get(&block.id));
+                .or_else(|| frozen.prompt.get(&block.id))
+                .filter(|_| !restored);
             let (status, text) = match seen {
                 Some(old) if *old == block.body => continue,
                 Some(old) => match diff(old, &block.body) {
@@ -69,6 +80,23 @@ pub fn apply(
                 .delivered
                 .insert(block.id.clone(), block.body.clone());
         }
+        let current = guidance
+            .iter()
+            .filter(|block| block.natural)
+            .map(|block| block.id.as_str())
+            .collect::<BTreeSet<_>>();
+        let gone = frozen
+            .prompt
+            .keys()
+            .chain(frozen.delivered.keys())
+            .filter(|id| !current.contains(id.as_str()) && !frozen.removed.contains(*id))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        for id in gone {
+            let call_id = format!("{SKILL_SYNC_PREFIX}{stamp}-{}", rows.len() / 2);
+            rows.extend(exchange(&id, "removed", String::new(), &call_id));
+            frozen.removed.insert(id);
+        }
     }
     guidance.retain_mut(|block| {
         if !block.natural {
@@ -82,8 +110,51 @@ pub fn apply(
             None => false,
         }
     });
+    // A frozen skill no longer offered keeps its text and place until the next major reorder.
+    let rank = |id: &str| frozen.order.iter().position(|known| known == id);
+    for id in &frozen.order {
+        if guidance
+            .iter()
+            .any(|block| block.natural && block.id == *id)
+        {
+            continue;
+        }
+        let (Some(text), Some(own)) = (frozen.prompt.get(id), rank(id)) else {
+            continue;
+        };
+        let at = guidance
+            .iter()
+            .position(|block| block.natural && rank(&block.id).is_some_and(|other| other > own))
+            .or_else(|| {
+                guidance
+                    .iter()
+                    .rposition(|block| block.natural)
+                    .map(|last| last + 1)
+            })
+            .unwrap_or(guidance.len());
+        guidance.insert(
+            at,
+            Guidance {
+                id: id.clone(),
+                kind: kind_of(id),
+                body: text.clone(),
+                selected: false,
+                natural: true,
+            },
+        );
+    }
     let changed = !rows.is_empty();
     (rows, changed)
+}
+
+/// The guidance kind named by a skill id's first part (`tool:ability:skill`).
+fn kind_of(id: &str) -> GuidanceKind {
+    match id.split(':').next() {
+        Some("ability") => GuidanceKind::Ability,
+        Some("selectable") => GuidanceKind::Selectable,
+        Some("own") => GuidanceKind::Own,
+        _ => GuidanceKind::Tool,
+    }
 }
 
 /// A `load_skill` call and its result, shaped like the model's own call.
@@ -92,16 +163,25 @@ fn exchange(id: &str, status: &str, text: String, call_id: &str) -> [Value; 2] {
     let kind = parts.next().unwrap_or_default();
     let ability = parts.next().unwrap_or_default();
     let skill = parts.next().unwrap_or(ability);
-    let message = if status == "updated" {
-        "This skill changed on the ability page. text is a diff against the earlier text of \
-         this skill in this conversation: lines starting - were removed, + were added; apply it \
-         to read the current version."
-    } else {
-        "Loaded on the ability page for this conversation; its text follows."
+    let message = match status {
+        "updated" => {
+            "This skill changed on the ability page. text is a diff against the earlier text of \
+             this skill in this conversation: lines starting - were removed, + were added; apply \
+             it to read the current version."
+        }
+        "removed" => {
+            "This skill was switched off on the ability page. It no longer applies: stop \
+             following it, even where its text still appears earlier in this conversation."
+        }
+        _ => "Loaded on the ability page for this conversation; its text follows.",
     };
     let arguments = json!({"ability_id":ability,"kind":kind,"skill_id":skill}).to_string();
-    let output = json!({"status":"success","output":{"status":status,"ability_id":ability,
-        "kind":kind,"skill_id":skill,"source":"ability_page","message":message,"text":text}});
+    let mut result = json!({"status":status,"ability_id":ability,"kind":kind,"skill_id":skill,
+        "source":"ability_page","message":message});
+    if status != "removed" {
+        result["text"] = json!(text);
+    }
+    let output = json!({"status":"success","output":result});
     [
         json!({"type":"function_call","call_id":call_id,"name":"load_skill","arguments":arguments}),
         json!({"type":"function_call_output","call_id":call_id,"output":output.to_string()}),
@@ -254,7 +334,10 @@ mod tests {
         assert_eq!(guidance.len(), 1);
         assert_eq!(guidance[0].body, long("old"));
         // Unchanged since: nothing more.
-        let mut guidance = vec![block("tool:a:x", &long("new"), true)];
+        let mut guidance = vec![
+            block("tool:a:x", &long("new"), true),
+            block("selectable:a:z", "Z", true),
+        ];
         assert!(apply(&mut guidance, &mut state, true, "r3").0.is_empty());
     }
 
@@ -273,6 +356,40 @@ mod tests {
         assert!(rows.is_empty() && !changed);
         assert_eq!(guidance.len(), 1);
         assert_eq!(guidance[0].body, "X");
+    }
+
+    /// A skill switched off keeps its frozen text and place in the instructions, and the
+    /// history says once that it no longer applies; switched back on, it is read again.
+    #[test]
+    fn removed_skills_stay_in_the_instructions_and_are_announced_once() {
+        let mut state = None;
+        let all = || {
+            vec![
+                block("tool:a:x", "X", true),
+                block("tool:a:y", "Y", true),
+                block("tool:a:z", "Z", true),
+            ]
+        };
+        apply(&mut all(), &mut state, true, "r1");
+        let mut guidance = vec![block("tool:a:x", "X", true), block("tool:a:z", "Z", true)];
+        let (rows, changed) = apply(&mut guidance, &mut state, true, "r2");
+        assert!(changed);
+        assert_eq!(rows.len(), 2);
+        let result = serde_json::from_str::<Value>(rows[1]["output"].as_str().unwrap()).unwrap();
+        assert_eq!(result["output"]["status"], "removed");
+        assert_eq!(result["output"]["skill_id"], "y");
+        assert!(result["output"]["text"].is_null());
+        let ids = guidance.iter().map(|b| b.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(ids, ["tool:a:x", "tool:a:y", "tool:a:z"]);
+        assert_eq!(guidance[1].body, "Y");
+        // Announced once.
+        let mut guidance = vec![block("tool:a:x", "X", true), block("tool:a:z", "Z", true)];
+        assert!(apply(&mut guidance, &mut state, true, "r3").0.is_empty());
+        // Back on: loaded again in full.
+        let (rows, _) = apply(&mut all(), &mut state, true, "r4");
+        let result = serde_json::from_str::<Value>(rows[1]["output"].as_str().unwrap()).unwrap();
+        assert_eq!(result["output"]["status"], "loaded");
+        assert_eq!(result["output"]["text"], "Y");
     }
 
     #[test]
