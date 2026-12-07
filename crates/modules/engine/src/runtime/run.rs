@@ -855,6 +855,19 @@ impl<
             Ok(None)
         }
     }
+    /// After a fold on a bridge that keeps no checkpoint session, the next call's harness
+    /// session starts fresh: record the cache as lost (`fold`) so that call does the major
+    /// reorder. The fold has just happened, so the loss asks for no second one.
+    fn mark_fold_cache_loss(run: &mut Value, selection: &provider::ProviderSelection) {
+        if run["cache_lost"].is_null()
+            && super::cache_estimate::fold_loses_cache(
+                selection.provider.is_bridge(),
+                selection.provider.bridge_checkpoints(),
+            )
+        {
+            run["cache_lost"] = json!({"reason":"fold","fold":false});
+        }
+    }
     /// Ask for a published reply's status (flag and note) outside the run: never part of the
     /// run, its history or the reply. A model the app calls directly repeats the final
     /// request plus the reply (provider cache); a bridge that can fork answers from a
@@ -3202,6 +3215,34 @@ impl<
                         return Ok(());
                     }
                 }
+                // ABILITY-PAGE SKILLS: the instructions keep each prompt-mode skill's text as
+                // frozen at the session's first call or last major reorder, so the cache holds;
+                // at a turn's start a skill loaded or changed since joins the history instead.
+                let sync_key = super::skill_sync::key(&sid);
+                let mut sync_state = app
+                    .store
+                    .get(&sync_key)
+                    .await?
+                    .and_then(|value| serde_json::from_value(value).ok());
+                let turn_start = run["turns"].as_u64() == Some(0) && run["compaction_only"] != true;
+                let stamp = format!("{id}-{}", run["input"].as_array().map_or(0, Vec::len));
+                let (sync_rows, sync_changed) = super::skill_sync::apply(
+                    &mut guidance_blocks,
+                    &mut sync_state,
+                    turn_start,
+                    &stamp,
+                );
+                if sync_changed {
+                    app.store
+                        .put(&sync_key, &serde_json::to_value(&sync_state)?)
+                        .await?;
+                }
+                if !sync_rows.is_empty() {
+                    if let Some(input) = run["input"].as_array_mut() {
+                        input.extend(sync_rows);
+                    }
+                    app.save(&mut run).await?;
+                }
                 // A loaded skill's text is its load_skill result; it joins the skills only
                 // once compaction has taken that result out of the history.
                 let in_history = skills_in_history(&run["input"]);
@@ -3892,6 +3933,7 @@ impl<
                             );
                             Self::ledger_turn(&app, &access, &run).await;
                             run["input"] = json!(compacted);
+                            Self::mark_fold_cache_loss(&mut run, &selection);
                             run["tool_result_projection"]["rebase"] = json!(true);
                             context_accounting.reset();
                             run["compactions"] =
@@ -4538,6 +4580,7 @@ impl<
                         run["cache_lost"]["fold"] = json!(false);
                     }
                     run["input"] = json!(compacted);
+                    Self::mark_fold_cache_loss(&mut run, &selection);
                     run["tool_result_projection"]["rebase"] = json!(true);
                     context_accounting.reset();
                     run["compactions"] = json!(run["compactions"].as_u64().unwrap_or(0) + 1);
@@ -4920,6 +4963,10 @@ impl<
                     run["tool_result_projection"]["rebase"] = json!(true);
                     run["cache_lost"] = Value::Null;
                     context_accounting.reset();
+                    // The rebuilt instructions carry the current skill texts: freeze them anew.
+                    app.store
+                        .put(&super::skill_sync::key(&sid), &Value::Null)
+                        .await?;
                     super::cache_estimate::log_reorder(&sid, &id, &reason);
                     // No cache is left to lose, so a run on an alias tries its first model again;
                     // a switch has just moved the run to the model it is on.

@@ -221,6 +221,12 @@ pub fn history_change(stored: &Value, bridge: bool, session_copy: bool) -> Optio
     (!carries).then_some(Warmth::Lost(change))
 }
 
+/// A fold on a bridge whose client keeps no checkpoint session (`bridge_checkpoints`) starts
+/// a fresh harness session, so nothing cached is left: the next call does the major reorder.
+pub fn fold_loses_cache(bridge: bool, checkpoints: bool) -> bool {
+    bridge && !checkpoints
+}
+
 /// For a session with no stored last call (a chat older than that record): the cache is gone
 /// when its other runs' last activity (Unix seconds) is older than the cache timeout.
 pub fn stored_idle(last_at: Option<i64>, now: u64, timeout: Duration) -> Option<&'static str> {
@@ -404,6 +410,14 @@ mod tests {
             .map(|text| json!({"role":"user","content":text}))
             .collect();
         Fingerprint::of(&[json!({"name":"file_read"})], instructions, &input)
+    }
+
+    /// Only a bridge without checkpoint sessions loses its cache to a fold.
+    #[test]
+    fn a_fold_loses_the_cache_only_on_a_bridge_without_checkpoints() {
+        assert!(super::fold_loses_cache(true, false));
+        assert!(!super::fold_loses_cache(true, true));
+        assert!(!super::fold_loses_cache(false, false));
     }
 
     #[test]

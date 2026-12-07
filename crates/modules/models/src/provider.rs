@@ -67,6 +67,12 @@ impl ProviderId {
             Self::ClaudeBridge | Self::OpencodeBridge | Self::CodexBridge
         )
     }
+    /// Bridges whose client keeps checkpoint sessions across folds (Claude Code, OpenCode):
+    /// after a fold the chat's next harness session forks a checkpoint holding the earlier
+    /// summary blocks. Every other bridge starts a fresh harness session after a fold.
+    pub fn bridge_checkpoints(self) -> bool {
+        matches!(self, Self::ClaudeBridge | Self::OpencodeBridge)
+    }
     /// Bridges whose client continues a fork as a copy of the original chat's harness session
     /// (Claude Code copies its session file, Codex forks the thread), so a fork from the newest
     /// reply keeps the cache. OpenCode forks only for summaries; a chat fork starts fresh.

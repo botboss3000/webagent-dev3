@@ -1251,13 +1251,22 @@ fn exchanges(items: &[Value]) -> Vec<(&Value, &Value)> {
         .collect()
 }
 
-/// Whether a `load_skill` output still carries the skill text the model reads.
+/// Call-id prefix of the `load_skill` exchanges the host adds when a skill is loaded or
+/// changed on the ability page mid-chat (`loaded` with the text, `updated` with a diff).
+/// A major reorder drops them: the rebuilt instructions carry the current texts.
+pub const SKILL_SYNC_PREFIX: &str = "skill_sync-";
+
+/// Whether a `load_skill` output still carries the skill text the model reads: the text,
+/// or (`updated`) a diff against the text it read earlier.
 fn skill_loaded(output: &Value) -> bool {
     output["output"]
         .as_str()
         .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
         .is_some_and(|result| {
-            result["output"]["status"] == "loaded" && result["output"]["text"].is_string()
+            matches!(
+                result["output"]["status"].as_str(),
+                Some("loaded" | "updated")
+            ) && result["output"]["text"].is_string()
         })
 }
 
@@ -1382,7 +1391,9 @@ fn retained_rows(range: &[Value], tail: &[Value]) -> (Vec<Value>, Vec<Value>) {
 /// Major reorder, once the provider cache is gone (idle past the cache timeout, or changed
 /// tool definitions): the retained rows kept ahead of each summary block leave the history,
 /// so their skills join the instructions and the Main Notes snapshot is rebuilt, and so do
-/// the server's Main Notes change rows, which the rebuilt snapshot already holds. Blocks
+/// the server's Main Notes change rows, which the rebuilt snapshot already holds, and the
+/// host's ability-page skill exchanges (`SKILL_SYNC_PREFIX`), whose current texts join the
+/// rebuilt instructions. Blocks
 /// keep their order and the rest of the history stays word for word; a mode no longer shown
 /// is added again at the end by the host.
 pub fn reorder(input: &[Value], config: &Config) -> Vec<Value> {
@@ -1398,11 +1409,10 @@ pub fn reorder(input: &[Value], config: &Config) -> Vec<Value> {
     input[..start]
         .iter()
         .filter(|item| is_summary(item, config))
-        .chain(
-            input[start..]
-                .iter()
-                .filter(|item| !call_id(item).is_some_and(|id| server_notes.contains(id))),
-        )
+        .chain(input[start..].iter().filter(|item| {
+            !call_id(item)
+                .is_some_and(|id| server_notes.contains(id) || id.starts_with(SKILL_SYNC_PREFIX))
+        }))
         .cloned()
         .collect()
 }
@@ -1869,6 +1879,18 @@ mod tests {
         assert_eq!(super::leading_blocks(&once, &config), 5);
     }
 
+    /// An ability-page diff (`updated`) is kept ahead of a block like a loaded skill.
+    #[test]
+    fn updated_skill_exchanges_count_as_loaded_skills() {
+        let output = |status: &str| {
+            json!({"type":"function_call_output","call_id":"c","output":
+                json!({"status":"success","output":{"status":status,"text":"@@"}}).to_string()})
+        };
+        assert!(super::skill_loaded(&output("updated")));
+        assert!(super::skill_loaded(&output("loaded")));
+        assert!(!super::skill_loaded(&output("unloaded")));
+    }
+
     /// A major reorder keeps only the blocks at the start and drops the server's notes rows;
     /// the agent's own writes and skills in the verbatim tail stay where they are.
     #[test]
@@ -1890,6 +1912,7 @@ mod tests {
         input.extend(pair("main_notes_read-a", "main_notes_read"));
         input.extend(pair("w", "main_notes_write"));
         input.extend(pair("s2", "load_skill"));
+        input.extend(pair("skill_sync-r-0", "load_skill"));
         let reordered = super::reorder(&input, &config);
         let ids: Vec<_> = reordered
             .iter()

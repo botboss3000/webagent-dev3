@@ -41,6 +41,7 @@ pub mod run;
 pub mod scheduler;
 pub mod scope;
 pub mod shadow_sampling;
+pub mod skill_sync;
 pub mod step_counters;
 pub mod watchdog;
 
