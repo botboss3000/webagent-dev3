@@ -287,3 +287,14 @@ test('chat bubbles strip style attributes from agent Markdown',async t=>{
  await p.locator('#messages .bubble').waitFor({state:'attached'});
  assert.equal(await p.locator('#messages .bubble [style]').count(),0);
 });
+
+test('the newest group glimmers exactly while the session is live (.session-live, chat:session-live)',async t=>{
+ const p=await fixture(t);
+ const group=p.locator('.v2-activity-group');await group.waitFor();
+ const glimmer=()=>group.first().evaluate(n=>n.classList.contains('v2-activity-group-glimmer'));
+ assert.equal(await glimmer(),false,'an idle session does not glimmer');
+ await p.evaluate(()=>{document.body.classList.add('session-live');document.dispatchEvent(new CustomEvent('chat:session-live',{detail:{live:true}}));});
+ assert.equal(await glimmer(),true,'a live session glimmers at once');
+ await p.evaluate(()=>{document.body.classList.remove('session-live');document.dispatchEvent(new CustomEvent('chat:session-live',{detail:{live:false}}));});
+ assert.equal(await glimmer(),false,'the glimmer stops when the session settles');
+});

@@ -3,6 +3,7 @@
 // V2 centered progress control adapted to V3 snapshots. Never publishes chat.
 import {activityRows,watchActivity} from './activity.js';
 import {createTranscriptRow,patchTranscriptRow} from '../elements/mini-transcript/rows.js';
+import {isLive} from '../controls/session-dropdown/row.js';
 // Mount the profile-positioned progress control; its activity details are read-only.
 export function mountComposerProgress({root,getProfile,isAdmin}) {
   const host=root.querySelector('#chat-above-pill');
@@ -61,7 +62,7 @@ export function mountComposerProgress({root,getProfile,isAdmin}) {
     const last=runRows.at(-1);
     const retrying=run?.status==='queued'&&last?.retry?(last.autoResume?'Recovering…':'Retrying connection…'):'';
     const compacting=compaction?compaction.events.length===1:run?.phase==='compacting';
-    const phase={queued:'Queued…',waiting_approval:'Waiting for approval…',waiting_gate:'Checking response…',waiting_external:'Waiting for build…',running:'Working…'};
+    const phase={queued:'Queued…',waiting_approval:'Waiting for approval…',waiting_gate:'Checking response…',waiting_external:'Waiting for build…',running:'Working…',recovery:'Recovering…',ready:'Starting…',resuming:'Resuming…'};
     setLabel(held?.label||optimistic||(run?(retrying||run.status!=='running'?retrying||phase[run.status]:compacting?'Compacting…':pending?'Calling '+pending.events[0].payload.tool+'…':'Working…'):''));
   }
   // Invalidate stale callbacks, stop the prior watch, and clear session-specific progress state.
@@ -82,8 +83,8 @@ export function mountComposerProgress({root,getProfile,isAdmin}) {
       onError:error=>{if(epoch!==generation)return;if([401,403,404].includes(error.status)){events=[];panel.replaceChildren();close();details();}}
     });
   }
-  // Select this session's active run and refresh details from its latest run snapshot.
-  function update(runs){const next=runs.filter(r=>!r.session_id||r.session_id===session).find(r=>!r.parked&&['queued','running','waiting_approval','waiting_gate','waiting_external'].includes(r.status));
+  // Select this session's live run (isLive, the session list's signal) and refresh details from its latest snapshot.
+  function update(runs){const next=runs.filter(r=>!r.session_id||r.session_id===session).find(r=>!r.parked&&isLive({run_status:r.status}));
     // A stopped note stays until a different run starts; the stopped run's late snapshots are ignored.
     if(held&&(!next||next.id===held.run)){run=null;optimistic='';close();details();return;}
     held=null;if(next?.id!==run?.id)close();run=next||null;optimistic='';watchRun(run?.id||null);details();}

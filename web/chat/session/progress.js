@@ -6,10 +6,10 @@
 import { mountComposerProgress } from '../core/composer-progress.js';
 import { createChatElements } from '../elements/index.js';
 import { idlePaused } from '../core/idle-pause.js';
+import { isLive } from '../controls/session-dropdown/row.js';
 
 // Run states as the activity view names them (the old panel's paintActivity mapping).
 const STATE = { completed: 'completed', failed: 'failed', stopped: 'cancelled', waiting_approval: 'running', waiting_gate: 'finalizing' };
-const BUSY = ['queued', 'running', 'waiting_approval', 'waiting_gate', 'waiting_external'];
 // The old footer profile the progress control reads: the activity control centred above the pill.
 const PROFILE = { idle_footer: { above_pill: { rows: [{ center: ['activity'] }] } } };
 
@@ -52,7 +52,7 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
   progress.open(sessionId);
 
   let timer = 0, stopped = false;
-  const busy = () => latest.some((run) => BUSY.includes(run.status));
+  const busy = () => latest.some((run) => isLive({ run_status: run.status }));
   const schedule = () => {
     clearTimeout(timer);
     if (!stopped) timer = setTimeout(poll, busy() ? 3000 : 15000);
