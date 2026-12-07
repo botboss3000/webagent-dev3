@@ -147,14 +147,18 @@ which answers only uid 1100 (the app). The sidebar can step up from the checkout
   asks in the shell.
 - At most 4 per administrator; they survive a page reload and close when the grant ends, after 30
   idle minutes, or on request. Opening and closing are logged; input and output are not.
+- The service ignores SIGCHLD; each shell restores the default before it starts, otherwise
+  programs that wait for their children fail (apt reported "dpkg-preconfigure ... wasn't there").
+  Fixed 2026-12-07, commit `05985ab`, test `test_shells_can_wait_for_their_children_while_the_service_ignores_sigchld`.
+  Restarting the file service (`supervisor_update`) closes open terminals.
 
 ### What this access means
 
 While either grant is live, the administrator in the browser can do anything `ar` can, and root
 through sudo: edit the live checkout by its real path from a terminal (bypassing broker tasks),
 install packages, change `/etc`. This is the accepted risk in security spec section 6 (FILES-1,
-FILES-3). Changes made this way have no automatic undo; `/etc` changes are traceable only once
-etckeeper is installed (section 5), and package changes through `/var/log/apt/history.log`.
+FILES-3). Changes made this way have no automatic undo; `/etc` changes are recorded by etckeeper
+(section 5), and package changes through `/var/log/apt/history.log`.
 Use host_admin requests where one exists (exact undo, recorded decision) and the terminal for
 what they cannot do.
 
@@ -220,11 +224,13 @@ member refused) and `tests/test_scheduler_package_cache.py` `RefreshLimitTests`.
 | `/etc/webagent/*` files | helper snapshot per `file_write` | `host_revert` (exact) |
 | Dependency bases | old generations until cleanup | not needed: new bases only add |
 | Host packages (Ubuntu) | `/var/log/apt/history.log`; package list saved by `packages_upgrade` | operator by hand (apt downgrade) |
-| Rest of `/etc`, systemd units | none (etckeeper planned) | operator by hand |
+| `/etc` (all of it, incl. systemd units under `/etc/systemd`) | Git via etckeeper since 2026-12-07: a commit before and after every apt run and a daily commit of other changes | operator: `sudo git -C /etc log`, `diff`, revert with Git |
 | Whole disk | none: ext4 on LVM with 0 free in `ubuntu-vg`, no snapshots | — |
 
-Planned: etckeeper, which keeps `/etc` in Git and commits before and after every apt run, so
-`packages_upgrade` and manual changes leave a diff that can be reverted.
+etckeeper (installed 2026-12-07, first commit `eafe752`, `etckeeper.timer` enabled) keeps `/etc`
+in a Git repository at `/etc/.git`, readable by root only. It records configuration only: package
+versions still need an apt downgrade, and nothing outside `/etc` is covered. Undo is manual (an
+operator with root reverts with Git); no service reverts `/etc` automatically.
 
 ## 6. Relation to `docs/security-spec.md`
 

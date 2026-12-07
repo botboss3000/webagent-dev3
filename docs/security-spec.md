@@ -354,7 +354,8 @@ step 1 (the approval floor), embed-and-capacity step 1, sharing step 1, then the
   is refused while the bases are under a day old. No approval prompt for administrators: the
   release that consumes new bases still runs the full suite (BUILD-8 is not yet a gate). Checkout
   Git, capacity and sidekick actions stay operator-only (BUILD-10, HOST-7). Host history: `/etc`
-  has no version history and the root LVM volume group has no free space for snapshots; etckeeper
-  is planned for `/etc`, and `packages_upgrade` keeps its saved package list as the only undo.
+  is tracked by etckeeper (installed the same day, see `docs/host-administrator.md` section 5); the
+  root LVM volume group has no free space for snapshots, and `packages_upgrade` keeps its saved
+  package list as the only undo for package versions.
 
 Index: docs/index.md — update this doc's row there whenever you change it.
