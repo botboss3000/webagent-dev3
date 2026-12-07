@@ -39,8 +39,9 @@ Release lane, Pitfalls.
 | [deferred-features](deferred-features.md) | Per-tool `tool.json` publish hints; unused web module finder | feature | deferred |
 | [broker-release-reporting](broker-release-reporting.md) | No check against live source (4 of 5 items done) | workflow friction | open |
 | [browser-control-friction](browser-control-friction.md) | App address missing from guidance; `emulate`/`viewport` confusion; admin after `test_login` | guidance gap, bug | open |
-| [broker-and-ui-test-friction](broker-and-ui-test-friction.md) | `finish` refuses `summary`; brittle scroll-anchor test stand-in | workflow friction, flaky | open |
+| [broker-and-ui-test-friction](broker-and-ui-test-friction.md) | `finish` refuses `summary`; brittle scroll-anchor test stand-in; `check`/`finish` argument refusals | workflow friction, flaky | open |
 | [stale-base-and-closed-gallery](stale-base-and-closed-gallery.md) | Broker task base behind a release without warning; agent browser cannot open the Components page | workflow friction, verification gap | open |
+| [phone-view-swipe](phone-view-swipe.md) | Swipe test; follow-finger switch; breakpoint mismatch; main page kept across resize and sidebar links | verification gap, UX, bug | open |
 
 ## Archive
 

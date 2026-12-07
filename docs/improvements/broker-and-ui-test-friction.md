@@ -44,4 +44,22 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 - **Pitfalls:** defaults must not hide real assertions: tests that check positions
   still set their own rects.
 
+## 3. `build_work check` and `finish` argument refusals (seen again 2026-12-07)
+
+- **Status:** open
+- **Category:** tool refusal / guidance
+- **Symptom:** in session "Mobile Swipe Navigation and URLs" (task
+  `phone-chat-swipe-back-main`) `check` without `expected_inputs_sha256` was refused
+  ("Bounded task Cargo request required…"), and `finish` with `acceptance` was refused
+  ("unsupported build_work argument for action finish: acceptance"). Each cost a retry,
+  and the agent had already told the user the step had started.
+- **Evidence:** `acceptance` is in the shared `build_work` schema; the Codebase Admin
+  guidance says "prove a change with checks on the same unchanged input digest" but no
+  loaded guidance says `check` itself requires the digest.
+- **Proposed fix:** the `build_work` skill's quick table lists the exact required
+  arguments for `check` and `finish`; the `check` refusal drops the "Cargo" wording
+  (it also covers `ui_test`) and names the digest from the latest write; extends item 1.
+- **Acceptance:** a fresh agent's first `check` and `finish` calls succeed.
+- **Release lane:** skill and `tool.json` hints (live files).
+
 Back to the [improvements list](README.md).
