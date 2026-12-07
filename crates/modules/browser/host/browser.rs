@@ -672,6 +672,13 @@ pub(crate) async fn test_persona_sign_in(
         .as_str()
         .ok_or_else(|| anyhow!("Test account unavailable"))?
         .to_owned();
+    // A test account works on its own test agent, never a real person's agent; the anonymous
+    // tier's fresh guest cannot own agents.
+    let agent = if role == Role::Guest {
+        None
+    } else {
+        Some(crate::agents_api::ensure_test_agent(app, &user).await?)
+    };
     let limits = webagent_accounts::TestAccountLimits::live();
     let _guard = app.gate.lock().await;
     end_persona(app, sid).await?;
@@ -698,6 +705,7 @@ pub(crate) async fn test_persona_sign_in(
         "signed_in_as": account["username"],
         "user_id": user,
         "tier": tier,
+        "test_agent_id": agent,
         "expires_at": session.expires,
         "browser": "Browser Control navigations to the app now open it as this test account until this turn ends, the browser leaves the app, or the sign-in expires. The sign-in itself is never shown."
     }))
@@ -1046,7 +1054,16 @@ async fn execute_server(
             None => json!("active"),
         },
     };
-    let authority = server_authority(&host, app, call.sid, call.run_id, args).await?;
+    // A lapsed test sign-in is refused with its reason as the call's result, so the agent
+    // sees why (an error here would surface only as a generic tool failure).
+    let authority = match server_authority(&host, app, call.sid, call.run_id, args).await {
+        Ok(authority) => authority,
+        Err(error) if test_sign_in != "none" => {
+            return Ok(json!({"status":"error","error_kind":"test_sign_in_ended",
+                "output":format!("{error:#}"),"test_sign_in":test_sign_in}));
+        }
+        Err(error) => return Err(error),
+    };
     // Signed out, the caller's own vault values and saved sign-in go to the worker for this
     // call only; the model never sees them.
     let store = app.store.for_user(host.actor()).await?;

@@ -2403,3 +2403,31 @@ mod manager_disabled_prompt_tests {
         );
     }
 }
+
+/// Makes sure test account `user` owns its test agent (Diagnostics `test_login`), creating it
+/// through the ordinary agent creation as that account; returns the agent's id. A repeat call
+/// returns the same agent (the creation receipt is keyed by owner and request id). Callers pass
+/// only test accounts, so real people never get one.
+pub(crate) async fn ensure_test_agent(app: &App, user: &str) -> anyhow::Result<String> {
+    let identity = json!({"_user_id": user});
+    let bridge = super_bridge::Bridge {
+        app,
+        identity: &identity,
+    };
+    let service = webagent_agents::service::Service {
+        storage: &app.store,
+        access: &bridge,
+        effects: &bridge,
+        gate: app.gate.as_ref(),
+    };
+    let request = NewAgent {
+        client_request_id: "test-agent".into(),
+        name: "Test agent".into(),
+        description: Some("Test data for test_login checks; not a real agent".into()),
+    };
+    let created = service.create(&request, crate::now() as i64).await?;
+    created["id"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("Test agent unavailable"))
+}

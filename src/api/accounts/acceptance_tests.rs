@@ -848,6 +848,19 @@ async fn test_login_signs_the_browser_in_without_showing_the_cookie() {
             .unwrap();
     assert_eq!(output["user_id"], "test_free");
     assert_eq!(output["signed_in_as"], "test-free");
+    // The test account owns its own test agent, and a repeat sign-in reuses it.
+    let agent = output["test_agent_id"].as_str().unwrap().to_owned();
+    let owner: String = sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+        .bind(&agent)
+        .fetch_one(&app.store.app_pool)
+        .await
+        .unwrap();
+    assert_eq!(owner, "test_free");
+    let again =
+        crate::browser::test_persona_sign_in(&app, "admin", PERSONA_SID, PERSONA_RUN, "free")
+            .await
+            .unwrap();
+    assert_eq!(again["test_agent_id"], agent.as_str());
     let record = app
         .store
         .get(&format!("test_persona_browser:{PERSONA_SID}"))
