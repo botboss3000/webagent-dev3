@@ -66,7 +66,7 @@ function startServer(admin, missing = []) {
           version: 1,
           common: {
             surface: { background: 'transparent', border: 'none', radius: '0', shadow: 'none' },
-            column: { default_width_px: 380, min_width_px: 250, flex_basis: '45%', draggable: true },
+            column: { width: 400, unit: 'px', min_width_px: 250, draggable: true },
             divider: { hit_width_px: 14, grip_width_px: 2, grip_height_px: 36, grip_height_active_px: 56 },
             breakpoints: { mobile_px: 800, column_clamp_px: 514 },
           },
@@ -288,7 +288,11 @@ for (const viewport of VIEWPORTS) {
         const chatVar = await page.evaluate(() =>
           getComputedStyle(document.documentElement).getPropertyValue('--chat-panel-width').trim(),
         );
-        assert.equal(chatVar, '380px', 'the column width comes from the shell config');
+        if (viewport.name === 'desktop') {
+          assert.equal(chatVar, '400px', 'the column starting width comes from the shell config');
+        } else {
+          assert.match(chatVar, /^\d+(\.\d+)?(px|%)$/, 'the column width is a configured length');
+        }
 
         // The shell fills the viewport with no sideways overflow at either width.
         const overflow = await page.evaluate(

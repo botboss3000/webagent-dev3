@@ -89,24 +89,6 @@
     ]
    ]
   },
-  "app_ui.chat_panel.width": {
-   "phrases": [
-    [
-     "don't show the chat",
-     {
-      "width": 0,
-      "unit": "%"
-     }
-    ],
-    [
-     "hide the chat",
-     {
-      "width": 0,
-      "unit": "%"
-     }
-    ]
-   ]
-  },
   "app_ui.pull_to_refresh.start_zone_px": {
    "decrease": [
     "by accident",

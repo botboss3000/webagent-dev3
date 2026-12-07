@@ -667,7 +667,12 @@ async function boot() {
     refreshButton.hidden = !state.me?.is_admin;
     wireRefreshButton(refreshButton);
   }
-  installPullToRefresh();
+  // The pull's start band comes from app-settings ui.pull_to_refresh.start_zone_px.
+  const uiConfig = await fetch('/api/v3/auth/ui-config', { credentials: 'same-origin' })
+    .then((response) => (response.ok ? response.json() : null))
+    .catch(() => null);
+  const startZone = uiConfig?.app_ui?.pull_to_refresh?.start_zone_px;
+  installPullToRefresh(Number.isFinite(startZone) ? { startZone } : {});
 
   await renderRoute();
   // The first page has drawn: lift the boot curtain (web/boot/boot.js).
@@ -710,12 +715,20 @@ function chatShellProfile(config, mount) {
   return narrow && desktop.narrow_follows_mobile === true ? mobile : desktop;
 }
 
+/* Reads the column's starting width (width + unit px or %, 45% when unset); zero hides the chat at boot. */
+function chatStartWidth(column) {
+  const raw = Number(column.width);
+  const unit = column.unit === 'px' ? 'px' : '%';
+  const width = Number.isFinite(raw) && raw >= 0 ? (unit === '%' ? Math.min(raw, 100) : raw) : 45;
+  return { width, unit, css: `${width}${unit}` };
+}
+
 /* Writes the active profile's geometry onto the document as CSS variables. */
 function applyChatShellProfile(profile) {
   const style = document.documentElement.style;
   const column = profile.column || {};
   const divider = profile.divider || {};
-  style.setProperty('--chat-panel-width', `${column.default_width_px ?? 380}px`);
+  style.setProperty('--chat-panel-width', chatStartWidth(column).css);
   style.setProperty('--chat-panel-min-width', `${column.min_width_px ?? 250}px`);
   style.setProperty('--chat-divider-hit-width', `${divider.hit_width_px ?? 14}px`);
   style.setProperty('--chat-divider-grip-width', `${divider.grip_width_px ?? 2}px`);
@@ -731,6 +744,12 @@ async function mountChatColumn(config) {
   if (!host) return;
   const profile = applyChatShellProfile(chatShellProfile(config, 'column'));
   if (profile.chat_is !== 'column') return;
+  if (chatStartWidth(profile.column || {}).width === 0) {
+    host.hidden = true;
+    const divider = document.getElementById('chat-divider');
+    if (divider) divider.hidden = true;
+    return;
+  }
   const narrow = window.matchMedia('(max-width: 800px)').matches;
   // The panel frame paints from the same surface block as every other configured element.
   const { paintSurface } = await import('../components/appearance/appearance.js');
@@ -761,7 +780,9 @@ async function mountChatColumn(config) {
   };
 
   divider.setAttribute('aria-valuemin', String(min));
-  divider.setAttribute('aria-valuenow', String(current()));
+  // The starting width is clamped once to the stage like a drag, so both panels stay usable.
+  const start = chatStartWidth(column);
+  apply(start.unit === '%' ? (stage.getBoundingClientRect().width * start.width) / 100 : start.width);
 
   let dragging = false;
   divider.addEventListener('pointerdown', (event) => {

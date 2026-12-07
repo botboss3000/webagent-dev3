@@ -23,47 +23,8 @@ pub fn pull_refresh_start_zone(settings: &Value) -> Result<f64> {
     }
 }
 
-/// Presentation-only boot geometry; no private app-settings siblings enter the UI response.
-pub fn chat_panel(settings: &Value) -> Result<Value> {
-    let Some(panel) = settings.get("ui").and_then(|ui| ui.get("chat_panel")) else {
-        return Ok(json!({"width":45.0,"unit":"%"}));
-    };
-    let width = panel
-        .get("width")
-        .and_then(Value::as_f64)
-        .filter(|n| n.is_finite() && *n >= 0.0)
-        .ok_or_else(|| anyhow!("Chat panel width must be a nonnegative number"))?;
-    let unit = panel
-        .get("unit")
-        .and_then(Value::as_str)
-        .filter(|unit| matches!(*unit, "px" | "%"))
-        .ok_or_else(|| anyhow!("Chat panel unit must be px or %"))?;
-    if unit == "%" && width > 100.0 {
-        return Err(anyhow!("Chat panel percentage cannot exceed 100"));
-    }
-    Ok(json!({"width":width,"unit":unit}))
-}
-
-/// Mobile edge-to-edge switch; the inset shell remains the default.
-pub fn mobile_full_height(settings: &Value) -> Result<bool> {
-    let Some(mode) = settings.get("ui").and_then(|ui| ui.get("mobile_mode")) else {
-        return Ok(false);
-    };
-    if !mode.is_object() {
-        return Err(anyhow!("Invalid mobile mode settings"));
-    }
-    match mode.get("full_height") {
-        None => Ok(false),
-        Some(value) => value
-            .as_bool()
-            .ok_or_else(|| anyhow!("Mobile mode full_height must be a boolean")),
-    }
-}
-
 pub fn validate_app_settings(settings: &Value) -> Result<()> {
-    chat_panel(settings)?;
     pull_refresh_start_zone(settings)?;
-    mobile_full_height(settings)?;
     crate::feedback::settings(settings)?;
     if let Some(dev) = settings.get("development") {
         if !dev.is_object() || dev.get("live_ui_editing").is_some_and(|v| !v.is_boolean()) {
@@ -105,12 +66,10 @@ pub fn live_root(settings: &Path, root: &Path) -> Option<PathBuf> {
 pub fn app_ui(settings: &Path) -> Result<Value, anyhow::Error> {
     let settings = app_settings(settings)?;
     let start_zone_px = pull_refresh_start_zone(&settings)?;
-    let panel = chat_panel(&settings)?;
-    let full_height = mobile_full_height(&settings)?;
     // Only the switch reaches the UI; the relay address stays server-side.
     let feedback = crate::feedback::settings(&settings)?.enabled;
     Ok(
-        json!({"app_ui":{"chat_panel":panel,"pull_to_refresh":{"start_zone_px":start_zone_px},"mobile_mode":{"full_height":full_height},"feedback":{"enabled":feedback}}}),
+        json!({"app_ui":{"pull_to_refresh":{"start_zone_px":start_zone_px},"feedback":{"enabled":feedback}}}),
     )
 }
 #[cfg(test)]
@@ -131,21 +90,6 @@ mod tests {
         }
     }
     #[test]
-    fn mobile_full_height_defaults_and_validation_belong_to_webapp() {
-        assert!(!mobile_full_height(&json!({})).unwrap());
-        assert!(mobile_full_height(&json!({"ui":{"mobile_mode":{"full_height":true}}})).unwrap());
-        for settings in [
-            json!({"ui":{"mobile_mode":false}}),
-            json!({"ui":{"mobile_mode":[]}}),
-            json!({"ui":{"mobile_mode":{"full_height":"yes"}}}),
-            json!({"ui":{"mobile_mode":{"full_height":1}}}),
-            json!({"ui":{"mobile_mode":{"full_height":null}}}),
-        ] {
-            assert!(mobile_full_height(&settings).is_err());
-            assert!(validate_app_settings(&settings).is_err());
-        }
-    }
-    #[test]
     fn app_ui_needs_only_the_settings_file_and_projects_no_chat_presentation() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("app-settings.json");
@@ -161,48 +105,11 @@ mod tests {
         );
         assert_eq!(
             result["app_ui"],
-            json!({"chat_panel":{"width":45.0,"unit":"%"},"pull_to_refresh":{"start_zone_px":12.5},"mobile_mode":{"full_height":false},"feedback":{"enabled":false}})
+            json!({"pull_to_refresh":{"start_zone_px":12.5},"feedback":{"enabled":false}})
         );
         assert!(!result.to_string().contains("private"));
         std::fs::write(&path, "{").unwrap();
         assert!(app_ui(&path).is_err());
-    }
-    #[test]
-    fn chat_boot_geometry_is_validated_and_reloaded() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir(root.path().join("config")).unwrap();
-        let path = root.path().join("config/app-settings.json");
-        for (width, unit) in [
-            (420.0, "px"),
-            (30.0, "%"),
-            (0.0, "px"),
-            (0.0, "%"),
-            (100.0, "%"),
-        ] {
-            let panel = json!({"width":width,"unit":unit,"private":"never project"});
-            let settings = json!({"ui":{"chat_panel":panel},"private":"never project"});
-            validate_app_settings(&settings).unwrap();
-            std::fs::write(&path, settings.to_string()).unwrap();
-            let result = app_ui(&path).unwrap();
-            assert_eq!(
-                result["app_ui"]["chat_panel"],
-                json!({"width":width,"unit":unit})
-            );
-            assert!(!result.to_string().contains("never project"));
-        }
-        for panel in [
-            json!(null),
-            json!({"width":-1,"unit":"px"}),
-            json!({"width":101,"unit":"%"}),
-            json!({"width":"420","unit":"px"}),
-            json!({"width":20,"unit":"vw"}),
-            json!({"width":10}),
-        ] {
-            let settings = json!({"ui":{"chat_panel":panel}});
-            assert!(validate_app_settings(&settings).is_err());
-            std::fs::write(&path, settings.to_string()).unwrap();
-            assert!(app_ui(&path).is_err());
-        }
     }
     #[test]
     fn configuration_reloads_rejects_invalid_and_never_projects_private_siblings() {
@@ -216,7 +123,7 @@ mod tests {
             let result = app_ui(&settings).unwrap();
             assert_eq!(
                 result["app_ui"],
-                json!({"chat_panel":{"width":45.0,"unit":"%"},"pull_to_refresh":{"start_zone_px":zone},"mobile_mode":{"full_height":false},"feedback":{"enabled":true}})
+                json!({"pull_to_refresh":{"start_zone_px":zone},"feedback":{"enabled":true}})
             );
             assert!(!result.to_string().contains("private"));
             assert_eq!(
@@ -224,15 +131,6 @@ mod tests {
                 value.to_string()
             );
         }
-        std::fs::write(
-            &settings,
-            json!({"ui":{"mobile_mode":{"full_height":true}}}).to_string(),
-        )
-        .unwrap();
-        assert_eq!(
-            app_ui(&settings).unwrap()["app_ui"]["mobile_mode"],
-            json!({"full_height":true})
-        );
         std::fs::write(
             &settings,
             json!({"feedback":{"enabled":false,"relay_url":"https://relay.example/submit"}})
@@ -255,10 +153,6 @@ mod tests {
         assert_eq!(
             app_ui(&settings).unwrap()["app_ui"]["pull_to_refresh"]["start_zone_px"],
             50.0
-        );
-        assert_eq!(
-            app_ui(&settings).unwrap()["app_ui"]["mobile_mode"]["full_height"],
-            false
         );
     }
 }
