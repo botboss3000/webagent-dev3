@@ -75,6 +75,7 @@
   align-items: center;
   min-height: var(--composer-height);
   border-radius: var(--composer-radius);
+  overflow: hidden;
   pointer-events: none;
 }
 

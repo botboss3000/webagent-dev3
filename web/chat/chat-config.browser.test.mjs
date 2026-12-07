@@ -142,7 +142,9 @@ const mount = (page, mountName, agent) => page.evaluate(async ({ mountName, agen
 
 const paint = (page) => page.evaluate(() => {
   const read = (selector) => document.querySelector(selector)?.style.getPropertyValue('--surface-fill') || null;
-  return { user: read('.bubble-user'), agent: read('.bubble-agent'), bar: read('.composer-surface'), profile: document.querySelector('#chat-panel').dataset.profile, agentId: document.querySelector('#chat-panel').dataset.chatAgent };
+  const surface = document.querySelector('.composer-surface');
+  const surfaceStyle = surface ? getComputedStyle(surface) : null;
+  return { user: read('.bubble-user'), agent: read('.bubble-agent'), bar: read('.composer-surface'), overflow: surfaceStyle?.overflow, radius: surfaceStyle?.borderRadius, profile: document.querySelector('#chat-panel').dataset.profile, agentId: document.querySelector('#chat-panel').dataset.chatAgent };
 });
 
 for (const [name, viewport, mountName] of [['desktop', { width: 1200, height: 800 }, 'desktop'], ['phone', { width: 390, height: 844 }, 'mobile']]) {
@@ -155,6 +157,8 @@ for (const [name, viewport, mountName] of [['desktop', { width: 1200, height: 80
       assert.equal(now.user, '#7c3aed', 'the saved dark side of the user bubble');
       assert.equal(now.profile, mountName);
       assert.equal(now.agentId, 'fixture-a');
+      assert.equal(now.overflow, 'hidden', 'composer content stays inside the rounded surface');
+      assert.notEqual(now.radius, '0px', 'composer surface keeps a rounded boundary');
       const asked = requests.filter((entry) => entry.path.startsWith('/config/web/chat/chat-messages'));
       assert.ok(asked.some((entry) => entry.query.includes('agent=fixture-a') && entry.query.includes(`profile=${mountName}`)), JSON.stringify(asked));
 
