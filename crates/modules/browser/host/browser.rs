@@ -818,6 +818,17 @@ async fn server_authority(
         }
     }
     let list = |key: &str| rules::server_sites(settings[key].as_str().unwrap_or(""));
+    // Sites an editor allowed once for this conversation join a non-empty allow list; an
+    // empty list already allows any public site.
+    let mut allow = list("allow_sites");
+    if !allow.is_empty() {
+        let store = app.store.for_user(&user).await?;
+        for site in once_sites(&store, sid).await? {
+            if !allow.contains(&site) && allow.len() < rules::SERVER_SITES_MAX {
+                allow.push(site);
+            }
+        }
+    }
     Ok(json!({
         "session_id": sid,
         "user_id": user,
@@ -825,7 +836,7 @@ async fn server_authority(
         "generation": account["generation"],
         "expires_at": now() + SERVER_LEASE_SECS,
         "allowed_session_ids": [sid],
-        "sites": {"allow": list("allow_sites"), "block": list("block_sites")},
+        "sites": {"allow": allow, "block": list("block_sites")},
     }))
 }
 
@@ -1128,6 +1139,181 @@ async fn execute_server(
     Ok(output)
 }
 
+/// `{hosts: [..]}`: sites an agent editor allowed once for one conversation, in their own store.
+fn once_key(sid: &str) -> String {
+    format!("administrator_browser:site_once:{sid}")
+}
+
+/// The sites allowed once for conversation `sid`.
+async fn once_sites(store: &Store, sid: &str) -> Result<Vec<String>> {
+    Ok(store
+        .get(&once_key(sid))
+        .await?
+        .and_then(|record| record["hosts"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|host| host.as_str().map(str::to_owned))
+        .collect())
+}
+
+/// Ask the user to allow a site for Browser Control: an agent editor gets the Allow site panel
+/// in this conversation; anyone else is told the owner must add it. The agent never edits the
+/// list itself.
+async fn request_site(
+    app: &App,
+    call: tools::native::Call<'_>,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    use tools::native::NativeHost;
+    let host = tools::native_host::Host(app);
+    host.authorize(call, "request_site", args, &cancel).await?;
+    let Some(site) = rules::server_sites(args["site"].as_str().unwrap_or(""))
+        .into_iter()
+        .next()
+    else {
+        anyhow::bail!("invalid_arguments: site is a host such as example.com");
+    };
+    let reason: String = args["reason"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(300)
+        .collect();
+    if reason.is_empty() {
+        anyhow::bail!("missing_argument: reason says in one sentence why you need the site");
+    }
+    let (_, visibility, _) = host.ability_controls(call.sid).await?;
+    let settings = &visibility["settings"][rules::SERVER_ABILITY];
+    let list = |key: &str| rules::server_sites(settings[key].as_str().unwrap_or(""));
+    let user = host.actor().to_owned();
+    let store = app.store.for_user(&user).await?;
+    let mut allow = list("allow_sites");
+    if !allow.is_empty() {
+        allow.extend(once_sites(&store, call.sid).await?);
+    }
+    let reply = |state: &str, message: String| {
+        Ok(json!({"status":"success","output":{"site":site,"state":state,"message":message}}))
+    };
+    match rules::site_standing(&site, &allow, &list("block_sites")) {
+        rules::SiteStanding::Allowed => {
+            return reply(
+                "allowed",
+                format!("{site} is already allowed; open it with browser_read."),
+            );
+        }
+        rules::SiteStanding::Blocked => {
+            return reply("blocked", format!("{site} is on this agent's blocked sites; only the agent's owner can change that."));
+        }
+        rules::SiteStanding::Missing => {}
+    }
+    let agent = host.session_agent_id(call.sid).await?;
+    if needs_consent(&store, &user, &agent).await? {
+        return reply("owner_needed", format!("Only the agent's owner or an administrator can allow sites. Ask the user to have the owner add {site} under Browser Control, Allowed sites."));
+    }
+    let request_id = digest(&json!([call.sid, call.run_id, call.pending_id]));
+    let _guard = host.gate().lock().await;
+    let key = format!("core_ui:{}", call.sid);
+    let mut saved = host.store().module_state(&key).await?;
+    saved["state"] = json!({
+        "destination": rules::SITE_PANEL,
+        "request_id": request_id,
+        "actor_id": user,
+        "agent_id": agent,
+        "session_id": call.sid,
+        "host": site,
+        "reason": reason,
+        "created_at": now(),
+    });
+    host.store()
+        .module_cas(&key, saved["revision"].as_u64().unwrap_or(0), &saved)
+        .await?;
+    reply("requested", format!("The Allow site panel for {site} is open in the user's conversation. Wait for the user, then try the site again; never ask twice."))
+}
+
+/// The Allow site panel's answer: `allow` adds the site to the agent's list, `once` allows it
+/// for this conversation, `dismiss` closes it. The panel closes on every device either way.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SiteDecision {
+    session: String,
+    request_id: String,
+    decision: String,
+}
+
+/// Answer the open Allow site panel; only the agent's editors may allow, as `request_site` checked.
+pub(crate) async fn decide_site(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Json(body): Json<SiteDecision>,
+) -> Result<Json<Value>, ApiError> {
+    let actor = signed_in(&identity)?.to_owned();
+    let valid_id =
+        body.request_id.len() == 64 && body.request_id.bytes().all(|b| b.is_ascii_hexdigit());
+    if Uuid::parse_str(&body.session).is_err() || !valid_id {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Invalid site request".into(),
+        ));
+    }
+    let closed = || ApiError(StatusCode::CONFLICT, "Site request already closed".into());
+    let store = app.store.for_user(&actor).await?;
+    let key = format!("core_ui:{}", body.session);
+    let saved = store.module_state(&key).await?;
+    let state = &saved["state"];
+    if state["destination"] != rules::SITE_PANEL
+        || state["actor_id"] != actor.as_str()
+        || state["request_id"] != body.request_id.as_str()
+    {
+        return Err(closed());
+    }
+    let site = state["host"].as_str().unwrap_or_default().to_owned();
+    let agent = state["agent_id"].as_str().unwrap_or_default().to_owned();
+    let result = match body.decision.as_str() {
+        "allow" => {
+            let added =
+                crate::api::ability_admin::allow_browser_site(&app, &identity, &agent, &site)
+                    .await?;
+            json!({"allowed": true, "saved": added, "site": site})
+        }
+        "once" => {
+            if needs_consent(&store, &actor, &agent).await? {
+                return Err(ApiError(
+                    StatusCode::FORBIDDEN,
+                    "Only the agent's owner or an administrator can allow sites".into(),
+                ));
+            }
+            let mut hosts = once_sites(&store, &body.session).await?;
+            if !hosts.contains(&site) {
+                hosts.push(site.clone());
+            }
+            let skip = hosts.len().saturating_sub(rules::ONCE_SITES_MAX);
+            store
+                .put(&once_key(&body.session), &json!({"hosts": &hosts[skip..]}))
+                .await?;
+            json!({"allowed": true, "once": true, "site": site})
+        }
+        "dismiss" => json!({"dismissed": true}),
+        _ => {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "decision is allow, once or dismiss".into(),
+            ))
+        }
+    };
+    let _guard = app.gate.lock().await;
+    let mut saved = store.module_state(&key).await?;
+    if saved["state"]["request_id"] == body.request_id.as_str() {
+        saved["state"] = json!({});
+        store
+            .module_cas(&key, saved["revision"].as_u64().unwrap_or(0), &saved)
+            .await
+            .map_err(|_| closed())?;
+    }
+    Ok(Json(result))
+}
+
 /// Run a browser tool: Browser Control's in the worker, the extension's for the chatting user.
 pub(crate) async fn execute(
     app: &App,
@@ -1137,6 +1323,9 @@ pub(crate) async fn execute(
     cancel: CancellationToken,
 ) -> Result<Value> {
     use tools::native::NativeHost;
+    if name == "request_site" {
+        return request_site(app, call, args, cancel).await;
+    }
     if rules::SERVER_TOOLS.contains(&name) {
         return execute_server(app, call, name, args, cancel).await;
     }
@@ -1525,6 +1714,17 @@ mod tests {
             .unwrap()
             .is_empty());
         assert_eq!(call(1, "DELETE", path, true).await.0, StatusCode::NOT_FOUND);
+    }
+
+    /// Restricted credentials never answer the Allow site panel.
+    #[test]
+    fn site_request_route_refuses_widget_and_agent_browser_credentials() {
+        use crate::api::credential_routes::{agent_browser_may_read, widget_may};
+        let path = "/api/v3/browser/site-request";
+        for method in [axum::http::Method::GET, axum::http::Method::POST] {
+            assert!(!widget_may(&method, Some(path)), "{method}");
+        }
+        assert!(!agent_browser_may_read(Some(path)));
     }
 
     #[tokio::test]

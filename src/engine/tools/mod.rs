@@ -494,6 +494,7 @@ mod definition_tests {
         "performance_work",
         "python",
         "read_diagnostics",
+        "request_site",
         "resolve_conflict", // Worker passthrough.
         "sandbox_elements",
         "script_list",

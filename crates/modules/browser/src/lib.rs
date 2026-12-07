@@ -21,8 +21,10 @@ pub const TOOLS: &[&str] = &[
     "browser_read",
     "browser_input",
     "browser_record",
+    "request_site",
 ];
 /// Browser Control's tools, run in the worker's private browser.
+/// (`request_site` only opens a chat panel, so it never reaches the worker.)
 pub const SERVER_TOOLS: &[&str] = &["browser_read", "browser_input", "browser_record"];
 /// The ability whose per-agent settings hold the extension's site allowlist.
 pub const ABILITY: &str = "browser_extension";
@@ -30,6 +32,37 @@ pub const ABILITY: &str = "browser_extension";
 pub const SERVER_ABILITY: &str = "browser_control";
 /// Most hosts in one Browser Control site list.
 pub const SERVER_SITES_MAX: usize = 200;
+/// The chat panel `request_site` opens for an agent editor to allow a site.
+pub const SITE_PANEL: &str = "site_allow";
+/// Most hosts one conversation may hold through Allow once.
+pub const ONCE_SITES_MAX: usize = 20;
+
+/// Where a host stands against Browser Control's allow and block lists.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SiteStanding {
+    /// Blocked by the agent's block list; only the owner can change that.
+    Blocked,
+    /// Already reachable: listed, covered by a listed parent, or the allow list is empty.
+    Allowed,
+    /// Not on a non-empty allow list: an editor may add it.
+    Missing,
+}
+
+/// Whether `host` is `entry` or one of its subdomains.
+fn covered(host: &str, entry: &str) -> bool {
+    host == entry || host.ends_with(&format!(".{entry}"))
+}
+
+/// Where `host` stands: the block list wins, and an empty allow list allows any public site.
+pub fn site_standing(host: &str, allow: &[String], block: &[String]) -> SiteStanding {
+    if block.iter().any(|entry| covered(host, entry)) {
+        SiteStanding::Blocked
+    } else if allow.is_empty() || allow.iter().any(|entry| covered(host, entry)) {
+        SiteStanding::Allowed
+    } else {
+        SiteStanding::Missing
+    }
+}
 /// Browser Control's setting for signing in to this app on navigation; on unless set to false.
 pub const SIGN_IN_SETTING: &str = "sign_in_app";
 /// How long a signed-in browser session lasts. Each call still gets at most a ten-minute lease.
@@ -415,6 +448,29 @@ mod tests {
             ["crm.example.com", "example.org", "localhost"]
         );
         assert!(sites("").is_empty());
+    }
+
+    #[test]
+    fn site_standing_blocks_first_and_treats_an_empty_list_as_open() {
+        let allow = server_sites("example.com");
+        let block = server_sites("bad.example.com");
+        assert_eq!(
+            site_standing("app.example.com", &allow, &block),
+            SiteStanding::Allowed
+        );
+        assert_eq!(
+            site_standing("x.bad.example.com", &allow, &block),
+            SiteStanding::Blocked
+        );
+        assert_eq!(
+            site_standing("badexample.com", &allow, &[]),
+            SiteStanding::Missing
+        );
+        assert_eq!(site_standing("other.test", &[], &[]), SiteStanding::Allowed);
+        assert_eq!(
+            site_standing("bad.example.com", &[], &block),
+            SiteStanding::Blocked
+        );
     }
 
     #[test]

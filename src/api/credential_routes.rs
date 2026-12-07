@@ -321,6 +321,7 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/api/v3/browser/link"),
     public("/api/v3/browser/next"),
     public("/api/v3/browser/result"),
+    none("/api/v3/browser/site-request"),
     none("/api/v3/browser/sites"),
     none("/api/v3/browser/sites/{id}"),
     public("/api/v3/browser/unlink"),

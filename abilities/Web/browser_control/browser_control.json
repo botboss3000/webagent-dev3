@@ -47,6 +47,7 @@
   "tools": [
     "browser_read",
     "browser_input",
-    "browser_record"
+    "browser_record",
+    "request_site"
   ]
 }

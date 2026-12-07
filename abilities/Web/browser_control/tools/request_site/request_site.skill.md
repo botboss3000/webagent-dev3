@@ -1,0 +1,17 @@
+# request_site
+
+Ask the user to allow a site for the private server browser after `browser_read` refused it
+because it is not on this agent's allowed sites. You never edit the list yourself.
+
+Send `site` (a host such as `example.com`; it covers its subdomains) and a one-sentence
+`reason`. The result's `state` says what happened:
+
+| state | meaning | next step |
+| --- | --- | --- |
+| allowed | already reachable (an empty list allows any public site) | open it with `browser_read` |
+| requested | the Allow site panel is open for the user | end your turn; try the site after they answer |
+| owner_needed | the user cannot edit this agent | tell them the owner must add the site |
+| blocked | on the agent's blocked sites | tell the user; only the owner can change it |
+
+The panel offers Allow (saved to the agent's list), Allow once (this conversation only) and
+Dismiss. Never ask again for a site the user dismissed.

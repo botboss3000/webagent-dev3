@@ -1434,6 +1434,51 @@ pub(crate) async fn settings_set(
         .await?;
     Ok(Json(value))
 }
+
+/// Add `host` to an agent's Browser Control allowed sites for the chat's Allow site panel,
+/// through `settings_set` so the same editor check, validation and revision fence apply.
+/// Returns false, changing nothing, when the list is empty: the agent may already open any
+/// public site, and a first entry would narrow it to that one.
+pub(crate) async fn allow_browser_site(
+    app: &App,
+    identity: &Value,
+    agent: &str,
+    host: &str,
+) -> Result<bool, ApiError> {
+    authority(app, identity, agent, true).await?;
+    let mut scoped = admin_agent_view(app, agent).await?;
+    scoped.store = scoped
+        .store
+        .for_user(identity["_user_id"].as_str().ok_or_else(denied)?)
+        .await?;
+    let value = agent_abilities(&scoped).await?;
+    let mut settings = value["settings"][webagent_browser::SERVER_ABILITY].clone();
+    if !settings.is_object() {
+        settings = json!({});
+    }
+    let listed = settings["allow_sites"].as_str().unwrap_or("").to_owned();
+    let sites = webagent_browser::server_sites(&listed);
+    if sites.is_empty() {
+        return Ok(false);
+    }
+    if !sites.iter().any(|site| site == host) {
+        settings["allow_sites"] = json!(format!("{}\n{host}", listed.trim_end()));
+        let _saved = settings_set(
+            State(app.clone()),
+            Extension(identity.clone()),
+            Path((
+                agent.to_owned(),
+                webagent_browser::SERVER_ABILITY.to_owned(),
+            )),
+            Json(SettingsBody {
+                expected_revision: value["revision"].as_u64().unwrap_or(0),
+                settings,
+            }),
+        )
+        .await?;
+    }
+    Ok(true)
+}
 #[cfg(test)]
 mod optimization_settings_authority_tests {
     use super::*;

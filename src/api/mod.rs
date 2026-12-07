@@ -328,6 +328,8 @@ pub(super) fn router(app: App) -> Router {
             "/browser/consents/{id}",
             post(crate::browser::allow_consent).delete(crate::browser::remove_consent),
         )
+        // Browser Control: the chat's Allow site panel answer (allow, once or dismiss).
+        .route("/browser/site-request", post(crate::browser::decide_site))
         // Browser Control: the caller's saved site sign-ins, listed and removed on the abilities page.
         .route("/browser/sites", get(crate::browser::sites))
         .route(

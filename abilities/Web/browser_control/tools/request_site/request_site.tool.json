@@ -1,0 +1,48 @@
+{
+  "name": "request_site",
+  "description": "Ask the user to allow a site for the private server browser; an agent editor answers in a chat panel.",
+  "effect": "write",
+  "repeat_guard": {
+    "risk": "none",
+    "hint": "the panel is already open in the user's conversation; wait for their answer instead of asking again"
+  },
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "site": {
+        "type": "string"
+      },
+      "reason": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "site",
+      "reason"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Call only when browser_read refused a site because it is not on the agent's allowed sites. The tool never edits the list: the user decides.",
+  "hints": {
+    "arguments": {
+      "site": "The host to allow, such as example.com; a pasted URL is reduced to its host, which also covers its subdomains.",
+      "reason": "One sentence the user reads in the panel: why you need this site for their request."
+    }
+  },
+  "match": {
+    "examples": [
+      "allow this site for the browser",
+      "add a website to the allowed sites"
+    ],
+    "keywords": [
+      "allow",
+      "site",
+      "allowlist"
+    ]
+  }
+}
