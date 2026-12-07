@@ -39,7 +39,7 @@ Release lane, Pitfalls.
 | [deferred-features](deferred-features.md) | Per-tool `tool.json` publish hints; unused web module finder | feature | deferred |
 | [broker-release-reporting](broker-release-reporting.md) | No check against live source (4 of 5 items done) | workflow friction | open |
 | [browser-control-friction](browser-control-friction.md) | App address missing from guidance; `emulate`/`viewport` confusion; admin after `test_login`; signed-in navigate refuses every app address | guidance gap, bug | open |
-| [broker-and-ui-test-friction](broker-and-ui-test-friction.md) | `finish` refuses `summary`; brittle scroll-anchor test stand-in; `check`/`finish` argument refusals (done) | workflow friction, flaky | open (1 of 3 done) |
+| [broker-and-ui-test-friction](broker-and-ui-test-friction.md) | `finish` refuses `summary`; brittle scroll-anchor test stand-in; `check`/`finish` argument refusals (done); stale check on edit; draft regex refused; cut write hides digest; `broker_id:"new"` write refused | workflow friction, flaky, token waste | open (1 of 7 done) |
 | [stale-base-and-closed-gallery](stale-base-and-closed-gallery.md) | Broker task base behind a release without warning; agent browser cannot open the Components page | workflow friction, verification gap | open |
 | [hidden-ability-settings](hidden-ability-settings.md) | Manifest settings of 8 abilities never shown on the Abilities page (allow-list renderer) | bug | open |
 | [file-search-budget](file-search-budget.md) | Literal/regex `file_search` stops at its budget on `abilities/` and the whole checkout, and the result reads like "no matches" | workflow friction, correctness risk | open |

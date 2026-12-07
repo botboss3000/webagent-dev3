@@ -65,4 +65,58 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 - **Acceptance:** a fresh agent's first `check` and `finish` calls succeed.
 - **Release lane:** skill and `tool.json` hints (live files).
 
+## 4. A check goes stale silently when the task is edited during it
+
+- **Status:** open
+- **Category:** workflow waste / notice text
+- **Symptom:** in session "Mobile Swipe Navigation and URLs" (the Task Progress
+  closeout-settings broker task), compile check `c380c32b` ran while the agent kept
+  editing; it ended "stale: Task changed during check" after a full compile slot, having
+  verified nothing.
+- **Proposed fix:** the `check` start result says "edits to this task before it ends make
+  it stale; finish editing first", and a task write while a check runs returns a one-line
+  warning naming the running job. Optionally cancel the running check on the first write.
+- **Acceptance:** a write during a running check returns the warning; the `build_work`
+  skill states the rule once.
+- **Release lane:** skill (live file) for the text; broker for the write-time warning.
+
+## 5. `file_search` refuses `regex` on a broker draft
+
+- **Status:** open
+- **Category:** tool refusal
+- **Symptom:** same session: `file_search` with `regex:true` and `broker_id` was refused
+  ("A private-draft file_search accepts limit, path, query, plus broker_id"); the agent
+  had to search published source instead, which misses draft-only changes.
+- **Proposed fix:** support `regex` on draft searches (same matcher as published source);
+  until then, the `file_search` skill states that draft searches are literal only.
+- **Acceptance:** a regex draft search returns draft matches, or the skill line exists.
+- **Release lane:** skill (live) first; tool code via broker.
+
+## 6. A cut-short write result hides the new input digest
+
+- **Status:** open
+- **Category:** oversized result / token waste
+- **Symptom:** same session: the `file_write` creating the new Task Progress doc returned
+  `context_truncated` (11619 bytes, the full diff echoed), so `workspace_inputs_sha256`
+  at the end was cut off; the next write needed an extra `build_work status` call.
+- **Proposed fix:** put `workspace_inputs_sha256` (and `status`) first in write results,
+  and cap the echoed diff of a new file to its first lines plus a line count.
+- **Acceptance:** creating a 150-line file returns a result under the truncation limit
+  that shows the digest.
+- **Release lane:** broker / tool code (needs a build).
+
+## 7. `broker_id: "new"` on a source write does not start work
+
+- **Status:** open
+- **Category:** tool refusal / guidance contradiction
+- **Symptom:** same session: `file_edit` with `broker_id:"new"` was refused ("No current
+  broker work; start with action=begin, a label and a summary"), although the tool's
+  schema says "new creates independent isolated work in this operation".
+- **Proposed fix:** either make `new` on a write begin work (it needs a label and summary,
+  so probably not), or change the schema and skill text to say source writes need
+  `build_work begin` first and `new` applies only to reads. Prefer the text change.
+- **Acceptance:** schema, skill and refusal agree; a fresh agent's first docs edit begins
+  work first.
+- **Release lane:** tool schema and skill (live files).
+
 Back to the [improvements list](README.md).
