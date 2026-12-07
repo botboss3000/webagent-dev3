@@ -152,6 +152,40 @@
           "additionalProperties": false
         }
       },
+      "friction": {
+        "type": "array",
+        "maxItems": 32,
+        "description": "Settle the closeout step's friction keys.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "settle": {
+              "type": "string",
+              "enum": [
+                "proposed",
+                "expected",
+                "recorded"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 300
+            }
+          },
+          "required": [
+            "key",
+            "settle",
+            "note"
+          ],
+          "additionalProperties": false
+        }
+      },
       "set_aside": {
         "type": "array",
         "maxItems": 16,

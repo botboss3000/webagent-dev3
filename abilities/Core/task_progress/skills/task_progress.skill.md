@@ -35,9 +35,16 @@ other tool calls.
 - Docs your work opens or changes get a closeout. When you may edit the app's `docs/`, the
   app lists each `docs/` file you open or change on the section in progress; add any other
   doc you may edit (user, workspace, or an external repo) yourself with `docs` in
-  `task_list_write`. The section then ends with a "Close out docs" step that cannot be
-  cancelled and finishes only when every doc has a decision: `updated` (it now describes
-  the work), `archived` (its work is complete; for `docs/improvements` follow its README),
-  `deleted` (obsolete, nothing to keep), or `unchanged` with a reason (it still matches).
-  Update a changed doc's `docs/index.md` row. A doc you only read and cannot edit needs nothing.
+  `task_list_write`. Decide each in `docs`: `updated` (it now describes the work),
+  `archived` (its work is complete; for `docs/improvements` follow its README), `deleted`
+  (obsolete, nothing to keep), or `unchanged` with a reason (it still matches). Update a
+  changed doc's `docs/index.md` row. A doc you only read and cannot edit needs nothing.
+- When an administrator is your user, the app also lists the friction your calls ran into
+  (`tool: kind`: refusals, failures, cut-short results, rereads, empty searches, long paging,
+  busy steps, slow calls). Settle each in `friction` with a note: `proposed` (where you
+  recorded the fix, following the agent's improvement instructions), `expected` (why it is
+  not a problem) or `recorded` (where it already is). Also record friction only you can see:
+  a guess, a misleading message, text you broke.
+- Docs and friction share one app-added last step, "Close out: …", which lists only what is
+  still outstanding, cannot be cancelled and finishes itself when nothing is left.
 - Statuses are your claims: report what checks proved.

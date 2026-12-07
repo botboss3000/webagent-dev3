@@ -255,6 +255,45 @@ impl Store {
         Ok(TaskGate::Filed(revision))
     }
 
+    /// Count friction `keys` (`tool: kind`) of run `rid` on session `sid`'s task list (see
+    /// [`webagent_chat::task_list::record_friction`]), attributed to the run; nothing is saved
+    /// when no step is in progress. Bookkeeping only: the caller logs and skips a failure.
+    pub(crate) async fn task_list_friction(
+        &self,
+        sid: &str,
+        rid: &str,
+        generation: &str,
+        keys: &[String],
+    ) -> Result<()> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let _guard = self.context_gate.write().await;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let (_, list) = list_in(self, &mut tx, sid).await?;
+        let Some((next, changes)) =
+            webagent_chat::task_list::record_friction(&list, keys, crate::now())?
+        else {
+            tx.commit().await?;
+            return Ok(());
+        };
+        self.base_run_fence(&mut tx, sid, rid, None, Some(generation))
+            .await?;
+        let marks = webagent_chat::task_list::marks(&list, &next);
+        self.task_list_commit(
+            &mut tx,
+            sid,
+            list.revision,
+            json!({"friction":rid}),
+            &serde_json::to_value(&next)?,
+            &json!(changes),
+            &marks,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Session `sid`'s task list document at `revision` (the current one when `None`), read
     /// for run `rid` of that session; `None` before the first write or for an unknown revision.
     pub(crate) async fn task_list(

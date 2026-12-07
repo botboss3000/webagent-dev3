@@ -1505,6 +1505,26 @@ impl<H: Host> Catalog<H> {
         Some(true)
     }
 
+    /// The keys and defaults of ability `id`'s settings declared `admin_only`: only an
+    /// administrator sees or changes them.
+    #[must_use]
+    pub fn admin_only_settings(&self, id: &str) -> Vec<(String, Value)> {
+        self.abilities
+            .iter()
+            .find(|ability| ability.id == id)
+            .and_then(|ability| ability.config["settings"].as_array())
+            .into_iter()
+            .flatten()
+            .filter(|declaration| declaration["admin_only"] == true)
+            .filter_map(|declaration| {
+                Some((
+                    declaration["key"].as_str()?.to_owned(),
+                    declaration.get("default")?.clone(),
+                ))
+            })
+            .collect()
+    }
+
     /// What `installed` reads besides the catalog: the checkout's drift and the live optional
     /// tool names (modules, MCP), read now. A view reads it once and passes it down; it is never
     /// kept across views, so a module removed or an MCP server gone between two steps is not

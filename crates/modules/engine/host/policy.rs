@@ -187,6 +187,16 @@ impl webagent_engine::runtime::ports::MainGuidance<Store> for NativePolicy {
     ) -> impl std::future::Future<Output = Result<Option<(String, String)>>> + Send + 'a {
         store.task_list_left(sid, worked, n, of)
     }
+    fn session_task_friction<'a>(
+        &'a self,
+        store: &'a Store,
+        sid: &'a str,
+        rid: &'a str,
+        generation: &'a str,
+        keys: &'a [String],
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
+        store.task_list_friction(sid, rid, generation, keys)
+    }
     fn guard_messages<'a>(
         &'a self,
         store: &'a Store,

@@ -136,7 +136,7 @@ model call of its own.
   before calls; the turn end still sets unfiled requests aside).
 - Plan mode is independent: approving a plan still seeds its section.
 - Steps are not checked before a call; the turn-end check reminds an agent whose reply would
-  leave task work undone (docs/taskprogress.md).
+  leave task work undone (docs/task-progress.md).
 
 ## 5. Messaging, the action ledger and the repeat guard
 

@@ -453,7 +453,7 @@ At most `turn_end_nudges` per turn (Task Progress setting, default 2); then the 
 else is added to the history. The reminded reply's assistant message carries `step_end`
 (provider-contracts `STEP_END`, stripped before any provider sees it), so chat-completions
 endpoints and bridges give the next step's tool calls a message of their own instead of
-joining them to it: the history already sent stays unchanged. Details: docs/taskprogress.md.
+joining them to it: the history already sent stays unchanged. Details: docs/task-progress.md.
 
 **Compaction.** A fold keeps every task list change from its range and the verbatim tail
 (agent writes and user-edit rows) as one combined `task_list_read` exchange among its

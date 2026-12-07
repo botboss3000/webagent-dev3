@@ -294,10 +294,11 @@ impl<
         .await?;
         notes.extend(tasks);
         let mut contributions = contributions.to_vec();
-        // A turn-end nudge (the reply would have ended the turn with task work left) follows
-        // the step line in this call's guidance only (docs/taskprogress.md).
+        // A turn-end nudge (the reply would have ended the turn with task work left) joins
+        // the end of this call's history as a task_list_read row, so it shows in the activity
+        // group (docs/task-progress.md).
         let nudge = run["task_nudge"].as_str().map(str::to_owned);
-        for (index, content) in task_lines.into_iter().chain(nudge).enumerate() {
+        for (index, content) in task_lines.into_iter().enumerate() {
             contributions.push(context_input::Contribution {
                 id: format!("session_tasks_{index}"),
                 source: "native_session_tasks".into(),
@@ -364,6 +365,16 @@ impl<
                 "arguments":json!({"mode":id,"changed_by":changed_by}).to_string()}),
             );
             rows.push(json!({"type":"function_call_output","call_id":call_id,"output":output.to_string()}));
+        }
+        // A turn-end nudge comes last, for the one call that answers it.
+        if let Some(text) = nudge {
+            let id = format!("task_list_read-{}", uuid::Uuid::new_v4());
+            let arguments = json!({"changed_by":"the turn-end check"});
+            rows.push(
+                json!({"type":"function_call","call_id":id,"name":"task_list_read",
+                "arguments":arguments.to_string()}),
+            );
+            rows.push(json!({"type":"function_call_output","call_id":id,"output":text}));
         }
         let mut extended;
         let history = if rows.is_empty() {

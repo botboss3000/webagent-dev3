@@ -777,6 +777,7 @@ impl<
         )?;
         crate::tool_output::record(run, result)?;
         super::health::record_result(run, result);
+        Self::friction_observe(run, result);
         // Tool work this run did, for the turn-end task check; the core basics (task list,
         // skills, time, mode) are not work.
         if run["pending"]["name"]
@@ -1103,7 +1104,151 @@ impl<
         Ok(Some((status, rows, responses)))
     }
 
-    /// The turn-end task check (docs/taskprogress.md): whether a final reply that would leave
+    /// Note the friction tool result `result` shows for the pending call on `run`: refused,
+    /// failed, not run or held calls and cut-short results as keys, and rereads, empty
+    /// searches, paging, calls since the last task list write and slow calls as metrics that
+    /// [`Self::friction_flush`] compares with the agent's thresholds.
+    fn friction_observe(run: &mut Value, result: &Value) {
+        let Some(name) = run["pending"]["name"].as_str().map(str::to_owned) else {
+            return;
+        };
+        let args = match &run["pending"]["arguments"] {
+            Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
+            Value::Null => run["pending"]["args"].clone(),
+            other => other.clone(),
+        };
+        let status = result["status"].as_str().unwrap_or("");
+        let mut events = Vec::new();
+        if matches!(
+            status,
+            "rejected" | "failed" | "error" | "not_run" | "held" | "denied"
+        ) {
+            let kind = result["error_kind"]
+                .as_str()
+                .filter(|kind| !kind.is_empty())
+                .unwrap_or(status);
+            events.push(json!({"key": format!("{name}: {kind}")}));
+        }
+        if result["truncated"] == true || result["output"]["context_truncated"] == true {
+            events.push(json!({"key": format!("{name}: result cut short")}));
+        }
+        if name == "file_read" && status == "success" {
+            let path = args["path"].as_str().unwrap_or("").to_owned();
+            let offset = args["offset"].as_u64().unwrap_or(1);
+            let at = json!(format!("{path}@{offset}"));
+            let mut reads = run["friction_reads"].as_array().cloned().unwrap_or_default();
+            if reads.contains(&at) {
+                events.push(json!({"key":"file_read: same range reread"}));
+            } else if reads.len() < 256 {
+                reads.push(at);
+                run["friction_reads"] = json!(reads);
+            }
+            let paging = offset > 1 && run["friction_last_read"] == json!(path);
+            let pages = if paging {
+                run["friction_pages"].as_u64().unwrap_or(1) + 1
+            } else {
+                1
+            };
+            run["friction_pages"] = json!(pages);
+            run["friction_last_read"] = json!(path);
+            if paging {
+                events.push(json!({"metric":"pages","tool":name,"n":pages}));
+            }
+        }
+        if name == "file_search" && status == "success" {
+            let empty = result["output"]
+                .as_str()
+                .is_some_and(|output| output.is_empty() || output.starts_with("No matches"));
+            let streak = if empty {
+                run["friction_empty"].as_u64().unwrap_or(0) + 1
+            } else {
+                0
+            };
+            run["friction_empty"] = json!(streak);
+            if empty {
+                events.push(json!({"metric":"empty","tool":name,"n":streak}));
+            }
+        }
+        if name == "task_list_write" {
+            run["friction_step_calls"] = json!(0);
+        } else if !webagent_abilities::tool_definitions::is_core(&name) {
+            let calls = run["friction_step_calls"].as_u64().unwrap_or(0) + 1;
+            run["friction_step_calls"] = json!(calls);
+            events.push(json!({"metric":"calls","tool":name,"n":calls}));
+        }
+        if let Some(ms) = result["elapsed_ms"].as_u64() {
+            events.push(json!({"metric":"wait","tool":name,"n":ms / 1000}));
+        }
+        if events.is_empty() {
+            return;
+        }
+        if !run["task_friction"].is_array() {
+            run["task_friction"] = json!([]);
+        }
+        if let Some(pending) = run["task_friction"].as_array_mut() {
+            pending.extend(events);
+        }
+    }
+
+    /// Write the friction noted on `run` since the last flush to session `sid`'s task list
+    /// when the Task Progress setting `friction_review` is on (the default) and the user is an
+    /// administrator (`task_admin`, set at the task gate); the thresholds come from the same
+    /// `settings`. The list is bookkeeping: a failed write is dropped, never fatal.
+    async fn friction_flush(app: &Self, run: &mut Value, sid: &str, rid: &str, settings: &Value) {
+        let events = std::mem::take(&mut run["task_friction"]);
+        if run["task_admin"] != true || settings["friction_review"] == false {
+            return;
+        }
+        let Some(events) = events.as_array() else {
+            return;
+        };
+        let number = |key: &str, default: u64| {
+            settings[key]
+                .as_u64()
+                .or_else(|| settings[key].as_str().and_then(|text| text.parse().ok()))
+                .unwrap_or(default)
+        };
+        let limits = [
+            ("empty", number("friction_empty_searches", 3)),
+            ("pages", number("friction_pages", 3)),
+            ("calls", number("friction_calls_per_step", 15)),
+            ("wait", number("friction_wait_seconds", 60)),
+        ];
+        let mut keys = Vec::new();
+        for event in events {
+            if let Some(key) = event["key"].as_str() {
+                keys.push(key.to_owned());
+                continue;
+            }
+            let (Some(metric), Some(n)) = (event["metric"].as_str(), event["n"].as_u64()) else {
+                continue;
+            };
+            let Some(&(_, limit)) = limits.iter().find(|(name, _)| *name == metric) else {
+                continue;
+            };
+            // A streak counts once, when it reaches its threshold; every slow call counts.
+            if (metric == "wait" && n < limit) || (metric != "wait" && n != limit) {
+                continue;
+            }
+            let tool = event["tool"].as_str().unwrap_or("tool");
+            keys.push(match metric {
+                "empty" => format!("{tool}: {limit} empty searches in a row"),
+                "pages" => format!("{tool}: one result paged {limit}+ times"),
+                "calls" => format!("step: {limit}+ tool calls"),
+                _ => format!("{tool}: call over {limit}s"),
+            });
+        }
+        if keys.is_empty() {
+            return;
+        }
+        let generation = run["generation"].as_str().unwrap_or("").to_owned();
+        let _ = app
+            .native
+            .session_task_friction(app.store.records(), sid, rid, &generation, &keys)
+            .await;
+    }
+
+    /// The turn-end task check (docs/task-progress.md): whether a final reply that would leave
     /// task work undone gets a nudge (`true`: the run continues) instead of ending the turn.
     /// Work is left when an open section has steps not finished, or, after the Task Progress
     /// setting `steps_after_calls` tool calls of work, an open section has no steps. A status
@@ -1122,6 +1267,8 @@ impl<
         output: &[Value],
     ) -> Result<bool> {
         run["task_left"] = Value::Null;
+        let rid = run["id"].as_str().unwrap_or("").to_owned();
+        Box::pin(Self::friction_flush(app, run, sid, &rid, settings)).await;
         let number = |value: &Value, default: u64| {
             value
                 .as_u64()
@@ -2074,6 +2221,15 @@ impl<
         }
         // The task gate: the session task list files every user request before the call
         // runs (see docs/tool-policy.md).
+        run["task_admin"] = json!(access.principal.administrator());
+        Box::pin(Self::friction_flush(
+            &app,
+            &mut run,
+            &sid,
+            &id,
+            &visibility["settings"]["task_progress"],
+        ))
+        .await;
         Self::task_gate(&app, &run, &sid, &id, &name, &visibility).await?;
         if effective.permission != access::Permission::Off && H::messaging_owns(&name) {
             if let Err(error) = app
@@ -5580,7 +5736,7 @@ impl<
                                     });
                                 // TASK NUDGE: a reply that would leave task work undone and
                                 // names no blocker continues the run with a reminder instead
-                                // (docs/taskprogress.md). The reply stays shown in the chat.
+                                // (docs/task-progress.md). The reply stays shown in the chat.
                                 if !waiting {
                                     match Self::task_turn_end(
                                         &app,
@@ -5909,7 +6065,7 @@ fn unrun_list_writes(run: &Value) -> Vec<Value> {
 
 /// With task work left after the last turn-end nudge (`run["task_left"]`), a status that
 /// calls the work done (`complete`, `unverified`) is `incomplete`; a flag that names a
-/// blocker (`needs_input`, `waiting`, `failed`) stays (docs/taskprogress.md).
+/// blocker (`needs_input`, `waiting`, `failed`) stays (docs/task-progress.md).
 fn task_left_flag(run: &Value, status: &mut Value) {
     if run["task_left"].is_string()
         && matches!(status["flag"].as_str(), Some("complete" | "unverified"))

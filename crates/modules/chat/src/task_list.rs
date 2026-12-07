@@ -102,6 +102,9 @@ pub struct Section {
     /// Docs the work opened or changed, which its closeout step settles.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub docs: Vec<Doc>,
+    /// Friction the work ran into, which its closeout step settles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub friction: Vec<Friction>,
 }
 
 /// What became of a doc a section's work opened or changed.
@@ -139,6 +142,42 @@ pub struct Doc {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reason: String,
 }
+
+/// How a friction event the app saw was settled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Settle {
+    /// An improvement was proposed; the note says where it was recorded.
+    Proposed,
+    /// Nothing to improve; the note says why.
+    Expected,
+    /// Already recorded earlier; the note says where.
+    Recorded,
+}
+
+impl Settle {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Proposed => "proposed",
+            Self::Expected => "expected",
+            Self::Recorded => "recorded",
+        }
+    }
+}
+
+/// One kind of friction a section's work ran into (`tool: kind`), with how often.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Friction {
+    pub key: String,
+    pub count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled: Option<Settle>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+/// Friction kinds one section keeps.
+const MAX_FRICTION: usize = 32;
 
 /// Where a doc can live.
 const DOC_SCOPES: &[&str] = &["app", "user", "workspace", "external"];
@@ -199,6 +238,15 @@ pub struct DocWrite {
     pub reason: Option<String>,
 }
 
+/// Settles one friction kind of the section, by its key.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrictionWrite {
+    pub key: String,
+    pub settle: Settle,
+    pub note: String,
+}
+
 /// One step of a write: `id` names an existing step of the section, otherwise a new one.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -231,6 +279,9 @@ pub struct Write {
     /// Docs to add to the section or decide.
     #[serde(default)]
     pub docs: Vec<DocWrite>,
+    /// Friction to settle.
+    #[serde(default)]
+    pub friction: Vec<FrictionWrite>,
     #[serde(default)]
     pub set_aside: Vec<SetAside>,
     /// Set-aside requests to make unfiled again (the user's undo in the Tasks panel).
@@ -354,7 +405,8 @@ pub fn apply(list: &List, write: Write, now: u64) -> Result<(List, Vec<String>)>
         || write.section.summary.is_some()
         || write.section.requests.is_some()
         || !write.steps.is_empty()
-        || !write.docs.is_empty();
+        || !write.docs.is_empty()
+        || !write.friction.is_empty();
     if !section_part {
         if changes.is_empty() {
             bail!("The write changes nothing");
@@ -400,6 +452,7 @@ pub fn apply(list: &List, write: Write, now: u64) -> Result<(List, Vec<String>)>
                 plan: write.plan,
                 requests: Vec::new(),
                 docs: Vec::new(),
+                friction: Vec::new(),
             };
             changes.push(format!("{} added: {}", section.id, section.title));
             next.sections.push(section);
@@ -435,6 +488,9 @@ pub fn apply(list: &List, write: Write, now: u64) -> Result<(List, Vec<String>)>
     // Decisions first, so the same write can finish the closeout step.
     for doc in write.docs {
         changes.push(write_doc(section, doc)?);
+    }
+    for friction in write.friction {
+        changes.push(write_friction(section, friction)?);
     }
     for step in write.steps {
         let labels = step.requests.clone();
@@ -506,7 +562,7 @@ fn set_section_status(section: &mut Section, status: Status, now: u64) -> Result
             bail!("A section is open, done or cancelled; set its steps' status instead");
         }
         Status::Cancelled => {
-            let undecided = undecided_docs(section);
+            let undecided = outstanding(section);
             if !undecided.is_empty() {
                 bail!(
                     "{} has docs to close out ({}): give each a decision in `docs` before \
@@ -585,7 +641,7 @@ fn write_step(section: &mut Section, write: StepWrite, now: u64) -> Result<(usiz
             }
         };
     let new = found.is_none();
-    let undecided = undecided_docs(section);
+    let undecided = outstanding(section);
     let step = &mut section.steps[index];
     // The closeout step finishes only through a decision for every doc.
     if step.closeout {
@@ -596,8 +652,9 @@ fn write_step(section: &mut Section, write: StepWrite, now: u64) -> Result<(usiz
                 step.id
             ),
             Some(Status::Done) if !undecided.is_empty() => bail!(
-                "{} needs a decision for {} first: give each in `docs` (updated, archived, \
-                 deleted, or unchanged with a reason)",
+                "{} needs {} settled first: decide each doc in `docs` (updated, archived, \
+                 deleted, or unchanged with a reason) and settle each friction key in \
+                 `friction` (proposed, expected or recorded, with a note)",
                 step.id,
                 undecided.join(", ")
             ),
@@ -698,15 +755,24 @@ fn write_doc(section: &mut Section, write: DocWrite) -> Result<String> {
 /// last step lists them, done once each has a decision and open again when one has none.
 fn sync_closeout(section: &mut Section, now: u64) -> Vec<String> {
     let mut changes = Vec::new();
-    if section.docs.is_empty() || section.status != Status::Open {
+    if (section.docs.is_empty() && section.friction.is_empty()) || section.status != Status::Open
+    {
         return changes;
     }
-    let paths = section
-        .docs
-        .iter()
-        .map(|doc| doc.path.as_str())
-        .collect::<Vec<_>>();
-    let label = cut(&format!("Close out docs: {}", paths.join(", ")), 240);
+    let docs = undecided_docs(section);
+    let friction = unsettled_friction(section);
+    let mut parts = Vec::new();
+    if !docs.is_empty() {
+        parts.push(format!("docs {}", docs.join(", ")));
+    }
+    if !friction.is_empty() {
+        parts.push(format!("friction {}", friction.join(", ")));
+    }
+    let label = if parts.is_empty() {
+        "Close out: nothing left".to_owned()
+    } else {
+        cut(&format!("Close out: {}", parts.join("; ")), 240)
+    };
     let index = match section.steps.iter().position(|step| step.closeout) {
         Some(index) => index,
         None => {
@@ -729,7 +795,7 @@ fn sync_closeout(section: &mut Section, now: u64) -> Vec<String> {
     };
     let mut step = section.steps.remove(index);
     step.label = label;
-    let decided = section.docs.iter().all(|doc| doc.decision.is_some());
+    let decided = docs.is_empty() && friction.is_empty();
     if decided && step.status != Status::Done {
         step.started_at.get_or_insert(now);
         step.finished_at = Some(now);
@@ -745,8 +811,8 @@ fn sync_closeout(section: &mut Section, now: u64) -> Vec<String> {
 }
 
 /// The list after the agent opened (`edited` false) or changed the app doc at `path` at
-/// time `now`, recorded on the open section with a step in progress (else the newest open
-/// one) so its closeout step lists it; `None` when no section is open or nothing changes.
+/// time `now`, recorded on the newest open section with a step in progress (else the newest
+/// open one) so its closeout step lists it; `None` when no section is open or nothing changes.
 /// A change after a decision clears it, so the doc needs a new one.
 ///
 /// # Errors
@@ -762,6 +828,7 @@ pub fn record_doc(
         .sections
         .iter()
         .filter(open)
+        .rev()
         .find(|section| {
             section
                 .steps
@@ -802,6 +869,115 @@ pub fn record_doc(
             let verb = if edited { "changed" } else { "opened" };
             changes.push(format!("{id} doc {verb}: {path}"));
         }
+    }
+    changes.extend(sync_closeout(section, now));
+    next.revision = list
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| anyhow!("Task list revision exhausted"))?;
+    Ok(Some((next, changes)))
+}
+
+/// Friction kinds of `section` still to settle, each as `key (Nx)`.
+fn unsettled_friction(section: &Section) -> Vec<String> {
+    section
+        .friction
+        .iter()
+        .filter(|item| item.settled.is_none())
+        .map(|item| format!("{} ({}x)", item.key, item.count))
+        .collect()
+}
+
+/// What `section`'s closeout step still waits for: undecided docs and unsettled friction.
+fn outstanding(section: &Section) -> Vec<String> {
+    let mut left = undecided_docs(section);
+    left.extend(unsettled_friction(section));
+    left
+}
+
+/// Settle one friction kind of `section`; the change line.
+fn write_friction(section: &mut Section, write: FrictionWrite) -> Result<String> {
+    if section.status != Status::Open {
+        bail!(
+            "{} is {}; reopen it before settling its friction",
+            section.id,
+            section.status.word()
+        );
+    }
+    let note = text(&cut(&write.note, 300), 3, 300, "A friction note")?;
+    let Some(item) = section.friction.iter_mut().find(|item| item.key == write.key) else {
+        let keys = section
+            .friction
+            .iter()
+            .map(|item| item.key.as_str())
+            .collect::<Vec<_>>();
+        bail!(
+            "No friction {} on {}; its keys are {}",
+            write.key,
+            section.id,
+            if keys.is_empty() { "none".to_owned() } else { keys.join(", ") }
+        );
+    };
+    item.settled = Some(write.settle);
+    item.note = note;
+    Ok(format!(
+        "{} friction {} {}",
+        section.id,
+        item.key,
+        write.settle.word()
+    ))
+}
+
+/// The list after the run hit friction `keys` (`tool: kind`) at time `now`, counted on the
+/// newest open section with a step in progress so its closeout step lists them; `None`
+/// when no step is in progress or nothing changes. A kind already settled stays settled.
+///
+/// # Errors
+/// When the list's revision is exhausted.
+pub fn record_friction(
+    list: &List,
+    keys: &[String],
+    now: u64,
+) -> Result<Option<(List, Vec<String>)>> {
+    let Some(id) = list
+        .sections
+        .iter()
+        .rev()
+        .find(|section| {
+            section.status == Status::Open
+                && section
+                    .steps
+                    .iter()
+                    .any(|step| step.status == Status::InProgress)
+        })
+        .map(|section| section.id.clone())
+    else {
+        return Ok(None);
+    };
+    let mut next = list.clone();
+    let Some(section) = next.sections.iter_mut().find(|section| section.id == id) else {
+        return Ok(None);
+    };
+    let mut changes = Vec::new();
+    for key in keys {
+        let key = cut(key, 120);
+        let room = section.friction.len() < MAX_FRICTION;
+        match section.friction.iter_mut().find(|item| item.key == key) {
+            Some(item) => item.count = item.count.saturating_add(1),
+            None if room => {
+                section.friction.push(Friction {
+                    key: key.clone(),
+                    count: 1,
+                    settled: None,
+                    note: String::new(),
+                });
+            }
+            None => continue,
+        }
+        changes.push(format!("{id} friction: {key}"));
+    }
+    if changes.is_empty() {
+        return Ok(None);
     }
     changes.extend(sync_closeout(section, now));
     next.revision = list
@@ -1999,7 +2175,7 @@ mod tests {
         )
         .unwrap();
         let (list, changes) = record_doc(&list, "docs/a.md", false, 2).unwrap().unwrap();
-        assert!(changes.contains(&"s1.2 added: Close out docs: docs/a.md".to_owned()));
+        assert!(changes.contains(&"s1.2 added: Close out: docs docs/a.md".to_owned()));
         assert!(record_doc(&list, "docs/a.md", false, 3).unwrap().is_none());
         // A later step stays ahead of the closeout step.
         let (list, _) = apply(
@@ -2051,6 +2227,46 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(settled.sections[0].status, Status::Done);
+    }
+
+    /// Friction joins the closeout step, which lists only what is left and finishes once
+    /// each kind is settled with a note.
+    #[test]
+    fn friction_is_settled_in_the_closeout_step() {
+        let (list, _) = apply(
+            &List::default(),
+            write(serde_json::json!({"section":{"title":"Build"},
+                "steps":[{"label":"Edit","status":"in_progress"}]})),
+            1,
+        )
+        .unwrap();
+        let keys = ["file_search: invalid_arguments".to_owned()];
+        let (list, _) = record_friction(&list, &keys, 2).unwrap().unwrap();
+        let (list, _) = record_friction(&list, &keys, 3).unwrap().unwrap();
+        let step = list.sections[0].steps.last().unwrap();
+        assert_eq!(step.label, "Close out: friction file_search: invalid_arguments (2x)");
+        for refused in [
+            serde_json::json!({"section":{"id":"s1"},"friction":[{"key":"nope",
+                "settle":"expected","note":"why not"}]}),
+            serde_json::json!({"section":{"id":"s1"},"friction":[{
+                "key":"file_search: invalid_arguments","settle":"expected","note":""}]}),
+            serde_json::json!({"section":{"id":"s1"},"steps":[{"id":"s1.2","status":"done"}]}),
+        ] {
+            assert!(apply(&list, write(refused), 4).is_err());
+        }
+        let (list, changes) = apply(
+            &list,
+            write(serde_json::json!({"section":{"id":"s1"},"friction":[{
+                "key":"file_search: invalid_arguments","settle":"proposed",
+                "note":"docs/improvements/file-search-budget.md"}]})),
+            5,
+        )
+        .unwrap();
+        assert!(changes.contains(&"s1.2 done".to_owned()));
+        assert_eq!(
+            list.sections[0].steps.last().unwrap().label,
+            "Close out: nothing left"
+        );
     }
 
     /// A guessed step id with a label adds a step, and an over-long outcome is cut.

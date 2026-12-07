@@ -608,6 +608,17 @@ async fn record_doc(
     {
         return;
     }
+    // The agent's Task Progress setting `doc_closeout` (on unless saved false).
+    let closeout_off = async {
+        let agent = session_agent_id(app, sid).await.ok()?;
+        let mut scoped = app.clone();
+        scoped.store = app.store.for_agent(&agent).await.ok()?;
+        let (_, visibility, _) = ability_controls(&scoped, sid).await.ok()?;
+        Some(visibility["settings"]["task_progress"]["doc_closeout"] == false)
+    };
+    if Box::pin(closeout_off).await.unwrap_or(false) {
+        return;
+    }
     let Ok(Some(document)) = app.store.task_list(sid, run_id, None).await else {
         return;
     };

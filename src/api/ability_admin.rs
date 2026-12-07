@@ -329,6 +329,15 @@ async fn catalog(app: &App, identity: &Value, id: &str, params: &HashMap<String,
         !webagent_access::administrator_ability(id)
             || access.tier_ability_permission(id) != Permission::Off
     });
+    // Settings declared admin_only are shown to administrators only; settings_set keeps
+    // their stored values when anyone else saves.
+    if access.tier_ability_permission("codebase_admin") == Permission::Off {
+        for ability in &mut abilities {
+            if let Some(settings) = ability["config"]["settings"].as_array_mut() {
+                settings.retain(|setting| setting["admin_only"] != true);
+            }
+        }
+    }
     if rights["can_manage"] != true {
         abilities.retain(|a| a["available"] == true);
         for ability in &mut abilities {
@@ -1389,10 +1398,35 @@ pub(crate) async fn settings_set(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path((id, ability)): Path<(String, String)>,
-    Json(body): Json<SettingsBody>,
+    Json(mut body): Json<SettingsBody>,
 ) -> Api {
     let _guard = app.gate.lock().await;
     authority(&app, &identity, &id, true).await?;
+    let caller = identity["_user_id"].as_str().ok_or_else(denied)?;
+    let mut scoped = admin_agent_view(&app, &id).await?;
+    scoped.store = scoped.store.for_user(caller).await?;
+    let mut value = agent_abilities(&scoped).await?;
+    if value["revision"] != body.expected_revision {
+        return Err(conflict("Agent ability revision changed"));
+    }
+    // Settings declared admin_only keep their stored value (else the default) unless an
+    // administrator saves them, whatever the request sends.
+    let admin_only = app.abilities.admin_only_settings(&ability);
+    if !admin_only.is_empty() && body.settings.is_object() {
+        let administrator = app
+            .store
+            .live_access(caller, &id)
+            .await
+            .map_err(|_| denied())?
+            .tier_ability_permission("codebase_admin")
+            != Permission::Off;
+        if !administrator {
+            for (key, default) in admin_only {
+                let stored = &value["settings"][&ability][&key];
+                body.settings[&key] = if stored.is_null() { default } else { stored.clone() };
+            }
+        }
+    }
     let valid = match ability.as_str() {
         "git_control" => body.settings.as_object().is_some_and(|m| {
             m.len() == 1 && m.get("notify_repo_changes").is_some_and(Value::is_boolean)
@@ -1408,15 +1442,6 @@ pub(crate) async fn settings_set(
     };
     if !valid {
         return Err(bad("Unsupported or invalid ability settings"));
-    }
-    let mut scoped = admin_agent_view(&app, &id).await?;
-    scoped.store = scoped
-        .store
-        .for_user(identity["_user_id"].as_str().ok_or_else(denied)?)
-        .await?;
-    let mut value = agent_abilities(&scoped).await?;
-    if value["revision"] != body.expected_revision {
-        return Err(conflict("Agent ability revision changed"));
     }
     if !value["settings"].is_object() {
         value["settings"] = json!({});

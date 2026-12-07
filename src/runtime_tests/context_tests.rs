@@ -1162,14 +1162,8 @@ async fn a_reply_with_task_work_left_is_reminded_twice_then_marked_incomplete() 
     }
     assert_eq!(count.load(Ordering::SeqCst), 4, "three calls, then one");
     let bodies = bodies.lock().unwrap();
-    let last = |i: usize| {
-        bodies[i]["input"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()
-            .to_string()
-    };
+    // The reminder is a task_list_read row in that call's history (per-step guidance follows it).
+    let last = |i: usize| bodies[i]["input"].to_string();
     assert!(!last(0).contains("Reminder"), "{}", last(0));
     assert!(
         last(1).contains("Reminder 1 of 2") && last(1).contains("s1.1"),

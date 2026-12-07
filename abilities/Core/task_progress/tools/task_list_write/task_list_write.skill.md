@@ -44,8 +44,12 @@ list, so `expected_revision` is optional and never refused.
 - Docs: `"docs":[{"path":"README.md","scope":"external"}]` adds a doc (`scope` is `app`,
   the default, `user`, `workspace` or `external`); the app adds `docs/` files itself.
   Decide one with `{"path":…,"decision":"updated|archived|deleted|unchanged","reason":…}`
-  (`unchanged` needs a reason). The app's "Close out docs" step finishes when every doc
-  is decided, reopens when a decided doc changes, and refuses `cancelled`.
+  (`unchanged` needs a reason).
+- Friction (administrators' sessions): settle each key the "Close out" step lists with
+  `"friction":[{"key":"file_search: invalid_arguments","settle":"proposed","note":"docs/improvements/x.md"}]`
+  (`settle` is `proposed`, `expected` or `recorded`; `note` says where or why). The app's
+  "Close out: …" step lists only undecided docs and unsettled friction, finishes when none
+  are left, reopens when more appear, and refuses `cancelled`.
 
 When to keep the list and how is in the Task Progress skill. A plan the user approved
 already has its section, and that section's progress also updates the plan's checklist. The user can tick, add and remove steps in the chat's task panel; each change reaches
