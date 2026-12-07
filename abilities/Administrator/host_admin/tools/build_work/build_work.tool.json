@@ -83,7 +83,8 @@
           "prepare_dependency_cache",
           "dependency_cache_status",
           "retry_verified_failed_release",
-          "retry_packaging_release"
+          "retry_packaging_release",
+          "ui_waivers"
         ]
       },
       "archived": {
@@ -259,6 +260,40 @@
       },
       "rebuild_if_stale": {
         "type": "boolean"
+      },
+      "ui_tests": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 16,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        }
+      },
+      "ui_waivers": {
+        "type": "array",
+        "maxItems": 8,
+        "items": {
+          "type": "object",
+          "properties": {
+            "test": {
+              "type": "string",
+              "minLength": 4,
+              "maxLength": 600
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 10,
+              "maxLength": 300
+            }
+          },
+          "required": [
+            "test",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
       }
     },
     "required": [
@@ -300,7 +335,9 @@
       "phase_id": "phase_id, priority (-2 to 2) and job_id control a running build phase; pause, resume and priority only.",
       "refresh": "refresh applies only to prepare_dependency_cache: true rebuilds the runtime bases from current packages (needed when a failure says they expired); limited to once a day while the bases are fresh.",
       "candidate_job": "candidate_job applies only to prepare_dependency_cache: your task's failed build_deploy job ID, when its change edited the Dockerfile's pinned bases.",
-      "rebuild_if_stale": "rebuild_if_stale applies only to retry_verified_failed_release: true allows a fresh compile when the failed job's compiled images cannot be reused."
+      "rebuild_if_stale": "rebuild_if_stale applies only to retry_verified_failed_release: true allows a fresh compile when the failed job's compiled images cannot be reused.",
+      "ui_tests": "check=ui_test only: run just these fixtures, as web/x.test.mjs or web/x.test.mjs::exact test name. The result is a PARTIAL run that lists skipped fixtures; it never counts as the release gate.",
+      "ui_waivers": "ui_waivers only: the full list of waived tests, each {test: 'web/x.test.mjs::exact test name as the failure summary prints it', reason: 10-300 characters}; [] clears them."
     },
     "actions": {
       "begin": "begin takes broker_id new, label and summary, nothing else. It opens one independently deployable outcome; it never builds or deploys.",
@@ -325,7 +362,8 @@
       "note_remove": "note_remove takes note_id and kind (retract your own note, resolve an answered one, or clear a stale one, which also needs reason).",
       "production_request": "production_request takes optional bump (patch by default; minor or major only when the user says) and notes (release notes). It only records the request: an administrator approves it on the Host Admin page, and you cannot. After requesting, tell the user to approve it there and end your turn. Only one release can wait or run at a time.",
       "production_status": "production_status takes release_id, the id production_request returned.",
-      "production_list": "production_list takes no arguments and shows recent releases and the published version."
+      "production_list": "production_list takes no arguments and shows recent releases and the published version.",
+      "ui_waivers": "ui_waivers takes broker_id and ui_waivers. It records on your task the known failing tests unrelated to your change. Waived tests still run in check=ui_test and in the release; a run whose only failures are exactly those tests reports status passed_with_waivers with each waiver's outcome, and any other failure still fails. Report every waiver you set."
     }
   },
   "match": {

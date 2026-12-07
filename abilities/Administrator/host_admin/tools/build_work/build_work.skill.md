@@ -19,8 +19,9 @@ is what each action takes besides `broker_id`.
 | `status` | optional `job_id`, or `task_id` (label or 64-hex id) to read another task |
 | `review`, `reservations` | none |
 | `preflight` | none (`offset` pages a long result) |
-| `check` | `check` (check, test, fmt, clippy, crate, ui_test), `expected_inputs_sha256`; optional `test_filter` (test only), `feature_profile` (check only), `timeout_seconds` (1–600) |
+| `check` | `check` (check, test, fmt, clippy, crate, ui_test), `expected_inputs_sha256`; optional `test_filter` (test only), `feature_profile` (check only), `ui_tests` (ui_test only; partial run), `timeout_seconds` (1–600) |
 | `finish` | `expected_inputs_sha256`; when it answers `needs_decision` for checkout drift, send it again with `sync_decision` and the `expected_sync_digest` from that reply |
+| `ui_waivers` | `ui_waivers`: list of `{test: "web/x.test.mjs::exact test name", reason}` (≤ 8, reason 10–300 characters); `[]` clears |
 | `decide` | `sync_decision` (synchronize, proceed, cancel), `expected_sync_digest`; only for a paused job |
 | `reconcile` | `job_id` (your own uncertain release), `reconcile` (adopt, mark_not_installed), `reason` |
 | `rebuild_checkout` | `request_id`, `expected_sync_digest` (preflight's `checkout_drift.digest`, not its task `synchronization` digest) |
@@ -77,6 +78,10 @@ on the same unchanged input digest (from a fresh review, list or read):
    report.
 5. check=ui_test for UI changes: it runs the browser fixtures the changed paths
    select and its log excerpt carries page errors a failed release may cut off.
+   A known failing test unrelated to your change: set `ui_waivers` on the task first.
+   The test still runs; only a failure of exactly that test passes, as
+   `PASSED WITH WAIVERS` (never a plain pass). Name each waiver in your report. Use
+   `ui_tests` only to retry one fixture or test quickly: it is a partial run, not the gate.
 
 Which UI tests run: the broker follows imports, `src`/`href` and CSS `url()`
 references under `web/` and `ui/`. A changed file affects itself and every file that
