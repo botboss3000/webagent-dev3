@@ -1105,8 +1105,9 @@ impl<
     }
 
     /// Note the friction tool result `result` shows for the pending call on `run`: refused,
-    /// failed, not run or held calls and cut-short results as keys, and rereads, empty
-    /// searches, paging, calls since the last task list write and slow calls as metrics that
+    /// failed, not run or held calls, cut-short results, cut results paged back and whole-file
+    /// rewrites as keys, and rereads, empty searches, paging, calls since the last task list
+    /// write, slow calls and result sizes as metrics that
     /// [`Self::friction_flush`] compares with the agent's thresholds.
     fn friction_observe(run: &mut Value, result: &Value) {
         let Some(name) = run["pending"]["name"].as_str().map(str::to_owned) else {
@@ -1129,8 +1130,32 @@ impl<
                 .unwrap_or(status);
             events.push(json!({"key": format!("{name}: {kind}")}));
         }
-        if result["truncated"] == true || result["output"]["context_truncated"] == true {
+        // A bounded page that names its next offset, or a ranked find capped by design, is not
+        // cut short; only a result that lost content is.
+        let paged = !result["next_offset"].is_null() || !result["output"]["next_offset"].is_null();
+        let ranked = name == "file_search" && args["find"] == true;
+        if result["output"]["context_truncated"] == true
+            || (result["truncated"] == true && !paged && !ranked)
+        {
             events.push(json!({"key": format!("{name}: result cut short")}));
+        }
+        // Token waste: the result's full size, a cut result paged back, a whole-file rewrite
+        // for a small change.
+        let bytes = result["output"]["full_output_bytes"]
+            .as_u64()
+            .unwrap_or_else(|| result.to_string().len() as u64);
+        events.push(json!({"metric":"bytes","tool":name,"n":bytes}));
+        if name == "recall_compacted" && args["tool_call_id"].is_string() {
+            events.push(json!({"key":"recall_compacted: cut result paged back"}));
+        }
+        if name == "file_write" && status == "success" {
+            let receipt = &result["output"]["write_receipt"];
+            let before = receipt["lines_before"].as_u64().unwrap_or(0);
+            let changed = receipt["diff_summary"]["added"].as_u64().unwrap_or(0)
+                + receipt["diff_summary"]["removed"].as_u64().unwrap_or(0);
+            if receipt["mode"] == "replace" && before >= 40 && changed * 4 < before {
+                events.push(json!({"key":"file_write: whole file rewritten for a small change"}));
+            }
         }
         if name == "file_read" && status == "success" {
             let path = args["path"].as_str().unwrap_or("").to_owned();
@@ -1192,16 +1217,25 @@ impl<
 
     /// Write the friction noted on `run` since the last flush to session `sid`'s task list
     /// when the Task Progress setting `friction_review` is on (the default) and the user is an
-    /// administrator (`task_admin`, set at the task gate); the thresholds come from the same
+    /// administrator (`task_admin`, set at the task gate), with failed or stale builds noted
+    /// since (`task_friction_pending:<sid>`); the thresholds come from the same
     /// `settings`. The list is bookkeeping: a failed write is dropped, never fatal.
     async fn friction_flush(app: &Self, run: &mut Value, sid: &str, rid: &str, settings: &Value) {
         let events = std::mem::take(&mut run["task_friction"]);
+        // Failed or stale builds noted by their background notices (background.rs).
+        let pending = format!("task_friction_pending:{sid}");
+        let builds = match app.store.get(&pending).await {
+            Ok(Some(keys)) => {
+                let _ = app.store.put(&pending, &json!([])).await;
+                keys
+            }
+            _ => json!([]),
+        };
         if run["task_admin"] != true || settings["friction_review"] == false {
             return;
         }
-        let Some(events) = events.as_array() else {
-            return;
-        };
+        let empty = Vec::new();
+        let events = events.as_array().unwrap_or(&empty);
         let number = |key: &str, default: u64| {
             settings[key]
                 .as_u64()
@@ -1213,8 +1247,14 @@ impl<
             ("pages", number("friction_pages", 3)),
             ("calls", number("friction_calls_per_step", 15)),
             ("wait", number("friction_wait_seconds", 60)),
+            ("bytes", number("friction_result_bytes", 8192)),
         ];
-        let mut keys = Vec::new();
+        let mut keys: Vec<String> = builds
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|key| key.as_str().map(str::to_owned))
+            .collect();
         for event in events {
             if let Some(key) = event["key"].as_str() {
                 keys.push(key.to_owned());
@@ -1227,7 +1267,8 @@ impl<
                 continue;
             };
             // A streak counts once, when it reaches its threshold; every slow call counts.
-            if (metric == "wait" && n < limit) || (metric != "wait" && n != limit) {
+            let each = matches!(metric, "wait" | "bytes");
+            if (each && n < limit) || (!each && n != limit) {
                 continue;
             }
             let tool = event["tool"].as_str().unwrap_or("tool");
@@ -1235,6 +1276,7 @@ impl<
                 "empty" => format!("{tool}: {limit} empty searches in a row"),
                 "pages" => format!("{tool}: one result paged {limit}+ times"),
                 "calls" => format!("step: {limit}+ tool calls"),
+                "bytes" => format!("{tool}: result over {limit} bytes"),
                 _ => format!("{tool}: call over {limit}s"),
             });
         }

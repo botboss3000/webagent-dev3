@@ -152,6 +152,17 @@
         "scope": "agent"
       },
       {
+        "key": "friction_result_bytes",
+        "label": "Friction: Bytes In One Result",
+        "type": "number",
+        "default": 8192,
+        "min": 1024,
+        "max": 1048576,
+        "admin_only": true,
+        "hint": "How large one tool result may be before it counts as token waste.",
+        "scope": "agent"
+      },
+      {
         "key": "critical_guard",
         "label": "Critical Tool Guard",
         "type": "select",

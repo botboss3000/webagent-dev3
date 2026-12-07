@@ -553,6 +553,19 @@ impl<
             let reply = record["reply"].as_str().unwrap_or("");
             record["reply"] = json!(format!("{reply}\n{hint}"));
         }
+        // A failed or stale build is friction for the session's next friction write
+        // (`friction_flush` in run.rs, which applies the admin and setting checks).
+        if record["source"] == "build" {
+            if let Some(status @ ("failed" | "stale")) = record["status"].as_str() {
+                let pending = format!("task_friction_pending:{sid}");
+                let mut keys = self.store.get(&pending).await?.unwrap_or(json!([]));
+                let title = record["title"].as_str().unwrap_or("job");
+                if let Some(list) = keys.as_array_mut().filter(|list| list.len() < 32) {
+                    list.push(json!(format!("build_work: {title} {status}")));
+                }
+                self.store.put(&pending, &keys).await?;
+            }
+        }
         record["key"] = json!(key);
         record["event_key"] = json!(event);
         record["session_id"] = json!(sid);

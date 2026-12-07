@@ -77,8 +77,12 @@ section with anything outstanding cannot be cancelled.
   administrator is the user, the app notes the friction each tool result shows: refused,
   failed, not run or held calls and cut-short results; the same file range read again; empty
   searches in a row, one result paged many times, many calls since the last task list write,
-  and slow calls, each at its threshold (`friction_empty_searches` 3, `friction_pages` 3,
-  `friction_calls_per_step` 15, `friction_wait_seconds` 60). Before the next tool call and at
+  slow calls and oversized results, each at its threshold (`friction_empty_searches` 3,
+  `friction_pages` 3, `friction_calls_per_step` 15, `friction_wait_seconds` 60,
+  `friction_result_bytes` 8192); token waste: a cut result paged back with
+  `recall_compacted`, and a `file_write` replacing a file of 40+ lines while changing under a
+  quarter of it; and builds that end failed or stale, noted by their background notice
+  (`task_friction_pending:<sid>`) and added at the next friction write. Before the next tool call and at
   the turn end it counts them, grouped as `tool: kind`, on the newest open section with a step
   in progress. Each kind is settled in `friction` with a note: `proposed` (where it was
   recorded, following `improvement_instructions`), `expected` (why) or `recorded` (where).
@@ -130,7 +134,7 @@ open and no reason given.
 | `doc_closeout` | on | all | Docs opened or changed join the closeout step |
 | `friction_review` | on | admin | Friction joins the closeout step while an administrator is the user |
 | `improvement_instructions` | record specs in `docs/improvements` | admin | What the agent does with friction it proposes to fix |
-| `friction_empty_searches`, `friction_pages`, `friction_calls_per_step`, `friction_wait_seconds` | 3, 3, 15, 60 | admin | Friction thresholds |
+| `friction_empty_searches`, `friction_pages`, `friction_calls_per_step`, `friction_wait_seconds`, `friction_result_bytes` | 3, 3, 15, 60, 8192 | admin | Friction thresholds |
 | `critical_guard` | `enforce` | all | The critical tool guard (`docs/tool-policy.md`) |
 
 Settings marked `admin_only` in the manifest are left out of the Abilities page for anyone
