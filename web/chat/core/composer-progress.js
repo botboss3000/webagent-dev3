@@ -3,7 +3,7 @@
 // V2 centered progress control adapted to V3 snapshots. Never publishes chat.
 import {activityRows,watchActivity} from './activity.js';
 import {createTranscriptRow,patchTranscriptRow} from '../elements/mini-transcript/rows.js';
-import {isLive} from '../controls/session-dropdown/row.js';
+import {isLive,PHASE} from '../controls/session-dropdown/row.js';
 // Mount the profile-positioned progress control; its activity details are read-only.
 export function mountComposerProgress({root,getProfile,isAdmin}) {
   const host=root.querySelector('#chat-above-pill');
@@ -62,8 +62,7 @@ export function mountComposerProgress({root,getProfile,isAdmin}) {
     const last=runRows.at(-1);
     const retrying=run?.status==='queued'&&last?.retry?(last.autoResume?'Recovering…':'Retrying connection…'):'';
     const compacting=compaction?compaction.events.length===1:run?.phase==='compacting';
-    const phase={queued:'Queued…',waiting_approval:'Waiting for approval…',waiting_gate:'Checking response…',waiting_external:'Waiting for build…',running:'Working…',recovery:'Recovering…',ready:'Starting…',resuming:'Resuming…'};
-    setLabel(held?.label||optimistic||(run?(retrying||run.status!=='running'?retrying||phase[run.status]:compacting?'Compacting…':pending?'Calling '+pending.events[0].payload.tool+'…':'Working…'):''));
+    setLabel(held?.label||optimistic||(run?(retrying||run.status!=='running'?retrying||PHASE[run.status]:compacting?'Compacting…':pending?'Calling '+pending.events[0].payload.tool+'…':'Working…'):''));
   }
   // Invalidate stale callbacks, stop the prior watch, and clear session-specific progress state.
   function reset(id=''){++generation;stop?.();stop=null;watched=null;session=id;run=null;events=[];optimistic='';held=null;panel.replaceChildren();close();setLabel('');}

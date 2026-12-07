@@ -4,6 +4,7 @@ import {_refreshLucideIcons} from '../../core/presentation.js';
 import {toolFailure,tokenCount,limitsText} from '../../core/activity.js';
 import {lineCount} from '../mini-transcript/rows.js';
 import {pushBackHandler} from '../../../shell/history-back.js';
+import {PHASE} from '../../controls/session-dropdown/row.js';
 /** Compact group label: nonzero counts, any extra parts (such as sub-agent notices), then status. */
 export function activityLabel(group,{error='',extra=[]}={}) {
     // Summarize nonzero category counts without changing the underlying journal rows.
@@ -15,7 +16,8 @@ export function activityLabel(group,{error='',extra=[]}={}) {
     const parts=entries
       .map(([kind,count])=>{const noun=nouns[kind]||[kind.replace(/s$/,''),kind];
         return count+' '+noun[count===1?0:1];});
-    const phase={running:'Working…',queued:'Queued…',waiting_external:'Waiting for build…',finalizing:'Checking response…',
+    // Live states share the progress bar's words (PHASE); the rest are the group's own end states.
+    const phase={...PHASE,finalizing:PHASE.waiting_gate,
       stopping:'Stopping…',completed:'Completed',failed:'Failed',cancelled:'Stopped',
       finished:'Finished'}[group.state] || group.state;
     // Loaded rows decide; before the group is expanded its server summary says whether it is retrying.

@@ -12,6 +12,8 @@ export function setFlagCatalog(flags) {
 const LIVE = ['running', 'queued', 'waiting_approval', 'waiting_gate', 'waiting_external', 'recovery', 'ready', 'resuming'];
 /** Whether the session's newest run is still live. */
 export const isLive = item => LIVE.includes(item?.run_status);
+/** The words a live run's status shows in the progress bar and activity group (docs/live-activity.md). */
+export const PHASE = { running: 'Working…', queued: 'Queued…', waiting_approval: 'Waiting for approval…', waiting_gate: 'Checking response…', waiting_external: 'Waiting for build…', recovery: 'Recovering…', ready: 'Starting…', resuming: 'Resuming…' };
 /** The flag key a row's chip shows: a queued or approval-waiting run, else the undismissed settled flag. */
 export function rowFlag(item) {
   if (item?.run_status === 'queued') return 'queued';

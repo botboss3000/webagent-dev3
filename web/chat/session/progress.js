@@ -9,7 +9,7 @@ import { idlePaused } from '../core/idle-pause.js';
 import { isLive } from '../controls/session-dropdown/row.js';
 
 // Run states as the activity view names them (the old panel's paintActivity mapping).
-const STATE = { completed: 'completed', failed: 'failed', stopped: 'cancelled', waiting_approval: 'running', waiting_gate: 'finalizing' };
+const STATE = { completed: 'completed', failed: 'failed', stopped: 'cancelled', waiting_gate: 'finalizing' };
 // The old footer profile the progress control reads: the activity control centred above the pill.
 const PROFILE = { idle_footer: { above_pill: { rows: [{ center: ['activity'] }] } } };
 

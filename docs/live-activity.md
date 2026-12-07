@@ -1,0 +1,92 @@
+# Live session activity
+
+How the chat UI decides that a session is working, and which elements show it. Every
+indicator reads one signal and one set of status words, so they start, stop and name the
+run's phase together.
+
+## The signal: `isLive`
+
+`isLive(item)` in `web/chat/controls/session-dropdown/row.js` is the single definition of a
+live session. It is true when `item.run_status` is one of:
+
+`running`, `queued`, `waiting_approval`, `waiting_gate`, `waiting_external`, `recovery`,
+`ready`, `resuming`.
+
+Any other status (`completed`, `failed`, `stopped`, none) is idle. Change the `LIVE` list
+there and every indicator below follows.
+
+## How the open chat learns it
+
+1. `web/chat/session/session.js` polls and streams the session's runs and dispatches
+   `chat:runs` with the run snapshots.
+2. `web/chat/chat.js` (the `chat:runs` listener) finds the first run for which `isLive` holds.
+   When the answer changes it:
+   - toggles the class **`session-live`** on the chat host element, and
+   - dispatches **`chat:session-live`** on `document` with `{ live }`.
+   Opening another session clears `session-live` until its runs arrive.
+3. Elements read `.session-live` for their state and listen to `chat:session-live` to redraw
+   at once (no polling).
+
+## Status words: `PHASE`
+
+`PHASE` in the same `row.js` maps each live status to the words shown after it:
+
+| Status | Words |
+| --- | --- |
+| running | Working… |
+| queued | Queued… |
+| waiting_approval | Waiting for approval… |
+| waiting_gate | Checking response… |
+| waiting_external | Waiting for build… |
+| recovery | Recovering… |
+| ready | Starting… |
+| resuming | Resuming… |
+
+Both the progress bar and the activity group read `PHASE`; add or reword a status only there.
+
+## Affected elements
+
+| Element | Code | Live state from | Words |
+| --- | --- | --- | --- |
+| Composer stop button | `web/chat/controls/stop/stop.js`, rule in `web/chat/composer-above.css` | hidden unless inside `.session-live` | — |
+| Activity group glimmer (newest group) and its cluster | `web/chat/elements/index.js` `paint()`, `elements/activity-group/` | `.session-live`, redrawn on `chat:session-live` | `activityLabel()`: counts, then `PHASE` |
+| Session dropdown icon (`#session-dropdown-icon.activity-running`) | `web/chat/elements/index.js` `paint()` | `.session-live` | — |
+| Header title, session shelf, Sessions page avatars (`session-row-agent-running`) | `controls/session-title/session-title.js`, `session/shelf.js`, `web/pages/sessions/js/sessions-page.js` | `isLive(row)` on each row | — |
+| Progress bar above the composer | `web/chat/core/composer-progress.js` | follows the first `isLive` run | `PHASE`, plus its own detail |
+| Run poll rate | `web/chat/session/progress.js` | 3 s while any run `isLive`, else 15 s | — |
+
+### What the progress bar adds
+
+The bar is the one indicator that also shows text when no run is live, and finer detail
+while one is:
+
+- **Assessing…** right after a message is sent, until the first run update.
+- The **stopped notice** after Stop, held until a different run starts.
+- While running: **Calling *tool*…**, **Compacting…**, and **Recovering… / Retrying
+  connection…** for a queued run that is retrying.
+
+Its visibility therefore follows its label (`#chat-above-pill.visible`), not `.session-live`.
+No other element reads `#chat-above-pill.visible` for activity.
+
+### What the activity group adds
+
+Its words come after the group's counts (for example `18 tool calls · Working…`). Settled
+groups show their outcome instead: nothing for completed or finished, otherwise `Failed`,
+`Stopped` or `Stopping…`. `session/progress.js` maps only `stopped → cancelled` and
+`waiting_gate → finalizing` before handing runs to the group; `finalizing` shows
+`PHASE.waiting_gate`.
+
+### Not on the shared signal
+
+The typing ellipsis (`elements/typing-ellipsis/index.js`) keeps its own `ACTIVE` set of the
+group's mapped states and does not include `recovery`, `ready` or `resuming`.
+
+## Tests
+
+- `web/shell/shell.browser.test.mjs`: stop is hidden while idle; layout is measured with
+  `.session-live` set.
+- `web/chat/elements/elements.browser.test.cjs`: the newest group glimmers exactly while
+  `.session-live` is set, switching on `chat:session-live`.
+- `web/chat/controls/session-dropdown/session-dropdown.test.mjs`: `isLive` cases.
+
+Back to the [documentation index](index.md).
