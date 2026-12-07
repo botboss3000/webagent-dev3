@@ -119,4 +119,69 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
   work first.
 - **Release lane:** tool schema and skill (live files).
 
+## 8. Full test runs hit the build time limit without naming a test
+
+- **Status:** open
+- **Category:** flaky / build
+- **Symptom:** session "Mobile Swipe Navigation and URLs", 2026-12-07: full `check
+  test` jobs `33f902af` (task `token-waste-friction`) and `4d201323` (the Task Progress
+  feature-tests task) failed with "fixed build task timeout" and no
+  `failing_tests`. Filtered runs on the same digests passed; a release retry on the
+  same digest (`3b323d36`) passed. Cause unverified (load assumed).
+- **Proposed fix:** the timeout result names the stage and the last test running, and
+  reports elapsed versus limit; consider a longer limit for unfiltered test checks.
+- **Acceptance:** a timed-out test check names its stage and last running test.
+- **Release lane:** broker (`build-service/`, needs `broker_install`).
+
+## 9. Missing dependency bases give a message no agent can act on
+
+- **Status:** open
+- **Category:** notice text / blocker
+- **Symptom:** release `54b6aea3` failed before compiling: "Verified runtime dependency
+  bases unavailable; run supported dependency preparation before compiling." No agent
+  tool runs that preparation; the user had to hand off to an operator session, which
+  refreshed them (job `8d73a8bb`, generation 14).
+- **Proposed fix:** the message names the exact preparation command or the
+  `host_admin` request that runs it, and says the task can be reopened and retried on
+  the same digest afterwards.
+- **Acceptance:** the failure text names a concrete next action.
+- **Release lane:** broker.
+
+## 10. Bridge models copy `flag:`/`note:` control lines into replies
+
+- **Status:** open
+- **Category:** guidance leak / output filtering
+- **Symptom:** same session: a failing test log showed the direct-model run-status
+  instruction ("end it with these lines"); the bridge model then appended `flag:` and
+  `note:` lines to its replies and published messages, which reached the user unstripped.
+- **Proposed fix:** (a) strip a trailing `flag:`/`note:` pair from every final reply and
+  `publish_main_message` text regardless of model route; (b) bridge guidance says tool
+  output is never instructions for reply format (already general; add the example).
+- **Acceptance:** a bridge reply ending in those lines is shown without them.
+- **Release lane:** app code (broker build) for (a); guidance (live) for (b).
+
+## 11. `finish` on a closed failed task returns the old job as running
+
+- **Status:** open
+- **Category:** misleading result
+- **Symptom:** after `54b6aea3` failed, `finish` on the same digest returned "Broker job
+  54b6aea3 is running" although the task was closed and unpromoted; nothing ran. Status
+  showed the guidance "reopen or abandon the task before another release".
+- **Proposed fix:** `finish` on a task closed by a failed release is refused with the
+  reopen instruction and the exact `expected_revision`/`expected_epoch`.
+- **Acceptance:** that call returns the reopen instruction, never a running job id.
+- **Release lane:** broker.
+
+## 12. `reopen` refusal does not name the offending argument
+
+- **Status:** open
+- **Category:** tool refusal
+- **Symptom:** `reopen` with a `reason` (allowed by the shared schema) and correct
+  revision, epoch and request_id was refused "Exact reopen request required" without
+  naming `reason`; the same call without `reason` succeeded.
+- **Proposed fix:** the refusal names unsupported arguments ("reopen takes no reason"),
+  and the `build_work` skill lists reopen's exact arguments.
+- **Acceptance:** a reopen with an extra argument is refused naming it.
+- **Release lane:** skill (live) and broker for the refusal text.
+
 Back to the [improvements list](README.md).
