@@ -4009,6 +4009,9 @@ class Broker:
                                      else "interrupted")
                     job["reason"] = ("broker restarted before the job started; nothing ran, finish again"
                                      if job["status"] == "cancelled" and scheduler_module.never_started(job)
+                                     else "broker restarted before any deployment effect; nothing went live, "
+                                          "reopen the task to finish again or abandon it"
+                                     if job["status"] == "interrupted"
                                      else "broker restarted; no automatic replay")
                     if job["status"] == "uncertain" and self._reconcile(job):
                         job["status"] = "completed"

@@ -29,9 +29,11 @@ def live_effect(job):
     complete, unless an operator confirmed it never went live (not-installed checks the served files)."""
     return bool(job.get("effects_started"))and job.get("status")!="completed"and not job.get("operator_not_installed_at")
 def unstarted_interruption(job):
-    """An interrupted job a restart caught before it started (recorded before restarts cancelled those):
-    nothing ran, so it counts as cancelled and its task may reopen or end. Its receipt stays as written."""
-    return job.get("status")=="interrupted"and job.get("operation")!="deploy"and never_started(job)
+    """An interrupted job that changed nothing live: a restart marks a job uncertain once its deployment
+    effects begin, so an interrupted non-deploy job without effects stopped before deployment (or before
+    it started at all). It counts as failed without effects: its task may reopen or end. Its receipt
+    stays as written."""
+    return job.get("status")=="interrupted"and job.get("operation")!="deploy"and not job.get("effects_started")
 def sibling(name):
     """Load the exact paired installed implementation, never a model-selected path."""
     spec=importlib.util.spec_from_file_location("build_scheduler_"+name,Path(__file__).with_name(name+".py"))

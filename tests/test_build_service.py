@@ -1960,9 +1960,9 @@ class ClearPendingRequestsTests(unittest.TestCase):
         item["status"]="open"
         with self.assertRaisesRegex(ValueError,"Closed"):self.action(item["task_id"],"clear_pending_requests",reason="withdraw")
         item["status"]="closed"
-        # A job that ran a stage; an interruption before any stage counts as cancelled.
+        # A job that ran a stage; an interruption before any deployment effect counts as failed (cleared below).
         job["execution_history"]=[{"phase":"build"}]
-        for status in ("queued","running","interrupted","uncertain","needs_decision"):
+        for status in ("queued","running","uncertain","needs_decision"):
             job["status"]=status
             with self.assertRaisesRegex(ValueError,"execution"):self.action(item["task_id"],"clear_pending_requests",reason="withdraw")
         job.update(status="failed",effects_started=True)
@@ -2722,10 +2722,13 @@ class ObservationAuthorizationTests(MaintenanceTests):
   # An earlier record keeps its receipt unchanged but counts as cancelled, so its task can reopen or end.
   self.assertEqual(self.broker.jobs[old['job_id']]['status'],'interrupted')
   self.assertTrue(fixtures.host.scheduler_module.unstarted_interruption(self.broker.jobs[old['job_id']]))
-  self.assertFalse(fixtures.host.scheduler_module.unstarted_interruption({**old,'execution_history':[{'phase':'build'}]}))
+  # Interrupted mid-build before any deployment effect: nothing went live, so it may reopen or end too.
+  self.assertTrue(fixtures.host.scheduler_module.unstarted_interruption({**old,'execution_history':[{'phase':'build'}]}))
+  self.assertFalse(fixtures.host.scheduler_module.unstarted_interruption({**old,'phase':'deploying','effects_started':True}))
+  self.assertFalse(fixtures.host.scheduler_module.unstarted_interruption({**old,'operation':'deploy'}))
   # A check interrupted while still queued for a worker (phase queued_check) never started either.
   self.assertTrue(fixtures.host.scheduler_module.unstarted_interruption({**old,'operation':'check','phase':'queued_check'}))
-  self.assertFalse(fixtures.host.scheduler_module.unstarted_interruption({**old,'operation':'check','phase':'building_api'}))
+  self.assertTrue(fixtures.host.scheduler_module.unstarted_interruption({**old,'operation':'check','phase':'building_api'}))
 
  def test_concurrent_saves_of_one_job_never_fail(self):
   from concurrent.futures import ThreadPoolExecutor

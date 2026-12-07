@@ -147,13 +147,14 @@ for example while the broker is busy with another release. Local results are
 advisory: note any divergence, and still release through the broker.
 
 **When things go wrong.**
-- Failed or cancelled before any deployment effect: reopen the same task
-  (`schedule` action `reopen`, see "Failed releases, reopen and abandon"), fix, apply, finish again.
+- Failed, cancelled or interrupted before any deployment effect: reopen the same task
+  (`schedule` action `reopen`, see "Failed releases, reopen and abandon"), fix, apply, finish again,
+  or abandon it. In-app agents use `build_work` `reopen` or `abandon` the same way.
   Unchanged Rust inputs reuse the verified compile.
 - `needs_decision`: synchronization prompts take `decide TASK --sync-decision ...`;
   UI fixtures that failed twice may be accepted by the local operator with
   `decide JOB --accept-ui-failure FILE ... --reason "..."` (see below).
-- `uncertain` or `interrupted`: reconcile before anything else (`adopt JOB` for an
+- `uncertain`, or `interrupted` after deployment effects began: reconcile before anything else (`adopt JOB` for an
   operator continuation); never retry an uncertain deployment blindly. An uncertain
   UI release blocks every later release; when its files never went live, `not-installed
   JOB` checks that the active assets are not that release and every changed file is still
