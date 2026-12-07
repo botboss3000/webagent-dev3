@@ -90,6 +90,29 @@ test('the gallery lists exactly the component folders on disk', async () => {
       );
       assert.equal(missing, 0, 'every component shows a specimen');
 
+      // Every chat action, presented and activity panel variant draws below the chat controls with the chat's own code.
+      await page.waitForSelector('.gallery-panel[data-panel="activity"]');
+      const panels = await page.$$eval('.gallery-panel', (nodes) => nodes.map((node) => ({
+        id: node.dataset.panel,
+        drawn: !!node.querySelector('.chat-action, .chat-activity-panel'),
+        text: node.textContent,
+      })));
+      assert.deepEqual(panels.map((panel) => panel.id), [
+        'credential', 'credential-saved', 'access', 'access-revoke', 'access-removed', 'site', 'site-allowed',
+        'tool-approval', 'messaging-approval', 'run-waiting', 'send-error',
+        'choice', 'choice-answered', 'form', 'form-paged', 'form-answered', 'form-dismissed', 'status', 'todo',
+        'activity',
+      ], `every panel variant is listed at ${width}px`);
+      for (const panel of panels) assert.ok(panel.drawn && !/needs the running chat/.test(panel.text), `${panel.id} draws`);
+      assert.match(panels.find((panel) => panel.id === 'site-allowed').text, /Allowed for this conversation/);
+      const toolRows = await page.$eval('.gallery-panel[data-panel="activity"] .chat-activity-panel', (node) => node.childElementCount);
+      assert.equal(toolRows, 3, 'the activity panel lists its three sample tool calls');
+      const order = await page.evaluate(() => {
+        const headings = [...document.querySelectorAll('.gallery-section')].map((node) => node.textContent);
+        return headings.indexOf('Chat action panels') > headings.indexOf('Chat controls and elements');
+      });
+      assert.ok(order, 'the panels sit below the chat controls');
+
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       assert.ok(overflow <= 1, `no horizontal overflow at ${width}px (${overflow})`);
       assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);

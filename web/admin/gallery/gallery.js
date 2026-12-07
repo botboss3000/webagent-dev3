@@ -422,6 +422,168 @@ function card(component, chat) {
   return article;
 }
 
+const SAMPLE_ID = (c) => c.repeat(64);
+// Every chat action panel variant, drawn by the chat's own panel code with sample data. Requests go to
+// a stand-in that answers locally, so pressing a button here changes nothing on the server.
+const PANEL_VARIANTS = [
+  ['credential', 'Credential: waiting for a value', (ui) => ui.showCredential({ name: 'example_token', origin: 'https://example.com', requestId: SAMPLE_ID('a'), revision: 0, label: 'Example API token', createUrl: 'https://example.com/settings/tokens' }, 'specimen')],
+  ['credential-saved', 'Credential: saved', async (ui, slot) => {
+    ui.showCredential({ name: 'example_token', origin: 'https://example.com', requestId: SAMPLE_ID('b'), revision: 0, label: 'Example API token' }, 'specimen');
+    slot.querySelector('input').value = 'sample';
+    await press(slot, 'Save');
+  }],
+  ['access', 'GitHub access: grant', (ui) => ui.showAccess({ requestId: SAMPLE_ID('c'), mode: 'request', provider: 'github', credential: 'github_token', account: 'octocat', reason: 'Read the issues for this task.', grantsRevision: 0, grantId: '', reach: '', proposal: { scopeKind: 'repos', repos: ['octocat/app'], repo: '', branches: [], access: 'read' } }, 'specimen')],
+  ['access-revoke', 'GitHub access: remove', (ui) => ui.showAccess({ requestId: SAMPLE_ID('d'), mode: 'revoke', provider: 'github', credential: 'github_token', account: 'octocat', reason: '', grantsRevision: 0, grantId: 'e'.repeat(32), reach: 'octocat/app, read only', proposal: {} }, 'specimen')],
+  ['access-removed', 'GitHub access: removed', async (ui, slot) => {
+    ui.showAccess({ requestId: SAMPLE_ID('f'), mode: 'revoke', provider: 'github', credential: 'github_token', account: 'octocat', reason: '', grantsRevision: 0, grantId: 'f'.repeat(32), reach: 'octocat/app, read only', proposal: {} }, 'specimen');
+    await press(slot, 'Remove access');
+  }],
+  ['site', 'Allow site: waiting', (ui) => ui.showSite({ requestId: SAMPLE_ID('1'), host: 'example.com', reason: 'Check the pricing page you asked about.' }, 'specimen')],
+  ['site-allowed', 'Allow site: allowed once', async (ui, slot) => {
+    ui.showSite({ requestId: SAMPLE_ID('2'), host: 'example.com', reason: 'Check the pricing page you asked about.' }, 'specimen');
+    await press(slot, 'Allow once');
+  }],
+  ['tool-approval', 'Tool approval', (ui) => ui.showTool({ approval: { id: 'approval', name: 'file_write', arguments: { path: 'notes.md' } }, run: { id: 'run' }, expanded: new Set(), decide: () => {} })],
+  ['messaging-approval', 'Messaging approval', (ui) => ui.showTool({ approval: { id: 'message', name: 'message_session', messaging_binding: { target_title: 'Weekly report' }, arguments: {} }, run: { id: 'run-message' }, expanded: new Set(), decide: () => {} })],
+  ['run-waiting', 'Run waiting for someone else', (ui) => ui.showRun({ run: { id: 'waiting', status: 'waiting_approval', pending: { arguments: {}, can_decide: false } }, canControl: false })],
+  ['send-error', 'Message not sent', (ui) => ui.showSendError({ message: 'The model is unavailable. Try again in a moment.', retry: async () => {} })],
+];
+
+// Presses the button labelled `label` inside a specimen to show the panel's next state.
+async function press(slot, label) {
+  const button = [...slot.querySelectorAll('button')].find((node) => node.textContent === label);
+  await button?.onclick?.();
+}
+
+// The panels an agent presents with present_chat_component (choice, form, status, to-do list), in
+// each state, drawn on the same card the chat uses.
+async function presentedPanels(module, reply) {
+  const card = (title, body) => module.createChatAction({ title, body });
+  const lines = (items) => {
+    const body = document.createElement('div');
+    body.className = 'message-content';
+    for (const text of items) body.append(Object.assign(document.createElement('p'), { textContent: text }));
+    return body;
+  };
+  const form = (prompt, fields, { paged = false, state, values = {}, comments = {} } = {}) => {
+    const body = document.createElement('div');
+    body.className = 'message-content';
+    if (prompt) body.append(Object.assign(document.createElement('p'), { className: 'v3-reply-prompt', textContent: prompt }));
+    const dismiss = Object.assign(document.createElement('button'), { type: 'button', className: 'v3-reply-dismiss', textContent: 'Dismiss' });
+    body.append(reply.buildReplyForm({ fields, paged, state, values, comments, dismiss, addFiles: async () => 0, send: async () => {} }));
+    return body;
+  };
+  const replyCard = (title, body, state) => {
+    const node = card(title, body);
+    node.classList.add('v3-reply-panel');
+    if (state) node.classList.add('is-' + state);
+    return node;
+  };
+  const time = [{ name: 'choice', label: '', type: 'radio', options: ['08:00 (Recommended)', '07:00', '09:30'], required: true }];
+  const everyField = [
+    { name: 'name', label: 'Name', type: 'text', hint: 'As it appears on the booking.', required: true },
+    { name: 'notes', label: 'Notes', type: 'textarea', attach: true },
+    { name: 'email', label: 'Email', type: 'email' },
+    { name: 'nights', label: 'Nights', type: 'number' },
+    { name: 'room', label: 'Room', type: 'select', options: ['Single', 'Double', 'Suite'] },
+    { name: 'meal', label: 'Meal', type: 'radio', options: ['Breakfast (Recommended)', 'None'], other: true },
+    { name: 'extras', label: 'Extras', type: 'multi', options: ['Parking', 'Late checkout', 'Airport pickup'], other: true },
+  ];
+  return [
+    ['choice', 'Choice', replyCard('Pick a time', form('When should the daily summary run?', time))],
+    ['choice-answered', 'Choice: answered', replyCard('Pick a time', form('When should the daily summary run?', time, { state: 'answered', values: { choice: '07:00' } }), 'answered')],
+    ['form', 'Form: every field type', replyCard('Booking details', form('A few details for the booking.', everyField))],
+    ['form-paged', 'Form: paged', replyCard('Booking details', form('One question per page.', everyField.slice(0, 3), { paged: true }))],
+    ['form-answered', 'Form: answered with a comment', replyCard('Booking details', form('A few details for the booking.', everyField.slice(4, 6), { state: 'answered', values: { room: 'Double', meal: 'None' }, comments: { meal: 'We eat out.' } }), 'answered')],
+    ['form-dismissed', 'Form: dismissed', replyCard('Booking details', form('A few details for the booking.', everyField.slice(0, 2), { state: 'dismissed' }), 'dismissed')],
+    ['status', 'Status', card('Build status', lines(['Compile: passed', 'Tests: running']))],
+    ['todo', 'To-do list', card('Release steps', lines(['☑ Write the change', '☐ Run the checks', '☐ Release']))],
+  ];
+}
+
+// The activity panel: the progress bar above the composer and its open "Tool calls this run" list,
+// with rows drawn by the chat's own activity and row code from sample tool events.
+async function activityPanel() {
+  linkCss(new URL('core/composer-progress.css', CHAT_BASE).href);
+  const { activityRows } = await import(new URL('core/activity.js', CHAT_BASE).href);
+  const { createTranscriptRow, patchTranscriptRow } = await import(new URL('elements/mini-transcript/rows.js', CHAT_BASE).href);
+  const call = (id, tool) => ({ kind: 'tool_call', event_id: 'c' + id, run_id: 'run', payload: { tool, tool_call_id: 't' + id } });
+  const result = (id, output) => ({ kind: 'tool_result', event_id: 'r' + id, run_id: 'run', payload: { tool_call_id: 't' + id, output: JSON.stringify(output) } });
+  const events = [
+    call(1, 'file_read'), result(1, { status: 'success', output: 'ok' }),
+    call(2, 'browser_read'), result(2, { status: 'error', output: 'site not allowed' }),
+    call(3, 'request_site'),
+  ];
+  const wrap = document.createElement('div');
+  wrap.className = 'chat-activity-wrapper';
+  const panel = document.createElement('div');
+  panel.className = 'chat-activity-panel';
+  panel.setAttribute('role', 'region');
+  panel.setAttribute('aria-label', 'Tool calls this run');
+  for (const row of activityRows(events).filter((item) => item.category === 'tools')) {
+    const node = createTranscriptRow(row);
+    patchTranscriptRow(node, row);
+    panel.append(node);
+  }
+  const bar = document.createElement('button');
+  bar.type = 'button';
+  bar.className = 'chat-activity-bar has-tools';
+  bar.setAttribute('aria-expanded', 'true');
+  const text = Object.assign(document.createElement('span'), { className: 'chat-activity-text', textContent: 'Calling request_site… · 12s' });
+  const chevron = Object.assign(document.createElement('span'), { className: 'chat-activity-chevron', textContent: '›' });
+  chevron.setAttribute('aria-hidden', 'true');
+  bar.append(text, chevron);
+  wrap.append(panel, bar);
+  return wrap;
+}
+
+function panelCard(id, title, node) {
+  const article = document.createElement('article');
+  article.className = 'card gallery-panel';
+  article.dataset.panel = id;
+  const head = Object.assign(document.createElement('h3'), { className: 'card-title', textContent: title });
+  const body = document.createElement('div');
+  body.className = 'gallery-body';
+  body.append(node);
+  article.append(head, body);
+  return article;
+}
+
+// Draws every chat action and presented panel variant below the chat controls.
+async function mountActionPanels(host) {
+  linkCss(new URL('panels/panels.css', CHAT_BASE).href);
+  let module;
+  let reply;
+  try {
+    module = await import(new URL('core/chat-action-panel.js', CHAT_BASE).href);
+    reply = await import(new URL('core/reply-panel.js', CHAT_BASE).href);
+  } catch {
+    host.append(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'The chat panels need the running chat to draw.' }));
+    return;
+  }
+  for (const [id, title, draw] of PANEL_VARIANTS) {
+    const slot = document.createElement('div');
+    const root = { querySelector: (selector) => (selector === '#chat-action-panel' ? slot : null) };
+    host.append(panelCard(id, title, slot));
+    try {
+      const ui = module.mountChatActionPanel({ root, guard: (fn) => fn, request: async () => ({ saved: true, routes: [] }), note: () => {} });
+      await draw(ui, slot);
+    } catch {
+      slot.replaceChildren(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'This panel needs the running chat to draw.' }));
+    }
+  }
+  try {
+    for (const [id, title, node] of await presentedPanels(module, reply)) host.append(panelCard(id, title, node));
+  } catch {
+    host.append(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'The presented panels need the running chat to draw.' }));
+  }
+  try {
+    host.append(panelCard('activity', 'Activity panel: tool calls this run', await activityPanel()));
+  } catch {
+    host.append(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'The activity panel needs the running chat to draw.' }));
+  }
+}
+
 /* Draws one card per component in the inventory into host: the one renderer behind both the
    standalone gallery page and the Components page inside the app's panel. */
 export function mountGallery(host) {
@@ -432,6 +594,11 @@ export function mountGallery(host) {
   heading.textContent = 'Chat controls and elements';
   host.append(heading);
   for (const component of chatComponents) host.append(card(component, true));
+  const panels = document.createElement('h2');
+  panels.className = 'gallery-section';
+  panels.textContent = 'Chat action panels';
+  host.append(panels);
+  void mountActionPanels(host);
 }
 
 function boot() {
