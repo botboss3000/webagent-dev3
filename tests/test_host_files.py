@@ -236,6 +236,24 @@ class TerminalTests(unittest.TestCase):
         self.assertNotIn(4113, groups)
         self.assertIn(27, groups)  # sudo stays: it asks for the password
 
+    def test_shells_can_wait_for_their_children_while_the_service_ignores_sigchld(self):
+        """apt failed with "wasn't there": an ignored SIGCHLD survives exec into the shell."""
+        import signal
+        previous = signal.signal(signal.SIGCHLD, signal.SIG_IGN)  # as main() sets it
+        self.addCleanup(signal.signal, signal.SIGCHLD, previous)
+        self.grant()
+        opened = self.call("terminal_open", cwd=self.temp.name, cols=80, rows=24)["output"]
+        self.call("terminal_send", id=opened["id"],
+                  data="python3 -c 'import os;p=os.fork();p or os._exit(3);print(\"wait-%d\" % os.waitstatus_to_exitcode(os.waitpid(p,0)[1]))'\n")
+        seen, offset = b"", 0
+        for _ in range(20):
+            read = self.call("terminal_read", id=opened["id"], offset=offset, wait=1)["output"]
+            seen += base64.b64decode(read["data"])
+            offset = read["offset"]
+            if b"wait-3" in seen or b"Error" in seen:
+                break
+        self.assertIn(b"wait-3", seen)
+
     def test_terminals_need_their_own_grant(self):
         (self.state / "file-grants.json").write_text(json.dumps({"admin": self.now + 3600}))
         self.assertEqual("authorization_required", self.call("terminal_open").get("code"))

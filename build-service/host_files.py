@@ -253,6 +253,9 @@ class Files:
         if pid == 0:  # child: become the operator account, then the shell; never returns
             try:
                 fcntl.ioctl(0, termios.TIOCSWINSZ, size)
+                # The service ignores SIGCHLD; an ignored signal survives exec, and then programs
+                # that wait for their children (apt, make) fail with "it wasn't there".
+                signal.signal(signal.SIGCHLD, signal.SIG_DFL)
                 os.setgroups(groups)
                 os.setgid(account.pw_gid)
                 os.setuid(account.pw_uid)
