@@ -374,9 +374,14 @@ function syncChatSwitch() {
 
 // The phone chat page keeps the main page it was opened from in the address (?main=), so the
 // address holds both views and the chat can swipe back to that page.
+// Without one in the address (a link straight to the chat), the last main page shown in this
+// tab is used, so a window narrowed from desktop still swipes back to its page.
+let lastMainRoute = '';
 function savedMainRoute() {
   const main = new URL(window.location.href).searchParams.get('main') || '';
-  return main.startsWith('/') && !main.startsWith('/chat') ? main : '/sessions';
+  const usable = (route) => route.startsWith('/') && !route.startsWith('/chat');
+  if (usable(main)) return main;
+  return usable(lastMainRoute) ? lastMainRoute : '/sessions';
 }
 
 /** The address of the chat page (toChat) or of the saved main page, keeping the chat session. */
@@ -391,6 +396,18 @@ function phoneViewUrl(toChat) {
   return url.href;
 }
 
+// Moves to an address inside the app without reloading the document: a changed ?main= would
+// make location.assign load the page again, so history is written directly and the usual
+// hashchange is raised for the router and every other listener.
+function goTo(href, replace = false) {
+  const oldURL = window.location.href;
+  // The new entry carries no back-claim marker (as location.replace would leave it), so the
+  // sidebar closing on the way does not step back over the page just chosen.
+  if (replace) history.replaceState(null, '', href);
+  else history.pushState(null, '', href);
+  window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: window.location.href }));
+}
+
 /** Leave the chat page for the saved main page without adding another history entry. */
 function closeChatPage() {
   history.replaceState(history.state, '', phoneViewUrl(false));
@@ -401,6 +418,7 @@ async function renderRoute() {
   const turn = ++state.turn;
   const current = () => turn === state.turn;
   state.route = currentRoute();
+  if (!state.route.startsWith('/chat')) lastMainRoute = state.route;
   markActive();
   syncChatSwitch();
   // The chat page fills the panel edge to edge, so the shell drops its body padding there.
@@ -524,6 +542,7 @@ async function boot() {
   addDrawer({
     side: 'left',
     enabled: () => noDialog() && currentRoute().startsWith('/chat'),
+    follow: () => document.getElementById('page-body'),
     trigger: () => document.dispatchEvent(new CustomEvent('shell:chat')),
   });
   addDrawer({
@@ -534,6 +553,7 @@ async function boot() {
   addDrawer({
     side: 'right',
     enabled: () => noDialog() && !currentRoute().startsWith('/chat'),
+    follow: () => document.getElementById('page-body'),
     trigger: () => document.dispatchEvent(new CustomEvent('shell:chat')),
   });
   document.addEventListener('keydown', (event) => {
@@ -548,13 +568,12 @@ async function boot() {
     if (!item) return;
     // With the phone sidebar open, the link replaces the sidebar's back entry, so one back
     // press then returns to the page the sidebar was opened on.
-    if (sidebarBack) {
-      const url = new URL(window.location.href);
-      url.hash = item.dataset.href || '';
-      window.location.replace(url.href);
-      return;
-    }
-    window.location.hash = item.dataset.href || '';
+    // A main page needs no ?main= (its address already names it): dropping a stale one makes
+    // the chosen page the one the phone chat swipes back to.
+    const url = new URL(window.location.href);
+    url.hash = item.dataset.href || '';
+    url.searchParams.delete('main');
+    goTo(url.href, Boolean(sidebarBack));
   });
   window.addEventListener('hashchange', renderRoute);
   // A back press goes to the surfaces that claim one before anything else: the router
@@ -600,7 +619,7 @@ async function boot() {
       applyChatHidden();
       return;
     }
-    window.location.assign(phoneViewUrl(!currentRoute().startsWith('/chat')));
+    goTo(phoneViewUrl(!currentRoute().startsWith('/chat')));
   });
 
   state.me = await loadMe();

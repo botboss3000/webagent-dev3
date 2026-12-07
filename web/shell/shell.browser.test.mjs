@@ -925,6 +925,56 @@ test('a pull refreshes, and a longer pull runs the hard refresh', async () => {
   });
 });
 
+test('phone edge swipes switch between the main page and the chat, kept in the address', async () => {
+  await withPage(true, async ({ browser, origin }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    page.setDefaultTimeout(8000);
+
+    // Drags one finger from x0 to x1 at mid height and returns the page's offset just before release.
+    const swipe = (x0, x1) =>
+      page.evaluate(([from, to]) => {
+        const at = (x) => [new Touch({ identifier: 3, target: document.body, clientX: x, clientY: 400 })];
+        document.dispatchEvent(new TouchEvent('touchstart', { touches: at(from), bubbles: true }));
+        const steps = 8;
+        for (let i = 1; i <= steps; i++) {
+          const x = from + ((to - from) * i) / steps;
+          document.dispatchEvent(new TouchEvent('touchmove', { touches: at(x), cancelable: true, bubbles: true }));
+        }
+        const moved = document.getElementById('page-body').style.transform;
+        document.dispatchEvent(new TouchEvent('touchend', { touches: [], bubbles: true }));
+        return moved;
+      }, [x0, x1]);
+
+    await page.goto(`${origin}/web/index.html#/wiki`, { waitUntil: 'load' });
+    await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
+    await page.waitForSelector('#sidebar-nav .nav-item', { state: 'attached' });
+
+    // A short swipe from the right edge slides the page with the finger and springs back.
+    assert.match(await swipe(385, 365), /translateX\(-\d/);
+    assert.equal(await page.evaluate(() => location.hash), '#/wiki');
+
+    // A full one switches to the chat, saving the main page beside it in the address.
+    await swipe(385, 200);
+    await page.waitForFunction(() => location.hash === '#/chat');
+    assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get('main')), '/wiki');
+
+    // From the chat the left edge goes back to that page, not the sidebar.
+    await swipe(5, 200);
+    await page.waitForFunction(() => location.hash === '#/wiki');
+    assert.equal(await page.evaluate(() => document.body.classList.contains('menu-open')), false);
+
+    // On a main page the left edge still opens the sidebar.
+    await swipe(5, 300);
+    await page.waitForFunction(() => document.body.classList.contains('menu-open'));
+
+    assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);
+    await context.close();
+  });
+});
+
 // Text contrast of every painted chat surface: the text colour against the background the
 // eye sees (each layer composited over the ones behind it).
 async function surfaceContrast(page) {

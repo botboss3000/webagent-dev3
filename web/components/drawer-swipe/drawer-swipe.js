@@ -16,6 +16,10 @@
 //                                           the finger is still down) follows the finger
 //     trigger: () => void,                  instead of open, for a page with no drawer (the
 //                                           chat on a phone): fires after distance_px inward
+//     follow: element or () => element,     with trigger: this element slides with the finger,
+//                                           and the trigger fires on release past distance_px
+//                                           unless the finger turned back; short of it, it
+//                                           springs back
 //     enabled: () => bool }                 whether the edge may open it now
 // It returns a remover. Zone, lock and reverse distance are edge_swipe in
 // config/web/rubber-band.json. Listens in the capture phase so a page that stops a touch
@@ -24,7 +28,8 @@
 
 import { band, rubberBand, springTransition } from '../rubber-band/rubber-band.js';
 
-const MOBILE = '(max-width: 900px)';
+// The same phone width the shell uses to show the chat as its own page.
+const MOBILE = '(max-width: 800px)';
 const drawers = [];
 let gesture = null;
 
@@ -136,15 +141,40 @@ function onMove(event) {
   else if (Math.sign(step) === gesture.dir) gesture.lastX = touch.clientX;
   if (gesture.held) { place(gesture.held, dx); return; }
   if (gesture.waiting) return;
-  // A page switch has nothing to drag: it fires once the swipe has come far enough in.
   const inward = gesture.opener.side === 'left' ? dx : -dx;
+  // A page switch with a follow element slides it under the finger and decides on release.
+  const page = gesture.page || value(gesture.opener.follow);
+  if (page) {
+    if (!gesture.page) { gesture.page = page; page.style.transition = 'none'; }
+    const at = Math.max(0, inward);
+    page.style.transform = `translateX(${gesture.opener.side === 'left' ? at : -at}px)`;
+    page.style.opacity = String(1 - Math.min(0.5, at / Math.max(1, window.innerWidth)));
+    gesture.inward = inward;
+    return;
+  }
+  // Without one it fires once the swipe has come far enough in.
   if (inward >= distance) { const fire = gesture.opener.trigger; gesture = null; fire(); }
+}
+
+// Puts a followed page back in place, sliding unless the page switch replaces it.
+function releasePage(page, animate) {
+  page.style.transition = animate ? springTransition() : '';
+  page.style.transform = '';
+  page.style.opacity = '';
+  if (animate) setTimeout(() => { page.style.transition = ''; }, rubberBand().spring.release_ms);
 }
 
 function onEnd() {
   if (!gesture) return;
-  const { held, dir } = gesture;
+  const { held, dir, page, opener, inward } = gesture;
   gesture = null;
+  if (page) {
+    const awayFromInward = opener.side === 'left' ? -1 : 1;
+    const fire = inward >= rubberBand().edge_swipe.distance_px && dir !== awayFromInward;
+    releasePage(page, !fire);
+    if (fire) opener.trigger();
+    return;
+  }
   if (!held) return;
   // Moving toward closed closes; moving toward open, or holding still, keeps the nearer end.
   const towardClosed = dir === held.sign;
@@ -154,6 +184,7 @@ function onEnd() {
 
 function cancel() {
   const held = gesture?.held;
+  if (gesture?.page) releasePage(gesture.page, true);
   gesture = null;
   if (held) settle(held, held.from !== 0);
 }
