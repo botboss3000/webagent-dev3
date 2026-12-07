@@ -39,7 +39,6 @@ Release lane, Pitfalls.
 | [deferred-features](deferred-features.md) | Per-tool `tool.json` publish hints; unused web module finder | feature | deferred |
 | [broker-release-reporting](broker-release-reporting.md) | No check against live source (4 of 5 items done) | workflow friction | open |
 | [browser-control-friction](browser-control-friction.md) | App address missing from guidance; `emulate`/`viewport` confusion; admin after `test_login`; signed-in navigate refuses every app address | guidance gap, bug | open |
-| [run-status-reset](run-status-reset.md) | Run status flag and note stay up after their run ends; reset them when a new run starts | bug | open |
 | [browser-save-site](browser-save-site.md) | Owner-only `save_site` and per-user `request_site` with remember option, both on the protected credential-style form; 5 open questions | feature, security | open |
 | [broker-and-ui-test-friction](broker-and-ui-test-friction.md) | `finish` refuses `summary`; brittle scroll-anchor test stand-in; `check`/`finish` argument refusals (done); stale check on edit; draft regex refused; cut write hides digest; `broker_id:"new"` write refused; full-suite timeouts name no test; dependency-bases message names no action; bridge `flag:`/`note:` lines leak; `finish` on closed task returns old job; `reopen` refusal hides bad argument | workflow friction, flaky, token waste, misleading results | open (1 of 12 done) |
 | [stale-base-and-closed-gallery](stale-base-and-closed-gallery.md) | Broker task base behind a release without warning; agent browser cannot open the Components page | workflow friction, verification gap | open |
@@ -54,6 +53,7 @@ Release lane, Pitfalls.
 - [build-warnings](archive/build-warnings.md): authority, storage and 112 `Json` sites, done 2026-12-06.
 - [compiler-warnings](archive/compiler-warnings.md): all remaining warnings in test, release and default builds, done 2026-12-06.
 - [phone-view-swipe](archive/phone-view-swipe.md): swipe test, follow-finger switch, 800 px breakpoint, main page kept across resize and sidebar links, plus a reload regression, done 2026-12-07 (`b74f81be`).
+- [run-status-reset](archive/run-status-reset.md): false `waiting`/`failed` status skipped the turn-end task reminder; now checked against running work and failed calls, done 2026-12-07 (`b74fb407`).
 - [flaky-press-browser-test](archive/flaky-press-browser-test.md): Chromium back swipe and fixed waits in the press fixture, done 2026-12-06.
 
 Back to the [documentation index](../index.md).
