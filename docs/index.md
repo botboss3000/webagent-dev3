@@ -29,7 +29,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/manager.md](manager.md) | Manager review states, claims, scheduler | product | 2026-10-30 |
 | [docs/orchestration-api.md](orchestration-api.md) | Admin/orchestration API routes and auth | API reference | 2026-12-03 |
 | [docs/ui-journeys.md](ui-journeys.md) | UI routes and acceptance journeys | living (route registry) | 2026-12-03 |
-| [docs/web-chat-config.md](web-chat-config.md) | Web chat appearance and configuration: surface schema, styles, per-agent overrides | living (surface layer released) | 2026-12-07 |
+| [docs/web-chat-config.md](web-chat-config.md) | Web chat appearance and configuration: surface schema, styles, per-agent overrides, and configurable composer padding/top-bottom fades | living (surface layer released) | 2026-12-07 |
 | [docs/web-chat-config.json](web-chat-config.json) | Machine-readable schema of the web chat configuration design | living (surface layer released) | 2026-11-26 |
 | [docs/live-activity.md](live-activity.md) | Live session signal (`isLive`, `.session-live`), shared status words and every chat indicator that shows activity | living | 2026-12-06 |
 | [docs/ui-pages.md](ui-pages.md) | Page/descriptor authoring contract, incl. pages moved to web/ | contract | 2026-11-27 |

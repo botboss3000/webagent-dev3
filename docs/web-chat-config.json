@@ -103,7 +103,13 @@
       "padding_px": "0..64",
       "height_px": "0..200",
       "bevel_px": "0..16",
-      "margin_px": "0..64"
+      "margin_px": "0..64",
+      "controls.input.padding_top_px": "0..64",
+      "controls.input.padding_right_px": "0..64",
+      "controls.input.padding_bottom_px": "0..64",
+      "controls.input.padding_left_px": "0..64",
+      "controls.input.scroll_top_fade_px": "0..4",
+      "controls.input.scroll_bottom_fade_px": "0..4"
     }
   },
   "merge_rules": {

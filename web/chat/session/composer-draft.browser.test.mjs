@@ -28,25 +28,37 @@ const transcript = surface.querySelector('#chat-messages');
 // Every transcript method session.js calls without a guard.
 for (const name of ['showTranscript', 'showStatus', 'addMessage', 'setRepeatSimilarity']) transcript[name] = () => {};
 window.inputFadeCases = () => {
-  const field = createInput({ scroll_top_fade_px: 4 });
+  const field = createInput({
+    padding_top_px: 4,
+    padding_right_px: 8,
+    padding_bottom_px: 4,
+    padding_left_px: 8,
+    scroll_top_fade_px: 4,
+    scroll_bottom_fade_px: 4,
+  });
   field.style.height = '10px';
   field.value = 'one\\ntwo\\nthree\\nfour\\nfive';
   document.body.append(field);
-  const initial = field.classList.contains('is-top-faded');
+  const padding = field.style.padding;
+  const initialMask = field.style.maskImage;
   field.scrollTop = 1;
   field.dispatchEvent(new Event('scroll'));
-  const scrolled = field.classList.contains('is-top-faded');
+  const scrolledMask = field.style.maskImage;
+  field.scrollTop = field.scrollHeight;
+  field.dispatchEvent(new Event('scroll'));
+  const bottomMask = field.style.maskImage;
   field.scrollTop = 0;
   field.dispatchEvent(new Event('scroll'));
-  const returned = field.classList.contains('is-top-faded');
-  const disabled = createInput({ scroll_top_fade_px: 0 });
-  return {
-    initial,
-    scrolled,
-    returned,
-    inset: field.style.getPropertyValue('--composer-scroll-top-fade'),
-    disabledInset: disabled.style.getPropertyValue('--composer-scroll-top-fade'),
-  };
+  const returnedMask = field.style.maskImage;
+  const disabled = createInput({
+    padding_top_px: 0,
+    padding_right_px: 0,
+    padding_bottom_px: 0,
+    padding_left_px: 0,
+    scroll_top_fade_px: 0,
+    scroll_bottom_fade_px: 0,
+  });
+  return { padding, initialMask, scrolledMask, bottomMask, returnedMask, disabledPadding: disabled.style.padding };
 };
 window.posts = [];
 // The server answers a new-chat request with the agent's one reusable empty session.
@@ -111,14 +123,15 @@ const value = (page) => page.locator(field).inputValue();
 const open = (page, id, agent = 'agent-a') => page.evaluate(({ id, agent }) => window.openSession({ id, agent_id: agent }), { id, agent });
 const newChat = (page, agent) => page.evaluate((agent) => window.newChat(agent), agent);
 
-test('composer top fade follows scroll state and respects 0–4px configuration', async () => {
+test('composer padding and top/bottom fades follow configuration and scroll state', async () => {
   await withPage(async (page) => {
     const result = await page.evaluate(() => window.inputFadeCases());
-    assert.equal(result.initial, false, 'the fade is absent before the field scrolls');
-    assert.equal(result.scrolled, true, 'the fade appears while the field is scrolled');
-    assert.equal(result.returned, false, 'the fade disappears at scroll top');
-    assert.equal(result.inset, '4px', 'the default fade is four pixels');
-    assert.equal(result.disabledInset, '0px', 'zero disables the fade');
+    assert.equal(result.padding, '4px 8px', 'the symmetric top/bottom and left/right insets use config values');
+    assert.equal(result.disabledPadding, '0px', 'all padding can be disabled by config');
+    assert.equal(result.initialMask, '', 'no fade is masked while not scrolled');
+    assert.match(result.scrolledMask, /transparent.*(?:rgb\(0, 0, 0\)|#000).*4px.*transparent 100%/, 'middle scroll adds top and bottom fades');
+    assert.match(result.bottomMask, /transparent.*(?:rgb\(0, 0, 0\)|#000).*4px.*(?:rgb\(0, 0, 0\)|#000) 100%/, 'only the top fade remains when scrolled to the bottom');
+    assert.equal(result.returnedMask, '', 'the top and bottom fades disappear at the top');
   });
 });
 

@@ -1,12 +1,11 @@
 /* The composer's text field: no box of its own, so the bar behind it stays the only
-   surface. It has 8px horizontal spacing and 4px at the top inside the field. */
+   surface. Insets and scroll fades come from chat-footer.json. */
 .composer-input {
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
   min-height: 1lh;
   margin: 0;
-  padding: 4px 8px 0;
   border: none;
   background: none;
   color: inherit;
@@ -24,10 +23,6 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-.composer-input.is-top-faded {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--composer-scroll-top-fade, 4px), #000 100%);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--composer-scroll-top-fade, 4px), #000 100%);
-}
 
 /* No ring at any time: the caret shows focus and the bar is the field's frame, exactly as
    the current composer behaves. An outline here read as a white border around the field. */

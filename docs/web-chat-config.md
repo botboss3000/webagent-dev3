@@ -169,7 +169,7 @@ Agent owners need not be administrators, so every value is untrusted input:
   or `rgb()`/`rgba()`/`hsl()`/`hsla()` with numeric arguments only. Anything else — `url(…)`,
   `var(…)`, `;`, `{`, `}`, comments, other functions — is rejected, so a value can never add
   CSS or load an outside resource. `ink` also accepts `inherit`, `auto` and `theme`;
-- numbers are range-checked: `fill_alpha` 0–1, `elevation` a whole number 0–4, composer `scroll_top_fade_px` 0–4 (default 4),
+- numbers are range-checked: `fill_alpha` 0–1, `elevation` a whole number 0–4, composer `padding_top_px`, `padding_right_px`, `padding_bottom_px`, and `padding_left_px` 0–64, and composer `scroll_top_fade_px` / `scroll_bottom_fade_px` 0–4 (default 4),
   `backdrop.blur_px` 0–64, `backdrop.saturate` 0–4, `radius_px` 0–64 or `pill`, `padding_px`
   0–64, `height_px` 0–200, `bevel_px` 0–16, `margin_px` 0–64;
 - unknown style, tone, component, layer and surface key names are rejected, and so is a key

@@ -18,11 +18,39 @@ export function create(settings = {}) {
   field.autocomplete = 'off';
   field.autocapitalize = 'off';
   field.spellcheck = true;
-  const configuredFadePx = Number(settings.scroll_top_fade_px);
-  const fadePx = Number.isFinite(configuredFadePx) ? Math.min(4, Math.max(0, configuredFadePx)) : 4;
-  field.style.setProperty('--composer-scroll-top-fade', `${fadePx}px`);
-  const syncTopFade = () => field.classList.toggle('is-top-faded', fadePx > 0 && field.scrollTop > 0);
-  field.addEventListener('scroll', syncTopFade, { passive: true });
-  syncTopFade();
+  const boundedPx = (value, fallback, max = 64) => {
+    const configured = Number(value);
+    return Number.isFinite(configured) ? Math.min(max, Math.max(0, configured)) : fallback;
+  };
+  const padding = [
+    boundedPx(settings.padding_top_px, 0),
+    boundedPx(settings.padding_right_px, 0),
+    boundedPx(settings.padding_bottom_px, 0),
+    boundedPx(settings.padding_left_px, 0),
+  ];
+  const topFade = boundedPx(settings.scroll_top_fade_px, 4, 4);
+  const bottomFade = boundedPx(settings.scroll_bottom_fade_px, 4, 4);
+  field.style.padding = padding.map((value) => `${value}px`).join(' ');
+
+  const syncScrollFade = () => {
+    const scrollable = field.scrollHeight > field.clientHeight;
+    const scrolled = scrollable && field.scrollTop > 0;
+    const topActive = scrolled && topFade > 0;
+    const bottomActive = scrolled && bottomFade > 0
+      && field.scrollTop + field.clientHeight < field.scrollHeight - 1;
+    let mask = '';
+    if (topActive && bottomActive) {
+      mask = `linear-gradient(to bottom, transparent 0, #000 ${topFade}px, #000 calc(100% - ${bottomFade}px), transparent 100%)`;
+    } else if (topActive) {
+      mask = `linear-gradient(to bottom, transparent 0, #000 ${topFade}px, #000 100%)`;
+    } else if (bottomActive) {
+      mask = `linear-gradient(to bottom, #000 0, #000 calc(100% - ${bottomFade}px), transparent 100%)`;
+    }
+    field.style.webkitMaskImage = mask;
+    field.style.maskImage = mask;
+  };
+  field.addEventListener('scroll', syncScrollFade, { passive: true });
+  field.addEventListener('input', syncScrollFade);
+  syncScrollFade();
   return field;
 }
