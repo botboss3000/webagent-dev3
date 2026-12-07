@@ -42,6 +42,7 @@ Release lane, Pitfalls.
 | [broker-and-ui-test-friction](broker-and-ui-test-friction.md) | `finish` refuses `summary`; brittle scroll-anchor test stand-in; `check`/`finish` argument refusals (done) | workflow friction, flaky | open (1 of 3 done) |
 | [stale-base-and-closed-gallery](stale-base-and-closed-gallery.md) | Broker task base behind a release without warning; agent browser cannot open the Components page | workflow friction, verification gap | open |
 | [hidden-ability-settings](hidden-ability-settings.md) | Manifest settings of 8 abilities never shown on the Abilities page (allow-list renderer) | bug | open |
+| [file-search-budget](file-search-budget.md) | Literal/regex `file_search` stops at its budget on `abilities/` and the whole checkout, and the result reads like "no matches" | workflow friction, correctness risk | open |
 
 ## Archive
 
