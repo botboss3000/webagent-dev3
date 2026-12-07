@@ -5229,8 +5229,11 @@ class Broker:
 
     def set_ui_waivers(self, args, trusted, workspace):
         """Replace the open task's per-test UI waivers; an empty list clears them."""
-        if set(args) - {"action", "task_id", "ui_waivers"} or not isinstance(args.get("ui_waivers"), list):
-            raise ValueError("ui_waivers takes task_id and a ui_waivers list of {test, reason}")
+        # The app adds a request_id to every call; waivers are idempotent, so it is accepted and unused.
+        extra = set(args) - {"action", "task_id", "ui_waivers", "request_id"}
+        if extra or not isinstance(args.get("ui_waivers"), list):
+            raise ValueError("ui_waivers takes task_id and a ui_waivers list of {test, reason}"
+                             + ("; unexpected: " + ", ".join(sorted(map(str, extra))) if extra else "; ui_waivers must be a list"))
         rows = []
         for row in args["ui_waivers"]:
             if not isinstance(row, dict) or set(row) != {"test", "reason"}:
@@ -5249,7 +5252,7 @@ class Broker:
             key = hashlib.sha256(canonical([trusted["user_id"], workspace, args.get("task_id")])).hexdigest()
             item = self.work.get(key)
             if not item or item.get("mode") != "isolated" or item["status"] != "open":
-                raise ValueError("Open isolated task required")
+                raise ValueError("Open isolated task required (task_id is the task label)")
             now = time.time()
             if rows:
                 item["ui_waivers"] = [{**r, "set_at": now, "by": trusted["user_id"]} for r in rows]

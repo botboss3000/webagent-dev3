@@ -1242,6 +1242,15 @@ class FeatureProfileBrokerTests(unittest.TestCase):
                 receipt=self.broker._execute_check(*self.broker.check_runs[failing["job_id"]])
         self.assertEqual(receipt["status"],"failed");self.assertIn("pageerror: Cannot read properties of null",receipt["log_excerpt"])
         self.assertFalse(self.runner.calls);self.assertEqual(item["status"],"open")
+    def test_ui_waivers_accept_the_app_request_id_and_name_bad_fields(self):
+        item=self.begin("ui-waiver-request-id")
+        test="web/shell/shell.browser.test.mjs::phone edge swipes switch between the main page and the chat, kept in the address"
+        row={"test":test,"reason":"known swipe fixture timeout, unrelated CSS"}
+        result=self.call("build_work",{"action":"ui_waivers","task_id":item["task_id"],"request_id":"app-retry-1","ui_waivers":[row]})
+        self.assertEqual([(w["test"],w["name"])for w in result["ui_waivers"]],[("v3/web/shell/shell.browser.test.mjs",test.split("::")[1])])
+        with self.assertRaisesRegex(ValueError,"unexpected: broker_extra"):
+            self.call("build_work",{"action":"ui_waivers","task_id":item["task_id"],"broker_extra":1,"ui_waivers":[row]})
+        self.assertEqual(self.call("build_work",{"action":"ui_waivers","task_id":item["task_id"],"ui_waivers":[]})["ui_waivers"],[])
     def test_live_input_race_is_stale_without_publication(self):
         item,args=self.request();self.broker.resources.enabled=True
         with patch.object(self.broker,"_start_next"):
