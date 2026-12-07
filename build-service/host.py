@@ -6893,7 +6893,7 @@ class Broker:
             if held["owner"]!=owner or held["epoch"]!=item["ownership_epoch"]or held["state"]not in {"waiting","owned","validating"}:
                 raise PermissionError("Active matching ownership of this task required")
             if self._maintenance()["drained"]:raise ValueError("Broker maintenance drain prevents cache preparation")
-            if any(j.get("phase")=="preparing_dependency_cache"and j["status"]=="running"for j in self.jobs.values()):
+            if any(j.get("claim_free")is True and j["status"]=="running"for j in self.jobs.values()):
                 raise ValueError("A dependency preparation is already running; wait for it, then retry the release")
             blob=self._current_release_blob()
             if "candidate_job" in args:
@@ -6914,7 +6914,7 @@ class Broker:
                  "operation":"check","status":"running","phase":"preparing_dependency_cache","created_at":time.time(),"started_at":time.time(),
                  "lease_until":deadline,"access_fingerprint":fingerprint,"ownership_id":item["key"],"ownership_epoch":state["epoch"],"source_generation":state["generation"],
                  "inputs_sha256":context_digest(blob)[0],"images":{},"log":"","phase_history":[],"summary":"Prepare pinned runtime dependencies",
-                 "rust_tests":{"status":"not_required"},"dependency_refresh":args.get("refresh",False)}
+                 "rust_tests":{"status":"not_required"},"dependency_refresh":args.get("refresh",False),"claim_free":True}
             self.jobs[identity]=job;self.active_jobs.add(identity);self.active=next(iter(self.active_jobs))
             self.job_cancellations[identity]=event;self._save(job)
             self.pool.submit(self._prepare_dependency_cache_job,job,blob,event)
