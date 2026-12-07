@@ -60,7 +60,12 @@
 
 ## 4. The turn-end reminder shows friction, docs and improvement instructions
 
-- **Status:** open (design agreed with the user, 2026-12-07)
+- **Status:** done (`20a9f998`, `9ab57825`, `7da470ff`), 2026-12-07. Reminder text explains
+  friction and docs and ends with the improvement instructions; the reminder lists Close out
+  items from the section's records (20, then a `task_list_read` pointer) and a too-long label
+  shows counts; when only Close out is left, the step line asks to settle it now with the
+  improvement instructions (`closeout_hint` in `config/configuration/prompts/task_list.json`).
+  Unit tests only; not yet seen in a live chat.
 - **Category:** feature (Task Progress gates)
 - **Symptom:** the turn-end reminder (nudge) names only unfinished steps. Friction and
   docs appear only in the Close out step, settled at the end of the task. Friction is often
