@@ -768,10 +768,19 @@ fn sync_closeout(section: &mut Section, now: u64) -> Vec<String> {
     if !friction.is_empty() {
         parts.push(format!("friction {}", friction.join(", ")));
     }
+    let full = format!("Close out: {}", parts.join("; "));
+    // A list too long for a step label becomes counts; the turn-end reminder lists every
+    // item from the records (see `closeout_left`), so nothing is lost.
     let label = if parts.is_empty() {
         "Close out: nothing left".to_owned()
+    } else if full.chars().count() <= 240 {
+        full
     } else {
-        cut(&format!("Close out: {}", parts.join("; ")), 240)
+        format!(
+            "Close out: {} docs, {} friction kinds",
+            docs.len(),
+            friction.len()
+        )
     };
     let index = match section.steps.iter().position(|step| step.closeout) {
         Some(index) => index,
@@ -1414,10 +1423,48 @@ pub fn left_at_turn_end(list: &List, worked: bool) -> Option<String> {
             } else {
                 "not started"
             };
-            parts.push(format!("{} \"{}\" ({state})", step.id, step.label));
+            if step.closeout {
+                parts.push(format!(
+                    "{} \"Close out\" ({state}): {}",
+                    step.id,
+                    closeout_left(section)
+                ));
+            } else {
+                parts.push(format!("{} \"{}\" ({state})", step.id, step.label));
+            }
         }
     }
     (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+/// Most Close out items the turn-end reminder lists before pointing to the rest.
+const CLOSEOUT_LISTED: usize = 20;
+
+/// Every undecided doc and unsettled friction kind of `section`, read from its records
+/// rather than its capped step label, up to [`CLOSEOUT_LISTED`] and then a pointer.
+fn closeout_left(section: &Section) -> String {
+    let items: Vec<String> = undecided_docs(section)
+        .into_iter()
+        .map(|doc| format!("doc {doc}"))
+        .chain(
+            unsettled_friction(section)
+                .into_iter()
+                .map(|kind| format!("friction {kind}")),
+        )
+        .collect();
+    let shown = items
+        .iter()
+        .take(CLOSEOUT_LISTED)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    match items.len().checked_sub(CLOSEOUT_LISTED) {
+        Some(more) if more > 0 => format!(
+            "{shown}, +{more} more (task_list_read with section {})",
+            section.id
+        ),
+        _ => shown,
+    }
 }
 
 /// The turn-end nudge `n` of `of` for the work `left` (see [`left_at_turn_end`]).
@@ -1528,11 +1575,24 @@ pub fn step_line(list: &List, texts: &Value) -> Option<String> {
         section.status == Status::Open && !section.steps.is_empty() && !started(section)
     });
     let hint = text_field(texts, "fold_hint");
+    // A section whose only unfinished step is its Close out: the hint to settle it now, with
+    // the owner's improvement instructions (the engine fills `{improvement_instructions}`).
+    let closing = list.sections.iter().find(|section| {
+        let mut open = section.steps.iter().filter(|step| step.status.unfinished());
+        section.status == Status::Open
+            && open.next().is_some_and(|step| step.closeout)
+            && open.next().is_none()
+    });
+    let closeout_hint = text_field(texts, "closeout_hint");
     (!parts.is_empty() && !template.is_empty()).then(|| {
         let mut line = template.replace("{sections}", &parts.join("; "));
         if let Some(section) = waiting.filter(|_| closed && !hint.is_empty()) {
             line.push(' ');
             line.push_str(&hint.replace("{section}", &section.id));
+        }
+        if let Some(section) = closing.filter(|_| !closeout_hint.is_empty()) {
+            line.push(' ');
+            line.push_str(&closeout_hint.replace("{section}", &section.id));
         }
         line
     })
@@ -2267,6 +2327,57 @@ mod tests {
             list.sections[0].steps.last().unwrap().label,
             "Close out: nothing left"
         );
+    }
+
+    /// Once only the Close out step is left, the step line asks to settle it now and leaves
+    /// room for the improvement instructions.
+    #[test]
+    fn the_step_line_asks_for_the_close_out_when_only_it_is_left() {
+        let (list, _) = apply(
+            &List::default(),
+            write(serde_json::json!({"section":{"title":"Build"},
+                "steps":[{"label":"Edit","status":"in_progress"}]})),
+            1,
+        )
+        .unwrap();
+        let keys = ["file_read: same range reread".to_owned()];
+        let (list, _) = record_friction(&list, &keys, 2).unwrap().unwrap();
+        let mut texts = texts();
+        texts["closeout_hint"] =
+            serde_json::json!("Close out {section} now.{improvement_instructions}");
+        assert!(!step_line(&list, &texts).unwrap().contains("{improvement_instructions}"));
+        let (list, _) = apply(
+            &list,
+            write(serde_json::json!({"section":{"id":"s1"},
+                "steps":[{"id":"s1.1","status":"done","outcome":"edited"}]})),
+            3,
+        )
+        .unwrap();
+        let line = step_line(&list, &texts).unwrap();
+        assert!(line.contains("{improvement_instructions}"), "{line}");
+        assert!(line.contains("s1"), "{line}");
+    }
+
+    /// A Close out list too long for its label is counted there, and the turn-end reminder
+    /// still names every item up to the cap, then points to the rest.
+    #[test]
+    fn the_reminder_lists_closeout_items_the_label_cannot_hold() {
+        let (list, _) = apply(
+            &List::default(),
+            write(serde_json::json!({"section":{"title":"Build"},
+                "steps":[{"label":"Edit","status":"in_progress"}]})),
+            1,
+        )
+        .unwrap();
+        let keys: Vec<String> = (1..=25)
+            .map(|n| format!("some_long_tool_name_{n}: invalid_arguments"))
+            .collect();
+        let (list, _) = record_friction(&list, &keys, 2).unwrap().unwrap();
+        let step = list.sections[0].steps.last().unwrap();
+        assert_eq!(step.label, "Close out: 0 docs, 25 friction kinds");
+        let left = left_at_turn_end(&list, false).unwrap();
+        assert!(left.contains("some_long_tool_name_1: invalid_arguments"), "{left}");
+        assert!(left.contains("+5 more (task_list_read with section s1)"), "{left}");
     }
 
     /// A guessed step id with a label adds a step, and an over-long outcome is cut.
