@@ -538,7 +538,26 @@ impl Service {
                 }
             }
         }
+        let leader = state.driver.pid();
         state.driver.quit().await;
+        // A restart reuses this profile folder at once: wait for the old browser's process
+        // group to exit (killing it after three seconds) so the new one can start.
+        if let Some(pid) = leader {
+            // SAFETY: killpg with signal 0 only checks that the group still exists.
+            let alive = || unsafe { libc::killpg(pid, 0) } == 0;
+            for _ in 0..30 {
+                if !alive() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            if alive() {
+                // SAFETY: killpg takes plain integers; the driver leads its own group.
+                unsafe {
+                    libc::killpg(pid, libc::SIGKILL);
+                }
+            }
+        }
         let _ = std::fs::remove_file(state.directory.join("driver.json"));
         let profile = state.directory.join("chrome");
         if profile.exists() && !is_symlink(&profile) {
