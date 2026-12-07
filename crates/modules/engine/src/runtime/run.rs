@@ -1250,7 +1250,7 @@ impl<
         }
         if used < of {
             run["task_nudges"] = json!(used + 1);
-            run["task_nudge"] = json!(nudge);
+            run["task_nudge"] = json!(with_improvement_instructions(nudge, settings));
             // That status described a reply that no longer ends the turn.
             run["closing"] = Value::Null;
             return Ok(true);
@@ -6091,6 +6091,33 @@ fn held_none(flow: std::ops::ControlFlow<()>) -> std::ops::ControlFlow<(), Optio
     match flow {
         std::ops::ControlFlow::Continue(()) => std::ops::ControlFlow::Continue(None),
         std::ops::ControlFlow::Break(()) => std::ops::ControlFlow::Break(()),
+    }
+}
+
+/// The turn-end reminder with the owner's Task Progress improvement instructions after it,
+/// so improvements are recorded while the work that found them is still going.
+fn with_improvement_instructions(nudge: String, settings: &Value) -> String {
+    match settings["improvement_instructions"].as_str().map(str::trim) {
+        Some(text) if !text.is_empty() => format!("{nudge}\n\nImprovement instructions: {text}"),
+        _ => nudge,
+    }
+}
+
+#[cfg(test)]
+mod improvement_instructions_tests {
+    use super::with_improvement_instructions;
+    use serde_json::json;
+
+    #[test]
+    fn the_reminder_carries_the_instructions_only_when_set() {
+        let with = with_improvement_instructions(
+            "Reminder".into(),
+            &json!({"improvement_instructions": " Record specs early. "}),
+        );
+        assert_eq!(with, "Reminder\n\nImprovement instructions: Record specs early.");
+        let blank = json!({"improvement_instructions": "  "});
+        assert_eq!(with_improvement_instructions("Reminder".into(), &blank), "Reminder");
+        assert_eq!(with_improvement_instructions("Reminder".into(), &json!({})), "Reminder");
     }
 }
 
