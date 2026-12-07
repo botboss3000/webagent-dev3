@@ -79,7 +79,11 @@
           "note_remove",
           "production_request",
           "production_status",
-          "production_list"
+          "production_list",
+          "prepare_dependency_cache",
+          "dependency_cache_status",
+          "retry_verified_failed_release",
+          "retry_packaging_release"
         ]
       },
       "archived": {
@@ -245,6 +249,16 @@
         "type": "string",
         "minLength": 36,
         "maxLength": 36
+      },
+      "refresh": {
+        "type": "boolean"
+      },
+      "candidate_job": {
+        "type": "string",
+        "pattern": "^[0-9a-f-]{36}$"
+      },
+      "rebuild_if_stale": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -283,7 +297,10 @@
       "notes": "notes is the release notes for the release commit, up to 4000 characters; production_request only.",
       "release_id": "release_id is the 36-character id production_request returned; production_status only.",
       "paths": "paths lists 1 to 128 source paths to reserve before editing.",
-      "phase_id": "phase_id, priority (-2 to 2) and job_id control a running build phase; pause, resume and priority only."
+      "phase_id": "phase_id, priority (-2 to 2) and job_id control a running build phase; pause, resume and priority only.",
+      "refresh": "refresh applies only to prepare_dependency_cache: true rebuilds the runtime bases from current packages (needed when a failure says they expired); limited to once a day while the bases are fresh.",
+      "candidate_job": "candidate_job applies only to prepare_dependency_cache: your task's failed build_deploy job ID, when its change edited the Dockerfile's pinned bases.",
+      "rebuild_if_stale": "rebuild_if_stale applies only to retry_verified_failed_release: true allows a fresh compile when the failed job's compiled images cannot be reused."
     },
     "actions": {
       "begin": "begin takes broker_id new, label and summary, nothing else. It opens one independently deployable outcome; it never builds or deploys.",

@@ -123,6 +123,22 @@ tests already cover it. Read the result from the page URL (browser_read results
 carry `url`) or an API response, not by searching selectors. If the live check is
 impossible, say so and stop.
 
+## Dependency bases and retries
+
+A release fails before compiling with "Verified runtime dependency bases unavailable" when
+the pinned runtime bases are missing or older than 7 days. Fix it yourself on the same
+task, with no source edits:
+
+1. `dependency_cache_status` (no other arguments) shows each base's age.
+2. `prepare_dependency_cache` with `refresh: true` rebuilds them (about 5 minutes; it
+   needs no claims and deploys nothing). Use `candidate_job` instead when your change
+   edited the Dockerfile's bases. End your turn; the job's notice wakes you.
+3. Retry the failed release with `retry_verified_failed_release` (`job_id`,
+   `expected_revision`, `expected_epoch`); it keeps verified compile output. Send
+   `rebuild_if_stale: true` only when the result says the images cannot be reused.
+
+A forced refresh is limited to one a day; one preparation runs at a time.
+
 ## Waiting for claims
 
 A file edit refused with `ownership_conflict` is not lost: your task is queued for

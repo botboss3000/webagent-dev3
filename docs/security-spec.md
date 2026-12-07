@@ -342,5 +342,15 @@ step 1 (the approval floor), embed-and-capacity step 1, sharing step 1, then the
   sign-ins stay refused, `embed::scope_request` still binds the conversation to the widget's
   agent, and the handlers accept only that agent's modes and connected models. Accepted risk: on
   an agent that offers Auto, a visitor can run its tools without approval.
+- 2026-12-07 (owner decision): administrator agents may run the broker's dependency preparation
+  (`prepare_dependency_cache`, `dependency_cache_status`) and the two failed-release retries, which
+  were local-operator only (BUILD-6 per-action grant, TOOL-3 admin-only tool). Preparation changes
+  only broker-held images, never the host or a running container; it needs an owned task but no
+  `module:broker` claim (unblocks BROWSER-8), one runs at a time, and a forced refresh from the app
+  is refused while the bases are under a day old. No approval prompt for administrators: the
+  release that consumes new bases still runs the full suite (BUILD-8 is not yet a gate). Checkout
+  Git, capacity and sidekick actions stay operator-only (BUILD-10, HOST-7). Host history: `/etc`
+  has no version history and the root LVM volume group has no free space for snapshots; etckeeper
+  is planned for `/etc`, and `packages_upgrade` keeps its saved package list as the only undo.
 
 Index: docs/index.md — update this doc's row there whenever you change it.
