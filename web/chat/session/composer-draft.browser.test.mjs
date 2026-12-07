@@ -22,10 +22,32 @@ const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
 <script type="module">
 import { connectSession } from '/web/chat/session/session.js';
 import { createChatClient } from '/web/chat/core/client.js';
+import { create as createInput } from '/web/chat/controls/input/input.js';
 const surface = document.querySelector('#surface');
 const transcript = surface.querySelector('#chat-messages');
 // Every transcript method session.js calls without a guard.
 for (const name of ['showTranscript', 'showStatus', 'addMessage', 'setRepeatSimilarity']) transcript[name] = () => {};
+window.inputFadeCases = () => {
+  const field = createInput({ scroll_top_fade_px: 4 });
+  field.style.height = '10px';
+  field.value = 'one\\ntwo\\nthree\\nfour\\nfive';
+  document.body.append(field);
+  const initial = field.classList.contains('is-top-faded');
+  field.scrollTop = 1;
+  field.dispatchEvent(new Event('scroll'));
+  const scrolled = field.classList.contains('is-top-faded');
+  field.scrollTop = 0;
+  field.dispatchEvent(new Event('scroll'));
+  const returned = field.classList.contains('is-top-faded');
+  const disabled = createInput({ scroll_top_fade_px: 0 });
+  return {
+    initial,
+    scrolled,
+    returned,
+    inset: field.style.getPropertyValue('--composer-scroll-top-fade'),
+    disabledInset: disabled.style.getPropertyValue('--composer-scroll-top-fade'),
+  };
+};
 window.posts = [];
 // The server answers a new-chat request with the agent's one reusable empty session.
 const request = async (url, method = 'GET', body) => {
@@ -88,6 +110,17 @@ const field = '#composer .composer-input';
 const value = (page) => page.locator(field).inputValue();
 const open = (page, id, agent = 'agent-a') => page.evaluate(({ id, agent }) => window.openSession({ id, agent_id: agent }), { id, agent });
 const newChat = (page, agent) => page.evaluate((agent) => window.newChat(agent), agent);
+
+test('composer top fade follows scroll state and respects 0–4px configuration', async () => {
+  await withPage(async (page) => {
+    const result = await page.evaluate(() => window.inputFadeCases());
+    assert.equal(result.initial, false, 'the fade is absent before the field scrolls');
+    assert.equal(result.scrolled, true, 'the fade appears while the field is scrolled');
+    assert.equal(result.returned, false, 'the fade disappears at scroll top');
+    assert.equal(result.inset, '4px', 'the default fade is four pixels');
+    assert.equal(result.disabledInset, '0px', 'zero disables the fade');
+  });
+});
 
 test('drafts are kept per session, per agent new chat, across a reload, and cleared by a send', async () => {
   await withPage(async (page, load, errors) => {

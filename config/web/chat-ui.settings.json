@@ -448,6 +448,21 @@
       "bounds": "proposed"
     },
     {
+      "id": "web.controls.scroll_top_fade_px",
+      "description": "Fade height at the top of a scrolled message field, in pixels. 0 disables the fade.",
+      "type": "integer",
+      "pointer": "/components/controls/{layer}/controls/input/scroll_top_fade_px",
+      "overlay_pointer": "/controls/{layer}/controls/input/scroll_top_fade_px",
+      "layers": ["agent"],
+      "parameters": { "layer": ["common", "desktop", "mobile", "widget"] },
+      "examples": ["fade the top while the message field scrolls", "set composer top fade to 4 pixels"],
+      "areas": ["chat", "appearance", "composer"],
+      "min": 0,
+      "max": 4,
+      "unit": "px",
+      "bounds": "proposed"
+    },
+    {
       "id": "web.bubble.user_max_width",
       "description": "Widest my own message bubbles get, as a percentage of the chat width.",
       "type": "integer",

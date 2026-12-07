@@ -18,5 +18,11 @@ export function create(settings = {}) {
   field.autocomplete = 'off';
   field.autocapitalize = 'off';
   field.spellcheck = true;
+  const configuredFadePx = Number(settings.scroll_top_fade_px);
+  const fadePx = Number.isFinite(configuredFadePx) ? Math.min(4, Math.max(0, configuredFadePx)) : 4;
+  field.style.setProperty('--composer-scroll-top-fade', `${fadePx}px`);
+  const syncTopFade = () => field.classList.toggle('is-top-faded', fadePx > 0 && field.scrollTop > 0);
+  field.addEventListener('scroll', syncTopFade, { passive: true });
+  syncTopFade();
   return field;
 }
