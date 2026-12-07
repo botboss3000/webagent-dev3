@@ -866,12 +866,18 @@ async fn persona_authority(
         .flatten();
     let args = first_navigate.as_ref().unwrap_or(args);
     let stays = args["action"] != "navigate" || rules::signs_in(args, &origin, &json!(true));
-    let live = persona["run_id"] == run_id
-        && persona["expires_at"].as_u64().unwrap_or(0) > now() + 5
-        && stays;
-    if !live {
+    let ended = persona_ended(&persona, run_id, now());
+    if ended.is_some() || !stays {
         let _guard = app.gate.lock().await;
         end_persona(app, sid).await?;
+        // A test login that lapsed while the browser stays on the app never falls back to
+        // the caller's own sign-in: that would run the test as the caller (an administrator).
+        if let (Some(reason), true) = (ended, stays) {
+            anyhow::bail!(
+                "The test sign-in ({}) {reason}, so the browser was not opened; call test_login again in this turn before using the app",
+                persona["tier"].as_str().unwrap_or("test account")
+            );
+        }
         return Ok(None);
     }
     let end = persona["expires_at"].as_u64().unwrap_or(0);
@@ -1835,5 +1841,32 @@ mod tests {
         assert!(link(State(app.clone()), Json(json!({"code":codes[0]})))
             .await
             .is_err());
+    }
+}
+
+/// Why a stored test sign-in no longer holds for a call in `run_id` at `now`: made in another
+/// run, or expired (within five seconds of its end); `None` while it holds.
+fn persona_ended(persona: &Value, run_id: &str, now: u64) -> Option<&'static str> {
+    if persona["run_id"] != run_id {
+        return Some("belongs to another run");
+    }
+    if persona["expires_at"].as_u64().unwrap_or(0) <= now + 5 {
+        return Some("has expired");
+    }
+    None
+}
+
+#[cfg(test)]
+mod persona_ended_tests {
+    use super::persona_ended;
+    use serde_json::json;
+
+    /// A test sign-in holds only in its own run before it expires, and says why otherwise.
+    #[test]
+    fn a_test_sign_in_ends_with_its_run_or_expiry() {
+        let persona = json!({"run_id":"r1","expires_at":1000});
+        assert_eq!(persona_ended(&persona, "r1", 900), None);
+        assert_eq!(persona_ended(&persona, "r2", 900), Some("belongs to another run"));
+        assert_eq!(persona_ended(&persona, "r1", 996), Some("has expired"));
     }
 }
