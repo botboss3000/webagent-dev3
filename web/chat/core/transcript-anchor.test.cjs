@@ -7,10 +7,10 @@ function fixture(profile={},positions=[500,1000]) {
     getBoundingClientRect:()=>({top:0}),
     scrollTo({top,behavior}){this.scrollTop=top;if(behavior!=='instant')calls.push(top);},
     addEventListener(name,fn){listeners[name]=fn;}};
-  const inner={querySelectorAll:()=>rows,style:{getPropertyValue:()=>0,setProperty(){},removeProperty(){}}};
+  const inner={querySelectorAll:()=>rows,getBoundingClientRect:()=>({top:0}),style:{getPropertyValue:()=>0,setProperty(){},removeProperty(){}}};
   const row=(id,top)=>({dataset:{publicId:id},getBoundingClientRect:()=>({top:top-scroller.scrollTop+62})});
   rows=positions.map((top,i)=>row(String(i),top));
-  const context={AbortController,performance:{now:()=>10},matchMedia:()=>({matches:false}),
+  const context={AbortController,performance:{now:()=>10},matchMedia:()=>({matches:false}),getComputedStyle:()=>({paddingTop:'0px',rowGap:'0px'}),
     ResizeObserver:class{constructor(fn){resized=fn;}observe(){}disconnect(){}},
     setTimeout(fn){const id=++serial;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),
     requestAnimationFrame(fn){const id=++serial;frames.set(id,fn);return id;},cancelAnimationFrame:id=>frames.delete(id),

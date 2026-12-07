@@ -40,6 +40,8 @@
 .bubble-clamp-text:not(.is-expanded) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--user-clamp-lines, 3); overflow: hidden; }
 .user-clamp-toggle { display: block; margin: 4px 0 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 0.85em; text-align: start; cursor: pointer; }
 .user-clamp-toggle:hover, .user-clamp-toggle:focus-visible { text-decoration: underline; outline: none; }
+/* Room above the first message so it rests at the anchor point under the header (core/transcript-anchor.js). */
+.chat-messages-inner::before { content: ''; flex: none; height: var(--v3-anchor-top, 0px); }
 /* Room the anchor adds under the last message so a sent message can land near the top. */
 .chat-messages-inner::after { content: ''; flex: none; height: var(--v3-anchor-extra, 0px); }
 /* Zoom scales each row of the transcript (transcript/zoom.js). */

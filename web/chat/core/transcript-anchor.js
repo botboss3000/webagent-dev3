@@ -37,7 +37,9 @@ export function mountTranscriptAnchor({scroller,inner,header,getProfile,userSele
   /** Lands the focused row while its hold window or active run remains valid. */
   function land(){if(!focusedId||config().enabled===false)return;const row=users().find(row=>row.dataset.publicId===focusedId);if(!row)return;if(!active&&performance.now()>deadline){focusedId=null;return;}const top=target(row);reachable(top);scroller.scrollTop=top;landedAt=scroller.scrollTop;neighborhoodLanding=top;consumed.up.add(row.dataset.publicId);consumed.down.add(row.dataset.publicId);}
   /** Recomputes the landing or tail position on the next animation frame after layout changes. */
-  function changed(){cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(focusedId)land();else if(following)scroller.scrollTop=scroller.scrollHeight;});}
+  // Sizes the spacer above the first message so it rests at the same anchor point a sent message lands on.
+  function topSpace(){const style=getComputedStyle(inner),before=parseFloat(inner.style.getPropertyValue('--v3-anchor-top'))||0;const first=inner.firstElementChild;const offset=first?first.getBoundingClientRect().top-scroller.getBoundingClientRect().top+scroller.scrollTop-before:inner.getBoundingClientRect().top-scroller.getBoundingClientRect().top+scroller.scrollTop+(parseFloat(style.paddingTop)||0)+(parseFloat(style.rowGap)||0);const next=Math.max(0,Math.round(pad()-offset));if(next!==before)inner.style.setProperty('--v3-anchor-top',next+'px');}
+  function changed(){cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{topSpace();if(focusedId)land();else if(following)scroller.scrollTop=scroller.scrollHeight;});}
   /** Focuses a user row for a bounded interval, or restores tail following if none is eligible. */
   function focus(row=users().at(-1)){if(!row||config().enabled===false){following=true;changed();return;}focusedId=row.dataset.publicId;deadline=performance.now()+setting('focus_hold_ms',6000);following=false;changed();}
   /** Clears focus, snap cooldowns, injected tail padding, and active-run state. */
