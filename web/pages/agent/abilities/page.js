@@ -499,17 +499,81 @@ export async function renderAbilities(host, request, options) {
     const items = [];
     const rowInfo = new Map();
     let current = null;
-    const openAbility = (ability, claim = true) => {
-      if (current) register.pop();
+    const bodies = new Map();
+    const searchIndex = node('div', 'ab-search-index');
+    searchIndex.style.display = 'none';
+    const openFromSearch = (ability) => (event) => {
+      if (!search.value()) return;
+      if (event.target?.closest?.('button, a, input, select, .ac-config-control')) return;
+      search.clear();
+      openAbility(ability, true);
+    };
+    const addSearchRow = (ability, {title, desc, text, kind, toolName}) => {
+      const row = node('div', 'ac-ability-row ac-config-row ab-search-result' + (kind === 'tool' ? ' ac-tool-row' : ' ability-skill-row'));
+      row.dataset.searchItem = '';
+      const label = node('span', 'ac-ability-label');
+      label.append(node('span', 'ac-ability-name' + (kind === 'tool' ? ' ac-tool-name' : ''), title),
+        node('span', 'ac-ability-desc' + (kind === 'tool' ? ' ac-tool-description' : ''), desc || ''));
+      row.append(label);
+      row.tabIndex = 0;
+      const base = [ability.name, title, desc, text || ''].filter(Boolean).join(' ');
+      row.dataset.search = base;
+      row.addEventListener('click', openFromSearch(ability));
+      row.addEventListener('keydown', (event) => { if (event.key === 'Enter') { search.clear(); openAbility(ability, true); } });
+      searchIndex.append(row);
+      if (kind === 'tool' && toolName) {
+        // Pull schema/param details in the background so searches can match parameter names/descriptions.
+        request(scope + '/abilities/' + encodeURIComponent(ability.id) + '/tools/' + encodeURIComponent(toolName) + '/skill-content')
+          .then(result => {
+            const bits = [base];
+            const def = result?.definition;
+            const props = def?.parameters?.properties || {};
+            for (const [pname, spec] of Object.entries(props)) {
+              bits.push(pname, spec?.description || '', [].concat(spec?.type || []).join(' '));
+              if (Array.isArray(spec?.enum)) bits.push(spec.enum.map(String).join(' '));
+            }
+            if (result?.content) bits.push(result.content);
+            row.dataset.search = bits.filter(Boolean).join(' ');
+          }).catch(() => {});
+      }
+      return row;
+    };
+    const indexAbility = (ability) => {
+      for (const skill of (ability.skills || [])) {
+        const row = addSearchRow(ability, {title: skill.title || skill.skill_id, desc: skill.when_to_use || '', kind: 'skill', text: skill.skill_id || ''});
+        const skillId = skill.skill_id || 'core';
+        request(scope + '/abilities/' + encodeURIComponent(ability.id) + '/skills/' + encodeURIComponent(skillId) + '/content')
+          .then(result => {
+            const content = result?.content || '';
+            if (content) row.dataset.search = [row.dataset.search, content].filter(Boolean).join(' ');
+          }).catch(() => {});
+      }
+      for (const tool of (ability.tools || [])) {
+        addSearchRow(ability, {title: tool.name, desc: tool.description || '', kind: 'tool', toolName: tool.name});
+      }
+    };
+    const bodyFor = ability => {
+      if (bodies.has(ability.id)) return bodies.get(ability.id);
       const pageHost = node('div', 'ab-page');
       pageHost.dataset.abilityId = ability.id;
       buildAbilityBody(pageHost, ability);
       paintTokenFigures(pageHost);
-      const entry = {element: pageHost};
+      bodies.set(ability.id, pageHost);
+      // Kept in the hidden group body so the page can be pushed back after a search result opens it.
+      holder.append(pageHost);
+      return pageHost;
+    };
+    const openAbility = (ability, claim = true) => {
+      if (current) register.pop();
+      const pageHost = bodyFor(ability);
+      if (!pageHost.isConnected) holder.append(pageHost);
+      const entry = {element: pageHost, abilityId: ability.id};
       // A restored page claims nothing, so a reload never adds a history entry.
       const pushed = register.push({title: ability.name, body: pageHost, claim, anyWidth: true, onPop: () => {
         if (current === entry) { current = null; scopeChart(groupId, null); }
         if (expandedAbility === ability.id) expandedAbility = null;
+        // Keep the built page in the group body so it can be opened again.
+        if (!pageHost.isConnected) holder.append(pageHost);
         holder.querySelector('.spl-row[data-register-link="' + ability.id + '"]')?.focus({preventScroll: true});
       }});
       if (pushed) { current = entry; scopeChart(groupId, ability.id); }
@@ -547,10 +611,14 @@ export async function renderAbilities(host, request, options) {
       items.push({id: ability.id, title: ability.name, hint, icon: ability.icon || 'box', svg: ability.icon_svg || '',
         trailing: toggleWrap, figure: tokenFigure('ability:' + ability.id),
         onSelect: () => openAbility(ability)});
+      // The ability row matches its own name/description; its tool and skill rows match themselves.
       rowInfo.set(ability.id, {name: ability.name, incomplete, status,
-        search: [ability.name, ability.description, ability.skill_summary,
-          ...(ability.tools || []).map(tool => tool.name)].filter(Boolean).join(' ')});
+        search: [ability.name, ability.description, ability.skill_summary].filter(Boolean).join(' ')});
       abilityPages.set(ability.id, {groupId, open: claim => openAbility(ability, claim)});
+      // Build now so page search can find this ability's tool/skill rows by content.
+      bodyFor(ability);
+      // Lightweight searchable rows (results open the real config page on click).
+      indexAbility(ability);
     }
     // Stage 2 is the register's own row list: the same rows as the group list, with the
     // ability's switch beside each one.
@@ -567,6 +635,8 @@ export async function renderAbilities(host, request, options) {
       if (info.incomplete) button.querySelector('.spl-title').style.color = 'var(--danger)';
       button.title = [info.name, info.status].filter(Boolean).join(' · ');
     }
+    // Hidden index rows give page search actual config rows (tool/skill) to show as results.
+    holder.append(searchIndex);
   }
   let promptsSection = null;
   if (prompts) {
