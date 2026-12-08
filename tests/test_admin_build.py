@@ -2589,6 +2589,41 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "lease"):
             self.call("administrator_host_lease", trusted={**self.trusted, "lease_until": time.time() - 1})
 
+    def test_another_sessions_lease_cannot_revoke_this_sessions_job(self):
+        # Every chat of an Administrator user renews its own jobs every few seconds. A
+        # renewal or revoke for one chat must reach only that chat's job.
+        self.runner.block = threading.Event()
+        submitted = self.build()
+        other = str(uuid.uuid4())
+        elsewhere = {**self.trusted, "session_id": other, "administrator": True,
+                     "lease_until": time.time() + 30, "access_fingerprint": "e" * 64}
+        renewed = self.call("administrator_host_lease", trusted=elsewhere, workspace=other)
+        self.assertEqual(0, renewed["updated"])
+        revoked = self.call("administrator_host_revoke", trusted=elsewhere, workspace=other)
+        self.assertEqual(0, revoked["updated"])
+        self.assertFalse(self.broker.jobs[submitted["job_id"]].get("revoked"))
+        self.runner.block.set()
+        self.assertEqual("completed", self.wait(submitted)["status"])
+
+    def test_a_workspace_operation_lease_does_not_touch_build_authority(self):
+        # A source report or workspace seed renews its own transient lease while it runs.
+        # That lease is not build authority in either direction.
+        self.runner.block = threading.Event()
+        submitted = self.build()
+        entry = {"user_id": self.trusted["user_id"], "workspace": self.workspace,
+                 "lease_until": time.time() + 180, "access_fingerprint": "a" * 64}
+        self.broker.workspace_leases["fixture-operation"] = entry
+        self.call("administrator_host_lease")
+        self.assertNotIn("revoked", entry)
+        self.assertFalse(self.broker.jobs[submitted["job_id"]].get("revoked"))
+        operation = {**self.trusted, "lease_until": time.time() + 180, "access_fingerprint": "a" * 64}
+        renewed = self.call("administrator_host_lease", trusted=operation)
+        self.assertEqual(1, renewed["updated"])
+        self.assertGreater(entry["lease_until"], time.time() + 100)
+        self.runner.block.set()
+        self.assertEqual("completed", self.wait(submitted)["status"])
+        self.broker.workspace_leases.clear()
+
     def test_public_log_and_failure_reason_fit_model_budget(self):
         value = self.wait(self.build())
         job = self.broker.jobs[value["job_id"]]

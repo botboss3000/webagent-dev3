@@ -5653,6 +5653,16 @@ class Broker:
     def _owned(self, job, trusted, workspace):
         return job.get("user_id") == trusted.get("user_id") or self.administrator(trusted)
 
+    def _session_owned(self, job, trusted, workspace):
+        """Only the session that created an entry may renew or revoke it.
+
+        Every chat of one Administrator user renews its own broker work every few
+        seconds, so the user-wide ownership above would let one chat's renewal
+        revoke another chat's in-flight job. Administrators still stop another
+        session's job explicitly through v3_build_cancel.
+        """
+        return job.get("workspace") == workspace and self._owned(job, trusted, workspace)
+
     def _reconcile(self, job):
         try:
             images = job.get("images", {})
@@ -7690,14 +7700,28 @@ class Broker:
                 if args:
                     raise ValueError("internal lease control takes no arguments")
                 incoming = self._incoming_lease(trusted) if name == "administrator_host_lease" else None
+                # A workspace operation (source report, workspace seed) renews a transient
+                # entry under its own fingerprint. That lease is not build authority, so it
+                # neither revokes nor renews the session's build jobs, and a build renewal
+                # leaves a running operation's entry alone; only an explicit revoke ends it.
+                operation = bool(incoming) and any(
+                    job.get("workspace") == workspace and job["access_fingerprint"] == incoming[1]
+                    for job in self.workspace_leases.values())
                 updated = self.performance.leases(trusted, workspace, incoming)
                 for job in list(self.workspace_leases.values()):
-                    if self._owned(job,trusted,workspace):
-                        if incoming and job["lease_until"]>time.time() and job["access_fingerprint"]==incoming[1] and not job.get("revoked"):job["lease_until"]=incoming[0]
-                        else:job["revoked"]=True
-                        updated+=1
+                    if not self._session_owned(job, trusted, workspace):
+                        continue
+                    if incoming:
+                        if job["lease_until"] > time.time() and job["access_fingerprint"] == incoming[1] and not job.get("revoked"):
+                            job["lease_until"] = incoming[0]
+                            updated += 1
+                    else:
+                        job["revoked"] = True
+                        updated += 1
+                if operation:
+                    return {"updated": updated}
                 for job in self.jobs.values():
-                    if not self._owned(job, trusted, workspace) or job["status"]not in ("queued","running"):
+                    if not self._session_owned(job, trusted, workspace) or job["status"]not in ("queued","running"):
                         continue
                     if incoming:
                         deadline, fingerprint = incoming
