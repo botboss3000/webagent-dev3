@@ -53,5 +53,5 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/main-chat-main-notes.md](main-chat-main-notes.md) | Main chat / main notes settings | spec | 2026-12-05 |
 | [docs/removable-modules.md](removable-modules.md) | Removable module lifecycle | product | 2026-10-18 |
 | [docs/code-tour.md](code-tour.md) | Plain-language architecture tour | living | 2026-11-13 |
-| [docs/improvements/README.md](improvements/README.md) | Handoff specs for open improvements (deferred features, broker reporting, browser control friction, broker and UI test friction, stale task base and closed gallery, phone view swipe, composer fade workflow and test coverage) and the archive of done ones | working specs | 2026-12-07 |
+| [docs/improvements/README.md](improvements/README.md) | Handoff specs for open improvements (deferred features, broker reporting, browser control friction, broker and UI test friction, stale task base and closed gallery, phone view swipe, composer fade workflow and test coverage, and broker claim force-release recovery) and the archive of done ones | working specs | 2026-12-07 |
 | [build-service/README.md](../build-service/README.md) | Broker operator guide (begin…close, lanes, exits) | living (release authority) | 2026-11-26 |
