@@ -4838,6 +4838,55 @@ class Broker:
             return []
         return [line[:160] for line in result.stdout.decode("utf-8", "replace").splitlines()[:20]]
 
+    # A task base behind a promoted release: the released files it likely reads.
+    def _base_behind_report(self, live, base, task, changed):
+        """Promoted releases since the task's base that changed files the task likely reads."""
+        live_files = release.entries(live, context_digest)
+        base_files = release.entries(base, context_digest)
+        task_files = release.entries(task, context_digest)
+        own = sorted(p for p in changed if p in task_files)
+        own_names = {p.removeprefix("v3/") for p in own}
+        folders = {p.rsplit("/", 1)[0] for p in own_names if "/" in p}
+        hits = {}
+        for path, entry in sorted(live_files.items()):
+            if path in own or path.startswith("v3/data/") or release.inspection_path(path):
+                continue
+            if base_files.get(path) == entry:
+                continue
+            name = path.removeprefix("v3/")
+            folder = name.rsplit("/", 1)[0] if "/" in name else ""
+            if folder and folder in folders:
+                hits[path] = ("same_folder", None)
+                continue
+            stems = {name.rsplit("/", 1)[-1], name.rsplit("/", 1)[-1].split(".")[0]}
+            for source in own:
+                body = task_files[source][1][:262144]
+                if any(len(stem) >= 4 and stem.encode() in body for stem in stems):
+                    hits[path] = ("referenced_by_task_edit", source.removeprefix("v3/"))
+                    break
+        if not hits:
+            return None
+        releases = {}
+        for job in self.jobs.values():
+            if not self._job_promoted(job):
+                continue
+            paths = sorted(p for p in job.get("changed_paths", []) if p in hits)
+            if paths:
+                releases[job["job_id"]] = {"job_id": job["job_id"], "task_id": job.get("task_id"),
+                                           "finished_at": job.get("finished_at"),
+                                           "paths": [p.removeprefix("v3/") for p in paths]}
+        rows = []
+        for path, (reason, source) in sorted(hits.items()):
+            row = {"path": path.removeprefix("v3/"), "reason": reason}
+            if source:
+                row["referenced_by"] = source
+            rows.append(row)
+        return {"status": "base_behind_release", "total": len(hits), "files": rows,
+                "releases": sorted(releases.values(), key=lambda row: row["finished_at"] or 0),
+                "guidance": ("This task's base is behind a promoted release that changed files it likely reads but did not edit. "
+                             "Preflight/synchronization compares checkout vs deployed release, not this task's base. "
+                             "Begin a new task from the current release and reapply this task's edits (or copy the changed files), "
+                             "then run preflight/ui_test again. Do not finish this task assuming it includes those released changes.")}
 
     def _sync_report(self, live, candidate, changed, offset=0, base=None):
         return release.checkout_drift(live, self.runner.snapshot(), candidate,
@@ -8237,7 +8286,14 @@ class Broker:
                         checkout_drift = ({"checkout_drift": {"digest": own_drift["digest"], "total": own_drift["total"],
                                                               "paths": [row["path"] for row in own_drift["files"]]}}
                                           if own_drift["total"] else {})
+                        # A task whose base predates a promoted release may miss files it reads; report it, never rewrite it.
+                        base_behind = None
+                        try:
+                            base_behind = self._base_behind_report(live, base, task, plan["changed_paths"])
+                        except (ValueError, OSError):
+                            base_behind = None
                         return {"task_id": task_id, "synchronization": report, "authorship": authorship, **checkout_drift,
+                                **({"base_behind": base_behind} if base_behind else {}),
                                 "release_plan": {"inputs_sha256": context_digest(task)[0], "operation": plan["operation"], "changed_paths": plan["changed_paths"],
                                     "refusal": refusal, "broker_install_required": plan.get("broker_install_required", False)},
                                 **({"rebased": item["rebased"]} if item.get("rebased") else {}),
@@ -8594,6 +8650,7 @@ class Broker:
                     job = {"job_id": job_id, "request_key": "task-" + key,
                            "body_digest": hashlib.sha256(canonical([task_id, current,cap,package_cap])).hexdigest(),
                            "user_id": trusted["user_id"], "workspace": workspace,
+                           "administrator": trusted.get("administrator") is True,
                            "publication_policy_version":1 if CONFIG.get("scheduler",{}).get("concurrent_ui_preparation",False)else 0, "operation": plan["operation"], "task_id":task_id, "isolated": True, "inputs_sha256": current,
                            "created_at": time.time(), "status": "queued", "phase": "waiting", "compiler_memory_cap":cap,"package_memory_cap":package_cap,
                            "images": {}, "log": "", "tool_name": "v3_build_work",
@@ -9041,7 +9098,8 @@ class Broker:
                 job["started_at"] = time.time()
                 self._save(job)
             if job["operation"]=="host_service_deploy":
-                if not self.host_source_only(job["changed_paths"],blob,{"local_caller":job["user_id"] in scheduler_module.LOCAL_OPERATORS}):raise PermissionError("Installed host source changed after admission")
+                # A chat administrator publishes the host tree broker_install already installed; the byte check stays.
+                if not self.host_source_only(job["changed_paths"],blob,{"local_caller":job["user_id"] in scheduler_module.LOCAL_OPERATORS,"administrator":job.get("administrator") is True}):raise PermissionError("Installed host source changed after admission")
                 if not self.runner.ui_hot_swappable():raise ValueError("Host source publication requires frozen asset mounts")
                 self._run_ui_hot(job,blob)
                 return

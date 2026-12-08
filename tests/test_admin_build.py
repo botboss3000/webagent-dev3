@@ -357,6 +357,22 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(plan["operation"], "ui_deploy");self.assertFalse(plan["broker_install_required"])
         self.assertEqual(plan["changed_paths"], ["v3/build-service/README.md", "v3/ui/app.css"])
 
+    def test_administrator_finish_publishes_the_installed_host_tree(self):
+        self.runner.blob = context(extra={"v3/README.md": "released"})
+        digest = self.plan_fixture()
+        admin = {**self.trusted, "user_id": "admin", "administrator": True}
+        with patch.object(self.broker, "host_source_only", return_value=True):
+            finished = self.call("v3_build_work", {"action": "finish", "task_id": "plan-task",
+                "expected_inputs_sha256": digest}, trusted=admin)
+        job = self.broker.jobs[finished["job_id"]]
+        self.assertEqual((job["operation"], job["administrator"]), ("host_service_deploy", True))
+        self.runner.hot_assets = True
+        with patch.object(self.broker, "host_source_only", return_value=True) as installed, \
+                patch.object(self.broker, "_run_ui_hot") as publish:
+            self.broker._run(job, self.runner.blob)
+        self.assertIs(host.Broker.administrator(installed.call_args.args[2]), True)
+        publish.assert_called_once()
+
     def drift_fixture(self):
         self.runner.blob = context(extra={"v3/README.md":"released",
                                           "v3/src/release.rs":"must survive"})
@@ -373,6 +389,40 @@ class BuildTests(unittest.TestCase):
         digest = self.call("v3_build_work", {"action":"status", "task_id":"sync-task"})["own"][0]["workspace_inputs_sha256"]
         self.runner.calls.clear()
         return base, digest
+
+    def promote_fixture(self, extra, name, write, mode="shared"):
+        """Publish a task that changes `write` in `extra`, leaving the live release at that state."""
+        self.runner.blob = context(extra=extra)
+        task = self.call("v3_build_work", {"action":"begin", "task_id":name, "summary":name, "mode":mode})
+        root = Path(task["workspace_path"])
+        for path, body in write.items():
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(body)
+        digest = self.call("v3_build_work", {"action":"status", "task_id":name})["own"][0]["workspace_inputs_sha256"]
+        job = self.call("v3_build_work", {"action":"finish", "task_id":name, "expected_inputs_sha256":digest})
+        self.assertEqual("completed", self.wait(job)["status"])
+
+    def test_preflight_names_a_promoted_release_that_changes_a_file_the_task_reads(self):
+        # B starts from the release before A's publish, then A publishes a change B never edited.
+        # Preflight must name A's release/path and keep synchronization "synchronized" (checkout matches release).
+        self.promote_fixture({"v3/ui/app.js": "export const showSite = true;\n"}, "base-a",
+                             {"ui/app.js": "export const showSite = true;\n"})
+        # B begins on that base.
+        task_b = self.call("v3_build_work", {"action":"begin", "task_id":"task-b", "summary":"b", "mode":"shared"})
+        Path(task_b["workspace_path"], "README.md").write_text("b edit")
+        digest_b = self.call("v3_build_work", {"action":"status", "task_id":"task-b"})["own"][0]["workspace_inputs_sha256"]
+        # A publishes a file B reads but did not edit.
+        self.promote_fixture({"v3/ui/app.js": "export const showSite = true;\n"}, "task-a",
+                             {"ui/app.js": "export const showSite = false;\n"})
+        report = self.call("v3_build_work", {"action":"preflight", "task_id":"task-b"})
+        self.assertEqual("synchronized", report["synchronization"]["status"])
+        behind = report.get("base_behind")
+        self.assertIsInstance(behind, dict)
+        self.assertEqual("base_behind_release", behind["status"])
+        self.assertTrue(any(row["path"] == "ui/app.js" for row in behind.get("files", [])))
+        self.assertTrue(any("task-a" == (r.get("task_id")) for r in behind.get("releases", [])))
+        self.assertIn("new task", (behind.get("guidance") or "").lower())
 
     def test_sync_guard_reports_conflicts_without_effects_and_can_cancel(self):
         base, digest = self.drift_fixture()
