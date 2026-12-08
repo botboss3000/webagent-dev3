@@ -5,7 +5,7 @@ panel and the Components page panel specimens.
 
 ## 1. A broker task built on source older than a release gives no warning
 
-- **Status:** open
+- **Status:** done (2026-12-08)
 - **Category:** workflow friction (cost: one ui_test cycle, one abandoned task)
 - **Symptom:** task `gallery-chat-action-panels` was begun while `chat-allow-site-panel`
   (which added `showSite` to `web/chat/core/chat-action-panel.js`) was still releasing. After
@@ -25,6 +25,7 @@ panel and the Components page panel specimens.
   on B names A's release and the path, and the documented next step makes B's `ui_test`
   see the new source.
 - **Release lane:** broker (`build-service/`, needs `broker_install`).
+- **Shipped:** 2026-12-08 in release job `110c04f6` (commit `b99afade`): `build-service/host.py` gains `_base_behind_report()`, and the preflight reply carries `base_behind` (`status: "base_behind_release"`, the changed files with `same_folder`/`referenced_by_task_edit` reasons, the promoting releases and the next step). Acceptance test: `test_preflight_names_a_promoted_release_that_changes_a_file_the_task_reads` in `tests/test_admin_build.py`. The same release carries the admin-finish attestation fix that publishing it exposed (see [install-and-refusal-hints](install-and-refusal-hints.md)).
 - **Pitfalls:** do not silently rewrite a task's draft; the agent must see and accept it.
 
 ## 2. The agent browser cannot open the Components page to verify UI work
