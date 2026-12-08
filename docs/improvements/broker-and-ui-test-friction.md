@@ -331,4 +331,42 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
   (near lines 612 and 971). Close-on-navigate must not fire for same-route clicks or the
   chat's own switching.
 
+## 19. A fresh task's first source write demands an input digest, and the duplicate guard holds a known-failed call
+
+- **Status:** open
+- **Category:** tool refusal / misleading result / guidance gap
+- **Symptom:** In session "find chat-footer.json. update the top padding to 24px"
+  (2026-12-08) the first `file_edit` was refused with "No current broker work; start
+  with action=begin, a label and a summary", which is documented. After `begin`
+  (task `chat-footer-top-padding`) the identical edit was refused again:
+  "existing task writes require expected_inputs_sha256 from a task read or review",
+  although the task had no writes yet; `review` then reported `inputs_sha256: null`
+  and only `workspace_inputs_sha256: 154ba57a…` was available. The edit succeeded
+  once that digest was passed. A later retry of the very first edit was held as
+  `possible_duplicate` naming the earlier call, whose result was plainly
+  `status: failed` (`broker_rejected`), so it could not have taken effect.
+- **Evidence:** call ids in the session: `call_7bb85512…` (refused, no work),
+  `call_ca3e24…`/review `call_3bc5ba7a…` (`inputs_sha256: null`),
+  `call_6f1bb7cb…` (succeeded with the begin digest), `call_90af3dfb…` (held as
+  duplicate of the refused call).
+- **Root cause:** Unknown for the digest rule; the task apparently counts as an
+  "existing task write" target from the start, but the refusal does not name which
+  digest to send and `review` shows the task-level digest as null. The duplicate
+  guard keys on tool plus arguments and does not consult the earlier call's failed
+  result.
+- **Proposed fix:** (a) for a task's first write, accept the `workspace_inputs_sha256`
+  from `begin`, or make the refusal name that field and its value; have `review`
+  return the workspace digest in the field the refusal asks for. (b) Treat a call
+  whose recorded result is `status: failed` with no effect as not run, so retrying it
+  is not a duplicate. (c) One line in the `build_work` or `file_edit` skill saying a
+  source write quotes `workspace_inputs_sha256` from `begin` until the task has a
+  write digest.
+- **Acceptance:** A fresh task's first source write succeeds with the `begin`
+  digest, or its refusal names that digest; a retry of a call recorded as failed is
+  not held as a possible duplicate.
+- **Release lane:** skill and refusal text (live files) for (a) and (c); broker
+  (`build-service/`, needs `broker_install`) for (b).
+- **Pitfalls:** Do not stop consulting the earlier result for genuinely uncertain
+  calls (a lost response); only a recorded failure with no effect is safe to retry.
+
 Back to the [improvements list](README.md).
