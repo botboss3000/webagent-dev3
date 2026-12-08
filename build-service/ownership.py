@@ -490,6 +490,23 @@ class Ownership:
             if value["state"]in {"complete","abandoned","takeover_pending"}:raise ValueError("Ownership not renewable")
             return self.update(db,value,heartbeat=self.clock(),state=value["state"]if value["state"]=="validating"else("owned"if value["scopes"]or value["evidence"].get("post_deployment_release")else"waiting"))
         return self.mutate(request,["heartbeat",task,owner,revision,epoch],operation)
+    def reclaim(self,task,new_owner,request,reason="",administrator=False):
+        """Admin/same-owner takeover of an orphaned task: keep draft/claims, fence old epoch, renew heartbeat."""
+        if not isinstance(reason,str)or not 1<=len(reason)<=500:raise ValueError("Bounded reclaim reason required")
+        def operation(db):
+            value=self.get(task,db)
+            if value["state"]=="orphaned":
+                pass
+            elif administrator and value["state"]in {"waiting","owned"}:
+                pass
+            else:
+                raise ValueError("Task is "+value["state"]+", not reclaimable; only an orphaned task can be taken over (or an administrator may reclaim a waiting/owned task)")
+            state="owned"if value["scopes"]or value["evidence"].get("post_deployment_release")else"waiting"
+            result=self.update(db,value,owner=new_owner,state=state,epoch=value["epoch"]+1,requested=value["requested"],heartbeat=self.clock(),
+                               evidence={k:v for k,v in value.get("evidence",{}).items()if k not in {"reclaimed_by","reclaimed_reason","reclaimed_administrator"}}|{"reclaimed_by":new_owner,"reclaimed_reason":reason,"reclaimed_administrator":administrator})
+            db.execute("INSERT INTO events(task,at,event)VALUES(?,?,?)",(task,self.clock(),canonical({"reclaim":{"from":value["owner"],"to":new_owner,"administrator":administrator,"reason":reason,"previous_state":value["state"]}})))
+            return result
+        return self.mutate(request,["reclaim",task,new_owner,administrator,reason],operation)
     def touch(self,task,owner,epoch):
         """Refresh activity for a live bounded delegated job without changing the source CAS revision."""
         with self.transaction()as db:

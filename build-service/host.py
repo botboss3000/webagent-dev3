@@ -5611,7 +5611,7 @@ class Broker:
         return trusted.get("local_caller") is True or trusted.get("administrator") is True
 
     def _owned(self, job, trusted, workspace):
-        return job["user_id"] == trusted["user_id"] and job["workspace"] == workspace
+        return job.get("user_id") == trusted.get("user_id") or self.administrator(trusted)
 
     def _reconcile(self, job):
         try:
@@ -8019,7 +8019,7 @@ class Broker:
                 return dict(receipt)
             if name == "v3_build_work":
                 extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation"}
-                if args.get("action") in ("abandon", "suspend"):
+                if args.get("action") in ("abandon", "suspend", "take_over"):
                     extra -= {"task_key", "reason"}
                 if extra:
                     raise ValueError("unsupported work argument: " + ", ".join(sorted(map(str, extra))))
@@ -8075,7 +8075,7 @@ class Broker:
                     own = [status_row(i) for i in (rows if selected else rows[-20:])]
                     return {"open_count": len(self._open_work()), "own": own,
                             "busy": self.active is not None or self.active_ui is not None}
-                if action not in ("begin", "finish", "abandon", "suspend", "preflight", "decide", "release_claims"):
+                if action not in ("begin", "finish", "abandon", "suspend", "preflight", "decide", "release_claims", "take_over"):
                     raise ValueError("unsupported work action")
                 if action == "release_claims":
                     return self.unified_build(request, args)
@@ -8089,7 +8089,7 @@ class Broker:
                     key, item = self._task_lookup(task_id, trusted, workspace)
                     if item is not None:
                         if not self._owned(item, trusted, workspace) and not (
-                                action in ("abandon", "suspend") and self.administrator(trusted)):
+                                action in ("abandon", "suspend", "take_over") and self.administrator(trusted)):
                             raise PermissionError("task is outside this caller namespace")
                         task_id = item["task_id"]
                 if action in ("preflight", "decide"):
@@ -8256,20 +8256,114 @@ class Broker:
                             "workspace_path": item.get("workspace_path"),
                             "workspace_inputs_sha256": item.get("base_inputs_sha256")}
                 reason = None
-                if action in ("abandon", "suspend") and ("task_key" in args or "reason" in args):
-                    # Administrators act on any caller's task by the exact key that takeover_preview shows as task.id.
+                if action in ("abandon", "suspend", "take_over") and ("task_key" in args or "reason" in args or (action == "take_over" and self.administrator(trusted))):
+                    # Administrators act on any task by task_id + reason; task_key is an optional exact disambiguator.
                     if not self.administrator(trusted):
                         raise PermissionError("Administrator " + action + " required")
                     reason = args.get("reason")
-                    if (set(args) != {"action", "task_id", "task_key", "reason"} or not isinstance(reason, str)
-                            or not 1 <= len(reason) <= 500 or not isinstance(args["task_key"], str)
-                            or not re.fullmatch(r"[a-f0-9]{64}", args["task_key"])):
-                        raise ValueError("administrator " + action + " takes task_id, its exact task_key and a reason of at most 500 characters")
-                    item = self.work.get(args["task_key"])
-                    if not item or item["task_id"] != task_id:
-                        raise ValueError("task_key does not name that task")
+                    if action == "take_over" and reason is None:
+                        reason = "Administrator takeover"
+                    allowed = {"action", "task_id", "reason"} | ({"task_key"} if "task_key" in args else set())
+                    if (set(args) != allowed or not isinstance(reason, str)
+                            or not 1 <= len(reason) <= 500):
+                        raise ValueError("administrator " + action + " takes task_id and reason (optional exact task_key)")
+                    if "task_key" in args:
+                        if not isinstance(args["task_key"], str) or not re.fullmatch(r"[a-f0-9]{64}", args["task_key"]):
+                            raise ValueError("administrator " + action + " takes task_id and reason (optional exact task_key)")
+                        item = self.work.get(args["task_key"])
+                        if not item or item["task_id"] != task_id:
+                            raise ValueError("task_key does not name that task")
+                    else:
+                        key, item = self._task_lookup(task_id, trusted, workspace)
+                        if item is None and isinstance(task_id, str):
+                            matches = [i for i in self.work.values() if i.get("task_id") == task_id]
+                            if len(matches) == 1:
+                                item = matches[0]
+                                key = item["key"]
+                            elif len(matches) > 1:
+                                raise ValueError("Ambiguous task label; use the exact 64-hex task id: " + ", ".join(m["key"][:12] for m in matches[:5]))
+                        if item is None:
+                            raise ValueError("task_id not registered")
                 elif action in ("abandon", "suspend") and set(args) != {"action", "task_id"}:
-                    raise ValueError(action + " takes only task_id, or task_id, task_key and reason as an administrator")
+                    raise ValueError(action + " takes only task_id, or task_id and reason as an administrator")
+                elif action == "take_over" and set(args) != {"action", "task_id"}:
+                    raise ValueError("take_over takes task_id (and optional reason as administrator)")
+                if action == "take_over":
+                    if not item or item.get("status") != "open" or item.get("mode") != "isolated":
+                        raise ValueError("only an open isolated task may be taken over")
+                    settled = self.scheduler.settled(item)
+                    live = [j for j in self.scheduler.task_jobs(item) if j.get("status") not in {"failed","cancelled","stale","completed"} and not scheduler_module.unstarted_interruption(j)]
+                    effects = [j for j in self.scheduler.task_jobs(item) if scheduler_module.live_effect(j)]
+                    if not settled:
+                        return {"task_id": task_id, "status": "blocked", "blocker_kind": "uncertain_effects" if effects else "active_jobs",
+                                "settled": False,
+                                "active_jobs": [{"job_id": j.get("job_id"), "status": j.get("status"), "phase": j.get("phase"), "effects_started": bool(j.get("effects_started"))} for j in (effects or live)[:10]],
+                                "available_actions": ["cancel" if live and not effects else "reconcile" if effects else "wait"],
+                                "message": "Task cannot be taken over until active work is settled. Cancel running/queued jobs, or reconcile uncertain live effects, then retry."}
+                    try:
+                        before = self.scheduler.store.get(item["key"])
+                    except ValueError as error:
+                        raise ValueError("Task has no ownership record to take over") from error
+                    owner = self.scheduler.owner(trusted, workspace)
+                    admin = self.administrator(trusted)
+                    same_owner = before["owner"] == owner
+                    same_principal = item.get("user_id") == trusted.get("user_id")
+                    if not (same_owner or same_principal or admin):
+                        raise PermissionError("Same owner or administrator authorization required")
+                    if before["state"] in {"complete", "abandoned", "takeover_pending"}:
+                        raise ValueError("Task is " + before["state"] + ", not reclaimable")
+                    if before["state"] != "orphaned" and not admin and not same_owner:
+                        raise ValueError("Task is " + before["state"] + "; only an orphaned task can be taken over without administrator authorization")
+                    reason = reason or ("Owner recovered orphaned task" if same_owner or same_principal else "Administrator takeover")
+                    if same_owner and before["state"] == "orphaned":
+                        # Same owner/session: renew ownership with a fresh heartbeat.
+                        request_id = args.get("request_id") or ("take-over-" + hashlib.sha256(canonical([item["key"], owner, before["revision"], before["epoch"], reason])).hexdigest()[:16])
+                        try:
+                            ownership = self.scheduler.store.heartbeat(before["id"], owner, before["revision"], before["epoch"], request_id)
+                        except ValueError:
+                            # Epoch/revision drift: reclaim preserves claims and fences old epoch.
+                            ownership = self.scheduler.store.reclaim(before["id"], owner, request_id, reason=reason, administrator=bool(admin))
+                    else:
+                        request_id = args.get("request_id") or ("take-over-" + hashlib.sha256(canonical([item["key"], owner, before.get("revision"), before.get("epoch"), reason, time.time()])).hexdigest()[:16])
+                        ownership = self.scheduler.store.reclaim(before["id"], owner, request_id, reason=reason, administrator=bool(admin or not same_owner))
+                    item["ownership_epoch"] = ownership["epoch"]
+                    item.pop("suspended_by", None)
+                    self._save_work()
+                    # Reconcile task base against current source; report conflicts but keep the draft/claims.
+                    sync = None
+                    folder = self.work_dir / "trees" / item["key"]
+                    if folder.is_dir() and (folder / "baseline.tar").is_file():
+                        try:
+                            base_blob = (folder / "baseline.tar").read_bytes()
+                            task_blob = release.snapshot(folder, TASK_CONTEXT, context_digest)
+                            live = self._current_release_blob()
+                            try:
+                                _, changed = release.candidate(base_blob, task_blob, live, context_digest, allow_empty=True)
+                                sync = dict(release.checkout_drift(live, self.runner.snapshot(), task_blob, changed, context_digest, 0, base_blob))
+                                sync["status"] = "conflict" if sync.get("total") else "clean"
+                            except release.SourceConflict as conflict:
+                                changed = []
+                                try:
+                                    _, changed = release.candidate(base_blob, task_blob, base_blob, context_digest, allow_empty=True)
+                                except Exception:
+                                    changed = []
+                                sync = self._task_conflict_report(live, base_blob, task_blob, conflict.conflicts, changed)
+                        except Exception as error:
+                            sync = {"status": "unknown", "message": str(error)[:300]}
+                    result = {"task_id": item["task_id"], "status": "open", "taken_over": True,
+                              "previous_owner": before.get("owner"), "previous_state": before.get("state"),
+                              "owner": ownership.get("owner"), "state": ownership.get("state"),
+                              "revision": ownership.get("revision"), "epoch": ownership.get("epoch"),
+                              "generation": ownership.get("generation"),
+                              "scopes": ownership.get("scopes", []), "requested": ownership.get("requested", []),
+                              "workspace_path": item.get("workspace_path"), "draft_preserved": True,
+                              "base_reconciliation": sync}
+                    if sync and sync.get("status") == "conflict":
+                        result["available_actions"] = ["reapply_conflicts_then_finish", "abandon"]
+                        result["message"] = "Ownership taken over and draft preserved, but the task base conflicts with current source. Re-apply the conflicted changes onto current source before check/finish, or abandon."
+                    else:
+                        result["message"] = "Ownership taken over. Draft, claims and workspace preserved; heartbeat renewed."
+                    return result
                 if action == "suspend":
                     # Free the claims and queued requests but keep the task open with its edits;
                     # its next edit or apply requests them again.
@@ -8290,21 +8384,35 @@ class Broker:
                 if action == "abandon":
                     if not item or not (item["status"] == "open" or self.scheduler.failed_release(item)):
                         raise ValueError("only an open task, or a closed task whose release failed without effects, may be abandoned")
+                    settled = self.scheduler.settled(item)
+                    live = [j for j in self.scheduler.task_jobs(item) if j.get("status") not in {"failed","cancelled","stale","completed"} and not scheduler_module.unstarted_interruption(j)]
+                    effects = [j for j in self.scheduler.task_jobs(item) if scheduler_module.live_effect(j)]
+                    if not settled:
+                        return {"task_id": task_id, "status": "blocked", "blocker_kind": "uncertain_effects" if effects else "active_jobs",
+                                "ownership_state": (self.scheduler.store.get(item["key"]).get("state") if item.get("key") else None),
+                                "settled": False,
+                                "active_jobs": [{"job_id": j.get("job_id"), "status": j.get("status"), "phase": j.get("phase"), "effects_started": bool(j.get("effects_started"))} for j in (effects or live)[:10]],
+                                "available_actions": ["cancel" if live and not effects else "reconcile" if effects else "wait"],
+                                "message": "Task cannot be abandoned until active work is settled. Cancel running/queued jobs, or reconcile uncertain live effects, then abandon."}
                     item.update(status="abandoned", finished_at=time.time())
                     if reason is not None:
                         item["abandoned_by"] = {"administrator": trusted["user_id"], "reason": reason}
                     self._save_work()
-                    # Claims and queued requests go in the same call; a live check job defers this to housekeeping.
                     released = {"scopes": [], "requested": []}
-                    if item.get("mode") == "isolated" and self.scheduler.mode == "enforce" and self.scheduler.settled(item):
+                    previous_state = None
+                    if item.get("mode") == "isolated" and self.scheduler.mode == "enforce":
                         try: before = self.scheduler.store.get(item["key"])
                         except ValueError: before = None
                         if before is not None:
+                            previous_state = before.get("state")
                             self.scheduler.store.retire(item["key"], "Task abandoned by its owner" if reason is None
                                                       else "Task abandoned by administrator: " + reason, abandon=True)
                             released = {"scopes": before["scopes"], "requested": before["requested"]}
                     return {"task_id": task_id, "status": "abandoned", "open_count": len(self._open_work()),
-                            "released_scopes": len(released["scopes"]), "cleared_requests": len(released["requested"])}
+                            "previous_state": previous_state,
+                            "released_scopes": len(released["scopes"]), "cleared_requests": len(released["requested"]),
+                            "released_scope_list": released["scopes"][:40],
+                            "draft_preserved": bool(item.get("workspace_path"))}
                 extra = set(args) - {"action", "task_id", "expected_inputs_sha256", "sync_decision", "expected_sync_digest", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation"}
                 if extra:
                     raise ValueError("finish does not accept: " + ", ".join(sorted(map(str, extra))))

@@ -52,6 +52,21 @@ class OwnershipTests(unittest.TestCase):
         result=self.acquire(self.begin("new-after-held-orphan"),["module:engine","path:src/main.rs"])
         self.assertFalse(result["acquired"]);self.assertEqual(result["blockers"][0]["task_id"],owner["id"])
         self.assertEqual(self.current(owner)["scopes"],["module:engine","path:src"])
+    def test_reclaim_orphaned_task_preserves_scopes_and_renews_heartbeat(self):
+        owner=self.acquire(self.begin("reclaim-me"),["module:broker","path:build-service/host.py"])["task"];self.time+=301;self.store.orphan()
+        orphan=self.current(owner);self.assertEqual(orphan["state"],"orphaned")
+        taken=self.store.reclaim(orphan["id"],"admin-owner",self.request(),reason="admin takeover",administrator=True)
+        self.assertEqual(taken["owner"],"admin-owner");self.assertEqual(taken["state"],"owned")
+        self.assertEqual(taken["scopes"],["module:broker","path:build-service/host.py"])
+        self.assertEqual(taken["epoch"],orphan["epoch"]+1);self.assertGreater(taken["revision"],orphan["revision"])
+        with self.assertRaises(Exception):
+            self.store.heartbeat(orphan["id"],orphan["owner"],orphan["revision"],orphan["epoch"],self.request())
+    def test_reclaim_refuses_complete_task(self):
+        owner=self.acquire(self.begin("done"),["module:engine"])["task"]
+        owner=self.store.validate(owner["id"],owner["owner"],owner["revision"],owner["epoch"],self.evidence(owner),self.request())
+        owner=self.store.complete(owner["id"],owner["owner"],owner["revision"],owner["epoch"],self.request())
+        with self.assertRaisesRegex(ValueError,"not reclaimable"):
+            self.store.reclaim(owner["id"],"admin-owner",self.request(),reason="nope",administrator=True)
     def test_scope_holders_use_longer_orphan_threshold(self):
         """P10: a scope holder survives a no-call local check window; a scope-less waiter does not."""
         owner=self.acquire(self.begin("scoped-owner"),["module:broker"])["task"]
