@@ -15,7 +15,7 @@
         "placeholder": "Send a message",
         "enter_behavior": "auto",
         "line_height_px": 22,
-        "padding_top_px": 0,
+        "padding_top_px": 24,
         "padding_right_px": 0,
         "padding_bottom_px": 0,
         "padding_left_px": 0,
