@@ -76,6 +76,7 @@
   min-height: var(--composer-height);
   border-radius: var(--composer-radius);
   overflow: hidden;
+  clip-path: inset(0 round var(--composer-radius));
   pointer-events: none;
 }
 
