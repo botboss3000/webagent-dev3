@@ -1,0 +1,151 @@
+// Browser fixture for the administrator Components page: the category list must offer the three
+// kinds of feature, and each row must open a subpage with that category's specimens.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const WEB = path.resolve(HERE, '../../..');
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+};
+
+// The shell's primitive stylesheets, exactly as the standalone gallery page links them.
+const PRIMITIVES = [
+  'badge/badge.css', 'button/button.css', 'card/card.css', 'elevation/elevation.css', 'grid/grid.css',
+  'stack/stack.css', 'list/list.css', 'stat/stat.css', 'tile/tile.css', 'scrollbars/scrollbars.css',
+  'refresh/refresh.css', 'sidebar-button/sidebar-button.css', 'control-box/control-box.css', 'press/press.css',
+];
+
+const FIXTURE = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Components page fixture</title>
+<link rel="stylesheet" href="/web/shell/tokens.css">
+${PRIMITIVES.map((name) => `<link rel="stylesheet" href="/web/components/${name}">`).join('\n')}
+</head><body><div id="mount"></div></body></html>`;
+
+function startServer() {
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1');
+    const send = (status, body, type = 'application/json; charset=utf-8') => {
+      response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
+      response.end(body);
+    };
+    if (url.pathname === '/api/v3/auth/me') {
+      return send(200, JSON.stringify({ is_admin: true, user_id: 'fixture', csrf_token: 'fixture' }));
+    }
+    if (url.pathname === '/fixture.html') return send(200, FIXTURE, TYPES['.html']);
+    if (!url.pathname.startsWith('/web/')) return send(404, '{"error":"not found"}');
+    const file = path.join(WEB, url.pathname.slice('/web/'.length));
+    try {
+      const body = await readFile(file);
+      return send(200, body, TYPES[path.extname(file)] || 'application/octet-stream');
+    } catch {
+      return send(404, '{"error":"not found"}');
+    }
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve({ server, origin: `http://127.0.0.1:${server.address().port}` }));
+  });
+}
+
+test('the Components page opens each category as its own subpage', async () => {
+  const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+  const { server, origin } = await startServer();
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.CHROMIUM_PATH,
+    args: ['--no-sandbox'],
+  });
+  try {
+    for (const [width, light] of [[1280, false], [390, false], [390, true]]) {
+      const context = await browser.newContext({
+        viewport: { width, height: width === 390 ? 844 : 900 },
+        hasTouch: width === 390,
+        isMobile: width === 390,
+      });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (error) => errors.push(String(error)));
+      page.setDefaultTimeout(8000);
+
+      await page.goto(`${origin}/fixture.html`, { waitUntil: 'load' });
+      if (light) await page.evaluate(() => document.body.classList.add('light-mode'));
+      await page.evaluate(async () => {
+        const { start } = await import('/web/admin/pages/components/page.js');
+        await start(document.getElementById('mount'));
+      });
+
+      const rows = await page.$$eval('.spl-row[data-register-for]', (nodes) => nodes.map((node) => ({
+        id: node.dataset.registerFor,
+        title: node.querySelector('.spl-title')?.textContent,
+        hint: node.querySelector('.spl-hint')?.textContent,
+      })));
+      assert.deepEqual(rows.map((row) => row.id), ['web-components', 'chat-controls', 'chat-panels'], `three categories at ${width}px`);
+      assert.deepEqual(rows.map((row) => row.title), ['Web components', 'Chat controls and elements', 'Chat action panels'], 'the rows name the three kinds of feature');
+      assert.match(rows[0].hint, /^\d+ frame primitives/, 'the web components row counts its cards');
+      assert.match(rows[1].hint, /^\d+ composer, header and message parts/, 'the chat controls row counts its cards');
+
+      const open = async (id, selector) => {
+        await page.click(`.spl-row[data-register-for="${id}"]`);
+        await page.waitForSelector(`.spl-detail:not([hidden]) ${selector}`);
+      };
+      const back = async () => {
+        await page.click('.spl-back');
+        await page.waitForFunction(() => document.querySelector('.spl-detail')?.hidden === true);
+      };
+
+      // Every category's specimens are mounted before the list is drawn.
+      assert.equal(await page.$$eval('.spl-anchors .gallery-card', (nodes) => nodes.length), 43 + 11, 'every frame and chat card is mounted');
+
+      // The web components subpage holds every card from the inventory's frame list.
+      await open('web-components', '.gallery-card');
+      const components = await page.$$eval('.spl-detail-body .gallery-card', (nodes) => nodes.map((node) => node.dataset.component));
+      assert.ok(components.includes('badge') && components.includes('subpage-list'), 'the web component cards are in the first subpage');
+      await back();
+
+      // Chat controls and elements get their own subpage.
+      await open('chat-controls', '.gallery-card');
+      const controls = await page.$$eval('.spl-detail-body .gallery-card', (nodes) => nodes.map((node) => node.dataset.component));
+      assert.ok(controls.includes('send') && controls.includes('typing-ellipsis'), 'the chat control cards are in the second subpage');
+      await back();
+
+      // Chat action panels get theirs, drawn by the chat's own panel code.
+      await page.waitForSelector('.spl-anchors .gallery-panel[data-panel="mini-transcript"]', { state: 'attached' });
+      await open('chat-panels', '.gallery-panel[data-panel="mini-transcript"]');
+      const panels = await page.$$eval('.spl-detail-body .gallery-panel', (nodes) => nodes.map((node) => ({
+        id: node.dataset.panel,
+        drawn: !!node.querySelector('.chat-action, .chat-activity-panel, .v2-activity-group, .v2-activity-body'),
+        text: node.textContent,
+      })));
+      assert.deepEqual(panels.map((panel) => panel.id), [
+        'credential', 'credential-saved', 'access', 'access-revoke', 'access-removed', 'site', 'site-allowed',
+        'tool-approval', 'messaging-approval', 'run-waiting', 'send-error',
+        'choice', 'choice-answered', 'form', 'form-paged', 'form-answered', 'form-dismissed', 'status', 'todo',
+        'activity', 'activity-group', 'activity-group-open', 'mini-transcript',
+      ], `every panel variant is in the third subpage at ${width}px`);
+      for (const panel of panels) assert.ok(panel.drawn && !/needs the running chat/.test(panel.text), `${panel.id} draws`);
+      await back();
+
+      // The list is back, and the panel specimens did not leak into it.
+      assert.equal(await page.$$eval('.spl-menu .gallery-panel', (nodes) => nodes.length), 0, 'the list holds no specimens');
+
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert.ok(overflow <= 1, `no horizontal overflow at ${width}px (${overflow})`);
+      assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

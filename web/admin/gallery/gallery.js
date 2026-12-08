@@ -634,21 +634,36 @@ async function mountActionPanels(host) {
   }
 }
 
-/* Draws one card per component in the inventory into host: the one renderer behind both the
-   standalone gallery page and the Components page inside the app's panel. */
-export function mountGallery(host) {
+/* Draws every web component, the frame primitives and page parts, into host. */
+export function mountComponentCards(host) {
   void installPress();
   for (const component of components) host.append(card(component, false));
+}
+
+/* Draws every chat control and element, each as its own module creates it. */
+export function mountChatControlCards(host) {
+  for (const component of chatComponents) host.append(card(component, true));
+}
+
+/* Draws every chat action panel variant: approvals, credentials, presented and activity panels. */
+export function mountChatPanelCards(host) {
+  return mountActionPanels(host);
+}
+
+/* Draws the whole inventory with section headings for the standalone gallery page; the
+   Components page draws one category per subpage with the mount functions above. */
+export function mountGallery(host) {
+  mountComponentCards(host);
   const heading = document.createElement('h2');
   heading.className = 'gallery-section';
   heading.textContent = 'Chat controls and elements';
   host.append(heading);
-  for (const component of chatComponents) host.append(card(component, true));
+  mountChatControlCards(host);
   const panels = document.createElement('h2');
   panels.className = 'gallery-section';
   panels.textContent = 'Chat action panels';
   host.append(panels);
-  void mountActionPanels(host);
+  void mountChatPanelCards(host);
 }
 
 function boot() {
