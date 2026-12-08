@@ -5432,7 +5432,7 @@ class Broker:
                           "Different caller or authorization" if not same_caller else
                           "Build already started" if job["status"] == "running" or peer["status"] == "running" else
                           "Source decision pending" if "needs_decision" in (job["status"], peer["status"]) else
-                          "UI releases run separately" if job["operation"] != "build_deploy" or peer["operation"] != "build_deploy" else
+                           "Fast releases run separately" if job["operation"] != "build_deploy" or peer["operation"] != "build_deploy" else
                           "Compatible changes; may share a build")
                 item.update(reason=reason, compatible=not bad,
                             shared_build_eligible=reason == "Compatible changes; may share a build",
@@ -7626,7 +7626,7 @@ class Broker:
                     view["task_id"] = tasks.get(job["job_id"], {}).get("task_id") or job.get("task_id")
                     summary = tasks.get(job["job_id"], {}).get("summary") or job.get("summary")
                     if job["operation"] in HOT_OPERATIONS:
-                        summary = "UI release · " + (summary or job["job_id"])
+                        summary = "Fast release · " + (summary or job["job_id"])
                     elif job.get("batch_parent") or job.get("batch_members"):
                         summary = "Shared build · " + (summary or job["job_id"])
                     view["summary"] = summary
