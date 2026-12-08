@@ -192,7 +192,8 @@ export function createSubpageList(host, {label = 'Settings', categories = [], on
     requestAnimationFrame(() => detailBody.classList.remove(direction));
   }
 
-  const api = {stage, open, close, present, push, pop, depth: () => levels.length};
+  // shell holds the list and the open pages, so a page search can hide them while it shows results.
+  const api = {stage, shell, open, close, present, push, pop, depth: () => levels.length};
   stage.__settingsRegister = api;
 
   function pin() {

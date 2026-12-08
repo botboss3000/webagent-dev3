@@ -314,13 +314,15 @@ const SPECIMENS = {
     draw();
   }),
   'page-search': (body) => live(body, '../../components/page-search/page-search.js', ({ createPageSearch }) => {
+    // The specimen keeps its rows in one list, which a query replaces with the rows that match.
+    const demo = document.createElement('div');
     const group = (id, title) => {
       const heading = document.createElement('p');
       heading.className = 'page-search-demo-group';
       heading.dataset.searchGroup = id;
       heading.dataset.search = title;
       heading.textContent = title;
-      body.append(heading);
+      demo.append(heading);
     };
     const rows = (id, texts) => {
       const list = document.createElement('ul');
@@ -332,14 +334,15 @@ const SPECIMENS = {
         row.textContent = text;
         list.append(row);
       }
-      body.append(list);
+      demo.append(list);
     };
-    const search = createPageSearch({ label: 'Search the specimen', placeholder: 'Filter these rows', root: body });
-    body.append(search.element);
     group('shapes', 'Shapes');
     rows('shapes', ['Circle', 'Square']);
     group('text', 'Text');
     rows('text', ['Heading', 'Code block']);
+    const search = createPageSearch({ label: 'Search the specimen', placeholder: 'Filter these rows', root: body });
+    body.append(search.element, demo);
+    search.setList(demo);
   }),
   passkey: (body) => live(body, '../../components/passkey/passkey.js', ({ passkeysSupported }) => {
     const note = document.createElement('p');

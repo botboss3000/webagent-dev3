@@ -102,10 +102,11 @@ async function renderAbilityConfiguration(host) {
   host.replaceChildren(page);
   window.lucide?.createIcons({ nodes: [...page.querySelectorAll('[data-lucide]:not(.lucide)')] });
   register.present();
-  // A group row is the group; its ability rows are what a search filters.
+  // A group row is the group; its ability rows are what a search shows as results.
   for (const row of page.querySelectorAll('.spl-row[data-register-for]')) {
     row.dataset.searchGroup = row.dataset.registerFor;
     row.dataset.search = row.querySelector('.spl-title')?.textContent || '';
   }
-  search.apply();
+  // The matching rows replace the group list while a query is present.
+  search.setList(register.shell);
 }

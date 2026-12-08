@@ -48,8 +48,29 @@
 }
 .page-search-clear:hover { background: rgba(var(--brand-rgb), 0.1); color: var(--fg-1); }
 .page-search-clear[hidden] { display: none; }
-/* A container the current query filtered out; a page keeps its own display rules otherwise. */
+/* The page's own list while the matching containers are shown in its place. */
 [data-search-hidden] { display: none !important; }
+/* The matching containers, listed under the field where the page's own list was. */
+.page-search-results {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: -6px 0 16px;
+}
+.page-search-results[hidden] { display: none; }
+/* How many containers matched, or that none did. */
+.page-search-status {
+    margin: 0;
+    font-size: 12px;
+    color: var(--fg-3);
+}
+/* The matched rows, cards and panels themselves, in the page's own order. */
+.page-search-matches {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
 /* The gallery's own specimen list: the short rows the field above it filters. */
 .page-search-demo {
     display: flex;

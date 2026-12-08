@@ -256,7 +256,8 @@ export async function renderAbilities(host, request, options) {
   status.setAttribute('role', 'status');
   status.textContent = options.administratorNotice || '';
   const search = createPageSearch({ label: 'Search abilities',
-    placeholder: 'Search abilities, skills, tools and prompts', value: searchText, root: page });
+    placeholder: 'Search abilities, skills, tools and prompts', value: searchText, root: page,
+    onQuery: value => { searchText = value.trim(); } });
   const prompts = canManage ? await buildPromptsGroup(request, agentId,
     { figureFor: name => tokenFigure('slot:' + name) }) : null;
   const levelSelector = buildPolicyControls({ data, levelId, rerender, status });
@@ -575,8 +576,6 @@ export async function renderAbilities(host, request, options) {
     prompts._setExpanded(true);
     prompts.querySelector('.ac-group-head')?.remove();
   }
-  // The field filters its own containers; this keeps the query across a rerender.
-  search.input.addEventListener('input', () => { searchText = search.input.value.trim(); });
   page.append(status);
   const style = node('style');
   style.textContent = '.v3-abilities-page .spl-shell{margin-top:2px}'
@@ -605,12 +604,13 @@ export async function renderAbilities(host, request, options) {
     base.append(baseLabel, tokenFigure('base'));
     promptsSection.body.append(base, prompts);
   }
-  // A group row is the group; its ability rows and prompts are what a search filters.
+  // A group row is the group; its ability rows and prompts are what a search shows as results.
   for (const row of page.querySelectorAll('.spl-row[data-register-for]')) {
     row.dataset.searchGroup = row.dataset.registerFor;
     row.dataset.search = row.querySelector('.spl-title')?.textContent || '';
   }
-  search.apply();
+  // The matching rows replace the group list while a query is present.
+  search.setList(register.shell);
   paintTokenFigures(page);
   const restored = abilityPages.get(expandedAbility);
   // Reopening after a rerender is not a user action, so it adds no back press.

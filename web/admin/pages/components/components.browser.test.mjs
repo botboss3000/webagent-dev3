@@ -109,12 +109,41 @@ test('the Components page opens each category as its own subpage', async () => {
 
       // The page's own field sits above the list; the page-search specimen card draws another one.
       assert.equal(await page.$$eval('.gallery-page > .page-search', (nodes) => nodes.length), 1, 'the page has one search field above the list');
+      const searchState = () => page.evaluate(() => {
+        const results = document.querySelector('.gallery-page > .page-search-results');
+        const list = document.querySelector('.gallery-page > .spl-shell');
+        const cards = [...(results?.querySelectorAll('.page-search-matches > *') || [])];
+        return {
+          hidden: results?.hidden ?? null,
+          status: results?.querySelector('.page-search-status')?.textContent || '',
+          matches: cards.map((node) => node.dataset.component || node.dataset.panel || ''),
+          moved: cards.length,
+          listHidden: list?.hasAttribute('data-search-hidden') ?? null,
+        };
+      });
+
+      let found = await searchState();
+      assert.equal(found.listHidden, false, 'the category list shows with no query');
+      assert.equal(found.moved, 0, 'no card is a result before a query');
+
       await page.fill('.gallery-page > .page-search .page-search-input', 'zzz-no-such-component');
-      assert.equal(await page.$$eval('.spl-row[data-register-for]:not([data-search-hidden])', (nodes) => nodes.length), 0, 'a query matching nothing hides every category row');
-      assert.equal(await page.$$eval('.gallery-card:not([data-search-hidden])', (nodes) => nodes.length), 0, 'a query matching nothing hides every card');
+      found = await searchState();
+      assert.equal(found.hidden, false, 'the result area shows while a query is present');
+      assert.equal(found.moved, 0, 'a query matching nothing shows no container');
+      assert.equal(found.status, 'No results for "zzz-no-such-component"', 'the field reports that nothing matched');
+      assert.equal(found.listHidden, true, 'the category list steps aside while results show');
+
       await page.fill('.gallery-page > .page-search .page-search-input', 'Subpage');
-      assert.ok((await page.$$eval('.spl-row[data-register-for]:not([data-search-hidden])', (nodes) => nodes.map((node) => node.dataset.registerFor))).includes('web-components'), 'a matching card keeps its category row');
+      found = await searchState();
+      assert.ok(found.matches.includes('subpage-list'), 'the matching card itself is shown as the result');
+      assert.ok(found.matches.every((id) => id), 'every result is a card or panel, not a category row');
+
       await page.fill('.gallery-page > .page-search .page-search-input', '');
+      found = await searchState();
+      assert.equal(found.hidden, true, 'clearing closes the results');
+      assert.equal(found.moved, 0, 'clearing empties the result list');
+      assert.equal(found.listHidden, false, 'clearing shows the category list again');
+      assert.equal(await page.$$eval('.spl-anchors .gallery-card', (nodes) => nodes.length), 44 + 11, 'every card returns to where it was mounted');
 
       // The web components subpage holds every card from the inventory's frame list.
       await open('web-components', '.gallery-card');

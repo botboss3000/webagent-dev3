@@ -64,7 +64,7 @@ export async function start(mount) {
   pageFor(CATEGORIES[1], mountChatControlCards);
   await mountChatPanelCards(pageFor(CATEGORIES[2], () => {}));
   register.present();
-  // A category row is the group; the cards inside it are what a search filters.
+  // A category row is the group; the cards inside it are what a search shows as results.
   for (const row of page.querySelectorAll('.spl-row[data-register-for]')) {
     row.dataset.searchGroup = row.dataset.registerFor;
     row.dataset.search = row.querySelector('.spl-title')?.textContent || '';
@@ -75,7 +75,8 @@ export async function start(mount) {
       card.dataset.searchIn = categoryId;
     }
   }
-  search.apply();
+  // The matching cards replace the category list while a query is present.
+  search.setList(register.shell);
   // Attached only once every card is in place, so the panel never shows a half-drawn gallery.
   mount.append(page);
 }
