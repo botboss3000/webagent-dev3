@@ -2,7 +2,14 @@
 
 ## Status
 
-Open
+Partially fixed (core recovery/takeover path landed; wait classification and queued-edit auto-reapply remain)
+
+## Resolution
+
+- `build-service/ownership.py`: added `reclaim()` (atomic owner/heartbeat reclaim preserving draft, scopes, revision, epoch; bumps epoch and audits).
+- `build-service/host.py`: `abandon` accepts admin `task_id + reason` without `task_key` (resolves unique label/key); refuses with structured blocker when active/live-effect jobs prevent settlement; releases claims and reports released scopes. Added `take_over` action for same-owner/admin: reclaims orphaned settled task, preserves draft/claims, renews heartbeat, reconciles base against current source, reports promotion conflicts before check/finish. `_owned()` allows same authenticated principal/admin to remove session-friction.
+- `abilities/Administrator/host_admin/tools/build_work/build_work.tool.json` and `build_work.skill.md`: expose `take_over`, simplify admin abandon/recovery guidance.
+- Remaining follow-up (not in this fix): `wait` typed orphan/lease classification and automatic queued-patch reapply after claim release.
 
 ## Category
 

@@ -30,7 +30,8 @@ is what each action takes besides `broker_id`.
 | `receipt` | `request_id` |
 | `reopen` | `expected_revision`, `expected_epoch`, `request_id` (all from status) |
 | `reserve` | `paths`, `expected_revision`, `expected_epoch` (from `reservations`) (a Cargo.toml edit may add only crates already pinned in Cargo.lock; new crates are refused at edit time) |
-| `abandon`, `suspend` | none for your own task |
+| `abandon`, `suspend` | none for your own task; admin may also target another task with `task_id` and `reason` |
+| `take_over` | `task_id`; `reason` for admin/other-session takeover |
 | `note` | `target_task_id` (the blocking task), `reason` (what you need and can give up) |
 | `notes`, `note_remove` | see Blocker board |
 | `production_request`, `production_status`, `production_list` | see Production releases |
@@ -40,7 +41,10 @@ of your latest file write. `finish` never takes `acceptance` or `summary`: a com
 release closes the task itself.
 
 Administrator-only: `takeover_preview`, `maintenance`, `reconcile`, `rebuild_checkout`,
-and `abandon` or `suspend` on another caller's task.
+and `abandon` or `suspend` or `take_over` on another caller's task. `take_over` is also
+the no-guesswork recovery path for an orphaned task (same owner or admin): it preserves the
+draft, claims, revision and epoch, renews heartbeat, reconciles the base against current
+source, and reports any promotion conflict before `check`/`finish`.
 
 `expected_inputs_sha256` is the 64-hex input digest from a fresh review, status or
 file read. Use a distinct stable `request_id` per call that takes one; reuse it to
@@ -106,8 +110,10 @@ When a release fails, its result and notice carry `failing_tests`, `failure_line
 the safe next step: fix the named tests and rerun each with check=test before the next
 finish. Never guess the failing test from the log tail.
 
-When you resume a stopped task, its claims may have lapsed. Call reservations,
-then recover with the revision and epoch it shows, before the first check.
+When you resume a stopped task, its claims may have lapsed. Use `take_over` with the
+task_id (and reason when acting as admin) to recover it without guessing revision/epoch;
+it renews heartbeat, preserves the draft/claims, and reports base conflicts. `recover`
+remains available when you already have the current revision/epoch.
 
 ## Finish and background notices
 
@@ -206,9 +212,10 @@ When the checkout holds unpublished source of its own, `preflight` reports it as
 release once you quote `checkout_drift.digest`. That is how
 a drifted checkout stops blocking your own release instead of being overwritten by it.
 
-Never abandon another writer's task unless the user asks you to clear it (administrator
-only). Artifact pruning is automatic: never run cleanup or Docker prune. Broker
-reminders about retained work never justify resubmitting a finish.
+Abandon a settled orphaned/blocked task by task_id (and reason as admin) to free its
+claims in one call; do not use task_key guessing. Never abandon a task with active or
+unreconciled live-effect jobs. Artifact pruning is automatic: never run cleanup or Docker
+prune. Broker reminders about retained work never justify resubmitting a finish.
 
 ## Production releases
 
