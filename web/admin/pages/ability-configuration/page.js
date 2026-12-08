@@ -5,6 +5,7 @@
 import { api } from '../../../shell/api.js';
 import { mountPageAssets } from '../../../shell/page-assets.js';
 import { createSubpageLinks, createSubpageList, createSubpage } from '../../../components/subpage-list/subpage-list.js';
+import { createPageSearch } from '../../../components/page-search/page-search.js';
 import { buildAbilityDefaultsPanels, buildAppDefaultsShelf, buildGroupDefaultsPanel, buildToolDefaultsPanel, createAppDefaults } from './app-defaults.js';
 
 export const meta = { title: 'Ability configuration' };
@@ -23,7 +24,7 @@ const groupHint = group => {
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url,
-    { css: ['page.css', '../../../pages/agent/abilities/ability-table.css', '../../../components/save-shelf/save-shelf.css'] });
+    { css: ['page.css', '../../../pages/agent/abilities/ability-table.css', '../../../components/save-shelf/save-shelf.css', '../../../components/page-search/page-search.css'] });
   return renderAbilityConfiguration(mount);
 }
 
@@ -42,11 +43,8 @@ async function renderAbilityConfiguration(host) {
   reload.onclick = () => renderAbilityConfiguration(host).catch(error => { status.textContent = error.message; });
   const head = node('div', 'ability-configuration-head');
   head.append(node('p', 'ac-hint', 'Edit the app\'s default tool and ability files. Edits are drafts until you Save; Save checks them and applies them at once.'));
-  const search = node('input', 'ac-input v3-ability-search');
-  search.type = 'search';
-  search.placeholder = 'Search abilities and tools';
-  search.setAttribute('aria-label', 'Search abilities');
-  page.append(head, search);
+  const search = createPageSearch({ label: 'Search abilities', placeholder: 'Search abilities and tools', root: page });
+  page.append(head, search.element);
 
   const groups = new Map();
   for (const ability of data.abilities || []) {
@@ -88,27 +86,26 @@ async function renderAbilityConfiguration(host) {
     })) });
     for (const ability of group.items) {
       const row = holder.querySelector('.spl-row[data-register-link="' + ability.id + '"]');
-      if (row) row.dataset.abilityId = ability.id;
+      if (!row) continue;
+      row.dataset.abilityId = ability.id;
+      const item = row.closest('.spl-item');
+      if (!item) continue;
+      item.dataset.searchItem = '';
+      item.dataset.searchIn = 'g-' + groupId;
+      item.dataset.search = [ability.name, ability.description, ...(ability.tools || []).map(tool => tool.name)]
+        .filter(Boolean).join(' ');
     }
   }
-  // One search hides ability rows and the group rows with no matching ability.
-  const matches = (ability, text) => [ability.name, ability.description, ...(ability.tools || []).map(tool => tool.name)]
-    .some(value => String(value || '').toLowerCase().includes(text));
-  search.addEventListener('input', () => {
-    const text = search.value.trim().toLowerCase();
-    for (const row of page.querySelectorAll('.spl-row[data-register-link]')) {
-      const ability = (data.abilities || []).find(item => item.id === row.dataset.abilityId);
-      (row.closest('.spl-item') || row).hidden = !!text && !!ability && !matches(ability, text);
-    }
-    for (const row of page.querySelectorAll('.spl-row[data-register-for]')) {
-      const group = groups.get(row.dataset.registerFor.slice(2));
-      (row.closest('.spl-item') || row).hidden = !!text && !group?.items.some(ability => matches(ability, text));
-    }
-  });
   page.append(status);
   // The shelf goes last so it can stick to the bottom of the page's column.
   head.append(buildAppDefaultsShelf(app, page, { onStatus: message => { status.textContent = message; } }), reload);
   host.replaceChildren(page);
   window.lucide?.createIcons({ nodes: [...page.querySelectorAll('[data-lucide]:not(.lucide)')] });
   register.present();
+  // A group row is the group; its ability rows are what a search filters.
+  for (const row of page.querySelectorAll('.spl-row[data-register-for]')) {
+    row.dataset.searchGroup = row.dataset.registerFor;
+    row.dataset.search = row.querySelector('.spl-title')?.textContent || '';
+  }
+  search.apply();
 }

@@ -95,6 +95,9 @@ function _buildPromptItem(slot, overrides, figureFor) {
   const head = document.createElement('div');
   head.className = 'ac-ability-row prompt-item';
   head.dataset.promptSlot = slotId;
+  head.dataset.searchItem = '';
+  head.dataset.searchIn = 'prompts';
+  head.dataset.search = slotId + ' ' + content;
 
   const label = document.createElement('div');
   label.className = 'ac-ability-label';

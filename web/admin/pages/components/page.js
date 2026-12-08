@@ -6,6 +6,7 @@
 
 import { mountPageAssets } from '../../../shell/page-assets.js';
 import { createSubpage, createSubpageList } from '../../../components/subpage-list/subpage-list.js';
+import { createPageSearch } from '../../../components/page-search/page-search.js';
 import { components, chatComponents } from '../../../components/components.js';
 import { mountComponentCards, mountChatControlCards, mountChatPanelCards } from '../../gallery/gallery.js';
 
@@ -40,22 +41,41 @@ export async function start(mount) {
       '../../../components/popover/popover.css',
       '../../../components/session-menu/session-menu.css',
       '../../../components/subpage-list/subpage-list.css',
+      '../../../components/page-search/page-search.css',
       '../../gallery/gallery.css',
     ],
   });
   const page = document.createElement('div');
   page.className = 'gallery-page gallery-page-panel';
-  mount.append(page);
+  const search = createPageSearch({ label: 'Search components', placeholder: 'Search components, controls and panels', root: page });
+  page.append(search.element);
   const register = createSubpageList(page, { label: 'Component categories', categories: CATEGORIES });
+  const grids = [];
   const pageFor = (category, draw) => {
     const section = createSubpage(register.stage, { id: category.id, title: category.title });
     const grid = document.createElement('div');
     grid.className = 'gallery-grid';
     section.body.append(grid);
     draw(grid);
+    grids.push([category.id, grid]);
+    return grid;
   };
   pageFor(CATEGORIES[0], mountComponentCards);
   pageFor(CATEGORIES[1], mountChatControlCards);
-  pageFor(CATEGORIES[2], (grid) => void mountChatPanelCards(grid));
+  await mountChatPanelCards(pageFor(CATEGORIES[2], () => {}));
   register.present();
+  // A category row is the group; the cards inside it are what a search filters.
+  for (const row of page.querySelectorAll('.spl-row[data-register-for]')) {
+    row.dataset.searchGroup = row.dataset.registerFor;
+    row.dataset.search = row.querySelector('.spl-title')?.textContent || '';
+  }
+  for (const [categoryId, grid] of grids) {
+    for (const card of grid.querySelectorAll('.gallery-card, .gallery-panel')) {
+      card.dataset.searchItem = '';
+      card.dataset.searchIn = categoryId;
+    }
+  }
+  search.apply();
+  // Attached only once every card is in place, so the panel never shows a half-drawn gallery.
+  mount.append(page);
 }

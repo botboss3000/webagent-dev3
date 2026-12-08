@@ -105,7 +105,16 @@ test('the Components page opens each category as its own subpage', async () => {
       };
 
       // Every category's specimens are mounted before the list is drawn.
-      assert.equal(await page.$$eval('.spl-anchors .gallery-card', (nodes) => nodes.length), 43 + 11, 'every frame and chat card is mounted');
+      assert.equal(await page.$$eval('.spl-anchors .gallery-card', (nodes) => nodes.length), 44 + 11, 'every frame and chat card is mounted');
+
+      // The page's own field sits above the list; the page-search specimen card draws another one.
+      assert.equal(await page.$$eval('.gallery-page > .page-search', (nodes) => nodes.length), 1, 'the page has one search field above the list');
+      await page.fill('.gallery-page > .page-search .page-search-input', 'zzz-no-such-component');
+      assert.equal(await page.$$eval('.spl-row[data-register-for]:not([data-search-hidden])', (nodes) => nodes.length), 0, 'a query matching nothing hides every category row');
+      assert.equal(await page.$$eval('.gallery-card:not([data-search-hidden])', (nodes) => nodes.length), 0, 'a query matching nothing hides every card');
+      await page.fill('.gallery-page > .page-search .page-search-input', 'Subpage');
+      assert.ok((await page.$$eval('.spl-row[data-register-for]:not([data-search-hidden])', (nodes) => nodes.map((node) => node.dataset.registerFor))).includes('web-components'), 'a matching card keeps its category row');
+      await page.fill('.gallery-page > .page-search .page-search-input', '');
 
       // The web components subpage holds every card from the inventory's frame list.
       await open('web-components', '.gallery-card');

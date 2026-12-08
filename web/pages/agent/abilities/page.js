@@ -13,6 +13,7 @@ import { buildStaleSettings } from './stale-settings.js';
 import { _buildMoreButton, _buildToolRow, _buildAbilitySettingsList, closeFloatingMenu } from './ability-row-controls/ability-row-controls.js';
 import { buildSkillRow, makeRowExpandable, rowSection, readOnlyText, parameterList, rawDefinition, WRENCH_ICON } from './rows.js';
 import { createSubpageLinks, createSubpageList, createSubpage } from '../../../components/subpage-list/subpage-list.js';
+import { createPageSearch } from '../../../components/page-search/page-search.js';
 import { _markSaving, _flashSaveCheck } from '../../../components/models/dom-utils.js';
 
 const node = (tag, className = '', text = '') => {
@@ -254,11 +255,8 @@ export async function renderAbilities(host, request, options) {
   const status = node('p', 'v3-ability-status');
   status.setAttribute('role', 'status');
   status.textContent = options.administratorNotice || '';
-  const search = node('input', 'ac-input v3-ability-search');
-  search.type = 'search';
-  search.placeholder = 'Search abilities, skills, tools and prompts';
-  search.setAttribute('aria-label', 'Search abilities');
-  search.value = searchText;
+  const search = createPageSearch({ label: 'Search abilities',
+    placeholder: 'Search abilities, skills, tools and prompts', value: searchText, root: page });
   const prompts = canManage ? await buildPromptsGroup(request, agentId,
     { figureFor: name => tokenFigure('slot:' + name) }) : null;
   const levelSelector = buildPolicyControls({ data, levelId, rerender, status });
@@ -484,7 +482,7 @@ export async function renderAbilities(host, request, options) {
     lucide: 'file-text',
     figure: tokenFigure('prompts'),
   });
-  page.append(overview, search);
+  page.append(overview, search.element);
   // Saved settings that name a renamed or removed tool, ability or skill no longer apply.
   const stale = canManage ? buildStaleSettings({ data, abilities: data.abilities || [], request, scope, rerender, status }) : null;
   if (stale) page.append(stale);
@@ -548,7 +546,9 @@ export async function renderAbilities(host, request, options) {
       items.push({id: ability.id, title: ability.name, hint, icon: ability.icon || 'box', svg: ability.icon_svg || '',
         trailing: toggleWrap, figure: tokenFigure('ability:' + ability.id),
         onSelect: () => openAbility(ability)});
-      rowInfo.set(ability.id, {name: ability.name, incomplete, status});
+      rowInfo.set(ability.id, {name: ability.name, incomplete, status,
+        search: [ability.name, ability.description, ability.skill_summary,
+          ...(ability.tools || []).map(tool => tool.name)].filter(Boolean).join(' ')});
       abilityPages.set(ability.id, {groupId, open: claim => openAbility(ability, claim)});
     }
     // Stage 2 is the register's own row list: the same rows as the group list, with the
@@ -559,6 +559,9 @@ export async function renderAbilities(host, request, options) {
       const item = button?.closest('.spl-item');
       if (!button || !item) continue;
       item.dataset.abilityId = id;
+      item.dataset.searchItem = '';
+      item.dataset.searchIn = 'g-' + groupId;
+      item.dataset.search = info.search;
       button.dataset.abilityId = id;
       if (info.incomplete) button.querySelector('.spl-title').style.color = 'var(--danger)';
       button.title = [info.name, info.status].filter(Boolean).join(' · ');
@@ -572,32 +575,11 @@ export async function renderAbilities(host, request, options) {
     prompts._setExpanded(true);
     prompts.querySelector('.ac-group-head')?.remove();
   }
-  const matchesAbility = ability => [ability.name, ability.description, ability.skill_summary,
-    ...(ability.tools || []).map(tool => tool.name)]
-    .some(value => String(value || '').toLowerCase().includes(searchText));
-  const filter = () => {
-    searchText = search.value.trim().toLowerCase();
-    // Both stages are register rows, so one rule hides a row at either level. A list row
-    // sits in an .spl-item wrapper; a group row is appended bare, so hide the row itself.
-    for (const row of page.querySelectorAll('.spl-row[data-register-link]')) {
-      const ability = abilities.find(item => item.id === row.dataset.abilityId);
-      (row.closest('.spl-item') || row).hidden = !!searchText && !matchesAbility(ability);
-    }
-    const noPrompts = !!searchText && !slots.some(slot =>
-      [slot.slot_name, slot.content].some(value =>
-        String(value || '').toLowerCase().includes(searchText)));
-    for (const row of page.querySelectorAll('.spl-row[data-register-for]')) {
-      const id = row.dataset.registerFor;
-      const item = row.closest('.spl-item') || row;
-      if (id === 'prompts') { item.hidden = noPrompts; continue; }
-      item.hidden = !!searchText && !groups.get(id.slice(2)).items.some(matchesAbility);
-    }
-  };
-  search.addEventListener('input', filter);
+  // The field filters its own containers; this keeps the query across a rerender.
+  search.input.addEventListener('input', () => { searchText = search.input.value.trim(); });
   page.append(status);
   const style = node('style');
   style.textContent = '.v3-abilities-page .spl-shell{margin-top:2px}'
-    + '.v3-abilities-page .spl-item[hidden]{display:none}'
     // Every level shares the group list's inset: the register's page body adds 2px
     // of its own, which would step the ability list and the config page inward.
     + '.v3-abilities-page .spl-detail-body{padding-left:0;padding-right:0}'
@@ -614,13 +596,21 @@ export async function renderAbilities(host, request, options) {
   if (promptsSection) {
     // Base instructions lead the prompt page: the app-wide text every request starts with.
     const base = node('div', 'ac-ability-row ac-config-row');
+    base.dataset.searchItem = '';
+    base.dataset.searchIn = 'prompts';
+    base.dataset.search = 'Base instructions The instructions every request starts with';
     const baseLabel = node('span', 'ac-ability-label');
     baseLabel.append(node('span', 'ac-ability-name', 'Base instructions'),
       node('span', 'ac-ability-desc', 'The instructions every request starts with'));
     base.append(baseLabel, tokenFigure('base'));
     promptsSection.body.append(base, prompts);
   }
-  filter();
+  // A group row is the group; its ability rows and prompts are what a search filters.
+  for (const row of page.querySelectorAll('.spl-row[data-register-for]')) {
+    row.dataset.searchGroup = row.dataset.registerFor;
+    row.dataset.search = row.querySelector('.spl-title')?.textContent || '';
+  }
+  search.apply();
   paintTokenFigures(page);
   const restored = abilityPages.get(expandedAbility);
   // Reopening after a rerender is not a user action, so it adds no back press.

@@ -2,7 +2,6 @@
 .ability-configuration-head{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-bottom:10px}
 .ability-configuration-head>.ac-hint{margin:0}
 .v3-abilities-page .spl-shell{margin-top:2px}
-.v3-abilities-page .spl-item[hidden]{display:none}
 /* Every level shares the group list's inset, so pages line up with the rows they opened from. */
 .v3-abilities-page .spl-detail-body{padding-left:0;padding-right:0}
 .v3-abilities-page .ab-page{padding:0;margin:0}

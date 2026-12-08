@@ -313,6 +313,34 @@ const SPECIMENS = {
     const draw = () => { body.replaceChildren(); renderPageDirectory(body, pages, () => {}, favorites, (id) => { favorites = favorites.includes(id) ? favorites.filter((f) => f !== id) : [...favorites, id]; draw(); }); };
     draw();
   }),
+  'page-search': (body) => live(body, '../../components/page-search/page-search.js', ({ createPageSearch }) => {
+    const group = (id, title) => {
+      const heading = document.createElement('p');
+      heading.className = 'page-search-demo-group';
+      heading.dataset.searchGroup = id;
+      heading.dataset.search = title;
+      heading.textContent = title;
+      body.append(heading);
+    };
+    const rows = (id, texts) => {
+      const list = document.createElement('ul');
+      list.className = 'page-search-demo';
+      for (const text of texts) {
+        const row = document.createElement('li');
+        row.dataset.searchItem = '';
+        row.dataset.searchIn = id;
+        row.textContent = text;
+        list.append(row);
+      }
+      body.append(list);
+    };
+    const search = createPageSearch({ label: 'Search the specimen', placeholder: 'Filter these rows', root: body });
+    body.append(search.element);
+    group('shapes', 'Shapes');
+    rows('shapes', ['Circle', 'Square']);
+    group('text', 'Text');
+    rows('text', ['Heading', 'Code block']);
+  }),
   passkey: (body) => live(body, '../../components/passkey/passkey.js', ({ passkeysSupported }) => {
     const note = document.createElement('p');
     note.className = 'card-note';

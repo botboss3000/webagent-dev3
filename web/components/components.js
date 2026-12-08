@@ -223,6 +223,13 @@ export const components = [
     js: 'page-directory/page-directory.js',
   },
   {
+    id: 'page-search',
+    title: 'Page search',
+    summary: 'The filter box that shows only the rows, cards or panels matching what is typed, with optional group headings.',
+    css: 'page-search/page-search.css',
+    js: 'page-search/page-search.js',
+  },
+  {
     id: 'passkey',
     title: 'Passkey',
     summary: 'Browser passkey sign-in, re-authentication and registration helpers.',
@@ -256,7 +263,7 @@ export const components = [
   {
     id: 'search-field',
     title: 'Search field',
-    summary: 'The inline search box with its magnifier inside the field, used in session and agent lists.',
+    summary: 'The inline search box and magnifier used by list searches that supply their own filtering; pages use Page search to filter their containers.',
     css: 'search-field/search-field.css',
   },
   {

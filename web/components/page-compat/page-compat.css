@@ -521,7 +521,6 @@ button, input, select, textarea {font:inherit}
 @media(max-width:800px) {#agent-models-page .ac-model-table input {width:100%}}
 #abilities-page {padding:5px}
 #abilities-page .v3-abilities-page {max-width:750px;margin:0 auto}
-#abilities-page .v3-ability-search {display:block;width:100%;margin:16px 0;padding:9px 12px;border:var(--border-width) solid var(--border);border-radius:8px;background:var(--bg-elev);color:var(--fg-1)}
 #abilities-page .v3-ability-tools {overflow:visible}
 #abilities-page .v3-ability-note {margin:10px 8px;color:var(--fg-3);font-size:12px}
 #abilities-page .v3-ability-status {min-height:20px;color:var(--warning)}
