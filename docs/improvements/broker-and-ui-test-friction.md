@@ -293,4 +293,42 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 - **Pitfalls:** Browser mask-style parsing varies; assert the configured mask stop and class
   behavior while allowing vendor-property representation differences.
 
+## 18. The phone drawer closes only after the whole page starts
+
+- **Status:** open
+- **Category:** shell render race / flaky UI test
+- **Symptom:** Task `page-search-field` (release `6017ba3cdf496ade9278c96d2aefbedee01a5945`) failed
+  its full UI check `2542f988-7cde-41a9-a93c-3ed7c8839f07` and the focused rerun
+  `45ad774d-2b62-4d99-a07f-10b52e3b8d60` in
+  `web/shell/shell.browser.test.mjs` ("Components opens the gallery inside the panel",
+  line 727) at line 781: `menu-open` was still on after the Components page's cards
+  were attached ("the drawer closed on the way").
+- **Evidence:** `renderRoute()` in `web/shell/shell.js` calls `closeMenu()` only after
+  `await showMounted(...)`. The Components page appended its `.gallery-page` before
+  `await mountChatPanelCards(...)`, so `.gallery-card` reached `#page-body` while
+  `start()` was still running; the fixture's `waitForSelector('#page-body .gallery-card')`
+  resolved first and its `menu-open` check ran before `closeMenu()`. Deferring
+  `mount.append(page)` to the end of `start()` made both fixtures pass on the same
+  input digest (`8e8570a9`, job `653bd833-3516-4e4a-967c-75227329aa4e`).
+- **Root cause:** The drawer close is coupled to the route's page render, so any page that
+  attaches content before its own awaited work leaves the phone drawer open while that
+  content is already visible. The shell fixture assumes closing does not depend on page
+  code finishing.
+- **Code locations:** `web/shell/shell.js` (`renderRoute`, `closeMenu`),
+  `web/shell/shell.browser.test.mjs:727` (assertion at line 781),
+  `web/admin/pages/components/page.js` (mount order).
+- **Proposed fix:** Close the menu at the start of `renderRoute()` (right after
+  `markActive()`), before resolving or starting the page, so a phone nav click always
+  closes the drawer at once; drop or keep the end-of-render `closeMenu()` as a no-op
+  guard. Alternatives: make the shell fixture wait for `!menu-open` explicitly and state
+  in `docs/ui-pages.md` that `start()` should attach its DOM only when complete.
+- **Acceptance:** With a page whose `start()` awaits after building content, a phone nav
+  click closes the drawer before that content appears, the shell fixture passes without
+  extra waits, and no route depends on `closeMenu()` running after render.
+- **Release lane:** UI shell change (`ui_test` with `web/shell/shell.browser.test.mjs`,
+  which also covers the phone edge-swipe and history-back tests).
+- **Pitfalls:** Other shell tests assert the drawer stays open until back or a chat switch
+  (near lines 612 and 971). Close-on-navigate must not fire for same-route clicks or the
+  chat's own switching.
+
 Back to the [improvements list](README.md).
