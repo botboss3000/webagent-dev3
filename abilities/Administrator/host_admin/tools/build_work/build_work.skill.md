@@ -38,7 +38,7 @@ is what each action takes besides `broker_id`.
 
 `check` and `finish` both need `expected_inputs_sha256`: the `workspace_inputs_sha256`
 of your latest file write. `finish` never takes `acceptance` or `summary`: a completed
-release closes the task itself.
+release closes the task itself. `source="published"` (`ui_test` only) overlays the task's changed test files onto published source as a check-only probe; it is never release evidence and never finishable.
 
 Administrator-only: `takeover_preview`, `maintenance`, `reconcile`, `rebuild_checkout`,
 and `abandon` or `suspend` or `take_over` on another caller's task. `take_over` is also

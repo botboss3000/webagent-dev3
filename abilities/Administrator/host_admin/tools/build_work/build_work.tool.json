@@ -295,6 +295,14 @@
           ],
           "additionalProperties": false
         }
+      },
+      "source": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "published"
+        ],
+        "description": "check only: 'published' runs changed ui_test files against the published source (probe; never release evidence). default draft."
       }
     },
     "required": [
@@ -338,13 +346,14 @@
       "candidate_job": "candidate_job applies only to prepare_dependency_cache: your task's failed build_deploy job ID, when its change edited the Dockerfile's pinned bases.",
       "rebuild_if_stale": "rebuild_if_stale applies only to retry_verified_failed_release: true allows a fresh compile when the failed job's compiled images cannot be reused.",
       "ui_tests": "ui_tests is for check=ui_test only: 1-16 entries, each a fixture path under web/ or ui/ (web/x.test.mjs) or one exact test (web/x.test.mjs::full test name). A path that is not a UI fixture is refused by name. The result is a PARTIAL run listing skipped fixtures: use it to retry quickly, never as evidence that the change passed; run check=ui_test without ui_tests (or the release) for that.",
-      "ui_waivers": "ui_waivers is the complete list for your task, at most 8 rows, each exactly {test, reason} and nothing else. test is the fixture path, two colons, then the test's full name exactly as the failing-tests summary prints it after the cross mark, for example web/shell/shell.browser.test.mjs::phone edge swipes switch between the main page and the chat, kept in the address (a path alone, a partial name, or a path outside web/ or ui/ is refused). reason is 10-300 characters saying why the failure is unrelated. Send [] to clear. If a row is refused, fix that row and resend the whole list; do not drop the waiver to get a pass."
+      "ui_waivers": "ui_waivers is the complete list for your task, at most 8 rows, each exactly {test, reason} and nothing else. test is the fixture path, two colons, then the test's full name exactly as the failing-tests summary prints it after the cross mark, for example web/shell/shell.browser.test.mjs::phone edge swipes switch between the main page and the chat, kept in the address (a path alone, a partial name, or a path outside web/ or ui/ is refused). reason is 10-300 characters saying why the failure is unrelated. Send [] to clear. If a row is refused, fix that row and resend the whole list; do not drop the waiver to get a pass.",
+      "source": "check only, ui_test: source='published' overlays the task's changed test files onto published source to prove they fail/pass on live code. Probe only; never reused as release evidence and never finishable."
     },
     "actions": {
       "begin": "begin takes broker_id new, label and summary, nothing else. It opens one independently deployable outcome; it never builds or deploys.",
       "status": "status takes broker_id, plus optional job_id to inspect one job, or optional task_id (label or 64-hex id) to read another task.",
       "preflight": "preflight takes broker_id only (offset pages a long result). Drift needs an explicit decide.",
-      "check": "check takes broker_id, check (check, test, fmt, clippy, crate, ui_test) and expected_inputs_sha256; optional test_filter (check=test only), feature_profile (check=check only) and timeout_seconds (1 to 600). fmt returns the rustfmt diff for the task's Rust files and ends by telling you to apply it with file_edit; it never rewrites the draft.",
+      "check": "check takes check, expected_inputs_sha256; optional timeout_seconds, request_id, compiler_memory_cap, feature_profile (check only), test_filter (test only), ui_tests (ui_test only; partial run), source ('published' for ui_test probe against live source; check-only).",
       "finish": "finish takes broker_id and expected_inputs_sha256 from a fresh review. It freezes those inputs and starts the release; end your turn and wait for the notice.",
       "decide": "decide takes broker_id, sync_decision (synchronize, proceed or cancel) and expected_sync_digest, answering a preflight synchronization question.",
       "reconcile": "reconcile takes job_id (an uncertain release of your task), reconcile (adopt or mark_not_installed) and reason (3 to 500 characters). Administrator only, and the release queue must be idle. It never rebuilds, restores or rolls back: adopt verifies the release already serving and promotes its exact checked source, or accepts it as the queue base when the checkout still conflicts; mark_not_installed closes a hot UI release whose assets never went live. Backend recovery stays with the local operator.",

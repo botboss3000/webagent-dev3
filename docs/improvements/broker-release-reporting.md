@@ -56,7 +56,7 @@ changes (jobs `d7830625`, `926d294e`, `7e15ba51`, `023cfd1f`, `23714c48`,
 
 ## 3. No way to run a test against current live source
 
-- **Status:** open
+- **Status:** done 2026-12-07 (broker `06bb4fef`): `build_work check` accepts `source="published"` for `ui_test` (v1). It overlays the task's changed UI test files onto the published source blob and runs them as a check-only probe; probe results are not recorded as reusable release evidence and cannot satisfy finish.
 - **Category:** tests (trust)
 - **Symptom:** to show a new test catches the old bug, or that a failure exists
   without the change, an agent needs a throwaway probe task with a reverted
