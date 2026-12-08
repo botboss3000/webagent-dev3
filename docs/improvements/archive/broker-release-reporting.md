@@ -98,4 +98,8 @@ changes (jobs `d7830625`, `926d294e`, `7e15ba51`, `023cfd1f`, `23714c48`,
   chat browser tests" without reading code.
 - **Release lane:** live file (guidance).
 
-Back to [improvements](README.md).
+## Completion
+
+- Done 2026-12-06/07. Items 1,2,4,5 landed in broker `8b8d99f` (2026-12-06). Item 3 landed 2026-12-07: `build_work check` `source="published"` ui_test probe (check-only, no release-evidence reuse) — broker `06bb4fef`, job `8481e193-847b-4b41-befb-f91452df5b78` (commit `3616c436`); tool/schema/doc update job `02937c58-fb97-4864-bb5a-aa749a686f60` (commit `eb05e8a6`).
+
+Back to [improvements](../README.md).

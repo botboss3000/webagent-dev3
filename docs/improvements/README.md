@@ -37,7 +37,6 @@ Release lane, Pitfalls.
 | Topic | Items | Category | Status |
 | --- | --- | --- | --- |
 | [deferred-features](deferred-features.md) | Per-tool `tool.json` publish hints; unused web module finder | feature | deferred |
-| [broker-release-reporting](broker-release-reporting.md) | No check against live source (4 of 5 items done) | workflow friction | open |
 | [browser-control-friction](browser-control-friction.md) | App address missing from guidance; `emulate`/`viewport` confusion; admin after `test_login` (done: owner field, not admin); signed-in navigate address form (explained, guidance open); `test_login` and browser calls in one step race (guidance done); guessed selectors vs "Open <name>" labels (done); restart fails to start on an open browser (fix unverified) | guidance gap, bug | open (2 of 7 done) |
 | [browser-save-site](browser-save-site.md) | Owner-only `save_site` and per-user `request_site` with remember option, both on the protected credential-style form; 5 open questions | feature, security | open |
 | [broker-and-ui-test-friction](broker-and-ui-test-friction.md) | `finish` refuses `summary`; brittle scroll-anchor test stand-in; `check`/`finish` argument refusals (done); stale check on edit; draft regex refused; cut write hides digest; `broker_id:"new"` write refused; full-suite timeouts name no test; dependency-bases message names no action; bridge `flag:`/`note:` lines leak; `finish` on closed task returns old job; `reopen` refusal hides bad argument; interrupted release holds claims (partly done); `wait` never woke queued tasks; unrelated UI timeout; stale checks; real-overflow fade test coverage | workflow friction, flaky, token waste, misleading results, test coverage | open (1 of 17 done) |
@@ -50,6 +49,8 @@ Release lane, Pitfalls.
 | [friction-review-follow-ups](friction-review-follow-ups.md) | Non-admin agents submit friction for admin review (deferred); a call reported "not run" that ran; credential guard false positive; reminder shows friction, docs and improvement instructions (done); friction detection as its own process; blocked step records its friction | feature, bug | open |
 
 ## Archive
+
+- [broker-release-reporting](archive/broker-release-reporting.md): end notice/status commit+stages, failing-test parsing, reused-test labeling, test-selection guidance, and `source="published"` ui_test probe, done 2026-12-06/07.
 
 - [agent-tool-gaps](archive/agent-tool-gaps.md): wrong-draft publish guard, focus trace, `checkout_edit` guidance; `_action` not reproduced, done 2026-12-06.
 - [broker-workflow](archive/broker-workflow.md): 6 broker gaps, all done 2026-12-06.
