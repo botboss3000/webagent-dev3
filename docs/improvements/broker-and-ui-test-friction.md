@@ -389,10 +389,18 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 - **Proposed fix:** put a compact `summary` (status, phase, commit, stages, closeout)
   and `synchronization` first in the status result, before the artifact and test
   lists; move `engine_artifacts`, `plugin_artifacts` and `preparation.required_tests`
-  behind a detail flag or omit them.
+  behind a detail flag or omit them. The same rule covers `check`: lead with the
+  outcome and `failing_tests`, and leave `preparation.required_tests` out unless it is
+  asked for.
 - **Acceptance:** a completed release's `status` shows commit, stages, closeout and
   synchronization inside the first 4 KB (or in a compact top-level `summary`), with
   the artifact and required-test lists omitted or requested explicitly.
+- **Seen again (2026-12-08, task `composer-no-default-input`):** two `build_work
+  action=check check=ui_test` results (jobs `9de19557-c4cd-4bdb-b0f4-ef96aed7512b`
+  and `e8590acf-c3d5-4131-a213-3eda1d89ab7f`) ran 9–10 KB, most of it the
+  `preparation.required_tests` list of 60-plus `v3/web/...` paths. The passing notice
+  cut mid-list, so its actionable line ("The check passed but did not release ...")
+  and the digest to finish with came after the cut.
 - **Release lane:** broker (`build-service/`, its own tests); no application images.
 - **Pitfalls:** the release end notice already names commit and stages (item in
   archive `broker-release-reporting`); this is about the `status`/`review` result an
