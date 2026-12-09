@@ -140,7 +140,6 @@ pub(crate) fn folder_handlers() -> impl Iterator<Item = &'static str> {
         native::directory_decision::TOOLS,
         native::user_files::TOOLS,
         core_agent_management::TOOLS,
-        native::image_vision::TOOLS,
         core_image_generation::TOOLS,
         core_config_controller::TOOLS,
         webagent_abilities::base::FOLDER_TOOLS,
@@ -392,7 +391,6 @@ fn core_native_schemas() -> Vec<Value> {
     schemas.extend(native::schemas(native::directory_decision::TOOLS));
     schemas.extend(native::schemas(native::user_files::TOOLS));
     schemas.extend(core_agent_management::schemas());
-    schemas.extend(native::schemas(native::image_vision::TOOLS));
     schemas.extend(core_image_generation::schemas());
     schemas.extend(core_config_controller::schemas());
     schemas.extend(native::schemas(native::app_control::TOOLS));

@@ -202,7 +202,7 @@ async fn unsupported_provider_is_rejected_without_changing_settings() {
 }
 
 #[tokio::test]
-/// Verify an ability that requires a model role cannot be loaded until the roster appoints it.
+/// Verify an ability that requires a model role stays off until its picker resolves a capable model.
 async fn image_generation_stays_off_without_an_image_out_model() {
     use axum::routing::post;
 
@@ -286,22 +286,18 @@ async fn image_generation_stays_off_without_an_image_out_model() {
         [&model_selection::ModelRole::Standard]
         .entry_id
         .clone();
-    let mut image = catalog.entries[&standard].clone();
-    image.id = "image".into();
-    image.capabilities.insert("image".into());
-    image.revision = 1;
-    catalog.entries.insert(image.id.clone(), image);
-    let roster = catalog.agent_models.get_mut("shared_default").unwrap();
-    roster.entry_ids.push("image".into());
-    roster.roles.insert(
-        model_selection::ModelRole::Image,
-        model_selection::RoleAssignment::new("image"),
-    );
+    // No Image slot: the Image picker inherits an image-capable Default model.
+    catalog
+        .entries
+        .get_mut(&standard)
+        .unwrap()
+        .capabilities
+        .insert("image".into());
     app.store
         .save_model_catalog(&catalog, catalog.revision)
         .await
         .unwrap();
-    assert!(offered(app.clone(), "role-present").await);
+    assert!(offered(app.clone(), "default-image-capable").await);
     server.abort();
 }
 #[tokio::test]

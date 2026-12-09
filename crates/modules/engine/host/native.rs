@@ -245,14 +245,6 @@ impl
                     cancel,
                 )
                 .await
-            } else if tools::native::image_vision::owns(&name) {
-                tools::native::image_vision::execute(
-                    &tools::native_host::Host(&app),
-                    native_call,
-                    &args,
-                    cancel,
-                )
-                .await
             } else if tools::core_agent_management::owns(&name) {
                 tools::core_agent_management::execute(
                     &app,

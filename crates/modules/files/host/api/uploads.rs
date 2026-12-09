@@ -546,30 +546,22 @@ pub(crate) async fn upload_describe(
     if !record["text"].as_str().unwrap_or("").is_empty() {
         return Ok(Json(metadata(&record)));
     }
-    let run = match media_lane::lane_run(&app, &sid, model_selection::ModelRole::Vision).await {
-        Ok(run) => run,
-        Err(_) => {
-            let run =
-                media_lane::lane_run(&app, &sid, model_selection::ModelRole::Standard).await?;
-            let catalog = app
-                .store
-                .agent_model_catalog(run["agent_id"].as_str().unwrap_or(""))
-                .await?;
-            let entry = run["selection_plan"]["candidates"][0]["entry_id"]
-                .as_str()
-                .unwrap_or("");
-            if !catalog
-                .entries
-                .get(entry)
-                .is_some_and(|e| e.capabilities.contains("vision"))
-            {
-                return Err(conflict(
-                    "Assign a Vision model to describe attached images",
-                ));
-            }
-            run
-        }
-    };
+    // The running model reads the image itself; there is no separate image-reading model.
+    let run = media_lane::lane_run(&app, &sid, model_selection::ModelRole::Standard).await?;
+    let catalog = app
+        .store
+        .agent_model_catalog(run["agent_id"].as_str().unwrap_or(""))
+        .await?;
+    let entry = run["selection_plan"]["candidates"][0]["entry_id"]
+        .as_str()
+        .unwrap_or("");
+    if !catalog
+        .entries
+        .get(entry)
+        .is_some_and(|e| e.capabilities.contains("vision"))
+    {
+        return Err(conflict("This chat's model can't read images"));
+    }
     let description = media_lane::lane_answer(
         &app,
         &run,

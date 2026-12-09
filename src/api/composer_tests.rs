@@ -219,15 +219,6 @@ async fn voice_composer_audio_stays_ephemeral_and_describes_uploads_in_place() {
         .unwrap()
         .capabilities
         .extend(["vision".into()]);
-    catalog
-        .agent_models
-        .get_mut("shared_default")
-        .unwrap()
-        .roles
-        .insert(
-            model_selection::ModelRole::Vision,
-            model_selection::RoleAssignment::new("one"),
-        );
     app.store
         .save_model_catalog(&catalog, catalog.revision)
         .await

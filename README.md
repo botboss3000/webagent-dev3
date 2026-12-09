@@ -531,8 +531,8 @@ atomically to the run; public history and events retain downloadable metadata.
 Paste, drop, staged previews, removal and upload retry use this same path.
 Text and structured text are decoded as untrusted source material; the context
 excerpt is bounded while the read-attachment tool can page the complete text.
-Images use an explicitly appointed Vision model, or an image-capable Standard
-model when Vision is absent. PDFs, audio and video retain v2 metadata-only
+Images go to the chat's running model as image input when it can read images;
+otherwise the model gets only their metadata. PDFs, audio and video retain v2 metadata-only
 handling; PDF extraction is not provided. SVG and active documents are downloads.
 Session memory can be saved explicitly after a completed run with
 `POST /api/v3/sessions/{id}/memories` and

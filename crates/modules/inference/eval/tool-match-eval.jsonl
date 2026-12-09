@@ -137,8 +137,6 @@
 {"id": "t137", "kind": "tool", "query": "leave a message for staff to call me back", "expect": ["staff_message_send"]}
 {"id": "t138", "kind": "tool", "query": "generate a picture of a sunset", "expect": ["generate_image"]}
 {"id": "t139", "kind": "tool", "query": "draw a logo", "expect": ["generate_image"]}
-{"id": "t140", "kind": "tool", "query": "what's in this photo", "expect": ["process_image"]}
-{"id": "t141", "kind": "tool", "query": "describe the attached screenshot", "expect": ["process_image"]}
 {"id": "t142", "kind": "tool", "query": "add an MCP server", "expect": ["mcp_add_connection"]}
 {"id": "t143", "kind": "tool", "query": "find an MCP server for Slack", "expect": ["mcp_search_servers"]}
 {"id": "t144", "kind": "tool", "query": "call the MCP tool", "expect": ["mcp_call_tool"]}
