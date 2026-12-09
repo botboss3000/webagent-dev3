@@ -168,11 +168,13 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       if(p.entry_id&&list.length)aliases[p.entry_id]=list;
     }
     if(Object.keys(aliases).length)cfg.aliases=aliases;else delete cfg.aliases;
-    const roles={};
-    for(const [role,id] of Object.entries(role_assignments)){
-      if(!id)continue;
-      if(!cfg.entry_ids.includes(id))throw Error('Role is outside this agent roster');
-      roles[role]=cfg.roles?.[role]?.entry_id===id?cfg.roles[role]:{entry_id:id};
+    // The table sets only the Default; the Compaction and System pickers below it keep their
+    // own slots, dropped with their model. Mode models are pruned by the server.
+    const roles=Object.fromEntries(Object.entries(cfg.roles||{}).filter(([role,a])=>role!=='standard'&&rowIds.includes(a.entry_id)));
+    const standard=role_assignments.standard;
+    if(standard){
+      if(!cfg.entry_ids.includes(standard))throw Error('Role is outside this agent roster');
+      roles.standard=cfg.roles?.standard?.entry_id===standard?cfg.roles.standard:{entry_id:standard};
     }
     cfg.roles=roles;
     // Each model's own compaction limits (blank fields use the defaults the page shows).
@@ -310,6 +312,10 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
     saveCompaction:settings=>queued(()=>{const next=structuredClone(draftView.draft);next.compaction=settings;return putDraft(next);}),
     // The save shelf's per-change undo writes the whole draft back with one piece restored.
     save:next=>queued(()=>putDraft(next)),
+    // The roster the page shows (the draft's for managers, else the live one) and an entry's
+    // capabilities with drafted details applied, for the Modes, Compaction and System pickers.
+    roster:()=>roster(),
+    capabilities:id=>shown(id)?.capabilities||[],
     modelName:id=>data.adoptions?.[id]?.alias||shown(id)?.display_name||id,
     // The catalog record behind a drafted entry: its published details and the agents using it.
     entry:id=>catalog.entries[id],

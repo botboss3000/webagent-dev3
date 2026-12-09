@@ -4,7 +4,7 @@
 //! owner's credential store at once; the draft holds only its reference, and Publish makes it
 //! live. Keys never enter the draft, its view or events.
 use super::{authority, denied};
-use crate::model_selection::{AgentModels, Catalog, Retired};
+use crate::model_selection::{AgentModels, Catalog, ModelRole, Retired};
 use crate::{Api, ApiError, App, State};
 use axum::{extract::Path, http::StatusCode, Extension, Json};
 use serde_json::{json, Value};
@@ -257,6 +257,15 @@ pub(super) async fn save(
     draft.entries = owned_details(&live, std::mem::take(&mut draft.entries))?;
     // Pending keys are the server's: a client's references are never stored.
     let stored = app.store.models_repository().model_draft(&agent).await?;
+    // The first model added to an agent that never had a Default becomes Default.
+    let had_default = [Some(&live.draft), stored.as_ref().map(|s| &s.draft)]
+        .into_iter()
+        .flatten()
+        .any(|d| d.roster.roles.contains_key(&ModelRole::Standard));
+    if !had_default {
+        let catalog = model_draft::with_details(&live.view, &draft);
+        model_draft::default_first_model(&mut draft.roster, &catalog);
+    }
     draft.pending_keys = stored
         .map(|stored| stored.draft.pending_keys)
         .unwrap_or_default();
@@ -646,7 +655,8 @@ mod tests {
         assert_eq!(view["revision"], 0);
         assert_eq!(view["unpublished"], false);
         assert_eq!(view["can_publish"], false);
-        assert_eq!(kinds(&view), [("compaction_missing".into(), String::new())]);
+        // The empty Compaction slot uses the Default model, so nothing is missing.
+        assert_eq!(kinds(&view), []);
         assert_eq!(view["models"]["one"]["context_tokens"], 1_048_576);
         assert!(
             view["models"]["two"]["limits"]["trigger_tokens"]

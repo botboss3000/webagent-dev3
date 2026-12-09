@@ -3,7 +3,7 @@
 use crate::compaction::{
     limits, AgentCompaction, AppDefaults, Limits, ModelCompaction, ModelDraft, ModelWindow,
 };
-use crate::model_selection::{AgentModels, Catalog, ModelRole};
+use crate::model_selection::{AgentModels, Catalog, ModelRole, RoleAssignment};
 use crate::storage::{Repository, RuntimeStorage};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
@@ -68,6 +68,26 @@ pub fn with_details(catalog: &Catalog, draft: &ModelDraft) -> Catalog {
         }
     }
     catalog
+}
+
+/// Makes the roster's first text model its Default when none is appointed. The draft save
+/// calls it only for an agent that has never had a Default, so the first model added to an
+/// empty list becomes Default while a later deliberate clear stays cleared.
+pub fn default_first_model(roster: &mut AgentModels, catalog: &Catalog) {
+    if roster.roles.contains_key(&ModelRole::Standard) {
+        return;
+    }
+    let first = roster.entry_ids.iter().find(|id| {
+        catalog
+            .entries
+            .get(*id)
+            .is_some_and(|entry| ModelRole::Standard.supported_by(entry))
+    });
+    if let Some(id) = first {
+        roster
+            .roles
+            .insert(ModelRole::Standard, RoleAssignment::new(id.clone()));
+    }
 }
 
 /// Store `row` as `entry`'s compaction row; a blank row is dropped.
@@ -340,5 +360,49 @@ impl<C: RuntimeStorage> Repository<'_, C> {
             .await?;
         tx.commit().await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: &str, capabilities: &[&str]) -> crate::model_selection::ModelEntry {
+        serde_json::from_value(
+            serde_json::json!({"id":id,"owner_id":"owner","connection_id":"c",
+            "upstream_model":id,"display_name":id,"capabilities":capabilities,
+            "allowed_agents":["agent"],"revision":1}),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_first_text_model_becomes_default() {
+        let mut catalog = Catalog::default();
+        for e in [entry("voice", &["voice"]), entry("text", &["text"])] {
+            catalog.entries.insert(e.id.clone(), e);
+        }
+        let mut roster: AgentModels =
+            serde_json::from_value(serde_json::json!({"agent_id":"agent",
+            "owner_id":"owner","entry_ids":[],"roles":{},"revision":1}))
+            .unwrap();
+        default_first_model(&mut roster, &catalog);
+        assert!(roster.roles.is_empty(), "an empty list has no Default");
+        roster.entry_ids = vec!["voice".into(), "text".into()];
+        default_first_model(&mut roster, &catalog);
+        assert_eq!(
+            roster.roles[&ModelRole::Standard],
+            RoleAssignment::new("text")
+        );
+        // An appointed Default is kept.
+        roster.entry_ids.insert(0, "other".into());
+        catalog
+            .entries
+            .insert("other".into(), entry("other", &["text"]));
+        default_first_model(&mut roster, &catalog);
+        assert_eq!(
+            roster.roles[&ModelRole::Standard],
+            RoleAssignment::new("text")
+        );
     }
 }

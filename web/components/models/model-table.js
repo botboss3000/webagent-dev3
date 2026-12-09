@@ -52,8 +52,6 @@ import { createSelectRow } from '../config-rows/config-rows.js';
  *   opts.rowDetailExtra(bodyEl, row, save) — optional: append extra settings to an opened
  *                                saved row's details, above its remove button; save()
  *                                persists the roster after the row object is changed
- *   opts.roleWarning(role, row) — optional: a warning shown under that role's toggle in the
- *                                row's roles popover, read each time the popover opens
  *   opts.onModelChange()       — optional: fired after a model add/clear (e.g. refresh footer)
  *   opts.onRoster(providers)   — optional: fired after every roster load with the
  *                                normalised rows, so a sibling chart can label its
@@ -2598,7 +2596,7 @@ export function mountModelTable(host, opts = {}) {
   // default radio persist IN PLACE — no list rebuild — so editing a row never
   // collapses the table or disturbs the scroll position.
   function _buildSavedRow(p, readOnly, checked, cfgAnchor, rolesEditable) {
-    const isRoleAssigned = ['standard', 'vision', 'image', 'system', 'voice', 'dictation'].some(role => hasRole(p, role));
+    const isRoleAssigned = hasRole(p, 'standard');
     const rowWrap = document.createElement('div'); rowWrap.className = 'ac-row ac-saved-injected' + (readOnly ? ' ac-saved-inherited' : ' ac-saved-own') + (isRoleAssigned ? ' ac-saved-role' : '');
     rowWrap.dataset.mtUid = p._uid;
     rowWrap.dataset.id = String(p._uid);  // for makeRowsReorderable's rowIdList()
@@ -2634,15 +2632,9 @@ export function mountModelTable(host, opts = {}) {
     // Compact role markers follow the model name, keeping the usage column clear.
     const flagsCell = document.createElement('span');
     flagsCell.className = 'ac-saved-flags';
+    // Only the Default is marked here; modes, compaction and system tasks pick theirs below the list.
     [
-      ['T', 'Text', 'standard'],
-      ['D', 'Decision', 'decision'],
-      ['V', 'Vision', 'vision'],
-      ['I', 'Image', 'image'],
-      ['⚙', 'System', 'system'],
-      ['⇊', 'Compaction', 'compaction'],
-      ['🎤', 'Voice', 'voice'],
-      ['✎', 'Dictation', 'dictation'],
+      ['★', 'Default', 'standard'],
     ].forEach(([symbol, title, role]) => {
       if (!hasRole(p, role)) return;
       const flag = document.createElement('span');
@@ -2665,8 +2657,7 @@ export function mountModelTable(host, opts = {}) {
       ctxCell.textContent = ctx && out ? `${ctx} · out ${out}` : ctx || (out ? `out ${out}` : '');
     });
 
-    // Roles more-button — opens a floating popover with the roster-role toggles
-    // (Text · Vision · Image · System · Voice · Dictation). The account-level
+    // Roles more-button — opens a floating popover with the Default toggle. The account-level
     // "Default for new agents" choice is NOT a roster role: it lives in the
     // expanded detail below Display name (see loadSavedDetail), so this popover
     // stays roles-only.
@@ -2675,19 +2666,11 @@ export function mountModelTable(host, opts = {}) {
     rolesCell.style.position = 'relative';
     if (!catalogOnly) {
     // Build a badge string showing assigned roles
-    const roleLabels = [];
-    if (hasRole(p, 'standard')) roleLabels.push('Text');
-    if (hasRole(p, 'decision')) roleLabels.push('Decision');
-    if (hasRole(p, 'vision')) roleLabels.push('Vision');
-    if (hasRole(p, 'image')) roleLabels.push('Image');
-    if (hasRole(p, 'system')) roleLabels.push('System');
-    if (hasRole(p, 'compaction')) roleLabels.push('Compaction');
-    if (hasRole(p, 'voice')) roleLabels.push('Voice');
-    if (hasRole(p, 'dictation')) roleLabels.push('Dictation');
+    const roleLabels = hasRole(p, 'standard') ? ['Default'] : [];
     const rolesBtn = document.createElement('button');
     rolesBtn.type = 'button';
     rolesBtn.className = 'ac-saved-roles-btn';
-    rolesBtn.title = roleLabels.length ? roleLabels.join(' · ') : 'No roles assigned';
+    rolesBtn.title = roleLabels.length ? 'Default model' : 'Not the Default model';
     rolesBtn.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>';
     rolesCell.appendChild(rolesBtn);
     // Floating popover — section-based like the chat header more-menu,
@@ -2705,7 +2688,7 @@ export function mountModelTable(host, opts = {}) {
     rolesHead.className = 'ac-pm-section-head';
     const rolesTitle = document.createElement('span');
     rolesTitle.className = 'ac-pm-section-title';
-    rolesTitle.textContent = 'Roles';
+    rolesTitle.textContent = 'Default';
     rolesHead.appendChild(rolesTitle);
     rolesSection.appendChild(rolesHead);
 
@@ -2736,36 +2719,10 @@ export function mountModelTable(host, opts = {}) {
     // toggles stay locked (the lock hint explains why).
     const locked = readOnly && !rolesEditable;
     const lockHint = ' (app default — read-only)';
-    _buildRoleToggle(rolesSection, p.text_capable !== false, hasRole(p, 'standard'), 'Text',
-      'The agent\'s chat model; a chat mode can choose its own in Identity → Chat modes',
+    // Exactly one model is the Default: marking this one moves it here.
+    _buildRoleToggle(rolesSection, p.text_capable !== false, hasRole(p, 'standard'), 'Default',
+      'The model chats, modes, compaction and system tasks use unless another is picked below the list',
       (v, cb) => persistRole('standard', v, cb), locked, lockHint);
-    _buildRoleToggle(rolesSection, !!p.vision_capable, hasRole(p, 'vision'), 'Vision', 'Use to read attached images',
-      (v, cb) => persistRole('vision', v, cb), locked, lockHint);
-    _buildRoleToggle(rolesSection, !!p.image_capable, hasRole(p, 'image'), 'Image', 'Use to generate images',
-      (v, cb) => persistRole('image', v, cb), locked, lockHint);
-    _buildRoleToggle(rolesSection, p.text_capable !== false, hasRole(p, 'system'), 'System', 'Simple app tasks (session naming, dictation cleanup)',
-      (v, cb) => persistRole('system', v, cb), locked, lockHint);
-    // Compaction writes the summaries the running model may not write itself; it must hold the
-    // largest ceiling of every model on the agent, so its size warning shows under the toggle.
-    const roleWarning = typeof opts.roleWarning === 'function' ? opts.roleWarning : null;
-    let compactionWarning = null;
-    _buildRoleToggle(rolesSection, p.text_capable !== false, hasRole(p, 'compaction'), 'Compaction', 'Writes conversation summaries when the running model may not write its own',
-      (v, cb) => persistRole('compaction', v, cb), locked, lockHint);
-    if (roleWarning) {
-      compactionWarning = document.createElement('div');
-      compactionWarning.className = 'ac-saved-role-warning';
-      compactionWarning.setAttribute('role', 'note');
-      compactionWarning.hidden = true;
-      rolesSection.appendChild(compactionWarning);
-    }
-    const liveVoiceCapable = !!p.voice_capable && !String(p.model || '').toLowerCase().endsWith(':batch');
-    _buildRoleToggle(rolesSection, liveVoiceCapable, hasRole(p, 'voice'), 'Voice', 'Live voice input in chat',
-      (v, cb) => persistRole('voice', v, cb), locked, lockHint,
-      String(p.model || '').toLowerCase().endsWith(':batch') ? 'batch-only models cannot serve live voice' : '');
-    _buildRoleToggle(rolesSection, !!p.decision_capable, hasRole(p, 'decision'), 'Decision', 'Classifier model for tool relevance and routing',
-      (v, cb) => persistRole('decision', v, cb), locked, lockHint);
-    _buildRoleToggle(rolesSection, !!p.transcription_capable, hasRole(p, 'dictation'), 'Dictation', 'Speech-to-text model that transcribes voice dictation (empty: the local recognizer)',
-      (v, cb) => persistRole('dictation', v, cb), locked, lockHint, p.transcription_capable ? '' : 'speech-to-text models only');
     popover.appendChild(rolesSection);
 
     // ── Wire popover open/close ──
@@ -2775,10 +2732,6 @@ export function mountModelTable(host, opts = {}) {
       // popover's containing block and push it off screen, so it lives on
       // <body> while open and returns to its row on close.
       document.body.appendChild(popover);
-      if (compactionWarning) {
-        compactionWarning.textContent = roleWarning('compaction', p) || '';
-        compactionWarning.hidden = !compactionWarning.textContent;
-      }
       popover.hidden = false;
       rolesBtn.classList.add('open');
       const reposition = () => _positionRolesPopover(rolesBtn, popover);

@@ -21,3 +21,13 @@
 /* A model row's Compaction section, inside its opened details. */
 .model-row-compaction { display: grid; gap: 6px; margin: 10px 0 4px; }
 .model-row-compaction-title { font-size: 12px; font-weight: 650; color: var(--fg-2); }
+
+/* Page sections (Models, Modes, Compaction, System): heading and hint, then the content.
+   Pickers put their dropdown under the title at every width. */
+.model-section { margin-top: 18px; min-width: 0; }
+.model-section-title { margin: 0 0 4px; font-size: 15px; font-weight: 650; color: var(--fg-1); }
+.model-section-hint { margin: 0 0 8px; }
+.model-section .cfr-stacked > .ac-config-control { width: 100%; min-width: 0; max-width: 100%; }
+.model-section .cfr-stacked > .ac-config-control > * { width: 100%; max-width: 100%; }
+.model-section .cfr-stacked .ac-ability-name { white-space: normal; overflow-wrap: anywhere; }
+.model-section .cfr-stacked .ac-ability-desc { -webkit-line-clamp: unset; overflow: visible; }

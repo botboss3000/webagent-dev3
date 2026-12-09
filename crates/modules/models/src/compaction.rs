@@ -299,7 +299,7 @@ pub fn raise_trigger(row: &mut ModelCompaction, current: Option<&Limits>, tokens
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProblemKind {
-    /// No Compaction model is appointed.
+    /// Neither a Compaction model nor a Default text model is appointed.
     CompactionMissing,
     /// A model's window is unknown and its row leaves the trigger or ceiling blank.
     WindowUnknown,
@@ -344,11 +344,16 @@ fn roster_limits<'a>(
 }
 
 /// The Compaction appointment and its backups, in order, that are text models of the roster.
+/// An empty Compaction slot uses the Default model and its backups.
 fn compaction_candidates<'a>(
     roster: &'a AgentModels,
     windows: &'a BTreeMap<String, ModelWindow>,
 ) -> Vec<&'a str> {
-    let Some(appointment) = roster.roles.get(&ModelRole::Compaction) else {
+    let Some(appointment) = roster
+        .roles
+        .get(&ModelRole::Compaction)
+        .or_else(|| roster.roles.get(&ModelRole::Standard))
+    else {
         return Vec::new();
     };
     let backups = roster
@@ -377,14 +382,15 @@ pub fn publish_problems(
     let tail = settings.tail_tokens.unwrap_or(defaults.tail_tokens);
     let summary = settings.summary_tokens.unwrap_or(defaults.summary_tokens);
     let output = defaults.output_tokens;
-    // A Compaction model is required for every fold the running model may not write itself.
+    // A Compaction model, or a Default text model standing in for it, writes every fold the
+    // running model may not write itself.
     let candidates = compaction_candidates(&draft.roster, windows);
     if candidates.is_empty() {
         problems.push(Problem::new(
             ProblemKind::CompactionMissing,
             None,
-            "Appoint a Compaction model: it writes every summary the running model may not \
-             write itself."
+            "Choose a Default text model or a Compaction model: one writes every summary the \
+             running model may not write itself."
                 .into(),
         ));
     }
@@ -593,8 +599,18 @@ mod tests {
     }
 
     #[test]
-    fn publish_requires_a_compaction_model_of_any_window() {
-        let (missing, windows) = draft(None);
+    fn publish_requires_a_compaction_or_default_model_of_any_window() {
+        // An empty Compaction slot uses the Default text model.
+        let (mut missing, windows) = draft(None);
+        assert!(publish_problems(&missing, &windows, &DEFAULTS, 10_000).is_empty());
+        // Without a usable Default either, the warning stays.
+        missing.roster.roles.clear();
+        let problems = publish_problems(&missing, &windows, &DEFAULTS, 10_000);
+        assert_eq!(kinds(&problems), [(ProblemKind::CompactionMissing, None)]);
+        missing
+            .roster
+            .roles
+            .insert(ModelRole::Standard, RoleAssignment::new("gone"));
         let problems = publish_problems(&missing, &windows, &DEFAULTS, 10_000);
         assert_eq!(kinds(&problems), [(ProblemKind::CompactionMissing, None)]);
         // A 200k Compaction model need not hold the 2M model's ceiling.

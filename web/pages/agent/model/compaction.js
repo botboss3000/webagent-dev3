@@ -1,8 +1,8 @@
 'use strict';
-// Context compaction on the agent Model page: the agent-wide card, each model row's own limits
-// and the Compaction role's size warning. Everything here edits the shared model draft; the
-// server's draft view (GET /models/agents/{id}/model-draft) supplies the app defaults, each
-// text model's window and its default limits.
+// Context compaction on the agent Model page: the agent-wide card and each model row's own
+// limits. Everything here edits the shared model draft; the server's draft view
+// (GET /models/agents/{id}/model-draft) supplies the app defaults, each text model's window
+// and its default limits.
 import {_markDrafted} from '../../../components/models/dom-utils.js';
 import {createConfigList, createNumberRow, createSelectRow, createTextRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
 
@@ -214,25 +214,4 @@ export function createRowCompaction(draft) {
     }
   }
   return {mount, refresh};
-}
-
-/** The Compaction role's size warning (D10) for one row, shown in its roles popover: its
- *  window must hold the largest ceiling on the agent plus the summary allowance. */
-export function compactionWarning(draft, row) {
-  const view = draft.view();
-  if (!view || !row.entry_id) return '';
-  const own = (view.problems || []).filter((p) => p.kind === 'compaction_too_small' && p.entry_id === row.entry_id);
-  if (own.length) return own.map((p) => p.message).join(' ');
-  const model = view.models?.[row.entry_id];
-  if (!model) return '';
-  if (!model.context_tokens) return 'Its context window is unknown, so it cannot be the Compaction model.';
-  let largest = null;
-  for (const other of Object.values(view.models || {})) {
-    const ceiling = other.limits?.ceiling_tokens;
-    if (ceiling && (!largest || ceiling > largest.ceiling)) largest = {ceiling, name: other.name};
-  }
-  const allowance = view.draft?.compaction?.summary_tokens ?? view.defaults?.summary_tokens ?? 0;
-  if (!largest || model.context_tokens >= largest.ceiling + allowance) return '';
-  return 'Too small for Compaction: its ' + tokens(model.context_tokens) + '-token context is below the largest ceiling on this agent ('
-    + tokens(largest.ceiling) + ' tokens, ' + largest.name + ') plus the summary allowance (' + tokens(allowance) + ' tokens).';
 }

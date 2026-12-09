@@ -5,8 +5,8 @@
 import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
 import { COMPACTION_TITLES } from './compaction.js';
 
-const ROLE_TITLES = {standard: 'Text', decision: 'Decision', vision: 'Vision', image: 'Image', system: 'System',
-  compaction: 'Compaction', voice: 'Voice', dictation: 'Dictation'};
+const ROLE_TITLES = {standard: 'Default', compaction: 'Compaction', session_naming: 'Session naming', decision: 'Critical tool guard',
+  admission: 'Message admission', manager: 'Manager', voice: 'Voice', dictation: 'Dictation', image: 'Image generation'};
 // Per-model roster settings, keyed by entry ID.
 const PER_MODEL = [['efforts', 'effort'], ['aliases', 'aliases'], ['compaction', 'compaction limits']];
 // Roster fields that are bookkeeping, not settings.
@@ -46,8 +46,10 @@ export function draftChanges(view, name, entry = () => null) {
     const now = d.roles?.[role], before = p.roles?.[role];
     if (same(now, before)) continue;
     const title = ROLE_TITLES[role] || role;
+    // An empty slot other than the Default uses the Default model.
+    const unset = role === 'standard' ? 'none' : 'Default model';
     const label = now?.entry_id !== before?.entry_id
-      ? title + ' model: ' + (before ? name(before.entry_id) : 'none') + ' → ' + (now ? name(now.entry_id) : 'none')
+      ? title + ' model: ' + (before ? name(before.entry_id) : unset) + ' → ' + (now ? name(now.entry_id) : unset)
       : title + ' role settings changed';
     changes.push({label, next: edit((r) => {
       r.roles = {...r.roles};

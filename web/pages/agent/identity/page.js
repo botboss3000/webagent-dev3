@@ -135,7 +135,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   const fill = () => { select.replaceChildren(...choices().map(([id,label])=>{ const option=document.createElement('option'); option.value=id; option.textContent=label; return option; })); defaultRow.setValue(agent.default_execution_mode); };
   modeBody.append(notice);
   // Each saved mode may use its own text model from the agent's roster; a mode
-  // without one uses the agent's Text model (Models page). Saved in the Model page's draft,
+  // without one uses the agent's Default model (Models page). Saved in the Model page's draft,
   // which managers publish there; only managers can read the draft.
   const draftPath='/models/agents/'+encodeURIComponent(agentId)+'/model-draft';
   let models=null;
@@ -174,8 +174,8 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
         rows.push(row);
       }
       if(!mode._new&&roster()){
-        const picker=createSelectRow(list,{title:'Model',hint:'The text model chats use in this mode. Unset uses the agent\u2019s Text model. Saved in the Models page draft: publish it there.',
-          options:[['','Agent\u2019s Text model'],...textModels()],value:roster().mode_models?.[mode.id]||'',
+        const picker=createSelectRow(list,{title:'Model',hint:'The text model chats use in this mode. Unset uses the agent\u2019s Default model. Also on the Models page; saved in its draft: publish it there.',
+          options:[['','Default model'],...textModels()],value:roster().mode_models?.[mode.id]||'',
           disabled:!agent.can_manage,onSave:value=>saveModeModel(mode.id,value)});
         picker.control.dataset.modeField='model';
       }
