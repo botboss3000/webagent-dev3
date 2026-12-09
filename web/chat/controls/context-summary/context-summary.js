@@ -235,7 +235,8 @@ function render(top, content, data) {
   content.append(list);
 }
 
-async function compactNow(context, action) {
+/* Compacts now, with `focus` as the note `/compact <focus>` would carry. */
+async function compactNow(context, action, focus = '') {
   const client = context.client;
   const session = context.session;
   if (!client || !session) return;
@@ -243,7 +244,9 @@ async function compactNow(context, action) {
   action.textContent = 'Compacting…';
   let message = '';
   try {
-    const reply = await client.compact(session, { client_request_id: crypto.randomUUID() });
+    const body = { client_request_id: crypto.randomUUID() };
+    if (focus.trim()) body.focus = focus.trim();
+    const reply = await client.compact(session, body);
     if (reply?.status === 'nothing_to_fold') message = reply.notice || 'Nothing to compact yet.';
     else if (reply?.status === 'scheduled') message = 'Compaction starts at the agent’s next model call.';
   } catch (error) {
@@ -268,6 +271,55 @@ async function fill(top, content, foot, usage) {
   }
 }
 
+/* The footer's pencil: a tap widens it over the footer into a note composer (up to three rows,
+   then it scrolls); Enter sends Compact now with the note, Shift+Enter adds a line, and leaving
+   it empty folds it back into the pencil. */
+function noteButton(context, foot, action) {
+  const pencil = document.createElement('button');
+  pencil.type = 'button';
+  pencil.className = 'context-note';
+  pencil.setAttribute('aria-label', 'Compact with a note');
+  pencil.title = 'Compact with a note';
+  pencil.innerHTML = icon('pencil', 18);
+  const form = document.createElement('form');
+  form.className = 'context-note-form';
+  form.hidden = true;
+  const field = document.createElement('textarea');
+  field.className = 'context-note-field';
+  field.rows = 1;
+  field.placeholder = 'What should the summary keep?';
+  field.setAttribute('aria-label', 'Compaction note');
+  const send = document.createElement('button');
+  send.type = 'submit';
+  send.className = 'context-note-send';
+  send.setAttribute('aria-label', 'Compact with this note');
+  send.innerHTML = icon('send', 16);
+  form.append(field, send);
+  const grow = () => { field.style.height = 'auto'; field.style.height = `${field.scrollHeight}px`; };
+  const fold = () => { foot.classList.remove('is-writing'); form.hidden = true; field.value = ''; grow(); };
+  pencil.addEventListener('click', () => {
+    foot.classList.add('is-writing');
+    form.hidden = false;
+    field.focus();
+  });
+  field.addEventListener('input', grow);
+  field.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); form.requestSubmit(); }
+  });
+  field.addEventListener('blur', () => setTimeout(() => {
+    if (!field.value.trim() && !form.contains(document.activeElement)) fold();
+  }, 0));
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    send.disabled = true;
+    field.readOnly = true;
+    void compactNow(context, action, field.value);
+  });
+  const wrap = document.createDocumentFragment();
+  wrap.append(pencil, form);
+  return wrap;
+}
+
 /** The detail view: a pinned header with the bar, the scrolling legend and a pinned Compact now footer. */
 function contextView(context, usage) {
   const wrap = document.createElement('section');
@@ -284,7 +336,7 @@ function contextView(context, usage) {
   action.className = 'context-compact';
   action.textContent = 'Compact now';
   action.addEventListener('click', () => void compactNow(context, action));
-  foot.append(action);
+  foot.append(noteButton(context, foot, action), action);
   wrap.append(top, content, foot);
   void fill(top, content, foot, usage);
   return wrap;
