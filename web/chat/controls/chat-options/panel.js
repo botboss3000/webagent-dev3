@@ -60,6 +60,7 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
   // Each open level owns a history entry, claimed only where the app shell answers back presses.
   let rootBack = null;
   let levelBack = null;
+  let inLevel = false;
   const claim = (handler) => (backAnswered() ? pushBackHandler(handler) : null);
   const context = {
     anchor,
@@ -74,8 +75,19 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
       return state;
     },
     invalidate() { state = null; },
-    // Shows one row's list in place of the root, under a Back button.
-    push(title, body) {
+    // Shows one row's list in place of the root, under a Back button unless `back: false` (the
+    // view then draws its own header; a phone's back press and Escape still return).
+    push(title, body, { back: withBack = true } = {}) {
+      const view = document.createElement('div');
+      view.className = 'chat-options-view';
+      view.setAttribute('aria-label', title);
+      levelBack ||= claim(() => { levelBack = null; void showRoot(); return true; });
+      inLevel = true;
+      if (!withBack) {
+        view.append(body);
+        content.replaceChildren(view);
+        return;
+      }
       const head = document.createElement('div');
       head.className = 'chat-options-head';
       const back = document.createElement('button');
@@ -87,11 +99,8 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
       const name = document.createElement('span');
       name.textContent = title;
       head.append(back, name);
-      const view = document.createElement('div');
-      view.className = 'chat-options-view';
       view.append(head, body);
       content.replaceChildren(view);
-      levelBack ||= claim(() => { levelBack = null; void showRoot(); return true; });
     },
     back() {
       const release = levelBack;
@@ -105,6 +114,7 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
     },
   };
   async function showRoot() {
+    inLevel = false;
     const rows = (await build(context)).filter(Boolean);
     const view = document.createElement('div');
     view.className = 'chat-options-view';
@@ -144,7 +154,7 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
   // Escape in a drilled-in list returns to the panel's rows; on the rows it closes the panel.
   // It listens on window in capture so it runs before the popover's own Escape handler.
   const stepBack = (event) => {
-    if (event.key !== 'Escape' || !content.querySelector('.chat-options-back')) return;
+    if (event.key !== 'Escape' || !inLevel) return;
     event.preventDefault();
     event.stopPropagation();
     void context.back();

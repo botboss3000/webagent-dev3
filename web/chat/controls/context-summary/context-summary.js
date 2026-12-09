@@ -164,13 +164,15 @@ function sizeOf(data) {
   return { segments, used, reserved, window };
 }
 
-function render(content, data) {
+/* Fills the pinned header (title, total and bar) and the scrolling body (limits and legend). */
+function render(top, content, data) {
+  top.replaceChildren();
   content.replaceChildren();
   const run = data?.latest;
   const layout = run?.context_layout;
   const head = document.createElement('div');
   head.className = 'context-panel-head';
-  content.append(head);
+  top.append(head);
   // The provider account's limits as of the newest call, when its provider reports them.
   const limits = limitsText(run?.limits, { long: true });
   if (limits.length) {
@@ -206,7 +208,7 @@ function render(content, data) {
   };
   for (const segment of segments) piece(segment.kind, segment.folded, segment.tokens, segment.label);
   if (reserved) piece('reserved', false, reserved, LABELS.reserved).style.marginLeft = 'auto';
-  content.append(bar);
+  top.append(bar);
 
   const list = document.createElement('div');
   list.className = 'context-legend';
@@ -251,35 +253,40 @@ async function compactNow(context, action) {
   if (message) context.note(message);
 }
 
-async function fill(content, action, usage) {
+async function fill(top, content, foot, usage) {
   const data = await usage;
   if (!data) {
-    content.textContent = 'Context details appear once a session is open.';
-    action.hidden = true;
+    top.textContent = 'Context details appear once a session is open.';
+    foot.hidden = true;
     return;
   }
   try {
-    render(content, data);
+    render(top, content, data);
   } catch (error) {
-    content.textContent = `Could not read the context: ${error.message}`;
-    action.hidden = true;
+    top.textContent = `Could not read the context: ${error.message}`;
+    foot.hidden = true;
   }
 }
 
-/** The detail view: the context layout, legend and Compact now, from the panel's usage read. */
+/** The detail view: a pinned header with the bar, the scrolling legend and a pinned Compact now footer. */
 function contextView(context, usage) {
   const wrap = document.createElement('section');
   wrap.className = 'context-panel';
+  const top = document.createElement('header');
+  top.className = 'context-panel-top';
+  top.textContent = 'Loading…';
   const content = document.createElement('div');
   content.className = 'context-panel-body';
-  content.textContent = 'Loading…';
+  const foot = document.createElement('footer');
+  foot.className = 'context-panel-foot';
   const action = document.createElement('button');
   action.type = 'button';
   action.className = 'context-compact';
   action.textContent = 'Compact now';
   action.addEventListener('click', () => void compactNow(context, action));
-  wrap.append(content, action);
-  void fill(content, action, usage);
+  foot.append(action);
+  wrap.append(top, content, foot);
+  void fill(top, content, foot, usage);
   return wrap;
 }
 
@@ -294,7 +301,7 @@ export async function panelItem(context) {
     label: 'Context',
     value: '',
     chevron: true,
-    onClick: () => context.push('Context', contextView(context, usage)),
+    onClick: () => context.push('Context', contextView(context, usage), { back: false }),
   });
   void usage.then((data) => {
     const size = sizeOf(data);

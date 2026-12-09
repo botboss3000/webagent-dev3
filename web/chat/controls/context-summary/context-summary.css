@@ -1,17 +1,25 @@
 /* Context panel: the Chat options panel's Context view (context-summary.js). A stacked bar
    of the newest call's context in request order, a legend grouped by where each part sits, and
    Compact now. Colours are theme tokens mixed per kind so both themes keep contrast. */
-.context-panel { display: flex; flex-direction: column; gap: 10px; padding: 8px 8px 4px; }
+/* The view fits inside the popover's height cap (min(80vh, 640px) less its 6px and the panel's
+   4px padding), so its header and footer stay put and only the body between them scrolls. */
+.context-panel { display: flex; flex-direction: column; gap: 10px; padding: 8px 8px 4px; box-sizing: border-box; max-height: calc(min(80vh, 640px) - 20px); min-height: 0; }
+.context-panel-top, .context-panel-foot { flex: none; display: flex; flex-direction: column; gap: 8px; }
+.context-panel-top { padding-bottom: 8px; border-bottom: var(--border-width) solid var(--border-soft); }
+.context-panel-foot { padding-top: 8px; border-top: var(--border-width) solid var(--border-soft); }
+.context-panel-foot[hidden] { display: none; }
+.context-panel-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; }
+.context-panel-body:empty { display: none; }
 .context-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--fg-2); }
 .context-panel-title { font-size: var(--font-body); font-weight: 600; color: var(--fg-1); }
 .context-panel-limits { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere; }
 
-.context-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: color-mix(in oklab, var(--fg-1) 8%, transparent); margin-top: 8px; }
+.context-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: color-mix(in oklab, var(--fg-1) 8%, transparent); flex: none; }
 .context-seg { flex: 0 0 auto; min-width: 2px; box-shadow: inset -1px 0 0 var(--bg-elev, var(--bg-0)); }
 .context-seg.is-reserved, .context-swatch.is-reserved {
   background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--accent) 45%, transparent) 0 2px, transparent 2px 5px); }
 
-.context-legend { display: grid; gap: 2px; margin-top: 4px; }
+.context-legend { display: grid; gap: 2px; }
 .context-legend-group { margin-top: 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: var(--fg-2); }
 .context-legend-row { display: grid; grid-template-columns: 10px 1fr auto 46px; align-items: center; gap: 8px; font-size: 12px; line-height: 1.6; }
 .context-legend-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -32,7 +40,7 @@
 .context-panel .is-per_step { background: oklch(0.7 0.12 190); }
 .context-seg.is-folded, .context-swatch.is-folded { opacity: 0.6; }
 
-.context-compact { appearance: none; margin-top: 6px; padding: 10px 12px; border: 1px solid color-mix(in oklab, var(--fg-1) 14%, transparent); border-radius: 14px;
+.context-compact { appearance: none; padding: 10px 12px; border: 1px solid color-mix(in oklab, var(--fg-1) 14%, transparent); border-radius: 14px;
   background: none; color: var(--fg-1); font: inherit; font-weight: 600; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background 0.15s ease, border-color 0.15s ease; }
 .context-compact:hover, .context-compact:focus-visible { background: var(--bg-tint); border-color: color-mix(in oklab, var(--fg-1) 24%, transparent); outline: none; }
 .context-compact:active { background: color-mix(in oklab, var(--accent) 14%, transparent); }
