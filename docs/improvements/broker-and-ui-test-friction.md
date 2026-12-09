@@ -369,4 +369,33 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 - **Pitfalls:** Do not stop consulting the earlier result for genuinely uncertain
   calls (a lost response); only a recorded failure with no effect is safe to retry.
 
+## 20. A release status result buries the commit, stages and closeout past the cut
+
+- **Status:** open
+- **Category:** oversized result / token waste
+- **Symptom:** After release job `35bd721e-bdad-4e13-ae5b-5b3f2f5196f5` completed
+  (2026-12-08, task `chat-footer-line-sizing`), `build_work action=status` with that
+  job id returned 14,157 bytes. The preview was cut inside `plugin_artifacts`, and the
+  fields a report needs — `summary.commit`, `summary.stages`, `summary.closeout` and
+  `synchronization` — sat in the last 4 KB, so reading them took three extra
+  `recall_compacted` pages of the same call.
+- **Evidence:** status result `call_179a0a786b834ed48440a497` (14,157 bytes; the
+  commit `5e94d04a8554efb72d1002696c7b637850efb847` appears only past offset
+  10,096), paged at offsets 6,000 and 10,096. A cut result gives no field map, so the
+  reader guesses which end holds what.
+- **Root cause:** the status payload puts release report data last, after unbounded
+  lists (`engine_artifacts`, `plugin_artifacts`, `preparation.required_tests`,
+  `phase_history`), so those fields fall beyond the truncation preview.
+- **Proposed fix:** put a compact `summary` (status, phase, commit, stages, closeout)
+  and `synchronization` first in the status result, before the artifact and test
+  lists; move `engine_artifacts`, `plugin_artifacts` and `preparation.required_tests`
+  behind a detail flag or omit them.
+- **Acceptance:** a completed release's `status` shows commit, stages, closeout and
+  synchronization inside the first 4 KB (or in a compact top-level `summary`), with
+  the artifact and required-test lists omitted or requested explicitly.
+- **Release lane:** broker (`build-service/`, its own tests); no application images.
+- **Pitfalls:** the release end notice already names commit and stages (item in
+  archive `broker-release-reporting`); this is about the `status`/`review` result an
+  agent reads later, not about adding data to the notice.
+
 Back to the [improvements list](README.md).
