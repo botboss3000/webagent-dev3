@@ -6,19 +6,7 @@
 import { paintSurface as paintWithStyles } from '../../components/appearance/appearance.js';
 import { agentStylesOf, loadChatConfig } from '../../components/chat-config/chat-config.js';
 import { applyControlBoxes, boxHeight } from '../../components/control-box/control-box.js';
-
-
-const CONTROLS = {
-  input: () => import('../controls/input/input.js'),
-  attach: () => import('../controls/attach/attach.js'),
-  mode: () => import('../controls/mode/mode.js'),
-  models: () => import('../controls/models/models.js'),
-  'chat-options': () => import('../controls/chat-options/chat-options.js'),
-  'context-summary': () => import('../controls/context-summary/context-summary.js'),
-  stop: () => import('../controls/stop/stop.js'),
-  mic: () => import('../controls/mic/mic.js'),
-  send: () => import('../controls/send/send.js'),
-};
+import { createControl } from '../controls/registry.js';
 
 // The layout used when chat-footer.json cannot be read, so the composer never disappears:
 // the field beside its buttons when idle, the field above them when active.
@@ -61,15 +49,7 @@ const paintSurface = (element, surface, profile) => paintWithStyles(element, sur
 /* Mounts one control with the settings config gives it. A control switched off in config
    is not rendered, so a slot can be retired without editing the rows. */
 async function control(id, settings = {}) {
-  if (settings.enabled === false) return null;
-  const load = CONTROLS[id];
-  if (!load) return null;
-  try {
-    const module = await load();
-    return module.create ? module.create(settings) : null;
-  } catch {
-    return null;
-  }
+  return createControl(id, settings);
 }
 
 /* The value for this device: the coarse key on a finger, the plain key otherwise. A missing

@@ -7,16 +7,11 @@
 import { paintSurface as paintWithStyles } from '../../components/appearance/appearance.js';
 import { agentStylesOf, loadChatConfig } from '../../components/chat-config/chat-config.js';
 import { applyControlBoxes } from '../../components/control-box/control-box.js';
+import { createControl } from '../controls/registry.js';
 
 // What a header control without its own surface block looks like: a solid circle in the page
 // background colour, no border, with the theme's text colour (black in light, white in dark).
 const CONTROL_DEFAULT = { style: 'plain', fill: 'page', ink: 'theme', radius_px: 'pill' };
-
-const CONTROLS = {
-  sidebar: () => import('../controls/sidebar/sidebar.js'),
-  'session-title': () => import('../controls/session-title/session-title.js'),
-  more: () => import('../controls/more/more.js'),
-};
 
 const ROWS = 3;
 const CELLS = ['left', 'center', 'right'];
@@ -24,15 +19,8 @@ const CELLS = ['left', 'center', 'right'];
 // The rows when chat-header.json cannot be read: the header keeps its session title.
 const BUILT_IN = { rows: [{ left: [], center: [], right: ['session-title'] }] };
 
-async function control(id) {
-  const load = CONTROLS[id];
-  if (!load) return null;
-  try {
-    const module = await load();
-    return module.create ? module.create() : null;
-  } catch {
-    return null;
-  }
+async function control(id, settings = {}) {
+  return createControl(id, settings);
 }
 
 // A row with a surface block but no fill or radius of its own: transparent, pill ends (CSS).

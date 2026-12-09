@@ -1,0 +1,41 @@
+// The control registry: the one place that maps a control id (as named in chat config) to the
+// module that implements it. Surfaces (composer, header, ...) resolve ids through here so a
+// control can be placed by config in any surface that knows how to lay it out.
+
+const CONTROLS = {
+  input: () => import('./input/input.js'),
+  attach: () => import('./attach/attach.js'),
+  mode: () => import('./mode/mode.js'),
+  models: () => import('./models/models.js'),
+  'chat-options': () => import('./chat-options/chat-options.js'),
+  'context-summary': () => import('./context-summary/context-summary.js'),
+  stop: () => import('./stop/stop.js'),
+  mic: () => import('./mic/mic.js'),
+  send: () => import('./send/send.js'),
+  sidebar: () => import('./sidebar/sidebar.js'),
+  'session-title': () => import('./session-title/session-title.js'),
+  more: () => import('./more/more.js'),
+};
+
+/** Loads a control module by id, or null when the id is unknown or the module fails to load. */
+export async function loadControl(id) {
+  const load = CONTROLS[id];
+  if (!load) return null;
+  try {
+    return await load();
+  } catch {
+    return null;
+  }
+}
+
+/** Creates one control element from its id and config settings, or null when unavailable. */
+export async function createControl(id, settings = {}) {
+  if (settings.enabled === false) return null;
+  const module = await loadControl(id);
+  if (!module?.create) return null;
+  try {
+    return module.create(settings);
+  } catch {
+    return null;
+  }
+}

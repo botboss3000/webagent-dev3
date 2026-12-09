@@ -313,6 +313,10 @@ session layer, not here. The two constraints it places on this layer: the agent 
 before the first mount (so the first paint is not the wrong agent's), and replacement must be
 cheap and flicker-free.
 
+## One control registry
+
+`web/chat/controls/registry.js` is the only id → module map: `createControl(id, settings)` loads the control's module and returns its element (or nothing when the config switches it off or the id is unknown), and `loadControl(id)` returns the module itself for callers that need something other than `create`, such as a panel row (`panelItem`). The composer and the header both resolve their config ids through it, so a control is written once and a surface can place it by id in its config.
+
 ## Built-in fallbacks
 
 Config absence must never remove a surface.

@@ -1,22 +1,28 @@
-// Context summary: a ring in the composer that fills with the share of the model's context the
-// session has used. Used and ceiling come from the newest run's context_summary (envelope_bytes
-// of max_bytes), which the session snapshot carries on every chat:runs event. The composer
-// rebuilds its buttons when it switches idle/active, so the last runs are kept at module level
-// and read only when a ring is on screen.
+// Context summary: the ring around the Chat options avatar, filled with the share of the model's
+// context the session has used, and the context row the Chat options panel opens into details.
+// Used and ceiling come from the newest run's context_summary (envelope_bytes of
+// max_bytes), which the session snapshot carries on every chat:runs event. The composer rebuilds
+// its buttons when it switches idle/active, so the last runs are kept at module level and read
+// only when a ring is on screen.
 //
-// Pressing the ring opens a popover with the newest call's context in request order (tool
-// schemas, the instructions' parts, the history's summary blocks, kept rows and verbatim tail,
-// the call-only guidance message, then the output reserve) and a Compact now button. That
-// layout is fetched from the session's usage endpoint only when the panel opens.
+// The panel section shows the newest call's context in request order (tool schemas, the
+// instructions' parts, the history's summary blocks, kept rows and verbatim tail, the call-only
+// guidance message, then the output reserve) and a Compact now button. That layout is fetched
+// from the session's usage endpoint only when the panel opens.
 
+import { icon } from '../../../components/icon/icon.js';
 import { contextTokens } from '../../gutter/more-menu.js';
 import { limitsText } from '../../core/activity.js';
-import { openPopover } from '../../../components/popover/popover.js';
-import { backAnswered, pushBackHandler } from '../../../shell/history-back.js';
+import { optionRow } from '../chat-options/panel.js';
 
 const CSS = new URL('./context-summary.css', import.meta.url).href;
-const RADIUS = 8;
-const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+const AVATAR_SIZE = 24;
+const RING_GAP = 3;
+const RING_STROKE = 2;
+const RING_RADIUS = AVATAR_SIZE / 2 + RING_GAP + RING_STROKE / 2;
+const RING_BOX = 2 * (RING_RADIUS + RING_STROKE / 2);
+const RING_CENTER = RING_BOX / 2;
+const CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 const LABELS = {
   tools: 'Tool definitions',
@@ -37,7 +43,10 @@ const LABELS = {
 
 let runs = [];
 let listening = false;
-let panel = null;
+
+function attachStyles() {
+  if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: CSS }));
+}
 
 /** The newest run's measured context as { fraction, text }, or null when no run measured it. */
 function readingOf() {
@@ -50,13 +59,16 @@ function readingOf() {
   return { fraction, text: `Context used: ${Math.round(fraction * 100)}% (${used} of ${total} tokens)` };
 }
 
+/** Paints one Chat options button's context ring and its accessible wording. */
 function paint(button, reading = readingOf()) {
+  const fill = button.querySelector('.context-ring-fill');
+  if (!fill) return;
   const fraction = reading?.fraction || 0;
-  button.querySelector('.context-ring-fill').style.strokeDashoffset = String(CIRCUMFERENCE * (1 - fraction));
+  fill.style.strokeDashoffset = String(CIRCUMFERENCE * (1 - fraction));
   button.classList.toggle('is-high', fraction >= 0.9);
   const text = reading?.text || 'Context used: not measured yet';
-  button.title = text;
-  button.setAttribute('aria-label', text);
+  button.setAttribute('aria-label', `Chat options. ${text}`);
+  button.title = `Chat options. ${text}`;
 }
 
 function listen() {
@@ -64,12 +76,49 @@ function listen() {
   listening = true;
   document.addEventListener('chat:runs', (event) => {
     runs = event.detail?.runs || [];
-    // Only rings on screen (the active composer) are painted; nothing is computed otherwise.
-    const buttons = document.querySelectorAll('.composer-btn-context-summary');
+    // Only this surface's rings are painted; nothing is computed when none is on screen.
+    const root = event.target instanceof Element ? event.target : document;
+    const buttons = root.querySelectorAll('.composer-btn-chat-options');
     if (!buttons.length) return;
     const reading = readingOf();
     for (const button of buttons) paint(button, reading);
   });
+}
+
+/** The ring the Chat options button carries around its avatar. */
+export function contextRing() {
+  attachStyles();
+  listen();
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'context-ring');
+  svg.setAttribute('viewBox', `0 0 ${RING_BOX} ${RING_BOX}`);
+  svg.setAttribute('width', String(RING_BOX));
+  svg.setAttribute('height', String(RING_BOX));
+  svg.setAttribute('aria-hidden', 'true');
+  const track = document.createElementNS(ns, 'circle');
+  track.setAttribute('class', 'context-ring-track');
+  track.setAttribute('cx', String(RING_CENTER));
+  track.setAttribute('cy', String(RING_CENTER));
+  track.setAttribute('r', String(RING_RADIUS));
+  const rotate = document.createElementNS(ns, 'g');
+  rotate.setAttribute('class', 'context-ring-rotate');
+  const fill = document.createElementNS(ns, 'circle');
+  fill.setAttribute('class', 'context-ring-fill');
+  fill.setAttribute('cx', String(RING_CENTER));
+  fill.setAttribute('cy', String(RING_CENTER));
+  fill.setAttribute('r', String(RING_RADIUS));
+  fill.setAttribute('stroke-dasharray', String(CIRCUMFERENCE));
+  fill.setAttribute('stroke-dashoffset', String(CIRCUMFERENCE));
+  fill.setAttribute('transform', `rotate(-90 ${RING_CENTER} ${RING_CENTER})`);
+  rotate.append(fill);
+  svg.append(track, rotate);
+  return svg;
+}
+
+/** Repaints one Chat options button's ring now (a new avatar, or a config reload). */
+export function paintContextRing(button) {
+  paint(button);
 }
 
 /** Scales `parts` so their byte sizes add up to `total` (part sizes are before JSON escaping). */
@@ -105,11 +154,23 @@ function percent(value, total) {
   return share < 0.1 ? '<0.1%' : `${share.toFixed(1)}%`;
 }
 
+/** The newest call's layout as segments and the used/window totals shown in the row and head. */
+function sizeOf(data) {
+  const run = data?.latest;
+  const layout = run?.context_layout;
+  if (!layout) return null;
+  const controls = run?.context_controls || {};
+  const segments = segmentsOf(layout, run);
+  const used = segments.reduce((all, segment) => all + segment.tokens, 0);
+  const reserved = controls.output_reserve_tokens || 0;
+  const window = controls.context_tokens || (contextTokens(run.context_summary?.max_bytes || 0, run) + reserved) || used;
+  return { segments, used, reserved, window };
+}
+
 function render(content, data) {
   content.replaceChildren();
   const run = data?.latest;
   const layout = run?.context_layout;
-  const controls = run?.context_controls || {};
   const head = document.createElement('div');
   head.className = 'context-panel-head';
   content.append(head);
@@ -130,10 +191,7 @@ function render(content, data) {
     head.textContent = 'The context is measured at the agent’s next model call.';
     return;
   }
-  const segments = segmentsOf(layout, run);
-  const used = segments.reduce((all, segment) => all + segment.tokens, 0);
-  const reserved = controls.output_reserve_tokens || 0;
-  const window = controls.context_tokens || (contextTokens(run.context_summary?.max_bytes || 0, run) + reserved) || used;
+  const { segments, used, reserved, window } = sizeOf(data);
   head.innerHTML = '<span class="context-panel-title">Context</span><span class="context-panel-total"></span>';
   head.querySelector('.context-panel-total').textContent = `${used.toLocaleString()} / ${window.toLocaleString()} tokens · ${percent(used, window)}`;
 
@@ -178,9 +236,9 @@ function render(content, data) {
   content.append(list);
 }
 
-async function compactNow(surface, action) {
-  const client = surface?.chatClient;
-  const session = surface?.dataset.session;
+async function compactNow(context, action) {
+  const client = context.client;
+  const session = context.session;
   if (!client || !session) return;
   action.disabled = true;
   action.textContent = 'Compacting…';
@@ -192,18 +250,28 @@ async function compactNow(surface, action) {
   } catch (error) {
     message = error.message;
   }
-  panel?.close();
-  if (message) surface.dispatchEvent(new CustomEvent('chat:note', { bubbles: true, detail: { message } }));
+  context.close();
+  if (message) context.note(message);
 }
 
-async function open(button) {
-  if (panel) return panel.close();
-  const surface = button.closest('[data-session]');
-  const client = surface?.chatClient;
-  const session = surface?.dataset.session;
-  if (!client || !session) return;
-  const host = button.closest('#composer') || button.closest('.composer-surface')?.parentElement || button.parentElement;
-  const wrap = document.createElement('div');
+async function fill(content, action, usage) {
+  const data = await usage;
+  if (!data) {
+    content.textContent = 'Context details appear once a session is open.';
+    action.hidden = true;
+    return;
+  }
+  try {
+    render(content, data);
+  } catch (error) {
+    content.textContent = `Could not read the context: ${error.message}`;
+    action.hidden = true;
+  }
+}
+
+/** The detail view: the context layout, legend and Compact now, from the panel's usage read. */
+function contextView(context, usage) {
+  const wrap = document.createElement('section');
   wrap.className = 'context-panel';
   const content = document.createElement('div');
   content.className = 'context-panel-body';
@@ -212,42 +280,28 @@ async function open(button) {
   action.type = 'button';
   action.className = 'context-compact';
   action.textContent = 'Compact now';
-  action.addEventListener('click', () => void compactNow(surface, action));
+  action.addEventListener('click', () => void compactNow(context, action));
   wrap.append(content, action);
-  host.setAttribute('data-hold-active', '');
-  // The phone's back press closes the panel before it leaves the chat.
-  let releaseBack = null;
-  panel = openPopover({
-    anchor: button, content: wrap, label: 'Context', width: 360,
-    onClose: () => {
-      host.removeAttribute('data-hold-active');
-      panel = null;
-      const back = releaseBack;
-      releaseBack = null;
-      back?.();
-    },
-  });
-  if (backAnswered()) releaseBack = pushBackHandler(() => { releaseBack = null; panel?.close(); return true; });
-  try {
-    render(content, await client.usage(session));
-  } catch (error) {
-    content.textContent = `Could not read the context: ${error.message}`;
-  }
+  void fill(content, action, usage);
+  return wrap;
 }
 
-export function create() {
-  listen();
-  if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: CSS }));
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'composer-btn composer-btn-context-summary';
-  button.setAttribute('aria-haspopup', 'dialog');
-  button.setAttribute('aria-expanded', 'false');
-  button.innerHTML = `<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
-    <circle class="context-ring-track" cx="10" cy="10" r="${RADIUS}"/>
-    <circle class="context-ring-fill" cx="10" cy="10" r="${RADIUS}" stroke-dasharray="${CIRCUMFERENCE}" stroke-dashoffset="${CIRCUMFERENCE}" transform="rotate(-90 10 10)"/>
-  </svg>`;
-  button.addEventListener('click', () => void open(button));
-  paint(button);
-  return button;
+/** The panel row: the context total; a tap opens the layout, legend and Compact now. */
+export async function panelItem(context) {
+  attachStyles();
+  const usage = context.client?.usage && context.session
+    ? context.client.usage(context.session).catch(() => null)
+    : Promise.resolve(null);
+  const row = optionRow({
+    glyph: icon('gauge', 18),
+    label: 'Context',
+    value: '',
+    chevron: true,
+    onClick: () => context.push('Context', contextView(context, usage)),
+  });
+  void usage.then((data) => {
+    const size = sizeOf(data);
+    if (size) row.querySelector('.chat-options-row-value').textContent = `${size.used.toLocaleString()}/${size.window.toLocaleString()}`;
+  });
+  return row;
 }

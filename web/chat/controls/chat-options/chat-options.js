@@ -1,29 +1,40 @@
 // Chat options: the composer button that opens a panel of other controls' rows (attach, mode,
-// models, ...), each supplied by that control's panelItem(context). chat-footer.json sets it:
-// controls.chat-options.icon is "avatar" (the open chat's agent, a coloured circle with its
-// initial) or any icon name; controls.chat-options.items lists the rows in order.
+// models, context-summary, ...), each supplied by that control's panelItem(context).
+// chat-footer.json sets it: controls.chat-options.icon is "avatar" (the open chat's agent, a
+// coloured circle with its initial) or any icon name; controls.chat-options.items lists the
+// rows in order. The avatar is ringed by the session's context usage (controls/context-summary).
 
 import { agentAvatarElement } from '../../../components/agent-avatar/agent-avatar.js';
 import { icon } from '../../../components/icon/icon.js';
+import { contextRing, paintContextRing } from '../context-summary/context-summary.js';
+import { loadControl } from '../registry.js';
 import { openOptionsPanel } from './panel.js';
 
-const ITEMS = {
-  attach: () => import('../attach/attach.js'),
-  mode: () => import('../mode/mode.js'),
-  models: () => import('../models/models.js'),
-};
-const DEFAULT_ITEMS = ['attach', 'mode', 'models'];
+const AVATAR_SIZE = 24;
+const DEFAULT_ITEMS = ['attach', 'mode', 'models', 'context-summary'];
 
 /* One configured row, or nothing when the id is unknown or the control has no row to show. */
 async function itemFor(id, context) {
-  const load = ITEMS[id];
-  if (!load) return null;
+  const module = await loadControl(id);
+  if (!module?.panelItem) return null;
   try {
-    const module = await load();
-    return module.panelItem ? await module.panelItem(context) : null;
+    return await module.panelItem(context);
   } catch {
     return null;
   }
+}
+
+/* The button's face: the agent's avatar inside the context ring, or the configured icon. */
+function faceFor(glyph, agent) {
+  const face = document.createElement('span');
+  face.className = 'chat-options-face';
+  const avatar = document.createElement('span');
+  avatar.className = 'chat-options-avatar';
+  if (glyph === 'avatar' && agent?.name) avatar.append(agentAvatarElement(agent, AVATAR_SIZE));
+  else avatar.append(icon(glyph === 'avatar' ? 'plus' : glyph, 18));
+  face.append(avatar);
+  if (glyph === 'avatar') face.append(contextRing());
+  return face;
 }
 
 export function create(settings = {}) {
@@ -36,12 +47,13 @@ export function create(settings = {}) {
   button.setAttribute('aria-haspopup', 'dialog');
   button.setAttribute('aria-expanded', 'false');
   button.title = 'Chat options';
-  // The avatar shows once the chat knows its agent (chat.js calls showAgent); until then, and
-  // for an agent it cannot read, the button keeps the plus.
-  button.innerHTML = icon(glyph === 'avatar' ? 'plus' : glyph, 18);
+  // The avatar shows once the chat knows its agent (chat.js calls showAgent); until then the
+  // plus sits inside the context ring.
+  button.append(faceFor(glyph, null));
   button.showAgent = (agent) => {
-    if (glyph !== 'avatar' || !agent?.name) return;
-    button.replaceChildren(agentAvatarElement(agent, 24));
+    if (glyph !== 'avatar') return;
+    button.replaceChildren(faceFor(glyph, agent?.name ? agent : null));
+    paintContextRing(button);
   };
   let panel = null;
   let opening = false;

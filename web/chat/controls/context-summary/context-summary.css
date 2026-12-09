@@ -1,4 +1,4 @@
-/* Context panel: the popover the composer's context ring opens (context-summary.js). A stacked bar
+/* Context panel: the Chat options panel's Context view (context-summary.js). A stacked bar
    of the newest call's context in request order, a legend grouped by where each part sits, and
    Compact now. Colours are theme tokens mixed per kind so both themes keep contrast. */
 .context-panel { display: flex; flex-direction: column; gap: 10px; padding: 8px 8px 4px; }
@@ -38,3 +38,17 @@
 .context-compact:active { background: color-mix(in oklab, var(--accent) 14%, transparent); }
 .context-compact:disabled { opacity: 0.6; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .context-compact { transition: none; } }
+
+/* The context ring on the Chat options avatar: track, fill and a live spin (chat.js sets
+   .session-live on the chat host while a run is live). */
+.context-ring-track, .context-ring-fill { fill: none; stroke-width: 2; }
+.context-ring-track { stroke: currentColor; opacity: 0.18; }
+.context-ring-fill { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 0.4s cubic-bezier(0.22, 1, 0.36, 1); }
+.composer-btn-chat-options.is-high .context-ring-fill { stroke: var(--danger); }
+.context-ring-rotate { transform-box: fill-box; transform-origin: center; }
+.session-live .composer-btn-chat-options .context-ring-rotate { animation: context-ring-spin 1.6s linear infinite; }
+@keyframes context-ring-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .context-ring-fill { transition: none; }
+  .session-live .composer-btn-chat-options .context-ring-rotate { animation: none; }
+}

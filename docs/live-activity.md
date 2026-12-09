@@ -19,8 +19,8 @@ there and every indicator below follows.
 
 1. `web/chat/session/session.js` (`connectSession`, near line 172) polls and streams the
    session's runs and dispatches `chat:runs` with `{ runs }`. `controls/context-summary/
-   context-summary.js` also listens to `chat:runs`, for context size only; it is not part of
-   the live signal.
+   context-summary.js` also listens to `chat:runs` to fill the context ring around the Chat
+   options avatar and its context row; it is not part of the live signal.
 2. `web/chat/chat.js` (`mountChat`, the `chat:runs` listener near line 363) finds the first run
    for which `isLive` holds. On every update it sets the header row's `run_status` and
    `run_started_at` (drawn by `showRow()` into the header title). When live changes it:
@@ -54,6 +54,7 @@ Both the progress bar and the activity group read `PHASE`; add or reword a statu
 | Element | Code | Live state from | Words |
 | --- | --- | --- | --- |
 | Composer stop button | `web/chat/controls/stop/stop.js`; hide rule `.composer-btn-stop:not(.session-live *)` in `web/chat/composer-above.css` | hidden unless inside `.session-live` | — |
+| Context ring on the Chat options avatar | `web/chat/controls/context-summary/context-summary.js`; `.session-live .composer-btn-chat-options .context-ring-rotate` in `controls/context-summary/context-summary.css` | `.session-live` | — |
 | Activity group glimmer (newest group) and its cluster | `web/chat/elements/index.js` `paint()` and `cluster()`; `update()` in `elements/activity-group/index.js`; `.v2-activity-group-glimmer` in `elements/activity-group/style.css` | `.session-live`, redrawn on `chat:session-live` | `activityLabel()`: counts, then `PHASE` |
 | Session dropdown icon (`#session-dropdown-icon.activity-running`) | set in `web/chat/elements/index.js` `paint()`, cleared in `stopActivity()`; `.session-row-agent-icon.activity-running` in `elements/activity-group/style.css` | `.session-live` | — |
 | Header title, session shelf, Sessions page avatars (`session-row-agent-running`) | `controls/session-title/session-title.js` `create()`, `session/shelf.js` `rowFor()`, `web/pages/sessions/js/sessions-page.js` `_renderTitleCell()`; `.session-row-agent-running` in `controls/session-dropdown/row.css` | `isLive(row)` on each row | — |

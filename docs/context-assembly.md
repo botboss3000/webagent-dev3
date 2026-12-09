@@ -113,8 +113,8 @@ skill menu, in order, from the projection) and `history_layout` (each summary bl
 fold kept ahead of it and the verbatim tail, with loaded skills, notes and mode rows marked;
 built from the accounting's cached item sizes). `context_controls` adds the call's
 `output_reserve_tokens` and the model's `context_tokens`. Only `GET /sessions/{id}/usage`
-returns it (`latest.context_layout`), so the composer's context ring fetches it when its panel
-opens; the run snapshots stream only the totals.
+returns it (`latest.context_layout`), so the context row in the Chat options panel fetches it
+when the panel opens; the run snapshots stream only the totals.
 
 **Per-call limits (built, per-model compaction phase 2).** Each call's policy is the app file
 (`config/context/context-compaction.json`), the agent-wide settings of the Model page's

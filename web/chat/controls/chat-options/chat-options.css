@@ -3,6 +3,11 @@
 
 .composer-btn-chat-options .agent-placeholder-avatar { pointer-events: none; }
 
+/* The button's face: the avatar inside the context ring (controls/context-summary). */
+.chat-options-face { position: relative; width: 34px; height: 34px; display: grid; place-items: center; flex: none; }
+.chat-options-avatar { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; overflow: hidden; }
+.chat-options-face .context-ring { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+
 .chat-options-panel {
   display: grid;
   padding: 4px;

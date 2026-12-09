@@ -14,7 +14,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [README.md](README.md) | Entry, run/deploy, API orientation | living | 2026-11-24 |
 | [AGENTS.md](AGENTS.md) | Checkout workflow rules | living | 2026-11-24 |
 | [docs/workflow-foundation.md](workflow-foundation.md) | Record ownership, workflow checks, storage | living | 2026-11-24 |
-| [docs/context-assembly.md](context-assembly.md) | Model-call context assembly, compaction, dedup | living | 2026-12-07 |
+| [docs/context-assembly.md](context-assembly.md) | Model-call context assembly, compaction, dedup | living | 2026-12-08 |
 | [docs/capacity.md](capacity.md) | Server capacity limits and how to choose values | living (maintained by codebase_admin skill) | 2026-11-27 |
 | [docs/security-spec.md](security-spec.md) | Security requirements with IDs, threat model, accepted risks | living (cite requirement IDs) | 2026-12-07 |
 | [docs/host-administrator.md](host-administrator.md) | Administrator services and their separation from the app; host and broker control for agents and operators, approvals, undo by layer | living (cite security-spec IDs) | 2026-12-07 |
@@ -29,9 +29,9 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/manager.md](manager.md) | Manager review states, claims, scheduler | product | 2026-10-30 |
 | [docs/orchestration-api.md](orchestration-api.md) | Admin/orchestration API routes and auth | API reference | 2026-12-03 |
 | [docs/ui-journeys.md](ui-journeys.md) | UI routes and acceptance journeys | living (route registry) | 2026-12-03 |
-| [docs/web-chat-config.md](web-chat-config.md) | Web chat appearance and configuration: surface schema, styles, per-agent overrides, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top) and top-bottom fades | living (surface layer released) | 2026-12-08 |
+| [docs/web-chat-config.md](web-chat-config.md) | Web chat appearance and configuration: surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top) and top-bottom fades | living (surface layer released) | 2026-12-08 |
 | [docs/web-chat-config.json](web-chat-config.json) | Machine-readable schema of the web chat configuration design | living (surface layer released) | 2026-11-26 |
-| [docs/live-activity.md](live-activity.md) | Live session signal (`isLive`, `.session-live`), shared status words and every chat indicator that shows activity | living | 2026-12-06 |
+| [docs/live-activity.md](live-activity.md) | Live session signal (`isLive`, `.session-live`), shared status words and every chat indicator that shows activity | living | 2026-12-08 |
 | [docs/ui-pages.md](ui-pages.md) | Page/descriptor authoring contract, incl. pages moved to web/ | contract | 2026-11-27 |
 | [docs/chat-widget.md](chat-widget.md) | Website chat widget config and loader | spec | 2026-12-05 |
 | [docs/desktop-app.md](desktop-app.md) | Desktop app packaging and bridges | spec | 2026-11-20 |
