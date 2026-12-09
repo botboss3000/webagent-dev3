@@ -482,10 +482,16 @@ for (const viewport of VIEWPORTS) {
               fieldClear: (() => {
                 const input = document.querySelector('#composer .composer-input');
                 const attach = document.querySelector('#composer .composer-btn-attach');
-                if (!input || !attach) return false;
+                if (!input || !attach) return { clear: false, missing: input ? 'attach' : 'input' };
                 const i = input.getBoundingClientRect();
                 const a = attach.getBoundingClientRect();
-                return i.bottom <= a.top + 1;
+                return {
+                  clear: i.bottom <= a.top + 1,
+                  field: [Math.round(i.top), Math.round(i.bottom)],
+                  attach: [Math.round(a.top), Math.round(a.bottom)],
+                  fieldHeight: Math.round(i.height),
+                  rows: getComputedStyle(document.querySelector('#composer .composer-grid')).gridTemplateRows,
+                };
               })(),
             };
           });
@@ -495,9 +501,9 @@ for (const viewport of VIEWPORTS) {
           assert.equal(composer.fieldWide, true, 'the active composer gives the field the whole first row');
           assert.equal(composer.fieldValue, '', 'the field starts empty');
           assert.equal(
-            composer.fieldClear,
+            composer.fieldClear.clear,
             true,
-            'the field sits clear of the buttons instead of overlapping them',
+            `the field sits clear of the buttons instead of overlapping them (${JSON.stringify(composer.fieldClear)})`,
           );
           assert.equal(composer.first, 'Attach files', 'attach sits at the left');
           assert.deepEqual(

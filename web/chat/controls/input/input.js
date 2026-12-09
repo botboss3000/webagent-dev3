@@ -28,9 +28,11 @@ export function create(settings = {}) {
     boundedPx(settings.padding_bottom_px, 0),
     boundedPx(settings.padding_left_px, 0),
   ];
-  const topFade = boundedPx(settings.scroll_top_fade_px, 4, 4);
-  const bottomFade = boundedPx(settings.scroll_bottom_fade_px, 4, 4);
+  const topFade = boundedPx(settings.scroll_top_fade_px, 0, 4);
+  const bottomFade = boundedPx(settings.scroll_bottom_fade_px, 0, 4);
   field.style.padding = padding.map((value) => `${value}px`).join(' ');
+  const fontSize = Number(settings.font_size_px);
+  if (Number.isFinite(fontSize) && fontSize > 0) field.style.fontSize = `${fontSize}px`;
 
   const syncScrollFade = () => {
     const scrollable = field.scrollHeight > field.clientHeight;

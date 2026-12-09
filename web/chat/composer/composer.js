@@ -32,6 +32,19 @@ const BUILT_IN = {
   },
 };
 
+// The single default input configuration. Used only when input config is absent or zeroed out,
+// so an unconfigured chat-footer.json still renders a usable single-line composer.
+const DEFAULT_INPUT = {
+  font_size_px: 16,
+  line_height_px: 22,
+  padding_top_px: 0,
+  padding_right_px: 0,
+  padding_bottom_px: 0,
+  padding_left_px: 0,
+  idle: { min_lines: 1, max_lines: 1 },
+  active: { min_lines: 1, max_lines: 4 },
+};
+
 // What the bar and any control without its own surface block look like: a solid fill in the
 // page background colour, no border, round (the bar a pill, each button a circle), and the
 // theme's text colour (black in light, white in dark) for text and icons. The input has no fill
@@ -293,24 +306,60 @@ export async function mountComposer(host, profileName = 'desktop', agent = '') {
   return { ...mounted, profile };
 }
 
-/* Sizes the field the way the old composer did, from controls.input in chat-footer.json:
-   line_height_px, and per state (idle / active) min_height_px and max_height_px. It grows with
-   its text between the two, then scrolls. `animate` eases typing growth; a state change sets
-   the height at once so the glide measures the final layout. */
+function numberOr(value, fallback) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
+}
+function linesOr(value, fallback) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+}
+
+/* Sizes the field from controls.input in chat-footer.json by number of lines, not fixed pixels.
+   min_lines/max_lines define how many lines of text the field holds per state (idle/active).
+   Padding is added on top of that line area (border-box total height = lines*lineHeight + padY),
+   so padding never clips text. When font/line height are not configured, the rendered (computed)
+   line height is measured and used. A zeroed/unconfigured input falls back to DEFAULT_INPUT so a
+   single-line composer remains usable. */
 function fitField(host, animate = false) {
   const field = host.querySelector('.composer-input');
-  const settings = mountedProfile?.controls?.input;
-  if (!field || !settings) return;
-  const limits = settings[host.dataset.composerState] || {};
-  const px = (value) => (typeof value === 'number' && value >= 0 ? value : null);
-  const [min, max] = [px(limits.min_height_px), px(limits.max_height_px)];
-  if (px(settings.line_height_px)) field.style.lineHeight = `${settings.line_height_px}px`;
-  field.style.minHeight = min === null ? '' : `${min}px`;
-  field.style.maxHeight = max === null ? '' : `${max}px`;
+  if (!field) return;
+  const raw = mountedProfile?.controls?.input || {};
+  const state = host.dataset.composerState === 'active' ? 'active' : 'idle';
+  const limits = raw[state] || {};
+  const defaults = DEFAULT_INPUT[state] || DEFAULT_INPUT.idle;
+  const minLines = linesOr(limits.min_lines, defaults.min_lines);
+  const maxLines = Math.max(minLines, linesOr(limits.max_lines, defaults.max_lines));
+
+  const pad = (v, d) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d);
+  const padY = pad(raw.padding_top_px, DEFAULT_INPUT.padding_top_px) + pad(raw.padding_bottom_px, DEFAULT_INPUT.padding_bottom_px);
+
+  const fontSize = numberOr(raw.font_size_px, null);
+  if (fontSize) field.style.fontSize = `${fontSize}px`; else field.style.fontSize = '';
+
+  const configuredLine = numberOr(raw.line_height_px, null);
+  if (configuredLine) field.style.lineHeight = `${configuredLine}px`; else field.style.lineHeight = '';
+
+  // Measure the actual rendered line height (resolved to px) so line counts match the font.
+  let lineHeight = configuredLine;
+  if (!lineHeight) {
+    const computed = parseFloat(getComputedStyle(field).lineHeight);
+    if (Number.isFinite(computed) && computed > 0) lineHeight = computed;
+  }
+  if (!lineHeight) {
+    const computedFont = parseFloat(getComputedStyle(field).fontSize);
+    lineHeight = Number.isFinite(computedFont) && computedFont > 0 ? computedFont * 1.35 : DEFAULT_INPUT.line_height_px;
+  }
+
+  const minHeight = minLines * lineHeight + padY;
+  const maxHeight = maxLines * lineHeight + padY;
+  field.style.minHeight = `${minHeight}px`;
+  field.style.maxHeight = `${maxHeight}px`;
+
   const previous = field.offsetHeight;
   field.style.transition = 'none';
   field.style.height = 'auto';
-  const wanted = Math.min(max ?? Infinity, Math.max(min ?? 0, field.scrollHeight));
+  const content = Math.max(0, field.scrollHeight - padY);
+  const wantedLines = Math.min(maxLines, Math.max(minLines, Math.ceil(content / lineHeight - 0.01)));
+  const wanted = wantedLines * lineHeight + padY;
   if (animate && previous) {
     field.style.height = `${previous}px`;
     void field.offsetHeight;

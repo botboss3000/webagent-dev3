@@ -4,13 +4,11 @@
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
-  min-height: 1lh;
   margin: 0;
   border: none;
   background: none;
   color: inherit;
   font: inherit;
-  line-height: 1.35;
   resize: none;
   /* Height is set by composer.js (fitField) from chat-footer.json; this eases typing growth. */
   transition: height 0.15s ease;
