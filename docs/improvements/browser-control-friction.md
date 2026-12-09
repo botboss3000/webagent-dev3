@@ -143,4 +143,39 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
   result without secrets.
 - **Release lane:** Rust (worker) for the fault detail.
 
+## 8. The browser opens addresses nobody allowed or approved (security)
+
+- **Status:** open
+- **Category:** security
+- **Symptom:** on 2026-12-09 (session `e46ddf96-d48b-483c-aa23-3a243be9f2e3`) the agent read the
+  app origin `https://dev.webagent.live/` out of item 1 of this file and passed it straight to
+  `browser_read` `navigate` (`/app?tab=session-metrics`, `signed_in: true`). It opened signed in as
+  `admin`. The address came from neither the agent's allowed site list nor a user approval through
+  `request_site`; the only gate it met was the app page list in `config/browser/browser-pages.json`
+  (`tab=chat` was refused, `tab=session-metrics` opened).
+- **Required behaviour (user decision):** a browser tool may open only an address that is (a) on
+  the allowed URL list or (b) approved by the user through `request_site`. Any other address,
+  including one the agent learned from a file, a page, a tool result or its own guidance, is
+  refused inside the browser tools before the browser loads it. This covers `navigate`, `script`
+  navigate steps and clicks or redirects that leave the allowed set (the existing "click that
+  reaches a closed page closes the browser" rule extends to every address).
+- **Root cause (assumed, verify):** the app's own origin is treated as implicitly allowed whenever
+  `sign_in_app` is on, so `browser-pages.json` is checked but the site allow-list and approvals are
+  not. Unverified: whether public sites outside the allow-list are also reachable.
+- **Code locations:** the `browser_read`/`browser_input` navigation gate (Browser Control ability,
+  search `Navigate needs a full http or https URL` and `This app page is closed to agent
+  browsers`); `config/browser/browser-pages.json`; the `request_site` approval store.
+- **Proposed fix:** one shared check before every load: address origin must be in the allow-list or
+  have a live `request_site` approval for this user; the app origin needs its own explicit
+  allow-list entry (then `browser-pages.json` narrows pages within it). Refusal text names
+  `request_site` as the next step. Alternative: drop the app origin from the browser entirely and
+  verify UI only through broker UI tests.
+- **Acceptance:** with the app origin not allowed and not approved, `navigate` to
+  `https://dev.webagent.live/app?tab=session-metrics` is refused and names `request_site`; after
+  the user approves it, the same call opens. A test covers navigate, script navigate and a click
+  that redirects to an unapproved origin.
+- **Release lane:** browser ability source (broker task with tests); guidance text in the same patch.
+- **Pitfalls:** item 1 proposes naming the app address in guidance; that must not by itself make the
+  address openable. Do not weaken the page list in `browser-pages.json`.
+
 Back to the [improvements list](README.md).
