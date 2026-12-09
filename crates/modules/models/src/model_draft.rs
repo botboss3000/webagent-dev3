@@ -1,8 +1,7 @@
 //! The Model page's shared draft: one stored document per agent whose revision fences
 //! concurrent managers. Runs keep reading the live roster and thresholds until Publish.
 use crate::compaction::{
-    compaction_fits, limits, AgentCompaction, AppDefaults, Limits, ModelCompaction, ModelDraft,
-    ModelWindow,
+    limits, AgentCompaction, AppDefaults, Limits, ModelCompaction, ModelDraft, ModelWindow,
 };
 use crate::model_selection::{AgentModels, Catalog, ModelRole};
 use crate::storage::{Repository, RuntimeStorage};
@@ -254,28 +253,7 @@ impl<C: RuntimeStorage> Repository<'_, C> {
                 );
             }
         }
-        let fits = |roster: &AgentModels| {
-            roster
-                .roles
-                .get(&ModelRole::Compaction)
-                .is_some_and(|appointed| {
-                    let draft = ModelDraft {
-                        roster: roster.clone(),
-                        compaction: settings.clone(),
-                        entries: BTreeMap::new(),
-                        pending_keys: BTreeMap::new(),
-                    };
-                    compaction_fits(&draft, &appointed.entry_id, &windows, &defaults)
-                })
-        };
-        let fitted = fits(&roster);
         set_row(&mut roster, entry, row);
-        if fitted && !fits(&roster) {
-            bail!(
-                "The Compaction model could not hold the largest ceiling on this agent plus the \
-                 summary allowance; choose a larger Compaction model on the Model page first"
-            );
-        }
         roster.revision = roster
             .revision
             .checked_add(1)

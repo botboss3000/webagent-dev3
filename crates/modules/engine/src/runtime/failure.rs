@@ -8,7 +8,8 @@ use webagent_models::model_selection::{self, SelectionPlan};
 /// The run fields holding `role`'s admission-pinned plan and its own backup cursor.
 fn role_fields(role: model_selection::ModelRole) -> Result<(&'static str, &'static str)> {
     match role {
-        model_selection::ModelRole::System => {
+        // The admission-pinned plan for system calls keeps its historic field names.
+        model_selection::ModelRole::Admission => {
             Ok(("system_selection_plan", "system_failover_state"))
         }
         model_selection::ModelRole::Compaction => {
@@ -26,8 +27,8 @@ pub fn role_dispatch_run(run: &Value, role: model_selection::ModelRole) -> Resul
         .map_err(|_| match role {
             model_selection::ModelRole::Compaction => anyhow!(COMPACTION_REQUIRED),
             _ => anyhow!(
-                "System model required; appoint one on the agent's Model page before starting \
-                 a new run"
+                "Message admission model required; appoint one on the agent's Model page before \
+                 starting a new run"
             ),
         })?;
     if plan.role != role {
@@ -46,9 +47,9 @@ pub fn role_dispatch_run(run: &Value, role: model_selection::ModelRole) -> Resul
     )
 }
 
-/// [`role_dispatch_run`] for the System role.
+/// [`role_dispatch_run`] for the admission-pinned system plan.
 pub fn system_dispatch_run(run: &Value) -> Result<Value> {
-    role_dispatch_run(run, model_selection::ModelRole::System)
+    role_dispatch_run(run, model_selection::ModelRole::Admission)
 }
 
 pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
@@ -528,7 +529,7 @@ pub fn role_model_failure(
     }
     run["provider_recovery"] = dispatch["provider_recovery"].clone();
     // A human resume of a stopped System call grants its own cursor another attempt.
-    if role == model_selection::ModelRole::System && run["provider_recovery"].is_object() {
+    if role == model_selection::ModelRole::Admission && run["provider_recovery"].is_object() {
         run["provider_recovery"]["system"] = json!(true);
     }
     run["provider_retry_at"] = dispatch["provider_retry_at"].clone();
@@ -555,9 +556,9 @@ pub fn role_model_failure(
     Ok(())
 }
 
-/// [`role_model_failure`] for the System role.
+/// [`role_model_failure`] for the admission-pinned system plan.
 pub fn system_model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
-    role_model_failure(run, model_selection::ModelRole::System, error)
+    role_model_failure(run, model_selection::ModelRole::Admission, error)
 }
 pub fn terminal(status: &str) -> bool {
     matches!(status, "completed" | "cancelled" | "failed")

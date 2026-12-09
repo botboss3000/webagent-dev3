@@ -517,7 +517,7 @@ async fn tidy_dictation(app: &App, sid: &str, agent: &str, text: &str) -> Api {
     if !chosen.unwrap_or(VoiceSettings::live().dictation.editor) || !tidy::wanted(text) {
         return unchanged();
     }
-    let Ok(run) = media_lane::lane_run(app, sid, model_selection::ModelRole::System).await else {
+    let Ok(run) = media_lane::lane_run(app, sid, model_selection::ModelRole::Standard).await else {
         return unchanged();
     };
     let answer = media_lane::lane_answer(app, &run, tidy::input(text), tidy::INSTRUCTIONS).await?;

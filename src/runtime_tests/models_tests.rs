@@ -728,7 +728,7 @@ async fn model_roles_system_is_pinned_and_failover_is_separate_after_recovery() 
     let mut run = app.run(id).await.unwrap();
     let standard = run["selection_plan"].clone();
     let standard_state = run["failover_state"].clone();
-    assert_eq!(run["system_selection_plan"]["role"], "system");
+    assert_eq!(run["system_selection_plan"]["role"], "admission");
     assert_eq!(
         system_dispatch_run(&run).unwrap()["provider_selection"]["model"],
         "model-one"
@@ -739,7 +739,7 @@ async fn model_roles_system_is_pinned_and_failover_is_separate_after_recovery() 
         .unwrap()
         .roles
         .insert(
-            model_selection::ModelRole::System,
+            model_selection::ModelRole::Admission,
             model_selection::RoleAssignment::new("two"),
         );
     app.store

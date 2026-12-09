@@ -400,10 +400,10 @@ async fn identity_put(
             let mut plan = store
                 .agent_model_catalog(&id)
                 .await?
-                .resolve_role(&id, crate::model_selection::ModelRole::System)
+                .resolve_role(&id, crate::model_selection::ModelRole::Admission)
                 .map_err(|_| {
                     crate::bad(
-                        "Assign an authorized System model before enabling incoming-message review",
+                        "Assign an authorized Message admission model before enabling incoming-message review",
                     )
                 })?;
             scoped
@@ -2350,7 +2350,7 @@ mod manager_disabled_prompt_tests {
             .get_mut("shared_default")
             .unwrap()
             .roles
-            .remove(&crate::model_selection::ModelRole::System);
+            .remove(&crate::model_selection::ModelRole::Admission);
         app.store
             .put("model_catalog", &serde_json::to_value(catalog).unwrap())
             .await

@@ -85,7 +85,7 @@ impl Store {
             return Ok(());
         }
         // A later successful turn can trigger a failed first run's naming, but
-        // source and System plan still belong to the first accepted message.
+        // source and pinned plan still belong to the first accepted message.
         let rid = session["auto_naming"]["run_id"].as_str().unwrap_or("");
         let first = if run["id"] == rid {
             run.clone()
@@ -104,26 +104,23 @@ impl Store {
             // Optional title generation must not roll back the completed run.
             Err(_) => return self.skip_naming_configuration(tx, sid, &mut session).await,
         };
-        let plan = if settings.model_role == crate::model_selection::ModelRole::System {
+        // Naming re-resolves its own slot (inheriting Default) when no matching plan is pinned.
+        let plan = if first["system_selection_plan"]["role"] == json!(settings.model_role) {
             first["system_selection_plan"].clone()
         } else {
             Value::Null
         };
-        let skipped =
-            settings.model_role == crate::model_selection::ModelRole::System && plan.is_null();
         session["auto_naming"]["config"] = json!(settings);
-        session["auto_naming"]["stage"] = json!(if skipped { "skipped" } else { "queued" });
+        session["auto_naming"]["stage"] = json!("queued");
         session["auto_naming"]["system_plan"] = plan;
         session["auto_naming"]["queued_at"] = json!(crate::now());
-        if !skipped {
-            // Sparse encrypted queue markers keep discovery scoped to pending
-            // jobs, rather than decrypting completed session checkpoints.
-            sqlx::query("INSERT OR IGNORE INTO docs(key,value) VALUES(?,?)")
-                .bind(format!("session_naming:{sid}"))
-                .bind(self.encode_user_record(&json!({"version":1}))?)
-                .execute(&mut **tx)
-                .await?;
-        }
+        // Sparse encrypted queue markers keep discovery scoped to pending
+        // jobs, rather than decrypting completed session checkpoints.
+        sqlx::query("INSERT OR IGNORE INTO docs(key,value) VALUES(?,?)")
+            .bind(format!("session_naming:{sid}"))
+            .bind(self.encode_user_record(&json!({"version":1}))?)
+            .execute(&mut **tx)
+            .await?;
         self.naming_save(tx, sid, &mut session, true).await
     }
     /// Retire an eligible naming job without replacing missing/invalid live settings.

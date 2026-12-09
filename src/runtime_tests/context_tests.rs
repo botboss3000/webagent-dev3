@@ -663,8 +663,8 @@ async fn rolling_compaction_uses_the_compaction_model_and_persists_checkpoint() 
 /// D15: once the running model's cache is lost (idle past its cache timeout, or another model
 /// made the chat's last call), the Compaction model folds everything before the verbatim tail
 /// before the model's first call. It is not the run's emergency fold. With the agent's switch
-/// off, or no usable Compaction model, the history stays and only the reorder runs; a history
-/// already over the ceiling folds once, not twice.
+/// off the history stays and only the reorder runs; with no Compaction model appointed the
+/// Default model folds; a history already over the ceiling folds once, not twice.
 #[tokio::test]
 async fn a_lost_cache_folds_on_compaction_before_the_first_call() {
     use axum::routing::post;
@@ -819,6 +819,11 @@ async fn a_lost_cache_folds_on_compaction_before_the_first_call() {
                 .unwrap();
             assert_eq!(call["payload"]["reason"], "cache_lost", "{case}");
             assert_eq!(call["payload"]["summarizer"], "compaction", "{case}");
+        } else if fold {
+            // No Compaction appointment: the slot inherits the Default model.
+            assert_eq!(done["compactions"], 1, "{case}");
+            assert_eq!(requests.len(), 2, "{case}");
+            assert_eq!(&requests[0]["model"], main, "{case}");
         } else {
             assert!(done["compactions"].is_null(), "{case}");
             assert_eq!(requests.len(), 1, "{case}");
@@ -1180,14 +1185,23 @@ async fn a_reply_with_task_work_left_is_reminded_twice_then_marked_incomplete() 
             .iter()
             .rposition(|item| item["type"] == "function_call_output")
             .unwrap();
-        assert!(input[at]["output"].as_str().unwrap().contains(n), "{}", input[at]);
+        assert!(
+            input[at]["output"].as_str().unwrap().contains(n),
+            "{}",
+            input[at]
+        );
         assert_eq!(input[at - 1]["name"], "task_list_read", "{}", input[at - 1]);
         assert!(
-            input[at - 1]["arguments"].as_str().unwrap().contains("the turn-end check"),
+            input[at - 1]["arguments"]
+                .as_str()
+                .unwrap()
+                .contains("the turn-end check"),
             "{}",
             input[at - 1]
         );
-        assert!(input[at + 1..].iter().all(|item| item["type"] != "function_call"));
+        assert!(input[at + 1..]
+            .iter()
+            .all(|item| item["type"] != "function_call"));
     }
     assert_eq!(runs[0]["status"], "completed");
     assert_eq!(

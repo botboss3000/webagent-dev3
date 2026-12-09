@@ -24,7 +24,7 @@ pub(super) async fn run(
         .purpose
         .filter(|v| v.len() <= 2000)
         .ok_or_else(|| anyhow!("Bounded purpose required"))?;
-    let lane = host.media_lane(sid, ModelRole::System).await?;
+    let lane = host.media_lane(sid, ModelRole::Standard).await?;
     let input = vec![
         json!({"role":"user","content":json!({"prompt_to_improve":prompt,"purpose":purpose}).to_string()}),
     ];

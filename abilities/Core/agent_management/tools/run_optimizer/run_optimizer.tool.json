@@ -1,6 +1,6 @@
 {
   "name": "run_optimizer",
-  "description": "Ask this agent's System model to propose a clearer prompt; returns a proposal only.",
+  "description": "Ask this agent's Default model to propose a clearer prompt; returns a proposal only.",
   "effect": "read",
   "default_policy": {
     "operator": "require_approval",

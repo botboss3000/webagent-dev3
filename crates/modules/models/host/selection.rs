@@ -166,7 +166,7 @@ mod tests {
             .get_mut("agent-a")
             .unwrap()
             .roles
-            .insert(ModelRole::System, RoleAssignment::new("a"));
+            .insert(ModelRole::Admission, RoleAssignment::new("a"));
         assert!(prepared(&store)
             .await
             .save_model_catalog(&invalid, 2)

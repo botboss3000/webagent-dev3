@@ -9,12 +9,23 @@ use webagent_models::model_selection::{FailoverState, ModelRole, SelectionPlan};
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub prompt: String,
+    #[serde(deserialize_with = "naming_role")]
     pub model_role: ModelRole,
     pub attempts_per_job: u64,
     pub retry_delay_ms: u64,
     pub request_timeout_seconds: u64,
     pub recovery_retry_delay_seconds: u64,
     pub max_job_attempts: u64,
+}
+
+/// Accepts the retired "system" role as the Session naming slot.
+fn naming_role<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<ModelRole, D::Error> {
+    match String::deserialize(deserializer)?.as_str() {
+        "system" => Ok(ModelRole::SessionNaming),
+        other => serde_json::from_value(json!(other)).map_err(serde::de::Error::custom),
+    }
 }
 
 impl Config {
@@ -31,7 +42,10 @@ impl Config {
     pub fn validate(&self) -> Result<()> {
         if self.prompt.trim().is_empty()
             || self.prompt.len() > 8192
-            || !matches!(self.model_role, ModelRole::System | ModelRole::Standard)
+            || !matches!(
+                self.model_role,
+                ModelRole::SessionNaming | ModelRole::Standard
+            )
             || !(1..=10).contains(&self.attempts_per_job)
             || self.retry_delay_ms > 60_000
             || !(1..=300).contains(&self.request_timeout_seconds)

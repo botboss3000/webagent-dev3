@@ -123,7 +123,8 @@ impl Catalog {
         Ok(())
     }
 
-    // Admission uses explicit appointments; missing specialized roles never inherit Standard.
+    /// A slot's own appointment, else the Default (Standard) appointment when that model has
+    /// the slot's capability. A missing Default is an error.
     pub fn resolve_role(&self, agent_id: &str, role: ModelRole) -> Result<SelectionPlan> {
         let roster = self
             .agent_models
@@ -132,13 +133,20 @@ impl Catalog {
         let appointment = roster
             .roles
             .get(&role)
+            .or_else(|| {
+                roster.roles.get(&ModelRole::Standard).filter(|default| {
+                    self.entries
+                        .get(&default.entry_id)
+                        .is_some_and(|entry| role.supported_by(entry))
+                })
+            })
             .ok_or_else(|| anyhow::anyhow!("{} model required", role.label()))?;
         self.resolve_roster(roster, role, &appointment.entry_id, None)
     }
 
     /// The critical tool guard's models in the order it tries them, each as a one-model plan:
     /// the agent's Decision model and that model's aliases (an alias may be a decision or a
-    /// text model), or with no Decision model assigned its System model and that model's
+    /// text model), or with no Decision model assigned its Default model and that model's
     /// aliases. A model this agent cannot use is skipped; no usable model is an error.
     pub fn resolve_guard(&self, agent_id: &str) -> Result<Vec<SelectionPlan>> {
         let roster = self
@@ -148,10 +156,10 @@ impl Catalog {
         let (role, appointment) = match roster.roles.get(&ModelRole::Decision) {
             Some(appointment) => (ModelRole::Decision, appointment),
             None => (
-                ModelRole::System,
+                ModelRole::Standard,
                 roster
                     .roles
-                    .get(&ModelRole::System)
+                    .get(&ModelRole::Standard)
                     .ok_or_else(|| anyhow::anyhow!("Guard model required"))?,
             ),
         };
@@ -561,7 +569,6 @@ pub enum ModelRole {
     Standard,
     Vision,
     Image,
-    System,
     Voice,
     Decision,
     /// Transcribes voice dictation audio: a speech-to-text provider model. With none assigned
@@ -570,23 +577,35 @@ pub enum ModelRole {
     /// Writes the history summaries the running model may not write itself. A bridge that
     /// cannot fork may serve: each summary is a new session, not a fork.
     Compaction,
+    /// Names new chats.
+    SessionNaming,
+    /// Classifies messages sent to a running chat.
+    Admission,
+    /// Runs the manager runtime and scheduler.
+    Manager,
 }
 impl ModelRole {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Standard => "Text",
+            Self::Standard => "Default",
             Self::Vision => "Vision",
-            Self::Image => "Image",
-            Self::System => "System",
+            Self::Image => "Image generation",
             Self::Voice => "Voice",
-            Self::Decision => "Decision",
+            Self::Decision => "Critical guard",
             Self::Dictation => "Dictation",
             Self::Compaction => "Compaction",
+            Self::SessionNaming => "Session naming",
+            Self::Admission => "Message admission",
+            Self::Manager => "Manager",
         }
     }
     pub fn supported_by(self, entry: &ModelEntry) -> bool {
         entry.capabilities.contains(match self {
-            Self::Standard | Self::System | Self::Compaction => "text",
+            Self::Standard
+            | Self::Compaction
+            | Self::SessionNaming
+            | Self::Admission
+            | Self::Manager => "text",
             Self::Vision => "vision",
             Self::Image => "image",
             Self::Voice => "voice",
@@ -635,19 +654,32 @@ pub struct AgentModels {
     pub compaction: BTreeMap<String, crate::compaction::ModelCompaction>,
     pub revision: u64,
 }
-/// Saved rosters may still appoint the retired Premium role; it is dropped on load.
+/// Saved rosters may still appoint the retired Premium role, dropped on load, or the retired
+/// System role, which fills the session naming, admission and manager slots it does not name.
 fn roles_without_retired<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<BTreeMap<ModelRole, RoleAssignment>, D::Error> {
-    let raw = BTreeMap::<String, RoleAssignment>::deserialize(deserializer)?;
-    raw.into_iter()
-        .filter(|(role, _)| role != "premium")
+    let mut raw = BTreeMap::<String, RoleAssignment>::deserialize(deserializer)?;
+    raw.remove("premium");
+    let system = raw.remove("system");
+    let mut roles = raw
+        .into_iter()
         .map(|(role, appointment)| {
             serde_json::from_value(serde_json::Value::String(role))
                 .map(|role| (role, appointment))
                 .map_err(serde::de::Error::custom)
         })
-        .collect()
+        .collect::<std::result::Result<BTreeMap<_, _>, _>>()?;
+    if let Some(system) = system {
+        for slot in [
+            ModelRole::SessionNaming,
+            ModelRole::Admission,
+            ModelRole::Manager,
+        ] {
+            roles.entry(slot).or_insert_with(|| system.clone());
+        }
+    }
+    Ok(roles)
 }
 impl AgentModels {
     fn validate_aliases(&self) -> Result<()> {
@@ -1147,12 +1179,9 @@ mod tests {
         assert!(c.resolve_role("agent-a", ModelRole::Decision).is_err());
     }
     #[test]
-    fn the_guard_tries_decision_then_its_aliases_or_falls_back_to_system() {
+    fn the_guard_tries_decision_then_its_aliases_or_falls_back_to_default() {
         let mut c = catalog_fixture();
-        // No Decision or System model: nothing to ask.
-        assert!(c.resolve_guard("agent-a").is_err());
-        let roster = c.agent_models.get_mut("agent-a").unwrap();
-        roster.roles.insert(ModelRole::System, role("a"));
+        // No Decision model: the Default model and its aliases.
         let plans = c.resolve_guard("agent-a").unwrap();
         let order: Vec<(&str, ModelRole)> = plans
             .iter()
@@ -1161,9 +1190,9 @@ mod tests {
         assert_eq!(
             order,
             [
-                ("a", ModelRole::System),
-                ("c", ModelRole::System),
-                ("b", ModelRole::System)
+                ("a", ModelRole::Standard),
+                ("c", ModelRole::Standard),
+                ("b", ModelRole::Standard)
             ]
         );
         assert!(plans.iter().all(|p| p.candidates.len() == 1));
@@ -1232,25 +1261,49 @@ mod tests {
         saved["agent_models"]["agent-a"]["roles"]["premium"] = json!({"entry_id":"b"});
         let loaded: Catalog = serde_json::from_value(saved).unwrap();
         assert_eq!(loaded, c);
-        assert_eq!(ModelRole::Standard.label(), "Text");
+        assert_eq!(ModelRole::Standard.label(), "Default");
+    }
+    #[test]
+    fn a_saved_system_role_fills_the_unnamed_text_slots_on_load() {
+        let c = catalog_fixture();
+        let mut saved = serde_json::to_value(&c).unwrap();
+        let roles = &mut saved["agent_models"]["agent-a"]["roles"];
+        roles["system"] = json!({"entry_id":"b"});
+        roles["manager"] = json!({"entry_id":"c"});
+        let loaded: Catalog = serde_json::from_value(saved).unwrap();
+        let roles = &loaded.agent_models["agent-a"].roles;
+        assert_eq!(roles[&ModelRole::SessionNaming].entry_id, "b");
+        assert_eq!(roles[&ModelRole::Admission].entry_id, "b");
+        assert_eq!(roles[&ModelRole::Manager].entry_id, "c");
     }
     #[test]
     fn roles_and_custom_selections_stay_explicit_and_pinned() {
         let mut catalog = catalog_fixture();
         let standard = catalog.resolve("agent-a").unwrap();
-        assert!(catalog.resolve_role("agent-a", ModelRole::System).is_err());
+        // An unassigned text slot inherits the Default model; a missing Default is an error.
+        let inherited = catalog.resolve_role("agent-a", ModelRole::Manager).unwrap();
+        assert_eq!(
+            (inherited.role, ids(&inherited)),
+            (ModelRole::Manager, ids(&standard))
+        );
+        let mut no_default = catalog.clone();
+        let roster = no_default.agent_models.get_mut("agent-a").unwrap();
+        roster.roles.remove(&ModelRole::Standard);
+        assert!(no_default
+            .resolve_role("agent-a", ModelRole::Manager)
+            .is_err());
         let roster = catalog.agent_models.get_mut("agent-a").unwrap();
-        roster.roles.insert(ModelRole::System, role("b"));
+        roster.roles.insert(ModelRole::Manager, role("b"));
         roster.aliases.insert("b".into(), vec!["a".into()]);
-        let system = catalog.resolve_role("agent-a", ModelRole::System).unwrap();
-        assert_eq!(system.role, ModelRole::System);
+        let system = catalog.resolve_role("agent-a", ModelRole::Manager).unwrap();
+        assert_eq!(system.role, ModelRole::Manager);
         assert_eq!(ids(&system), vec!["b", "a"]);
         let custom = catalog.resolve_custom("agent-a", "c").unwrap();
         assert_eq!(custom.custom_entry_id.as_deref(), Some("c"));
         assert_eq!(custom.candidates.len(), 1);
         assert_eq!(catalog.resolve("agent-a").unwrap(), standard);
         let roster = catalog.agent_models.get_mut("agent-a").unwrap();
-        roster.roles.get_mut(&ModelRole::System).unwrap().entry_id = "c".into();
+        roster.roles.get_mut(&ModelRole::Manager).unwrap().entry_id = "c".into();
         assert_eq!(system.candidates[0].entry_id, "b");
         assert_eq!(system.roster_revision, 1);
         let mut failed = FailoverState::default();

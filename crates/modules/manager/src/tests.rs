@@ -839,7 +839,7 @@ mod independent_runtime_io {
                     compaction: BTreeMap::new(),
                     roles: BTreeMap::from([
                         (ModelRole::Standard, RoleAssignment::new("fixture-model")),
-                        (ModelRole::System, RoleAssignment::new("fixture-model")),
+                        (ModelRole::Manager, RoleAssignment::new("fixture-model")),
                     ]),
                 },
             );

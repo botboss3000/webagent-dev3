@@ -301,8 +301,6 @@ pub fn raise_trigger(row: &mut ModelCompaction, current: Option<&Limits>, tokens
 pub enum ProblemKind {
     /// No Compaction model is appointed.
     CompactionMissing,
-    /// A Compaction candidate's window cannot hold the largest ceiling on the agent.
-    CompactionTooSmall,
     /// A model's window is unknown and its row leaves the trigger or ceiling blank.
     WindowUnknown,
     /// Fixed context, verbatim tail, summary and output do not fit a model's window.
@@ -345,26 +343,6 @@ fn roster_limits<'a>(
     })
 }
 
-/// The largest effective ceiling on the agent, capped by each model's usable window, and the
-/// entry that has it; `None` when a text model's limits are unknown.
-fn largest_ceiling(
-    draft: &ModelDraft,
-    windows: &BTreeMap<String, ModelWindow>,
-    app_output_tokens: Option<usize>,
-) -> Option<(String, usize)> {
-    let mut largest: Option<(String, usize)> = None;
-    for (id, _, limits) in roster_limits(draft, windows, app_output_tokens) {
-        let limits = limits?;
-        let ceiling = limits
-            .ceiling_tokens
-            .min(limits.usable_tokens.unwrap_or(usize::MAX));
-        if largest.as_ref().is_none_or(|(_, most)| ceiling > *most) {
-            largest = Some((id.to_owned(), ceiling));
-        }
-    }
-    largest
-}
-
 /// The Compaction appointment and its backups, in order, that are text models of the roster.
 fn compaction_candidates<'a>(
     roster: &'a AgentModels,
@@ -382,50 +360,6 @@ fn compaction_candidates<'a>(
         .filter(|id| windows.contains_key(*id))
         .map(String::as_str)
         .collect()
-}
-
-/// The window a Compaction model needs (D10): the largest effective ceiling on the agent plus
-/// the effective summary allowance, so a fold of a full history and its summary both fit.
-/// `None` when a text model's limits are unknown.
-fn compaction_needed(
-    draft: &ModelDraft,
-    windows: &BTreeMap<String, ModelWindow>,
-    defaults: &AppDefaults,
-) -> Option<(String, usize)> {
-    let summary = draft
-        .compaction
-        .summary_tokens
-        .unwrap_or(defaults.summary_tokens);
-    largest_ceiling(draft, windows, defaults.output_tokens)
-        .map(|(largest, ceiling)| (largest, ceiling.saturating_add(summary)))
-}
-
-/// Whether `entry_id` and its backups could serve as this roster's Compaction model: each
-/// one's window holds the largest effective ceiling of any text model on the agent plus the
-/// summary allowance.
-pub fn compaction_fits(
-    draft: &ModelDraft,
-    entry_id: &str,
-    windows: &BTreeMap<String, ModelWindow>,
-    defaults: &AppDefaults,
-) -> bool {
-    let Some((_, needed)) = compaction_needed(draft, windows, defaults) else {
-        return false;
-    };
-    let backups = draft
-        .roster
-        .aliases
-        .get(entry_id)
-        .map_or(&[][..], Vec::as_slice);
-    windows.contains_key(entry_id)
-        && std::iter::once(entry_id)
-            .chain(backups.iter().map(String::as_str))
-            .filter_map(|id| windows.get(id))
-            .all(|window| {
-                window
-                    .context_tokens
-                    .is_some_and(|context| context >= needed)
-            })
 }
 
 /// Every reason `draft` cannot be published. The Model page shows the same list as warnings
@@ -514,30 +448,6 @@ pub fn publish_problems(
                          tokens, more than its {context}-token window."
                     ),
                 ));
-            }
-        }
-    }
-    // Each Compaction candidate must hold the largest ceiling on the agent and the summary.
-    if !candidates.is_empty() {
-        if let Some((largest, needed)) = compaction_needed(draft, windows, defaults) {
-            let largest = &windows[&largest].name;
-            for id in candidates {
-                let window = &windows[id];
-                if window.context_tokens.is_none_or(|context| context < needed) {
-                    let size = window
-                        .context_tokens
-                        .map_or_else(|| "an unknown".to_owned(), |c| format!("a {c}-token"));
-                    problems.push(Problem::new(
-                        ProblemKind::CompactionTooSmall,
-                        Some(id),
-                        format!(
-                            "Compaction model {} has {size} window, too small for the largest \
-                             ceiling on this agent plus the summary allowance ({needed} tokens: \
-                             {largest}'s ceiling and {summary} for the summary).",
-                            window.name
-                        ),
-                    ));
-                }
             }
         }
     }
@@ -683,66 +593,13 @@ mod tests {
     }
 
     #[test]
-    fn publish_requires_a_compaction_model_that_holds_the_largest_ceiling() {
+    fn publish_requires_a_compaction_model_of_any_window() {
         let (missing, windows) = draft(None);
         let problems = publish_problems(&missing, &windows, &DEFAULTS, 10_000);
         assert_eq!(kinds(&problems), [(ProblemKind::CompactionMissing, None)]);
-        // A 200k Compaction model cannot hold the 2M model's ceiling.
+        // A 200k Compaction model need not hold the 2M model's ceiling.
         let (small, windows) = draft(Some("small"));
-        let problems = publish_problems(&small, &windows, &DEFAULTS, 10_000);
-        assert_eq!(
-            kinds(&problems),
-            [(ProblemKind::CompactionTooSmall, Some("small"))]
-        );
-        assert!(problems[0].message.contains("Huge"), "{problems:?}");
-        // The largest model holds every ceiling, including its own.
-        let (huge, windows) = draft(Some("huge"));
-        assert!(publish_problems(&huge, &windows, &DEFAULTS, 10_000).is_empty());
-        // Each backup of the Compaction model must hold it too: big's backup is small.
-        let (mut big, windows) = draft(Some("big"));
-        big.roster.entry_ids.retain(|id| id != "huge");
-        let problems = publish_problems(&big, &windows, &DEFAULTS, 10_000);
-        assert_eq!(
-            kinds(&problems),
-            [(ProblemKind::CompactionTooSmall, Some("small"))]
-        );
-        assert!(!compaction_fits(&big, "big", &windows, &DEFAULTS));
-        big.roster.aliases.clear();
-        assert!(compaction_fits(&big, "big", &windows, &DEFAULTS));
-        assert!(publish_problems(&big, &windows, &DEFAULTS, 10_000).is_empty());
-    }
-
-    /// D10 leaves room for the summary: a Compaction window equal to the largest ceiling is too
-    /// small, one that also holds the summary allowance fits.
-    #[test]
-    fn the_compaction_window_also_holds_the_summary_allowance() {
-        let (mut draft, mut windows) = draft(Some("small"));
-        draft.roster.entry_ids.retain(|id| id != "huge");
-        draft.roster.aliases.clear();
-        draft.roster.compaction.insert(
-            "big".into(),
-            ModelCompaction {
-                trigger_tokens: Some(150_000),
-                ceiling_tokens: Some(195_000),
-                ..Default::default()
-            },
-        );
-        windows.insert("small".into(), window("Small", Some(195_000)));
-        assert!(!compaction_fits(&draft, "small", &windows, &DEFAULTS));
-        let problems = publish_problems(&draft, &windows, &DEFAULTS, 10_000);
-        assert_eq!(
-            kinds(&problems),
-            [(ProblemKind::CompactionTooSmall, Some("small"))]
-        );
-        assert!(
-            problems[0].message.contains("203000 tokens"),
-            "{problems:?}"
-        );
-        windows.insert("small".into(), window("Small", Some(203_000)));
-        assert!(compaction_fits(&draft, "small", &windows, &DEFAULTS));
-        // The draft's own summary allowance counts, not the app default.
-        draft.compaction.summary_tokens = Some(10_000);
-        assert!(!compaction_fits(&draft, "small", &windows, &DEFAULTS));
+        assert!(publish_problems(&small, &windows, &DEFAULTS, 10_000).is_empty());
     }
 
     #[test]
@@ -791,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_windows_need_explicit_limits_and_never_serve_compaction() {
+    fn unknown_windows_need_explicit_limits() {
         let (mut draft, mut windows) = draft(Some("huge"));
         windows.insert("small".into(), window("Small", None));
         let problems = publish_problems(&draft, &windows, &DEFAULTS, 0);
@@ -808,14 +665,6 @@ mod tests {
             },
         );
         assert!(publish_problems(&draft, &windows, &DEFAULTS, 0).is_empty());
-        draft
-            .roster
-            .roles
-            .insert(ModelRole::Compaction, RoleAssignment::new("small"));
-        assert_eq!(
-            kinds(&publish_problems(&draft, &windows, &DEFAULTS, 0)),
-            [(ProblemKind::CompactionTooSmall, Some("small"))]
-        );
     }
 
     #[test]

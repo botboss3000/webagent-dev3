@@ -316,7 +316,7 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
     Ok(true)
 }
 
-/// Re-resolve the agent's System and Compaction roles after a Models-page change. A removed
+/// Re-resolve the agent's Message admission and Compaction slots after a Models-page change. A removed
 /// appointment clears that role's plan; a resolution that fails keeps the pinned plan.
 async fn refresh_role_plans(
     app: &App,
@@ -327,7 +327,7 @@ async fn refresh_role_plans(
     let mut changed = false;
     for (role, plan_field, state_field) in [
         (
-            model_selection::ModelRole::System,
+            model_selection::ModelRole::Admission,
             "system_selection_plan",
             "system_failover_state",
         ),
@@ -599,7 +599,7 @@ mod tests {
             .entry_id = "two".into();
         roster
             .roles
-            .get_mut(&model_selection::ModelRole::System)
+            .get_mut(&model_selection::ModelRole::Admission)
             .unwrap()
             .entry_id = "two".into();
         roster.aliases.insert("two".into(), vec!["one".into()]);

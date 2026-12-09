@@ -708,19 +708,24 @@ async fn prepare_message_inner(
         }
         .map_err(|_| conflict("Text model required, or selected model is unavailable"))?,
     );
-    // Pin System separately now; system jobs cannot borrow Standard or a later assignment.
+    // Pin the Message admission slot (or the Default it inherits) for system calls now; a
+    // later assignment applies at the next model call.
     let mut system_plan = if catalog.agent_models.get(&agent_id).is_some_and(|models| {
         models
             .roles
-            .contains_key(&model_selection::ModelRole::System)
+            .contains_key(&model_selection::ModelRole::Admission)
     }) {
         Some(
             catalog
-                .resolve_role(&agent_id, model_selection::ModelRole::System)
-                .map_err(|_| conflict("System model assignment is invalid or unauthorized"))?,
+                .resolve_role(&agent_id, model_selection::ModelRole::Admission)
+                .map_err(|_| {
+                    conflict("Message admission model assignment is invalid or unauthorized")
+                })?,
         )
     } else {
-        None
+        catalog
+            .resolve_role(&agent_id, model_selection::ModelRole::Admission)
+            .ok()
     };
     // Preserve the public forbidden response for live BYO entitlement denial.
     for candidate in plan

@@ -40,7 +40,7 @@ pub fn process<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engi
                     .model_repository()
                     .agent_model_catalog(agent)
                     .await?
-                    .resolve_role(agent, model_selection::ModelRole::System);
+                    .resolve_role(agent, model_selection::ModelRole::Manager);
                 let (current_settings, current_revision) =
                     settings::snapshot(&app.repository(), agent).await?;
                 if app.participation_authorized(&record).await.is_err()

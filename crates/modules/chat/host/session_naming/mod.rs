@@ -592,6 +592,7 @@ mod acceptance_tests {
         let mut run = accept(&app, &sid, "NAMING-SENTINEL").await;
         finish(&app, &mut run).await;
         let claimed = app.store.naming_claim(&sid, false).await.unwrap().unwrap();
+        let claimed = prepare_plan(&app, &claimed).await.unwrap();
         let naming_run = dispatch(&claimed, &model_selection::FailoverState::default()).unwrap();
         assert_eq!(naming_run["requester_user_id"], run["requester_user_id"]);
         assert_eq!(
@@ -909,16 +910,16 @@ mod acceptance_tests {
             .get_mut("shared_default")
             .unwrap()
             .roles
-            .remove(&model_selection::ModelRole::System);
+            .remove(&model_selection::ModelRole::SessionNaming);
         app.store
             .save_model_catalog(&catalog, catalog.revision)
             .await
             .unwrap();
         let sid = create(&app, None).await;
+        // Without its own model, naming inherits the Default model and still queues.
         let mut run = accept(&app, &sid, "No system").await;
         finish(&app, &mut run).await;
-        assert_eq!(saved(&app, &sid).await["auto_naming"]["stage"], "skipped");
-        assert_eq!(saved(&app, &sid).await["title"], "New: No system");
+        assert_eq!(saved(&app, &sid).await["auto_naming"]["stage"], "queued");
     }
     /// Verify stale leases cannot publish and recovered naming outcomes/cooldowns survive reopening storage.
     #[tokio::test]

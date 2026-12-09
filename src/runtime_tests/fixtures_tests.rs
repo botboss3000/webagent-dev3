@@ -253,7 +253,7 @@ pub(crate) async fn fixture() -> (TempDir, App) {
     let standard = roster.roles[&model_selection::ModelRole::Standard].clone();
     roster
         .roles
-        .insert(model_selection::ModelRole::System, standard.clone());
+        .insert(model_selection::ModelRole::Admission, standard.clone());
     roster
         .roles
         .insert(model_selection::ModelRole::Compaction, standard);
@@ -670,7 +670,7 @@ pub(crate) async fn selection_fixture(app: &App) -> model_selection::Catalog {
                 revision,
                 roles: BTreeMap::from([
                     (ModelRole::Standard, RoleAssignment::new(primary)),
-                    (ModelRole::System, RoleAssignment::new("one")),
+                    (ModelRole::Admission, RoleAssignment::new("one")),
                 ]),
                 mode_models: Default::default(),
                 compaction: BTreeMap::new(),

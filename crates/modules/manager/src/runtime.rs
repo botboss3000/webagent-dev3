@@ -213,7 +213,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             .model_repository()
             .agent_model_catalog(agent)
             .await?
-            .resolve_role(agent, model_selection::ModelRole::System)?;
+            .resolve_role(agent, model_selection::ModelRole::Manager)?;
         self.models()
             .pin_model_plan(
                 &mut plan,
@@ -257,7 +257,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
                 .model_repository()
                 .agent_model_catalog(&agent)
                 .await?
-                .resolve_role(&agent, model_selection::ModelRole::System)?;
+                .resolve_role(&agent, model_selection::ModelRole::Manager)?;
             let pinned_plan: model_selection::SelectionPlan =
                 serde_json::from_value(record["selection_plan"].clone())?;
             if live.roster_revision != pinned_plan.roster_revision
@@ -321,7 +321,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
                         .model_repository()
                         .agent_model_catalog(&agent)
                         .await?
-                        .resolve_role(&agent, model_selection::ModelRole::System)?;
+                        .resolve_role(&agent, model_selection::ModelRole::Manager)?;
                     if self.shutoff().await?
                         || current_settings != *pinned
                         || current_revision != settings_revision
@@ -404,7 +404,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
                 .model_repository()
                 .agent_model_catalog(&agent)
                 .await?
-                .resolve_role(&agent, model_selection::ModelRole::System)?;
+                .resolve_role(&agent, model_selection::ModelRole::Manager)?;
             if current.roster_revision != live.roster_revision
                 || current.candidates != live.candidates
             {

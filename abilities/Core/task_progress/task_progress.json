@@ -181,7 +181,7 @@
             "label": "Off — no check"
           }
         ],
-        "hint": "Before a critical tool (sending, buying, changing access or settings) runs, a model compares the action with your newest messages. Only your own messages and the action's short details are shown to it, never pages or files the agent read. The agent's Decision model is asked first, then that model's backups; an agent with no Decision model uses its System model. Enforce (default): unless the check is confident you asked for it, the action waits for your approval. Record only: the result is only recorded. Off: no check.",
+        "hint": "Before a critical tool (sending, buying, changing access or settings) runs, a model compares the action with your newest messages. Only your own messages and the action's short details are shown to it, never pages or files the agent read. The agent's Decision model is asked first, then that model's backups; an agent with no Critical guard model uses its Default model. Enforce (default): unless the check is confident you asked for it, the action waits for your approval. Record only: the result is only recorded. Off: no check.",
         "scope": "agent"
       }
     ]

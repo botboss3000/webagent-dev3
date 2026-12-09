@@ -638,7 +638,7 @@ mod tests {
     /// refused, Publish refuses a Compaction model too small for the 1M model and lists why,
     /// then applies roster and agent-wide settings together and clears the draft.
     #[tokio::test]
-    async fn drafts_publish_only_when_compaction_can_hold_every_ceiling() {
+    async fn drafts_publish_once_a_compaction_model_is_appointed() {
         let (_root, app) = fixture().await;
         let catalog = windowed(&app).await;
         let live_roster = catalog.agent_models[AGENT].clone();
@@ -655,20 +655,15 @@ mod tests {
                 > 0
         );
         assert!(view["models"]["two"]["provider_cache_timeout_minutes"].is_u64());
-        // Draft a 256k Compaction model: saved, but a warning, and not live.
+        // A 256k Compaction model is saved with no warning: its window need not hold every
+        // ceiling on the agent.
         let mut draft = view["draft"].clone();
         draft["roster"]["roles"]["compaction"] = json!({"entry_id":"two"});
         let saved = put(&app, 0, &draft).await.unwrap();
         assert_eq!(saved["revision"], 1);
         assert_eq!(saved["unpublished"], true);
-        assert_eq!(
-            kinds(&saved),
-            [("compaction_too_small".into(), "two".into())]
-        );
+        assert_eq!(saved["can_publish"], true, "{saved}");
         assert!(put(&app, 0, &draft).await.is_err(), "stale revision");
-        let refused = send(&app, 1, publish_action).await.unwrap_err();
-        assert_eq!(refused.0, StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(refused.1.contains("Compaction model"), "{}", refused.1);
         assert_eq!(
             app.store
                 .model_catalog_of("admin")
@@ -677,7 +672,7 @@ mod tests {
                 .agent_models[AGENT],
             live_roster
         );
-        // The 1M model without its 256k backup can compact for every model.
+        // Publish the 1M model as the Compaction model instead.
         draft["roster"]["roles"]["compaction"] = json!({"entry_id":"one"});
         draft["roster"]["aliases"] = json!({});
         draft["roster"]["compaction"] =

@@ -1,5 +1,5 @@
 {
-  "model_role": "system",
+  "model_role": "session_naming",
   "attempts_per_job": 3,
   "retry_delay_ms": 400,
   "request_timeout_seconds": 45,

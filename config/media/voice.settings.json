@@ -67,7 +67,7 @@
     },
     {
       "id": "media.dictation.editor",
-      "description": "Default for agents that do not choose: after dictation stops, have the agent's System model remove filler words and repeated words and fix punctuation in the dictated text.",
+      "description": "Default for agents that do not choose: after dictation stops, have the agent's Default model remove filler words and repeated words and fix punctuation in the dictated text.",
       "type": "boolean",
       "pointer": "/dictation/editor",
       "layers": [
