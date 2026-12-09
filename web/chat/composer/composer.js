@@ -32,18 +32,6 @@ const BUILT_IN = {
   },
 };
 
-// The single default input configuration. Used only when input config is absent or zeroed out,
-// so an unconfigured chat-footer.json still renders a usable single-line composer.
-const DEFAULT_INPUT = {
-  font_size_px: 16,
-  line_height_px: 22,
-  padding_top_px: 0,
-  padding_right_px: 0,
-  padding_bottom_px: 0,
-  padding_left_px: 0,
-  idle: { min_lines: 1, max_lines: 1 },
-  active: { min_lines: 1, max_lines: 4 },
-};
 
 // What the bar and any control without its own surface block look like: a solid fill in the
 // page background colour, no border, round (the bar a pill, each button a circle), and the
@@ -241,11 +229,11 @@ async function renderComposer(host, profile, state) {
 }
 
 /* Switches the composer between idle and active: the same controls move to their new places. */
-export async function applyComposerState(host, state) {
+export async function applyComposerState(host, state, options = {}) {
   if (!host) return null;
   const next = state === 'idle' ? 'idle' : 'active';
   if (host.dataset.composerState === next) return null;
-  return setComposerState(host, next);
+  return setComposerState(host, next, options);
 }
 
 /* Idle while the field is empty and unfocused; active once it holds text, owns focus or has
@@ -316,27 +304,37 @@ function linesOr(value, fallback) {
 /* Sizes the field from controls.input in chat-footer.json by number of lines, not fixed pixels.
    min_lines/max_lines define how many lines of text the field holds per state (idle/active).
    Padding is added on top of that line area (border-box total height = lines*lineHeight + padY),
-   so padding never clips text. When font/line height are not configured, the rendered (computed)
-   line height is measured and used. A zeroed/unconfigured input falls back to DEFAULT_INPUT so a
-   single-line composer remains usable. */
+   so padding never clips text. When line sizing is not configured, the browser's own textarea
+   sizing is used (no inline min/max/height forced). */
 function fitField(host, animate = false) {
   const field = host.querySelector('.composer-input');
   if (!field) return;
   const raw = mountedProfile?.controls?.input || {};
   const state = host.dataset.composerState === 'active' ? 'active' : 'idle';
   const limits = raw[state] || {};
-  const defaults = DEFAULT_INPUT[state] || DEFAULT_INPUT.idle;
-  const minLines = linesOr(limits.min_lines, defaults.min_lines);
-  const maxLines = Math.max(minLines, linesOr(limits.max_lines, defaults.max_lines));
-
-  const pad = (v, d) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d);
-  const padY = pad(raw.padding_top_px, DEFAULT_INPUT.padding_top_px) + pad(raw.padding_bottom_px, DEFAULT_INPUT.padding_bottom_px);
+  const minLines = linesOr(limits.min_lines, 0);
+  const maxLines = linesOr(limits.max_lines, 0);
 
   const fontSize = numberOr(raw.font_size_px, null);
   if (fontSize) field.style.fontSize = `${fontSize}px`; else field.style.fontSize = '';
 
   const configuredLine = numberOr(raw.line_height_px, null);
   if (configuredLine) field.style.lineHeight = `${configuredLine}px`; else field.style.lineHeight = '';
+
+  // No configured line sizing: leave the browser's natural textarea sizing.
+  if (minLines <= 0 && maxLines <= 0) {
+    field.style.minHeight = '';
+    field.style.maxHeight = '';
+    field.style.height = '';
+    field.style.transition = '';
+    return;
+  }
+
+  const min = minLines > 0 ? minLines : 1;
+  const max = Math.max(min, maxLines > 0 ? maxLines : min);
+
+  const pad = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+  const padY = pad(raw.padding_top_px) + pad(raw.padding_bottom_px);
 
   // Measure the actual rendered line height (resolved to px) so line counts match the font.
   let lineHeight = configuredLine;
@@ -346,11 +344,18 @@ function fitField(host, animate = false) {
   }
   if (!lineHeight) {
     const computedFont = parseFloat(getComputedStyle(field).fontSize);
-    lineHeight = Number.isFinite(computedFont) && computedFont > 0 ? computedFont * 1.35 : DEFAULT_INPUT.line_height_px;
+    lineHeight = Number.isFinite(computedFont) && computedFont > 0 ? computedFont * 1.35 : 0;
+  }
+  if (!lineHeight) {
+    field.style.minHeight = '';
+    field.style.maxHeight = '';
+    field.style.height = '';
+    field.style.transition = '';
+    return;
   }
 
-  const minHeight = minLines * lineHeight + padY;
-  const maxHeight = maxLines * lineHeight + padY;
+  const minHeight = min * lineHeight + padY;
+  const maxHeight = max * lineHeight + padY;
   field.style.minHeight = `${minHeight}px`;
   field.style.maxHeight = `${maxHeight}px`;
 
@@ -358,7 +363,7 @@ function fitField(host, animate = false) {
   field.style.transition = 'none';
   field.style.height = 'auto';
   const content = Math.max(0, field.scrollHeight - padY);
-  const wantedLines = Math.min(maxLines, Math.max(minLines, Math.ceil(content / lineHeight - 0.01)));
+  const wantedLines = Math.min(max, Math.max(min, Math.ceil(content / lineHeight - 0.01)));
   const wanted = wantedLines * lineHeight + padY;
   if (animate && previous) {
     field.style.height = `${previous}px`;
@@ -434,7 +439,7 @@ function glide(host, before, motion) {
 /* Switches between the active and idle geometry from the same config, moving the one set of
    controls and gliding them there. The mount's profile is reused so the change starts on the
    next frame instead of after a config round trip. */
-export async function setComposerState(host, state) {
+export async function setComposerState(host, state, options = {}) {
   if (!host) return null;
   const profile = mountedProfile || await loadProfile(mountedFor);
   const next = state === 'idle' ? 'idle' : 'active';
@@ -447,6 +452,6 @@ export async function setComposerState(host, state) {
   host.dataset.composerState = next;
   fitField(host);
   await applySurface(surface, profile);
-  glide(host, before, profile?.motion);
+  if (options.animate !== false) glide(host, before, profile?.motion);
   return { surface, grid };
 }

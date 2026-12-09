@@ -333,12 +333,19 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // Drafts are browser-local, one per session: restored on attach, saved on every edit.
   const draftField = () => composer.querySelector('.composer-input');
   const onDraft = (event) => { if (event.target.closest?.('.composer-input')) saveDraft(session.id, event.target.value); };
+  composer.addEventListener('input', onDraft);
   const draft = readDraft(session.id);
   if (draft && draftField()) {
     draftField().value = draft;
+    // A mounted composer takes its active shape before the text shows, so a restored draft does
+    // not relayout after first paint. A bare field with no mounted composer keeps the browser's
+    // own sizing and is left as it is.
+    if (composer.querySelector('.composer-grid')) {
+      const { applyComposerState } = await import('../composer/composer.js');
+      await applyComposerState(composer, 'active', { animate: false });
+    }
     draftField().dispatchEvent(new Event('input', { bubbles: true }));
   }
-  composer.addEventListener('input', onDraft);
   composer.addEventListener('click', onClick);
   composer.addEventListener('keydown', onKey);
   // What a host drives directly (the embed widget's parent commands).
