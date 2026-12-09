@@ -531,12 +531,15 @@ export function mountModelTable(host, opts = {}) {
     h.className = 'card-title'; h.textContent = title;
     const p = document.createElement('p');
     p.className = 'card-hint'; p.textContent = hint;
-    text.append(h, p); head.append(text); el.append(head);
+    text.append(h, p); head.append(text);
+    // An empty title leaves the heading to the page around the table.
+    if (title) el.append(head);
     return el;
   };
-  // opts.cardText {savedTitle, saved} replaces the card wording (Account > My models).
+  // opts.cardText {savedTitle, saved} replaces the card wording (Account > My models); a
+  // savedTitle of '' drops the card heading.
   const cardText = opts.cardText || {};
-  const savedCard = card(cardText.savedTitle || (catalogOnly ? 'Catalog models' : 'Models'),
+  const savedCard = card(cardText.savedTitle ?? (catalogOnly ? 'Catalog models' : 'Models'),
     cardText.saved || (catalogOnly ? 'The models in the app catalog. Once published, every agent can use them.'
       : 'The models this agent can use. Open a row for its details and roles.'));
   const saved = document.createElement('div');

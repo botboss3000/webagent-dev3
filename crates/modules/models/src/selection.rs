@@ -567,7 +567,6 @@ pub enum ModelRole {
     /// The agent's default text model, shown as "Text"; an execution mode may name its own.
     #[default]
     Standard,
-    Vision,
     Image,
     Voice,
     Decision,
@@ -588,7 +587,6 @@ impl ModelRole {
     pub fn label(self) -> &'static str {
         match self {
             Self::Standard => "Default",
-            Self::Vision => "Vision",
             Self::Image => "Image generation",
             Self::Voice => "Voice",
             Self::Decision => "Critical guard",
@@ -606,7 +604,6 @@ impl ModelRole {
             | Self::SessionNaming
             | Self::Admission
             | Self::Manager => "text",
-            Self::Vision => "vision",
             Self::Image => "image",
             Self::Voice => "voice",
             Self::Decision => "decision",
@@ -654,13 +651,15 @@ pub struct AgentModels {
     pub compaction: BTreeMap<String, crate::compaction::ModelCompaction>,
     pub revision: u64,
 }
-/// Saved rosters may still appoint the retired Premium role, dropped on load, or the retired
+/// Saved rosters may still appoint the retired Premium and Vision roles, dropped on load (a
+/// vision-capable running model reads images itself), or the retired
 /// System role, which fills the session naming, admission and manager slots it does not name.
 fn roles_without_retired<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<BTreeMap<ModelRole, RoleAssignment>, D::Error> {
     let mut raw = BTreeMap::<String, RoleAssignment>::deserialize(deserializer)?;
     raw.remove("premium");
+    raw.remove("vision");
     let system = raw.remove("system");
     let mut roles = raw
         .into_iter()
@@ -1264,17 +1263,20 @@ mod tests {
         assert_eq!(ModelRole::Standard.label(), "Default");
     }
     #[test]
-    fn a_saved_system_role_fills_the_unnamed_text_slots_on_load() {
+    fn saved_system_and_vision_roles_map_on_load() {
         let c = catalog_fixture();
         let mut saved = serde_json::to_value(&c).unwrap();
         let roles = &mut saved["agent_models"]["agent-a"]["roles"];
         roles["system"] = json!({"entry_id":"b"});
         roles["manager"] = json!({"entry_id":"c"});
+        roles["vision"] = json!({"entry_id":"a"});
         let loaded: Catalog = serde_json::from_value(saved).unwrap();
         let roles = &loaded.agent_models["agent-a"].roles;
         assert_eq!(roles[&ModelRole::SessionNaming].entry_id, "b");
         assert_eq!(roles[&ModelRole::Admission].entry_id, "b");
         assert_eq!(roles[&ModelRole::Manager].entry_id, "c");
+        // The retired Vision role is dropped.
+        assert_eq!(roles.len(), c.agent_models["agent-a"].roles.len() + 3);
     }
     #[test]
     fn roles_and_custom_selections_stay_explicit_and_pinned() {
@@ -1320,7 +1322,7 @@ mod tests {
     #[test]
     fn every_role_checks_capability_roster_and_both_explicit_grants() {
         let mut catalog = catalog_fixture();
-        for model_role in [ModelRole::Vision, ModelRole::Image, ModelRole::Voice] {
+        for model_role in [ModelRole::Image, ModelRole::Voice] {
             catalog
                 .agent_models
                 .get_mut("agent-a")
@@ -1341,7 +1343,7 @@ mod tests {
             "image".into(),
             "voice".into(),
         ]);
-        for model_role in [ModelRole::Vision, ModelRole::Image, ModelRole::Voice] {
+        for model_role in [ModelRole::Image, ModelRole::Voice] {
             // Aliases without the role's capability are left out of the plan.
             assert_eq!(
                 ids(&catalog.resolve_role("agent-a", model_role).unwrap()),

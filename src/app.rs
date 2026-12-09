@@ -113,7 +113,6 @@ fn bounded_model_authorization_failure_stage(error: &anyhow::Error) -> &'static 
         ("Invalid agent model roster", "candidate_grant"),
         ("Invalid model aliases", "candidate_grant"),
         ("Text model required", "model_grant"),
-        ("Vision model required", "model_grant"),
         ("Image model required", "model_grant"),
         ("System model required", "model_grant"),
         ("Voice model required", "model_grant"),
