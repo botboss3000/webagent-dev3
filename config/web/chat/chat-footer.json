@@ -16,7 +16,7 @@
         "enter_behavior": "auto",
         "font_size_px": 0,
         "line_height_px": 0,
-        "padding_top_px": 0,
+        "padding_top_px": 50,
         "padding_right_px": 0,
         "padding_bottom_px": 0,
         "padding_left_px": 0,
