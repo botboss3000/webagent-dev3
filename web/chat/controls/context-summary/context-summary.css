@@ -39,11 +39,11 @@
 .context-compact:disabled { opacity: 0.6; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .context-compact { transition: none; } }
 
-/* The context ring on the Chat options avatar: track, fill and a live spin (chat.js sets
-   .session-live on the chat host while a run is live). */
-.context-ring-track, .context-ring-fill { fill: none; stroke-width: 2; }
-.context-ring-track { stroke: currentColor; opacity: 0.18; }
-.context-ring-fill { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 0.4s cubic-bezier(0.22, 1, 0.36, 1); }
+/* The context ring on the Chat options avatar: the used arc and a live spin (chat.js sets
+   .session-live on the chat host while a run is live). Only the used part is drawn: there is
+   no track behind it, and with nothing measured or used the ring is hidden entirely. */
+.context-ring-fill { fill: none; stroke-width: 2; stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 0.4s cubic-bezier(0.22, 1, 0.36, 1); }
+.composer-btn-chat-options.is-empty .context-ring { display: none; }
 .composer-btn-chat-options.is-high .context-ring-fill { stroke: var(--danger); }
 .context-ring-rotate { transform-box: fill-box; transform-origin: center; }
 .session-live .composer-btn-chat-options .context-ring-rotate { animation: context-ring-spin 1.6s linear infinite; }

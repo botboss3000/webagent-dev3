@@ -66,6 +66,8 @@ function paint(button, reading = readingOf()) {
   const fraction = reading?.fraction || 0;
   fill.style.strokeDashoffset = String(CIRCUMFERENCE * (1 - fraction));
   button.classList.toggle('is-high', fraction >= 0.9);
+  // Only the used arc is drawn: with nothing measured or nothing used, no ring shows at all.
+  button.classList.toggle('is-empty', !(fraction > 0));
   const text = reading?.text || 'Context used: not measured yet';
   button.setAttribute('aria-label', `Chat options. ${text}`);
   button.title = `Chat options. ${text}`;
@@ -96,11 +98,6 @@ export function contextRing() {
   svg.setAttribute('width', String(RING_BOX));
   svg.setAttribute('height', String(RING_BOX));
   svg.setAttribute('aria-hidden', 'true');
-  const track = document.createElementNS(ns, 'circle');
-  track.setAttribute('class', 'context-ring-track');
-  track.setAttribute('cx', String(RING_CENTER));
-  track.setAttribute('cy', String(RING_CENTER));
-  track.setAttribute('r', String(RING_RADIUS));
   const rotate = document.createElementNS(ns, 'g');
   rotate.setAttribute('class', 'context-ring-rotate');
   const fill = document.createElementNS(ns, 'circle');
@@ -112,7 +109,7 @@ export function contextRing() {
   fill.setAttribute('stroke-dashoffset', String(CIRCUMFERENCE));
   fill.setAttribute('transform', `rotate(-90 ${RING_CENTER} ${RING_CENTER})`);
   rotate.append(fill);
-  svg.append(track, rotate);
+  svg.append(rotate);
   return svg;
 }
 

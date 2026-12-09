@@ -114,13 +114,25 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
   }
   // The open panel holds the composer active, so a tap on an idle bar settles into its active
   // shape first; the panel opens once that glide ends, beside where the button came to rest.
+  // Only finite animations are waited for: the subtree also holds loops (the context ring spins
+  // while the session is live) whose finished promise never settles, which held the panel back
+  // until something else tore the animation down. The timer caps a paused or otherwise stuck one.
+  const settled = (animation) => {
+    const timing = animation.effect?.getTiming?.();
+    if (timing && timing.iterations === Infinity) return null;
+    return animation.finished.catch(() => {});
+  };
   host.setAttribute('data-hold-active', '');
   const release = () => host.removeAttribute('data-hold-active');
   let shown = 0;
   try {
     shown = await showRoot();
     await new Promise((resolve) => requestAnimationFrame(resolve));
-    await Promise.all(host.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => {})));
+    const waits = host.getAnimations({ subtree: true }).map(settled).filter(Boolean);
+    await Promise.race([
+      Promise.all(waits),
+      new Promise((resolve) => setTimeout(resolve, 400)),
+    ]);
   } catch (error) {
     release();
     throw error;
