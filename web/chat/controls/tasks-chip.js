@@ -45,7 +45,7 @@ export function taskCounts(list) {
  * `note(text)` reports an error; `canEdit()` says whether the caller may send in the chat
  * (others see the list read-only).
  */
-// `host` and `onChange`: as in artifacts-chip.js, for the new chat's details shelf.
+// `host` and `onChange`: as in artifacts-chip.js, for the new chat's details popover.
 export function createTasksChip({session = () => '', request, note = () => {}, canEdit = () => true, host = null, onChange = () => {}} = {}) {
   const tabs = document.getElementById('chat-sub-header');
   const chip = el('button', 'sub-chip chip-tasks'); chip.type = 'button'; chip.id = 'chat-tasks-chip';

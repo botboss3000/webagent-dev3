@@ -1,16 +1,15 @@
 {
-  "_instructions": "Chat header placement. Three rows of three cells; a cell lists control ids from web/chat/controls/<id>/ and a control the config does not name is not rendered. Rows are independent and an empty row takes no space. Arrays replace, so a profile that sets rows replaces the common rows entirely: the sidebar control is named only for the mobile view, so mobile repeats session-title (the session shelf) beside it, and the more control (the session details shelf) under it. controls.default (or a named control) sets size_px / size_px_coarse (the circle), space_px (room around it, so neighbours sit two spaces apart) and hit_px (smallest touch target). A row may add surface, for example { \"fill\": \"tint\" }, to sit its controls on a pill; with none the row is transparent.",
+  "_instructions": "Chat header placement. Three rows of three cells; a cell lists control ids from web/chat/controls/<id>/ and a control the config does not name is not rendered. Rows are independent and an empty row takes no space. Arrays replace, so a profile that sets rows replaces the common rows entirely: the sidebar control is named only for the mobile view, so mobile repeats session-title (the session shelf) beside it. The session's details (tasks, builds, Main Notes, ...) are rows in the composer's Chat options panel, not a header control. controls.default (or a named control) sets size_px / size_px_coarse (the circle), space_px (room around it, so neighbours sit two spaces apart) and hit_px (smallest touch target). A row may add surface, for example { \"fill\": \"tint\" }, to sit its controls on a pill; with none the row is transparent.",
   "version": 1,
   "components": { "header": ["controls"] },
   "common": {
     "controls": {
       "sidebar": { "surface": { "style": "raised", "fill": "tint", "ink": "theme", "radius_px": "pill" } },
-      "session-title": { "surface": { "style": "raised", "fill": "tint", "ink": "theme", "radius_px": "pill" } },
-      "more": { "surface": { "style": "raised", "fill": "tint", "ink": "theme", "radius_px": "pill" } }
+      "session-title": { "surface": { "style": "raised", "fill": "tint", "ink": "theme", "radius_px": "pill" } }
     },
     "rows": [
       { "left": [], "center": [], "right": ["session-title"] },
-      { "left": [], "center": [], "right": ["more"] },
+      { "left": [], "center": [], "right": [] },
       { "left": [], "center": [], "right": [] }
     ]
   },
@@ -18,7 +17,7 @@
   "mobile": {
     "rows": [
       { "left": ["sidebar"], "center": [], "right": ["session-title"] },
-      { "left": [], "center": [], "right": ["more"] },
+      { "left": [], "center": [], "right": [] },
       { "left": [], "center": [], "right": [] }
     ]
   },

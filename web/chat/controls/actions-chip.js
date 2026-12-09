@@ -8,7 +8,7 @@ import {renderActions} from '../../components/actions/actions-list.js';
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 
 /** Mounts the chip into the header session-tabs row and returns its session lifecycle. */
-// `host` and `onChange`: as in artifacts-chip.js, for the new chat's details shelf.
+// `host` and `onChange`: as in artifacts-chip.js, for the new chat's details popover.
 export function createActionsChip({session = () => '', request, canResolve = () => true, host = null, onChange = () => {}} = {}) {
   const tabs = document.getElementById('chat-sub-header');
   const chip = el('button', 'sub-chip chip-actions'); chip.type = 'button'; chip.id = 'chat-actions-chip';

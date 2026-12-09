@@ -298,7 +298,6 @@ export const chatComponents = [
   { id: 'mode', title: 'Mode', summary: 'The chat mode picker button and its list.', js: 'controls/mode/mode.js', css: 'controls/mode/mode.css' },
   { id: 'context-summary', title: 'Context summary', summary: 'The ring that fills with the share of the model\'s context this session has used; pressing it opens the context layout and Compact now.', js: 'controls/context-summary/context-summary.js', css: 'controls/context-summary/context-summary.css' },
   { id: 'sidebar', title: 'Sidebar (chat control)', summary: 'The shared sidebar button, placeable by id in any header cell.', js: 'controls/sidebar/sidebar.js' },
-  { id: 'more', title: 'More', summary: 'The header ellipsis that opens the session details shelf.', js: 'controls/more/more.js', css: 'controls/more/more.css' },
   { id: 'session-title', title: 'Session title', summary: 'The header control that names the open session and opens the session shelf.', js: 'controls/session-title/session-title.js', css: 'controls/session-title/session-title.css' },
   { id: 'typing-ellipsis', title: 'Typing ellipsis', summary: 'The animated dots shown while the agent is replying.', js: 'elements/typing-ellipsis/index.js', css: 'elements/typing-ellipsis/style.css' },
 ];

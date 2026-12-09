@@ -234,7 +234,7 @@ export function renderCard(task, detail, hold = () => {}, {pageLink = false, inl
 }
 
 /** Mounts the chip into the header session-tabs row and returns its session lifecycle. */
-// `host` and `onChange`: as in artifacts-chip.js, for the new chat's details shelf. There a
+// `host` and `onChange`: as in artifacts-chip.js, for the new chat's details popover. There a
 // task's menu floats over the list instead of replacing it.
 export function createBrokerChip({request, note = () => {}, family = () => [], host = null, onChange = () => {}}) {
   const tabs = document.getElementById('chat-sub-header');

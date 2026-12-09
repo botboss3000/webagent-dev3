@@ -14,7 +14,7 @@ const CONTROLS = {
   send: () => import('./send/send.js'),
   sidebar: () => import('./sidebar/sidebar.js'),
   'session-title': () => import('./session-title/session-title.js'),
-  more: () => import('./more/more.js'),
+  details: () => import('./details/details.js'),
 };
 
 /** Loads a control module by id, or null when the id is unknown or the module fails to load. */

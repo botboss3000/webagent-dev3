@@ -44,7 +44,7 @@ export function artifactCard(row, frame = null, {inline = false} = {}) {
  * `session()` names the open chat and `send(text)` sends the user's message, for UI
  * element cards.
  */
-// `host`, when given (the new chat's details shelf, web/chat/session/details.js), receives the
+// `host`, when given (the new chat's details popover, web/chat/session/details.js), receives the
 // panel in place of the body-mounted popup; `onChange` hears every change of what it would show.
 export function createArtifactsChip({session = () => '', send = async () => {}, host = null, onChange = () => {}} = {}) {
   const tabs = document.getElementById('chat-sub-header');

@@ -105,7 +105,7 @@ test('the Components page opens each category as its own subpage', async () => {
       };
 
       // Every category's specimens are mounted before the list is drawn.
-      assert.equal(await page.$$eval('.spl-anchors .gallery-card', (nodes) => nodes.length), 44 + 11, 'every frame and chat card is mounted');
+      assert.equal(await page.$$eval('.spl-anchors .gallery-card', (nodes) => nodes.length), 44 + 10, 'every frame and chat card is mounted');
 
       // The page's own field sits above the list; the page-search specimen card draws another one.
       assert.equal(await page.$$eval('.gallery-page > .page-search', (nodes) => nodes.length), 1, 'the page has one search field above the list');
@@ -143,7 +143,7 @@ test('the Components page opens each category as its own subpage', async () => {
       assert.equal(found.hidden, true, 'clearing closes the results');
       assert.equal(found.moved, 0, 'clearing empties the result list');
       assert.equal(found.listHidden, false, 'clearing shows the category list again');
-      assert.equal(await page.$$eval('.spl-anchors .gallery-card', (nodes) => nodes.length), 44 + 11, 'every card returns to where it was mounted');
+      assert.equal(await page.$$eval('.spl-anchors .gallery-card', (nodes) => nodes.length), 44 + 10, 'every card returns to where it was mounted');
 
       // The web components subpage holds every card from the inventory's frame list.
       await open('web-components', '.gallery-card');

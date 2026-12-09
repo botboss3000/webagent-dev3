@@ -4,7 +4,7 @@ const states=['open','waiting','blocked','scheduled','in_progress','done','cance
 /** Build text-only DOM content so note text cannot become executable markup. */
 const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.className=cls;if(text!==undefined)n.textContent=text;return n;};
 /** Own the private Notes chip, body-mounted card, authenticated refresh stream and teardown boundary.
- * `host` and `onChange`: as in controls/artifacts-chip.js, for the new chat's details shelf. */
+ * `host` and `onChange`: as in controls/artifacts-chip.js, for the new chat's details popover. */
 export function createMainNotes({request,agentId=null,EventSourceClass=EventSource,enabled=()=>true,host=null,onChange=()=>{}}) {
   const styleId='chat-element-style-main-notes';if(!document.getElementById(styleId)){const link=node('link');link.id=styleId;link.rel='stylesheet';link.href=new URL('./style.css',import.meta.url).href;document.head.append(link);}
   // The chip joins the session-tabs row beside Spawns and Broker; its panel is a body-mounted

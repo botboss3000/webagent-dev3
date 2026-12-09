@@ -155,7 +155,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     list: transcript.querySelector('#chat-messages-inner') || transcript, client, getSession: () => session.id,
     canWrite: () => access.canManageQueue(), guard, note, keys, onSnapshot: (data) => onSnapshot(data),
   });
-  // The More button's shelf: sub-agents, tasks, builds, artifacts, actions and Main Notes.
+  // The Chat options details rows: sub-agents, tasks, builds, artifacts, actions and Main Notes.
   const details = mountDetails({
     sessionId: session.id,
     agentId: session.agent_id || agentId,
