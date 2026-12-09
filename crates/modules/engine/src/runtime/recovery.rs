@@ -1392,10 +1392,14 @@ Stages: {}.",
         ));
     }
     if let Some(log) = output["log"].as_str().filter(|log| !log.is_empty()) {
-        text.push_str(&format!(
-            "\n\n{}",
-            log.chars().take(2000).collect::<String>()
-        ));
+        // A check's closing summary (tests run, compile result) is the log's last line, so
+        // quote its end: once the transcript is bounded its start is arbitrary output.
+        let chars = log.chars().count();
+        let mut tail: String = log.chars().skip(chars.saturating_sub(2000)).collect();
+        if chars > 2000 {
+            tail.insert(0, '…');
+        }
+        text.push_str(&format!("\n\n{tail}"));
     }
     text
 }
@@ -1719,6 +1723,30 @@ mod tests {
             text.contains("Stages: frontend_tests 0s, reused from d7830625; deploy 31s."),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_check_notice_quotes_the_end_of_a_bounded_log() {
+        let log = format!(
+            "HEAD-MARKER\n{}Tests: 2 run, 2 passed, 0 failed: a, b\n",
+            "noise\n".repeat(500)
+        );
+        let text = ended_summary(&json!({"status":"completed","log":log}), "985283cb-0000");
+        assert!(
+            text.contains("Tests: 2 run, 2 passed, 0 failed: a, b"),
+            "{text}"
+        );
+        assert!(text.contains('…'), "{text}");
+        assert!(!text.contains("HEAD-MARKER"), "{text}");
+        let short = ended_summary(
+            &json!({"status":"completed","log":"Compiled x with tests: no errors.\n"}),
+            "j1",
+        );
+        assert!(
+            short.ends_with("Compiled x with tests: no errors.\n"),
+            "{short}"
+        );
+        assert!(!short.contains('…'), "{short}");
     }
 
     #[test]
