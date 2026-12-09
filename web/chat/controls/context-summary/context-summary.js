@@ -271,53 +271,65 @@ async function fill(top, content, foot, usage) {
   }
 }
 
-/* The footer's pencil: a tap widens it over the footer into a note composer (up to three rows,
-   then it scrolls); Enter sends Compact now with the note, Shift+Enter adds a line, and leaving
-   it empty folds it back into the pencil. */
+/* The footer's pencil: a tap grows it across the footer into a note composer (up to three rows,
+   then it scrolls) with the pencil, now its send button, at the right. Enter or the pencil sends
+   Compact now with the note, Shift+Enter adds a line; while empty, any press elsewhere in the panel
+   folds it back into the pencil beside Compact now. */
 function noteButton(context, foot, action) {
-  const pencil = document.createElement('button');
-  pencil.type = 'button';
-  pencil.className = 'context-note';
-  pencil.setAttribute('aria-label', 'Compact with a note');
-  pencil.title = 'Compact with a note';
-  pencil.innerHTML = icon('pencil', 18);
   const form = document.createElement('form');
   form.className = 'context-note-form';
-  form.hidden = true;
   const field = document.createElement('textarea');
   field.className = 'context-note-field';
   field.rows = 1;
   field.placeholder = 'Summary requirements';
   field.setAttribute('aria-label', 'Compaction note');
-  const send = document.createElement('button');
-  send.type = 'submit';
-  send.className = 'context-note-send';
-  send.setAttribute('aria-label', 'Compact with this note');
-  send.innerHTML = icon('send', 16);
-  form.append(field, send);
+  field.tabIndex = -1;
+  const pencil = document.createElement('button');
+  pencil.type = 'button';
+  pencil.className = 'context-note';
+  pencil.innerHTML = icon('pencil', 18);
+  form.append(field, pencil);
+  const label = (text) => { pencil.setAttribute('aria-label', text); pencil.title = text; };
+  label('Compact with a note');
+  const writing = () => foot.classList.contains('is-writing');
   const grow = () => { field.style.height = 'auto'; field.style.height = `${field.scrollHeight}px`; };
-  const fold = () => { foot.classList.remove('is-writing'); form.hidden = true; field.value = ''; grow(); };
+  let panel = null;
+  const outside = (event) => {
+    if (!form.contains(event.target) && !field.value.trim()) fold();
+  };
+  const fold = () => {
+    foot.classList.remove('is-writing');
+    field.value = '';
+    field.tabIndex = -1;
+    grow();
+    field.blur();
+    label('Compact with a note');
+    panel?.removeEventListener('pointerdown', outside, true);
+  };
   pencil.addEventListener('click', () => {
+    if (writing()) { if (field.value.trim()) form.requestSubmit(); else field.focus(); return; }
     foot.classList.add('is-writing');
-    form.hidden = false;
+    field.tabIndex = 0;
+    label('Compact with this note');
     field.focus();
+    panel = foot.closest('.context-panel');
+    panel?.addEventListener('pointerdown', outside, true);
   });
   field.addEventListener('input', grow);
   field.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); form.requestSubmit(); }
   });
   field.addEventListener('blur', () => setTimeout(() => {
-    if (!field.value.trim() && !form.contains(document.activeElement)) fold();
+    if (writing() && !field.value.trim() && !form.contains(document.activeElement)) fold();
   }, 0));
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    send.disabled = true;
+    if (!field.value.trim()) return;
+    pencil.disabled = true;
     field.readOnly = true;
     void compactNow(context, action, field.value);
   });
-  const wrap = document.createDocumentFragment();
-  wrap.append(pencil, form);
-  return wrap;
+  return form;
 }
 
 /** The detail view: a pinned header with the bar, the scrolling legend and a pinned Compact now footer. */

@@ -5,28 +5,30 @@
    4px padding), so its header and footer stay put and only the body between them scrolls. */
 .context-panel { display: flex; flex-direction: column; gap: 10px; padding: 8px 8px 4px; box-sizing: border-box; max-height: calc(min(80vh, 640px) - 20px); min-height: 0; }
 .context-panel-top { flex: none; display: flex; flex-direction: column; gap: 8px; }
-/* The footer: a square pencil, then Compact now filling the rest; writing a note hides both and
-   the composer takes the whole width. */
+/* The footer: a square pencil, then Compact now filling the rest. */
 .context-panel-foot { flex: none; display: flex; align-items: flex-end; gap: 8px; }
-.context-panel-foot .context-compact { flex: 1 1 auto; min-width: 0; }
-.context-panel-foot.is-writing .context-compact, .context-panel-foot.is-writing .context-note { display: none; }
-.context-note, .context-note-form { box-sizing: border-box; border: 1px solid color-mix(in oklab, var(--fg-1) 14%, transparent); border-radius: 14px; }
-.context-note { appearance: none; flex: none; display: grid; place-items: center; width: 44px; align-self: stretch; padding: 0;
-  background: none; color: var(--fg-1); cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background 0.15s ease, border-color 0.15s ease; }
-.context-note:hover, .context-note:focus-visible { background: var(--bg-tint); border-color: color-mix(in oklab, var(--fg-1) 24%, transparent); outline: none; }
-.context-note-form { flex: 1 1 100%; min-width: 0; display: flex; align-items: flex-end; gap: 4px; padding: 4px 4px 4px 12px; }
-.context-note-form[hidden] { display: none; }
+/* Writing a note: the pencil's box grows across the footer while Compact now shrinks away. */
+.context-panel-foot .context-compact { flex: 1 1 auto; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap;
+  transition: max-width 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, padding 0.28s ease, border-width 0.28s ease, margin 0.28s ease, background 0.15s ease, border-color 0.15s ease; }
+.context-panel-foot.is-writing .context-compact { max-width: 0; opacity: 0; padding-left: 0; padding-right: 0; border-width: 0; margin-left: -8px; pointer-events: none; }
+.context-note-form { flex: 0 0 44px; min-width: 0; box-sizing: border-box; display: flex; align-items: flex-end; overflow: hidden; padding: 0;
+  border: 1px solid color-mix(in oklab, var(--fg-1) 14%, transparent); border-radius: 14px;
+  transition: flex-basis 0.28s cubic-bezier(0.22, 1, 0.36, 1), padding 0.28s ease, border-color 0.15s ease; }
+.is-writing .context-note-form { flex-basis: 100%; padding-left: 12px; }
+/* The pencil: the whole button while closed, the send button at the composer's right while open. */
+.context-note { appearance: none; flex: 0 0 42px; align-self: stretch; min-height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 13px;
+  background: none; color: var(--fg-1); cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background 0.15s ease; }
+.is-writing .context-note { align-self: flex-end; height: 32px; margin: 0 2px 2px 0; flex-basis: 36px; border-radius: 10px; }
+.context-note:hover, .context-note:focus-visible { background: var(--bg-tint); outline: none; }
+.context-note:disabled { opacity: 0.6; cursor: default; }
 .context-note-form:focus-within { border-color: color-mix(in oklab, var(--fg-1) 24%, transparent); }
 /* The note field: one row to start, growing to three before it scrolls inside (no padding, so
    its scrollHeight is exactly its lines). */
-.context-note-field { flex: 1 1 auto; min-width: 0; box-sizing: content-box; margin: 6px 0; padding: 0; border: 0; outline: none; resize: none;
+.context-note-field { flex: 0 0 0; width: 0; opacity: 0; transition: opacity 0.2s ease 0.08s; min-width: 0; box-sizing: content-box; margin: 6px 0; padding: 0; border: 0; outline: none; resize: none;
   background: none; color: var(--fg-1); font: inherit; line-height: 20px; height: 20px; max-height: 60px; overflow-y: auto; scrollbar-width: none; }
 .context-note-field::-webkit-scrollbar { display: none; }
+.is-writing .context-note-field { flex: 1 1 auto; opacity: 1; }
 .context-note-field::placeholder { color: var(--fg-3); }
-.context-note-send { appearance: none; flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 10px;
-  background: none; color: var(--fg-1); cursor: pointer; -webkit-tap-highlight-color: transparent; }
-.context-note-send:hover, .context-note-send:focus-visible { background: var(--bg-tint); outline: none; }
-.context-note-send:disabled { opacity: 0.6; cursor: default; }
 .context-panel-foot[hidden] { display: none; }
 .context-panel-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; }
 .context-panel-body:empty { display: none; }
@@ -65,7 +67,7 @@
 .context-compact:hover, .context-compact:focus-visible { background: var(--bg-tint); border-color: color-mix(in oklab, var(--fg-1) 24%, transparent); outline: none; }
 .context-compact:active { background: color-mix(in oklab, var(--accent) 14%, transparent); }
 .context-compact:disabled { opacity: 0.6; cursor: default; }
-@media (prefers-reduced-motion: reduce) { .context-compact, .context-note { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .context-compact, .context-note, .context-note-form, .context-note-field { transition: none; } }
 
 /* The context ring on the Chat options avatar: the used arc and a live spin (chat.js sets
    .session-live on the chat host while a run is live). Only the used part is drawn: there is
