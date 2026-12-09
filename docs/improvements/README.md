@@ -48,6 +48,7 @@ Release lane, Pitfalls.
 | [hidden-ability-settings](hidden-ability-settings.md) | Manifest settings of 8 abilities never shown on the Abilities page (allow-list renderer) | bug | open |
 | [file-search-budget](file-search-budget.md) | Literal/regex `file_search` stops at its budget on `abilities/` and the whole checkout, and the result reads like "no matches" | workflow friction, correctness risk | open |
 | [friction-review-follow-ups](friction-review-follow-ups.md) | Non-admin agents submit friction for admin review (deferred); a call reported "not run" that ran; credential guard false positive; reminder shows friction, docs and improvement instructions (done); friction detection as its own process; blocked step records its friction | feature, bug | open |
+| [roadmap/schema-aware-repeat-normalization](roadmap/schema-aware-repeat-normalization.md) | Repeat-guard identity: schema-free canonicalization (`3`/`3.0`, `null`/omitted, negative zero kept) is in; schema-aware step 2 (declared types, defaults, nullable `null`) is planned | correctness risk, workflow friction | proposed |
 
 ## Archive
 

@@ -7,6 +7,10 @@ use serde_json::{json, Value};
 
 /// Reserved argument naming the earlier call an intended repeat repeats.
 pub const REPEAT_ARG: &str = "_repeat_of";
+/// Reserved argument giving the short reason a high-risk repeat needs approval.
+pub const REPEAT_REASON_ARG: &str = "_repeat_reason";
+/// Max characters kept from an agent-supplied repeat reason.
+const MAX_REPEAT_REASON_CHARS: usize = 200;
 const DEFAULT_HINT: &str = "check the current state with a read tool before repeating";
 const DEFAULT_WARNING: &str =
     "The agent wants to repeat an action it already ran in this run. Approving may cause \
@@ -25,18 +29,21 @@ pub const EXEMPT: &[&str] = &[
 
 /// Read-only actions of write tools. They have no effect to duplicate and their answer can
 /// change between calls (a build's status), so an identical repeat runs instead of being held.
-const READ_ACTIONS: &[(&str, &[&str])] = &[(
-    "build_work",
-    &[
-        "status",
-        "review",
-        "receipt",
-        "preflight",
-        "reservations",
-        "takeover_preview",
-        "wait",
-    ],
-)];
+const READ_ACTIONS: &[(&str, &[&str])] = &[
+    (
+        "build_work",
+        &[
+            "status",
+            "review",
+            "receipt",
+            "preflight",
+            "reservations",
+            "takeover_preview",
+            "wait",
+        ],
+    ),
+    ("host_admin", &["check", "status"]),
+];
 
 fn read_action(name: &str, args: &Value) -> bool {
     let action = args["action"].as_str().unwrap_or("");
@@ -81,18 +88,74 @@ pub enum Admission {
     Approve,
 }
 
-/// Arguments without the runtime's reserved fields.
+/// Arguments without the runtime's reserved fields, canonicalized for identity.
 #[must_use]
 pub fn strip(args: &Value) -> Value {
+    canonicalize(&without_reserved(args))
+}
+
+fn without_reserved(args: &Value) -> Value {
     let mut clean = args.clone();
     if let Some(object) = clean.as_object_mut() {
         object.remove(REPEAT_ARG);
+        object.remove(REPEAT_REASON_ARG);
         object.remove("_execution_mode");
     }
     clean
 }
 
-/// Identity of "the same call": tool name and arguments without reserved fields.
+fn canonicalize(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            for (k, v) in map {
+                if v.is_null() {
+                    continue;
+                }
+                out.insert(k.clone(), canonicalize(v));
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(canonicalize).collect()),
+        Value::Number(n) => canonical_number(n),
+        _ => value.clone(),
+    }
+}
+
+fn canonical_number(n: &serde_json::Number) -> Value {
+    if let Some(i) = n.as_i64() {
+        return Value::Number(serde_json::Number::from(i));
+    }
+    if let Some(u) = n.as_u64() {
+        return Value::Number(serde_json::Number::from(u));
+    }
+    if let Some(f) = n.as_f64() {
+        // Integer-valued floats match their integer form; negative zero keeps its own identity.
+        if f.is_finite()
+            && f.fract() == 0.0
+            && !(f == 0.0 && f.is_sign_negative())
+            && f >= (i64::MIN as f64)
+            && f <= (i64::MAX as f64)
+        {
+            return json!(f as i64);
+        }
+    }
+    Value::Number(n.clone())
+}
+
+fn repeat_reason(args: &Value) -> Option<String> {
+    let text = args.get(REPEAT_REASON_ARG)?.as_str()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let mut out: String = text.chars().take(MAX_REPEAT_REASON_CHARS).collect();
+    if text.chars().count() > MAX_REPEAT_REASON_CHARS {
+        out.push_str("...");
+    }
+    Some(out)
+}
+
+/// Identity of "the same call": tool name and canonicalized arguments without reserved fields.
 #[must_use]
 pub fn key(name: &str, args: &Value) -> String {
     crate::digest(&json!([name, strip(args)]))
@@ -133,7 +196,8 @@ pub fn admit(
             ),
         };
         let approval = if retry.risk == Risk::High {
-            " The user will be asked to approve the repeat."
+            " The user will be asked to approve the repeat. A high-risk repeat must also include \
+             a short \"_repeat_reason\" explaining why the repeat is intended."
         } else {
             ""
         };
@@ -151,20 +215,28 @@ pub fn admit(
                 "Possible duplicate, not run: this exact {name} call {what}. Repeating it may \
                  duplicate its effect. Verify first: {hint}. {repeat}")}));
     }
-    match retry.risk {
-        Risk::Low => {
-            decide(run, name, call_id, &prior, retry.risk, "repeat");
-            Admission::Run
-        }
-        _ if run["pending"]["decision"] == "approve" => {
-            decide(run, name, call_id, &prior, retry.risk, "approved");
-            Admission::Run
-        }
-        _ => {
-            decide(run, name, call_id, &prior, retry.risk, "approval_required");
-            Admission::Approve
-        }
+    // Only Low and High risk reach this point: None and Exempt ran above.
+    if retry.risk == Risk::Low {
+        decide(run, name, call_id, &prior, retry.risk, "repeat");
+        return Admission::Run;
     }
+    // A high-risk repeat needs a short reason from the agent, then the user's approval.
+    let Some(_reason) = repeat_reason(args) else {
+        decide(run, name, call_id, &prior, retry.risk, "held");
+        return Admission::Held(json!({"status":"held","error_kind":"repeat_reason_required",
+            "repeat_of":prior,"output":format!(
+                "Possible duplicate, not run: this exact {name} call already completed in this run as call {prior}. \
+                 Repeating it may duplicate its effect. Verify first: {hint}. \
+                 If a repeat is really intended, call again with the same arguments plus \
+                 \"{REPEAT_ARG}\":\"{prior}\" and a short \"{REPEAT_REASON_ARG}\" explaining why the repeat is intended. \
+                 The user will be asked to approve the repeat.")}));
+    };
+    if run["pending"]["decision"] == "approve" {
+        decide(run, name, call_id, &prior, retry.risk, "approved");
+        return Admission::Run;
+    }
+    decide(run, name, call_id, &prior, retry.risk, "approval_required");
+    Admission::Approve
 }
 
 /// Whether a pending call needs the user's own approval whatever the execution mode: a
@@ -180,6 +252,9 @@ pub fn require_approval(pending: &mut Value, args: &Value, retry: &Retry) {
     pending["new_intent_confirmation"] = json!(true);
     pending["repeat_of"] = args[REPEAT_ARG].clone();
     pending["repeat_warning"] = json!(retry.warning.as_deref().unwrap_or(DEFAULT_WARNING));
+    if let Some(reason) = repeat_reason(args) {
+        pending["repeat_reason"] = json!(reason);
+    }
 }
 
 /// The tool result for a repeat the user declined or let expire.
@@ -441,7 +516,14 @@ mod tests {
             Some(&json!({"status":"success"})),
             &high(),
         );
-        let repeat = json!({"to":"a","_repeat_of":"c1"});
+        let unconfirmed = json!({"to":"a","_repeat_of":"c1"});
+        let Admission::Held(result) = admit(&mut run, "send", &unconfirmed, "c2", &high(), None)
+        else {
+            panic!("a high-risk repeat without a reason must be held");
+        };
+        assert_eq!(result["error_kind"], "repeat_reason_required");
+        assert!(result["output"].as_str().unwrap().contains(REPEAT_REASON_ARG));
+        let repeat = json!({"to":"a","_repeat_of":"c1","_repeat_reason":"the first attempt was rejected"});
         assert_eq!(
             admit(&mut run, "send", &repeat, "c2", &high(), None),
             Admission::Approve
@@ -450,6 +532,7 @@ mod tests {
         require_approval(&mut pending, &repeat, &high());
         assert_eq!(pending["new_intent_confirmation"], true);
         assert_eq!(pending["repeat_of"], "c1");
+        assert_eq!(pending["repeat_reason"], "the first attempt was rejected");
         run["pending"]["decision"] = json!("approve");
         assert_eq!(
             admit(&mut run, "send", &repeat, "c2", &high(), None),
@@ -561,6 +644,78 @@ mod tests {
             Admission::Held(_)
         ));
         assert_eq!(diagnostics(&run)[0]["decision"], "held");
+    }
+
+    #[test]
+    fn read_only_host_admin_check_status_repeat_freely() {
+        let mut run = json!({});
+        for action in ["check", "status"] {
+            let args = json!({"action": action, "request_id":"r1"});
+            for id in ["c1", "c2"] {
+                assert_eq!(
+                    admit(&mut run, "host_admin", &args, id, &high(), None),
+                    Admission::Run
+                );
+                let ok = json!({"status":"success"});
+                record(&mut run, "host_admin", &args, id, Some(&ok), &high());
+            }
+        }
+        let apply = json!({"action":"request","host_action":"noop"});
+        assert_eq!(
+            admit(&mut run, "host_admin", &apply, "c3", &high(), None),
+            Admission::Run
+        );
+        let ok = json!({"status":"success"});
+        record(&mut run, "host_admin", &apply, "c3", Some(&ok), &high());
+        assert!(matches!(
+            admit(&mut run, "host_admin", &apply, "c4", &high(), None),
+            Admission::Held(_)
+        ));
+    }
+
+    #[test]
+    fn equivalent_arguments_share_one_identity() {
+        let mut run = json!({});
+        let ok = json!({"status":"success"});
+        record(&mut run, "w", &json!({"limit":3}), "c1", Some(&ok), &high());
+        assert!(matches!(
+            admit(&mut run, "w", &json!({"limit":3.0}), "c2", &high(), None),
+            Admission::Held(_)
+        ));
+        let mut run = json!({});
+        record(
+            &mut run,
+            "w2",
+            &json!({"path":"x","mode":null}),
+            "c1",
+            Some(&ok),
+            &high(),
+        );
+        assert!(matches!(
+            admit(&mut run, "w2", &json!({"path":"x"}), "c2", &high(), None),
+            Admission::Held(_)
+        ));
+        // A null inside an array is a value, not an omitted member.
+        let mut run = json!({});
+        record(
+            &mut run,
+            "w3",
+            &json!({"tags":["a",null]}),
+            "c1",
+            Some(&ok),
+            &high(),
+        );
+        assert_eq!(
+            admit(&mut run, "w3", &json!({"tags":["a"]}), "c2", &high(), None),
+            Admission::Run
+        );
+        // Negative zero stays distinct from zero.
+        let mut run = json!({});
+        record(&mut run, "w4", &json!({"ratio":0.0}), "c1", Some(&ok), &high());
+        assert_eq!(
+            admit(&mut run, "w4", &json!({"ratio":-0.0}), "c2", &high(), None),
+            Admission::Run
+        );
     }
 
     #[test]

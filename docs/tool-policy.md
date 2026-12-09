@@ -144,8 +144,18 @@ Private messaging tools pass their own destination and authority preflight. Tool
 `duplicate_protection` or `critical` go through the action ledger
 (`app.actions.preflight`), which refuses a repeat inside its window or records the call.
 The repeat guard (`repeat_guard`, writes default to high risk) holds or asks for an
-identical repeat within one run. Calls that would ask wait for the user's approval card;
-after an approval the step runs again and passes every check a second time.
+identical repeat within one run. "Identical" compares the tool name and its arguments
+after removing the runtime's reserved fields and canonicalizing a copy for identity only:
+an object member whose value is `null` is treated as omitted and an integer-valued
+number matches its integer form (`3` and `3.0`), while the executed and stored arguments
+are unchanged and negative zero stays distinct. A high-risk repeat also needs the
+agent's short `_repeat_reason` before the user is shown the card; the card shows that
+reason and the full arguments in a collapsed, openable details block and is not capped
+to a fraction of the viewport. Read-only actions of write tools (`build_work` status and
+reviews, `host_admin` `check`/`status`) are not held. Calls that would ask wait for the
+user's approval card; after an approval the step runs again and passes every check a
+second time. Schema-aware normalization beyond these representation-independent rules is
+planned in `docs/improvements/roadmap/schema-aware-repeat-normalization.md`.
 
 ## 6. What `effect` drives once a call runs
 

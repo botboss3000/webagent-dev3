@@ -13,7 +13,7 @@ use std::sync::{LazyLock, Mutex};
 use webagent_abilities::tool_definitions::ArgumentHints;
 
 /// Reserved arguments the runtime strips before validation and dispatch.
-const RESERVED: [&str; 2] = ["_execution_mode", "_repeat_of"];
+const RESERVED: [&str; 3] = ["_execution_mode", "_repeat_of", "_repeat_reason"];
 
 /// `Err` holds one message naming the tool, the argument and what was expected, plus the
 /// tool's usage hint when it has one.
@@ -525,7 +525,7 @@ mod tests {
 
     #[test]
     fn valid_arguments_and_reserved_fields_pass() {
-        let args = json!({"path":"x","limit":3,"mode":null,"_repeat_of":"c1","_execution_mode":"foreground"});
+        let args = json!({"path":"x","limit":3,"mode":null,"_repeat_of":"c1","_repeat_reason":"need to retry","_execution_mode":"foreground"});
         assert_eq!(check("file_read", &schema(), &args, None), Ok(()));
     }
 

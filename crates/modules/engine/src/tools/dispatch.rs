@@ -95,6 +95,7 @@ impl<
                 .and_then(|object| object.remove("_execution_mode"));
             if let Some(object) = args.as_object_mut() {
                 object.remove(tools::retry_guard::REPEAT_ARG);
+                object.remove(tools::retry_guard::REPEAT_REASON_ARG);
             }
             // Every path (single calls, batches, background) checks arguments here; the
             // run loop also checks before asking for approval.
@@ -510,6 +511,7 @@ impl<
                     if let Some(object) = expected_args.as_object_mut() {
                         object.remove("_execution_mode");
                         object.remove(crate::tools::retry_guard::REPEAT_ARG);
+                        object.remove(crate::tools::retry_guard::REPEAT_REASON_ARG);
                     }
                     let before_model = run["session_id"] == sid
                         && run["generation"] == generation

@@ -288,11 +288,11 @@ pub fn schemas() -> Vec<Value> {
     schemas.extend(crate::ability_plugins::current_schemas());
     schemas
 }
-/// Declare the reserved `_repeat_of` on repeat-guarded tools: tool bridges that enforce a
+/// Declare the reserved repeat arguments on repeat-guarded tools: tool bridges that enforce a
 /// schema drop undeclared fields, which would leave a held repeat impossible to confirm.
 /// Strict schemas are left alone, since strict mode requires every declared field.
 fn advertise_repeat(schemas: &mut [Value]) {
-    use webagent_engine::tools::retry_guard::{Risk, REPEAT_ARG};
+    use webagent_engine::tools::retry_guard::{Risk, REPEAT_ARG, REPEAT_REASON_ARG};
     for schema in schemas {
         let Some(name) = schema["name"].as_str().map(str::to_owned) else {
             continue;
@@ -300,10 +300,16 @@ fn advertise_repeat(schemas: &mut [Value]) {
         if schema["strict"] == true || matches!(retry(&name).risk, Risk::None | Risk::Exempt) {
             continue;
         }
+        let risk = retry(&name).risk;
         if let Some(properties) = schema["parameters"]["properties"].as_object_mut() {
             properties.entry(REPEAT_ARG).or_insert_with(|| {
                 json!({"type":"string","description":"Only to repeat an earlier identical call on purpose: that call's ID, as the repeat guard's result names it."})
             });
+            if matches!(risk, Risk::High) {
+                properties.entry(REPEAT_REASON_ARG).or_insert_with(|| {
+                    json!({"type":"string","description":"Required for a high-risk repeat: a short reason why repeating this exact call is intended (shown to the user in the approval card)."})
+                });
+            }
         }
     }
 }
