@@ -198,8 +198,8 @@ function render(top, content, data) {
   bar.className = 'context-bar';
   bar.setAttribute('role', 'img');
   bar.setAttribute('aria-label', `Context used ${percent(used, window)}, ${reserved.toLocaleString()} tokens reserved for the response`);
-  // The bar spans only the used context plus the output reserve, so small sections stay visible.
-  const scale = used + reserved || 1;
+  // The bar spans only the used context, so small sections stay visible.
+  const scale = used || 1;
   const piece = (kind, folded, value, label) => {
     const span = document.createElement('span');
     span.className = `context-seg is-${kind}${folded ? ' is-folded' : ''}`;
@@ -209,7 +209,6 @@ function render(top, content, data) {
     return span;
   };
   for (const segment of segments) piece(segment.kind, segment.folded, segment.tokens, segment.label);
-  if (reserved) piece('reserved', false, reserved, LABELS.reserved);
   top.append(bar);
 
   const list = document.createElement('div');
