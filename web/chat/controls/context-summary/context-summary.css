@@ -20,7 +20,8 @@
 /* The note field: one row to start, growing to three before it scrolls inside (no padding, so
    its scrollHeight is exactly its lines). */
 .context-note-field { flex: 1 1 auto; min-width: 0; box-sizing: content-box; margin: 6px 0; padding: 0; border: 0; outline: none; resize: none;
-  background: none; color: var(--fg-1); font: inherit; line-height: 20px; height: 20px; max-height: 60px; overflow-y: auto; }
+  background: none; color: var(--fg-1); font: inherit; line-height: 20px; height: 20px; max-height: 60px; overflow-y: auto; scrollbar-width: none; }
+.context-note-field::-webkit-scrollbar { display: none; }
 .context-note-field::placeholder { color: var(--fg-3); }
 .context-note-send { appearance: none; flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 10px;
   background: none; color: var(--fg-1); cursor: pointer; -webkit-tap-highlight-color: transparent; }

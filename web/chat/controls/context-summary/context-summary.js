@@ -287,7 +287,7 @@ function noteButton(context, foot, action) {
   const field = document.createElement('textarea');
   field.className = 'context-note-field';
   field.rows = 1;
-  field.placeholder = 'What should the summary keep?';
+  field.placeholder = 'Summary requirements';
   field.setAttribute('aria-label', 'Compaction note');
   const send = document.createElement('button');
   send.type = 'submit';

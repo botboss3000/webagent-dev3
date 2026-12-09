@@ -33,8 +33,10 @@ export function openPopover({ anchor = null, point = null, content, label = '', 
 
   // Layout size, not the rendered box: the closed state is scaled to 96%, which would place a
   // full-size panel past the viewport edge once it opens.
-  const box = { width: element.offsetWidth, height: element.offsetHeight };
   const clamp = (value, size, limit) => Math.max(12, Math.min(value, limit - size - 12));
+  // Positions the panel beside its anchor (or point) for the current viewport.
+  const place = () => {
+  const box = { width: element.offsetWidth, height: element.offsetHeight };
   if (mode === 'point') {
     element.style.left = `${clamp(point.x, box.width, window.innerWidth)}px`;
     element.style.top = `${clamp(point.y, box.height, window.innerHeight)}px`;
@@ -46,8 +48,10 @@ export function openPopover({ anchor = null, point = null, content, label = '', 
     if (mode === 'below') element.style.top = `${rect.bottom + 12}px`;
     else element.style.bottom = `${window.innerHeight - rect.top + 12}px`;
     element.style.transformOrigin = `${mode === 'below' ? 'top' : 'bottom'} ${align === 'end' ? 'right' : 'left'}`;
-    anchor.setAttribute('aria-expanded', 'true');
   }
+  };
+  place();
+  if (mode !== 'point') anchor.setAttribute('aria-expanded', 'true');
 
   // An outside press only closes the panel: it does not also focus, press or click what is under
   // it. Cancelling the press stops a mouse's focus and buttons; the click a touch still ends in is
@@ -63,7 +67,14 @@ export function openPopover({ anchor = null, point = null, content, label = '', 
     popover.close();
   };
   const keys = (event) => { if (event.key === 'Escape') { event.stopPropagation(); popover.close(); } };
-  const resize = () => popover.close();
+  // A phone's keyboard opening or closing changes only the height: the panel follows its anchor
+  // instead of closing. A width change (rotation, window resize) still closes it.
+  let openWidth = window.innerWidth;
+  const resize = () => {
+    if (window.innerWidth !== openWidth) { openWidth = window.innerWidth; popover.close(); return; }
+    if (mode !== 'point' && !anchor.isConnected) return;
+    place();
+  };
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('keydown', keys, true);
   window.addEventListener('resize', resize);
