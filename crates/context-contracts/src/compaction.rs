@@ -3,6 +3,8 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+#[path = "compaction/blocks.rs"]
+pub mod blocks;
 /// The external JSON owns app defaults and safety limits; Identity may override history thresholds.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -189,14 +191,18 @@ impl Config {
     /// The summary prompt for `plan` over `source` (the plan's source, or its shortened
     /// projection): a lean block prompt for a fold, the full checkpoint prompt for a merge.
     pub fn prompt_for(&self, plan: &Plan, source: &[Value]) -> Result<String> {
-        let (template, tokens) = match plan.kind {
+        let (template, tokens) = self.template(plan);
+        self.render(template, tokens, plan.summarized(source), true)
+    }
+    /// The prompt template and summary length for `plan`'s kind.
+    fn template(&self, plan: &Plan) -> (&str, usize) {
+        match plan.kind {
             PlanKind::Merge => (&self.summary_prompt, self.summary_tokens * 2),
             PlanKind::Fold if !self.block_prompt.is_empty() => {
                 (&self.block_prompt, self.summary_tokens)
             }
             PlanKind::Fold => (&self.summary_prompt, self.summary_tokens),
-        };
-        self.render(template, tokens, plan.summarized(source), true)
+        }
     }
     /// Summary-model transcript JSON without opaque reasoning. When the full outputs exceed the
     /// source limit, large tool outputs become previews, then stubs, so that one oversized tool

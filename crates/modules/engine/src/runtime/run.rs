@@ -229,7 +229,7 @@ fn context_limit_foldable(run: &Value, error: &anyhow::Error) -> bool {
 }
 
 /// Provider tokens for serialized bytes, using the call's measured ratio when known.
-fn tokens_for(bytes: usize, config: &context_compaction::Config) -> usize {
+pub(super) fn tokens_for(bytes: usize, config: &context_compaction::Config) -> usize {
     match config.bytes_per_token {
         Some(ratio) => (bytes as f64 / ratio).ceil() as usize,
         None => bytes / config.characters_per_token.max(1),
@@ -238,7 +238,7 @@ fn tokens_for(bytes: usize, config: &context_compaction::Config) -> usize {
 
 /// The output allowance a call may request: the configured budget (default 64k), capped by
 /// the model's published maximum and by the room its context window leaves after the prompt.
-fn output_allowance(
+pub(super) fn output_allowance(
     selection: &provider::ProviderSelection,
     prompt_tokens: usize,
     desired: usize,
@@ -863,6 +863,82 @@ impl<
             Ok(None)
         }
     }
+    /// Fold `summary` into the run's history and save the compacted run, or pause it when
+    /// the summary is missing or invalid. True when the history was compacted.
+    #[allow(clippy::too_many_arguments)]
+    async fn apply_fold(
+        app: &Self,
+        run: &mut Value,
+        plan: &context_compaction::Plan,
+        retention_input: Option<&[Value]>,
+        summary: Option<&str>,
+        compaction_step: &str,
+        selection: &provider::ProviderSelection,
+        id: &str,
+    ) -> Result<bool> {
+        let compacted = summary
+            .ok_or_else(|| {
+                context_assembly::Failure::new("summary_missing", "summary_validation").into()
+            })
+            .and_then(|summary| {
+                context_compaction::apply_summary(
+                    retention_input
+                        .unwrap_or(run["input"].as_array().expect("run input is an array")),
+                    plan,
+                    summary,
+                )
+                .map_err(context_assembly::compaction_error)
+            });
+        let compacted = match compacted {
+            Ok(compacted) => compacted,
+            Err(error) => {
+                run["status"] = json!("paused");
+                let (code, stage) = context_assembly::failure_code(&error);
+                run["error"] = json!(format!(
+                    "Context summary paused: {stage}/{code}; review this run"
+                ));
+                let error = run["error"].as_str().unwrap_or_default().to_owned();
+                compaction_result(run, compaction_step, json!({"error": error}));
+                if let Some(report) = app.native.validation(app.store.records(), run, code, stage) {
+                    run["latest_context_assembly"] = report;
+                }
+                app.save(run).await?;
+                return Ok(false);
+            }
+        };
+        // COMPACTION PERSISTENCE: Store::save_run below atomically saves run,
+        // event and session checkpoint under its existing ownership fences.
+        // Original interactions stay intact; continue reassembles before dispatch.
+        compaction_result(run, compaction_step, json!({"summary": summary}));
+        // Any fold done while the cache was lost is that loss's fold: no second one.
+        if run["cache_lost"]["fold"] == true {
+            run["cache_lost"]["fold"] = json!(false);
+        }
+        run["input"] = json!(compacted);
+        Self::mark_fold_cache_loss(run, selection);
+        run["tool_result_projection"]["rebase"] = json!(true);
+        run["compactions"] = json!(run["compactions"].as_u64().unwrap_or(0) + 1);
+        run["updated_at"] = json!(now());
+        run["error"] = Value::Null;
+        let segment_id = format!(
+            "{}-{}",
+            id,
+            run["compactions"]
+                .as_u64()
+                .expect("run counters are numbers")
+        );
+        app.store
+        .save_run_observed(
+            run,
+            "context_compacted",
+            &json!({"run_id":id,"source_digest":plan.source_digest,
+                "segment_id":segment_id,"source":plan.source,
+                "dropped_items":plan.drop_until,"merge":plan.kind == context_compaction::PlanKind::Merge,
+                "summary_bytes":summary.map_or(0,str::len)}),
+        )
+        .await?;
+        Ok(true)
+    }
     /// After a fold on a bridge that keeps no checkpoint session, the next call's harness
     /// session starts fresh: record the cache as lost (`fold`) so that call does the major
     /// reorder. The fold has just happened, so the loss asks for no second one.
@@ -1350,14 +1426,18 @@ impl<
                     if prompt.len() <= budget {
                         prompt
                     } else {
-                        // Shorten tool outputs to the Compaction model's window instead of
-                        // letting the provider reject the call.
+                        // Shorten tool outputs to the Compaction model's window; history that
+                        // still outgrows it is left to the fold at the ceiling, which
+                        // summarizes it in blocks.
                         let mut prompt_config = config.clone();
                         prompt_config.max_source_bytes = prompt_config.max_source_bytes.min(budget);
-                        render(&prompt_config)
+                        match render(&prompt_config)
                             .ok()
                             .filter(|fitted| fitted.len() <= budget)
-                            .unwrap_or(prompt)
+                        {
+                            Some(fitted) => fitted,
+                            None => return Ok(()),
+                        }
                     }
                 }
                 Err(_) => return Ok(()),
@@ -4263,21 +4343,29 @@ impl<
                             .prompt_for(&plan, &summary_source)
                             .or_else(|_| config.prompt_for(&plan, &plan.source))
                     };
-                    let prompt = match render(&compaction_config) {
+                    let single = match render(&compaction_config) {
+                        Ok(prompt) if prompt.len() <= budget => Some(prompt),
+                        // The Compaction prompt carries the source; shorten tool outputs to its
+                        // window first, and summarize in blocks only when that still overflows.
+                        // A prompt past the margin that the window still takes is sent as
+                        // before; blocks are only for a prompt the window would refuse.
                         Ok(prompt) => {
-                            if prompt.len() <= budget {
-                                prompt
-                            } else {
-                                // The Compaction prompt carries the source; shorten tool outputs
-                                // to its window instead of letting the provider reject it.
-                                let mut prompt_config = compaction_config.clone();
-                                prompt_config.max_source_bytes =
-                                    prompt_config.max_source_bytes.min(budget);
-                                render(&prompt_config)
-                                    .ok()
-                                    .filter(|fitted| fitted.len() <= budget)
-                                    .unwrap_or(prompt)
-                            }
+                            let mut prompt_config = compaction_config.clone();
+                            prompt_config.max_source_bytes =
+                                prompt_config.max_source_bytes.min(budget);
+                            let prompt = render(&prompt_config)
+                                .ok()
+                                .filter(|fitted| fitted.len() <= budget)
+                                .unwrap_or(prompt);
+                            validate_system_summary_input(
+                                &summary_context,
+                                &selection,
+                                &[json!({"role":"user","content":&prompt})],
+                                &summary_instructions,
+                                workflow_policy.max_context_bytes,
+                            )
+                            .is_ok()
+                            .then_some(prompt)
                         }
                         Err(_) => {
                             run["status"] = json!("paused");
@@ -4293,6 +4381,140 @@ impl<
                             app.save(&mut run).await?;
                             return Ok(());
                         }
+                    };
+                    let Some(prompt) = single else {
+                        // BLOCK COMPACTION: the history outgrows the Compaction model's window,
+                        // so it is summarized in blocks and merged; blocks every Compaction
+                        // model failed go to the running model with the same block prompts.
+                        let fold = super::block_compaction::BlockFold {
+                            plan: &plan,
+                            items: plan.summarized(&summary_source),
+                            config: &compaction_config,
+                            context: &summary_context,
+                            max_context_bytes: workflow_policy.max_context_bytes,
+                            instructions: &summary_instructions,
+                            sid: &sid,
+                        };
+                        let models = CompactionCall::backups(&run, X::default_model());
+                        let running = match CompactionCall::running(&run, X::default_model()) {
+                            Ok(value) => value,
+                            Err(error) => {
+                                run["status"] = json!("paused");
+                                run["error"] = json!(error.to_string());
+                                app.save(&mut run).await?;
+                                return Ok(());
+                            }
+                        };
+                        let compaction_step = format!(
+                            "compaction:{}:{}",
+                            run["compactions"].as_u64().unwrap_or(0) + 1,
+                            uuid::Uuid::new_v4()
+                        );
+                        run["phase"] = json!("compacting");
+                        let cache_lost = (fold_reason == "cache_lost")
+                            .then(|| run["cache_lost"]["reason"].clone());
+                        compaction_activity(
+                            &mut run,
+                            format!("{compaction_step}:call"),
+                            json!({"type":"compaction_call","model":selection.model,
+                                "input_bytes":summary_source.iter().map(|item| item.to_string().len()).sum::<usize>(),
+                                "reason":fold_reason,"mode":"hard_limit","summarizer":"compaction",
+                                "fork":false,"cache_lost":cache_lost,"blocked":true}),
+                        );
+                        app.save(&mut run).await?;
+                        drop(_guard);
+                        let outcome =
+                            Self::block_fold(&app, &fold, &models, &running, &cancel).await;
+                        let _guard = app.handles.gate.lock().await;
+                        let mut run = app.run(&id).await?;
+                        if run["generation"] != generation || status(&run) != "running" {
+                            return Ok(());
+                        }
+                        if app.shutoff().await? || cancel.is_cancelled() {
+                            if Self::preserve_restart_interruption(&app, &mut run).await? {
+                                return Ok(());
+                            }
+                            compaction_result(
+                                &mut run,
+                                &compaction_step,
+                                json!({"error": "Context summary interrupted"}),
+                            );
+                            run["status"] = json!("stopped");
+                            run["error"] = json!("Context summary interrupted");
+                            app.save(&mut run).await?;
+                            return Ok(());
+                        }
+                        let (attempts, summary) = match outcome {
+                            Ok(value) => value,
+                            Err(error) => (Vec::new(), {
+                                run["error"] = json!(error.to_string());
+                                None
+                            }),
+                        };
+                        // One call and one result row per block call, with its position.
+                        for (index, attempt) in attempts.iter().enumerate() {
+                            let step = format!("{compaction_step}-{}", index + 1);
+                            let mut call = json!({"type":"compaction_call","model":attempt.model,
+                                "input_bytes":attempt.input_bytes,"reason":fold_reason,
+                                "mode":"hard_limit","summarizer":"compaction","fork":false});
+                            for (key, value) in attempt.label.as_object().into_iter().flatten() {
+                                call[key] = value.clone();
+                            }
+                            compaction_activity(&mut run, format!("{step}:call"), call);
+                            match &attempt.response {
+                                Ok(value) => {
+                                    X::record_usage(&mut run, value);
+                                    record_compaction_usage(
+                                        &mut run,
+                                        &attempt.entry_id,
+                                        &attempt.model,
+                                    );
+                                    compaction_result(
+                                        &mut run,
+                                        &step,
+                                        json!({"summary": attempt.summary}),
+                                    );
+                                }
+                                Err(error) => {
+                                    compaction_result(&mut run, &step, json!({"error": error}));
+                                }
+                            }
+                        }
+                        if attempts.iter().any(|attempt| attempt.response.is_ok()) {
+                            Self::ledger_turn(&app, &access, &run).await;
+                        }
+                        if summary.is_none() {
+                            let cause = run["error"]
+                                .as_str()
+                                .unwrap_or("every block summary failed")
+                                .to_owned();
+                            compaction_result(&mut run, &compaction_step, json!({"error": cause}));
+                            run["status"] = json!("paused");
+                            run["error"] = json!(format!(
+                                "{}: the Compaction model, its backups and the running model \
+                                 could not summarize this chat's history ({cause}). Resume to \
+                                 try again",
+                                super::failure::COMPACTION_FAILED
+                            ));
+                            app.save(&mut run).await?;
+                            return Ok(());
+                        }
+                        if Self::apply_fold(
+                            &app,
+                            &mut run,
+                            &plan,
+                            retention_input.as_deref(),
+                            summary.as_deref(),
+                            &compaction_step,
+                            &selection,
+                            &id,
+                        )
+                        .await?
+                        {
+                            context_accounting.reset();
+                            continue;
+                        }
+                        return Ok(());
                     };
                     // Validate the exact summary envelope against Compaction, including on a backup
                     // retry.
@@ -4616,75 +4838,22 @@ impl<
                                 .join("")
                         })
                     });
-                    let compacted = summary
-                        .as_deref()
-                        .ok_or_else(|| {
-                            context_assembly::Failure::new("summary_missing", "summary_validation")
-                                .into()
-                        })
-                        .and_then(|summary| {
-                            context_compaction::apply_summary(
-                                retention_input.as_deref().unwrap_or(
-                                    run["input"].as_array().expect("run input is an array"),
-                                ),
-                                &plan,
-                                summary,
-                            )
-                            .map_err(context_assembly::compaction_error)
-                        });
-                    let compacted = match compacted {
-                        Ok(compacted) => compacted,
-                        Err(error) => {
-                            run["status"] = json!("paused");
-                            let (code, stage) = context_assembly::failure_code(&error);
-                            run["error"] = json!(format!(
-                                "Context summary paused: {stage}/{code}; review this run"
-                            ));
-                            let error = run["error"].as_str().unwrap_or_default().to_owned();
-                            compaction_result(&mut run, &compaction_step, json!({"error": error}));
-                            if let Some(report) =
-                                app.native
-                                    .validation(app.store.records(), &run, code, stage)
-                            {
-                                run["latest_context_assembly"] = report;
-                            }
-                            app.save(&mut run).await?;
-                            return Ok(());
-                        }
-                    };
-                    // COMPACTION PERSISTENCE: Store::save_run below atomically saves run,
-                    // event and session checkpoint under its existing ownership fences.
-                    // Original interactions stay intact; continue reassembles before dispatch.
-                    compaction_result(&mut run, &compaction_step, json!({"summary": summary}));
-                    // Any fold done while the cache was lost is that loss's fold: no second one.
-                    if run["cache_lost"]["fold"] == true {
-                        run["cache_lost"]["fold"] = json!(false);
-                    }
-                    run["input"] = json!(compacted);
-                    Self::mark_fold_cache_loss(&mut run, &selection);
-                    run["tool_result_projection"]["rebase"] = json!(true);
-                    context_accounting.reset();
-                    run["compactions"] = json!(run["compactions"].as_u64().unwrap_or(0) + 1);
-                    run["updated_at"] = json!(now());
-                    run["error"] = Value::Null;
-                    let segment_id = format!(
-                        "{}-{}",
-                        id,
-                        run["compactions"]
-                            .as_u64()
-                            .expect("run counters are numbers")
-                    );
-                    app.store
-                    .save_run_observed(
+                    if Self::apply_fold(
+                        &app,
                         &mut run,
-                        "context_compacted",
-                        &json!({"run_id":id,"source_digest":plan.source_digest,
-                            "segment_id":segment_id,"source":plan.source,
-                            "dropped_items":plan.drop_until,"merge":plan.kind == context_compaction::PlanKind::Merge,
-                            "summary_bytes":summary.as_deref().map_or(0,str::len)}),
+                        &plan,
+                        retention_input.as_deref(),
+                        summary.as_deref(),
+                        &compaction_step,
+                        &selection,
+                        &id,
                     )
-                    .await?;
-                    continue;
+                    .await?
+                    {
+                        context_accounting.reset();
+                        continue;
+                    }
+                    return Ok(());
                 }
                 let context_assembly::Prepared::Ready(envelope) = assembled else {
                     unreachable!("compaction path continues before model dispatch")
@@ -5948,6 +6117,58 @@ impl CompactionCall {
             effort,
         })
     }
+
+    /// This call as a block-fold model.
+    fn block_model(self) -> super::block_compaction::BlockModel {
+        super::block_compaction::BlockModel {
+            run: self.run,
+            selection: self.selection,
+            entry_id: self.entry_id,
+            effort: self.effort,
+        }
+    }
+
+    /// The Compaction model at the run's cursor and every backup after it, in order.
+    fn backups(run: &Value, default_model: &str) -> Vec<super::block_compaction::BlockModel> {
+        let start = run["compaction_failover_state"]["candidate_index"]
+            .as_u64()
+            .unwrap_or(0) as usize;
+        let count = run["compaction_selection_plan"]["candidates"]
+            .as_array()
+            .map_or(0, Vec::len);
+        (start..count.max(start + 1))
+            .filter_map(|index| {
+                let mut view = run.clone();
+                view["compaction_failover_state"]["candidate_index"] = json!(index);
+                Self::of(&view, default_model).ok().map(Self::block_model)
+            })
+            .collect()
+    }
+
+    /// The running model, at the chat's own cursor, as a dedicated summary model: it gets
+    /// the same block prompts, never the chat's in-cache self-summary request.
+    fn running(run: &Value, default_model: &str) -> Result<super::block_compaction::BlockModel> {
+        let selection =
+            provider::ProviderSelection::parse(&run["provider_selection"], default_model)?;
+        let index = run["failover_state"]["candidate_index"]
+            .as_u64()
+            .unwrap_or(0) as usize;
+        let candidate = &run["selection_plan"]["candidates"][index];
+        let effort = webagent_models::providers::supported(
+            selection.provider,
+            &selection.model,
+            candidate["default_effort"].as_str(),
+        );
+        Ok(super::block_compaction::BlockModel {
+            run: run.clone(),
+            entry_id: candidate["entry_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            selection,
+            effort,
+        })
+    }
 }
 
 /// Count a compaction call's usage, just recorded as the run's latest, under the model that
@@ -6103,7 +6324,7 @@ fn reply_trailer(
 /// A summary call that outlived `summary_timeout_seconds`. It is a temporary failure that
 /// sent no effect, so a hard-limit fold retries it like an unanswered model call and a
 /// background summary fails without stopping the run.
-fn summary_timed_out(seconds: u64) -> anyhow::Error {
+pub(super) fn summary_timed_out(seconds: u64) -> anyhow::Error {
     crate::provider::typed_failure(
         webagent_models::model_selection::FailureKind::Transient,
         false,

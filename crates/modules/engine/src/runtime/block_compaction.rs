@@ -1,0 +1,423 @@
+//! Block compaction for the dedicated-Compaction fold: when the history to fold does not fit
+//! the Compaction model's window, summarize it in blocks (concurrently), merge the block
+//! summaries, and fall back to the running model for blocks every Compaction model failed.
+//! The splitting is pure (`context_compaction::blocks`); this file owns only the calls.
+use super::failure::response_start;
+use super::ports::*;
+use super::{background_compaction, config, models::ModelRecords, Runtime};
+use crate::context::abilities::Catalog;
+use crate::ports::{AdmissionEffects, ChatEffects, NotificationEffects, ToolJournal, UsageEffects};
+use crate::{context_compaction, provider};
+use anyhow::{anyhow, Result};
+use context_compaction::blocks::{self, Block};
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+/// Block summaries in flight at once for one fold.
+const CONCURRENT_BLOCKS: usize = 4;
+
+/// One model a blocked fold may call: a Compaction candidate, or the running model.
+#[derive(Clone)]
+pub(super) struct BlockModel {
+    /// The run view its credentials and authorization are checked against.
+    pub run: Value,
+    pub selection: provider::ProviderSelection,
+    pub entry_id: String,
+    pub effort: Option<String>,
+}
+
+/// One summary call of a blocked fold, kept for the run's activity rows and usage.
+pub(super) struct BlockAttempt {
+    pub model: String,
+    pub entry_id: String,
+    /// Position fields for the chat's row: `block`/`blocks`, or `merge`.
+    pub label: Value,
+    pub input_bytes: usize,
+    pub response: Result<Value, String>,
+    pub summary: Option<String>,
+}
+
+/// What the fold needs to size and render its blocks.
+pub(super) struct BlockFold<'a> {
+    pub plan: &'a context_compaction::Plan,
+    /// The summarized items (after the plan's leading blocks), with restored outputs.
+    pub items: &'a [Value],
+    pub config: &'a context_compaction::Config,
+    pub context: &'a config::Context,
+    pub max_context_bytes: usize,
+    pub instructions: &'a str,
+    pub sid: &'a str,
+}
+
+impl BlockFold<'_> {
+    /// Prompt bytes `selection` can take: its ceiling less instructions, the summary
+    /// output and a margin, as the single-call path computes it.
+    pub fn budget(&self, selection: &provider::ProviderSelection) -> Result<usize> {
+        let ceiling = self.context.ceiling(selection)?.min(self.max_context_bytes);
+        Ok(ceiling
+            .saturating_sub(self.instructions.len())
+            .saturating_sub(self.config.token_bytes(self.config.summary_tokens))
+            .saturating_sub(8_192)
+            .saturating_mul(85)
+            / 100)
+    }
+
+    /// Source bytes one block may hold for `selection`: its budget less the prompt framing.
+    fn source_budget(&self, selection: &provider::ProviderSelection) -> Result<usize> {
+        let empty = Block {
+            start: 0,
+            end: 0,
+            items: Vec::new(),
+        };
+        let framing = self.config.block_prompt_for(self.plan, &empty, 0, 1)?.len() + 64;
+        Ok(self.budget(selection)?.saturating_sub(framing).max(1_024))
+    }
+
+    /// Call ids of critical tool calls in the items: their steps are never trimmed.
+    fn critical_calls(&self) -> HashSet<String> {
+        self.items
+            .iter()
+            .filter(|item| item["type"] == "function_call")
+            .filter(|item| {
+                item["name"]
+                    .as_str()
+                    .and_then(webagent_abilities::tool_definitions::get)
+                    .is_some_and(|tool| tool.critical)
+            })
+            .filter_map(|item| item["call_id"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    fn split(&self, items: &[Value], budget: usize) -> Result<Vec<Block>> {
+        let critical = self.critical_calls();
+        blocks::split(items, budget, |item| {
+            item["call_id"]
+                .as_str()
+                .is_some_and(|id| critical.contains(id))
+        })
+    }
+}
+
+/// A block's place in the joined result: the items it covers and its summary, if any.
+struct Piece {
+    start: usize,
+    end: usize,
+    summary: Option<String>,
+}
+
+/// Consecutive failed pieces joined into spans of item ranges.
+fn failed_spans(pieces: &[Piece]) -> Vec<(usize, usize)> {
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for piece in pieces.iter().filter(|piece| piece.summary.is_none()) {
+        match spans.last_mut() {
+            Some(span) if span.1 == piece.start => span.1 = piece.end,
+            _ => spans.push((piece.start, piece.end)),
+        }
+    }
+    spans
+}
+
+/// Replace each failed span with the running model's block summaries, in order; `None`
+/// when any of those failed too.
+fn join_pieces(
+    pieces: Vec<Piece>,
+    spans: Vec<(usize, Vec<Option<String>>)>,
+) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    let mut spans = spans.into_iter().peekable();
+    for piece in pieces {
+        match piece.summary {
+            Some(summary) => out.push(summary),
+            None => {
+                // A span's summaries go in at its first failed piece.
+                if spans.peek().is_some_and(|(start, _)| *start == piece.start) {
+                    let (_, summaries) = spans.next()?;
+                    for summary in summaries {
+                        out.push(summary?);
+                    }
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+impl<
+        S: ScopedStorage
+            + ModelRecords
+            + ToolJournal
+            + ChatEffects
+            + AdmissionEffects
+            + NotificationEffects
+            + UsageEffects
+            + RunObservation
+            + RunPresentation,
+        C: config::SchemaCatalog,
+        B: Catalog,
+        A: super::actions::Actions<S> + Clone + PartialEq,
+        H: ChatAuthority<S>,
+        M: ModuleBindings<S>,
+        X: AgentPolicy<S>
+            + NativePolicy
+            + CredentialBindings<S>
+            + SkillSources<S>
+            + PromptSlots<S>
+            + MainGuidance<S>
+            + ModelDiagnostics<S>
+            + InstallationAccess<S>
+            + ContextDiagnostics<S>
+            + ProviderUsage
+            + StartupPolicy<S>
+            + FollowupQueue<S>
+            + super::native::NativeDispatch<S, C, B, H::Binding>,
+    > Runtime<S, C, B, A, H, M, X>
+{
+    /// The blocked fold of `fold`'s items: blocks on the Compaction models in order, failed
+    /// blocks re-blocked to the running model, then the merge. Returns every call made and
+    /// the summary, `None` when the running model failed too.
+    pub(super) async fn block_fold(
+        app: &Self,
+        fold: &BlockFold<'_>,
+        compaction: &[BlockModel],
+        running: &BlockModel,
+        cancel: &CancellationToken,
+    ) -> Result<(Vec<BlockAttempt>, Option<String>)> {
+        let first = compaction
+            .first()
+            .ok_or_else(|| anyhow!("No Compaction model"))?;
+        let blocks = fold.split(fold.items, fold.source_budget(&first.selection)?)?;
+        let (mut attempts, pieces) =
+            Self::summarize_blocks(app, fold, &blocks, compaction, cancel).await?;
+        // Failed blocks go to the running model as one span per run of failures, re-blocked
+        // to its own (usually larger) window.
+        let running_budget = fold.source_budget(&running.selection)?;
+        let mut spans = Vec::new();
+        for (start, end) in failed_spans(&pieces) {
+            let blocks = fold.split(&fold.items[start..end], running_budget)?;
+            let blocks: Vec<Block> = blocks
+                .into_iter()
+                .map(|mut block| {
+                    block.start += start;
+                    block.end += start;
+                    block
+                })
+                .collect();
+            let (more, done) =
+                Self::summarize_blocks(app, fold, &blocks, std::slice::from_ref(running), cancel)
+                    .await?;
+            attempts.extend(more);
+            spans.push((start, done.into_iter().map(|piece| piece.summary).collect()));
+        }
+        let Some(mut summaries) = join_pieces(pieces, spans) else {
+            return Ok((attempts, None));
+        };
+        if summaries.len() == 1 {
+            return Ok((attempts, summaries.pop()));
+        }
+        // Merge in order: the Compaction models, then the running model; a merged summary
+        // still over the target is merged (shortened) again, a bounded number of times.
+        let mut merge_models: Vec<&BlockModel> = compaction.iter().collect();
+        merge_models.push(running);
+        let mut merged = None;
+        for round in 0..blocks::MAX_MERGE_ROUNDS {
+            let prompt = fold.config.merge_prompt(&summaries);
+            let label = json!({"merge": round + 1, "parts": summaries.len()});
+            let (more, result) =
+                Self::try_models(app, fold, &merge_models, prompt, label, cancel).await;
+            attempts.extend(more);
+            let Some(result) = result else {
+                return Ok((attempts, None));
+            };
+            let fits = result.len() <= fold.config.max_summary_bytes;
+            summaries = vec![result.clone()];
+            merged = Some(result);
+            if fits {
+                break;
+            }
+        }
+        Ok((attempts, merged))
+    }
+
+    /// Summarize `blocks` concurrently, each on `models` in order until one succeeds.
+    async fn summarize_blocks(
+        app: &Self,
+        fold: &BlockFold<'_>,
+        blocks: &[Block],
+        models: &[BlockModel],
+        cancel: &CancellationToken,
+    ) -> Result<(Vec<BlockAttempt>, Vec<Piece>)> {
+        let count = blocks.len();
+        let models: Vec<&BlockModel> = models.iter().collect();
+        let prompts = blocks
+            .iter()
+            .enumerate()
+            .map(|(index, block)| fold.config.block_prompt_for(fold.plan, block, index, count))
+            .collect::<Result<Vec<_>>>()?;
+        let results: Vec<_> =
+            futures_util::stream::iter(prompts.into_iter().enumerate().map(|(index, prompt)| {
+                let label = json!({"block": index + 1, "blocks": count});
+                Self::try_models(app, fold, &models, prompt, label, cancel)
+            }))
+            .buffered(CONCURRENT_BLOCKS)
+            .collect()
+            .await;
+        let mut attempts = Vec::new();
+        let mut pieces = Vec::new();
+        for (block, (more, summary)) in blocks.iter().zip(results) {
+            attempts.extend(more);
+            pieces.push(Piece {
+                start: block.start,
+                end: block.end,
+                summary,
+            });
+        }
+        Ok((attempts, pieces))
+    }
+
+    /// `prompt` on each of `models` in order until one returns a summary.
+    async fn try_models(
+        app: &Self,
+        fold: &BlockFold<'_>,
+        models: &[&BlockModel],
+        prompt: String,
+        label: Value,
+        cancel: &CancellationToken,
+    ) -> (Vec<BlockAttempt>, Option<String>) {
+        let mut attempts = Vec::new();
+        for model in models {
+            if cancel.is_cancelled() {
+                break;
+            }
+            let response = Self::block_call(app, fold, model, &prompt, cancel).await;
+            let summary = response
+                .as_ref()
+                .ok()
+                .and_then(background_compaction::summary_text)
+                .filter(|text| !text.trim().is_empty());
+            let response = match (response, &summary) {
+                (Ok(value), Some(_)) => Ok(value),
+                (Ok(_), None) => Err("The summary was empty or called a tool".to_owned()),
+                (Err(error), _) => Err(error.to_string()),
+            };
+            attempts.push(BlockAttempt {
+                model: model.selection.model.clone(),
+                entry_id: model.entry_id.clone(),
+                label: label.clone(),
+                input_bytes: prompt.len(),
+                response,
+                summary: summary.clone(),
+            });
+            if summary.is_some() {
+                return (attempts, summary);
+            }
+        }
+        (attempts, None)
+    }
+
+    /// One summary call on `model`, with the same authorization, credentials, output cap
+    /// and time limit as the single-call fold.
+    async fn block_call(
+        app: &Self,
+        fold: &BlockFold<'_>,
+        model: &BlockModel,
+        prompt: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Value> {
+        if !app.run_model_authorized(&model.run).await {
+            return Err(anyhow!("Access changed before model dispatch"));
+        }
+        let config = fold.config;
+        let summary_output = (config.max_summary_bytes / 4).clamp(1_024, 65_536);
+        let cap = super::run::output_allowance(
+            &model.selection,
+            super::run::tokens_for(prompt.len(), config),
+            summary_output,
+        );
+        let input = vec![json!({"role":"user","content":prompt})];
+        let time_limit = config.summary_timeout_seconds;
+        tokio::time::timeout(Duration::from_secs(time_limit), async {
+            let prepared = provider::CallDraft::new(
+                &model.selection,
+                input,
+                Vec::new(),
+                fold.sid,
+                fold.instructions,
+            )
+            .with_reasoning_effort(model.effort.as_deref())
+            .with_output_cap(Some(cap))
+            .prepare(
+                crate::ports::AgentMetadata::root(app.store.records()),
+                cancel,
+            )
+            .await?;
+            let tokens = app.tokens_for(&model.selection, &model.run).await?;
+            let ready = prepared
+                .bind_credentials(&tokens, cancel)?
+                .with_response_start(response_start(&model.run));
+            let (sender, mut receiver) = tokio::sync::mpsc::channel::<String>(32);
+            let drain = tokio::spawn(async move { while receiver.recv().await.is_some() {} });
+            let response = app.provider.dispatch(ready, sender, cancel.clone()).await;
+            let _ = drain.await;
+            response
+        })
+        .await
+        .unwrap_or_else(|_| Err(super::run::summary_timed_out(time_limit)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn piece(start: usize, end: usize, summary: Option<&str>) -> Piece {
+        Piece {
+            start,
+            end,
+            summary: summary.map(str::to_owned),
+        }
+    }
+
+    /// Consecutive failed blocks join into one span; successes split spans.
+    #[test]
+    fn consecutive_failures_join_into_spans() {
+        let pieces = vec![
+            piece(0, 3, Some("a")),
+            piece(3, 5, None),
+            piece(5, 9, None),
+            piece(9, 12, Some("b")),
+            piece(12, 14, None),
+        ];
+        assert_eq!(failed_spans(&pieces), vec![(3, 9), (12, 14)]);
+    }
+
+    /// Successful blocks are kept and the running model's span summaries go in their place.
+    #[test]
+    fn partial_failure_keeps_successes_in_order() {
+        let pieces = vec![
+            piece(0, 3, Some("a")),
+            piece(3, 5, None),
+            piece(5, 9, None),
+            piece(9, 12, Some("d")),
+        ];
+        let spans = vec![(3, vec![Some("b".to_owned()), Some("c".to_owned())])];
+        assert_eq!(
+            join_pieces(pieces, spans),
+            Some(vec!["a".into(), "b".into(), "c".into(), "d".into()])
+        );
+    }
+
+    /// Every block failed: the running model's re-blocked summaries are the whole result,
+    /// and a failure there fails the fold.
+    #[test]
+    fn total_failure_uses_running_model_or_fails() {
+        let pieces = || vec![piece(0, 4, None), piece(4, 8, None)];
+        assert_eq!(failed_spans(&pieces()), vec![(0, 8)]);
+        let ok = vec![(0, vec![Some("all".to_owned())])];
+        assert_eq!(join_pieces(pieces(), ok), Some(vec!["all".into()]));
+        let failed = vec![(0, vec![Some("x".to_owned()), None])];
+        assert_eq!(join_pieces(pieces(), failed), None);
+    }
+}
