@@ -178,4 +178,27 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 - **Pitfalls:** item 1 proposes naming the app address in guidance; that must not by itself make the
   address openable. Do not weaken the page list in `browser-pages.json`.
 
+## 9. The agent browser cannot check the chat at phone width
+
+- **Status:** open
+- **Category:** verification gap
+- **Symptom:** most use is on phones, but the agent browser cannot show the chat panel at
+  phone width. `tab=chat` is refused (it is not in `config/browser/browser-pages.json`), and on
+  `tab=session-metrics` at a 390 px viewport the chat composer is not rendered. Chat UI
+  changes can therefore only be checked at desktop width (the panel is a fixed 288 px there),
+  or not at all.
+- **Evidence:** 2026-12-09, context-summary panel work. The s5 checks ran at 1280×900 only.
+  Releases `1cd851c5`, `c7956ed5`, `4db1220f` and `2069e9b0` shipped with no browser check and
+  wait on the user's phone.
+- **Proposed fix:** allow a read-only chat view for the agent browser (for example
+  `tab=chat` scoped to the current conversation or to the `test_login` account) in
+  `browser-pages.json`, and document the phone address in the guidance. Alternative: a
+  components-gallery page that renders chat controls standalone (see
+  `stale-base-and-closed-gallery`).
+- **Acceptance:** at the `phone` preset, an agent opens the chat, opens Chat options →
+  Context, and measures `.context-panel-foot`.
+- **Release lane:** live file (`browser-pages.json`) plus guidance; the route check is in browser ability source if needed.
+- **Pitfalls:** this must respect item 8 (allowed or approved addresses only) and must never
+  expose other users' conversations.
+
 Back to the [improvements list](README.md).

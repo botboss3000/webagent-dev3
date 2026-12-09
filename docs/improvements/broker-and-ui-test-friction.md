@@ -406,4 +406,81 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
   archive `broker-release-reporting`); this is about the `status`/`review` result an
   agent reads later, not about adding data to the notice.
 
+## 21. A waiver refused after a failed release does not say the task closed
+
+- **Status:** open
+- **Category:** misleading results
+- **Symptom:** after a release failed, `build_work ui_waivers` was refused with
+  "Open isolated task required". It did not say that the failed release had closed the
+  task, or that `reopen` comes next.
+- **Evidence:** 2026-12-09, task `context-bar-used-only`: release `07d8c221` failed (only
+  `web/shell/shell.browser.test.mjs:938`). The waiver call `call_dcd41afa` (with
+  `broker_id`) was refused this way. An earlier `call_cfea1ebd` with `task_id` was refused
+  as missing_argument, which also did not say that `ui_waivers` takes `broker_id`.
+- **Root cause:** the open-task guard is shared by every action and reports no state.
+- **Code locations:** `build-service/` open-task guard behind `ui_waivers`, plus the `tool.json` hints for `build_work`.
+- **Proposed fix:** when the task is closed by a failed release, return
+  `state: closed_after_failed_release`, the failed job id, and a ready `reopen` call with its
+  `expected_revision` and `expected_epoch` (see item 22). Alternative: let `ui_waivers` on a
+  task closed by a failed release reopen it implicitly.
+- **Acceptance:** a waiver on a closed failed task returns the closed state and a `reopen` call that works as given.
+- **Release lane:** broker (`build-service/` with tests).
+- **Pitfalls:** never reopen a task that was released successfully.
+
+## 22. The release failure notice and the `reopen` refusal omit the reopen values
+
+- **Status:** open (extends item 12)
+- **Category:** workflow friction
+- **Symptom:** `reopen` needs `expected_revision` and `expected_epoch`. Neither the failure
+  notice nor the refusal gave them, so the agent had to call `status` first.
+- **Evidence:** 2026-12-09, `context-bar-used-only`: the first `reopen` was refused for a
+  missing revision and epoch. It worked with revision 4 and epoch 1, read from `status`.
+- **Proposed fix:** the release-failed notice ends with the exact `reopen` call (broker_id,
+  revision, epoch), and the refusal names the missing fields and their current values.
+- **Acceptance:** after a failed release, the notice's `reopen` call succeeds unchanged.
+- **Release lane:** broker.
+- **Pitfalls:** the values must be read when the notice is sent; never cache them.
+
+## 23. Item 19's duplicate guard seen again (2026-12-09)
+
+- **Status:** open (evidence for item 19)
+- **Evidence:** the waiver retry after `reopen` was held as possible_duplicate of
+  `call_dcd41afa`, a call that had already been refused ("Open isolated task required"). It
+  ran only with `_repeat_of`. A call refused with no effect should not count as an earlier
+  write for the repeat guard. The fix and acceptance are in item 19.
+
+## 24. Known unrelated test failures must be waived again for every task
+
+- **Status:** open
+- **Category:** workflow friction, token waste
+- **Symptom:** the same failing test (`shell-edge-swipe-test`) had to be waived and
+  re-approved by the user on four tasks in one session. Each time cost a failed release or
+  a pre-set waiver, plus a user turn.
+- **Evidence:** 2026-12-09 releases `54a8a751`, `c7956ed5`, `4db1220f`, `2069e9b0`, all
+  with the same waiver text for `web/shell/shell.browser.test.mjs::phone edge swipes ...`.
+- **Proposed fix:** an administrator-managed list of known failures (test id, linked spec,
+  expiry date). Releases whose change does not touch that test's files report it as
+  "known failure, not blocking" instead of failing. Alternative: a session-scoped waiver
+  that the user approves once.
+- **Acceptance:** with the swipe test on the list, an unrelated web release passes and its
+  report names the known failure. A release that edits `web/shell/` still fails on it.
+- **Release lane:** broker.
+- **Pitfalls:** the list needs an expiry and a spec link, so a waiver never becomes a
+  permanent silent skip; agents must not be able to add entries themselves.
+
+## 25. UI tests first run at release time
+
+- **Status:** open
+- **Category:** workflow friction
+- **Symptom:** small UI tasks went straight to `finish`, so the first UI test run was
+  the release. A failure then closed the task (items 21–22) instead of failing a cheap check.
+- **Evidence:** 2026-12-09, `context-bar-used-only` release `07d8c221`.
+- **Proposed fix:** guidance plus a `finish` hint: when no `check ui_test` has passed on the
+  current digest, `finish` says so and suggests the check. Alternative: a failed UI stage of a
+  release leaves the task open.
+- **Acceptance:** `finish` without a passing ui_test check on the digest returns the advice
+  (and still runs if confirmed); or a UI-stage failure leaves the task open.
+- **Release lane:** broker plus `codebase_admin` guidance.
+- **Pitfalls:** do not make the check mandatory for docs-only tasks.
+
 Back to the [improvements list](README.md).
