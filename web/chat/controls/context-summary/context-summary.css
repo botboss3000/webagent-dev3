@@ -34,6 +34,28 @@
 .context-panel-foot[hidden] { display: none; }
 .context-panel-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; }
 .context-panel-body:empty { display: none; }
+/* The scrolling body's frame: it fades the body's top or bottom edge with an alpha mask (never a
+   painted colour) and shows a chevron there while more content lies past that edge. */
+.context-panel-scroll { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.context-panel-scroll:has(> .context-panel-body:empty) { display: none; }
+.context-panel-scroll.can-scroll-down .context-panel-body {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent 100%);
+          mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent 100%); }
+.context-panel-scroll.can-scroll-up .context-panel-body {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 32px);
+          mask-image: linear-gradient(to bottom, transparent 0, #000 32px); }
+.context-panel-scroll.can-scroll-up.can-scroll-down .context-panel-body {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 32px, #000 calc(100% - 32px), transparent 100%);
+          mask-image: linear-gradient(to bottom, transparent 0, #000 32px, #000 calc(100% - 32px), transparent 100%); }
+.context-scroll-chev { position: absolute; left: 50%; width: 32px; height: 24px; margin-left: -16px; display: none; place-items: center; padding: 0;
+  background: none; border: none; color: var(--fg-2); cursor: pointer; z-index: 2; -webkit-tap-highlight-color: transparent; transition: color 0.15s; }
+.context-scroll-chev:hover { color: var(--fg-1); }
+.context-scroll-chev svg { display: block; }
+.context-scroll-chev.is-up { top: 0; }
+.context-scroll-chev.is-up svg { transform: rotate(-90deg); }
+.context-scroll-chev.is-down { bottom: 0; }
+.context-scroll-chev.is-down svg { transform: rotate(90deg); }
+.can-scroll-up > .context-scroll-chev.is-up, .can-scroll-down > .context-scroll-chev.is-down { display: grid; }
 .context-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--fg-2); }
 .context-panel-title { font-size: var(--font-body); font-weight: 600; color: var(--fg-1); }
 .context-panel-limits { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere; }

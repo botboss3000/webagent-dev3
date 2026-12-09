@@ -334,6 +334,35 @@ function noteButton(context, foot, action) {
   return form;
 }
 
+/* Wraps the scrolling body with top and bottom edge fades and chevrons shown only while more
+   content lies past that edge; a chevron tap scrolls most of a page that way. */
+function scrollEdges(content) {
+  const box = document.createElement('div');
+  box.className = 'context-panel-scroll';
+  const chevron = (side) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `context-scroll-chev is-${side}`;
+    button.setAttribute('aria-label', side === 'up' ? 'Scroll up' : 'Scroll down');
+    button.innerHTML = icon('chevron', 18);
+    button.addEventListener('click', () => {
+      const step = Math.max(40, content.clientHeight * 0.8);
+      content.scrollBy({ top: side === 'up' ? -step : step, behavior: 'smooth' });
+    });
+    return button;
+  };
+  box.append(content, chevron('up'), chevron('down'));
+  const update = () => {
+    const rest = content.scrollHeight - content.clientHeight - content.scrollTop;
+    box.classList.toggle('can-scroll-up', content.scrollTop > 1);
+    box.classList.toggle('can-scroll-down', rest > 1);
+  };
+  content.addEventListener('scroll', update, { passive: true });
+  new ResizeObserver(update).observe(content);
+  new MutationObserver(update).observe(content, { childList: true, subtree: true });
+  return box;
+}
+
 /** The detail view: a pinned header with the bar, the scrolling legend and a pinned Compact now footer. */
 function contextView(context, usage) {
   const wrap = document.createElement('section');
@@ -351,7 +380,7 @@ function contextView(context, usage) {
   action.textContent = 'Compact now';
   action.addEventListener('click', () => void compactNow(context, action));
   foot.append(noteButton(context, foot, action), action);
-  wrap.append(top, content, foot);
+  wrap.append(top, scrollEdges(content), foot);
   void fill(top, content, foot, usage);
   return wrap;
 }
