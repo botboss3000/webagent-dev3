@@ -44,6 +44,20 @@ export const components = [
     js: 'popover/popover.js',
   },
   {
+    id: 'tooltip',
+    title: 'Tooltip',
+    summary: 'The circled "?" help badge beside a label: hover previews its bubble, a click or tap pins it, Escape or an outside press closes it.',
+    css: 'tooltip/tooltip.css',
+    js: 'tooltip/tooltip.js',
+  },
+  {
+    id: 'detail-stats',
+    title: 'Detail stats',
+    summary: 'Compact "Label: value" lines; an underlined value is editable in place (number or list), saving on Enter or blur.',
+    css: 'detail-stats/detail-stats.css',
+    js: 'detail-stats/detail-stats.js',
+  },
+  {
     id: 'session-menu',
     title: 'Session menu',
     summary: 'The session options (pin, rename, flag, archive, ids) in a popover, opened by right-click or long-press on a row.',

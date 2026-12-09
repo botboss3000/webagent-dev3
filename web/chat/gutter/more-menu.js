@@ -21,10 +21,16 @@ export function contextTokens(bytes, run) {
   return Math.round(bytes / (controls.bytes_per_token || controls.characters_per_token || 4));
 }
 
+/** The model's ceiling in tokens: the most one call may hold (it stands in for the model's
+ * context window), else the measured request limit. */
+export function contextCeiling(run) {
+  return run?.context_controls?.context_tokens || contextTokens(run?.context_summary?.max_bytes || 0, run);
+}
+
 function valueFor(name, { run, message }) {
   const context = run?.context_summary;
   const usage = run?.usage;
-  if (name === 'context') return context ? `${contextTokens(context.envelope_bytes, run).toLocaleString()} / ${contextTokens(context.max_bytes, run).toLocaleString()} tokens` : 'Not measured';
+  if (name === 'context') return context ? `${contextTokens(context.envelope_bytes, run).toLocaleString()} / ${contextCeiling(run).toLocaleString()} tokens` : 'Not measured';
   if (name === 'cost') return usage && !usage.unknown_cost_calls ? `$${Number(usage.known_cost_usd || 0).toFixed(4)}` : 'Not reported';
   if (name === 'model') return run?.model?.model || 'Not recorded';
   if (name === 'message_id') return `${String(message.id).slice(0, 12)}…`;

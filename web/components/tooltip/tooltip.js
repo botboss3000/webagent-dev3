@@ -1,6 +1,6 @@
 'use strict';
 
-// ── Shared field-help "?" badge + floating bubble ────────────────────────────
+// ── Tooltip: the shared "?" help badge + floating bubble ─────────────────────
 //
 // A small circled "?" beside a label. CLICK / TAP opens a real help bubble; a
 // mouse hover also previews it. One shared floating bubble is appended to <body>
@@ -8,12 +8,12 @@
 // affordance the App Settings → Deploy form grew per-field (where to find a
 // value / how to choose); factored out here so any config form can reuse it.
 //
-// The bubble's look lives in legacy shared/models/field-tip.css (.ac-field-tip + .ac-tip-pop
+// The bubble's look lives in tooltip.css beside this file (.ac-field-tip + .ac-tip-pop
 // + .ac-tip-gallery + .ac-tip-lightbox) — the single source of truth, themed for
 // dark + light. Don't restyle here.
 //
 // Usage:
-//   import { tipBadge } from './field-tip.js';
+//   import { tipBadge } from '../tooltip/tooltip.js';
 //   label.appendChild(tipBadge('Plain-text help.'));
 //   label.appendChild(tipBadge({ html: '<b>Steps…</b>', wide: true }));   // rich
 //   label.appendChild(tipBadge({ html: '<b>Steps…</b>',

@@ -113,6 +113,8 @@ fn app_defaults() -> Result<AppDefaults> {
             tail_tokens,
             summary_tokens,
             output_tokens: tokens("output_tokens"),
+            summary_reserve_tokens: tokens("summary_reserve_bytes").unwrap_or(0)
+                / crate::compaction::SETTING_BYTES_PER_TOKEN,
         }),
         _ => bail!("Invalid context-compaction.json"),
     }
@@ -220,7 +222,7 @@ impl<C: RuntimeStorage> Repository<'_, C> {
     /// while the roster is at revision `expected` (any revision when `None`). `change` gets the
     /// row and the model's effective limits before it. Applies from each chat's next model
     /// call. Refused when the trigger would not exceed the verbatim tail plus summary allowance
-    /// of `settings` (the agent-wide settings), the limits would not fit the model's window, or
+    /// of `settings` (the agent-wide settings), the limits would not fit the model's ceiling, or
     /// the Compaction model could hold every ceiling on the agent before and no longer would.
     /// A Model page draft started from the roster as it was gets the same change and moves its
     /// base to the new revision (best effort), so it does not go stale. Returns that revision.
@@ -260,15 +262,16 @@ impl<C: RuntimeStorage> Repository<'_, C> {
         row.validate()?;
         if let Some(changed) = limits(Some(&row), &window, output) {
             if changed.trigger_tokens <= floor
-                || changed.trigger_tokens > changed.ceiling_tokens
-                || changed
-                    .usable_tokens
-                    .is_some_and(|usable| changed.ceiling_tokens > usable)
+                || changed.trigger_tokens > changed.fold_tokens
+                || window
+                    .context_tokens
+                    .is_some_and(|context| changed.ceiling_tokens > context)
             {
                 bail!(
                     "{}'s limits must keep the verbatim tail plus the summary allowance \
-                     ({floor} tokens) below its trigger, the trigger at or below its ceiling, and \
-                     the ceiling within its context window less its output allowance",
+                     ({floor} tokens) below its trigger, the trigger at or below 98% of its \
+                     ceiling less its output reservation, and the ceiling within the model's \
+                     own limit",
                     window.name
                 );
             }

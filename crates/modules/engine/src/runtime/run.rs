@@ -243,10 +243,21 @@ pub(super) fn output_allowance(
     prompt_tokens: usize,
     desired: usize,
 ) -> usize {
+    let context = webagent_models::providers::context(selection.provider, &selection.model);
+    output_allowance_within(selection, prompt_tokens, desired, context)
+}
+
+/// `output_allowance` inside `context` tokens: the model's ceiling, so request and reply
+/// together never pass it.
+pub(super) fn output_allowance_within(
+    selection: &provider::ProviderSelection,
+    prompt_tokens: usize,
+    desired: usize,
+    context: Option<usize>,
+) -> usize {
     let model_max = webagent_models::providers::max_output(selection.provider, &selection.model)
         .unwrap_or(desired);
-    let context = webagent_models::providers::context(selection.provider, &selection.model)
-        .unwrap_or(prompt_tokens.saturating_add(desired));
+    let context = context.unwrap_or(prompt_tokens.saturating_add(desired));
     desired
         .min(model_max)
         .min(context.saturating_sub(prompt_tokens).saturating_sub(8_192))
@@ -3962,10 +3973,14 @@ impl<
                 // MODEL-CONTEXT-CEILING: runtime profiles bound the entire envelope;
                 // compaction JSON still owns folding policy and summary reserves.
                 // The provider counts the requested output against the same window, so the
-                // call's output allowance is reserved here too.
-                let context_tokens =
-                    webagent_models::providers::context(selection.provider, &selection.model)
-                        .unwrap_or(1_048_576);
+                // call's output allowance is reserved here too. The row's ceiling stands in
+                // for the window: request and reply together never pass it.
+                let context_tokens = limits
+                    .map(|limits| limits.ceiling_tokens)
+                    .or_else(|| {
+                        webagent_models::providers::context(selection.provider, &selection.model)
+                    })
+                    .unwrap_or(1_048_576);
                 let output_budget = compaction_config
                     .output_tokens
                     .unwrap_or(64_000)
@@ -3984,7 +3999,11 @@ impl<
                 let model_ceiling = config::Config::<C>::read(&app.runtime_path)?
                     .context
                     .ceiling_with(&selection, output_reserve)?
-                    .min(workflow_policy.max_context_bytes);
+                    .min(workflow_policy.max_context_bytes)
+                    // The ceiling less this call's own reply: a summary reply has its own call.
+                    .min(
+                        compaction_config.token_bytes(context_tokens.saturating_sub(output_budget)),
+                    );
                 // BACKGROUND COMPACTION: between the trigger and the ceiling a summary runs
                 // beside the main call, so the main call assembles with the ceiling as its
                 // fold limit. The model's hard limit (`model_ceiling`) still bounds both.
@@ -5307,10 +5326,11 @@ impl<
                             .map_or(Value::Null, |entry| entry["segment_id"].clone())}),
                 )
                 .with_reasoning_effort(core_effort.as_deref())
-                .with_output_cap(Some(output_allowance(
+                .with_output_cap(Some(output_allowance_within(
                     &selection,
                     tokens_for(envelope_bytes, &compaction_config),
                     output_budget,
+                    Some(context_tokens),
                 )))
                 .prepare(
                     crate::ports::AgentMetadata::root(app.store.records()),

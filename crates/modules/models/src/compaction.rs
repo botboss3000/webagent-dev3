@@ -7,13 +7,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Largest trigger, ceiling or output allowance a row may set, in tokens.
-pub const MAX_TOKENS: usize = 1_000_000;
+pub const MAX_TOKENS: usize = 10_000_000;
 /// Longest prompt-cache timeout a row may set, in minutes (one day).
 pub const MAX_CACHE_TIMEOUT_MINUTES: u64 = 1_440;
-/// A blank trigger is this percent of the model's usable window.
+/// A blank trigger is this percent of the room the ceiling leaves for input.
 pub const DEFAULT_TRIGGER_PERCENT: usize = 60;
-/// A blank ceiling is this percent of the model's usable window.
-pub const DEFAULT_CEILING_PERCENT: usize = 85;
+/// The run stops to fold at this percent of the room the ceiling leaves for input, a margin
+/// for the estimate of tokens from bytes.
+pub const FOLD_PERCENT: usize = 98;
 /// Output allowance when neither the row nor the app file sets one (the run loop's fallback).
 pub const DEFAULT_OUTPUT_TOKENS: usize = 64_000;
 
@@ -114,11 +115,12 @@ pub struct AgentCompaction {
     /// Summary allowance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_tokens: Option<usize>,
-    /// Summary block limit and its reserved room.
+    /// Summary block limit and its reserved room. These four sizes are tokens here and are
+    /// stored in bytes at [`SETTING_BYTES_PER_TOKEN`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_summary_bytes: Option<usize>,
+    pub max_summary_tokens: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub summary_reserve_bytes: Option<usize>,
+    pub summary_reserve_tokens: Option<usize>,
     /// Merge threshold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_tokens: Option<usize>,
@@ -127,9 +129,18 @@ pub struct AgentCompaction {
     pub min_fold_tokens: Option<usize>,
     /// Summary input limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_source_bytes: Option<usize>,
+    pub max_source_tokens: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_result_preview_bytes: Option<usize>,
+    pub tool_result_preview_tokens: Option<usize>,
+    /// Byte sizes from drafts saved before these settings moved to tokens: dropped.
+    #[serde(default, rename = "max_summary_bytes", skip_serializing)]
+    pub retired_max_summary_bytes: crate::model_selection::Retired,
+    #[serde(default, rename = "summary_reserve_bytes", skip_serializing)]
+    pub retired_summary_reserve_bytes: crate::model_selection::Retired,
+    #[serde(default, rename = "max_source_bytes", skip_serializing)]
+    pub retired_max_source_bytes: crate::model_selection::Retired,
+    #[serde(default, rename = "tool_result_preview_bytes", skip_serializing)]
+    pub retired_tool_result_preview_bytes: crate::model_selection::Retired,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_alive: Option<KeepAlive>,
     /// Fold by tasks: finished tasks kept verbatim behind the current one.
@@ -150,18 +161,26 @@ impl Default for AgentCompaction {
         Self {
             tail_tokens: None,
             summary_tokens: None,
-            max_summary_bytes: None,
-            summary_reserve_bytes: None,
+            max_summary_tokens: None,
+            summary_reserve_tokens: None,
             merge_tokens: None,
             min_fold_tokens: None,
-            max_source_bytes: None,
-            tool_result_preview_bytes: None,
+            max_source_tokens: None,
+            tool_result_preview_tokens: None,
+            retired_max_summary_bytes: crate::model_selection::Retired,
+            retired_summary_reserve_bytes: crate::model_selection::Retired,
+            retired_max_source_bytes: crate::model_selection::Retired,
+            retired_tool_result_preview_bytes: crate::model_selection::Retired,
             keep_alive: None,
             fold_tasks_retained: None,
             fold_when_cache_lost: true,
         }
     }
 }
+
+/// Bytes per token for the agent-wide size settings: the page shows tokens, the runtime
+/// policy keeps bytes.
+pub const SETTING_BYTES_PER_TOKEN: usize = 4;
 
 /// Most finished tasks fold-by-tasks keeps verbatim behind the current one.
 pub const MAX_TASKS_RETAINED: usize = 9;
@@ -174,12 +193,24 @@ impl AgentCompaction {
         };
         if !within(self.tail_tokens, 1..=MAX_TOKENS)
             || !within(self.summary_tokens, 1..=MAX_TOKENS)
-            || !within(self.max_summary_bytes, 1..=65_536)
-            || !within(self.summary_reserve_bytes, 1..=65_536)
+            || !within(
+                self.max_summary_tokens,
+                1..=65_536 / SETTING_BYTES_PER_TOKEN,
+            )
+            || !within(
+                self.summary_reserve_tokens,
+                1..=65_536 / SETTING_BYTES_PER_TOKEN,
+            )
             || !within(self.merge_tokens, 0..=MAX_TOKENS)
             || !within(self.min_fold_tokens, 0..=MAX_TOKENS)
-            || !within(self.max_source_bytes, 1..=4_194_304)
-            || !within(self.tool_result_preview_bytes, 1_024..=65_536)
+            || !within(
+                self.max_source_tokens,
+                1..=4_194_304 / SETTING_BYTES_PER_TOKEN,
+            )
+            || !within(
+                self.tool_result_preview_tokens,
+                1_024 / SETTING_BYTES_PER_TOKEN..=65_536 / SETTING_BYTES_PER_TOKEN,
+            )
             || !within(self.fold_tasks_retained, 0..=MAX_TASKS_RETAINED)
             || self
                 .keep_alive
@@ -238,60 +269,62 @@ pub struct AppDefaults {
     pub tail_tokens: usize,
     pub summary_tokens: usize,
     pub output_tokens: Option<usize>,
+    /// Room each request keeps for the summary a fold adds.
+    pub summary_reserve_tokens: usize,
 }
 
 /// One model's effective compaction limits, in tokens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Limits {
     pub trigger_tokens: usize,
+    /// The most one call may ever hold, request and reply together: the row's ceiling, else
+    /// the model's context window. It stands in for the window everywhere.
     pub ceiling_tokens: usize,
     pub output_tokens: usize,
-    /// Context window less the output allowance; `None` when the window is unknown.
-    pub usable_tokens: Option<usize>,
+    /// The ceiling less the output allowance: the largest request.
+    pub input_tokens: usize,
+    /// Where the run stops to fold: `FOLD_PERCENT` of `input_tokens`.
+    pub fold_tokens: usize,
 }
 
-/// A model's effective limits: row values, else a trigger of 60% and a ceiling of 85% of
-/// (context window − output allowance). The output allowance is capped like the run loop
-/// caps it: by the model's published maximum and by its window less 16,384 tokens. `None`
-/// when the window is unknown and the row leaves the trigger or ceiling blank.
+/// A model's effective limits. The ceiling is the row's, else the context window; the output
+/// allowance is capped by the model's published maximum and by the ceiling less 16,384
+/// tokens; a blank trigger is 60% of the ceiling less the output allowance. `None` when the
+/// window is unknown and the row leaves the ceiling blank.
 pub fn limits(
     row: Option<&ModelCompaction>,
     window: &ModelWindow,
     app_output_tokens: Option<usize>,
 ) -> Option<Limits> {
     let row = row.cloned().unwrap_or_default();
-    let mut output = row
+    let ceiling = row.ceiling_tokens.or(window.context_tokens)?;
+    let output = row
         .output_tokens
         .or(app_output_tokens)
         .unwrap_or(DEFAULT_OUTPUT_TOKENS)
-        .min(window.max_output_tokens.unwrap_or(usize::MAX));
-    if let Some(context) = window.context_tokens {
-        output = output.min(context.saturating_sub(16_384).max(1_024));
-    }
-    let usable = window
-        .context_tokens
-        .map(|context| context.saturating_sub(output));
-    let share = |percent: usize| usable.map(|usable| usable / 100 * percent);
+        .min(window.max_output_tokens.unwrap_or(usize::MAX))
+        .min(ceiling.saturating_sub(16_384).max(1_024));
+    let input = ceiling.saturating_sub(output);
     Some(Limits {
         trigger_tokens: row
             .trigger_tokens
-            .or_else(|| share(DEFAULT_TRIGGER_PERCENT))?,
-        ceiling_tokens: row
-            .ceiling_tokens
-            .or_else(|| share(DEFAULT_CEILING_PERCENT))?,
+            .unwrap_or(input / 100 * DEFAULT_TRIGGER_PERCENT),
+        ceiling_tokens: ceiling,
         output_tokens: output,
-        usable_tokens: usable,
+        input_tokens: input,
+        fold_tokens: input / 100 * FOLD_PERCENT,
     })
 }
 
-/// Raise a row's trigger to at least `tokens`, and its ceiling with it when the ceiling would
-/// fall below; `current` is the model's effective limits before (the fix a context error
-/// proposes when the fixed context outgrew the trigger).
+/// Raise a row's trigger to at least `tokens`, and its ceiling with it when the fold point
+/// would fall below; `current` is the model's effective limits before (the fix a context
+/// error proposes when the fixed context outgrew the trigger).
 pub fn raise_trigger(row: &mut ModelCompaction, current: Option<&Limits>, tokens: usize) {
     let trigger = current.map_or(tokens, |limits| limits.trigger_tokens.max(tokens));
     row.trigger_tokens = Some(trigger);
-    if current.is_none_or(|limits| limits.ceiling_tokens < trigger) {
-        row.ceiling_tokens = Some(trigger);
+    if current.is_none_or(|limits| limits.fold_tokens < trigger) {
+        let output = current.map_or(DEFAULT_OUTPUT_TOKENS, |limits| limits.output_tokens);
+        row.ceiling_tokens = Some((trigger * 100).div_ceil(FOLD_PERCENT) + output);
     }
 }
 
@@ -301,9 +334,9 @@ pub fn raise_trigger(row: &mut ModelCompaction, current: Option<&Limits>, tokens
 pub enum ProblemKind {
     /// Neither a Compaction model nor a Default text model is appointed.
     CompactionMissing,
-    /// A model's window is unknown and its row leaves the trigger or ceiling blank.
+    /// A model's window is unknown and its row leaves the ceiling blank.
     WindowUnknown,
-    /// Fixed context, verbatim tail, summary and output do not fit a model's window.
+    /// Fixed context, verbatim tail, summary and output do not fit a model's ceiling.
     FixedContextTooLarge,
     /// A row's trigger, ceiling and output do not fit together.
     RowLimits,
@@ -382,6 +415,9 @@ pub fn publish_problems(
     let tail = settings.tail_tokens.unwrap_or(defaults.tail_tokens);
     let summary = settings.summary_tokens.unwrap_or(defaults.summary_tokens);
     let output = defaults.output_tokens;
+    let reserve = settings
+        .summary_reserve_tokens
+        .unwrap_or(defaults.summary_reserve_tokens);
     // A Compaction model, or a Default text model standing in for it, writes every fold the
     // running model may not write itself.
     let candidates = compaction_candidates(&draft.roster, windows);
@@ -400,11 +436,11 @@ pub fn publish_problems(
             problems.push(Problem::new(
                 ProblemKind::WindowUnknown,
                 Some(id),
-                format!("{name} has no known context window: set its summary trigger and ceiling."),
+                format!("{name} has no known context window: set its ceiling."),
             ));
             continue;
         };
-        // Each row: tail + summary < trigger <= ceiling <= window - output.
+        // Each row: tail + summary < trigger <= fold point, and ceiling <= window.
         let floor = tail.saturating_add(summary);
         if limits.trigger_tokens <= floor {
             problems.push(Problem::new(
@@ -416,45 +452,46 @@ pub fn publish_problems(
                     limits.trigger_tokens
                 ),
             ));
-        } else if limits.trigger_tokens > limits.ceiling_tokens {
+        } else if limits.trigger_tokens > limits.fold_tokens {
             problems.push(Problem::new(
                 ProblemKind::RowLimits,
                 Some(id),
                 format!(
-                    "{name}: the summary trigger ({}) must not be above the ceiling ({}).",
-                    limits.trigger_tokens, limits.ceiling_tokens
+                    "{name}: the summary trigger ({}) must not be above {}, {FOLD_PERCENT}% of \
+                     the ceiling less the output reservation.",
+                    limits.trigger_tokens, limits.fold_tokens
                 ),
             ));
-        } else if let Some(usable) = limits
-            .usable_tokens
-            .filter(|usable| limits.ceiling_tokens > *usable)
+        }
+        if let Some(context) = window
+            .context_tokens
+            .filter(|context| limits.ceiling_tokens > *context)
         {
             problems.push(Problem::new(
                 ProblemKind::RowLimits,
                 Some(id),
                 format!(
-                    "{name}: the ceiling ({}) must fit the context window less the output \
-                     allowance ({usable}).",
+                    "{name}: the ceiling ({}) must not be above the model's own limit ({context}).",
                     limits.ceiling_tokens
                 ),
             ));
         }
-        // Fixed context + verbatim tail + summary + output must fit the model's window.
-        if let Some(context) = window.context_tokens {
-            let needed = fixed_tokens
-                .saturating_add(floor)
-                .saturating_add(limits.output_tokens);
-            if needed > context {
-                problems.push(Problem::new(
-                    ProblemKind::FixedContextTooLarge,
-                    Some(id),
-                    format!(
-                        "{name}: instructions, skills and tools ({fixed_tokens}) plus the \
-                         verbatim tail, summary allowance and output allowance need {needed} \
-                         tokens, more than its {context}-token window."
-                    ),
-                ));
-            }
+        // Fixed context + verbatim tail + summary + its reserve + output must fit the ceiling.
+        let needed = fixed_tokens
+            .saturating_add(floor)
+            .saturating_add(reserve)
+            .saturating_add(limits.output_tokens);
+        if needed > limits.ceiling_tokens {
+            problems.push(Problem::new(
+                ProblemKind::FixedContextTooLarge,
+                Some(id),
+                format!(
+                    "{name}: instructions, skills and tools ({fixed_tokens}) plus the verbatim \
+                     tail, summary allowance, summary reserve and output reservation need \
+                     {needed} tokens, more than its {}-token ceiling.",
+                    limits.ceiling_tokens
+                ),
+            ));
         }
     }
     problems
@@ -468,9 +505,10 @@ mod tests {
     fn a_raised_trigger_lifts_a_lower_ceiling_only() {
         let current = Limits {
             trigger_tokens: 60_000,
-            ceiling_tokens: 85_000,
+            ceiling_tokens: 108_000,
             output_tokens: 8_000,
-            usable_tokens: Some(100_000),
+            input_tokens: 100_000,
+            fold_tokens: 98_000,
         };
         let mut row = ModelCompaction::default();
         raise_trigger(&mut row, Some(&current), 70_000);
@@ -478,10 +516,15 @@ mod tests {
             (row.trigger_tokens, row.ceiling_tokens),
             (Some(70_000), None)
         );
-        raise_trigger(&mut row, Some(&current), 90_000);
+        raise_trigger(&mut row, Some(&current), 98_000);
         assert_eq!(
             (row.trigger_tokens, row.ceiling_tokens),
-            (Some(90_000), Some(90_000))
+            (Some(98_000), None)
+        );
+        raise_trigger(&mut row, Some(&current), 99_000);
+        assert_eq!(
+            (row.trigger_tokens, row.ceiling_tokens),
+            (Some(99_000), Some(101_021 + 8_000))
         );
         // A trigger already above the proposal stays.
         let mut high = ModelCompaction::default();
@@ -491,7 +534,7 @@ mod tests {
         raise_trigger(&mut unknown, None, 10_000);
         assert_eq!(
             (unknown.trigger_tokens, unknown.ceiling_tokens),
-            (Some(10_000), Some(10_000))
+            (Some(10_000), Some(10_205 + DEFAULT_OUTPUT_TOKENS))
         );
     }
     use crate::model_selection::{Retired, RoleAssignment};
@@ -540,6 +583,7 @@ mod tests {
         tail_tokens: 40_000,
         summary_tokens: 8_000,
         output_tokens: Some(64_000),
+        summary_reserve_tokens: 0,
     };
 
     fn kinds(problems: &[Problem]) -> Vec<(ProblemKind, Option<&str>)> {
@@ -554,9 +598,26 @@ mod tests {
         let big = window("Big", Some(1_000_000));
         let limits = limits(None, &big, Some(64_000)).unwrap();
         assert_eq!(limits.output_tokens, 64_000);
-        assert_eq!(limits.usable_tokens, Some(936_000));
+        assert_eq!(limits.ceiling_tokens, 1_000_000);
+        assert_eq!(limits.input_tokens, 936_000);
         assert_eq!(limits.trigger_tokens, 561_600);
-        assert_eq!(limits.ceiling_tokens, 795_600);
+        assert_eq!(limits.fold_tokens, 917_280);
+        // A lower ceiling stands in for the window: output and trigger fit inside it.
+        let row = ModelCompaction {
+            ceiling_tokens: Some(150_000),
+            output_tokens: Some(32_000),
+            ..Default::default()
+        };
+        let capped = super::limits(Some(&row), &big, None).unwrap();
+        assert_eq!(
+            (
+                capped.ceiling_tokens,
+                capped.input_tokens,
+                capped.fold_tokens
+            ),
+            (150_000, 118_000, 115_640)
+        );
+        assert_eq!(capped.trigger_tokens, 70_800);
         // The published output maximum and the window both cap the allowance.
         let capped = ModelWindow {
             max_output_tokens: Some(32_000),
@@ -573,7 +634,7 @@ mod tests {
             super::limits(None, &tiny, None).unwrap().output_tokens,
             3_616
         );
-        // Row values win; an unknown window needs both trigger and ceiling.
+        // Row values win; an unknown window needs a ceiling.
         let row = ModelCompaction {
             trigger_tokens: Some(100_000),
             ..Default::default()
@@ -593,8 +654,8 @@ mod tests {
         assert_eq!(
             super::limits(Some(&both), &unknown, None)
                 .unwrap()
-                .usable_tokens,
-            None
+                .ceiling_tokens,
+            150_000
         );
     }
 
@@ -619,7 +680,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_must_order_tail_trigger_ceiling_and_window() {
+    fn rows_must_order_tail_trigger_fold_point_and_window() {
         let (mut draft, windows) = draft(Some("huge"));
         let mut row = |trigger, ceiling, output| {
             draft.roster.compaction.insert(
@@ -641,13 +702,14 @@ mod tests {
             row(Some(48_000), None, None),
             [(ProblemKind::RowLimits, small())]
         );
+        // 200k less 64k output leaves 136k of input; the run folds at 98% of it.
         assert_eq!(
-            row(Some(90_000), Some(80_000), None),
+            row(Some(140_000), None, None),
             [(ProblemKind::RowLimits, small())]
         );
-        // 200k less 64k output leaves 136k for the ceiling.
+        // The ceiling may only lower the model's own limit.
         assert_eq!(
-            row(Some(50_000), Some(140_000), None),
+            row(Some(50_000), Some(210_000), None),
             [(ProblemKind::RowLimits, small())]
         );
         assert!(row(Some(50_000), Some(130_000), None).is_empty());
@@ -655,12 +717,19 @@ mod tests {
     }
 
     #[test]
-    fn fixed_context_tail_summary_and_output_must_fit_every_window() {
+    fn fixed_context_tail_summary_and_output_must_fit_every_ceiling() {
         let (draft, windows) = draft(Some("huge"));
         // 200k window: 64k output + 48k tail and summary leave 88k for the fixed context.
         assert!(publish_problems(&draft, &windows, &DEFAULTS, 88_000).is_empty());
         let problems = publish_problems(&draft, &windows, &DEFAULTS, 88_001);
         assert!(kinds(&problems).contains(&(ProblemKind::FixedContextTooLarge, Some("small"))));
+        // The summary reserve takes its room too.
+        let reserved = AppDefaults {
+            summary_reserve_tokens: 1_000,
+            ..DEFAULTS
+        };
+        assert!(publish_problems(&draft, &windows, &reserved, 87_000).is_empty());
+        assert!(!publish_problems(&draft, &windows, &reserved, 87_001).is_empty());
     }
 
     #[test]
@@ -676,7 +745,7 @@ mod tests {
             "small".into(),
             ModelCompaction {
                 trigger_tokens: Some(60_000),
-                ceiling_tokens: Some(90_000),
+                ceiling_tokens: Some(150_000),
                 ..Default::default()
             },
         );

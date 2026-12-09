@@ -1,7 +1,8 @@
 // Context summary: the ring around the Chat options avatar, filled with the share of the model's
 // context the session has used, and the context row the Chat options panel opens into details.
-// Used and ceiling come from the newest run's context_summary (envelope_bytes of
-// max_bytes), which the session snapshot carries on every chat:runs event. The composer rebuilds
+// Used comes from the newest run's context_summary (envelope_bytes) and the total from its
+// model's ceiling (context_controls.context_tokens), which the session snapshot carries on every
+// chat:runs event. The composer rebuilds
 // its buttons when it switches idle/active, so the last runs are kept at module level and read
 // only when a ring is on screen.
 //
@@ -11,7 +12,7 @@
 // from the session's usage endpoint only when the panel opens.
 
 import { icon } from '../../../components/icon/icon.js';
-import { contextTokens } from '../../gutter/more-menu.js';
+import { contextCeiling, contextTokens } from '../../gutter/more-menu.js';
 import { limitsText } from '../../core/activity.js';
 import { optionRow } from '../chat-options/panel.js';
 
@@ -53,9 +54,12 @@ function readingOf() {
   const run = runs.find((candidate) => candidate?.context_summary?.max_bytes > 0);
   const context = run?.context_summary;
   if (!context) return null;
-  const fraction = Math.min(1, context.envelope_bytes / context.max_bytes);
-  const used = contextTokens(context.envelope_bytes, run).toLocaleString();
-  const total = contextTokens(context.max_bytes, run).toLocaleString();
+  // Against the model's ceiling, the most one call may hold.
+  const ceiling = contextCeiling(run);
+  const usedTokens = contextTokens(context.envelope_bytes, run);
+  const fraction = Math.min(1, usedTokens / Math.max(1, ceiling));
+  const used = usedTokens.toLocaleString();
+  const total = ceiling.toLocaleString();
   return { fraction, text: `Context used: ${Math.round(fraction * 100)}% (${used} of ${total} tokens)` };
 }
 

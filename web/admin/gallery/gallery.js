@@ -11,6 +11,8 @@ import { icon, iconNames } from '../../components/icon/icon.js';
 import { installPress } from '../../components/press/press.js';
 import { applySurface, loadSharedStyles, resolveSurface } from '../../components/appearance/appearance.js';
 
+import { tipBadge } from '../../components/tooltip/tooltip.js';
+import { createDetailStats } from '../../components/detail-stats/detail-stats.js';
 const COMPONENTS_BASE = new URL('../../components/', import.meta.url);
 
 // Draws a specimen with the component's own module; one that needs the running app says so.
@@ -25,6 +27,22 @@ async function live(body, path, draw) {
 // One specimen per component id. A component without a specimen is still listed,
 // with a note saying so, so the gallery can never quietly skip a component.
 const SPECIMENS = {
+  // The "?" badge drawn by the tooltip component itself; hover or tap it for the bubble.
+  tooltip: (body) => {
+    const label = document.createElement('span');
+    label.textContent = 'Token ceiling ';
+    label.append(tipBadge('The most one call may ever hold, request and reply together.'));
+    body.append(label);
+  },
+  // Read-only and editable lines drawn by the detail-stats component; editing here saves nothing.
+  'detail-stats': (body) => {
+    const stats = createDetailStats(body, {label: 'Sample limits'});
+    stats.add({label: 'Model limit', value: '200,000'});
+    let ceiling = null;
+    stats.add({label: 'Token ceiling', tip: 'Click the underlined value to change it.',
+      value: () => (ceiling == null ? '200,000 (default)' : ceiling.toLocaleString()),
+      edit: {kind: 'number', current: () => ceiling, placeholder: () => '200,000 (default)', onSave: (n) => { ceiling = n ?? null; }}});
+  },
   'agent-avatar': `
     <div class="g-row">
       ${agentAvatarHtml({ name: 'WebAgent', avatar_color: '#1D4ED8' }, 24)}

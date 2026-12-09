@@ -1623,7 +1623,7 @@ body.light-mode .sess-agent-badge {
 .sessions-activity-lane[aria-pressed="true"] { transform: scale(1.5); }
 
 /* The stats panel is the shared model-chart pinned tip (.ac-model-analytics-tip in
-   legacy shared/models/field-tip.css), parked in the plot's top-left corner. Its Total row carries
+   components/tooltip/tooltip.css), parked in the plot's top-left corner. Its Total row carries
    no swatch, so its two cells take the whole row instead of the swatch/label/value
    columns a dotted row uses. */
 .sessions-activity-tip .ac-model-analytics-tip-total { grid-template-columns: minmax(0, 1fr) auto; }

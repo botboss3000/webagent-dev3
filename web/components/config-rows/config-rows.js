@@ -12,7 +12,7 @@
 // shows, but no check, since nothing is live until the page's Save.
 
 import { _markSaving, _flashSaveCheck } from '../models/dom-utils.js';
-import { tipBadge } from '../models/field-tip.js';
+import { tipBadge } from '../tooltip/tooltip.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 import { createRichTextEditor } from '../rich-text-editor/rich-text-editor.js';
 import { createSwitch, createSelect, createTextField, createStepper, createChoiceCards } from '../config-controls/config-controls.js';

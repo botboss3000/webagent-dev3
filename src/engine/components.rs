@@ -226,8 +226,10 @@ mod lifecycle_tests {
                 crate::runtime_tests::standard_compaction_row(
                     &app,
                     webagent_models::compaction::ModelCompaction {
-                        trigger_tokens: Some(16_000),
-                        ceiling_tokens: Some(16_000),
+                        // A 20,000 ceiling keeps 16,384 for the request; the run folds at
+                        // 98% of it, below this trigger.
+                        trigger_tokens: Some(16_100),
+                        ceiling_tokens: Some(20_000),
                         ..Default::default()
                     },
                 )

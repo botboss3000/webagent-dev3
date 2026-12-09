@@ -1,25 +1,21 @@
-/* Agent Model page: the Context compaction card and each row's Compaction
+/* Agent Model page: the Context compaction card and each row's Context
    section. Cards use the shared card look (web/components/card). */
 .model-compaction-host { margin-top: 8px; }
 
 /* Compaction settings show their whole title and hint, wrapping instead of the shared
    one-line clip, and their fields shrink to fit a phone-width row. */
-.model-compaction-card .ac-ability-name,
-.model-row-compaction .ac-ability-name { white-space: normal; overflow-wrap: anywhere; }
-.model-compaction-card .ac-ability-desc,
-.model-row-compaction .ac-ability-desc { -webkit-line-clamp: unset; overflow: visible; }
-.model-compaction-card .ac-config-control,
-.model-row-compaction .ac-config-control { flex-shrink: 1; min-width: 0; max-width: 100%; }
-.model-compaction-card .ac-config-control > .ac-input,
-.model-row-compaction .ac-config-control > .ac-input { min-width: 0; max-width: 100%; }
+.model-compaction-card .ac-ability-name { white-space: normal; overflow-wrap: anywhere; }
+.model-compaction-card .ac-ability-desc { -webkit-line-clamp: unset; overflow: visible; }
+.model-compaction-card .ac-config-control { flex-shrink: 1; min-width: 0; max-width: 100%; }
+.model-compaction-card .ac-config-control > .ac-input { min-width: 0; max-width: 100%; }
 
 /* Context compaction card */
 .model-compaction-card { display: grid; gap: 10px; }
 .model-compaction-fixed { margin: 0; }
 .model-compaction-card .ac-row { -webkit-tap-highlight-color: transparent; }
 
-/* A model row's Compaction section, inside its opened details. */
-.model-row-compaction { display: grid; gap: 6px; margin: 10px 0 4px; }
+/* A model row's Context section (detail stats), inside its opened details. */
+.model-row-compaction { display: grid; gap: 2px; margin: 10px 0 4px; }
 .model-row-compaction-title { font-size: 12px; font-weight: 650; color: var(--fg-2); }
 
 /* Page sections (Models, Modes, Compaction, System): heading and hint, then the content.

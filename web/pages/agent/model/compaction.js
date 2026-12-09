@@ -4,9 +4,11 @@
 // (GET /models/agents/{id}/model-draft) supplies the app defaults, each text model's window
 // and its default limits.
 import {_markDrafted} from '../../../components/models/dom-utils.js';
-import {createConfigList, createNumberRow, createSelectRow, createTextRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
+import {createConfigList, createNumberRow, createSelectRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
+import {createDetailStats} from '../../../components/detail-stats/detail-stats.js';
 
 const MAX_TOKENS = 1000000;
+const MAX_CEILING = 10000000;
 const MAX_CACHE_MINUTES = 1440;
 const MAX_TASKS_RETAINED = 9;
 const tokens = (n) => Number(n).toLocaleString();
@@ -27,11 +29,11 @@ function card(title, hint) {
 const FIELDS = [
   ['tail_tokens', 'Verbatim tail', 'Recent estimated tokens kept word for word after a fold.', 1, MAX_TOKENS],
   ['summary_tokens', 'Summary allowance', 'Tokens a summary block may use. A larger allowance keeps more detail when a block covers a long stretch of history.', 1, MAX_TOKENS],
-  ['max_summary_bytes', 'Summary block limit (bytes)', 'Largest summary block stored in the conversation.', 1, 65536],
+  ['max_summary_tokens', 'Summary block limit', 'Largest summary block stored in the conversation, in tokens.', 1, 16384],
   ['merge_tokens', 'Merge threshold', 'Summary blocks above this total are merged into one checkpoint, keeping the newest two.', 0, MAX_TOKENS],
   ['min_fold_tokens', 'Minimum fold', 'Smallest history a manual /compact or task fold will summarize.', 0, MAX_TOKENS],
-  ['max_source_bytes', 'Summary input limit (bytes)', 'Largest history one fold may cover. Raise it to summarize everything up to the verbatim tail instead of only the oldest exchange.', 1, 4194304],
-  ['tool_result_preview_bytes', 'Tool result preview (bytes)', 'Largest tool result kept word for word inside a summary input.', 1024, 65536],
+  ['max_source_tokens', 'Summary input limit', 'Largest history one fold may cover, in tokens. Raise it to summarize everything up to the verbatim tail instead of only the oldest exchange.', 1, 1048576],
+  ['tool_result_preview_tokens', 'Tool result preview', 'Largest tool result kept word for word inside a summary input, in tokens.', 256, 16384],
 ];
 /** Titles of the agent-wide settings, for the save shelf's change list. */
 export const COMPACTION_TITLES = {...Object.fromEntries(FIELDS.map(([key, title]) => [key, title])),
@@ -47,7 +49,7 @@ const KEEP_STATES = [
 /** The agent-wide "Context compaction" card. `draft` is the adapter's draft actions. */
 export function mountCompactionCard(host, draft, {canManage}) {
   const el = card('Context compaction', 'How every model on this agent folds older history into summaries. '
-    + 'Each model’s own trigger, ceiling, output allowance and cache timeout are in its row under Models.');
+    + 'Each model’s own ceiling, output reservation, trigger and cache timeout are in its row under Models.');
   host.append(el);
   const fixed = document.createElement('p'); fixed.className = 'ac-hint model-compaction-fixed';
   el.append(fixed);
@@ -148,69 +150,76 @@ export function mountCompactionCard(host, draft, {canManage}) {
   return {refresh: () => { refresh(); tint(); }, tint};
 }
 
-/** Per-row limits: blank fields show the default the server computes for this model. */
+/** Per-row limits as detail stats: an underlined value is editable; a blank one is the
+ * default the server computes for this model. */
 export function createRowCompaction(draft) {
   const open = new Set();
-  // Appends the Compaction section to an opened row's details (text models only).
+  // Appends the Context section to an opened row's details (text models only), in place of
+  // the row's own Context and Max output lines.
   function mount(body, row, save) {
     const model = () => draft.view()?.models?.[row.entry_id];
     if (!row.entry_id || !model()) return;
+    body.querySelectorAll('.ac-model-meta-ctxline').forEach((line) => line.remove());
     const section = document.createElement('div');
     section.className = 'model-row-compaction';
     const title = document.createElement('div');
     title.className = 'model-row-compaction-title';
-    title.textContent = 'Compaction';
+    title.textContent = 'Context';
     section.append(title);
-    const list = createConfigList(section, {label: 'Compaction for this model'});
+    const stats = createDetailStats(section, {label: 'Context for this model'});
     const current = (key) => row.compaction?.[key];
+    const limits = () => model()?.limits;
     const store = async (key, next) => {
       const before = row.compaction;
       const rest = {...(row.compaction || {})};
       if (next === undefined) delete rest[key]; else rest[key] = next;
       row.compaction = Object.keys(rest).length ? rest : null;
       try { await save(); } catch (error) { row.compaction = before; throw error; }
+      stats.refresh();
     };
-    const numberRow = (key, title, hint, max) => {
-      const field = createTextRow(list, {draft: true, title, hint, value: current(key) == null ? '' : String(current(key)),
-        onSave: (text) => {
-          const trimmed = text.trim().replaceAll(',', '');
-          if (!trimmed) return store(key, undefined);
-          const n = Number(trimmed);
-          if (!Number.isSafeInteger(n) || n < 1 || n > max) throw Error('Enter a whole number from 1 to ' + tokens(max) + ', or leave it blank for the default.');
+    // A number line: the row's value, else the default; blank saves the default back.
+    const numberLine = (key, label, tip, max, fallback, unit = '') => stats.add({label, tip,
+      value: () => {
+        const own = current(key), def = fallback();
+        if (own != null) return tokens(own) + unit;
+        return def == null ? 'Required' : tokens(def) + unit + ' (default)';
+      },
+      edit: {kind: 'number', current: () => current(key),
+        placeholder: () => (fallback() == null ? '' : tokens(fallback()) + ' (default)'),
+        onSave: (n) => {
+          if (n !== undefined && (!Number.isSafeInteger(n) || n < 1 || n > max)) throw Error('Enter a whole number from 1 to ' + tokens(max) + ', or leave it blank for the default.');
           return store(key, n);
-        }});
-      field.control.inputMode = 'numeric';
-      return field;
-    };
-    const trigger = numberRow('trigger_tokens', 'Summary trigger', 'Request size, in tokens, at which older history is summarized in the background.', MAX_TOKENS);
-    const ceiling = numberRow('ceiling_tokens', 'Ceiling', 'Request size at which the agent stops to finish the summary before its next call.', MAX_TOKENS);
-    const output = numberRow('output_tokens', 'Output allowance', 'Tokens the provider is asked to allow for a reply. It counts against the same context window, so a larger allowance lowers the defaults above.', MAX_TOKENS);
-    const cache = numberRow('cache_timeout_minutes', 'Cache timeout (minutes)', 'How long the provider keeps this model’s prompt cache. Blank uses the provider’s own value.', MAX_CACHE_MINUTES);
-    createSelectRow(list, {draft: true, title: 'Summaries written by',
-      options: [['self_within_cache', 'Itself within its cache timeout'], ['compaction', 'Always the Compaction model']],
-      value: current('summarizer') || 'self_within_cache',
-      hint: 'Itself: this model summarizes its own chat while its cache is warm, reusing the cached request. Otherwise the Compaction model writes the summary.',
-      onSave: (next) => store('summarizer', next === 'self_within_cache' ? undefined : next)});
-    const placeholders = () => {
-      const m = model();
-      const limits = m?.limits;
-      const unknown = 'Required: context window unknown';
-      trigger.control.placeholder = limits ? tokens(limits.trigger_tokens) + ' (default)' : unknown;
-      ceiling.control.placeholder = limits ? tokens(limits.ceiling_tokens) + ' (default)' : unknown;
-      output.control.placeholder = limits ? tokens(limits.output_tokens) + ' (default)' : tokens(draft.view()?.defaults?.output_tokens || 64000) + ' (default)';
-      cache.control.placeholder = m?.provider_cache_timeout_minutes ? m.provider_cache_timeout_minutes + ' (provider)' : '60 (provider)';
-    };
-    placeholders();
+        }}});
+    stats.add({label: 'Model limit', tip: 'The context window the provider publishes for this model: request and reply together.',
+      value: () => (model()?.context_tokens ? tokens(model().context_tokens) : 'Unknown')});
+    numberLine('output_tokens', 'Output reservation',
+      'Room kept for the reply inside the ceiling; each call asks the provider for at most this much. '
+      + (model()?.max_output_tokens ? 'The model allows up to ' + tokens(model().max_output_tokens) + '.' : ''),
+      MAX_TOKENS, () => limits()?.output_tokens ?? draft.view()?.defaults?.output_tokens ?? 64000);
+    numberLine('ceiling_tokens', 'Token ceiling',
+      'The most one call may ever hold, request and reply together. It replaces the model limit: the run stops to fold at 98% of the ceiling less the output reservation, so a call never passes it.',
+      MAX_CEILING, () => limits()?.ceiling_tokens ?? model()?.context_tokens ?? null);
+    numberLine('trigger_tokens', 'Summary trigger',
+      'Request size at which older history is summarized in the background while the run keeps working.',
+      MAX_TOKENS, () => limits()?.trigger_tokens ?? null);
+    numberLine('cache_timeout_minutes', 'Cache timeout',
+      'How long the provider keeps this model’s prompt cache. Blank uses the provider’s own value.',
+      MAX_CACHE_MINUTES, () => model()?.provider_cache_timeout_minutes || 60, ' min');
+    stats.add({label: 'When the cache is warm',
+      tip: 'Same model: this model summarizes its own chat while its cache is warm, reusing the cached request. Otherwise the Compaction model writes the summary.',
+      value: () => (current('summarizer') === 'compaction' ? 'Compaction model' : 'Same model'),
+      edit: {kind: 'select', options: [['self_within_cache', 'Same model'], ['compaction', 'Compaction model']],
+        current: () => current('summarizer') || 'self_within_cache',
+        onSave: (next) => store('summarizer', next === 'self_within_cache' ? undefined : next)}});
     const delRow = body.querySelector('.ac-saved-del-row');
     if (delRow) delRow.before(section); else body.append(section);
-    const entry = {section, placeholders};
-    open.add(entry);
+    open.add({section, stats});
   }
-  // A new draft view moves the defaults (an output allowance change lowers them).
+  // A new draft view moves the defaults (an output reservation change lowers them).
   function refresh() {
     for (const entry of open) {
       if (!entry.section.isConnected) open.delete(entry);
-      else entry.placeholders();
+      else entry.stats.refresh();
     }
   }
   return {mount, refresh};

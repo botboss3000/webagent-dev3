@@ -1,7 +1,7 @@
 'use strict';
 
 import { makeRowsReorderable } from './ordering.js';
-import { tipBadge } from './field-tip.js';
+import { tipBadge } from '../tooltip/tooltip.js';
 import { copyText } from './clipboard.js';
 import { icon } from './icons.js';
 import { advanceDeleteBtn, resetDeleteBtn } from './delete-control.js';
@@ -2141,9 +2141,12 @@ export function mountModelTable(host, opts = {}) {
     // ("Max output"), the value only the number — the same shape as the trio above.
     // Context and output maximums are the provider's own; the app never overrides them.
     const ratio = typeof meta.characters_per_token === 'number' ? meta.characters_per_token + ' bytes per token' : '';
+    // MODEL-CTX-LINES: an agent's Model page replaces these two with its Context section.
+    const ctxLine = (label, valueHtml) =>
+      `<div class="ac-model-meta-line ac-model-meta-ctxline"><span class="ac-model-meta-k">${esc(label)}</span> ${valueHtml}</div>`;
     const specHtml = [
-      ctx ? metaLine('Context:', metaValue(ctx)) : '',
-      out ? metaLine('Max output:', metaValue(out)) : '',
+      ctx ? ctxLine('Context:', metaValue(ctx)) : '',
+      out ? ctxLine('Max output:', metaValue(out)) : '',
       ratio ? metaLine('Token estimate:', metaValue(ratio)) : '',
       priceHtml,
     ].filter(Boolean).join('');

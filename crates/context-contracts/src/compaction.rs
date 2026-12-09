@@ -128,7 +128,7 @@ impl Config {
                 .tail_tokens
                 .checked_add(self.summary_tokens)
                 .is_none_or(|n| n >= self.trigger_tokens)
-            || self.trigger_tokens > 1_000_000
+            || self.trigger_tokens > 10_000_000
             || self
                 .output_tokens
                 .is_some_and(|tokens| !(1..=1_000_000).contains(&tokens))
@@ -152,7 +152,9 @@ impl Config {
                 && (self.block_prompt.len() > 16384
                     || self.block_prompt.matches("{source}").count() != 1
                     || self.block_prompt.matches("{summary_characters}").count() != 1))
-            || self.ceiling_tokens.is_some_and(|tokens| tokens > 1_000_000)
+            || self
+                .ceiling_tokens
+                .is_some_and(|tokens| tokens > 10_000_000)
             || !(1..=1_000_000).contains(&self.merge_tokens)
             || !(1..=1_000_000).contains(&self.min_fold_tokens)
             || self

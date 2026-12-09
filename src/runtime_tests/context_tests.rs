@@ -551,14 +551,18 @@ async fn rolling_compaction_uses_the_compaction_model_and_persists_checkpoint() 
         .unwrap();
     config.tail_tokens = 100;
     config.summary_tokens = 100;
+    // The 20,000-token request limit below must hold the summary reserve beside the history.
+    config.summary_reserve_bytes = 8_192;
     config.persist(&config_path).unwrap();
     // No background window: the summary runs on Compaction before the main call, which the
     // Standard model's row also asks for.
     standard_compaction_row(
         &app,
         webagent_models::compaction::ModelCompaction {
+            // The ceiling holds request and reply: 4,000 tokens of reply above a 20,000 request.
             trigger_tokens: Some(20_000),
-            ceiling_tokens: Some(20_000),
+            ceiling_tokens: Some(24_000),
+            output_tokens: Some(4_000),
             summarizer: webagent_models::compaction::ModelSummarizer::Compaction,
             ..Default::default()
         },
@@ -722,7 +726,8 @@ async fn a_lost_cache_folds_on_compaction_before_the_first_call() {
             webagent_models::compaction::ModelCompaction {
                 cache_timeout_minutes: Some(5),
                 trigger_tokens: limit,
-                ceiling_tokens: limit,
+                ceiling_tokens: limit.map(|limit| limit + 4_000),
+                output_tokens: limit.map(|_| 4_000),
                 ..Default::default()
             },
         )
@@ -732,6 +737,8 @@ async fn a_lost_cache_folds_on_compaction_before_the_first_call() {
         config.tail_tokens = 100;
         config.summary_tokens = 100;
         config.min_fold_tokens = 100;
+        // The 20,000-token request limit must hold the summary reserve beside the history.
+        config.summary_reserve_bytes = 8_192;
         config.persist(&config_path).unwrap();
         if !fold {
             let store = app.store.for_agent("shared_default").await.unwrap();
@@ -1560,7 +1567,8 @@ async fn same_model_fold_retried_with_system(finish_in_gap: bool) {
         &app,
         webagent_models::compaction::ModelCompaction {
             trigger_tokens: Some(120_000),
-            ceiling_tokens: Some(120_000),
+            ceiling_tokens: Some(124_000),
+            output_tokens: Some(4_000),
             ..Default::default()
         },
     )

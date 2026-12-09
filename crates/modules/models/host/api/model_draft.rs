@@ -109,6 +109,8 @@ fn app_defaults(defaults: &crate::context_compaction::Config) -> AppDefaults {
         tail_tokens: defaults.tail_tokens,
         summary_tokens: defaults.summary_tokens,
         output_tokens: defaults.output_tokens,
+        summary_reserve_tokens: defaults.summary_reserve_bytes
+            / compaction::SETTING_BYTES_PER_TOKEN,
     }
 }
 
@@ -210,12 +212,13 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
         // The live setup, so the page can list and undo each change from it.
         "published": live.draft,
         "models": models,
+        // The four sizes the policy keeps in bytes show as tokens, like the draft's.
         "defaults": {"tail_tokens":config.tail_tokens,"summary_tokens":config.summary_tokens,
-            "max_summary_bytes":config.max_summary_bytes,
-            "summary_reserve_bytes":config.summary_reserve_bytes,
+            "max_summary_tokens":config.max_summary_bytes / compaction::SETTING_BYTES_PER_TOKEN,
+            "summary_reserve_tokens":config.summary_reserve_bytes / compaction::SETTING_BYTES_PER_TOKEN,
             "merge_tokens":config.merge_tokens,"min_fold_tokens":config.min_fold_tokens,
-            "max_source_bytes":config.max_source_bytes,
-            "tool_result_preview_bytes":config.tool_result_preview_bytes,
+            "max_source_tokens":config.max_source_bytes / compaction::SETTING_BYTES_PER_TOKEN,
+            "tool_result_preview_tokens":config.tool_result_preview_bytes / compaction::SETTING_BYTES_PER_TOKEN,
             "output_tokens":config.output_tokens},
         "fixed_tokens": fixed,
         "problems": problems,

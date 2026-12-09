@@ -67,6 +67,16 @@ fn is_on(value: &bool) -> bool {
 /// The keep-alive settings moved to the models module with the Model page's compaction card.
 pub use webagent_models::compaction::KeepAlive;
 
+/// An agent-wide size in bytes as the Model page shows it, in tokens.
+fn tokens(bytes: Option<usize>) -> Option<usize> {
+    bytes.map(|bytes| bytes / webagent_models::compaction::SETTING_BYTES_PER_TOKEN)
+}
+
+/// An agent-wide size from the Model page, in tokens, as the policy keeps it, in bytes.
+fn bytes(tokens: Option<usize>) -> Option<usize> {
+    tokens.map(|tokens| tokens * webagent_models::compaction::SETTING_BYTES_PER_TOKEN)
+}
+
 impl AgentThresholds {
     /// Most finished tasks task mode keeps verbatim behind the current one.
     pub const MAX_TASKS_RETAINED: usize = webagent_models::compaction::MAX_TASKS_RETAINED;
@@ -98,15 +108,16 @@ impl AgentThresholds {
         AgentCompaction {
             tail_tokens: Some(self.tail_tokens),
             summary_tokens: self.summary_tokens,
-            max_summary_bytes: self.max_summary_bytes,
-            summary_reserve_bytes: self.summary_reserve_bytes,
+            max_summary_tokens: tokens(self.max_summary_bytes),
+            summary_reserve_tokens: tokens(self.summary_reserve_bytes),
             merge_tokens: self.merge_tokens,
             min_fold_tokens: self.min_fold_tokens,
-            max_source_bytes: self.max_source_bytes,
-            tool_result_preview_bytes: self.tool_result_preview_bytes,
+            max_source_tokens: tokens(self.max_source_bytes),
+            tool_result_preview_tokens: tokens(self.tool_result_preview_bytes),
             keep_alive: self.keep_alive,
             fold_tasks_retained: self.fold_tasks_retained,
             fold_when_cache_lost: self.fold_when_cache_lost,
+            ..AgentCompaction::default()
         }
     }
 
@@ -115,12 +126,12 @@ impl AgentThresholds {
     pub fn set_agent_wide(&mut self, settings: &AgentCompaction, defaults: &Config) {
         self.tail_tokens = settings.tail_tokens.unwrap_or(defaults.tail_tokens);
         self.summary_tokens = settings.summary_tokens;
-        self.max_summary_bytes = settings.max_summary_bytes;
-        self.summary_reserve_bytes = settings.summary_reserve_bytes;
+        self.max_summary_bytes = bytes(settings.max_summary_tokens);
+        self.summary_reserve_bytes = bytes(settings.summary_reserve_tokens);
         self.merge_tokens = settings.merge_tokens;
         self.min_fold_tokens = settings.min_fold_tokens;
-        self.max_source_bytes = settings.max_source_bytes;
-        self.tool_result_preview_bytes = settings.tool_result_preview_bytes;
+        self.max_source_bytes = bytes(settings.max_source_tokens);
+        self.tool_result_preview_bytes = bytes(settings.tool_result_preview_tokens);
         self.keep_alive = settings.keep_alive;
         self.fold_tasks_retained = settings.fold_tasks_retained;
         self.fold_when_cache_lost = settings.fold_when_cache_lost;
@@ -134,7 +145,8 @@ impl AgentThresholds {
         let mut effective = defaults.clone();
         if let Some(limits) = limits {
             effective.trigger_tokens = limits.trigger_tokens;
-            effective.ceiling_tokens = Some(limits.ceiling_tokens);
+            // The run stops to fold at the fold point, inside the model's ceiling.
+            effective.ceiling_tokens = Some(limits.fold_tokens);
             effective.output_tokens = Some(limits.output_tokens);
         }
         effective.tail_tokens = self.tail_tokens;
@@ -182,7 +194,8 @@ impl AgentThresholds {
             output_tokens: defaults
                 .output_tokens
                 .unwrap_or(webagent_models::compaction::DEFAULT_OUTPUT_TOKENS),
-            usable_tokens: None,
+            input_tokens: webagent_models::compaction::MAX_TOKENS,
+            fold_tokens: webagent_models::compaction::MAX_TOKENS,
         };
         self.apply(defaults, Some(&open))
     }
@@ -740,9 +753,10 @@ mod tests {
         // The running model's limits set the trigger, ceiling and output allowance.
         let limits = Limits {
             trigger_tokens: 200,
-            ceiling_tokens: 300,
+            ceiling_tokens: 8_306,
             output_tokens: 8_000,
-            usable_tokens: Some(100_000),
+            input_tokens: 306,
+            fold_tokens: 300,
         };
         let applied = thresholds.apply(&c, Some(&limits)).unwrap();
         assert_eq!((applied.trigger_tokens, applied.ceiling()), (200, 300));
