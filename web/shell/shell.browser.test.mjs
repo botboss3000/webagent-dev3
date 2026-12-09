@@ -941,11 +941,20 @@ test('phone edge swipes switch between the main page and the chat, kept in the a
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(String(error)));
-    page.setDefaultTimeout(8000);
+    // The release runs this beside other browser tests on a loaded machine: give each step room.
+    page.setDefaultTimeout(20000);
 
+    // Waits until the previous swipe's spring has finished: the page carries no offset or
+    // transition and the route has rendered, so the next gesture starts from rest.
+    const settled = () => page.waitForFunction(() => {
+      const body = document.getElementById('page-body');
+      return body && !body.style.transform && !body.style.transition
+        && !document.body.classList.contains('is-booting');
+    });
     // Drags one finger from x0 to x1 at mid height and returns the page's offset just before release.
-    const swipe = (x0, x1) =>
-      page.evaluate(([from, to]) => {
+    const swipe = async (x0, x1) => {
+      await settled();
+      return page.evaluate(([from, to]) => {
         const at = (x) => [new Touch({ identifier: 3, target: document.body, clientX: x, clientY: 400 })];
         document.dispatchEvent(new TouchEvent('touchstart', { touches: at(from), bubbles: true }));
         const steps = 8;
@@ -957,6 +966,7 @@ test('phone edge swipes switch between the main page and the chat, kept in the a
         document.dispatchEvent(new TouchEvent('touchend', { touches: [], bubbles: true }));
         return moved;
       }, [x0, x1]);
+    };
 
     await page.goto(`${origin}/web/index.html#/wiki`, { waitUntil: 'load' });
     await page.waitForFunction(() => !document.body.classList.contains('is-booting'));

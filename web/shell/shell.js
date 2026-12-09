@@ -434,6 +434,9 @@ async function renderRoute() {
   }
   document.getElementById('page-head-slot')?.replaceChildren();
   if (titleHost) titleHost.hidden = false;
+  // Navigating closes the phone sidebar now, not once the page has loaded: a sidebar opened
+  // while a slow page loads stays open.
+  closeMenu();
   try {
     const page = await resolvePage(state.route);
     if (!current()) return;
@@ -451,7 +454,6 @@ async function renderRoute() {
     body.append(noteLine('This page could not be loaded.'));
     console.error(error);
   }
-  closeMenu();
 }
 
 /* ── Boot ── */
