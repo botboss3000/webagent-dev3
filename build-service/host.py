@@ -350,6 +350,13 @@ LOCAL_WORKSPACE = "71440aad-a6ba-4ba8-adc8-1fcf66250be6"
 WORKER_CONTROL = Path(CONFIG["worker_control"])
 MAX_LOG = 1024 * 1024
 PUBLIC_LOG = 16 * 1024
+# A compact job view leads with its summary: the long lists (required tests, artifacts,
+# phase timings) sit behind `detail` pages so a status result fits a model's budget.
+LOG_EXCERPT = 4000
+DETAIL_SECTIONS = ("tests", "artifacts", "preparation", "phases")
+DETAIL_PAGE = 25
+DETAIL_PAGE_BYTES = 4096
+COMPACT_PHASES = 24
 # _view scrubs each job's full stored log; projecting all receipts made every poll take ~14 s.
 DASHBOARD_JOBS = 50
 # Busy pages poll the dashboard and progress reads every few seconds; these run under the broker
@@ -876,6 +883,14 @@ def failure_fields(error,limit=5):
             elif tests and not line and re.match(r"\w*Error\b",entry):line=entry[:500]
         if tests:kind="test"
     return {"failure_kind":kind,"failing_tests":tests[:limit],"failure_line":line}
+
+def bounded_text(raw, limit):
+    """The last bytes of a stored log, decoded and trimmed so the text never exceeds the byte limit."""
+    text = raw[-limit:].decode("utf-8", "replace")
+    # Replacement characters from a split UTF-8 sequence must not expand the byte limit.
+    while len(text.encode("utf-8")) > limit:
+        text = text[1:]
+    return text
 
 def stage_summary(timing):
     """One finished phase as {phase, seconds}, naming the earlier job whose results it reused."""
@@ -5498,15 +5513,11 @@ class Broker:
         report["status"] = "conflicts" if conflicts else "checked"
         return report
 
-    def _view(self, job, administrator=False, log_cursor=None):
+    def _view(self, job, administrator=False, log_cursor=None, detail=None, offset=0):
         live = job.get("execution_observation", {})
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
-        tail = raw[-PUBLIC_LOG:].decode("utf-8", "replace")
-        # Replacement characters from a split UTF-8 sequence must not expand
-        # the public byte limit. Storage can retain a larger bounded log.
-        while len(tail.encode("utf-8")) > PUBLIC_LOG:
-            tail = tail[1:]
+        tail = bounded_text(raw, PUBLIC_LOG)
         view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "early_work", "finished_at", "rebuild_closeout") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
@@ -5594,9 +5605,9 @@ class Broker:
         view["execution_history"] = job.get("execution_history", [])[-1:] if administrator else job.get("execution_history", [])
         view["task_id"] = job.get("task_id")
         view["phase_history"] = job.get("phase_history", [])[-32:]
-        # Readers see a bounded preview: lead with what a finished job means (state, commit,
-        # stages, failing tests) and keep the large records (preparation lists required_tests,
-        # plugin_artifacts) last. Every field stays; only the order changes.
+        # Readers see a compact view: lead with what a finished job means (state, commit,
+        # stages, failing tests), replace the long lists with counts, and page them on request
+        # with detail=. The whole record stays on the job and in the full view.
         closeout = job.get("rebuild_closeout") or {}
         summary = {"status": job.get("status"), "phase": job.get("phase"),
                    **({"commit": closeout["commit"]} if closeout.get("commit") else {}),
@@ -5605,7 +5616,60 @@ class Broker:
                    **({"failing_tests": view["failing_tests"]} if view.get("failing_tests") else {})}
         heavy = ("preparation", "plugin_artifacts", "engine_artifacts", "compiler_runtime", "phase_timings")
         view = {"summary": summary, **{k: v for k, v in view.items() if k not in heavy}, **{k: view[k] for k in heavy if k in view}}
-        return view | ({"log": tail, "log_truncated": len(raw) > PUBLIC_LOG, "log_bytes": len(raw)} if log_cursor is None else {"legacy_log_omitted": True})
+        if detail not in (None, "full"):
+            return self.detail_page(job, detail, offset)
+        if detail == "full":
+            return view | ({"log": tail, "log_truncated": len(raw) > PUBLIC_LOG, "log_bytes": len(raw)} if log_cursor is None else {"legacy_log_omitted": True})
+        # Compact default: counts replace the long lists, which `detail` pages on request.
+        preparation = dict(view.pop("preparation", None) or {})
+        required = list(preparation.pop("required_tests", None) or [])
+        stale = list(preparation.get("stale_attempts") or [])
+        if stale:
+            preparation["stale_attempts"] = stale[-3:]
+            preparation["stale_attempts_total"] = len(stale)
+        if preparation:
+            view["preparation"] = preparation
+        plugin = view.pop("plugin_artifacts", None) or []
+        engine = view.pop("engine_artifacts", None) or []
+        phases = view.get("phase_timings") or []
+        view["phase_timings"] = phases[-COMPACT_PHASES:]
+        view["counts"] = {"required_tests": len(required), "plugin_artifacts": len(plugin),
+                          "engine_artifacts": len(engine), "phase_timings": len(phases),
+                          "log_bytes": len(raw) if log_cursor is None else len(job.get("log", ""))}
+        view["detail_sections"] = {"sections": list(DETAIL_SECTIONS), "page_entries": DETAIL_PAGE,
+                                   "note": "One section per call: detail=<section> with offset; the Builds page has the whole report."}
+        return view | ({"log": bounded_text(raw, LOG_EXCERPT), "log_truncated": len(raw) > LOG_EXCERPT,
+                        "log_bytes": len(raw)} if log_cursor is None else {"legacy_log_omitted": True})
+
+    def detail_page(self, job, section, offset=0):
+        """One page of a job's long lists: required tests, artifacts, preparation fields or phase timings."""
+        if section not in DETAIL_SECTIONS:
+            raise ValueError("detail must be one of " + ", ".join(DETAIL_SECTIONS))
+        if type(offset) is not int or offset < 0:
+            raise ValueError("Invalid detail offset")
+        preparation = job.get("preparation") or {}
+        if section == "tests":
+            rows = list(preparation.get("required_tests") or [])
+        elif section == "preparation":
+            rows = [{"field": field, "value": value} for field, value in preparation.items() if field != "required_tests"]
+        elif section == "phases":
+            rows = list(job.get("phase_timings") or [])
+        else:
+            rows = [{"kind": "plugin", **(row if isinstance(row, dict) else {"artifact": row})}
+                    for row in job.get("plugin_artifacts") or []]
+            engine = job.get("engine_artifacts") or []
+            for key, row in (engine.items() if isinstance(engine, dict) else ((None, row) for row in engine)):
+                rows.append({"kind": "engine", **(row if isinstance(row, dict) else {"artifact": row}),
+                             **({"id": key} if key is not None else {})})
+        start = min(offset, len(rows))
+        page = []
+        for row in rows[start:start + DETAIL_PAGE]:
+            if page and len(json.dumps([*page, row], ensure_ascii=False).encode("utf-8")) > DETAIL_PAGE_BYTES:
+                break
+            page.append(row)
+        end = start + len(page)
+        return {"job_id": job.get("job_id"), "detail": section, "total": len(rows),
+                "offset": start, "next_offset": end if end < len(rows) else None, "entries": page}
 
     def _rust_test_result(self, job):
         if job.get("rust_tests"):
@@ -6679,7 +6743,7 @@ class Broker:
         if action=="reload_memory_policy":return self.reload_memory_policy(args,request["trusted"])
         if action in self.scheduler.actions:return self.scheduler.handle(args,request["trusted"],request["workspace"])
         allowed = {"action", "task_id", "summary", "expected_inputs_sha256", "sync_decision",
-            "expected_sync_digest", "offset", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source"}
+            "expected_sync_digest", "offset", "detail", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source"}
         if action in ("abandon", "suspend", "reconcile"):
             allowed |= {"task_key", "reason"}
         if set(args) - allowed:
@@ -6687,7 +6751,8 @@ class Broker:
         def call(tool, arguments):
             return self.handle({**request, "name": tool, "arguments": arguments})
         if action == "status" and args.get("job_id"):
-            result = call("v3_worker_job", {"job_id": args["job_id"]})
+            result = call("v3_worker_job", {"job_id": args["job_id"],
+                **{key: args[key] for key in ("detail", "offset") if key in args}})
             # In-app agents are woken by the job's end notice; without saying so here they poll.
             if not request["trusted"].get("local_caller") and result.get("status") in ("queued", "running"):
                 result = {**result, "next": "This job is still %s. Do not poll status again: a job this chat started "
@@ -6737,7 +6802,7 @@ class Broker:
             return {**item, "paths": paths[:64], "paths_truncated": len(paths) > 64,
                 "diff": diff[:16000], "diff_truncated": len(diff) > 16000}
         forwarded = {k: v for k, v in args.items() if k not in
-            {"job_id", "request_id", "check", "timeout_seconds"}}
+            {"job_id", "request_id", "check", "timeout_seconds", "detail"}}
         if action == "begin": forwarded["mode"] = "isolated"
         return call("v3_build_work", forwarded)
 
@@ -7737,7 +7802,7 @@ class Broker:
                     return {"job": None}
                 # Return a single durable job, including older jobs outside the
                 # dashboard's 20-row window; never expose its host lease.
-                view = self._view(job, administrator=True)
+                view = self._view(job, administrator=True, detail="full")
                 view.pop("access_fingerprint", None)
                 view["started_at"] = job.get("started_at")
                 view["finished_at"] = job.get("finished_at")
@@ -8760,10 +8825,15 @@ class Broker:
                     value["wait_cycles"] = self.wait_cycles(item["key"])
                 return value
             if name == "v3_worker_job":
-                if "job_id" not in args or set(args) - {"job_id", "log_cursor"}:
-                    raise ValueError("job_id and optional log_cursor required")
+                if "job_id" not in args or set(args) - {"job_id", "log_cursor", "detail", "offset"}:
+                    raise ValueError("job_id with optional log_cursor, detail and offset required")
                 if "log_cursor" in args and (type(args["log_cursor"]) is not int or not 0 <= args["log_cursor"] <= 2**63-1):
                     raise ValueError("Invalid log cursor")
+                if "detail" in args and args["detail"] not in DETAIL_SECTIONS:
+                    raise ValueError("detail must be one of " + ", ".join(DETAIL_SECTIONS))
+                offset = args.get("offset", 0)
+                if type(offset) is not int or offset < 0:
+                    raise ValueError("Invalid detail offset")
                 job = self.jobs.get(args["job_id"])
                 participant = any(self._owned(item, trusted, workspace) and item.get("job_id") == args["job_id"]
                                   for item in self.work.values())
@@ -8771,7 +8841,7 @@ class Broker:
                     raise ValueError("job not available to this session")
                 self._incoming_lease(trusted)
                 self._touch_job_task(job, trusted, workspace)
-                return self._view(job, log_cursor=args.get("log_cursor"))
+                return self._view(job, log_cursor=args.get("log_cursor"), detail=args.get("detail"), offset=offset)
             operation = ("build_deploy" if name == "administrator_auto_build_deploy"
                          else "build" if name == "v3_build_image" else args.get("operation"))
             allowed = {"request_id", "expected_inputs_sha256"} | ({"operation", "job_id"} if name == "v3_worker_submit" else set())

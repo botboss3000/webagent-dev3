@@ -619,6 +619,21 @@ export function mountBuilds(panel, onStatus = () => {}) {
       log.textContent = main.log;
       advanced.append(logTitle, log);
     }
+    // The whole report, with the long lists a compact status result only counts, is here for the user.
+    const report = document.createElement('p');
+    report.className = 'tp-report';
+    const reportHref = '/api/v3/admin/builds/' + encodeURIComponent(main.job_id) + '/result';
+    const openReport = document.createElement('a');
+    openReport.href = reportHref;
+    openReport.target = '_blank';
+    openReport.rel = 'noopener';
+    openReport.textContent = 'Open full report (JSON)';
+    const downloadReport = document.createElement('a');
+    downloadReport.href = reportHref;
+    downloadReport.download = 'build-' + String(main.job_id).slice(0, 8) + '.json';
+    downloadReport.textContent = 'Download full report';
+    report.append(openReport, ' · ', downloadReport);
+    advanced.append(report);
     const actions = document.createElement('div');
     actions.className = 'tp-actions';
     const cancellation = main.cancellation || {};

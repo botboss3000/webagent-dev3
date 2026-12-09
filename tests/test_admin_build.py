@@ -2687,6 +2687,51 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(300000, view["log_bytes"])
         self.assertLess(len(json.dumps(view, ensure_ascii=False).encode()), 22000)
 
+    def test_status_is_compact_and_detail_pages_long_lists(self):
+        job_id = self.wait(self.build())["job_id"]
+        job = self.broker.jobs[job_id]
+        job["preparation"] = {"required_tests": [f"tests/t{i}.rs" for i in range(60)],
+                              "attempts": 2, "stale_attempts": list(range(6))}
+        job["plugin_artifacts"] = [{"package": f"plugin-{i}", "artifact_sha256": "a" * 64} for i in range(40)]
+        job["engine_artifacts"] = {"api": {"artifact_sha256": "b" * 64}}
+        job["phase_timings"] = [{"phase": f"phase-{i}", "seconds": 1, "outcome": "completed"} for i in range(60)]
+        view = self.call("v3_worker_job", {"job_id": job_id})
+        # The default result leads with counts; the long lists are paged on request.
+        self.assertNotIn("required_tests", view.get("preparation", {}))
+        self.assertNotIn("plugin_artifacts", view)
+        self.assertNotIn("engine_artifacts", view)
+        self.assertEqual(60, view["counts"]["required_tests"])
+        self.assertEqual(40, view["counts"]["plugin_artifacts"])
+        self.assertEqual(1, view["counts"]["engine_artifacts"])
+        self.assertEqual(60, view["counts"]["phase_timings"])
+        self.assertEqual(host.COMPACT_PHASES, len(view["phase_timings"]))
+        self.assertEqual(3, len(view["preparation"]["stale_attempts"]))
+        self.assertEqual(6, view["preparation"]["stale_attempts_total"])
+        self.assertEqual(list(host.DETAIL_SECTIONS), view["detail_sections"]["sections"])
+        first = self.call("v3_worker_job", {"job_id": job_id, "detail": "tests"})
+        self.assertEqual(("tests", 60, 0, host.DETAIL_PAGE),
+                         (first["detail"], first["total"], first["offset"], first["next_offset"]))
+        self.assertEqual(host.DETAIL_PAGE, len(first["entries"]))
+        last = self.call("v3_worker_job", {"job_id": job_id, "detail": "tests", "offset": 50})
+        self.assertEqual((50, 10, None), (last["offset"], len(last["entries"]), last["next_offset"]))
+        phases = self.call("v3_worker_job", {"job_id": job_id, "detail": "phases", "offset": 50})
+        self.assertEqual([f"phase-{i}" for i in range(50, 60)], [row["phase"] for row in phases["entries"]])
+        artifacts = self.call("v3_worker_job", {"job_id": job_id, "detail": "artifacts", "offset": 40})
+        self.assertEqual([("engine", "api")], [(row["kind"], row.get("id")) for row in artifacts["entries"]])
+        with self.assertRaisesRegex(ValueError, "detail must be one of"):
+            self.call("v3_worker_job", {"job_id": job_id, "detail": "everything"})
+        with self.assertRaisesRegex(ValueError, "offset"):
+            self.call("v3_worker_job", {"job_id": job_id, "detail": "tests", "offset": -1})
+        # The administrator route keeps the whole record for the Builds page.
+        admin = {"user_id": "admin", "administrator": True, "session_id": "00000000-0000-0000-0000-000000000000",
+                 "lease_until": time.time() + 30, "access_fingerprint": "a" * 64}
+        full = self.call("v3_build_result", {"job_id": job_id}, trusted=admin,
+                         workspace=admin["session_id"])["job"]
+        self.assertEqual(60, len(full["preparation"]["required_tests"]))
+        self.assertEqual(40, len(full["plugin_artifacts"]))
+        self.assertEqual(60, len(full["phase_timings"]))
+        self.assertNotIn("counts", full)
+
     def test_atomic_export_is_unpublished_until_command_succeeds(self):
         runner = host.Runner()
         destination = Path(self.temp.name) / "rollback-images.tar"

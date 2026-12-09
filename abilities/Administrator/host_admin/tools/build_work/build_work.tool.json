@@ -110,6 +110,15 @@
         "type": "string",
         "pattern": "^[a-f0-9]{40}$"
       },
+      "detail": {
+        "type": "string",
+        "enum": [
+          "tests",
+          "artifacts",
+          "preparation",
+          "phases"
+        ]
+      },
       "expected_epoch": {
         "type": "integer",
         "minimum": 1
@@ -347,11 +356,13 @@
       "rebuild_if_stale": "rebuild_if_stale applies only to retry_verified_failed_release: true allows a fresh compile when the failed job's compiled images cannot be reused.",
       "ui_tests": "ui_tests is for check=ui_test only: 1-16 entries, each a fixture path under web/ or ui/ (web/x.test.mjs) or one exact test (web/x.test.mjs::full test name). A path that is not a UI fixture is refused by name. The result is a PARTIAL run listing skipped fixtures: use it to retry quickly, never as evidence that the change passed; run check=ui_test without ui_tests (or the release) for that.",
       "ui_waivers": "ui_waivers is the complete list for your task, at most 8 rows, each exactly {test, reason} and nothing else. test is the fixture path, two colons, then the test's full name exactly as the failing-tests summary prints it after the cross mark, for example web/shell/shell.browser.test.mjs::phone edge swipes switch between the main page and the chat, kept in the address (a path alone, a partial name, or a path outside web/ or ui/ is refused). reason is 10-300 characters saying why the failure is unrelated. Send [] to clear. If a row is refused, fix that row and resend the whole list; do not drop the waiver to get a pass.",
-      "source": "check only, ui_test: source='published' overlays the task's changed test files onto published source to prove they fail/pass on live code. Probe only; never reused as release evidence and never finishable."
+      "source": "check only, ui_test: source='published' overlays the task's changed test files onto published source to prove they fail/pass on live code. Probe only; never reused as release evidence and never finishable.",
+      "detail": "detail pages a job's long lists, one section per call: tests, artifacts, preparation or phases, with optional offset (default 0). Each page returns total, offset, next_offset and up to 25 entries (about 4 KB). The default status result is compact: summary, counts and a short log; the whole report is on the Builds page for the user.",
+      "offset": "offset is where a detail page starts (0 by default); next_offset in the reply is the next page, or null at the end."
     },
     "actions": {
       "begin": "begin takes broker_id new, label and summary, nothing else. It opens one independently deployable outcome; it never builds or deploys.",
-      "status": "status takes broker_id, plus optional job_id to inspect one job, or optional task_id (label or 64-hex id) to read another task.",
+      "status": "status takes broker_id, plus optional job_id to inspect one job (optional detail and offset page its long lists), or optional task_id (label or 64-hex id) to read another task.",
       "preflight": "preflight takes broker_id only (offset pages a long result). Drift needs an explicit decide.",
       "check": "check takes check, expected_inputs_sha256; optional timeout_seconds, request_id, compiler_memory_cap, feature_profile (check only), test_filter (test only), ui_tests (ui_test only; partial run), source ('published' for ui_test probe against live source; check-only).",
       "finish": "finish takes broker_id and expected_inputs_sha256 from a fresh review. It freezes those inputs and starts the release; end your turn and wait for the notice.",

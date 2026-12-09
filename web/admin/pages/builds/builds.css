@@ -248,6 +248,10 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .tp-actions button:disabled{opacity:.55;cursor:default}
 /* The stop message is plain muted text. */
 #tab-builds .tp-actions p{margin:0;color:var(--fg-2)}
+/* The full-report links sit in one small row under the log. */
+#tab-builds .tp-report{margin:12px 0 0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.78rem}
+/* The full-report links use the page accent. */
+#tab-builds .tp-report a{color:var(--accent)}
 /* The preflight report stays compact and wraps long names. */
 #tab-builds .tp-preflight{margin-top:12px;overflow-wrap:anywhere}
 /* Other jobs of a task form a hairline list. */
