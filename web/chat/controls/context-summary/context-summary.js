@@ -301,7 +301,8 @@ function noteButton(context, foot, action) {
     foot.classList.remove('is-writing');
     field.value = '';
     field.tabIndex = -1;
-    grow();
+    // Back to the CSS one-row height: measuring now, at zero width, would wrap the placeholder tall.
+    field.style.height = '';
     field.blur();
     label('Compact with a note');
     panel?.removeEventListener('pointerdown', outside, true);
