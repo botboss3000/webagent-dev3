@@ -369,3 +369,14 @@ fn sections_hold_their_reports() {
     assert!(blocking(&reports, &["s3".into()]).is_none());
     assert_eq!(due(&reports, &[]).len(), 2);
 }
+
+/// The section close refusal is the reports' own gate: it opens no report.
+#[test]
+fn the_gate_refusal_is_not_friction() {
+    let mut reports = Reports::default();
+    record(&mut reports, &[hit("a: failed", "c1")], &on(), Some("s1"));
+    let refusal = blocking(&reports, &["s1".into()]).unwrap();
+    let mut run = json!({});
+    let result = json!({"status":"error","error_kind":"task_list_rejected","output":refusal});
+    assert!(keys(&mut run, "task_list_write", json!({}), result).is_empty());
+}

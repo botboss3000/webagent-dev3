@@ -6,7 +6,7 @@ back, whole-file rewrites for small changes, rereads, empty searches in a row, o
 paged many times, long steps, slow calls, big results, and failed or stale builds.
 
 - Each new kind opens a report (`r1`, `r2`, …), linked to the task section you are working
-  in. You are told right after the tool result that opened it, and a
+  in. A message right after the tool result that opened it tells you, and a
   "Report r1: …" step stays in your guidance with its evidence until it is settled, even
   after the history is compacted.
 - Draft first: within the draft window (a few tool calls) add a one-line proposal with

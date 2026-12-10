@@ -843,13 +843,29 @@ impl<
                 .last()
                 .is_some_and(|last| last["pending"]["call_id"] != call_id)
         });
-        let hint = match (run["pending"]["name"].as_str(), crate::agent_output::read()) {
+        let publish = match (run["pending"]["name"].as_str(), crate::agent_output::read()) {
             _ if batch_continues => None,
             (Some(name), Ok(config)) => config
                 .matching_hint(name, result)
                 .filter(|_| !published_this_step(&run["input"], &config.publish_tool.name)),
             _ => None,
         };
+        // Improvement reports this result (or earlier results of its batch) opened join the
+        // same message (docs/improvement-reports.md).
+        let reports = if batch_continues {
+            Vec::new()
+        } else {
+            std::mem::take(&mut run["improvement_hint"])
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|line| line.as_str().map(str::to_owned))
+                .collect()
+        };
+        let hint = publish
+            .into_iter()
+            .chain(reports)
+            .reduce(|text, line| format!("{text}\n{line}"));
         let input = run["input"].as_array_mut().expect("run input is an array");
         input.push(
             json!({"type":"function_call_output","call_id":call_id,"output":result.to_string()}),
@@ -1229,8 +1245,9 @@ impl<
     /// `webagent_improvement_reports::events`) and count the call for the draft window;
     /// [`Self::improvement_flush`] compares them with the agent's thresholds and records
     /// them. A report the result opens is named at once, from the kinds the last flush left
-    /// in `improvement_known`: its line joins the guidance of the model call right after
-    /// this result. The result itself stays the tool's exact output (provenance checks it).
+    /// in `improvement_known`: its line waits in `improvement_hint` for [`Self::append_tool`],
+    /// which journals it as a message right after the result (the publish hint mechanism),
+    /// so the result itself stays the tool's exact output (provenance checks it).
     fn friction_observe(run: &mut Value, result: &Value) {
         use webagent_improvement_reports as reports;
         let events = reports::events(run, result, |name| {
@@ -1249,7 +1266,7 @@ impl<
                 let lines = reports::preview(&mut known, &hits, &settings);
                 if !lines.is_empty() {
                     run["improvement_known"] = json!(known);
-                    for field in ["improvement_previewed", "improvement_opened"] {
+                    for field in ["improvement_previewed", "improvement_hint"] {
                         let mut list = run[field].as_array().cloned().unwrap_or_default();
                         list.extend(lines.iter().cloned().map(Value::from));
                         run[field] = json!(list);

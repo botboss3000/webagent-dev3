@@ -76,13 +76,16 @@ that the spec exists.
 While the ability is on and the session has reports, each model call's guidance gets one
 contribution (`native_improvement_reports`, call lifetime, never in history):
 
-1. **At detection:** the model call right after the tool result that opens a report gets
-   the line `Friction recorded: <tool>: <kind>; report rN opened`, asking for a draft within
-   `draft_calls` (3) tool calls and a settlement before its section ends. The engine names
-   the id as the result arrives, from the kinds and next id the last flush left on the run
-   (`improvement_known`), and the flush's record gives the same id. The result itself is
-   never changed: the history keeps the tool's exact output, which provenance verifies.
-   Reports noticed elsewhere (failed builds) get the same line at the next call.
+1. **At detection:** the tool result that opens a report is followed by its own history
+   message, `Friction recorded: <tool>: <kind>; report rN opened`, asking for a draft within
+   `draft_calls` (3) tool calls and a settlement before its section ends. It is journaled
+   the way publish hints are (one user message right after the result, joined with a
+   publish hint when both apply; in a parallel batch after the batch's last result), so the
+   tool's output stays byte for byte what provenance verifies. The engine names the id as
+   the result arrives, from the kinds and next id the last flush left on the run
+   (`improvement_known`), and the flush's record gives the same id. Reports a result cannot
+   name (failed builds, or a result before the run's first flush) get the line in the next
+   call's guidance instead.
 2. **Report steps:** one line per unsettled report with its count, its section, state and
    latest evidence.
    Once `draft_calls` tool calls pass without a draft, it shows `draft overdue` and asks for
@@ -98,7 +101,7 @@ call ids like critical calls (never trimmed).
 
 A `task_list_write` that marks a section `done` or `cancelled` is refused while reports
 linked to it are unsettled; the refusal names the reports and the `improvement_write` call
-that settles them. The user's own list edits and the app's turn-end settle are not refused.
+that settles them. The refusal itself is not friction: it opens no report. The user's own list edits and the app's turn-end settle are not refused.
 
 ### Turn end
 

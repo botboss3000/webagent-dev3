@@ -17,6 +17,9 @@ const MAX_ENTRIES: usize = 32;
 const MAX_EVIDENCE: usize = 8;
 /// Call ids one entry keeps for compaction retention.
 const MAX_CALLS: usize = 8;
+/// The words of the section close refusal ([`blocking`]); a result saying them is the
+/// reports' own gate, not friction.
+const GATE_REFUSAL: &str = "cannot close while its improvement reports are unsettled";
 /// The folder a proposed spec must be in.
 pub const SPEC_FOLDER: &str = "docs/improvements/";
 
@@ -211,6 +214,15 @@ pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -
     };
     let status = result["status"].as_str().unwrap_or("");
     let mut events = Vec::new();
+    if matches!(status, "rejected" | "error")
+        && ["output", "error"].iter().any(|field| {
+            result[*field]
+                .as_str()
+                .is_some_and(|text| text.contains(GATE_REFUSAL))
+        })
+    {
+        return events;
+    }
     let keyed = |key: String, events: &mut Vec<Value>| {
         events.push(json!({"key":key,"call":call,"said":said(result)}));
     };
@@ -729,7 +741,7 @@ pub fn blocking(reports: &Reports, closing: &[String]) -> Option<String> {
         .collect();
     (!open.is_empty()).then(|| {
         format!(
-            "{} cannot close while its improvement reports are unsettled: {}. Settle each \
+            "{} {GATE_REFUSAL}: {}. Settle each \
              first with {TOOL} (report, settle \"proposed\" with the spec path under \
              {SPEC_FOLDER}, \"duplicate\" with the existing spec's path, or \"expected\" \
              with why), then close the section.",
