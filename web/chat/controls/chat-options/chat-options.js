@@ -11,7 +11,7 @@ import { loadControl } from '../registry.js';
 import { openOptionsPanel } from './panel.js';
 
 const AVATAR_SIZE = 24;
-const DEFAULT_ITEMS = ['attach', 'mode', 'models', 'details', 'context-summary'];
+const DEFAULT_ITEMS = ['attach', 'mode', 'models', 'details', 'context-summary', 'chat-configurator'];
 
 /* One configured row, or nothing when the id is unknown or the control has no row to show. */
 async function itemFor(id, context) {

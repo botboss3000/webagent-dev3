@@ -15,6 +15,7 @@
 
 import { icon } from '../../../components/icon/icon.js';
 import { createActionButton } from '../../../components/action-button/action-button.js';
+import { createControlPanel } from '../../../components/control-popover-panel/control-popover-panel.js';
 import { createExpandingComposer } from '../../../components/expanding-composer/expanding-composer.js';
 import { contextCeiling, contextTokens } from '../../gutter/more-menu.js';
 import { activityRows, limitsText } from '../../core/activity.js';
@@ -541,15 +542,17 @@ function scrollEdges(content) {
 /** The detail view: a pinned header with the bar, the scrolling legend and a pinned footer with
     Compaction details, the compaction status line and Compact now. */
 function contextView(context, usage) {
-  const wrap = document.createElement('section');
-  wrap.className = 'context-panel';
-  const top = document.createElement('header');
-  top.className = 'context-panel-top';
+  // The shared panel shell (control-popover-panel): the bar pinned on top, the legend scrolling
+  // between its own edge chevrons, Compact now pinned below.
+  const panel = createControlPanel({ className: 'context-panel' });
+  const wrap = panel.element;
+  const top = panel.head;
+  top.classList.add('context-panel-top');
   top.textContent = 'Loading…';
   const content = document.createElement('div');
   content.className = 'context-panel-body';
-  const foot = document.createElement('footer');
-  foot.className = 'context-panel-foot';
+  const foot = panel.foot;
+  foot.classList.add('context-panel-foot');
   const status = compactStatus(context);
   const details = compactionDetails();
   const action = createActionButton({ label: 'Compact now', className: 'context-compact', onPress: () => void compactNow(context, action, status) });
@@ -557,7 +560,7 @@ function contextView(context, usage) {
   actions.className = 'context-panel-actions';
   actions.append(noteButton(context, action, status), action.element);
   foot.append(details.toggle, details.box, status.element, actions);
-  wrap.append(top, scrollEdges(content), foot);
+  panel.body.replaceWith(scrollEdges(content));
   void fill(top, content, foot, usage, details);
   live(wrap, context, top, content, foot, usage, details);
   return wrap;

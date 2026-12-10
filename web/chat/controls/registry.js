@@ -9,6 +9,7 @@ const CONTROLS = {
   models: () => import('./models/models.js'),
   'chat-options': () => import('./chat-options/chat-options.js'),
   'context-summary': () => import('./context-summary/context-summary.js'),
+  'chat-configurator': () => import('./chat-configurator/chat-configurator.js'),
   stop: () => import('./stop/stop.js'),
   mic: () => import('./mic/mic.js'),
   send: () => import('./send/send.js'),

@@ -16,7 +16,7 @@
     },
     "motion": { "duration_ms": 360, "easing": "cubic-bezier(0.22, 1, 0.36, 1)", "reveal_blur_px": 4 },
     "controls": {
-      "chat-options": { "icon": "avatar", "items": ["attach", "mode", "models", "details", "context-summary"] },
+      "chat-options": { "icon": "avatar", "items": ["attach", "mode", "models", "details", "context-summary", "chat-configurator"] },
       "attach": {},
       "mode": {},
       "models": {},
@@ -55,7 +55,7 @@
   "desktop": {},
   "mobile": {},
   "widget": {
-    "controls": { "chat-options": { "items": ["attach", "mode", "models", "details", "context-summary"] } },
+    "controls": { "chat-options": { "items": ["attach", "mode", "models", "details", "context-summary", "chat-configurator"] } },
     "active": { "rows": { "2": { "left": ["chat-options"], "center": ["input"], "right": ["send"] } } },
     "idle": { "rows": { "2": { "left": ["chat-options"], "center": ["input"], "right": ["send"] } } }
   }

@@ -190,7 +190,7 @@ test('the Components page opens each category as its own subpage', async () => {
         const rows = [...groups[1].querySelectorAll('.g-surface-row')];
         const name = (row) => row.querySelector('.g-surface-name').textContent;
         const read = () => ({
-          controls: play.querySelectorAll('.g-surface-control').length,
+          controls: play.querySelectorAll('.cpp-control').length,
           playShapes: play.querySelectorAll('.g-surface-shape').length,
           blur: getComputedStyle(play.querySelector('.g-surface-composer')).backdropFilter,
           json: play.querySelector('.g-surface-json').textContent,

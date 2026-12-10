@@ -37,6 +37,13 @@ export const components = [
     js: 'control-box/control-box.js',
   },
   {
+    id: 'control-popover-panel',
+    title: 'Control popover panel',
+    summary: 'The shell of a control\'s popover view (pinned head, scrolling body, pinned footer) with the shared surface levers and a Reset / Save footer; the Context view and the chat configurator use it.',
+    css: 'control-popover-panel/control-popover-panel.css',
+    js: 'control-popover-panel/control-popover-panel.js',
+  },
+  {
     id: 'popover',
     title: 'Popover',
     summary: 'A floating panel anchored to its trigger: placement kept on screen, outside press and Escape to dismiss, blur-and-rise motion.',
@@ -325,6 +332,7 @@ export const chatComponents = [
   { id: 'input', title: 'Message input', summary: 'The composer\'s text field; behaviour comes from config.', js: 'controls/input/input.js', css: 'controls/input/input.css' },
   { id: 'mode', title: 'Mode', summary: 'The chat mode picker button and its list.', js: 'controls/mode/mode.js', css: 'controls/mode/mode.css' },
   { id: 'context-summary', title: 'Context summary', summary: 'The ring that fills with the share of the model\'s context this session has used; pressing it opens the context layout and Compact now.', js: 'controls/context-summary/context-summary.js', css: 'controls/context-summary/context-summary.css' },
+  { id: 'chat-configurator', title: 'Chat configurator', summary: 'The Chat options row that opens the surface levers on the open chat: tick the composer, its controls or the other controls, draft live, then Reset or Save to the agent.', js: 'controls/chat-configurator/chat-configurator.js', css: 'controls/chat-configurator/chat-configurator.css' },
   { id: 'sidebar', title: 'Sidebar (chat control)', summary: 'The shared sidebar button, placeable by id in any header cell.', js: 'controls/sidebar/sidebar.js' },
   { id: 'session-title', title: 'Session title', summary: 'The header control that names the open session and opens the session shelf.', js: 'controls/session-title/session-title.js', css: 'controls/session-title/session-title.css' },
   { id: 'typing-ellipsis', title: 'Typing ellipsis', summary: 'The animated dots shown while the agent is replying.', js: 'elements/typing-ellipsis/index.js', css: 'elements/typing-ellipsis/style.css' },

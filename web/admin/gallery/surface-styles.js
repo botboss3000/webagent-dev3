@@ -4,6 +4,7 @@
 // A playground at the top turns those levers by hand and shows the config they make.
 
 import { applySurface, loadSharedStyles, resolveSurface } from '../../components/appearance/appearance.js';
+import { BORDERS, ELEVATIONS, TONES, createSurfaceLevers } from '../../components/control-popover-panel/control-popover-panel.js';
 import { icon } from '../../components/icon/icon.js';
 
 // The coded defaults each chat part falls back to with no config; kept in step with
@@ -14,9 +15,6 @@ const SHAPE_DEFAULTS = {
   bubble: { style: 'plain', fill: null, ink: 'theme' },
 };
 
-const TONES = ['page', 'elev', 'tint', 'tint_2', 'tint_strong', 'accent', 'accent_soft', 'danger'];
-const BORDERS = ['line', 'hairline', 'strong'];
-const ELEVATIONS = [0, 1, 2, 3, 4];
 
 // A small caption naming what one group of pills or shapes shows.
 function caption(text) {
@@ -73,116 +71,12 @@ function pill(text, surface, pending, knob = false) {
   return element;
 }
 
-// The interactive playground: a starting recipe and the fill, blur, border and elevation levers,
-// painted live on the three shapes, with the matching config JSON underneath.
+// The interactive playground: the shared surface levers (control-popover-panel), painted live
+// on the three shapes, with the matching config JSON underneath.
 function playground(styles) {
-  const state = {
-    style: 'glass',
-    fill: 'elev',
-    fill_alpha: '50',
-    blur: '8',
-    saturate: '1.4',
-    border: 'hairline',
-    elevation: '2',
-    highlight: 'top',
-  };
   const group = document.createElement('div');
   group.className = 'g-surface-group g-surface-play';
   group.append(caption('Playground: move a lever and watch the shapes change'));
-
-  const controls = document.createElement('div');
-  controls.className = 'g-surface-controls';
-  const fields = {};
-
-  // Applies one lever value and refreshes its slider reading, without repainting.
-  const setValue = (name, value) => {
-    state[name] = String(value);
-    const field = fields[name];
-    if (!field) return;
-    field.input.value = state[name];
-    if (field.reading) field.reading.textContent = field.format(state[name]);
-  };
-
-  // One labelled control; a slider also shows its current value beside the name.
-  const addControl = (name, text, input, format = null) => {
-    const label = document.createElement('label');
-    label.className = 'g-surface-control';
-    const head = document.createElement('span');
-    head.className = 'g-surface-control-head';
-    const title = document.createElement('span');
-    title.className = 'g-surface-control-name';
-    title.textContent = text;
-    head.append(title);
-    let reading = null;
-    if (format) {
-      reading = document.createElement('span');
-      reading.className = 'g-surface-reading';
-      reading.textContent = format(state[name]);
-      head.append(reading);
-    }
-    input.dataset.lever = name;
-    label.append(head, input);
-    controls.append(label);
-    fields[name] = { input, reading, format };
-  };
-
-  const choose = (name, text, options) => {
-    const input = document.createElement('select');
-    input.className = 'g-surface-field';
-    for (const option of options) {
-      const item = document.createElement('option');
-      item.value = option.value;
-      item.textContent = option.label;
-      input.append(item);
-    }
-    input.value = state[name];
-    input.addEventListener('change', () => {
-      if (name === 'style') {
-        applyRecipe(input.value);
-        return;
-      }
-      setValue(name, input.value);
-      paint();
-    });
-    addControl(name, text, input);
-  };
-
-  const slide = (name, text, min, max, step, format) => {
-    const input = document.createElement('input');
-    input.type = 'range';
-    input.className = 'g-surface-field g-surface-range';
-    input.min = min;
-    input.max = max;
-    input.step = step;
-    input.value = state[name];
-    input.addEventListener('input', () => {
-      setValue(name, input.value);
-      paint();
-    });
-    addControl(name, text, input, format);
-  };
-
-  choose('style', 'Recipe', [
-    { value: 'custom', label: 'custom' },
-    ...Object.keys(styles).map((name) => ({ value: name, label: name })),
-  ]);
-  choose('fill', 'Fill', [
-    { value: 'none', label: 'none' },
-    ...TONES.map((tone) => ({ value: tone, label: tone })),
-  ]);
-  slide('fill_alpha', 'Fill alpha', '0', '100', '5', (value) => `${value}%`);
-  slide('blur', 'Blur', '0', '24', '1', (value) => `${value}px`);
-  slide('saturate', 'Saturate', '1', '2', '0.1', (value) => Number(value).toFixed(1));
-  choose('border', 'Border', [
-    { value: 'none', label: 'none' },
-    ...BORDERS.map((border) => ({ value: border, label: border })),
-  ]);
-  choose('elevation', 'Elevation', ELEVATIONS.map((level) => ({ value: String(level), label: String(level) })));
-  choose('highlight', 'Highlight', [
-    { value: 'none', label: 'none' },
-    { value: 'top', label: 'top' },
-    { value: 'inner', label: 'inner' },
-  ]);
 
   const shapes = document.createElement('div');
   shapes.className = 'g-surface-shapes g-surface-play-shapes';
@@ -192,39 +86,17 @@ function playground(styles) {
   const json = document.createElement('pre');
   json.className = 'g-surface-json';
 
-  // Builds the spec the levers describe, then repaints the three shapes and the JSON.
-  const paint = () => {
-    const spec = {
-      style: state.style,
-      fill: state.fill === 'none' ? null : state.fill,
-      fill_alpha: Number(state.fill_alpha) / 100,
-      backdrop: { blur_px: Number(state.blur), saturate: Number(state.saturate) },
-      elevation: Number(state.elevation),
-      border: state.border === 'none' ? null : state.border,
-      highlight: state.highlight === 'none' ? null : state.highlight,
-    };
+  // Repaints the three shapes and the JSON from the spec the levers describe.
+  const paint = (spec) => {
     for (const [element, defaults] of elements) {
       applySurface(element, resolveSurface({ ...defaults, ...spec }, styles));
     }
     json.textContent = JSON.stringify(spec, (key, value) => (value === null ? undefined : value), 2);
   };
+  const levers = createSurfaceLevers({ styles, onChange: paint });
 
-  // Snaps every lever to a shared recipe, so a known look can be a starting point.
-  const applyRecipe = (name) => {
-    setValue('style', name);
-    const base = styles[name] || {};
-    if (base.fill) setValue('fill', base.fill);
-    setValue('fill_alpha', Math.round((base.fill_alpha ?? 1) * 100));
-    setValue('blur', base.backdrop?.blur_px ?? 0);
-    setValue('saturate', base.backdrop?.saturate ?? 1);
-    setValue('border', base.border || 'none');
-    setValue('elevation', base.elevation ?? 0);
-    setValue('highlight', base.highlight || 'none');
-    paint();
-  };
-
-  group.append(controls, shapes, json);
-  paint();
+  group.append(levers.element, shapes, json);
+  paint(levers.spec());
   return group;
 }
 

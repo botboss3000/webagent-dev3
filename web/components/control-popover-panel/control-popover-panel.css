@@ -1,0 +1,26 @@
+/* Control popover panel (control-popover-panel.js): a pinned head, a scrolling body and a pinned
+   footer inside a popover's height cap, plus the surface levers and the Reset / Save row. */
+.control-popover-panel { display: flex; flex-direction: column; gap: 10px; padding: 8px 8px 4px; box-sizing: border-box; max-height: calc(min(80vh, 640px) - 20px); min-height: 0; }
+.cpp-head { flex: none; display: flex; flex-direction: column; gap: 8px; }
+.cpp-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; }
+.cpp-foot { flex: none; display: flex; flex-direction: column; gap: 6px; }
+.cpp-head:empty, .cpp-body:empty, .cpp-foot:empty, .cpp-foot[hidden] { display: none; }
+
+/* Levers: two to a row in a popover, wrapping wider on a page. */
+.cpp-levers { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-start; }
+.cpp-control { display: flex; flex: 1 1 120px; flex-direction: column; gap: 4px; min-width: 96px; font-size: 11px; color: var(--fg-2); }
+.cpp-control-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.cpp-control-name { font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-3); }
+.cpp-reading { font-variant-numeric: tabular-nums; color: var(--fg-3); }
+.cpp-field { min-height: 32px; padding: 3px 6px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-1); color: var(--fg-1); font: inherit; font-size: 12px; -webkit-tap-highlight-color: transparent; }
+.cpp-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cpp-range { width: 100%; min-height: 24px; padding: 0; border: none; background: none; accent-color: var(--accent); }
+
+/* Footer actions: the optional checkbox line, then Reset and Save side by side. */
+.cpp-actions { display: flex; flex-direction: column; gap: 6px; }
+.cpp-option { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-1); min-height: 32px; }
+.cpp-option input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.cpp-option-hint { flex: 1 0 100%; font-size: 11px; color: var(--fg-3); padding-left: 22px; }
+.cpp-buttons { display: flex; gap: 8px; }
+.cpp-buttons > .action-button { flex: 1 1 0; }
+.cpp-save:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-fg, #fff); }

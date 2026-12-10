@@ -1,14 +1,11 @@
 /* Context panel: the Chat options panel's Context view (context-summary.js). A stacked bar
    of the newest call's context in request order, a legend grouped by where each part sits, and
    Compact now. Colours are theme tokens mixed per kind so both themes keep contrast. */
-/* The view fits inside the popover's height cap (min(80vh, 640px) less its 6px and the panel's
-   4px padding), so its header and footer stay put and only the body between them scrolls. */
-.context-panel { display: flex; flex-direction: column; gap: 10px; padding: 8px 8px 4px; box-sizing: border-box; max-height: calc(min(80vh, 640px) - 20px); min-height: 0; }
-.context-panel-top { flex: none; display: flex; flex-direction: column; gap: 8px; }
+/* The view's shell (pinned head and footer inside the popover's height cap, the body between
+   them scrolling) is the shared control-popover-panel.css. */
 /* The footer: Compaction details (a toggle and the facts it opens), the compaction status line,
    then the actions row: the pencil (an expanding composer) and Compact now (an action button)
    filling the rest. Both components draw themselves; this only lays out the row. */
-.context-panel-foot { flex: none; display: flex; flex-direction: column; gap: 6px; }
 .context-panel-actions { display: flex; align-items: flex-end; gap: 8px; }
 /* Writing a note: the pencil's box grows across the footer while Compact now shrinks away. */
 .context-panel-foot .context-compact { flex: 1 1 auto; max-width: 100%;

@@ -268,6 +268,32 @@ whole-look dropdown. A saved value answers with `warnings` (contrast) and the `e
 the chat repaints by itself: the session stream (section "Live look updates") sends
 `config_updated` within about three seconds.
 
+## The chat configurator and the control popover panel
+
+`web/components/control-popover-panel/` is the shell a control's popover view is built in: a
+pinned head, a scrolling body and a pinned footer inside the popover's height cap, plus the
+surface levers (recipe, fill, fill alpha, blur, saturate, border, elevation, highlight) and a
+footer action row (an optional checkbox line above Reset and Save). The Context view of Chat
+options and the Components page's surface playground use it; other control panels may move
+onto it as they are touched.
+
+The Chat options row **Chat configurator** (`web/chat/controls/chat-configurator/`, listed in
+`chat-footer.json`'s `controls.chat-options.items`) opens those levers on the open chat. It is
+shown only to a caller who can manage the chat's agent (its `GET …/chat-config/web` succeeds).
+
+- Checkboxes pick the targets, any combination, at least one: **Composer** (the `composer`
+  component's `surface`), **Composer controls** (`controls.controls.<id>.surface` for every
+  control this chat shows in the composer) and **Misc controls** (`header.controls.<id>.surface`
+  for the header's controls; above/below-composer chips have no config surface yet).
+- Every lever move repaints the ticked targets in this chat at once. The draft is held in
+  memory only: a reload or **Reset** puts back the saved look.
+- **Save** sends one `PATCH …/chat-config/web` writing the same surface into the `common` layer
+  of every ticked target; a key the levers turn off is stored as `{"$none": true}`. A `409`
+  rereads the overlay, keeps the draft on screen and asks to save again. The look push then
+  remounts every open chat with the saved look.
+- Administrators also see **Save to JSON** (write into the app's `config/web/chat/*.json`
+  through a broker release). It is shown disabled until that release lands.
+
 ## Live look updates
 
 An open chat repaints itself when its look changes, without a reload and without polling:
