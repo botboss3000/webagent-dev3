@@ -126,7 +126,9 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
 - **Symptom:** after a `file_edit` was refused with `ownership_conflict` and queued
   (`wait` started), the agent could not confirm from broker state who still blocked the
   queued edit. The refusal named the blocker, but later inspection did not expose the
-  queued-claim relation.
+  queued-claim relation. Separately, coordination notes about the same block can go
+  stale: a "waiting on user decision" or "releasing now" note may remain after the
+  decision or release completes, with no prompt telling the author to update it.
 - **Evidence:** 2026-12-10, session "Rename Detail-Stats To Config-Text" (task
   `rename-detail-stats-to-config-text`, id `bdfa801a…`). `file_edit` on
   `web/components/components.js` (expected digest `23627ae6…`) was refused
@@ -142,28 +144,48 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
   not surface the blocking relation. A board note on the task said the blocker was
   "waiting on the user's release decision", which misled the agent into telling the
   user action was needed even though `wait` would wake it.
+  2026-12-09, session `0498b013…` (task `shelf-swipe-actions-components`, release job
+  `4f81eccf`): the agent posted note `bdaf55390dba` to
+  `rename-detail-stats-to-config-text` ("waiting on the user's release decision") and
+  note `01d386b14663` to `live-ring-session-avatars` ("releasing now"). After the user
+  chose Release and the release completed, the agent never updated or removed either
+  note. Later `build_work notes` returned no notes for either target task; it is
+  unknown whether the notes were auto-cleared or only not shown, so "cleared" could
+  not be distinguished from "never posted". The blocker board notice said "Answer with
+  `build_work note` ... or clear it with `build_work note_remove` ...", which implies
+  explicit handling, but no prompt reminded the agent to resolve/replace notes when
+  the decision was made, release started, or release completed.
 - **Root cause (assumed):** queued ownership conflicts are represented by the queued
   patch/wait state, but `reservations`/status do not render that waiting relation for
   the queued task (or the skill's `blocked_by`/`waiting_behind` fields are not present
-  in this case). The board note was human coordination text but read like a required
-  user action.
+  in this case). Coordination notes are free text with no lifecycle tied to the state
+  they describe, and the author is not prompted on decision/release transitions.
 - **Code locations:** broker reservation/wait/status rendering and the queued-patch
   state in `build-service/` (unverified); conflict/wait guidance in
-  `abilities/codebase_admin/skills/build_work/SKILL.md`; board note delivery text.
+  `abilities/codebase_admin/skills/build_work/SKILL.md`; board note delivery text;
+  note storage/rendering for `build_work note`/`notes`/`note_remove`.
 - **Proposed fix:** when a task has a queued patch/wait, `reservations` and `status`
   show `blocked_by` (task id/label, session, held scopes, state, idle/heartbeat) and
   the queued request/path/fit; show `waiting_behind` on the blocker. The wait/conflict
   result and wake notice should say explicitly that no user action is required while
   waiting (only end the turn / wait). Board notes that report "waiting on user
   decision" should be distinguished from broker claim state, or the notice should
-  point to `reservations` for the authoritative blocker.
+  point to `reservations` for the authoritative blocker. On decision, release start,
+  release completion, or task close, prompt the author to resolve or replace notes it
+  authored that describe waiting/starting state (or post an automatic status note).
+  `notes`/`note_remove` should expose note state (active/resolved), author, timestamp,
+  and resolution reason so "cleared" is distinguishable from "never posted".
 - **Acceptance:** for a task queued behind another, `build_work reservations` (scoped
   to the waiting task) shows the blocker and queued patch; after `claims_granted` the
   relation is gone. The agent can answer "who blocks me?" from tool output without
-  relying on the original refusal.
-- **Release lane:** broker for status/reservations fields; live-file guidance if skill
-  text changes.
+  relying on the original refusal. After a release/decision changes the state described
+  by a coordination note, the author is prompted to resolve or replace it, and
+  `notes` shows resolved notes with author/timestamp/reason instead of making them
+  silently disappear.
+- **Release lane:** broker for status/reservations fields and note lifecycle; live-file
+  guidance if skill text changes.
 - **Pitfalls:** do not expose other sessions' private data beyond existing
   reservation/note visibility; keep the queued-patch fit/reapply semantics unchanged.
+  Do not auto-delete human coordination notes without an audit trail.
 
 Back to the [improvements README](README.md).
