@@ -22,7 +22,9 @@ Do not save issues for the end. When a step is refused, retried, worked around
 or answered wrongly, tell the user in one line in your next message (what
 happened and the improvement), then write or extend the spec in its own broker
 work (docs only, so it ships in the live-file lane) and return to the user's
-task. At the end of the work, list every spec you added or extended.
+task. When the app opened a report for it (Improvement Reports), draft it with
+`improvement_write` right away and settle it with the spec's path once written.
+At the end of the work, list every spec you added or extended.
 
 ## Where to look
 

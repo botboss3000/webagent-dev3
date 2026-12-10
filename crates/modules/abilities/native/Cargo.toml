@@ -29,6 +29,7 @@ webagent-context = { path = "../../context" }
 webagent-context-contracts = { path = "../../../context-contracts" }
 webagent-files = { path = "../../files" }
 webagent-host-core = { path = "../../../host-core" }
+webagent-improvement-reports = { path = "../../improvement_reports" }
 webagent-models = { path = "../../models" }
 
 [lints]

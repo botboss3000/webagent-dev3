@@ -50,6 +50,8 @@ pub(super) struct BlockFold<'a> {
     pub max_context_bytes: usize,
     pub instructions: &'a str,
     pub sid: &'a str,
+    /// Call ids of unsettled improvement reports' evidence, kept whole like critical calls.
+    pub retained: &'a [String],
 }
 
 impl BlockFold<'_> {
@@ -76,8 +78,10 @@ impl BlockFold<'_> {
         Ok(self.budget(selection)?.saturating_sub(framing).max(1_024))
     }
 
-    /// Call ids of critical tool calls in the items: their steps are never trimmed.
+    /// Call ids of critical tool calls in the items, and of unsettled improvement reports'
+    /// evidence: their steps are never trimmed.
     fn critical_calls(&self) -> HashSet<String> {
+        let retained = self.retained.iter().cloned();
         self.items
             .iter()
             .filter(|item| item["type"] == "function_call")
@@ -88,6 +92,7 @@ impl BlockFold<'_> {
                     .is_some_and(|tool| tool.critical)
             })
             .filter_map(|item| item["call_id"].as_str().map(str::to_owned))
+            .chain(retained)
             .collect()
     }
 

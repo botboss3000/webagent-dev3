@@ -7,9 +7,9 @@ is the feature's scope and requirements. Mechanics live where they are used:
 
 | Topic | Where |
 | --- | --- |
-| Rules for the list (sections, steps, docs, friction, the closeout step, filing, settling, the turn-end check) | `crates/modules/chat/src/task_list.rs` |
-| Storage, the gate's filing, friction writes and the turn-end settle | `crates/modules/chat/host/storage/task_list.rs` |
-| The turn-end nudge, friction collection and the run status override | `crates/modules/engine/src/runtime/run.rs` (`task_turn_end`, `friction_observe`, `friction_flush`, `task_left_flag`) |
+| Rules for the list (sections, steps, docs, the closeout step, filing, settling, the turn-end check) | `crates/modules/chat/src/task_list.rs` |
+| Storage, the gate's filing and the turn-end settle | `crates/modules/chat/host/storage/task_list.rs` |
+| The turn-end nudge and the run status override | `crates/modules/engine/src/runtime/run.rs` (`task_turn_end`, `task_turn_end_tasks`, `task_left_flag`) |
 | Recording `docs/` files an agent opens or changes | `src/engine/tools/administrator.rs` (`record_doc`) |
 | Admin-only settings (hidden and kept on save) | `src/api/ability_admin.rs` (`catalog`, `settings_set`) |
 | What reaches the model, for API and bridge models | `docs/context-assembly.md`, **Session task list in context** |
@@ -27,8 +27,9 @@ is the feature's scope and requirements. Mechanics live where they are used:
    with a status and a one-line outcome. An approved plan's checklist becomes a section.
 3. **Every objective is finished or explained.** A step ends `done`, or `blocked` or
    `cancelled` with an outcome saying why. A turn does not quietly end with work left.
-4. **Work ends by settling what it touched.** Docs the agent may edit get a decision, and,
-   for administrators, the friction the work ran into gets settled.
+4. **Work ends by settling what it touched.** Docs the agent may edit get a decision.
+   Friction the work ran into is the separate Improvement Reports ability's
+   (`docs/improvement-reports.md`).
 5. **Keeping the list never stops a session.** The list is bookkeeping: a failure in it is
    logged and skipped, never a failed or paused run. It costs no model call of its own,
    except the turn-end reminders below.
@@ -60,8 +61,7 @@ is the feature's scope and requirements. Mechanics live where they are used:
 ### The closeout step
 
 One app-added last step, "Close out: …", settles what the work touched. Its label lists only
-what is still outstanding (for example `Close out: docs docs/a.md; friction file_search:
-invalid_arguments (2x)`); it finishes itself when nothing is left and reopens when something
+what is still outstanding (for example `Close out: docs docs/a.md`); it finishes itself when nothing is left and reopens when something
 new appears. It cannot be cancelled and is refused `done` while anything is outstanding, and a
 section with anything outstanding cannot be cancelled.
 
@@ -73,21 +73,7 @@ section with anything outstanding cannot be cancelled.
   `task_list_write`. Each doc needs a decision: `updated`, `archived`, `deleted`, or
   `unchanged` with a reason; a change after a decision needs a new one. A doc the agent can
   only read is never recorded.
-- **Friction (setting `friction_review`, on by default, administrators only).** While an
-  administrator is the user, the app notes the friction each tool result shows: refused,
-  failed, not run or held calls and cut-short results; the same file range read again; empty
-  searches in a row, one result paged many times, many calls since the last task list write,
-  slow calls and oversized results, each at its threshold (`friction_empty_searches` 3,
-  `friction_pages` 3, `friction_calls_per_step` 15, `friction_wait_seconds` 60,
-  `friction_result_bytes` 8192); token waste: a cut result paged back with
-  `recall_compacted`, and a `file_write` replacing a file of 40+ lines while changing under a
-  quarter of it; and builds that end failed or stale, noted by their background notice
-  (`task_friction_pending:<sid>`) and added at the next friction write. Before the next tool call and at
-  the turn end it counts them, grouped as `tool: kind`, on the newest open section with a step
-  in progress. Each kind is settled in `friction` with a note: `proposed` (where it was
-  recorded, following `improvement_instructions`), `expected` (why) or `recorded` (where).
-- The app records decisions, not their truth: it cannot verify that a doc changed or that a
-  proposal was written.
+- The app records decisions, not their truth: it cannot verify that a doc changed.
 
 ### Turn end
 
@@ -132,9 +118,6 @@ open and no reason given.
 | `turn_end_nudges` | `2` | all | Reminders per turn before it may end with work left; `0` turns the check off |
 | `steps_after_calls` | `3` | all | Tool calls of work after which an open section with no steps counts as undocumented; `0` never |
 | `doc_closeout` | on | all | Docs opened or changed join the closeout step |
-| `friction_review` | on | admin | Friction joins the closeout step while an administrator is the user |
-| `improvement_instructions` | record specs in `docs/improvements` | admin | What the agent does with friction it proposes to fix |
-| `friction_empty_searches`, `friction_pages`, `friction_calls_per_step`, `friction_wait_seconds`, `friction_result_bytes` | 3, 3, 15, 60, 8192 | admin | Friction thresholds |
 | `critical_guard` | `enforce` | all | The critical tool guard (`docs/tool-policy.md`) |
 
 Settings marked `admin_only` in the manifest are left out of the Abilities page for anyone
@@ -151,6 +134,7 @@ call, at most `turn_end_nudges` per turn, and adds one history row.
 - Statuses are the agent's claims, not verified evidence: the check enforces that work is
   written down and finished or explained, not that a `done` is true.
 - Nothing refuses a tool call for a missing step; steps are enforced at turn end only.
-- Friction from sessions of non-administrators (`docs/improvements/friction-review-follow-ups.md`).
+- Friction review: moved to the Improvement Reports ability (`docs/improvement-reports.md`),
+  which also adds its own turn-end reminders after this check.
 
 Back to the [documentation index](index.md).

@@ -1198,63 +1198,81 @@ impl<
         Ok(Some((status, rows, responses)))
     }
 
-    /// Note the friction tool result `result` shows for the pending call on `run`: refused,
-    /// failed, not run or held calls, cut-short results, cut results paged back and whole-file
-    /// rewrites as keys, and rereads, empty searches, paging, calls since the last task list
-    /// write, slow calls and result sizes as metrics that
-    /// [`Self::friction_flush`] compares with the agent's thresholds.
+    /// Note the friction tool result `result` shows for the pending call on `run` (rules in
+    /// `webagent_improvement_reports::events`) and count the call for the draft window;
+    /// [`Self::improvement_flush`] compares them with the agent's thresholds.
     fn friction_observe(run: &mut Value, result: &Value) {
-        let events = friction_events(run, result);
+        let events = webagent_improvement_reports::events(run, result, |name| {
+            webagent_abilities::tool_definitions::is_core(name)
+        });
+        run["improvement_calls"] = json!(run["improvement_calls"].as_u64().unwrap_or(0) + 1);
         if events.is_empty() {
             return;
         }
-        if !run["task_friction"].is_array() {
-            run["task_friction"] = json!([]);
+        if !run["improvement_events"].is_array() {
+            run["improvement_events"] = json!([]);
         }
-        if let Some(pending) = run["task_friction"].as_array_mut() {
+        if let Some(pending) = run["improvement_events"].as_array_mut() {
             pending.extend(events);
         }
     }
 
-    /// Write the friction noted on `run` since the last flush to session `sid`'s task list
-    /// when the Task Progress setting `friction_review` is on (the default) and the user is an
-    /// administrator (`task_admin`, set at the task gate), with failed or stale builds noted
-    /// since (`task_friction_pending:<sid>`); the thresholds come from the same
-    /// `settings`. The list is bookkeeping: a failed write is dropped, never fatal.
-    async fn friction_flush(app: &Self, run: &mut Value, sid: &str, rid: &str, settings: &Value) {
-        let events = std::mem::take(&mut run["task_friction"]);
+    /// Improvement Reports (docs/improvement-reports.md): record the friction noted on `run`
+    /// since the last flush, with failed or stale builds noted since
+    /// (`improvement_pending:<sid>`), in session `sid`'s reports when the ability is on for
+    /// the agent (`improvement_settings`, set each step) and the user is an administrator
+    /// (`task_admin`). Lines for new reports wait in `improvement_opened` for the next
+    /// call's guidance. Bookkeeping: a failed read or write is dropped, never fatal.
+    async fn improvement_flush(app: &Self, run: &mut Value, sid: &str) {
+        use webagent_improvement_reports as reports;
+        let events = std::mem::take(&mut run["improvement_events"]);
+        let calls = std::mem::take(&mut run["improvement_calls"])
+            .as_u64()
+            .unwrap_or(0);
         // Failed or stale builds noted by their background notices (background.rs).
-        let pending = format!("task_friction_pending:{sid}");
+        let pending = reports::pending_key(sid);
         let builds = match app.store.get(&pending).await {
-            Ok(Some(keys)) => {
+            Ok(Some(keys)) if keys.as_array().is_some_and(|keys| !keys.is_empty()) => {
                 let _ = app.store.put(&pending, &json!([])).await;
                 keys
             }
             _ => json!([]),
         };
-        if run["task_admin"] != true || settings["friction_review"] == false {
+        let settings = reports::Settings::from_value(&run["improvement_settings"]);
+        if run["task_admin"] != true || !settings.enabled {
             return;
         }
         let events = events.as_array().map(Vec::as_slice).unwrap_or(&[]);
-        let keys = friction_keys(events, &builds, settings);
-        if keys.is_empty() {
+        let hits = reports::hits(events, &builds, &settings);
+        let key = reports::key(sid);
+        let Ok(stored) = app.store.get(&key).await else {
+            return;
+        };
+        if hits.is_empty() && stored.is_none() {
             return;
         }
-        let generation = run["generation"].as_str().unwrap_or("").to_owned();
-        let _ = app
-            .native
-            .session_task_friction(app.store.records(), sid, rid, &generation, &keys)
-            .await;
+        let mut state: reports::Reports = stored
+            .and_then(|value| serde_json::from_value(value).ok())
+            .unwrap_or_default();
+        state.calls = state.calls.saturating_add(calls);
+        let opened = reports::record(&mut state, &hits, &settings);
+        if !opened.is_empty() {
+            if !run["improvement_opened"].is_array() {
+                run["improvement_opened"] = json!([]);
+            }
+            if let Some(lines) = run["improvement_opened"].as_array_mut() {
+                lines.extend(opened.into_iter().map(Value::from));
+            }
+        }
+        run["improvement_retained"] = json!(reports::retained_calls(&state));
+        if let Ok(value) = serde_json::to_value(&state) {
+            let _ = app.store.put(&key, &value).await;
+        }
     }
 
-    /// The turn-end task check (docs/task-progress.md): whether a final reply that would leave
-    /// task work undone gets a nudge (`true`: the run continues) instead of ending the turn.
-    /// Work is left when an open section has steps not finished, or, after the Task Progress
-    /// setting `steps_after_calls` tool calls of work, an open section has no steps. A status
-    /// naming a blocker (`needs_input`, `waiting`, `failed`) ends the turn only when the run
-    /// bears it out ([`closing_holds`]): it comes from the reply's own status lines, or for a
-    /// bridge from its status call, asked now. After
-    /// `turn_end_nudges` nudges the turn ends and `task_left` names the work for the status.
+    /// The turn-end check: friction first, then the task list's check (see
+    /// [`Self::task_turn_end_tasks`]). A turn that would end continues with a reminder
+    /// while improvement reports are unsettled, unless the reply asks the user something.
     #[allow(clippy::too_many_arguments)]
     async fn task_turn_end(
         app: &Self,
@@ -1266,9 +1284,67 @@ impl<
         request: Option<&(Vec<Value>, Vec<Value>, String)>,
         output: &[Value],
     ) -> Result<bool> {
+        Box::pin(Self::improvement_flush(app, run, sid)).await;
+        if Box::pin(Self::task_turn_end_tasks(
+            app,
+            run,
+            selection,
+            sid,
+            settings,
+            closing_enabled,
+            request,
+            output,
+        ))
+        .await?
+        {
+            return Ok(true);
+        }
+        let settings =
+            webagent_improvement_reports::Settings::from_value(&run["improvement_settings"]);
+        // Reports exist only where an administrator's run recorded them.
+        if !settings.enabled || run["closing"]["flag"] == "needs_input" {
+            return Ok(false);
+        }
+        let Some(stored) = app
+            .store
+            .get(&webagent_improvement_reports::key(sid))
+            .await?
+        else {
+            return Ok(false);
+        };
+        let state: webagent_improvement_reports::Reports =
+            serde_json::from_value(stored).unwrap_or_default();
+        let n = run["improvement_nudges"].as_u64().unwrap_or(0) + 1;
+        let Some(nudge) = webagent_improvement_reports::nudge(&state, &settings, n) else {
+            return Ok(false);
+        };
+        run["improvement_nudges"] = json!(n);
+        run["task_nudge"] = json!(nudge);
+        // That status described a reply that no longer ends the turn.
+        run["closing"] = Value::Null;
+        Ok(true)
+    }
+
+    /// The turn-end task check (docs/task-progress.md): whether a final reply that would leave
+    /// task work undone gets a nudge (`true`: the run continues) instead of ending the turn.
+    /// Work is left when an open section has steps not finished, or, after the Task Progress
+    /// setting `steps_after_calls` tool calls of work, an open section has no steps. A status
+    /// naming a blocker (`needs_input`, `waiting`, `failed`) ends the turn only when the run
+    /// bears it out ([`closing_holds`]): it comes from the reply's own status lines, or for a
+    /// bridge from its status call, asked now. After
+    /// `turn_end_nudges` nudges the turn ends and `task_left` names the work for the status.
+    #[allow(clippy::too_many_arguments)]
+    async fn task_turn_end_tasks(
+        app: &Self,
+        run: &mut Value,
+        selection: &provider::ProviderSelection,
+        sid: &str,
+        settings: &Value,
+        closing_enabled: bool,
+        request: Option<&(Vec<Value>, Vec<Value>, String)>,
+        output: &[Value],
+    ) -> Result<bool> {
         run["task_left"] = Value::Null;
-        let rid = run["id"].as_str().unwrap_or("").to_owned();
-        Box::pin(Self::friction_flush(app, run, sid, &rid, settings)).await;
         let number = |value: &Value, default: u64| {
             value
                 .as_u64()
@@ -1337,7 +1413,7 @@ impl<
         }
         if used < of {
             run["task_nudges"] = json!(used + 1);
-            run["task_nudge"] = json!(with_improvement_instructions(nudge, settings));
+            run["task_nudge"] = json!(nudge);
             // That status described a reply that no longer ends the turn.
             run["closing"] = Value::Null;
             return Ok(true);
@@ -2234,14 +2310,8 @@ impl<
         // The task gate: the session task list files every user request before the call
         // runs (see docs/tool-policy.md).
         run["task_admin"] = json!(access.principal.administrator());
-        Box::pin(Self::friction_flush(
-            &app,
-            &mut run,
-            &sid,
-            &id,
-            &visibility["settings"]["task_progress"],
-        ))
-        .await;
+        run["improvement_settings"] = improvement_settings(&visibility);
+        Box::pin(Self::improvement_flush(&app, &mut run, &sid)).await;
         Self::task_gate(&app, &run, &sid, &id, &name, &visibility).await?;
         if effective.permission != access::Permission::Off && H::messaging_owns(&name) {
             if let Err(error) = app
@@ -3233,10 +3303,10 @@ impl<
                 // lacks is switched off here.
                 app.hide_without_model_role(&agent_id, &mut visibility, &ability_state)
                     .await?;
-                // The owner's improvement instructions, for the Close out hint in this step's
-                // task line (context/assets.rs).
-                run["improvement_instructions"] =
-                    visibility["settings"]["task_progress"]["improvement_instructions"].clone();
+                // Improvement Reports: this step's settings, then the friction the last tool
+                // results showed, so the reports in this call's guidance are current.
+                run["improvement_settings"] = improvement_settings(&visibility);
+                Box::pin(Self::improvement_flush(&app, &mut run, &sid)).await;
                 // LOOP-CPU fix 2: one read of what decides "installed" (drift, live module and
                 // MCP names) for this step's selection, gates, description and guidance, so they
                 // agree; the next step reads it again. Execution-time tool decisions read their own.
@@ -4405,7 +4475,14 @@ impl<
                         // BLOCK COMPACTION: the history outgrows the Compaction model's window,
                         // so it is summarized in blocks and merged; blocks every Compaction
                         // model failed go to the running model with the same block prompts.
+                        let retained: Vec<String> = run["improvement_retained"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|id| id.as_str().map(str::to_owned))
+                            .collect();
                         let fold = super::block_compaction::BlockFold {
+                            retained: &retained,
                             plan: &plan,
                             items: plan.summarized(&summary_source),
                             config: &compaction_config,
@@ -4977,6 +5054,9 @@ impl<
                 } else {
                     None
                 };
+                // Improvement Reports: a summary starting beside this call asks the next
+                // call's guidance to have open reports drafted now.
+                let compacting = background_plan.is_some();
                 let instructions = envelope.instructions;
                 // DISPATCH-HISTORY-TRANSFER: fingerprint the borrowed history before
                 // metadata mutation, then transfer its allocation only after saves.
@@ -5002,6 +5082,7 @@ impl<
                     );
                     run["compaction_only_note"] = json!(notice);
                 }
+                run["improvement_compacting"] = json!(compacting);
                 run["attempt"] =
                     json!(run["attempt"].as_u64().expect("run counters are numbers") + 1);
                 run["context_assembly_report"] = report;
@@ -6376,40 +6457,15 @@ fn held_none(flow: std::ops::ControlFlow<()>) -> std::ops::ControlFlow<(), Optio
     }
 }
 
-/// The turn-end reminder with the owner's Task Progress improvement instructions after it,
-/// so improvements are recorded while the work that found them is still going.
-fn with_improvement_instructions(nudge: String, settings: &Value) -> String {
-    match settings["improvement_instructions"].as_str().map(str::trim) {
-        Some(text) if !text.is_empty() => format!("{nudge}\n\nImprovement instructions: {text}"),
-        _ => nudge,
+/// The agent's Improvement Reports settings from step `visibility`, switched off when the
+/// ability itself is off.
+fn improvement_settings(visibility: &Value) -> Value {
+    let id = webagent_improvement_reports::ID;
+    let mut settings = visibility["settings"][id].clone();
+    if visibility["visibility"][id] == "off" {
+        settings["enabled"] = json!(false);
     }
-}
-
-#[cfg(test)]
-mod improvement_instructions_tests {
-    use super::with_improvement_instructions;
-    use serde_json::json;
-
-    #[test]
-    fn the_reminder_carries_the_instructions_only_when_set() {
-        let with = with_improvement_instructions(
-            "Reminder".into(),
-            &json!({"improvement_instructions": " Record specs early. "}),
-        );
-        assert_eq!(
-            with,
-            "Reminder\n\nImprovement instructions: Record specs early."
-        );
-        let blank = json!({"improvement_instructions": "  "});
-        assert_eq!(
-            with_improvement_instructions("Reminder".into(), &blank),
-            "Reminder"
-        );
-        assert_eq!(
-            with_improvement_instructions("Reminder".into(), &json!({})),
-            "Reminder"
-        );
-    }
+    settings
 }
 
 /// Whether a blocker status a reply claims holds against the run: `waiting` needs a
@@ -6444,325 +6500,6 @@ mod closing_holds_tests {
     fn needs_input_holds_and_other_flags_do_not() {
         assert!(closing_holds("needs_input", false, 0));
         assert!(!closing_holds("complete", true, 1));
-    }
-}
-
-/// The friction events tool result `result` shows for the pending call on `run`, updating the
-/// run's streak counters (rereads, paging, empty searches, calls since the last list write).
-fn friction_events(run: &mut Value, result: &Value) -> Vec<Value> {
-    let Some(name) = run["pending"]["name"].as_str().map(str::to_owned) else {
-        return Vec::new();
-    };
-    let args = match &run["pending"]["arguments"] {
-        Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
-        Value::Null => run["pending"]["args"].clone(),
-        other => other.clone(),
-    };
-    let status = result["status"].as_str().unwrap_or("");
-    let mut events = Vec::new();
-    if matches!(
-        status,
-        "rejected" | "failed" | "error" | "not_run" | "held" | "denied"
-    ) {
-        let kind = result["error_kind"]
-            .as_str()
-            .filter(|kind| !kind.is_empty())
-            .unwrap_or(status);
-        events.push(json!({"key": format!("{name}: {kind}")}));
-    }
-    // A bounded page that names its next offset, or a ranked find capped by design, is not
-    // cut short; only a result that lost content is.
-    let paged = !result["next_offset"].is_null() || !result["output"]["next_offset"].is_null();
-    let ranked = name == "file_search" && args["find"] == true;
-    if result["output"]["context_truncated"] == true
-        || (result["truncated"] == true && !paged && !ranked)
-    {
-        events.push(json!({"key": format!("{name}: result cut short")}));
-    }
-    // Token waste: the result's full size, a cut result paged back, a whole-file rewrite
-    // for a small change.
-    let bytes = result["output"]["full_output_bytes"]
-        .as_u64()
-        .unwrap_or_else(|| result.to_string().len() as u64);
-    events.push(json!({"metric":"bytes","tool":name,"n":bytes}));
-    if name == "recall_compacted" && args["tool_call_id"].is_string() {
-        events.push(json!({"key":"recall_compacted: cut result paged back"}));
-    }
-    if name == "file_write" && status == "success" {
-        let receipt = &result["output"]["write_receipt"];
-        let before = receipt["lines_before"].as_u64().unwrap_or(0);
-        let changed = receipt["diff_summary"]["added"].as_u64().unwrap_or(0)
-            + receipt["diff_summary"]["removed"].as_u64().unwrap_or(0);
-        if receipt["mode"] == "replace" && before >= 40 && changed * 4 < before {
-            events.push(json!({"key":"file_write: whole file rewritten for a small change"}));
-        }
-    }
-    if name == "file_read" && status == "success" {
-        let path = args["path"].as_str().unwrap_or("").to_owned();
-        let offset = args["offset"].as_u64().unwrap_or(1);
-        let at = json!(format!("{path}@{offset}"));
-        let mut reads = run["friction_reads"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        if reads.contains(&at) {
-            events.push(json!({"key":"file_read: same range reread"}));
-        } else if reads.len() < 256 {
-            reads.push(at);
-            run["friction_reads"] = json!(reads);
-        }
-        let paging = offset > 1 && run["friction_last_read"] == json!(path);
-        let pages = if paging {
-            run["friction_pages"].as_u64().unwrap_or(1) + 1
-        } else {
-            1
-        };
-        run["friction_pages"] = json!(pages);
-        run["friction_last_read"] = json!(path);
-        if paging {
-            events.push(json!({"metric":"pages","tool":name,"n":pages}));
-        }
-    }
-    if name == "file_search" && status == "success" {
-        let empty = result["output"]
-            .as_str()
-            .is_some_and(|output| output.is_empty() || output.starts_with("No matches"));
-        let streak = if empty {
-            run["friction_empty"].as_u64().unwrap_or(0) + 1
-        } else {
-            0
-        };
-        run["friction_empty"] = json!(streak);
-        if empty {
-            events.push(json!({"metric":"empty","tool":name,"n":streak}));
-        }
-    }
-    if name == "task_list_write" {
-        run["friction_step_calls"] = json!(0);
-    } else if !webagent_abilities::tool_definitions::is_core(&name) {
-        let calls = run["friction_step_calls"].as_u64().unwrap_or(0) + 1;
-        run["friction_step_calls"] = json!(calls);
-        events.push(json!({"metric":"calls","tool":name,"n":calls}));
-    }
-    if let Some(ms) = result["elapsed_ms"].as_u64() {
-        events.push(json!({"metric":"wait","tool":name,"n":ms / 1000}));
-    }
-    events
-}
-
-#[cfg(test)]
-mod friction_events_tests {
-    use super::friction_events;
-    use serde_json::{json, Value};
-
-    fn keys(run: &mut Value, name: &str, args: Value, result: Value) -> Vec<String> {
-        run["pending"] = json!({"name":name,"arguments":args.to_string()});
-        friction_events(run, &result)
-            .iter()
-            .filter_map(|event| event["key"].as_str().map(str::to_owned))
-            .collect()
-    }
-
-    /// Refusals name their error kind; only results that lost content count as cut short.
-    #[test]
-    fn refusals_and_cut_results_are_keys_but_pages_and_finds_are_not() {
-        let mut run = json!({});
-        let refused = json!({"status":"rejected","error_kind":"invalid_arguments"});
-        assert_eq!(
-            keys(&mut run, "file_edit", json!({}), refused),
-            ["file_edit: invalid_arguments"]
-        );
-        let cut = json!({"status":"success","output":{"context_truncated":true}});
-        assert_eq!(
-            keys(&mut run, "file_write", json!({}), cut),
-            ["file_write: result cut short"]
-        );
-        let page = json!({"status":"success","truncated":true,"next_offset":200});
-        assert!(keys(&mut run, "file_read", json!({"path":"a.rs"}), page).is_empty());
-        let find = json!({"status":"success","truncated":true,"output":"x"});
-        assert!(keys(&mut run, "file_search", json!({"find":true}), find).is_empty());
-        let lost = json!({"status":"success","truncated":true,"output":"x"});
-        assert_eq!(
-            keys(&mut run, "file_search", json!({}), lost),
-            ["file_search: result cut short"]
-        );
-    }
-
-    /// Token waste: a cut result paged back, a whole-file rewrite for a small change (not a
-    /// big one or a small file), and every result's size as a metric.
-    #[test]
-    fn token_waste_kinds_are_noted() {
-        let mut run = json!({});
-        assert_eq!(
-            keys(
-                &mut run,
-                "recall_compacted",
-                json!({"tool_call_id":"c1"}),
-                json!({"status":"success"})
-            ),
-            ["recall_compacted: cut result paged back"]
-        );
-        let write = |before: u64, added: u64| {
-            json!({"status":"success","output":{"write_receipt":{
-            "mode":"replace","lines_before":before,"diff_summary":{"added":added,"removed":added}}}})
-        };
-        assert_eq!(
-            keys(&mut run, "file_write", json!({}), write(200, 3)),
-            ["file_write: whole file rewritten for a small change"]
-        );
-        assert!(keys(&mut run, "file_write", json!({}), write(200, 60)).is_empty());
-        assert!(keys(&mut run, "file_write", json!({}), write(20, 1)).is_empty());
-        run["pending"] = json!({"name":"file_read","arguments":"{}"});
-        let events = friction_events(&mut run, &json!({"output":{"full_output_bytes":9000}}));
-        assert!(events.contains(&json!({"metric":"bytes","tool":"file_read","n":9000})));
-    }
-
-    /// Rereads, paging streaks, empty-search streaks, calls since the last list write and
-    /// slow calls are tracked on the run.
-    #[test]
-    fn streaks_are_counted_on_the_run() {
-        let mut run = json!({});
-        let ok = json!({"status":"success"});
-        assert!(keys(&mut run, "file_read", json!({"path":"a.rs"}), ok.clone()).is_empty());
-        assert_eq!(
-            keys(&mut run, "file_read", json!({"path":"a.rs"}), ok.clone()),
-            ["file_read: same range reread"]
-        );
-        keys(
-            &mut run,
-            "file_read",
-            json!({"path":"a.rs","offset":100}),
-            ok.clone(),
-        );
-        keys(
-            &mut run,
-            "file_read",
-            json!({"path":"a.rs","offset":200}),
-            ok.clone(),
-        );
-        assert_eq!(run["friction_pages"], 3);
-        let none = json!({"status":"success","output":""});
-        keys(&mut run, "file_search", json!({}), none.clone());
-        keys(&mut run, "file_search", json!({}), none);
-        assert_eq!(run["friction_empty"], 2);
-        keys(
-            &mut run,
-            "file_search",
-            json!({}),
-            json!({"status":"success","output":"a.rs:1"}),
-        );
-        assert_eq!(run["friction_empty"], 0);
-        assert!(run["friction_step_calls"].as_u64().unwrap() >= 7);
-        keys(&mut run, "task_list_write", json!({}), ok);
-        assert_eq!(run["friction_step_calls"], 0);
-        run["pending"] = json!({"name":"build_work","arguments":"{}"});
-        let events = friction_events(&mut run, &json!({"status":"success","elapsed_ms":90500}));
-        assert!(events.contains(&json!({"metric":"wait","tool":"build_work","n":90})));
-    }
-}
-
-/// Turn noted friction `events` and pending build keys `builds` into task list friction keys,
-/// comparing metrics with the Task Progress thresholds in `settings`: a streak counts once,
-/// when it reaches its threshold; every slow call and oversized result counts.
-fn friction_keys(events: &[Value], builds: &Value, settings: &Value) -> Vec<String> {
-    let number = |key: &str, default: u64| {
-        settings[key]
-            .as_u64()
-            .or_else(|| settings[key].as_str().and_then(|text| text.parse().ok()))
-            .unwrap_or(default)
-    };
-    let limits = [
-        ("empty", number("friction_empty_searches", 3)),
-        ("pages", number("friction_pages", 3)),
-        ("calls", number("friction_calls_per_step", 15)),
-        ("wait", number("friction_wait_seconds", 60)),
-        ("bytes", number("friction_result_bytes", 8192)),
-    ];
-    let mut keys: Vec<String> = builds
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|key| key.as_str().map(str::to_owned))
-        .collect();
-    for event in events {
-        if let Some(key) = event["key"].as_str() {
-            keys.push(key.to_owned());
-            continue;
-        }
-        let (Some(metric), Some(n)) = (event["metric"].as_str(), event["n"].as_u64()) else {
-            continue;
-        };
-        let Some(&(_, limit)) = limits.iter().find(|(name, _)| *name == metric) else {
-            continue;
-        };
-        let each = matches!(metric, "wait" | "bytes");
-        if (each && n < limit) || (!each && n != limit) {
-            continue;
-        }
-        let tool = event["tool"].as_str().unwrap_or("tool");
-        keys.push(match metric {
-            "empty" => format!("{tool}: {limit} empty searches in a row"),
-            "pages" => format!("{tool}: one result paged {limit}+ times"),
-            "calls" => format!("step: {limit}+ tool calls"),
-            "bytes" => format!("{tool}: result over {limit} bytes"),
-            _ => format!("{tool}: call over {limit}s"),
-        });
-    }
-    keys
-}
-
-#[cfg(test)]
-mod friction_keys_tests {
-    use super::friction_keys;
-    use serde_json::json;
-
-    /// Keys pass through, pending builds come first, streaks count once at their threshold,
-    /// and slow calls and oversized results count each time at or over theirs.
-    #[test]
-    fn metrics_become_keys_at_their_thresholds() {
-        let events = [
-            json!({"key":"file_edit: invalid_arguments"}),
-            json!({"metric":"empty","tool":"file_search","n":2}),
-            json!({"metric":"empty","tool":"file_search","n":3}),
-            json!({"metric":"empty","tool":"file_search","n":4}),
-            json!({"metric":"pages","tool":"file_read","n":3}),
-            json!({"metric":"calls","tool":"file_read","n":15}),
-            json!({"metric":"wait","tool":"build_work","n":59}),
-            json!({"metric":"wait","tool":"build_work","n":90}),
-            json!({"metric":"bytes","tool":"file_read","n":8191}),
-            json!({"metric":"bytes","tool":"file_read","n":20000}),
-            json!({"metric":"unknown","tool":"x","n":99}),
-        ];
-        let builds = json!(["build_work: check failed"]);
-        assert_eq!(
-            friction_keys(&events, &builds, &json!({})),
-            [
-                "build_work: check failed",
-                "file_edit: invalid_arguments",
-                "file_search: 3 empty searches in a row",
-                "file_read: one result paged 3+ times",
-                "step: 15+ tool calls",
-                "build_work: call over 60s",
-                "file_read: result over 8192 bytes",
-            ]
-        );
-    }
-
-    /// Thresholds come from the agent's settings, as numbers or numeric text.
-    #[test]
-    fn settings_change_the_thresholds() {
-        let events = [
-            json!({"metric":"bytes","tool":"file_read","n":2000}),
-            json!({"metric":"empty","tool":"file_search","n":2}),
-        ];
-        let settings = json!({"friction_result_bytes":1024,"friction_empty_searches":"2"});
-        assert_eq!(
-            friction_keys(&events, &json!(null), &settings),
-            [
-                "file_read: result over 1024 bytes",
-                "file_search: 2 empty searches in a row",
-            ]
-        );
     }
 }
 

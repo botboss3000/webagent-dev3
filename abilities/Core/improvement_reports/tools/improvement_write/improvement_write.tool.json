@@ -1,0 +1,59 @@
+{
+  "name": "improvement_write",
+  "description": "Draft or settle one of this session's improvement reports (friction the app recorded)",
+  "effect": "write",
+  "task": "exempt",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "report": {
+        "type": "string",
+        "maxLength": 8,
+        "description": "The report id, such as r1."
+      },
+      "draft": {
+        "type": "string",
+        "maxLength": 300,
+        "description": "One line: what the fix could be."
+      },
+      "settle": {
+        "type": "string",
+        "enum": [
+          "proposed",
+          "expected",
+          "duplicate"
+        ]
+      },
+      "note": {
+        "type": "string",
+        "maxLength": 300,
+        "description": "proposed/duplicate: the spec path under docs/improvements/; expected: why."
+      }
+    },
+    "required": [
+      "report"
+    ],
+    "additionalProperties": false
+  },
+  "hints": {
+    "arguments": {
+      "settle": "proposed = you wrote or extended a spec (note = its path); duplicate = an existing spec covers it (note = its path); expected = not a problem (note = why)."
+    }
+  },
+  "match": {
+    "examples": [
+      "settle the improvement report",
+      "draft a fix for the friction report"
+    ],
+    "keywords": [
+      "improvement",
+      "friction",
+      "report"
+    ]
+  }
+}

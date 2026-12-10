@@ -21,9 +21,6 @@ pub(super) struct WriteArgs {
     /// Docs to add to the section or decide for its closeout step.
     #[serde(default)]
     docs: Vec<rules::DocWrite>,
-    /// Friction kinds to settle for the closeout step.
-    #[serde(default)]
-    friction: Vec<rules::FrictionWrite>,
     /// User requests that need no task, each with its reason.
     #[serde(default)]
     set_aside: Vec<rules::SetAside>,
@@ -44,7 +41,6 @@ pub(super) async fn run(host: &dyn NativeHost, call: Call<'_>, args: &Value) -> 
         section: request.section,
         steps: request.steps,
         docs: request.docs,
-        friction: request.friction,
         set_aside: request.set_aside,
         ..rules::Write::default()
     };

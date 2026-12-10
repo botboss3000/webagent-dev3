@@ -1,0 +1,61 @@
+//! improvement_write: draft or settle one of the session's improvement reports
+//! (docs/improvement-reports.md). The rules are in `webagent-improvement-reports`; this
+//! adapter reads and saves the session's reports under fresh run authority.
+use crate::{Call, NativeHost};
+use anyhow::{bail, Result};
+use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
+use webagent_improvement_reports::{self as rules, Reports};
+
+/// Tools this adapter executes; their schemas live in the ability's `tools/<tool>/<tool>.tool.json`.
+pub const TOOLS: &[&str] = &[rules::TOOL];
+/// Whether this adapter executes tool `name`.
+#[must_use]
+pub fn owns(name: &str) -> bool {
+    TOOLS.contains(&name)
+}
+/// Argument types of this family's tools, checked against their tool.json by the crate test.
+pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] =
+    &[webagent_abilities::argument_type!(
+        "improvement_write",
+        rules::Write
+    )];
+
+/// Run `improvement_write` under fresh run authority at `call`'s position.
+pub async fn execute(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    name: &str,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    if !owns(name) {
+        bail!("Unknown improvement reports tool");
+    }
+    let request: rules::Write = webagent_abilities::tool_arguments::read(name, args)?;
+    host.authorize(call, name, args, &cancel).await?;
+    let key = rules::key(call.sid);
+    let mut reports: Reports = match host.store().get(&key).await? {
+        Some(value) => serde_json::from_value(value)?,
+        None => Reports::default(),
+    };
+    let change = rules::write(&mut reports, request)?;
+    host.store()
+        .put(&key, &serde_json::to_value(&reports)?)
+        .await?;
+    let left = rules::unsettled(&reports);
+    Ok(json!({"status":"success","output":{"change":change,
+        "unsettled":if left.is_empty() { "none".to_owned() } else { left.join(", ") }}}))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn schemas_match_owned_tools() {
+        let names: Vec<_> = crate::schemas(super::TOOLS)
+            .iter()
+            .map(|s| s["name"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(names, ["improvement_write"]);
+    }
+}

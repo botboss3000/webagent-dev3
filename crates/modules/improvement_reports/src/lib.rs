@@ -1,0 +1,615 @@
+//! Improvement Reports (docs/improvement-reports.md): the app notices friction in tool
+//! results (refusals, cut results, rereads, empty searches, paging, long steps, slow calls,
+//! big results, failed builds), opens one report entry per kind in the session, and the
+//! agent drafts and settles each with `improvement_write`. Every rule here is pure; the
+//! engine keeps the session's [`Reports`] and calls these from its hooks.
+use anyhow::{anyhow, bail, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+/// The ability's id, and the key of its settings in an agent's ability settings.
+pub const ID: &str = "improvement_reports";
+/// The tool that drafts and settles entries.
+pub const TOOL: &str = "improvement_write";
+/// Entries one session keeps; later new kinds are dropped.
+const MAX_ENTRIES: usize = 32;
+/// Evidence snippets one entry keeps.
+const MAX_EVIDENCE: usize = 8;
+/// Call ids one entry keeps for compaction retention.
+const MAX_CALLS: usize = 8;
+/// The folder a proposed spec must be in.
+pub const SPEC_FOLDER: &str = "docs/improvements/";
+
+/// The ability's settings for one agent; a missing value takes its default.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    /// Whether the app records friction at all (off by default).
+    pub enabled: bool,
+    /// Tool calls the agent has after detection before the draft is overdue.
+    pub draft_calls: u64,
+    /// Turn-end reminders while entries are unsettled.
+    pub turn_end_nudges: u64,
+    /// Evidence bytes one entry keeps across its snippets.
+    pub evidence_bytes: usize,
+    /// What the agent does with friction it proposes to fix.
+    pub instructions: String,
+    empty_searches: u64,
+    pages: u64,
+    calls_per_step: u64,
+    wait_seconds: u64,
+    result_bytes: u64,
+}
+
+impl Settings {
+    /// The settings in `value` (the agent's `improvement_reports` ability settings).
+    #[must_use]
+    pub fn from_value(value: &Value) -> Self {
+        let number = |key: &str, default: u64| {
+            value[key]
+                .as_u64()
+                .or_else(|| {
+                    value[key]
+                        .as_str()
+                        .and_then(|text| text.trim().parse().ok())
+                })
+                .unwrap_or(default)
+        };
+        Self {
+            enabled: value["enabled"] == true,
+            draft_calls: number("draft_calls", 3),
+            turn_end_nudges: number("turn_end_nudges", 2),
+            evidence_bytes: usize::try_from(number("evidence_bytes", 2048)).unwrap_or(2048),
+            instructions: value["instructions"]
+                .as_str()
+                .map_or(DEFAULT_INSTRUCTIONS, str::trim)
+                .to_owned(),
+            empty_searches: number("empty_searches", 3),
+            pages: number("pages", 3),
+            calls_per_step: number("calls_per_step", 15),
+            wait_seconds: number("wait_seconds", 60),
+            result_bytes: number("result_bytes", 8192),
+        }
+    }
+}
+
+/// The improvement instructions when the owner set none.
+pub const DEFAULT_INSTRUCTIONS: &str = "Write each proposed improvement as a spec in \
+    docs/improvements (see its README), extending an existing topic when one fits.";
+
+/// Where an entry stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// Seen; no draft yet.
+    #[default]
+    Detected,
+    /// The agent wrote its one-line proposal.
+    Drafted,
+    /// Settled with an outcome.
+    Settled,
+}
+
+/// How an entry was settled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// A spec was written; the note is its path under `docs/improvements/`.
+    Proposed,
+    /// Nothing to improve; the note says why.
+    Expected,
+    /// An existing spec covers it; the note is its path.
+    Duplicate,
+}
+
+impl Outcome {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Proposed => "proposed",
+            Self::Expected => "expected",
+            Self::Duplicate => "duplicate",
+        }
+    }
+}
+
+/// One kind of friction (`tool: kind`) the session ran into.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Entry {
+    /// `r1`, `r2`, …
+    pub id: String,
+    pub key: String,
+    pub count: u32,
+    #[serde(default)]
+    pub status: Status,
+    /// The session's tool-call count when it was first seen.
+    pub seen_at: u64,
+    /// Snippets of what the tool results said, newest last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
+    /// History call ids of the counted results, kept whole by compaction until settled.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub draft: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+/// A session's report entries and its tool-call count.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Reports {
+    #[serde(default)]
+    pub entries: Vec<Entry>,
+    #[serde(default)]
+    pub next: u32,
+    /// Tool calls counted since the first entry, for the draft window.
+    #[serde(default)]
+    pub calls: u64,
+}
+
+/// The storage key of session `sid`'s reports.
+#[must_use]
+pub fn key(sid: &str) -> String {
+    format!("session_improvements:{sid}")
+}
+
+/// The storage key of failed-build friction waiting for session `sid`'s next flush.
+#[must_use]
+pub fn pending_key(sid: &str) -> String {
+    format!("improvement_pending:{sid}")
+}
+
+/// One friction occurrence ready to record: its key, the call that showed it and a snippet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub key: String,
+    pub call: Option<String>,
+    pub evidence: String,
+}
+
+/// Cut `text` to at most `max` characters on one line.
+fn cut(text: &str, max: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= max {
+        line
+    } else {
+        let mut short: String = line.chars().take(max.saturating_sub(1)).collect();
+        short.push('…');
+        short
+    }
+}
+
+/// What a tool result said, for evidence: its error, message or output, cut short.
+fn said(result: &Value) -> String {
+    let text = ["error", "message", "reason"]
+        .iter()
+        .find_map(|field| result[*field].as_str().filter(|text| !text.is_empty()))
+        .map(str::to_owned)
+        .or_else(|| result["output"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| result.to_string());
+    cut(&text, 300)
+}
+
+/// The friction events tool result `result` shows for the pending call on `run`, updating
+/// the run's streak counters (rereads, paging, empty searches, calls since the last task
+/// list write). `is_core` says whether a tool is one of the core basics (task list, skills,
+/// time, mode), which do not count as a step's work.
+pub fn events(run: &mut Value, result: &Value, is_core: impl Fn(&str) -> bool) -> Vec<Value> {
+    let Some(name) = run["pending"]["name"].as_str().map(str::to_owned) else {
+        return Vec::new();
+    };
+    let call = run["pending"]["call_id"].clone();
+    let args = match &run["pending"]["arguments"] {
+        Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
+        Value::Null => run["pending"]["args"].clone(),
+        other => other.clone(),
+    };
+    let status = result["status"].as_str().unwrap_or("");
+    let mut events = Vec::new();
+    let keyed = |key: String, events: &mut Vec<Value>| {
+        events.push(json!({"key":key,"call":call,"said":said(result)}));
+    };
+    if matches!(
+        status,
+        "rejected" | "failed" | "error" | "not_run" | "held" | "denied"
+    ) {
+        let kind = result["error_kind"]
+            .as_str()
+            .filter(|kind| !kind.is_empty())
+            .unwrap_or(status);
+        keyed(format!("{name}: {kind}"), &mut events);
+    }
+    // A bounded page that names its next offset, or a ranked find capped by design, is not
+    // cut short; only a result that lost content is.
+    let paged = !result["next_offset"].is_null() || !result["output"]["next_offset"].is_null();
+    let ranked = name == "file_search" && args["find"] == true;
+    if result["output"]["context_truncated"] == true
+        || (result["truncated"] == true && !paged && !ranked)
+    {
+        keyed(format!("{name}: result cut short"), &mut events);
+    }
+    // Token waste: the result's full size, a cut result paged back, a whole-file rewrite
+    // for a small change.
+    let bytes = result["output"]["full_output_bytes"]
+        .as_u64()
+        .unwrap_or_else(|| result.to_string().len() as u64);
+    events.push(json!({"metric":"bytes","tool":name,"n":bytes,"call":call}));
+    if name == "recall_compacted" && args["tool_call_id"].is_string() {
+        keyed(
+            "recall_compacted: cut result paged back".into(),
+            &mut events,
+        );
+    }
+    if name == "file_write" && status == "success" {
+        let receipt = &result["output"]["write_receipt"];
+        let before = receipt["lines_before"].as_u64().unwrap_or(0);
+        let changed = receipt["diff_summary"]["added"].as_u64().unwrap_or(0)
+            + receipt["diff_summary"]["removed"].as_u64().unwrap_or(0);
+        if receipt["mode"] == "replace" && before >= 40 && changed * 4 < before {
+            keyed(
+                "file_write: whole file rewritten for a small change".into(),
+                &mut events,
+            );
+        }
+    }
+    if name == "file_read" && status == "success" {
+        let path = args["path"].as_str().unwrap_or("").to_owned();
+        let offset = args["offset"].as_u64().unwrap_or(1);
+        let at = json!(format!("{path}@{offset}"));
+        let mut reads = run["friction_reads"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if reads.contains(&at) {
+            keyed("file_read: same range reread".into(), &mut events);
+        } else if reads.len() < 256 {
+            reads.push(at);
+            run["friction_reads"] = json!(reads);
+        }
+        let paging = offset > 1 && run["friction_last_read"] == json!(path);
+        let pages = if paging {
+            run["friction_pages"].as_u64().unwrap_or(1) + 1
+        } else {
+            1
+        };
+        run["friction_pages"] = json!(pages);
+        run["friction_last_read"] = json!(path);
+        if paging {
+            events.push(json!({"metric":"pages","tool":name,"n":pages,"call":call}));
+        }
+    }
+    if name == "file_search" && status == "success" {
+        let empty = result["output"]
+            .as_str()
+            .is_some_and(|output| output.is_empty() || output.starts_with("No matches"));
+        let streak = if empty {
+            run["friction_empty"].as_u64().unwrap_or(0) + 1
+        } else {
+            0
+        };
+        run["friction_empty"] = json!(streak);
+        if empty {
+            events.push(json!({"metric":"empty","tool":name,"n":streak,"call":call}));
+        }
+    }
+    if name == "task_list_write" {
+        run["friction_step_calls"] = json!(0);
+    } else if !is_core(&name) {
+        let calls = run["friction_step_calls"].as_u64().unwrap_or(0) + 1;
+        run["friction_step_calls"] = json!(calls);
+        events.push(json!({"metric":"calls","tool":name,"n":calls}));
+    }
+    if let Some(ms) = result["elapsed_ms"].as_u64() {
+        events.push(json!({"metric":"wait","tool":name,"n":ms / 1000,"call":call}));
+    }
+    events
+}
+
+/// Turn noted friction `events` and pending build keys `builds` into hits, comparing
+/// metrics with the thresholds in `settings`: a streak counts once, when it reaches its
+/// threshold; every slow call and oversized result counts.
+#[must_use]
+pub fn hits(events: &[Value], builds: &Value, settings: &Settings) -> Vec<Hit> {
+    let limits = [
+        ("empty", settings.empty_searches),
+        ("pages", settings.pages),
+        ("calls", settings.calls_per_step),
+        ("wait", settings.wait_seconds),
+        ("bytes", settings.result_bytes),
+    ];
+    let mut hits: Vec<Hit> = builds
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|key| key.as_str())
+        .map(|key| Hit {
+            key: key.to_owned(),
+            call: None,
+            evidence: "Reported by the build's background notice".into(),
+        })
+        .collect();
+    for event in events {
+        let call = event["call"].as_str().map(str::to_owned);
+        if let Some(key) = event["key"].as_str() {
+            hits.push(Hit {
+                key: key.to_owned(),
+                call,
+                evidence: event["said"].as_str().unwrap_or("").to_owned(),
+            });
+            continue;
+        }
+        let (Some(metric), Some(n)) = (event["metric"].as_str(), event["n"].as_u64()) else {
+            continue;
+        };
+        let Some(&(_, limit)) = limits.iter().find(|(name, _)| *name == metric) else {
+            continue;
+        };
+        let each = matches!(metric, "wait" | "bytes");
+        if (each && n < limit) || (!each && n != limit) {
+            continue;
+        }
+        let tool = event["tool"].as_str().unwrap_or("tool");
+        let key = match metric {
+            "empty" => format!("{tool}: {limit} empty searches in a row"),
+            "pages" => format!("{tool}: one result paged {limit}+ times"),
+            "calls" => format!("step: {limit}+ tool calls"),
+            "bytes" => format!("{tool}: result over {limit} bytes"),
+            _ => format!("{tool}: call over {limit}s"),
+        };
+        hits.push(Hit {
+            key,
+            call,
+            evidence: format!("{metric} {n}"),
+        });
+    }
+    hits
+}
+
+/// Record `hits` in `reports`: a new kind opens an entry, a known one counts again (a
+/// settled one stays settled). Returns the lines for the agent, one per new entry.
+pub fn record(reports: &mut Reports, hits: &[Hit], settings: &Settings) -> Vec<String> {
+    let mut opened = Vec::new();
+    for hit in hits {
+        let key = cut(&hit.key, 120);
+        let index = if let Some(index) = reports.entries.iter().position(|e| e.key == key) {
+            let entry = &mut reports.entries[index];
+            entry.count = entry.count.saturating_add(1);
+            index
+        } else {
+            if reports.entries.len() >= MAX_ENTRIES {
+                continue;
+            }
+            reports.next += 1;
+            let id = format!("r{}", reports.next);
+            opened.push(format!(
+                "Friction recorded as report {id}: {key}. Add a one-line draft with \
+                 {TOOL} (report \"{id}\", draft) within {} tool calls, then settle it.",
+                settings.draft_calls
+            ));
+            reports.entries.push(Entry {
+                id,
+                key,
+                count: 1,
+                status: Status::Detected,
+                seen_at: reports.calls,
+                evidence: Vec::new(),
+                calls: Vec::new(),
+                draft: String::new(),
+                outcome: None,
+                note: String::new(),
+            });
+            reports.entries.len() - 1
+        };
+        let entry = &mut reports.entries[index];
+        if entry.status == Status::Settled {
+            continue;
+        }
+        if let Some(call) = &hit.call {
+            if !entry.calls.contains(call) && entry.calls.len() < MAX_CALLS {
+                entry.calls.push(call.clone());
+            }
+        }
+        let snippet = cut(&hit.evidence, 300);
+        let used: usize = entry.evidence.iter().map(String::len).sum();
+        if !snippet.is_empty()
+            && !entry.evidence.contains(&snippet)
+            && entry.evidence.len() < MAX_EVIDENCE
+            && used + snippet.len() <= settings.evidence_bytes
+        {
+            entry.evidence.push(snippet);
+        }
+    }
+    opened
+}
+
+/// Count one tool call for the draft window.
+pub fn count_call(reports: &mut Reports) {
+    reports.calls = reports.calls.saturating_add(1);
+}
+
+/// The arguments of `improvement_write`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Write {
+    /// The entry id (`r1`).
+    pub report: String,
+    /// A one-line proposal: what the fix could be.
+    #[serde(default)]
+    pub draft: Option<String>,
+    #[serde(default)]
+    pub settle: Option<Outcome>,
+    /// For `proposed` and `duplicate`, the spec path; for `expected`, why.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// Apply `write` to `reports`; the change line.
+///
+/// # Errors
+/// An unknown report, an empty write, a bad draft or note, or a proposed/duplicate spec
+/// path outside `docs/improvements/`.
+pub fn write(reports: &mut Reports, write: Write) -> Result<String> {
+    let ids = || {
+        reports
+            .entries
+            .iter()
+            .map(|e| format!("{} {}", e.id, e.key))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let known = ids();
+    let entry = reports
+        .entries
+        .iter_mut()
+        .find(|entry| entry.id == write.report.trim())
+        .ok_or_else(|| {
+            anyhow!(
+                "No report {}; this session's reports are: {}",
+                write.report,
+                if known.is_empty() { "none" } else { &known }
+            )
+        })?;
+    if write.draft.is_none() && write.settle.is_none() {
+        bail!("Give a draft, a settle outcome with a note, or both");
+    }
+    let mut changed = Vec::new();
+    if let Some(draft) = write.draft.as_deref() {
+        let draft = cut(draft, 300);
+        if draft.chars().count() < 10 {
+            bail!("A draft is one line of 10 to 300 characters: what the fix could be");
+        }
+        entry.draft = draft;
+        if entry.status == Status::Detected {
+            entry.status = Status::Drafted;
+        }
+        changed.push("drafted".to_owned());
+    }
+    if let Some(outcome) = write.settle {
+        let note = cut(write.note.as_deref().unwrap_or(""), 300);
+        match outcome {
+            Outcome::Proposed | Outcome::Duplicate => {
+                let path = note.trim_start_matches('/');
+                if !path.starts_with(SPEC_FOLDER) || !path.ends_with(".md") || path.contains("..") {
+                    bail!(
+                        "settle \"{}\" needs note = the spec's path under {SPEC_FOLDER} \
+                         (for example {SPEC_FOLDER}file-search-budget.md); write or extend \
+                         the spec first",
+                        outcome.word()
+                    );
+                }
+            }
+            Outcome::Expected => {
+                if note.chars().count() < 10 {
+                    bail!("settle \"expected\" needs note = why this is not a problem");
+                }
+            }
+        }
+        if entry.draft.is_empty() {
+            entry.draft = note.clone();
+        }
+        entry.outcome = Some(outcome);
+        entry.note = note;
+        entry.status = Status::Settled;
+        changed.push(outcome.word().to_owned());
+    }
+    Ok(format!(
+        "{} {}: {}",
+        entry.id,
+        changed.join(", "),
+        entry.key
+    ))
+}
+
+/// Entries still to settle, each as `id key (Nx)`.
+#[must_use]
+pub fn unsettled(reports: &Reports) -> Vec<String> {
+    reports
+        .entries
+        .iter()
+        .filter(|entry| entry.status != Status::Settled)
+        .map(|entry| format!("{} {} ({}x)", entry.id, entry.key, entry.count))
+        .collect()
+}
+
+/// History call ids compaction keeps whole: those of unsettled entries.
+#[must_use]
+pub fn retained_calls(reports: &Reports) -> Vec<String> {
+    reports
+        .entries
+        .iter()
+        .filter(|entry| entry.status != Status::Settled)
+        .flat_map(|entry| entry.calls.iter().cloned())
+        .collect()
+}
+
+/// The report steps for this model call's guidance: one line per unsettled entry, with its
+/// evidence and whether its draft is overdue; `compacting` adds the ask to draft now.
+#[must_use]
+pub fn steps(reports: &Reports, settings: &Settings, compacting: bool) -> Option<String> {
+    let open: Vec<&Entry> = reports
+        .entries
+        .iter()
+        .filter(|entry| entry.status != Status::Settled)
+        .collect();
+    if open.is_empty() {
+        return None;
+    }
+    let mut lines = vec![format!(
+        "Improvement reports to settle with {TOOL} before this work ends ({}):",
+        settings.instructions
+    )];
+    let mut overdue = false;
+    for entry in open {
+        let state = match entry.status {
+            Status::Detected
+                if reports.calls.saturating_sub(entry.seen_at) >= settings.draft_calls =>
+            {
+                overdue = true;
+                "draft overdue".to_owned()
+            }
+            Status::Detected => "needs a draft".to_owned(),
+            _ => format!("drafted: {}", entry.draft),
+        };
+        let evidence = entry
+            .evidence
+            .last()
+            .map_or(String::new(), |text| format!("; evidence: {text}"));
+        lines.push(format!(
+            "- Report {}: {} ({}x), {state}{evidence}",
+            entry.id, entry.key, entry.count
+        ));
+    }
+    if overdue {
+        lines.push(format!(
+            "Add the overdue drafts now with {TOOL}: one line each on what the fix could be."
+        ));
+    }
+    if compacting {
+        lines.push(
+            "History is being compacted: draft every open report now so nothing is lost."
+                .to_owned(),
+        );
+    }
+    Some(lines.join("\n"))
+}
+
+/// The turn-end reminder `n` of the configured count for unsettled `reports`, or `None`.
+#[must_use]
+pub fn nudge(reports: &Reports, settings: &Settings, n: u64) -> Option<String> {
+    let left = unsettled(reports);
+    if left.is_empty() || n > settings.turn_end_nudges {
+        return None;
+    }
+    Some(format!(
+        "Reminder {n} of {}: improvement reports are still open: {}. Before ending the turn, \
+         settle each with {TOOL}: write or extend the spec ({}) and settle \"proposed\" with \
+         its path, \"duplicate\" with the existing spec's path, or \"expected\" with why.",
+        settings.turn_end_nudges,
+        left.join(", "),
+        settings.instructions
+    ))
+}
+
+#[cfg(test)]
+mod tests;

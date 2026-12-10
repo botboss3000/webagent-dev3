@@ -2546,17 +2546,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "webagent-git-hosts"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "hex",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
 name = "webagent-configuration"
 version = "0.1.0"
 dependencies = [
@@ -2696,6 +2685,7 @@ dependencies = [
  "webagent-context-assets",
  "webagent-context-contracts",
  "webagent-gate",
+ "webagent-improvement-reports",
  "webagent-models",
  "webagent-platform",
  "webagent-provider-contracts",
@@ -2753,6 +2743,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-git-hosts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "webagent-host-core"
 version = "0.1.0"
 dependencies = [
@@ -2771,6 +2772,15 @@ dependencies = [
  "webagent-models",
  "webagent-notifications",
  "webagent-storage",
+]
+
+[[package]]
+name = "webagent-improvement-reports"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2917,6 +2927,7 @@ dependencies = [
  "webagent-files",
  "webagent-gate",
  "webagent-host-core",
+ "webagent-improvement-reports",
  "webagent-models",
 ]
 

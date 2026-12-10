@@ -39,17 +39,12 @@ other tool calls.
   `archived` (its work is complete; for `docs/improvements` follow its README), `deleted`
   (obsolete, nothing to keep), or `unchanged` with a reason (it still matches). Update a
   changed doc's `docs/index.md` row. A doc you only read and cannot edit needs nothing.
-- When an administrator is your user, the app also lists the friction your calls ran into
-  (`tool: kind`: refusals, failures, cut-short results, rereads, empty searches, long paging,
-  busy steps, slow calls, oversized results, cut results paged back, whole-file rewrites,
-  failed or stale builds). Settle each in `friction` with a note: `proposed` (where you
-  recorded the fix, following the agent's improvement instructions), `expected` (why it is
-  not a problem) or `recorded` (where it already is). Also record friction only you can see:
-  a guess, a misleading message, text you broke.
-- Token economy: also record waste only you can see: reading or exploring what the request
+- Friction your calls run into is recorded by the separate Improvement Reports ability when
+  it is on (skill `improvement_reports`).
+- Token economy: with Improvement Reports on, also record waste only you can see: reading or exploring what the request
   did not need, narration between calls, re-checking what a check already proved, a check
   run before your edits were finished, or a tool that returned far more than you used
   (propose a `limit`, summary or shorter result for it).
-- Docs and friction share one app-added last step, "Close out: …", which lists only what is
-  still outstanding, cannot be cancelled and finishes itself when nothing is left.
+- Docs share one app-added last step, "Close out: …", which lists only what is still
+  outstanding, cannot be cancelled and finishes itself when nothing is left.
 - Statuses are your claims: report what checks proved.

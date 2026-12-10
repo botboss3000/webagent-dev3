@@ -137,6 +137,15 @@ impl
                     cancel,
                 ))
                 .await
+            } else if tools::native::improvement_reports::owns(&name) {
+                Box::pin(tools::native::improvement_reports::execute(
+                    &tools::native_host::Host(&app),
+                    native_call,
+                    &name,
+                    &args,
+                    cancel,
+                ))
+                .await
             } else if tools::native::reply_buttons::owns(&name) {
                 Box::pin(tools::native::reply_buttons::execute(
                     &tools::native_host::Host(&app),

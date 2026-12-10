@@ -1,0 +1,117 @@
+{
+  "display_name": "Improvement Reports",
+  "kind": "ability",
+  "description": "Records friction the agent's tool calls run into as improvement reports and has the agent draft and settle each, writing specs in docs/improvements.",
+  "icon": "lightbulb",
+  "color": "#e0af68",
+  "order": 16,
+  "placeholder": false,
+  "readiness": "ready",
+  "migration_note": "Compiled Rust rules (crates/modules/improvement_reports) with engine hooks; reports are kept per session. Off until enabled in the agent's ability settings; reports open only while an administrator is the user.",
+  "skill_summary": "Draft and settle the improvement reports the app records from friction.",
+  "owner_tier": [
+    "free",
+    "administrator"
+  ],
+  "config": {
+    "settings": [
+      {
+        "key": "enabled",
+        "label": "Record Improvement Reports",
+        "type": "boolean",
+        "default": false,
+        "hint": "While an administrator is the user, the app records friction the agent's tool calls run into (refused or failed calls, cut results, rereads, empty searches, paging, long steps, slow calls, big results, failed builds) as improvement reports. Each opens a report step the agent drafts within the draft window and settles with improvement_write before its turn ends. Off by default.",
+        "scope": "agent"
+      },
+      {
+        "key": "draft_calls",
+        "label": "Draft Within (Tool Calls)",
+        "type": "number",
+        "default": 3,
+        "min": 1,
+        "max": 50,
+        "hint": "Tool calls the agent has after a report opens before its one-line draft is overdue and the report step asks for it.",
+        "scope": "agent"
+      },
+      {
+        "key": "turn_end_nudges",
+        "label": "Turn-End Reminders",
+        "type": "number",
+        "default": 2,
+        "min": 0,
+        "max": 5,
+        "hint": "Reminders before a turn ends while reports are unsettled. Each costs one model call; 0 lets a turn end with reports open.",
+        "scope": "agent"
+      },
+      {
+        "key": "evidence_bytes",
+        "label": "Evidence Kept Per Report (Bytes)",
+        "type": "number",
+        "default": 2048,
+        "min": 256,
+        "max": 16384,
+        "hint": "How much of the tool results' text each report keeps as evidence, so the report survives compaction.",
+        "scope": "agent"
+      },
+      {
+        "key": "instructions",
+        "label": "Improvement Instructions",
+        "type": "text",
+        "max_length": 2000,
+        "default": "Write each proposed improvement as a spec in docs/improvements (see its README), extending an existing topic when one fits.",
+        "hint": "What the agent does with friction it proposes to fix, for example: record improvements in Main Notes only.",
+        "scope": "agent"
+      },
+      {
+        "key": "empty_searches",
+        "label": "Friction: Empty Searches In A Row",
+        "type": "number",
+        "default": 3,
+        "min": 1,
+        "max": 20,
+        "hint": "Searches in a row that found nothing before they count as friction.",
+        "scope": "agent"
+      },
+      {
+        "key": "pages",
+        "label": "Friction: Pages Of One Result",
+        "type": "number",
+        "default": 3,
+        "min": 2,
+        "max": 20,
+        "hint": "Reads of one file or result, page after page, before they count as friction.",
+        "scope": "agent"
+      },
+      {
+        "key": "calls_per_step",
+        "label": "Friction: Calls In One Step",
+        "type": "number",
+        "default": 15,
+        "min": 3,
+        "max": 200,
+        "hint": "Tool calls while one step is in progress before the step counts as friction.",
+        "scope": "agent"
+      },
+      {
+        "key": "wait_seconds",
+        "label": "Friction: Seconds For One Call",
+        "type": "number",
+        "default": 60,
+        "min": 5,
+        "max": 3600,
+        "hint": "How long one tool call may take before it counts as friction.",
+        "scope": "agent"
+      },
+      {
+        "key": "result_bytes",
+        "label": "Friction: Bytes In One Result",
+        "type": "number",
+        "default": 8192,
+        "min": 1024,
+        "max": 1048576,
+        "hint": "How large one tool result may be before it counts as token waste.",
+        "scope": "agent"
+      }
+    ]
+  }
+}

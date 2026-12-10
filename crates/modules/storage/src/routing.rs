@@ -97,6 +97,9 @@ pub fn plane_for(key: &str) -> Plane {
         || key.starts_with("session_ability_state:")
         || key.starts_with("session_context_assets:")
         || key.starts_with("session_main_notes:")
+        // A session's improvement reports and the build friction waiting for them.
+        || key.starts_with("session_improvements:")
+        || key.starts_with("improvement_pending:")
         || key.starts_with("session_scripts:")
         || key.starts_with("saved_scripts:")
         || key.starts_with("action:")

@@ -2,7 +2,8 @@
 
 Handoff specs for known improvements that have no release yet, written so a
 fresh session can pick one up without the conversation that found it. Agents
-with the `codebase_admin` skill `improvement_finder` add them here.
+add them here with the `improvement_finder` skill of the Improvement Reports
+ability (docs/improvement-reports.md), which also records friction as reports.
 
 ## Layout
 
@@ -49,6 +50,7 @@ Release lane, Pitfalls.
 | [hidden-ability-settings](hidden-ability-settings.md) | Manifest settings of 8 abilities never shown on the Abilities page (allow-list renderer) | bug | open |
 | [file-search-budget](file-search-budget.md) | Literal/regex `file_search` stops at its budget on `abilities/` and the whole checkout, and the result reads like "no matches" | workflow friction, correctness risk | open |
 | [friction-review-follow-ups](friction-review-follow-ups.md) | Non-admin agents submit friction for admin review (deferred); a call reported "not run" that ran; credential guard false positive; reminder shows friction, docs and improvement instructions (done); friction detection as its own process; blocked step records its friction | feature, bug | open |
+| [roadmap/improvement-reports](roadmap/improvement-reports.md) | Final Improvement Reports design: server-written intake with sinks (file, admin inbox, GitHub issues), cross-session merging by event key, non-admin users, section-end enforcement, UI | feature | proposed |
 | [roadmap/schema-aware-repeat-normalization](roadmap/schema-aware-repeat-normalization.md) | Repeat-guard identity: schema-free canonicalization (`3`/`3.0`, `null`/omitted, negative zero kept) is in; schema-aware step 2 (declared types, defaults, nullable `null`) is planned | correctness risk, workflow friction | proposed |
 
 ## Archive

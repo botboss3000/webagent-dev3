@@ -1,0 +1,116 @@
+# Improvement reports
+
+The Improvement Reports ability turns friction an agent's tool calls run into into
+per-session reports, and makes the agent follow each one through: a one-line draft soon after
+it happens, then a settlement (usually a spec in `docs/improvements/`) before its turn ends.
+It replaces the friction review that Task Progress's "Close out" step used to carry. This
+document is the feature's scope and requirements; mechanics live where they are used:
+
+| Topic | Where |
+| --- | --- |
+| Rules: detection, thresholds, entries, drafts, settlement, steps text, reminders | `crates/modules/improvement_reports/src/lib.rs` (pure, with its tests) |
+| Engine hooks: noting events, the flush, the turn-end reminder | `crates/modules/engine/src/runtime/run.rs` (`friction_observe`, `improvement_flush`, `task_turn_end`, `improvement_settings`) |
+| Report steps in the call's guidance | `crates/modules/engine/src/context/assets.rs` (`project_context`) |
+| Compaction retention of evidence | `crates/modules/engine/src/runtime/block_compaction.rs` (`retained`) |
+| Failed or stale builds as friction | `crates/modules/engine/src/runtime/background.rs` (`build_friction_key`) |
+| The `improvement_write` tool | `abilities/Core/improvement_reports/tools/improvement_write/` |
+| Agent guidance | `abilities/Core/improvement_reports/skills/` (`improvement_reports`, `improvement_finder`) |
+| Per-agent settings | `abilities/Core/improvement_reports/improvement_reports.json` |
+| Storage keys (user plane, deleted with the session) | `session_improvements:<sid>`, `improvement_pending:<sid>` |
+
+## Scope
+
+- Available to every tier, **off by default**: setting `enabled` on the agent's ability
+  settings turns it on; the ability's visibility `off` also turns it off.
+- Reports are recorded only while an **administrator** is the user (`task_admin`, set at the
+  task gate). Other users' sessions record nothing (see the roadmap).
+- The agent writes specs itself, as files under `docs/improvements/`, through ordinary
+  broker docs work. The app keeps only the report records.
+
+## Requirements
+
+### Detection
+
+After each tool result the engine notes its friction events (`events`):
+
+- keys at once: refused, failed, not run, held or denied calls (`tool: error_kind`); results
+  cut short (not bounded pages or ranked finds); a cut result paged back with
+  `recall_compacted`; a `file_write` replacing a file of 40+ lines while changing under a
+  quarter of it; the same `file_read` range read again;
+- metrics compared with thresholds at the next flush (`hits`): empty searches in a row
+  (`empty_searches` 3), one result paged (`pages` 3), tool calls since the last
+  `task_list_write` (`calls_per_step` 15), one call's seconds (`wait_seconds` 60) and result
+  bytes (`result_bytes` 8192). A streak counts once at its threshold; every slow call and
+  big result counts;
+- builds that end failed or stale, which their background notice queues in
+  `improvement_pending:<sid>`.
+
+Each event keeps the call's history `call_id` and a 300-character snippet of what the result
+said (error, message, reason or output).
+
+### Reports
+
+The flush (`improvement_flush`) runs at the start of every model step and before every tool
+call. It counts tool calls for the draft window, turns events into hits and records them:
+a new `tool: kind` opens report `rN` (at most 32 per session); a known one counts again and
+keeps up to 8 evidence snippets (within `evidence_bytes`, 2048) and 8 call ids. A settled
+report seen again counts but stays settled.
+
+A report is `detected`, then `drafted`, then `settled` with an outcome:
+
+- `proposed`: the agent wrote or extended a spec; the note is its path, which must be a `.md`
+  file under `docs/improvements/`;
+- `duplicate`: an existing spec covers it; the note is that spec's path;
+- `expected`: nothing to improve; the note says why (10+ characters).
+
+`improvement_write` drafts (one line, 10–300 characters) and/or settles one report by id; an
+unknown id is refused with the session's report list. The app checks the path's form, not
+that the spec exists.
+
+### Steps in the agent's context
+
+While the ability is on and the session has reports, each model call's guidance gets one
+contribution (`native_improvement_reports`, call lifetime, never in history):
+
+1. **At detection:** one line per report opened since the last call, naming its id and
+   asking for a draft within `draft_calls` (3) tool calls. The line appears in the next model
+   call after the tool result that caused it, not inside that result.
+2. **Report steps:** one line per unsettled report with its count, state and latest evidence.
+   Once `draft_calls` tool calls pass without a draft, it shows `draft overdue` and asks for
+   the drafts now.
+3. **Compaction:** when a background summary starts beside a call, the next call's steps ask
+   for every open report to be drafted now.
+
+Because the steps and evidence come from the stored reports, they survive compaction. The
+counted results themselves are also kept whole: block compaction treats unsettled reports'
+call ids like critical calls (never trimmed).
+
+### Turn end
+
+After the flush and the task list's own check (`docs/task-progress.md`), a reply that would
+end the turn while reports are unsettled continues with a reminder naming them, up to
+`turn_end_nudges` (2) per run, unless its status flag is `needs_input`. Each reminder costs one
+model call and joins history like the task list's reminder.
+
+### Settings (Improvement Reports ability, per agent)
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | off | Record friction as reports |
+| `draft_calls` | 3 | Tool calls before a report's draft is overdue |
+| `turn_end_nudges` | 2 | Turn-end reminders while reports are unsettled; `0` none |
+| `evidence_bytes` | 2048 | Evidence text one report keeps |
+| `instructions` | write specs in `docs/improvements` | What the agent does with friction it proposes to fix |
+| `empty_searches`, `pages`, `calls_per_step`, `wait_seconds`, `result_bytes` | 3, 3, 15, 60, 8192 | Thresholds |
+
+## Out of scope (MVP)
+
+The final design (server-side intake, GitHub issues, cross-session merging, non-administrator
+users) is in `docs/improvements/roadmap/improvement-reports.md`.
+
+- Section-end enforcement: the reminder is per turn, so it is enforced no later than the end
+  of the section's turn.
+- A pre-compaction model call: the compaction ask rides in the next call's guidance.
+- No UI view of reports yet; read them through the session's guidance or storage.
+
+Back to the [documentation index](index.md).

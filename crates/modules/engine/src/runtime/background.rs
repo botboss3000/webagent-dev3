@@ -553,10 +553,10 @@ impl<
             let reply = record["reply"].as_str().unwrap_or("");
             record["reply"] = json!(format!("{reply}\n{hint}"));
         }
-        // A failed or stale build is friction for the session's next friction write
-        // (`friction_flush` in run.rs, which applies the admin and setting checks).
+        // A failed or stale build is friction for the session's next improvement report flush
+        // (`improvement_flush` in run.rs, which applies the admin and setting checks).
         if let Some(key) = build_friction_key(&record) {
-            let pending = format!("task_friction_pending:{sid}");
+            let pending = webagent_improvement_reports::pending_key(sid);
             let mut keys = self.store.get(&pending).await?.unwrap_or(json!([]));
             if let Some(list) = keys.as_array_mut().filter(|list| list.len() < 32) {
                 list.push(json!(key));
