@@ -119,4 +119,51 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
   blocker releasing, and the notice does not mention edits.
 - **Release lane:** broker.
 
+## 8. Waiting task cannot see queued claim/blocker relation in reservations
+
+- **Status:** open
+- **Category:** misleading result, workflow friction, guidance gap
+- **Symptom:** after a `file_edit` was refused with `ownership_conflict` and queued
+  (`wait` started), the agent could not confirm from broker state who still blocked the
+  queued edit. The refusal named the blocker, but later inspection did not expose the
+  queued-claim relation.
+- **Evidence:** 2026-12-10, session "Rename Detail-Stats To Config-Text" (task
+  `rename-detail-stats-to-config-text`, id `bdfa801a…`). `file_edit` on
+  `web/components/components.js` (expected digest `23627ae6…`) was refused
+  (`ownership_conflict`) and queued (`queued_patch.request_id` `broker-9467ed9e…`,
+  `fit.fits: true`) behind `shelf-swipe-actions-components` (task `15162fef9…`,
+  session "New: Look at the chat panels session shelf and I want to add a fe",
+  state reported as orphaned) holding `web/components/components.js` and
+  `web/admin/gallery/gallery.js`. `build_work wait` was called (correct) and the agent
+  received background reports `still_queued` after 2 hours and later `claims_granted`.
+  During the wait, `reservations` scoped to `rename-detail-stats-to-config-text`
+  showed the task as `owned` with only its `config-text` scopes and no
+  `blocked_by`/queued-patch/waiting-behind info; a global `reservations` page also did
+  not surface the blocking relation. A board note on the task said the blocker was
+  "waiting on the user's release decision", which misled the agent into telling the
+  user action was needed even though `wait` would wake it.
+- **Root cause (assumed):** queued ownership conflicts are represented by the queued
+  patch/wait state, but `reservations`/status do not render that waiting relation for
+  the queued task (or the skill's `blocked_by`/`waiting_behind` fields are not present
+  in this case). The board note was human coordination text but read like a required
+  user action.
+- **Code locations:** broker reservation/wait/status rendering and the queued-patch
+  state in `build-service/` (unverified); conflict/wait guidance in
+  `abilities/codebase_admin/skills/build_work/SKILL.md`; board note delivery text.
+- **Proposed fix:** when a task has a queued patch/wait, `reservations` and `status`
+  show `blocked_by` (task id/label, session, held scopes, state, idle/heartbeat) and
+  the queued request/path/fit; show `waiting_behind` on the blocker. The wait/conflict
+  result and wake notice should say explicitly that no user action is required while
+  waiting (only end the turn / wait). Board notes that report "waiting on user
+  decision" should be distinguished from broker claim state, or the notice should
+  point to `reservations` for the authoritative blocker.
+- **Acceptance:** for a task queued behind another, `build_work reservations` (scoped
+  to the waiting task) shows the blocker and queued patch; after `claims_granted` the
+  relation is gone. The agent can answer "who blocks me?" from tool output without
+  relying on the original refusal.
+- **Release lane:** broker for status/reservations fields; live-file guidance if skill
+  text changes.
+- **Pitfalls:** do not expose other sessions' private data beyond existing
+  reservation/note visibility; keep the queued-patch fit/reapply semantics unchanged.
+
 Back to the [improvements README](README.md).
