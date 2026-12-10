@@ -375,6 +375,18 @@ class SchedulerBrokerTests(unittest.TestCase):
             self.assertEqual(job["rust_tests"]["status"],"not_run")
             self.assertEqual(compiler.call_count,1)
 
+    def test_check_claims_only_the_task_own_files(self):
+        """A check is not blocked by another task's shared build claims it never edits."""
+        holder=self.begin("workspace-holder");self.write(holder,"Cargo.toml","[workspace]\n")
+        item=self.begin("docs-check");self.write(item,"docs/check.md","text\n")
+        tree=Path(item["workspace_path"]).parent
+        before=self.broker.scheduler_digest(self.broker.scheduler_task_snapshot(tree))
+        with patch.object(self.runner,"cargo_task",create=True,return_value="check passed"):
+            result=self.call("v3_cargo_task",{"task_id":item["task_id"],"task":"check","expected_inputs_sha256":before,"request_id":"own-files-check"})
+        self.assertIn(result["status"],{"queued","running","completed"})
+        held=self.broker.scheduler.store.get(item["key"])
+        self.assertNotIn("module:workspace",held["scopes"]);self.assertEqual(held["requested"],[])
+
     def test_checks_on_same_engine_are_queued_without_occupying_workers(self):
         """Checks share build dispatch reservations and retain responsive queue receipts."""
         import threading

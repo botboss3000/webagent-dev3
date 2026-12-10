@@ -9,7 +9,7 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
 
 ## 1. A check takes exclusive claims on shared build scopes
 
-- **Status:** open
+- **Status:** resolved 2026-12-09 (broker task `check-claims`): a check claims only the task's own edited files; an unedited task still falls back to the shared build files
 - **Category:** workflow friction (highest cost)
 - **Symptom:** `build_work check` (`check=test`, and later `check=crate`) is refused with
   `error_kind: broker_rejected`, `kind: ownership_conflict`, although the task edits no
@@ -33,7 +33,7 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
 
 ## 2. A refused check names no next step, and the task is then orphaned
 
-- **Status:** open
+- **Status:** resolved 2026-12-09 (`ed8be4c`, `7637028`): refusals name `wait`; skill covers refused checks and finishes
 - **Category:** misleading result, workflow friction
 - **Symptom:** the `ownership_conflict` refusal lists blockers but not `wait`. The skill
   describes `wait` only for refused file edits. The agent marked the step blocked and
@@ -51,7 +51,7 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
 
 ## 3. Orphaned-task error points to data loss
 
-- **Status:** open
+- **Status:** resolved 2026-12-09 (`ed8be4c`): `error_kind: orphaned`, text names `take_over`
 - **Category:** misleading result
 - **Symptom:** `check` on the orphaned task returned `error_kind: missing_argument` with
   "task is orphaned, its heartbeat lapsed and the broker dropped its claims; begin a new
@@ -64,7 +64,7 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
 
 ## 4. `recover` refusal does not name its arguments
 
-- **Status:** open
+- **Status:** resolved 2026-12-09 (`ed8be4c`, `7637028`): `recover` refusal and skill row name its arguments
 - **Category:** guidance gap
 - **Symptom:** `recover` with `expected_inputs_sha256` returned "Unsupported scheduler
   arguments" with no argument list; the skill says every refusal explains its action's
@@ -91,7 +91,7 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
 
 ## 6. Smaller items
 
-- **Status:** open
+- **Status:** resolved 2026-12-09 (`7637028`)
 - **Category:** misleading result, agent error
 - The "Milestone: build_work check failed" prompt fires for a refusal that started no
   job. It should read "check not started: claims held".
@@ -102,7 +102,7 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
 
 ## 7. Claim wait notifies late, with advice for a refused edit
 
-- **Status:** open (wake-up part tracked in
+- **Status:** resolved 2026-12-09 (`7637028`, wording part) (wake-up part tracked in
   [broker-and-ui-test-friction](broker-and-ui-test-friction.md), "`wait` never woke
   queued tasks"; this item adds the wrong advice)
 - **Category:** misleading result, workflow friction

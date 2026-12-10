@@ -7319,8 +7319,8 @@ class Broker:
                 _,changed=release.candidate((root/"baseline.tar").read_bytes(),blob,(root/"baseline.tar").read_bytes(),context_digest,allow_empty=True)
                 lint_paths=[name[3:]for name in changed if name.endswith(".rs")and(root/name).is_file()]
             changed_paths=None
-            if task=="ui_test":
-                # Fixtures are selected by the task's changed paths, as a release selects them.
+            if task not in {"dependencies","runtime_readability","resource_probe","execution_probe"}:
+                # UI fixtures are selected by the task's changed paths, as a release selects them.
                 _,changed=release.candidate((root/"baseline.tar").read_bytes(),blob,(root/"baseline.tar").read_bytes(),context_digest,allow_empty=True)
                 changed_paths=sorted(changed)
             if any(j.get("task_id")==task_id and self._owned(j,trusted,workspace)and j["status"]in {"running","queued"}and (j["operation"]!="check"or self.scheduler.mode!="enforce"or not request_id)for j in self.jobs.values()):
@@ -7330,7 +7330,7 @@ class Broker:
                 if task in {"dependencies","runtime_readability"}:
                     value=self.scheduler.ensure(item,trusted,workspace)
                     self.scheduler.store.assert_owned(key,self.scheduler.owner(trusted,workspace),value["epoch"],[])
-                else:self.scheduler.submit(item,trusted,workspace,["build-service/resources.py"]if task in {"resource_probe","execution_probe"}else[p[3:]for p in changed_paths]if task=="ui_test"else["src","Cargo.toml","Cargo.lock"],before)
+                else:self.scheduler.submit(item,trusted,workspace,["build-service/resources.py"]if task in {"resource_probe","execution_probe"}else self._check_claim_paths(changed_paths),before)
                 ownership_value=self.scheduler.store.get(key)
             job_id=str(uuid.uuid4());event=threading.Event();self.job_cancellations[job_id]=event
             job={"job_id":job_id,"request_key":request_key or "check-"+job_id,"check_signature":request_signature,"task_id":task_id,"user_id":trusted["user_id"],"workspace":workspace,
@@ -7355,6 +7355,12 @@ class Broker:
                     return {"task_id":task_id,"job_id":job_id,"task":task,"feature_profile":profile,"status":job["status"],"inputs_sha256":before,"log_excerpt":""}
             time.sleep(0.05)
         raise TimeoutError("Check remains queued or running; inspect the existing job receipt")
+
+    @staticmethod
+    def _check_claim_paths(changed):
+        """A check reads only its task's snapshot, so it claims the task's own edited files,
+        which its edits already hold; an unedited task falls back to the shared build files."""
+        return [p[3:]for p in changed]or["src","Cargo.toml","Cargo.lock"]
 
     def test_group_request(self,args,trusted,workspace):
         """Queue a listed opt-in test group (executor OPT_IN_TEST_GROUPS) repeat times; deploys and promotes nothing.
@@ -7385,7 +7391,8 @@ class Broker:
                 if any(j.get("task_id")==task_id and self._owned(j,trusted,workspace)and j["status"]in {"running","queued"}and j["operation"]!="check"for j in self.jobs.values()):
                     raise ValueError("This task already has pending execution")
                 if self.scheduler.mode=="enforce":
-                    self.scheduler.submit(item,trusted,workspace,["src","Cargo.toml","Cargo.lock"],before);ownership_value=self.scheduler.store.get(key)
+                    _,changed=release.candidate((root/"baseline.tar").read_bytes(),blob,(root/"baseline.tar").read_bytes(),context_digest,allow_empty=True)
+                    self.scheduler.submit(item,trusted,workspace,self._check_claim_paths(sorted(changed)),before);ownership_value=self.scheduler.store.get(key)
             else:
                 blob=self._current_release_blob();before=context_digest(blob)[0]
             cap=CONFIG.get("scheduler",{}).get("compiler_memory_default_bytes",12*1024**3)
