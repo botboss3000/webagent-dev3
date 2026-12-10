@@ -617,7 +617,9 @@ class Helper:
         try:
             record.update(state="done", result=self.execute(record["action"], record["args"], record["id"]))
         except Exception as error:  # the log keeps the failure; the caller reads it through status
-            record.update(state="failed", error=type(error).__name__ + ": " + str(error)[:300])
+            # The actionable part (file names, remedy) is printed last, so keep the tail.
+            text = str(error)
+            record.update(state="failed", error=type(error).__name__ + ": " + (text if len(text) <= 4000 else "…" + text[-4000:]))
         record["finished_at"] = self.clock()
         self.save(record)
         self.log({"event": record["state"], "id": record["id"], "action": record["action"]})

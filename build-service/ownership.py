@@ -334,7 +334,8 @@ class Ownership:
         def operation(db):
             """Acquire the entire scope or persist a blocked request without releasing existing claims."""
             value=self.check(task,owner,revision,epoch,db)
-            if value["state"]not in {"waiting","owned"}:raise ValueError("Ownership cannot expand in this state")
+            if value["state"]=="orphaned":raise ValueError("Ownership cannot expand: task is orphaned (its heartbeat lapsed); its draft and claims are kept: call recover with expected_revision and expected_epoch from status (do not begin a new task)")
+            if value["state"]not in {"waiting","owned"}:raise ValueError("Ownership cannot expand in this state: "+value["state"])
             wanted=sorted(set(value["scopes"])|set(scopes));blocked=self.blockers(value,wanted,db)
             if blocked:
                 # Follow the actual blocker graph, including directory overlap and longer cycles.

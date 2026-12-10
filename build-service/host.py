@@ -6888,7 +6888,7 @@ class Broker:
             # A build_deploy would rebuild unchanged app images and still not install the broker.
             refusal=("Broker-only change is not installed: build_deploy would rebuild app images and leave the old broker running. "
                      +("Install this task tree while idle (lifecycle.py install --install-tree <task tree hash>), then finish again to publish as host_service_deploy."
-                       if trusted.get("local_caller")else"Request host_admin broker_install with this task_id and its tree_hash; once it is installed, finish again to publish it as host_service_deploy."))
+                       if trusted.get("local_caller")else"Request host_admin broker_install with this task_id and the tree_hash that status and preflight return; once it is installed, finish again to publish it as host_service_deploy."))
         if leaked:
             # Paths only: matched bytes never enter receipts or replies.
             refusal=("Possible credentials in changed files: "+", ".join(p.removeprefix("v3/")for p in leaked[:20])
@@ -8261,6 +8261,8 @@ class Broker:
                                      summary=i["summary"], inputs_sha256=i.get("inputs_sha256"),
                                      job_id=i.get("job_id"), last_check_job_id=i.get("last_check_job_id"),
                                      mode=i.get("mode", "shared"), workspace_path=i.get("workspace_path"),
+                                     # host_admin broker_install names the task tree by this hash.
+                                     tree_hash=i["key"] if i.get("mode") == "isolated" else None,
                                      promoted=promoted, release_attempts=self._release_attempts(i),
                                      synchronization=sync,
                                      workspace_inputs_sha256=(self._tree_inputs_digest(self.work_dir / "trees" / i["key"])
@@ -8368,7 +8370,7 @@ class Broker:
                             base_behind = self._base_behind_report(live, base, task, plan["changed_paths"])
                         except (ValueError, OSError):
                             base_behind = None
-                        return {"task_id": task_id, "synchronization": report, "authorship": authorship, **checkout_drift,
+                        return {"task_id": task_id, "tree_hash": key, "synchronization": report, "authorship": authorship, **checkout_drift,
                                 **({"base_behind": base_behind} if base_behind else {}),
                                 "release_plan": {"inputs_sha256": context_digest(task)[0], "operation": plan["operation"], "changed_paths": plan["changed_paths"],
                                     "refusal": refusal, "broker_install_required": plan.get("broker_install_required", False)},
@@ -8475,7 +8477,7 @@ class Broker:
                     if action == "take_over" and reason is None:
                         reason = "Administrator takeover"
                     # take_over may omit reason (it defaults above); abandon and suspend must give one.
-                    allowed = {"action", "task_id", "reason"} | ({"task_key"} if "task_key" in args else set())
+                    allowed = {"action", "task_id", "reason"} | ({"task_key"} if "task_key" in args else set()) | ({"request_id"} if "request_id" in args else set())
                     if action == "take_over" and "reason" not in args:
                         allowed.discard("reason")
                     if (set(args) != allowed or not isinstance(reason, str)
@@ -8498,9 +8500,9 @@ class Broker:
                                 raise ValueError("Ambiguous task label; use the exact 64-hex task id: " + ", ".join(m["key"][:12] for m in matches[:5]))
                         if item is None:
                             raise ValueError("task_id not registered")
-                elif action in ("abandon", "suspend") and set(args) != {"action", "task_id"}:
+                elif action in ("abandon", "suspend") and set(args) - {"request_id"} != {"action", "task_id"}:
                     raise ValueError(action + " takes only task_id, or task_id and reason as an administrator")
-                elif action == "take_over" and set(args) != {"action", "task_id"}:
+                elif action == "take_over" and set(args) - {"request_id"} != {"action", "task_id"}:
                     raise ValueError("take_over takes task_id (and optional reason as administrator)")
                 if action == "take_over":
                     if not item or item.get("status") != "open" or item.get("mode") != "isolated":
@@ -9189,7 +9191,9 @@ class Broker:
                 self._save(job)
             if job["operation"]=="host_service_deploy":
                 # A chat administrator publishes the host tree broker_install already installed; the byte check stays.
-                if not self.host_source_only(job["changed_paths"],blob,{"local_caller":job["user_id"] in scheduler_module.LOCAL_OPERATORS,"administrator":job.get("administrator") is True}):raise PermissionError("Installed host source changed after admission")
+                authority={"local_caller":job["user_id"] in scheduler_module.LOCAL_OPERATORS,"administrator":job.get("administrator") is True}
+                if not self.administrator(authority):raise PermissionError("Host source release needs the local operator or an administrator session; this job carries neither")
+                if not self.host_source_only(job["changed_paths"],blob,authority):raise PermissionError("Installed host source changed after admission: the installed broker no longer matches this task's broker files; install this task tree again, then finish")
                 if not self.runner.ui_hot_swappable():raise ValueError("Host source publication requires frozen asset mounts")
                 self._run_ui_hot(job,blob)
                 return

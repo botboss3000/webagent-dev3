@@ -2096,6 +2096,16 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         # Silent for a while: no warning.
         with store.transaction()as db:db.execute("UPDATE tasks SET heartbeat=? WHERE id=?",(store.clock()-600,item["key"]))
         self.assertNotIn("warning",self.call("build_work",{"action":"take_over","task_id":"live-takeover","reason":"fixture takeover"}))
+        # The in-app tool adds request_id to every call; it never counts as an argument.
+        self.assertTrue(self.call("build_work",{"action":"take_over","task_id":"live-takeover","reason":"fixture takeover","request_id":"takeover-req-1"})["taken_over"])
+        status=self.call("build_work",{"action":"status","task_id":"live-takeover"})["own"][0]
+        self.assertEqual(status["tree_hash"],item["key"])
+    def test_reserve_on_an_orphaned_task_names_recover(self):
+        store=self.broker.scheduler.store
+        item=self.begin("orphan-reserve");self.write(item,"README.md","mine\n");value=store.get(item["key"])
+        with store.transaction()as db:db.execute("UPDATE tasks SET state='orphaned' WHERE id=?",(item["key"],))
+        with self.assertRaisesRegex(ValueError,"orphaned.*recover"):
+            store.acquire(item["key"],value["owner"],value["revision"],value["epoch"],["path:docs/x.md"],"orphan-reserve-req")
     def test_waiting_task_names_its_blocker_and_how_to_clear_it(self):
         holder=self.begin("blocker-holder");self.write(holder,"README.md","holder\n")
         waiter=self.begin("blocker-waiter")

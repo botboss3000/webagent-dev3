@@ -8,7 +8,7 @@ cycles.
 
 ## 1. An installed-but-uncommitted release makes every later install look like a rollback
 
-- **Status:** open
+- **Status:** deferred 2026-12-09: needs a decision (install lineage record vs. committing installed bytes; both loosen the revert guard)
 - **Category:** broker lifecycle, workflow friction
 - **Symptom:** A task tree installs with `host_admin broker_install` (health test
   passes), then its `finish` is cancelled before any effect. The live broker now
@@ -46,7 +46,7 @@ cycles.
 
 ## 2. A broker install failure keeps only ~200 characters, cutting the file list
 
-- **Status:** open
+- **Status:** resolved 2026-12-09 (broker task `refusal-hints`): failed requests keep the last 4000 characters
 - **Category:** misleading results
 - **Symptom:** the `host_admin check` result for a failed install ends mid-sentence:
   `… pass --allow-stale-tree for a deliberate rollback") RuntimeError: Tree would revert the inst`.
@@ -69,7 +69,7 @@ cycles.
 
 ## 3. `tree_hash` is named by the refusal but returned by no action
 
-- **Status:** open
+- **Status:** resolved 2026-12-09 (`refusal-hints`): `status` and `preflight` return `tree_hash`; the refusal names them
 - **Category:** guidance gap, workflow friction
 - **Symptom:** `finish` refuses with "Request host_admin broker_install with this
   task_id and its tree_hash", but `begin`, `status`, `preflight` and the refusal
@@ -91,7 +91,7 @@ cycles.
 
 ## 4. `take_over` demands an argument shape it then refuses
 
-- **Status:** open
+- **Status:** resolved 2026-12-09 (`refusal-hints`): `request_id` (added by the in-app tool) no longer breaks the administrator argument check
 - **Category:** tool refusal / guidance
 - **Symptom:** both documented forms fail. `{"action":"take_over","broker_id":…,"reason":…}`
   returns "administrator take_over takes task_id and reason"; switching to
@@ -112,7 +112,7 @@ cycles.
 
 ## 5. `reserve` on an orphaned task names neither the state nor `recover`
 
-- **Status:** open
+- **Status:** resolved 2026-12-09 (`refusal-hints`): `reserve` on an orphaned task names `recover` and the kept draft
 - **Category:** misleading results
 - **Symptom:** reserving paths on a task whose heartbeat lapsed returns
   "Ownership cannot expand in this state". The working next call is `recover` with
@@ -134,7 +134,7 @@ cycles.
 
 ## 6. The `build_work` skill does not describe install → finish → commit
 
-- **Status:** open
+- **Status:** resolved 2026-12-09 (`refusal-hints`): `build_work` skill names `tree_hash` and finishing right after install
 - **Category:** guidance gap
 - **Symptom:** the skill documents the broker-only refusal and `broker_install`, but
   never states the order (install the tree, then `finish` the same task to publish
@@ -156,7 +156,7 @@ cycles.
 
 ## 7. `check=test` has no Python unit-test stage
 
-- **Status:** open
+- **Status:** deferred 2026-12-09: needs a decision (new Python unit-test check vs. a zero-match warning)
 - **Category:** test coverage, verification gap
 - **Symptom:** `tests/test_admin_build.py` changes cannot be validated in-app.
   `build_work check=test` with a Python test name runs the Rust executor, matches
@@ -199,7 +199,7 @@ cycles.
 
 ## 9. "Approved and running" reads like success in the `host_admin` skill
 
-- **Status:** open
+- **Status:** resolved 2026-12-09 (`refusal-hints`): `host_admin` tool skill says approval is not success
 - **Category:** guidance gap
 - **Symptom:** the result note "Approved and running. A background notice wakes this
   chat when it finishes." was taken as the install succeeding; the actual outcome
@@ -235,7 +235,7 @@ cycles.
 
 ## 11. One message covers two different host-source refusals
 
-- **Status:** fix drafted in `admin-host-publish-attestation-r2`, not released
+- **Status:** resolved 2026-12-09 (`refusal-hints`): authority and installed-bytes refusals have distinct messages
 - **Category:** misleading results
 - **Symptom:** a caller-authority failure and an installed-bytes mismatch both raise
   `PermissionError("Installed host source changed after admission")`, so a missing

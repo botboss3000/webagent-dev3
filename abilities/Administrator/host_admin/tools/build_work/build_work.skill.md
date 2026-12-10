@@ -32,7 +32,7 @@ is what each action takes besides `broker_id`.
 | `reserve` | `paths`, `expected_revision`, `expected_epoch` (from `reservations`) (a Cargo.toml edit may add only crates already pinned in Cargo.lock; new crates are refused at edit time) |
 | `abandon`, `suspend` | none for your own task; admin may also target another task with `task_id` and `reason` |
 | `recover` | `task_id`, `expected_revision`, `expected_epoch` (from `reservations`); `take_over` needs neither |
-| `take_over` | `task_id`; `reason` for admin/other-session takeover |
+| `take_over` | `task_id`; optional `reason` (recorded for an administrator takeover) |
 | `note` | `target_task_id` (the blocking task), `reason` (what you need and can give up) |
 | `notes`, `note_remove` | see Blocker board |
 | `production_request`, `production_status`, `production_list` | see Production releases |
@@ -221,8 +221,10 @@ with the local operator.
 
 A task that changes only broker files (`build-service/` and its tests and docs) is
 refused by `finish` until Host Admin `broker_install` installs its tree; after that,
-`finish` on the same task publishes it as host_service_deploy. Do not abandon it for
-an operator.
+`finish` on the same task publishes it as host_service_deploy (`status` and `preflight`
+return the `tree_hash` to install). Finish right after the install: until that finish
+commits, the live broker runs bytes in no commit and every later install is refused as
+stale. Do not abandon it for an operator.
 
 When the checkout holds unpublished source of its own, `preflight` reports it as
 `checkout_drift` (digest and paths) and `rebuild_checkout` ships it as an ordinary
