@@ -3536,7 +3536,10 @@ impl<
                 app.hide_without_model_role(&agent_id, &mut visibility, &ability_state)
                     .await?;
                 // Improvement Reports: this step's settings, then the friction the last tool
-                // results showed, so the reports in this call's guidance are current.
+                // results showed, so the reports in this call's guidance are current. Whether
+                // the user is an administrator is set here too: results of a parallel batch
+                // reach this flush without passing the per-call gate that also sets it.
+                run["task_admin"] = json!(access.principal.administrator());
                 run["improvement_settings"] = improvement_settings(&visibility);
                 Box::pin(Self::improvement_flush(&app, &mut run, &sid)).await;
                 // LOOP-CPU fix 2: one read of what decides "installed" (drift, live module and
