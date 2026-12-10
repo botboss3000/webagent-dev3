@@ -47,7 +47,7 @@
       "broker_id": {
         "type": "string",
         "pattern": "^(new|[A-Za-z0-9_-]{8,80})$",
-        "description": "Omit to continue current broker work; new creates independent isolated work in this operation; reuse a returned Broker ID to switch. Session identity is automatic. Never invent an ID."
+        "description": "Omit to continue current broker work; reuse a returned Broker ID to switch. A source write never starts work: with no broker work yet, call build_work begin (label and summary) first; new applies only to reads. Session identity is automatic. Never invent an ID."
       },
       "expected_inputs_sha256": {
         "type": "string",

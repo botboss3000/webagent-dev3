@@ -27,7 +27,7 @@ const surface = document.querySelector('#surface');
 const transcript = surface.querySelector('#chat-messages');
 // Every transcript method session.js calls without a guard.
 for (const name of ['showTranscript', 'showStatus', 'addMessage', 'setRepeatSimilarity']) transcript[name] = () => {};
-window.inputFadeCases = () => {
+window.inputFadeCases = async () => {
   const field = createInput({
     padding_top_px: 4,
     padding_right_px: 8,
@@ -40,16 +40,21 @@ window.inputFadeCases = () => {
   field.value = 'one\\ntwo\\nthree\\nfour\\nfive';
   document.body.append(field);
   const padding = field.style.padding;
-  const initialMask = field.style.maskImage;
-  field.scrollTop = 1;
-  field.dispatchEvent(new Event('scroll'));
-  const scrolledMask = field.style.maskImage;
-  field.scrollTop = field.scrollHeight;
-  field.dispatchEvent(new Event('scroll'));
-  const bottomMask = field.style.maskImage;
-  field.scrollTop = 0;
-  field.dispatchEvent(new Event('scroll'));
-  const returnedMask = field.style.maskImage;
+  // Native overflow and scroll: the browser fires the scroll event; the rendered (computed) mask is read
+  // (Chromium reports transparent there as rgba(0, 0, 0, 0)).
+  const overflows = field.scrollHeight > field.clientHeight;
+  const mask = () => { const style = getComputedStyle(field); const value = style.maskImage || style.webkitMaskImage || ''; return value === 'none' ? '' : value; };
+  const scrollTo = async (top) => {
+    const scrolled = new Promise((resolve) => field.addEventListener('scroll', resolve, { once: true }));
+    field.scrollTop = top;
+    await scrolled;
+    await new Promise(requestAnimationFrame);
+    return mask();
+  };
+  const initialMask = mask();
+  const scrolledMask = await scrollTo(1);
+  const bottomMask = await scrollTo(field.scrollHeight);
+  const returnedMask = await scrollTo(0);
   const disabled = createInput({
     padding_top_px: 0,
     padding_right_px: 0,
@@ -58,7 +63,7 @@ window.inputFadeCases = () => {
     scroll_top_fade_px: 0,
     scroll_bottom_fade_px: 0,
   });
-  return { padding, initialMask, scrolledMask, bottomMask, returnedMask, disabledPadding: disabled.style.padding };
+  return { overflows, padding, initialMask, scrolledMask, bottomMask, returnedMask, disabledPadding: disabled.style.padding };
 };
 window.posts = [];
 // The server answers a new-chat request with the agent's one reusable empty session.
@@ -126,11 +131,12 @@ const newChat = (page, agent) => page.evaluate((agent) => window.newChat(agent),
 test('composer padding and top/bottom fades follow configuration and scroll state', async () => {
   await withPage(async (page) => {
     const result = await page.evaluate(() => window.inputFadeCases());
+    assert.equal(result.overflows, true, 'the bounded field really overflows');
     assert.equal(result.padding, '4px 8px', 'the symmetric top/bottom and left/right insets use config values');
     assert.equal(result.disabledPadding, '0px', 'all padding can be disabled by config');
     assert.equal(result.initialMask, '', 'no fade is masked while not scrolled');
-    assert.match(result.scrolledMask, /transparent.*(?:rgb\(0, 0, 0\)|#000).*4px.*transparent 100%/, 'middle scroll adds top and bottom fades');
-    assert.match(result.bottomMask, /transparent.*(?:rgb\(0, 0, 0\)|#000).*4px.*(?:rgb\(0, 0, 0\)|#000) 100%/, 'only the top fade remains when scrolled to the bottom');
+    assert.match(result.scrolledMask, /^linear-gradient\((?:transparent|rgba\(0, 0, 0, 0\)).*rgb\(0, 0, 0\) 4px.*(?:transparent|rgba\(0, 0, 0, 0\)) 100%\)$/, 'middle scroll adds top and bottom fades');
+    assert.match(result.bottomMask, /^linear-gradient\((?:transparent|rgba\(0, 0, 0, 0\)).*rgb\(0, 0, 0\) 4px.*rgb\(0, 0, 0\) 100%\)$/, 'only the top fade remains when scrolled to the bottom');
     assert.equal(result.returnedMask, '', 'the top and bottom fades disappear at the top');
   });
 });

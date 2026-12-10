@@ -1,23 +1,26 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+// Stand-in elements share safe layout defaults (zero rect, empty style), so a new layout call in the
+// module does not break tests; tests that assert positions override the rects they rely on.
+const element=(own={})=>({getBoundingClientRect:()=>({top:0,bottom:0,left:0,right:0,width:0,height:0}),
+  style:{getPropertyValue:()=>'',setProperty(){},removeProperty(){}},addEventListener(){},removeEventListener(){},...own});
 function fixture(profile={},positions=[500,1000]) {
   const timers=new Map(),frames=new Map();let serial=0,rows=[],calls=[],resized=null;
   const listeners={};
-  const scroller={scrollTop:0,scrollHeight:2000,clientHeight:400,
-    getBoundingClientRect:()=>({top:0}),
+  const scroller=element({scrollTop:0,scrollHeight:2000,clientHeight:400,
     scrollTo({top,behavior}){this.scrollTop=top;if(behavior!=='instant')calls.push(top);},
-    addEventListener(name,fn){listeners[name]=fn;}};
-  const inner={querySelectorAll:()=>rows,getBoundingClientRect:()=>({top:0}),style:{getPropertyValue:()=>0,setProperty(){},removeProperty(){}}};
-  const row=(id,top)=>({dataset:{publicId:id},getBoundingClientRect:()=>({top:top-scroller.scrollTop+62})});
+    addEventListener(name,fn){listeners[name]=fn;}});
+  const inner=element({querySelectorAll:()=>rows,style:{getPropertyValue:()=>0,setProperty(){},removeProperty(){}}});
+  const row=(id,top)=>element({dataset:{publicId:id},getBoundingClientRect:()=>({top:top-scroller.scrollTop+62})});
   rows=positions.map((top,i)=>row(String(i),top));
-  const context={AbortController,performance:{now:()=>10},matchMedia:()=>({matches:false}),getComputedStyle:()=>({paddingTop:'0px',rowGap:'0px'}),
+  const context={AbortController,performance:{now:()=>10},matchMedia:()=>({matches:false}),getComputedStyle:()=>new Proxy({},{get:(_,name)=>typeof name==='string'&&!name.startsWith('get')?'0px':()=>'0px'}),
     ResizeObserver:class{constructor(fn){resized=fn;}observe(){}disconnect(){}},
     setTimeout(fn){const id=++serial;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),
     requestAnimationFrame(fn){const id=++serial;frames.set(id,fn);return id;},cancelAnimationFrame:id=>frames.delete(id),
     setInterval:()=>0,clearInterval(){}};
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(__dirname+'/transcript-anchor.js','utf8').replace('export function','function'),context);
-  const api=context.mountTranscriptAnchor({scroller,inner,header:{getBoundingClientRect:()=>({bottom:0})},getProfile:()=>({user_turn_anchor:profile})});
+  const api=context.mountTranscriptAnchor({scroller,inner,header:element(),getProfile:()=>({user_turn_anchor:profile})});
   const flush=map=>{const tasks=[...map.values()];map.clear();tasks.forEach(fn=>fn());};
   function move(top,settle=true){listeners.wheel();scroller.scrollTop=top;listeners.scroll();if(settle)flush(timers);}
   return {api,move,calls,scroller,inner,resize:targets=>resized(targets.map(target=>({target}))),flushFrames:()=>flush(frames),finish:()=>listeners.scrollend(),reproject:()=>{rows=positions.map((top,i)=>row(String(i),top));}};

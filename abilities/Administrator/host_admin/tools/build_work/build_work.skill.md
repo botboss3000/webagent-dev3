@@ -19,8 +19,8 @@ is what each action takes besides `broker_id`.
 | `status` | optional `job_id` (optional `detail` = tests, artifacts, preparation or phases, plus `offset`, pages that list), or `task_id` (label or 64-hex id) to read another task |
 | `review`, `reservations` | none |
 | `preflight` | none (`offset` pages a long result) |
-| `check` | `check` (check, test, fmt, clippy, crate, ui_test), `expected_inputs_sha256`; optional `test_filter` (test only), `feature_profile` (check only), `ui_tests` (ui_test only; partial run), `timeout_seconds` (1–600) |
-| `finish` | `expected_inputs_sha256`; when it answers `needs_decision` for checkout drift, send it again with `sync_decision` and the `expected_sync_digest` from that reply |
+| `check` | `check` (check, test, fmt, clippy, crate, ui_test), `expected_inputs_sha256` (edit nothing until it ends: an edit makes it stale); optional `test_filter` (test only), `feature_profile` (check only), `ui_tests` (ui_test only; partial run), `timeout_seconds` (1–600) |
+| `finish` | `expected_inputs_sha256` only, no `summary` (the begin summary is the release note); when it answers `needs_decision` for checkout drift, send it again with `sync_decision` and the `expected_sync_digest` from that reply |
 | `ui_waivers` | `ui_waivers`: list of `{test: "web/x.test.mjs::exact test name", reason}` (≤ 8, reason 10–300 characters); `[]` clears |
 | `decide` | `sync_decision` (synchronize, proceed, cancel), `expected_sync_digest`; only for a paused job |
 | `reconcile` | `job_id` (your own uncertain release), `reconcile` (adopt, mark_not_installed), `reason` |
@@ -28,7 +28,7 @@ is what each action takes besides `broker_id`.
 | `wait` | `job_id`, or none to follow your queued claim request (after any refused edit, check or finish) |
 | `cancel` | `job_id` |
 | `receipt` | `request_id` |
-| `reopen` | `expected_revision`, `expected_epoch`, `request_id` (all from status) |
+| `reopen` | `expected_revision`, `expected_epoch`, `request_id` (all from status), nothing else |
 | `reserve` | `paths`, `expected_revision`, `expected_epoch` (from `reservations`) (a Cargo.toml edit may add only crates already pinned in Cargo.lock; new crates are refused at edit time) |
 | `abandon`, `suspend` | none for your own task; admin may also target another task with `task_id` and `reason` |
 | `recover` | `task_id`, `expected_revision`, `expected_epoch` (from `reservations`); `take_over` needs neither |
@@ -69,6 +69,10 @@ phases, log bytes) and a short log excerpt. Page a long list with `detail` and
 it in chat.
 
 ## Checks before finish
+
+Source writes (`file_edit`, `file_write`) never start work: `begin` comes first. A task
+that changes `web/` files passes `check` `ui_test` before `finish`; otherwise the release
+is the first UI run, and a failure there closes the task (reopen it, as below).
 
 A full build takes about 25 minutes and fails late, so prove a Rust change first
 on the same unchanged input digest (from a fresh review, list or read):
