@@ -57,7 +57,8 @@ function displayed(summary,runs) {
   const finalOutcome=summary.last_of_run && ['completed','failed','cancelled'].includes(run?.state);
   // A stop is superseded once the conversation resumes in any later segment.
   const resumed=run?.state==='cancelled' && !summary.latest;
-  return {...summary,kind:run?.kind,rows:summary.rows||[],events:summary.events||[],
+  // A run folding context (its compacting phase) labels its group Compacting….
+  return {...summary,kind:run?.kind||(run?.phase==='compacting'?'compaction':undefined),rows:summary.rows||[],events:summary.events||[],
     loading:summary.events?'':summary.loadFailed?'failed':'loading',
     state:resumed || (summary.closed && !finalOutcome)?'finished':run?.state || 'queued'};
 }
