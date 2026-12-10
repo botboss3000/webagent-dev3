@@ -3,10 +3,6 @@
   "version": 1,
   "components": { "header": ["controls"] },
   "common": {
-    "controls": {
-      "sidebar": { "surface": { "style": "raised", "fill": "tint", "ink": "theme", "radius_px": "pill" } },
-      "session-title": { "surface": { "style": "raised", "fill": "tint", "ink": "theme", "radius_px": "pill" } }
-    },
     "rows": [
       { "left": [], "center": [], "right": ["session-title"] },
       { "left": [], "center": [], "right": [] },
