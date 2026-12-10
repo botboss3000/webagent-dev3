@@ -9777,6 +9777,9 @@ async def serve(broker, listener, bridge_listener=None):
             response = {"id": request.get("id") if isinstance(request, dict) else None,
                         "status": "failed", "output": details,
                         "error_kind": rejection_kind(error, details)}
+            if getattr(error, "no_effect", False):
+                # The raise site proved nothing changed, so a repeat is not a duplicate.
+                response["no_effect"] = True
         writer.write(canonical(response) + b"\n")
         await writer.drain()
         writer.close()

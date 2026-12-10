@@ -364,6 +364,7 @@ class Ownership:
                   else f"it is {state}; begin a new task")
             error=PermissionError(f"Active matching ownership required: task is {state}, {hint}")
             if state=="orphaned":error.error_kind="orphaned"
+            error.no_effect=True  # refused before any mutation
             raise error
         for scope in scopes:
             if not any(scope==held or(scope.startswith("path:")and held.startswith("path:")and overlap(held[5:],scope[5:])and(scope==held or scope.startswith(held+"/")))for held in value["scopes"]):
