@@ -485,7 +485,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 26. A subpage back press is dropped while the page transition runs
 
-- **Status:** open
+- **Status:** done (2026-12-09, commit `e2e4ef613ed3702a1eaf37d1371763245ff5c36e`, ui_deploy job `a5f97c83-5564-4b58-9ea5-f76b94c045ca`)
 - **Category:** bug, test friction
 - **Symptom:** `web/components/subpage-list/subpage-list.js` ignores `open()` and
   `close()` while `animating` is true (the 220 ms slide). A user who presses Back as soon
@@ -510,6 +510,11 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
   opening passes at desktop and phone widths.
 - **Release lane:** UI source (subpage-list and its fixtures), `ui_test` check, then
   `finish`.
+- **Fix (released 2026-12-09):** `subpage-list.js` keeps one `pending` open or close when a
+  press arrives while `animating`, and both 220 ms timeouts call `runPending()` after
+  clearing the flag, so the press is honoured when the slide ends. The Components fixture
+  now clicks the category row and `.spl-back` in one `page.evaluate` (no settle wait) and
+  asserts the page closes; `ui_test` job `d842fe01` passed that fixture before the release.
 - **Pitfalls:** keep the phone back-press history handling (`claimBack`) consistent, and
   do not run a queued close after its page level was dropped.
 
