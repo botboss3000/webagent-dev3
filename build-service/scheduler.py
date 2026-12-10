@@ -983,7 +983,13 @@ class Scheduler:
             if result["acquired"]:self.mark_waiter_refresh(item,value,result["task"])
             result["workspace_inputs_sha256"]=self.broker.scheduler_digest(self.broker.scheduler_task_snapshot(Path(item["workspace_path"]).parent))
             return result
-        if action in {"heartbeat","recover"}:return self.store.heartbeat(value["id"],owner,revision,epoch,request)
+        if action=="heartbeat":return self.store.heartbeat(value["id"],owner,revision,epoch,request)
+        if action=="recover":
+            # Name the effect: recover only revives a lapsed (orphaned) task; otherwise it renews activity.
+            before=self.store.get(value["id"])["state"]
+            result=self.store.heartbeat(value["id"],owner,revision,epoch,request)
+            effect="revived: "+before+" -> "+result["state"]if before=="orphaned"else"heartbeat renewed only; the task was "+before+" and nothing else changed (a failed release is reopened with reopen)"
+            return {**result,"effect":effect}
         if action not in {"continue","reserve","heartbeat","recover"}:
             replay=self.store.receipt(request)
             if replay is not None:

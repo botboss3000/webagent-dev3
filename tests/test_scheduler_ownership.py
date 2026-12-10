@@ -71,6 +71,14 @@ class OwnershipTests(unittest.TestCase):
         self.time+=7200;self.assertEqual(self.store.keep_alive(owner["owner"],7200),0)
         self.time+=1801;self.store.orphan(300,1800);self.assertEqual(self.current(owner)["state"],"orphaned")
         self.assertEqual(self.store.keep_alive(owner["owner"],10**9),0)
+    def test_session_lease_keeps_its_queued_task_alive(self):
+        """A task queued for claims behind another task does not lapse while its session is live."""
+        self.acquire(self.begin("queue-holder"),["module:broker"])
+        queued=self.acquire(self.begin("queue-waiter"),["module:broker"])["task"]
+        self.assertEqual((queued["state"],queued["requested"]),("waiting",["module:broker"]))
+        self.time+=250;self.store.keep_alive(queued["owner"],7200)
+        self.time+=100;self.store.orphan(300,1800)
+        self.assertEqual(self.current(queued)["state"],"waiting")
     def test_reclaim_refuses_complete_task(self):
         owner=self.acquire(self.begin("done"),["module:engine"])["task"]
         owner=self.store.validate(owner["id"],owner["owner"],owner["revision"],owner["epoch"],self.evidence(owner),self.request())

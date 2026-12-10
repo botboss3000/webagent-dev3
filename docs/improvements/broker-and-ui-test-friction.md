@@ -186,7 +186,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 13. An interrupted release leaves its claims held with no way out
 
-- **Status:** partly done (broker fix by the operator, 2026-12-07: an interrupted release
+- **Status:** mostly done (broker fix by the operator, 2026-12-07: an interrupted release
   with no deployment effect now counts as failed without effects, so `abandon`/`reopen` work)
 - **Category:** workflow friction, misleading notice
 - **Symptom:** release job `10a8303e` (task `closeout-improvement-instructions`) was
@@ -196,19 +196,21 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
   `Cargo.*` and the edited files, so the redo task's edit queued behind them; while it
   waited its heartbeat lapsed and it was orphaned (claims dropped, queued patch lost), so a
   third task had to redo the edits. Needed an operator.
-- **Still open:**
-  - A task queued behind claims is orphaned while it waits; waiting should keep it alive or
-    the wake notice should come before the heartbeat lapses.
-  - `recover` reports success while changing nothing; it should say what it did or refuse.
-  - A queued patch's later "no longer fits" note arrived for the orphaned task after the
-    change had shipped from another task.
+- **Done 2026-12-10:**
+  - A task queued for claims stays alive while its session is live (the session keep-alive
+    now also renews a `waiting` task with a pending request); the app's claim wait also
+    revives one that lapsed anyway.
+  - `recover` returns `effect`: "revived" for a lapsed task, otherwise "heartbeat renewed
+    only ... nothing else changed" and points to `reopen` for a failed release.
+- **Still open:** a queued patch's "no longer fits" note can reach a task whose change
+  already shipped from another task.
 - **Acceptance:** a release interrupted with no effects can be abandoned or reopened by its
   owner (done); a queued task survives a long wait; `recover` names its effect.
 - **Release lane:** broker.
 
 ## 14. `wait` never woke queued tasks when the blocker released
 
-- **Status:** open
+- **Status:** done 2026-12-10 (with item 9 of broker-claim-contention): the app's claim wait now retries at once when nothing blocks the task, revives a task that lapsed while queued, and sends a queued edit again so a request already applied returns its receipt instead of asking to reapply
 - **Category:** missing notice / workflow
 - **Symptom:** 2026-12-07, session "Mobile Swipe Navigation and URLs": tasks
   `browser-restart-wait-exit` and `test-login-test-agent` were refused with

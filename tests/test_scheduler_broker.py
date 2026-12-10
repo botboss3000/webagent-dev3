@@ -276,6 +276,7 @@ class SchedulerBrokerTests(unittest.TestCase):
         recovered=self.call("build_work",{"action":"recover","task_id":key,"request_id":"recover-key-fixture",
             "expected_revision":value["revision"],"expected_epoch":value["epoch"]})
         self.assertEqual(key,recovered["id"])
+        self.assertIn("nothing else changed",recovered["effect"])
         # takeover_preview accepts the key for an administrator and shows what takeover consumes.
         preview=self.call("build_work",{"action":"takeover_preview","task_id":key})
         self.assertEqual(key,preview["task"]["id"])

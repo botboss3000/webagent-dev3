@@ -511,12 +511,13 @@ class Ownership:
                 db.execute("UPDATE tasks SET heartbeat=? WHERE id=?",(self.clock(),task))
     def keep_alive(self,owner,within):
         """Refresh owned tasks of a session whose app lease is live, so a task waiting on the
-        user (or on its own approval card) does not lapse; a task with no audit event for
-        `within` seconds still lapses normally. Never revives an orphaned task."""
+        user (or on its own approval card) does not lapse, nor one queued for claims behind
+        another task; a task with no audit event for `within` seconds still lapses normally.
+        Never revives an orphaned task."""
         with self.transaction()as db:
             last=self.idle(db);now=self.clock();touched=0
             for value in self.list(db):
-                if value["owner"]==owner and value["state"]in {"owned","validating"}and now-last.get(value["id"],value["created"])<within:
+                if value["owner"]==owner and(value["state"]in {"owned","validating"}or(value["state"]=="waiting"and value["requested"]))and now-last.get(value["id"],value["created"])<within:
                     db.execute("UPDATE tasks SET heartbeat=? WHERE id=?",(now,value["id"]));touched+=1
             return touched
     def idle(self,db=None):

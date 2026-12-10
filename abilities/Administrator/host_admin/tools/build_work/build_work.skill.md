@@ -31,7 +31,7 @@ is what each action takes besides `broker_id`.
 | `reopen` | `expected_revision`, `expected_epoch`, `request_id` (all from status), nothing else |
 | `reserve` | `paths`, `expected_revision`, `expected_epoch` (from `reservations`) (a Cargo.toml edit may add only crates already pinned in Cargo.lock; new crates are refused at edit time) |
 | `abandon`, `suspend` | none for your own task; admin may also target another task with `task_id` and `reason` |
-| `recover` | `task_id`, `expected_revision`, `expected_epoch` (from `reservations`); `take_over` needs neither |
+| `recover` | `task_id`, `expected_revision`, `expected_epoch` (from `reservations`); `take_over` needs neither. Its `effect` says whether it revived a lapsed task or only renewed activity |
 | `take_over` | `task_id`; optional `reason` (recorded for an administrator takeover) |
 | `note` | `target_task_id` (the blocking task), `reason` (what you need and can give up) |
 | `notes`, `note_remove` | see Blocker board |
