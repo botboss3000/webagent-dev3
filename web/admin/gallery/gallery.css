@@ -132,7 +132,7 @@
   overflow-wrap: anywhere;
 }
 
-/* Surface styles: a striped stage so glass and translucent fills have something behind them. */
+/* Surface styles: a boldly banded stage, so a transparent or blurred fill visibly reveals it. */
 .g-surface-stage {
   --control-size: 44px;
   display: flex;
@@ -142,7 +142,13 @@
   padding: 14px;
   border-radius: var(--r-md);
   background-color: var(--bg-elev);
-  background-image: repeating-linear-gradient(135deg, var(--bg-tint) 0 12px, transparent 12px 24px);
+  /* Bands 24px wide and 48px apart, in the text tone at 16%, so an 8-16px backdrop blur
+     softens them instead of averaging them into one flat colour; the accent wash smears. */
+  background-image:
+    radial-gradient(circle at 88% 6%, color-mix(in srgb, var(--accent) 30%, transparent), transparent 58%),
+    repeating-linear-gradient(135deg,
+      color-mix(in srgb, var(--fg-1) 16%, transparent) 0 24px,
+      transparent 24px 48px);
 }
 
 .g-surface-group {
