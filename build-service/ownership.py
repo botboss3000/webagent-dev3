@@ -357,11 +357,13 @@ class Ownership:
         value=self.get(task)
         if value["owner"]!=owner or value["epoch"]!=epoch or value["state"]not in {"owned","validating"}:
             state=value["state"]
-            hint=("its heartbeat lapsed and the broker dropped its claims; begin a new task" if state=="orphaned"
+            hint=("its heartbeat lapsed; its draft and claims are kept: call take_over with this task_id to resume it (do not begin a new task)" if state=="orphaned"
                   else "it is still waiting for claims; apply again once nothing blocks it" if state=="waiting"
                   else "a newer owner or epoch holds it; reread the task" if state in {"owned","validating"}
                   else f"it is {state}; begin a new task")
-            raise PermissionError(f"Active matching ownership required: task is {state}, {hint}")
+            error=PermissionError(f"Active matching ownership required: task is {state}, {hint}")
+            if state=="orphaned":error.error_kind="orphaned"
+            raise error
         for scope in scopes:
             if not any(scope==held or(scope.startswith("path:")and held.startswith("path:")and overlap(held[5:],scope[5:])and(scope==held or scope.startswith(held+"/")))for held in value["scopes"]):
                 raise PermissionError("Source scope not reserved")

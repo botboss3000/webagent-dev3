@@ -73,7 +73,12 @@ class Conflict(ValueError):
     """Preserve machine-readable blockers through the broker transport."""
     def __init__(self,details):
         """Preserve bounded structured blockers through the broker error transport."""
-        self.details={"kind":"ownership_conflict",**details};super().__init__(ownership.canonical(self.details))
+        self.details={"kind":"ownership_conflict","next_step":"The request is queued and the task keeps its draft and claims. Call wait with no job_id to be told when the claims are granted, then repeat this call; note the blocking task if you need it to give way.",**details};super().__init__(ownership.canonical(self.details))
+ARGUMENT_HINTS={"recover":"recover takes task_id, expected_revision and expected_epoch (from reservations); take_over with task_id needs neither"}
+def unsupported_arguments(action,extra):
+    """Name what was refused and, where known, what the action takes."""
+    text="Unsupported scheduler arguments"+(": "+", ".join(sorted(extra))if extra else": action "+str(action))
+    return ValueError(text+("; "+ARGUMENT_HINTS[action]if action in ARGUMENT_HINTS else""))
 # Source reservations and completion. Config: build-service/scheduler-defaults.json -> mode, orphan_after_seconds; protected installation overrides at broker restart.
 class Scheduler:
     """Derive authority and scope from the broker; caller assertions never certify a release."""
@@ -737,7 +742,7 @@ class Scheduler:
             return self.resource_action(args,trusted,workspace)
         if action in {"note","notes","note_remove"}:return self.board_action(args,trusted,workspace)
         allowed={"action","task_id","task_key","paths","request_id","expected_revision","expected_epoch","job_id","commit","acceptance","target_task_id","reason","offset","limit"}
-        if set(args)-allowed or action not in self.actions:raise ValueError("Unsupported scheduler arguments")
+        if set(args)-allowed or action not in self.actions:raise unsupported_arguments(action,set(args)-allowed)
         if action in {"reservations","takeover_preview"}:return self._handle(args,trusted,workspace)
         owner=self.owner(trusted,workspace)
         administrative=action=="takeover"and self.broker.administrator(trusted)
@@ -893,7 +898,7 @@ class Scheduler:
         """CAS actions share the broker's transport and never accept arbitrary commands or cgroup paths."""
         action=args.get("action")
         allowed={"action","task_id","task_key","paths","request_id","expected_revision","expected_epoch","job_id","commit","acceptance","target_task_id","reason","offset","limit"}
-        if set(args)-allowed or action not in self.actions:raise ValueError("Unsupported scheduler arguments")
+        if set(args)-allowed or action not in self.actions:raise unsupported_arguments(action,set(args)-allowed)
         admin=self.broker.administrator(trusted)
         if action=="reservations":return self.list(trusted,workspace,admin,args.get("offset",0),args.get("limit",20),args.get("task_id"))
         takeover=action in {"takeover","takeover_preview"}
