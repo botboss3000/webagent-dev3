@@ -96,8 +96,14 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
             bail!("Invalid identity update");
         }
         crate::modes::config(metadata)?;
-        let changed = sqlx::query("UPDATE agents SET name=COALESCE(?,name),description=COALESCE(?,description),metadata=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?")
+        let avatar_color = update
+            .avatar_color
+            .as_deref()
+            .map(crate::avatar::valid_color)
+            .transpose()?;
+        let changed = sqlx::query("UPDATE agents SET name=COALESCE(?,name),description=COALESCE(?,description),avatar_color=COALESCE(?,avatar_color),metadata=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?")
             .bind(update.name.as_deref().map(str::trim)).bind(update.description.as_deref())
+            .bind(avatar_color.as_deref())
             .bind(self.codec.seal_agent_for(self.agent, metadata)?).bind(now).bind(self.agent)
             .bind(update.revision).execute(&mut **tx).await?;
         if changed.rows_affected() != 1 {
@@ -105,6 +111,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         }
         Ok(())
     }
+
     pub async fn status(&self) -> Result<Value> {
         let row = sqlx::query("SELECT status,revision FROM agents WHERE id=?")
             .bind(self.agent)

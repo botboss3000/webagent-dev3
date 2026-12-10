@@ -276,6 +276,16 @@ function markActive() {
   }
 }
 
+// A changed agent name or avatar colour is pushed into the loaded roster and repainted.
+window.addEventListener('v3:agent-identity-changed', (event) => {
+  const next = event?.detail?.agent;
+  if (!next?.id) return;
+  state.agents = state.agents.map((agent) => agent.id === next.id
+    ? { ...agent, name: next.name || agent.name, avatarColor: agentColor(next.avatar_color) || agent.avatarColor }
+    : agent);
+  renderNav();
+});
+
 /* ── Router ── */
 // Renamed pages: old addresses open the new one and the address bar shows its new name.
 const RENAMED_ROUTES = { '/admin/models': '/admin/model-catalog' };

@@ -19,6 +19,16 @@ pub fn color_for(agent: &str) -> &'static str {
     COLORS[usize::from(digest[0]) % COLORS.len()]
 }
 
+/// A chosen avatar colour as `#RRGGBB` in uppercase, or an error naming the expected shape.
+pub fn valid_color(value: &str) -> Result<String> {
+    let color = value.trim();
+    let hex = color.strip_prefix('#').unwrap_or("");
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        anyhow::bail!("Enter an avatar colour like #1D4ED8");
+    }
+    Ok(format!("#{}", hex.to_ascii_uppercase()))
+}
+
 /// Adds the colour column when absent and gives every existing agent its first colour.
 ///
 /// Called wherever an agent database is opened. It is idempotent, tolerates a concurrent
@@ -94,5 +104,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(kept, "#123456");
+    }
+
+    #[test]
+    fn a_chosen_colour_is_six_digit_hex_and_normalised() {
+        assert_eq!(valid_color(" #1d4ed8 ").unwrap(), "#1D4ED8");
+        for bad in ["", "red", "#12345", "#1234567", "#GGGGGG", "1D4ED8"] {
+            assert!(valid_color(bad).is_err(), "{bad} should be refused");
+        }
     }
 }

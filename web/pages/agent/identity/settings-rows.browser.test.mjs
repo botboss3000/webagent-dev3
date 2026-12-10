@@ -65,6 +65,19 @@ try{
    assert.equal(await rowFor(title).evaluate(node=>node===document.activeElement),true);
   }
   assert.equal(await page.evaluate(()=>fixture.writes.length),0);
+  // The avatar colour row refuses a bad hex and saves a good one through the identity update.
+  await openRow('Profile');
+  const colourField=page.locator('[data-field="avatar_color"]');
+  assert.equal(await colourField.inputValue(),'#1D4ED8');
+  const writesBeforeColour=await page.evaluate(()=>fixture.writes.length);
+  await colourField.fill('#zzzzzz');await page.evaluate(()=>document.activeElement.blur());
+  await page.waitForFunction(()=>{const field=document.querySelector('[data-field="avatar_color"]');return field.value==='#1D4ED8'&&/Enter an avatar colour like #1D4ED8/.test(field.closest('.cfr-row').querySelector('.cfr-error').textContent);});
+  assert.equal(await page.evaluate(()=>fixture.writes.length),writesBeforeColour);
+  await colourField.fill('#1d4ed8');await page.evaluate(()=>document.activeElement.blur());
+  await page.waitForFunction(()=>fixture.agent.avatar_color==='#1D4ED8');
+  assert.equal(await page.evaluate(()=>fixture.writes.at(-1).body.avatar_color),'#1D4ED8');
+  assert.equal(await page.locator('.identity-avatar').evaluate(node=>node.style.backgroundColor),'rgb(29, 78, 216)');
+  await toList();
   assert.equal(await page.locator('.spl-toggle-slot .conn-toggle-wrap').count(),0);
   // Only a phone claims the back press; a desktop open leaves the page's history alone.
   if(!touch){
@@ -74,11 +87,12 @@ try{
   }
   await openRow('Review incoming messages');
   const reviewPanel=page.locator('.spl-detail-body');
+  const writesBeforeReview=await page.evaluate(()=>fixture.writes.length);
   await page.locator('.spl-toggle-slot .conn-toggle-wrap').click();
   assert.equal(await page.getByLabel('Enable incoming-message review',{exact:true}).isChecked(),false);
   assert.match(await reviewPanel.innerText(),/Enter an acceptance prompt/);
   assert.equal(await page.getByLabel('Acceptance prompt',{exact:true}).evaluate(node=>node===document.activeElement),true);
-  assert.equal(await page.evaluate(()=>fixture.writes.length),0);
+  assert.equal(await page.evaluate(()=>fixture.writes.length),writesBeforeReview);
   await page.getByLabel('Acceptance prompt',{exact:true}).fill('Accept relevant requests');
   await page.getByRole('button',{name:'Save prompt',exact:true}).click();await page.waitForFunction(()=>fixture.agent.manager_incoming_message.criteria==='Accept relevant requests');
   assert.equal(await page.evaluate(()=>fixture.agent.manager_incoming_message.enabled),false);

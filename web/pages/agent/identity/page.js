@@ -11,6 +11,13 @@ import { renderAppearance } from './appearance.js';
 import { createConfigList, createLongTextRow, createSelectRow, createTextRow } from '../../../components/config-rows/config-rows.js';
 import { agentColor, agentInitial } from '../../../components/agent-avatar/agent-avatar.js';
 
+const IDENTITY_CHANGED = 'v3:agent-identity-changed';
+function announceIdentity(agentId, agent) {
+  window.dispatchEvent(new CustomEvent(IDENTITY_CHANGED, {
+    detail: { agent: { id: agentId, name: agent.name || '', avatar_color: agent.avatar_color || '' } },
+  }));
+}
+
 const ICONS = {
   profile: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
   'member-access': '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M17 5.2a3.5 3.5 0 0 1 0 6.6"/><path d="M18.5 20a6.5 6.5 0 0 0-2.2-4.9"/>',
@@ -78,7 +85,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   };
   // An unchanged value (compared once earlier saves land) sends nothing.
   const saveField = (field, value) => {
-    const task = queue.then(async()=>{ if(value!==agent[field]){ agent=await put({[field]:value}); onSaved(agent); } return agent; });
+    const task = queue.then(async()=>{ if(value!==agent[field]){ agent=await put({[field]:value}); onSaved(agent); if(field==='name'||field==='avatar_color'){ paintIdentity(); announceIdentity(agentId, agent); } } return agent; });
     queue=task.catch(()=>{}); return task;
   };
   const profile = createSubpage(stage, {id:'profile', title:'Profile'});
@@ -95,6 +102,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
     avatar.style.color = color ? '#fff' : '';
   };
   paintIdentity();
+  announceIdentity(agentId, agent);
   const profileName = card.querySelector('.identity-profile-name');
   profileName.textContent = agent.name || 'Unnamed agent';
   card.querySelector('.identity-profile-sub').textContent = 'Agent · ' + agentId;
@@ -110,6 +118,34 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
       paintIdentity();
     }});
   nameRow.control.dataset.field = 'name';
+  const colorRow = createTextRow(profileList, {title:'Avatar colour', value:agentColor(agent.avatar_color)||'#1D4ED8', placeholder:'#1D4ED8', disabled:!agent.can_manage,
+    hint:'The colour behind the agent’s initial in the sidebar, chat and sessions. Use a hex colour like #1D4ED8.',
+    onSave: async value => {
+      const color = agentColor(value.trim().toUpperCase());
+      if(!color) throw Error('Enter an avatar colour like #1D4ED8');
+      await saveField('avatar_color', color);
+      if(colorRow.getValue().trim().toUpperCase() === color) colorRow.setValue(agent.avatar_color || color);
+    }});
+  colorRow.control.dataset.field = 'avatar_color';
+  colorRow.control.maxLength = 7;
+  const colorInput = document.createElement('input');
+  colorInput.type = 'color';
+  colorInput.className = 'cfr-colour-input';
+  colorInput.value = agentColor(agent.avatar_color) || '#1D4ED8';
+  colorInput.disabled = !agent.can_manage;
+  colorInput.title = 'Pick avatar colour';
+  colorInput.setAttribute('aria-label', 'Pick avatar colour');
+  colorInput.style.marginLeft = '8px';
+  colorInput.addEventListener('input', () => {
+    colorRow.control.value = colorInput.value.toUpperCase();
+    colorRow.control.dispatchEvent(new Event('input', {bubbles:true}));
+  });
+  colorInput.addEventListener('change', () => {
+    colorRow.control.value = colorInput.value.toUpperCase();
+    colorRow.control.dispatchEvent(new Event('input', {bubbles:true}));
+  });
+  const field = colorRow.row.querySelector('.cfr-field, .ac-row-control, .cfr-control, .config-row-control') || colorRow.control.parentElement;
+  (field || colorRow.control).append(colorInput);
   const descriptionRow = createLongTextRow(profileList, {title:'Description', value:agent.description||'', placeholder:'Describe what this agent is for…',
     minHeight:80, disabled:!agent.can_manage, onSave: value => saveField('description', value)});
   descriptionRow.editor.area.dataset.field = 'description';

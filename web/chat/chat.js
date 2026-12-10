@@ -338,6 +338,16 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     void fetchRow(session.id);
   }, { signal });
   host.addEventListener('chat:session-row', (event) => adopt(event.detail?.session), { signal });
+  window.addEventListener('v3:agent-identity-changed', (event) => {
+    const next = event?.detail?.agent;
+    if (!next?.id || next.id !== agentId) return;
+    if (!meta) return;
+    meta.name = next.name || meta.name;
+    meta.avatar_color = next.avatar_color || meta.avatar_color;
+    host.chatAgentMeta = meta;
+    host.querySelector('.composer-btn-chat-options')?.showAgent?.(meta);
+    showRow();
+  }, { signal });
   // Right-click or long-press on the title: the session list's options for the open session.
   const mutate = async (item, action, fields = {}) => {
     await mutateSession(request, item, action, fields);

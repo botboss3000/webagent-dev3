@@ -215,6 +215,8 @@ struct IdentityUpdate {
     shared_chat: Option<crate::shared_chat::SharedChatPolicy>,
     name: Option<String>,
     description: Option<String>,
+    /// The chosen avatar colour, as `#RRGGBB`.
+    avatar_color: Option<String>,
     /// Blank clears it.
     admin_contact_email: Option<String>,
     execution_modes: Option<Value>,
@@ -255,6 +257,7 @@ async fn identity_put(
     if body.revision < 0
         || (body.name.is_none()
             && body.description.is_none()
+            && body.avatar_color.is_none()
             && body.admin_contact_email.is_none()
             && body.execution_modes.is_none()
             && body.default_execution_mode.is_none()
@@ -274,10 +277,14 @@ async fn identity_put(
             .as_ref()
             .is_some_and(|s| s.trim().is_empty() || s.len() > 200)
         || body.description.as_ref().is_some_and(|s| s.len() > 2000)
+        || body
+            .avatar_color
+            .as_ref()
+            .is_some_and(|s| webagent_agents::avatar::valid_color(s).is_err())
     {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
-            "Name must contain 1–200 bytes; description at most 2000 bytes".into(),
+            "Name must contain 1–200 bytes; description at most 2000 bytes; avatar colour must be #RRGGBB".into(),
         ));
     }
     let _guard = app.gate.lock().await;
@@ -337,6 +344,7 @@ async fn identity_put(
         revision: body.revision,
         name: body.name.clone(),
         description: body.description.clone(),
+        avatar_color: body.avatar_color.clone(),
         execution_modes: body.execution_modes.clone(),
         default_execution_mode: body.default_execution_mode.clone(),
     };
@@ -527,6 +535,7 @@ async fn update_compaction_thresholds<T>(
         revision,
         name: None,
         description: None,
+        avatar_color: None,
         execution_modes: None,
         default_execution_mode: None,
     };
@@ -1082,6 +1091,7 @@ mod tests {
             revision,
             name: None,
             description: None,
+            avatar_color: None,
             admin_contact_email: None,
             execution_modes: None,
             default_execution_mode: None,
@@ -1316,6 +1326,7 @@ mod tests {
             revision,
             name: None,
             description: None,
+            avatar_color: None,
             admin_contact_email: None,
             execution_modes: None,
             default_execution_mode: None,
@@ -1436,6 +1447,7 @@ mod tests {
             revision,
             name: None,
             description: None,
+            avatar_color: None,
             admin_contact_email: None,
             execution_modes: None,
             default_execution_mode: None,
@@ -1516,6 +1528,7 @@ mod tests {
             revision,
             name: None,
             description: None,
+            avatar_color: None,
             admin_contact_email: None,
             execution_modes: None,
             default_execution_mode: None,
@@ -1727,6 +1740,7 @@ mod tests {
             revision,
             name: None,
             description: None,
+            avatar_color: None,
             admin_contact_email: None,
             execution_modes: None,
             default_execution_mode: None,
@@ -1811,6 +1825,7 @@ mod tests {
                 revision: before["revision"].as_i64().unwrap(),
                 name: None,
                 description: None,
+                avatar_color: None,
                 admin_contact_email: None,
                 execution_modes: Some(
                     json!([{"id":"review","label":"Review","prompt":"Inspect only"}]),
@@ -1860,6 +1875,7 @@ mod tests {
                 revision: saved["revision"].as_i64().unwrap(),
                 name: None,
                 description: None,
+                avatar_color: None,
                 admin_contact_email: None,
                 execution_modes: Some(modes),
                 default_execution_mode: None,
@@ -1912,6 +1928,7 @@ mod tests {
                 revision,
                 name: Some("  Renamed  ".into()),
                 description: Some("Description".into()),
+                avatar_color: Some("#1d4ed8".into()),
                 admin_contact_email: Some(" admin@example.com ".into()),
                 execution_modes: None,
                 default_execution_mode: None,
@@ -1929,6 +1946,7 @@ mod tests {
         .unwrap();
         assert_eq!(saved["name"], "Renamed");
         assert_eq!(saved["description"], "Description");
+        assert_eq!(saved["avatar_color"], "#1D4ED8");
         assert_eq!(saved["admin_contact_email"], "admin@example.com");
         assert!(identity_put(
             State(app.clone()),
@@ -1941,6 +1959,7 @@ mod tests {
                 revision,
                 name: Some("Stale".into()),
                 description: None,
+                avatar_color: None,
                 admin_contact_email: None,
                 execution_modes: None,
                 default_execution_mode: None,
@@ -1967,6 +1986,7 @@ mod tests {
                 revision: revision + 1,
                 name: Some(" ".into()),
                 description: None,
+                avatar_color: None,
                 admin_contact_email: None,
                 execution_modes: None,
                 default_execution_mode: None,
@@ -1994,6 +2014,7 @@ mod tests {
                 revision: revision + 1,
                 name: Some("Forbidden".into()),
                 description: None,
+                avatar_color: None,
                 admin_contact_email: None,
                 execution_modes: None,
                 default_execution_mode: None,
@@ -2009,6 +2030,46 @@ mod tests {
         )
         .await
         .is_err());
+    }
+    #[tokio::test]
+    async fn identity_rejects_an_invalid_avatar_colour() {
+        let (_root, app) = fixture().await;
+        let identity = json!({"_user_id":"admin"});
+        let Json(before) = identity_get(
+            State(app.clone()),
+            Extension(identity.clone()),
+            Path("shared_default".into()),
+        )
+        .await
+        .unwrap();
+        let revision = before["revision"].as_i64().unwrap();
+        let failed = identity_put(
+            State(app.clone()),
+            Extension(identity),
+            Path("shared_default".into()),
+            Json(IdentityUpdate {
+                member_access: None,
+                tool_result_deduplication: None,
+                shared_chat: None,
+                revision,
+                name: None,
+                description: None,
+                avatar_color: Some("#GGGGGG".into()),
+                admin_contact_email: None,
+                execution_modes: None,
+                default_execution_mode: None,
+                message_visibility: None,
+                closing_message: None,
+                voice_output: None,
+                manager_incoming_message: None,
+                compaction_thresholds: None,
+                tool_output_policy: None,
+                reset_tool_output_policy: None,
+                reset_compaction_thresholds: None,
+            }),
+        )
+        .await;
+        assert_eq!(failed.unwrap_err().0, StatusCode::BAD_REQUEST);
     }
     /// An owner deletes its archived agent that has a catalog model and its own model: the
     /// agent's roster and grants leave the catalog in one new revision and nothing of other

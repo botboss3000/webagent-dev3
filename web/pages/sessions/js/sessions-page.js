@@ -2323,6 +2323,17 @@ function _wireDom() {
     const tab = document.getElementById('tab-agents');
     if (tab && tab.classList.contains('active')) _loadAndRender('mutation');
   });
+  window.addEventListener('v3:agent-identity-changed', (event) => {
+    const next = event?.detail?.agent;
+    if (!_initialized || !next?.id) return;
+    for (const row of adapter.rows.values()) {
+      if (row.agent_id !== next.id) continue;
+      row.agent_name = next.name || row.agent_name;
+      row.agent_avatar = next.avatar_color || row.agent_avatar;
+    }
+    const tab = document.getElementById('tab-agents');
+    if (tab && tab.classList.contains('active')) _loadAndRender('mutation');
+  });
 
   // Chat switches are not database mutations. Reconcile the currently-rendered
   // rows immediately so rapid clicks can never leave the prior chat highlighted.

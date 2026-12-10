@@ -45,6 +45,8 @@ pub struct IdentityUpdate {
     pub revision: i64,
     pub name: Option<String>,
     pub description: Option<String>,
+    /// The chosen avatar colour, as `#RRGGBB`.
+    pub avatar_color: Option<String>,
     pub execution_modes: Option<Value>,
     pub default_execution_mode: Option<String>,
 }
@@ -54,12 +56,17 @@ impl IdentityUpdate {
             || self.revision == i64::MAX
             || (self.name.is_none()
                 && self.description.is_none()
+                && self.avatar_color.is_none()
                 && self.execution_modes.is_none()
                 && self.default_execution_mode.is_none())
         {
             bail!("Invalid identity update");
         }
-        validate_identity(self.name.as_deref(), self.description.as_deref())
+        validate_identity(self.name.as_deref(), self.description.as_deref())?;
+        if let Some(color) = self.avatar_color.as_deref() {
+            avatar::valid_color(color)?;
+        }
+        Ok(())
     }
     /// Update only Agents fields. Neighbor-owned settings and identity authority survive.
     pub fn apply(&self, metadata: &mut Value) -> Result<()> {
