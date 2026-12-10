@@ -243,7 +243,7 @@ function render(top, content, data) {
 }
 
 /* Compacts now, with `focus` as the note `/compact <focus>` would carry; `action` is the
-   Compact now action button. */
+   Compact now action button. The panel stays open, so its live refresh shows the fold. */
 async function compactNow(context, action, focus = '') {
   const client = context.client;
   const session = context.session;
@@ -262,7 +262,8 @@ async function compactNow(context, action, focus = '') {
   } catch (error) {
     message = error.message;
   }
-  context.close();
+  action.setLabel('Compact now');
+  action.element.disabled = false;
   if (message) context.note(message);
 }
 
@@ -290,7 +291,11 @@ function noteButton(context, action) {
     sendLabel: 'Compact with this note',
     placeholder: 'Summary requirements',
     fieldLabel: 'Compaction note',
-    onSubmit: (text) => { note.setBusy(true); void compactNow(context, action, text); },
+    onSubmit: async (text) => {
+      note.setBusy(true);
+      await compactNow(context, action, text);
+      note.fold();
+    },
   });
   return note.element;
 }
@@ -339,7 +344,34 @@ function contextView(context, usage) {
   foot.append(noteButton(context, action), action.element);
   wrap.append(top, scrollEdges(content), foot);
   void fill(top, content, foot, usage);
+  live(wrap, context, top, content, foot, usage);
   return wrap;
+}
+
+/* While the view is open, redraw it whenever the session's context changes (new history,
+   tool results, a fold), polling the usage read every few seconds; stops once it is closed. */
+const LIVE_MS = 3000;
+function live(wrap, context, top, content, foot, usage) {
+  if (!context.client?.usage || !context.session) return;
+  const keyOf = (data) => (data ? JSON.stringify(data.latest ?? data) : '');
+  let last = '';
+  void usage.then((data) => { last ||= keyOf(data); });
+  let busy = false;
+  const timer = setInterval(async () => {
+    if (!wrap.isConnected) { clearInterval(timer); return; }
+    if (busy || document.hidden) return;
+    busy = true;
+    try {
+      const data = await context.client.usage(context.session).catch(() => null);
+      const key = keyOf(data);
+      if (data && key !== last && wrap.isConnected) {
+        last = key;
+        await fill(top, content, foot, Promise.resolve(data));
+      }
+    } finally {
+      busy = false;
+    }
+  }, LIVE_MS);
 }
 
 /** The panel row: the context total; a tap opens the layout, legend and Compact now. */
