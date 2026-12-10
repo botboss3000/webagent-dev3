@@ -7,7 +7,7 @@
 import { mountTranscriptAnchor } from '../core/transcript-anchor.js';
 import { mountTranscriptWindow } from '../core/transcript-window.js';
 import { forwardFooterGestures } from '../core/footer-gesture-forward.js';
-import { overscroll } from '../../components/rubber-band/rubber-band.js';
+import { overscroll, innerScrolls } from '../../components/rubber-band/rubber-band.js';
 import { loadChatConfig } from '../../components/chat-config/chat-config.js';
 
 // Wheel steps below this (px) come from a trackpad, not a mouse notch.
@@ -34,6 +34,8 @@ export function mountTranscriptScroll({ scroller, inner, header, composer, confi
   // Trackpad-sized steps scroll at once, as the carousel does: the browser's animated scroll lags
   // behind them, so the band would misread where the edge is. Mouse notches keep the animation.
   const onWheel = (event) => {
+    // A nested scroller (an activity transcript) takes the wheel until it reaches its own edge.
+    if (innerScrolls(event.target, scroller, event.deltaY)) return;
     if (pull.wheel(event.deltaY, event)) return;
     const step = Math.abs(event.deltaY);
     if (event.deltaMode !== 0 || !step || step >= TRACKPAD_STEP_PX || Math.abs(event.deltaX) > step) return;

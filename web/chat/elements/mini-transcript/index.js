@@ -127,9 +127,23 @@ function reconcile(node,entries,events) {
   }
   node._transcript.update();
 }
+// Placeholder rows while a group's steps download; a failed download says so instead.
+function showLoading(node,state) {
+  const viewport=node.querySelector('.v2-activity-body');
+  if(!node._transcript) node._transcript=mountTranscript(viewport);
+  const body=node._transcript.rows;
+  if(body.dataset.signature==='loading:'+state) return;
+  body.dataset.signature='loading:'+state;
+  if(state==='failed') {body.replaceChildren(textNode('div','Activity details unavailable.','tc-loading-failed'));return;}
+  const skeleton=document.createElement('div');skeleton.className='tc-skeleton';skeleton.setAttribute('role','status');
+  skeleton.setAttribute('aria-label','Loading activity');
+  for(const width of [38,72,55,64]) {const bar=document.createElement('div');bar.className='tc-skeleton-row';bar.style.width=width+'%';skeleton.append(bar);}
+  body.replaceChildren(skeleton);
+}
 
 // One group's own transcript model; its rows render through the shared reconciler.
 function updateRows(node,group) {
+  if(group.loading) {showLoading(node,group.loading);return;}
   reconcile(node,group.rows.map(row=>({id:row.id,row})),group.events);
 }
 
@@ -141,9 +155,10 @@ export function createMiniTranscript() {
   // Refresh the retained model and lazily reconcile rows only while visible.
   function update(value){group=value;merged=null;if(!element.hidden)updateRows(owner,group);}
   // Merge several owners' activity rows and notice lines into this one transcript.
-  function render(entries,events){group=null;merged={entries,events};if(!element.hidden)reconcile(owner,entries,events);}
+  function render(entries,events,loading=''){group=null;merged={entries,events,loading};if(!element.hidden)paintMerged();}
+  const paintMerged=()=>merged.loading?showLoading(owner,merged.loading):reconcile(owner,merged.entries,merged.events);
   // Opening is presentation only; the caller must already have authorized journal data.
-  function open(){element.hidden=false;if(group)updateRows(owner,group);else if(merged)reconcile(owner,merged.entries,merged.events);}
+  function open(){element.hidden=false;if(group)updateRows(owner,group);else if(merged)paintMerged();}
   // Keep stable row DOM when temporarily collapsed.
   function close(){element.hidden=true;}
   return {element,update,render,open,close,

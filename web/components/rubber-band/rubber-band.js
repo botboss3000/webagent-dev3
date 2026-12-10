@@ -87,6 +87,20 @@ export function stretchable(element, { axis = 'x' } = {}) {
   return { pull, release, get offset() { return offset; } };
 }
 
+/** Whether an element between `target` and `scroller` can still scroll by `delta` along `axis`:
+ *  then the gesture belongs to that inner panel, and only reaches `scroller` once it is at an edge. */
+export function innerScrolls(target, scroller, delta, axis = 'y') {
+  const x = axis === 'x';
+  for (let node = target instanceof Element ? target : target?.parentElement; node && node !== scroller; node = node.parentElement) {
+    const overflow = getComputedStyle(node)[x ? 'overflowX' : 'overflowY'];
+    if (overflow !== 'auto' && overflow !== 'scroll') continue;
+    const position = x ? node.scrollLeft : node.scrollTop;
+    const max = x ? node.scrollWidth - node.clientWidth : node.scrollHeight - node.clientHeight;
+    if (max > EDGE_SLACK_PX && ((delta < 0 && position > EDGE_SLACK_PX) || (delta > 0 && position < max - EDGE_SLACK_PX))) return true;
+  }
+  return false;
+}
+
 /**
  * Overscroll on a scroll container: a touch drag (or wheel, through wheel()) past either end of
  * `scroller` along `axis` stretches `target` on the edge profile and springs it back on release.
@@ -174,6 +188,7 @@ export function overscroll(scroller, { axis = 'y', target = scroller, busy = () 
     last = now;
     other = cross;
     if (!pulled && drift > Math.abs(delta)) return; // mostly across the axis: not ours
+    if (!pulled && innerScrolls(event.target, scroller, delta, axis)) return; // an inner panel scrolls first
     if (pastEnd(delta)) {
       pulled -= delta;
       stretch.pull(pulled, 'edge');

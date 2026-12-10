@@ -228,6 +228,8 @@ export function mountTranscript(body) {
   const scroll=()=>{if(body.scrollTop+body.clientHeight<body.scrollHeight-12)following=false;refresh();};
   body.addEventListener('scroll',scroll,{passive:true});
   // Keep the tail pinned when row or viewport size changes, if ResizeObserver is available.
+  // A row opened by the reader is theirs to read: stop following rather than jump past it.
+  rows.addEventListener('toggle',event=>{if(event.target.open && body.scrollTop+body.clientHeight<body.scrollHeight-12)following=false;},true);
   const observer=typeof ResizeObserver==='function'?new ResizeObserver(()=>{if(following)body.scrollTop=body.scrollHeight;refresh();}):null;
   observer?.observe(rows);observer?.observe(body);
   // Keep the tail visible when requested, then refresh the navigation affordance.

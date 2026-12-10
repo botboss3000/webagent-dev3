@@ -58,6 +58,7 @@ function displayed(summary,runs) {
   // A stop is superseded once the conversation resumes in any later segment.
   const resumed=run?.state==='cancelled' && !summary.latest;
   return {...summary,kind:run?.kind,rows:summary.rows||[],events:summary.events||[],
+    loading:summary.events?'':summary.loadFailed?'failed':'loading',
     state:resumed || (summary.closed && !finalOutcome)?'finished':run?.state || 'queued'};
 }
 // Folds summary segments in; a newer latest segment closes the others, and a later segment of the same run ends `last_of_run`.
@@ -73,12 +74,16 @@ function merge(segments) {
     if(old && nodes.get(segment.id)?.element.open && old.last_seq!==segment.last_seq)void loadEvents(segment.id);
   }
 }
-// Loads one group's events from its run log, bounded to the group's sequence range.
+// Loads one group's events from its run log, bounded to the group's sequence range. Events already
+// held stay and only later ones are fetched, so a live group grows at its end; one load runs per group.
+const loadingIds=new Set(),reloadIds=new Set();
 async function loadEvents(id) {
   const summary=summaries.get(id), epoch=generation;
   if(!summary)return;
+  if(loadingIds.has(id)){reloadIds.add(id);return;}
+  loadingIds.add(id);
   try {
-    const events=[];let after=summary.first_seq-1;
+    const events=[...summary.events||[]];let after=events.at(-1)?.seq??summary.first_seq-1;
     for(;;) {
       const page=await get(base(session)+'/runs/'+encodeURIComponent(summary.run_id)+'/logs?after='+after);
       if(epoch!==generation)return;
@@ -87,9 +92,14 @@ async function loadEvents(id) {
       after=page.cursor;
     }
     const current=summaries.get(id);
-    if(current){current.events=events;current.rows=activityRows(events);}
-  } catch(failure) {if(epoch!==generation)return;error='Activity details unavailable';}
+    if(current){current.events=events;current.rows=activityRows(events);current.loadFailed=false;}
+  } catch(failure) {
+    if(epoch!==generation)return;
+    error='Activity details unavailable';const current=summaries.get(id);if(current)current.loadFailed=true;
+  } finally {if(epoch===generation){loadingIds.delete(id);}}
+  if(epoch!==generation)return;
   paint();
+  if(reloadIds.delete(id))void loadEvents(id);
 }
 // Fetches summaries for newly drawn messages, then groups that changed since the cursor.
 async function refresh() {
@@ -182,7 +192,7 @@ async function start() {
 const FAR_MARGIN='200% 0px';
 let far=null;
 /** Drops a group's downloaded steps; its counts stay for the head. */
-function forget(id){const summary=summaries.get(id);if(summary){summary.events=undefined;summary.rows=undefined;}}
+function forget(id){const summary=summaries.get(id);if(summary){summary.events=undefined;summary.rows=undefined;summary.loadFailed=false;}}
 /** Runs `change` with the first visible message kept at the same pixel: a group released above
  *  the reading point shrinks, and browsers without scroll anchoring (iOS Safari) would jump. */
 function keepPlace(change) {
@@ -237,14 +247,18 @@ function paint() {
     if(!entry) {
       const transcript=createMiniTranscript(),id=summary.id;
       // Expanding is the only path that downloads a group's events.
-      entry=createActivityGroup({transcript:{...transcript,open(){transcript.open();if(!summaries.get(id)?.events)void loadEvents(id);}}});
+      entry=createActivityGroup({transcript:{...transcript,open(){const held=summaries.get(id);if(held){held.loadFailed=false;}transcript.open();if(!held?.events){paint();void loadEvents(id);}}}});
       watchOpening(entry.element);
       nodes.set(id,entry);
     }
     const node=entry.element,group=displayed(summary,publicState.runs||[]);
     entry.update(group,{error:summary===lastGroup?error:'',active:progressActive && summary===lastGroup});shown.set(node,group);
     const anchor=tails.get(summary.boundary_item_id) || boundary;
-    if(anchor.nextSibling!==node) container.insertBefore(node,anchor.nextSibling);
+    // Moving a node out and back resets every scroller inside it, so leave placed nodes alone;
+    // a folded cluster drawn between the message and its first group does not count as a gap.
+    const next=anchor.nextSibling;
+    const placed=next===node || (next?.classList?.contains('v3-activity-cluster') && next.nextSibling===node);
+    if(!placed) container.insertBefore(node,anchor.nextSibling);
     tails.set(summary.boundary_item_id,node);
   }
   // A group whose message left the drawn window goes, and so do the steps it downloaded.
@@ -266,7 +280,7 @@ function cluster(shown,active,lastNode) {
       const transcript=createMiniTranscript();
       // One disclosure and one scroller: members render inside this transcript, never beside it.
       element=createActivityGroup({transcript:{...transcript,
-        open(){transcript.open();for(const id of element._memberIds||[])if(!summaries.get(id)?.events)void loadEvents(id);}}}).element;
+        open(){transcript.open();for(const id of element._memberIds||[]){const held=summaries.get(id);if(held)held.loadFailed=false;if(!held?.events)void loadEvents(id);}}}}).element;
       element.classList.add('v3-activity-cluster');element._transcript=transcript;watchOpening(element);
       element.addEventListener('toggle',paint);clusters.set(key,element);
     }
@@ -302,7 +316,8 @@ function cluster(shown,active,lastNode) {
       }
     }
     element._memberIds=members.filter(node=>shown.has(node)).map(node=>node.dataset.activityGroupId);
-    element._transcript.render(entries,events);
+    const loading=groups.some(group=>group.loading==='loading')?'loading':groups.length && groups.every(group=>group.loading==='failed')?'failed':'';
+    element._transcript.render(entries,events,loading);
     // Members stay in place as anchors and counts; this transcript is their only visible surface.
     for(const node of members)node.classList.add('v3-cluster-member','v3-cluster-hidden');
   };

@@ -149,3 +149,13 @@
 @media (prefers-reduced-motion: reduce) {
   .v2-activity-body .tc-tool[data-status="running"] details:not([open]) > summary .tc-icon::after { animation: none; }
 }
+/* Placeholder rows while a group's steps download. */
+.v2-activity-body .tc-skeleton { display: grid; gap: 8px; padding: 8px 6px; }
+.v2-activity-body .tc-skeleton-row {
+  height: 12px; border-radius: 6px;
+  background: linear-gradient(90deg, var(--bg-tint) 25%, var(--bg-2) 50%, var(--bg-tint) 75%);
+  background-size: 200% 100%; animation: tc-skeleton-shimmer 1.2s ease-in-out infinite;
+}
+.v2-activity-body .tc-loading-failed { padding: 8px 6px; font-size: 12px; color: var(--fg-3); }
+@keyframes tc-skeleton-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .v2-activity-body .tc-skeleton-row { animation: none; } }
