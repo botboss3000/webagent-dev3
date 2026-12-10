@@ -61,6 +61,16 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual(taken["epoch"],orphan["epoch"]+1);self.assertGreater(taken["revision"],orphan["revision"])
         with self.assertRaises(Exception):
             self.store.heartbeat(orphan["id"],orphan["owner"],orphan["revision"],orphan["epoch"],self.request())
+    def test_session_lease_keeps_its_recent_tasks_owned(self):
+        """A live app lease keeps the session's own owned task from lapsing, within the bound only."""
+        owner=self.acquire(self.begin("lease-kept"),["module:engine"])["task"]
+        other=self.acquire(self.begin("lease-other"),["module:broker"])["task"]
+        self.time+=1700;self.assertEqual(self.store.keep_alive(owner["owner"],7200),1 if owner["owner"]!=other["owner"] else 2)
+        self.time+=301;self.store.orphan(300,1800)
+        self.assertEqual(self.current(owner)["state"],"owned")
+        self.time+=7200;self.assertEqual(self.store.keep_alive(owner["owner"],7200),0)
+        self.time+=1801;self.store.orphan(300,1800);self.assertEqual(self.current(owner)["state"],"orphaned")
+        self.assertEqual(self.store.keep_alive(owner["owner"],10**9),0)
     def test_reclaim_refuses_complete_task(self):
         owner=self.acquire(self.begin("done"),["module:engine"])["task"]
         owner=self.store.validate(owner["id"],owner["owner"],owner["revision"],owner["epoch"],self.evidence(owner),self.request())

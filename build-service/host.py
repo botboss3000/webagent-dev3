@@ -513,6 +513,11 @@ REJECTION_KINDS=(
 )
 
 
+# A session's live app lease keeps its owned tasks from lapsing for at most this long after
+# the task's last recorded action (a user away for hours still frees the claims for takeover).
+SESSION_TASK_KEEP_ALIVE_SECONDS = 7200
+
+
 def rejection_kind(error, text):
     """A stable cause class for a refused request, so the review log can group it.
 
@@ -7862,6 +7867,9 @@ class Broker:
                         updated += 1
                 if operation:
                     return {"updated": updated}
+                if incoming:
+                    # The session's live authority also keeps its open tasks owned while it waits on the user.
+                    self.scheduler.store.keep_alive(self.scheduler.owner(trusted, workspace), SESSION_TASK_KEEP_ALIVE_SECONDS)
                 for job in self.jobs.values():
                     if not self._session_owned(job, trusted, workspace) or job["status"]not in ("queued","running"):
                         continue
