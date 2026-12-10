@@ -11,6 +11,7 @@
       "border": "hairline",
       "elevation": 4,
       "radius_px": null,
+      "margin_px": [0, 8, 8, 8],
       "ink": {"light": "#1f1f1f", "dark": "#ededed"}
     },
     "motion": { "duration_ms": 360, "easing": "cubic-bezier(0.22, 1, 0.36, 1)", "reveal_blur_px": 4 },
