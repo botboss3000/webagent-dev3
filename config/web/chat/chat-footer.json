@@ -10,7 +10,7 @@
       "highlight": null,
       "border": "hairline",
       "elevation": 4,
-      "radius_px": 20,
+      "radius_px": null,
       "padding_px": 6,
       "ink": {"light": "#1f1f1f", "dark": "#ededed"}
     },

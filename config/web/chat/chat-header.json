@@ -13,7 +13,7 @@
           "highlight": null,
           "border": "hairline",
           "elevation": 4,
-          "radius_px": "pill",
+          "radius_px": null,
           "ink": {"light": "#1f1f1f", "dark": "#ededed"}
         }
       },
@@ -26,7 +26,7 @@
           "highlight": null,
           "border": "hairline",
           "elevation": 4,
-          "radius_px": "pill",
+          "radius_px": null,
           "ink": {"light": "#1f1f1f", "dark": "#ededed"}
         }
       }
