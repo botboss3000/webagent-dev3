@@ -3,6 +3,7 @@
   "version": 1,
   "components": { "header": ["controls"] },
   "common": {
+    "controls": {},
     "rows": [
       { "left": [], "center": [], "right": ["session-title"] },
       { "left": [], "center": [], "right": [] },
