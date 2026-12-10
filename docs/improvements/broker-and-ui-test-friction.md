@@ -518,4 +518,36 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 - **Pitfalls:** keep the phone back-press history handling (`claimBack`) consistent, and
   do not run a queued close after its page level was dropped.
 
+## 27. `build_work note` takes different argument names from every other action
+
+- **Status:** open
+- **Category:** workflow friction, misleading results
+- **Symptom:** an agent answering a board note with the arguments other actions take
+  (`broker_id` to name its own task, `notes` for the text) is refused. Only `task_id`,
+  `target_task_id` and `reason` work. The board-note notice itself says "Answer with
+  build_work note (target_task_id …)" but does not name `task_id` or `reason`. The refused
+  call also raised the "Milestone: build_work check failed" prompt although no check ran
+  (see `broker-claim-contention` item 6).
+- **Evidence:** 2026-12-09, session `0498b013`, task `shelf-swipe-actions-components`:
+  `build_work note` with `broker_id`, `target_task_id` and `notes` →
+  `{"error_kind":"broker_rejected","output":"note takes task_id, target_task_id and reason"}`.
+  The retry with `task_id`, `target_task_id` and `reason` posted note `bdaf55390dba`. In the
+  same session `finish` with `summary` was refused again ("finish does not accept:
+  summary"), which is item 1 seen again.
+- **Root cause:** `note` reads `task_id` and `reason` while the rest of the tool's actions
+  read `broker_id` (with `task_id` as a deprecated alias) and `notes`. Not checked in the
+  broker source.
+- **Code locations:** the broker's `note` action handler and the board-note notice text
+  (search the broker for `note takes task_id`); `tool.json` hints for `build_work`.
+- **Proposed fix:** have `note` accept `broker_id` (defaulting to the current work, like
+  other actions) and `notes` as the text, keeping `task_id` and `reason` as aliases. Make
+  the board-note notice give a complete call: `build_work note` with `target_task_id` and
+  the text field. Alternative: keep the names and put the full argument list in the notice
+  and in a `note` hint.
+- **Acceptance:** `build_work note` with `broker_id`, `target_task_id` and `notes` posts the
+  note; the board-note notice names every required field; a refused `note` does not raise a
+  "check failed" milestone.
+- **Release lane:** broker plus `build_work` `tool.json` hints.
+- **Pitfalls:** never let `note` without a task resolve to another session's task.
+
 Back to the [improvements list](README.md).

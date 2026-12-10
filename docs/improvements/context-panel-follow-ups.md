@@ -39,4 +39,34 @@ Follow-ups from the 2026-12-09 context-summary chat panel work (releases `1cd851
 - **Pitfalls:** use real overflow and rendered layout, not stubs (compare
   `broker-and-ui-test-friction` item 17); wait for smooth scroll to settle instead of using fixed delays.
 
+## 3. The note composer and Compact now moved to shared components with no panel test
+
+- **Status:** open
+- **Category:** test coverage, verification gap
+- **Symptom:** release `4f81eccf` (2026-12-09, task `shelf-swipe-actions-components`)
+  replaced the panel's own pencil note composer and Compact now button with the new shared
+  `web/components/expanding-composer/` and `web/components/action-button/`. No browser test
+  exercises the context panel, so the migration shipped unchecked there. One behaviour changed
+  on purpose: Escape while writing a note now folds the note instead of closing the panel.
+  The same release's session shelf swipe (Rename and Archive) was tested only with
+  synthetic touch `PointerEvent`s and has not been tried on a phone.
+- **Evidence:** the release's checks were `web/chat/session/shelf.browser.test.mjs` and
+  `web/admin/gallery/gallery.browser.test.mjs` only (ui_test job `8cbaac00`). The gallery
+  test checks the component list, not the panel.
+- **Code locations:** `noteButton()` and the Compact now button in
+  `web/chat/controls/context-summary/context-summary.js`; the footer collapse rule
+  `.context-panel-foot:has(> .expanding-composer.is-open) .context-compact` in
+  `context-summary.css`; swipe handlers in `web/chat/session/shelf.js`.
+- **Proposed fix:** a context panel browser test, at phone and desktop width in both themes,
+  that: opens the pencil and asserts the field takes focus and Compact now collapses; sends a
+  note with Enter and asserts the request body and that the composer folds; checks Escape
+  folds the note and leaves the panel open, and a second Escape closes the panel; presses
+  Compact now and asserts one compaction request. Ask the user to confirm the shelf swipe
+  on a phone; if it fails there, record what the synthetic events missed.
+- **Acceptance:** the test passes and fails when the footer collapse rule or the note
+  `onSubmit` wiring is removed; the user confirms the shelf swipe on a device.
+- **Release lane:** web UI (broker task with UI tests).
+- **Pitfalls:** stub only the request function, not the components, so the test covers the
+  shared code the panel uses.
+
 Back to the [improvements list](README.md).
