@@ -185,9 +185,21 @@ test('the Components page opens each category as its own subpage', async () => {
       await page.waitForSelector('.spl-detail:not([hidden]) .g-surface-stage');
       const surface = await page.evaluate(() => {
         const card = document.querySelector('.spl-detail-body .gallery-card[data-component="surface-styles"]');
-        const groups = [...card.querySelectorAll('.g-surface-stage > .g-surface-group')];
+        const groups = [...card.querySelectorAll('.g-surface-stage > .g-surface-group:not(.g-surface-play)')];
+        const play = card.querySelector('.g-surface-play');
         const rows = [...groups[1].querySelectorAll('.g-surface-row')];
         const name = (row) => row.querySelector('.g-surface-name').textContent;
+        const read = () => ({
+          controls: play.querySelectorAll('.g-surface-control').length,
+          playShapes: play.querySelectorAll('.g-surface-shape').length,
+          blur: getComputedStyle(play.querySelector('.g-surface-composer')).backdropFilter,
+          json: play.querySelector('.g-surface-json').textContent,
+        });
+        const before = read();
+        const blur = play.querySelector('[data-lever="blur"]');
+        blur.value = '16';
+        blur.dispatchEvent(new Event('input', { bubbles: true }));
+        const after = read();
         return {
           first: card === document.querySelector('.spl-detail-body .gallery-card'),
           pills: [...groups[0].querySelectorAll('.g-surface-pill')].map((pill) => pill.textContent),
@@ -197,6 +209,8 @@ test('the Components page opens each category as its own subpage', async () => {
           flat: getComputedStyle(groups[0].querySelector('.g-surface-pill')).backgroundColor,
           header: getComputedStyle(rows[0].querySelector('.g-surface-header')).borderRadius,
           glass: getComputedStyle(rows.find((row) => name(row) === 'glass').querySelector('.g-surface-composer')).backdropFilter,
+          before,
+          after,
         };
       });
       assert.equal(surface.first, true, 'the surface styles card opens the chat controls subpage');
@@ -207,6 +221,11 @@ test('the Components page opens each category as its own subpage', async () => {
       assert.equal(surface.flat, 'rgba(0, 0, 0, 0)', 'the flat recipe paints no fill');
       assert.equal(surface.header, '22px', 'a header control circle is half the 44px stage control size');
       assert.match(surface.glass, /blur\(8px\)/, 'the glass recipe blurs what is behind it');
+      assert.equal(surface.before.controls, 8, 'the playground exposes eight levers');
+      assert.equal(surface.before.playShapes, 3, 'the playground previews the three shapes');
+      assert.match(surface.before.blur, /blur\(8px\)/, 'the playground starts from the glass blur');
+      assert.match(surface.after.blur, /blur\(16px\)/, 'moving the blur lever repaints the preview');
+      assert.match(surface.after.json, /"blur_px": 16/, 'the playground shows the config it paints');
       await back();
 
       // Chat action panels get theirs, drawn by the chat's own panel code.
