@@ -765,7 +765,7 @@ impl<
                 let reply = Self::replay(app, run, sid, edit).await;
                 return Ok(BuildPoll::Done(granted(task, edit, &replayed(&reply))));
             }
-            return done("claims_granted", format!("Task {task} now holds its claims. Reread the files, then apply your edits again."));
+            return done("claims_granted", format!("Task {task} now holds its claims. Repeat the call that was refused (a check or finish: run it again); edits already in your draft are kept."));
         }
         let waited = now().saturating_sub(
             run["pending"]["external_job"]["submitted_at"]
@@ -827,7 +827,7 @@ impl<
                 // The next poll sends the queued edit once more and reports what became of it.
                 return Ok(BuildPoll::Waiting(None));
             }
-            return done("claims_granted", format!("Task {task} now holds its claims. Reread the files, then apply your edits again."));
+            return done("claims_granted", format!("Task {task} now holds its claims. Repeat the call that was refused (a check or finish: run it again); edits already in your draft are kept."));
         }
         if reply["status"] == "success" || reply["output"]["kind"] == "ownership_conflict" {
             return Ok(BuildPoll::Waiting(None));

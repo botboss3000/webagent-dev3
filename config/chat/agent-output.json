@@ -20,6 +20,11 @@
         "field": "status",
         "values": ["completed", "failed", "cancelled"]
       },
+      "build_work check blocked: claims held, nothing started": {
+        "tool": "build_work",
+        "field": "output.kind",
+        "values": ["ownership_conflict"]
+      },
       "build_work check failed": {
         "tool": "build_work",
         "field": "status",

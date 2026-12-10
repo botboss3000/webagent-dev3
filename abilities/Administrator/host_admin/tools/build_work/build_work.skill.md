@@ -25,12 +25,13 @@ is what each action takes besides `broker_id`.
 | `decide` | `sync_decision` (synchronize, proceed, cancel), `expected_sync_digest`; only for a paused job |
 | `reconcile` | `job_id` (your own uncertain release), `reconcile` (adopt, mark_not_installed), `reason` |
 | `rebuild_checkout` | `request_id`, `expected_sync_digest` (preflight's `checkout_drift.digest`, not its task `synchronization` digest) |
-| `wait` | `job_id`, or none to follow your queued claim request |
+| `wait` | `job_id`, or none to follow your queued claim request (after any refused edit, check or finish) |
 | `cancel` | `job_id` |
 | `receipt` | `request_id` |
 | `reopen` | `expected_revision`, `expected_epoch`, `request_id` (all from status) |
 | `reserve` | `paths`, `expected_revision`, `expected_epoch` (from `reservations`) (a Cargo.toml edit may add only crates already pinned in Cargo.lock; new crates are refused at edit time) |
 | `abandon`, `suspend` | none for your own task; admin may also target another task with `task_id` and `reason` |
+| `recover` | `task_id`, `expected_revision`, `expected_epoch` (from `reservations`); `take_over` needs neither |
 | `take_over` | `task_id`; `reason` for admin/other-session takeover |
 | `note` | `target_task_id` (the blocking task), `reason` (what you need and can give up) |
 | `notes`, `note_remove` | see Blocker board |
