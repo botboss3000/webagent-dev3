@@ -14,7 +14,7 @@
           "border": "hairline",
           "elevation": 4,
           "radius_px": "pill",
-          "ink": "theme"
+          "ink": {"light": "#1f1f1f", "dark": "#ededed"}
         }
       },
       "session-title": {
@@ -27,7 +27,7 @@
           "border": "hairline",
           "elevation": 4,
           "radius_px": "pill",
-          "ink": "theme"
+          "ink": {"light": "#1f1f1f", "dark": "#ededed"}
         }
       }
     },
