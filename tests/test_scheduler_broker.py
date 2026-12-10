@@ -732,10 +732,12 @@ class SchedulerBrokerTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.call("build_work",{"action":"note","task_id":"board-author","reason":"x","job_id":"j"})
         # The in-app build_work tool adds a request_id to every call; the board accepts and ignores it.
         self.call("build_work",{"action":"note","task_id":"board-author","target_task_id":"board-target","reason":"again","request_id":"inapp-request-1"})
-        self.assertEqual(len(self.call("build_work",{"action":"notes","task_id":"board-target","request_id":"inapp-request-2"})["notes"]),2)
+        aliased=self.call("build_work",{"action":"note","task_id":"board-author","target_task_id":"board-target","notes":"named notes"})
+        self.assertEqual(aliased["status"],"posted")
+        self.assertEqual(len(self.call("build_work",{"action":"notes","task_id":"board-target","request_id":"inapp-request-2"})["notes"]),3)
         # Another task's board is read on purpose with target_task_id (the in-app tool names its own task).
         other=self.call("build_work",{"action":"notes","task_id":"board-author","target_task_id":"board-target"})
-        self.assertEqual((other["task_id"],len(other["notes"])),("board-target",2))
+        self.assertEqual((other["task_id"],len(other["notes"])),("board-target",3))
         target["status"]="abandoned";self.broker.scheduler.housekeeping()
         with self.assertRaisesRegex(ValueError,"has finished"):
             self.call("build_work",{"action":"note","task_id":"board-author","target_task_id":"board-target","reason":"late"})

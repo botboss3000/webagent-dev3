@@ -8662,11 +8662,11 @@ class Broker:
                             "released_scopes": len(released["scopes"]), "cleared_requests": len(released["requested"]),
                             "released_scope_list": released["scopes"][:40],
                             "draft_preserved": bool(item.get("workspace_path"))}
-                extra = set(args) - {"action", "task_id", "expected_inputs_sha256", "sync_decision", "expected_sync_digest", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation"}
+                # summary is ignored: the begin summary is the release note.
+                extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "sync_decision", "expected_sync_digest", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation"}
                 if extra:
                     raise ValueError("finish does not accept: " + ", ".join(sorted(map(str, extra)))
-                                     + ". finish takes task_id and expected_inputs_sha256 (sync_decision and expected_sync_digest only after needs_decision)"
-                                     + ("; the begin summary is the release note" if "summary" in extra else ""))
+                                     + ". finish takes task_id and expected_inputs_sha256 (sync_decision and expected_sync_digest only after needs_decision)")
                 # A null or missing digest names only that field, so the caller fixes the right one.
                 missing = [name for name in ("task_id", "expected_inputs_sha256") if args.get(name) in (None, "")]
                 if missing:
