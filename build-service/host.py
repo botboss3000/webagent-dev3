@@ -4981,7 +4981,7 @@ class Broker:
                 archive.addfile(info, io.BytesIO(body))
         return out.getvalue(), wanted
 
-    def _task_conflict_report(self, live, base, task, conflicts, changed):
+    def _task_conflict_report(self, live, base, task, conflicts, changed, task_open=False):
         """A synchronization report that is truthful and actionable while a merge conflicts.
 
         It always carries a digest (so a stale decision is detectable) and names the
@@ -4998,13 +4998,14 @@ class Broker:
         report["choices"] = []
         # A two-sided conflict cannot be merged or acknowledged away: the draft must be
         # re-applied onto current source, or dropped. Both actions exist and are named.
+        # An open task fixes its draft in place; reopen applies only to a closed, failed task.
         report["can"] = {"synchronize": False, "proceed": False, "cancel": False,
-                         "reopen": True, "abandon": True}
-        report["unblock"] = "reopen"
-        report["guidance"] = ("The live source changed the same paths this task changes, so the task cannot be "
-                              "merged without overwriting one side. Reopen the task and re-apply its edits onto "
-                              "current source (fixing the listed conflicts), or abandon it to free its claims "
-                              "in one call.")
+                         "reopen": not task_open, "abandon": True}
+        report["unblock"] = "edit_draft" if task_open else "reopen"
+        report["guidance"] = ("Live source and this task changed the same lines of the listed files. "
+                              "Edit each listed file in the draft (reopen first if the task is closed) so it holds "
+                              "the live version plus your change, then finish again: lines both sides changed the "
+                              "same way merge cleanly. Abandon drops the draft and frees its claims in one call.")
         if not report.get("digest"):
             report["digest"] = hashlib.sha256(canonical([report.get("files", []), report["conflicts"]])).hexdigest()
         return report
@@ -8319,12 +8320,14 @@ class Broker:
                         base = (self.state / job["job_id"] / "admitted_base.tar").read_bytes()
                         task = (self.state / job["job_id"] / "candidate.tar").read_bytes()
                     live = self._current_release_blob()
+                    # The task's own changes, needed by the conflict report before any merge succeeds.
+                    _, changed = release.candidate(base, task, base, context_digest, allow_empty=True)
                     try:
                         candidate, changed = release.candidate(base, task, live, context_digest, allow_empty=True)
                     except release.SourceConflict as conflict:
                         # A two-sided conflict cannot be merged, so report it as the decision
                         # object with the actions that unblock the task; create nothing.
-                        report = self._task_conflict_report(live, base, task, conflict.conflicts, changed)
+                        report = self._task_conflict_report(live, base, task, conflict.conflicts, changed, task_open=job is None)
                         return {"task_id": task_id, "status": "conflict", "synchronization": report,
                                 "release_plan": None, "release_attempts": self._release_attempts(item)}
                     offset = args.get("offset", 0)
@@ -8667,7 +8670,7 @@ class Broker:
                     except release.SourceConflict as conflict:
                         # Do not seal a job that can only fail: report the conflict, keep the
                         # task open with its claims and draft, and name the unblocking actions.
-                        report = self._task_conflict_report(live, base_blob, task_blob, conflict.conflicts, changed)
+                        report = self._task_conflict_report(live, base_blob, task_blob, conflict.conflicts, changed, task_open=True)
                         item["synchronization"] = report
                         self._save_work()
                         return {"task_id": task_id, "status": "conflict", "promoted": False,
@@ -8684,7 +8687,7 @@ class Broker:
                     except release.SourceConflict as conflict:
                         # Live source moved after the early check: report the conflict object
                         # and keep the task open rather than sealing a job that must fail.
-                        report = self._task_conflict_report(live, base_blob, task_blob, conflict.conflicts, changed)
+                        report = self._task_conflict_report(live, base_blob, task_blob, conflict.conflicts, changed, task_open=True)
                         item["synchronization"] = report
                         self._save_work()
                         return {"task_id": task_id, "status": "conflict", "promoted": False,

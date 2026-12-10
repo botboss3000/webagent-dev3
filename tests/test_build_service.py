@@ -18,6 +18,28 @@ class CandidateModeTests(unittest.TestCase):
         self.assertEqual(changed,["v3/README.md"])
         self.assertEqual(release.entries(merged,validate)["v3/docs/a.md"],base["v3/docs/a.md"])
 
+class LineMergeTests(unittest.TestCase):
+    def three(self,base_text,task_text,live_text):
+        release=fixtures.host.release;validate=fixtures.host.context_digest
+        base=release.entries(fixtures.context(extra={"v3/docs/m.md":base_text}),validate)
+        task=dict(base);task["v3/docs/m.md"]=(base["v3/docs/m.md"][0],task_text.encode())
+        live=dict(base);live["v3/docs/m.md"]=(base["v3/docs/m.md"][0],live_text.encode())
+        return release,validate,*(release.archive(x,validate)for x in (base,task,live))
+    def test_separate_lines_merge_and_keep_both_sides(self):
+        release,validate,base,task,live=self.three("a\nb\nc\nd\ne\n","A\nb\nc\nd\ne\n","a\nb\nc\nd\nE\n")
+        merged,changed=release.candidate(base,task,live,validate)
+        self.assertEqual(release.entries(merged,validate)["v3/docs/m.md"][1],b"A\nb\nc\nd\nE\n")
+        self.assertEqual(changed,["v3/docs/m.md"])
+    def test_draft_that_already_holds_live_merges(self):
+        release,validate,base,task,live=self.three("a\nb\nc\nd\ne\n","a\nB\nc\nd\nX\n","a\nB\nc\nd\ne\n")
+        merged,_=release.candidate(base,task,live,validate)
+        self.assertEqual(release.entries(merged,validate)["v3/docs/m.md"][1],b"a\nB\nc\nd\nX\n")
+    def test_overlapping_lines_stay_a_conflict_and_rollback_never_merges(self):
+        release,validate,base,task,live=self.three("a\nb\nc\n","a\nTASK\nc\n","a\nLIVE\nc\n")
+        with self.assertRaises(release.SourceConflict):release.candidate(base,task,live,validate)
+        release,validate,base,task,live=self.three("a\nb\nc\nd\ne\n","A\nb\nc\nd\ne\n","a\nb\nc\nd\nE\n")
+        with self.assertRaises(release.SourceConflict):release.candidate(base,task,live,validate,merge=False)
+
 class LiveFileTests(unittest.TestCase):
     def setUp(self):
         self.release=fixtures.host.release;self.validate=fixtures.host.context_digest

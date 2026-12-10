@@ -10,7 +10,7 @@ the release for the rest of the session. Suggested order: 1, 2.
 
 ## 1. A promotion conflict on an open task cannot be resolved
 
-- **Status:** open
+- **Status:** resolved 2026-12-09 (broker task `promotion-merge`): non-overlapping line changes merge (`git merge-file`; rollback stays strict); an open task's conflict reports `unblock: edit_draft` and `can.reopen: false`; reopen/synchronize redesign not needed
 - **Category:** broker lifecycle, workflow friction (cost: one complete release plus a re-apply of every edit)
 - **Symptom:** `finish` returns `status: "conflict"`, `promoted: false`, one
   `synchronization.conflicts` entry, `unblock: "reopen"` and
@@ -67,7 +67,7 @@ the release for the rest of the session. Suggested order: 1, 2.
 
 ## 2. `preflight` crashes on an unbound local, disabling `rebuild_checkout`
 
-- **Status:** open
+- **Status:** resolved 2026-12-09 (broker task `promotion-merge`): `changed` is computed before the merge
 - **Category:** broker bug, misleading result
 - **Symptom:** `build_work action=preflight` returns
   `{"error_kind":"broker_rejected","output":"cannot access local variable 'changed'

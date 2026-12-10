@@ -202,10 +202,12 @@ task closed by a completed release, a frozen proposal, or an abandoned task is n
 reopened; use a new one. When a task of your own is superseded, confirm its unique
 edits are preserved, then abandon it.
 
-When a release did not promote, `status` says what to do: a source conflict report
-names the paths (`conflicts`) and `unblock: "reopen"`; any other failed release that
-promoted nothing shows `promoted: false`. Reopen, re-apply your edits onto current
-source, then finish; or abandon to free every claim in one call. A release that failed
+When a release did not promote, `status` says what to do. Changes on separate lines of
+a file merge by themselves; a source conflict report names only files where live source
+and your draft changed the same lines (`conflicts`). On an open task (`unblock:
+"edit_draft"`) edit each named file so it holds the live version plus your change, then
+finish again; a closed task (`unblock: "reopen"`) is reopened first. Any other failed
+release that promoted nothing shows `promoted: false`. Abandon frees every claim in one call. A release that failed
 before any deployment is reopened with `reopen`, which keeps its draft and claims (claims
 only within the broker's grace window); do not restart it with a new `broker_id`. Edits to such a task are refused with the reopen instruction, so reopen it rather than begin again.
 

@@ -8,7 +8,9 @@ import os
 import re
 from pathlib import Path
 import stat
+import subprocess
 import tarfile
+import tempfile
 import uuid
 
 
@@ -536,7 +538,33 @@ def conflict_row(name, base, task, live):
             "live_sha256": digest(live)}
 
 
-def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, skip_live=False):
+MAX_MERGE_BYTES = 4 * 1024 * 1024
+
+
+def merge_lines(base, task, live):
+    """Three-way line merge of one file changed by both the task and live source.
+
+    Returns the merged (mode, bytes) only when git merge-file reports no overlapping
+    hunks; binary, oversized or overlapping files return None and stay a conflict."""
+    if base is None or task is None or live is None:
+        return None
+    texts = (base[1], task[1], live[1])
+    if any(len(t) > MAX_MERGE_BYTES or b"\0" in t for t in texts):
+        return None
+    with tempfile.TemporaryDirectory(prefix="merge-") as folder:
+        paths = []
+        for label, text in zip(("task", "base", "live"), (texts[1], texts[0], texts[2])):
+            path = os.path.join(folder, label)
+            with open(path, "wb") as handle:
+                handle.write(text)
+            paths.append(path)
+        result = subprocess.run(["git", "merge-file", "-p", *paths], capture_output=True, timeout=30)
+    if result.returncode != 0:
+        return None
+    return (task[0], result.stdout)
+
+
+def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, skip_live=False, merge=True):
     (base,base_inspection),(task,task_inspection),(live,_) = (_parsed_once(value,validate)for value in (base_blob,task_blob,live_blob))
     # Same attested identity without holding private inspection bodies in memory.
     if base_inspection!=task_inspection:raise ValueError("read-only inspection snapshot changed")
@@ -557,6 +585,11 @@ def candidate(base_blob, task_blob, live_blob, validate, *, allow_empty=False, s
     conflicts = []
     for name in changed:
         if name not in held and live.get(name) not in (base.get(name), task.get(name)):
+            # Both sides changed the file: keep both when their lines do not overlap.
+            joined = merge_lines(base.get(name), task.get(name), live.get(name)) if merge else None
+            if joined is not None:
+                merged[name] = joined
+                continue
             # Report every conflict in one reply so one decision can name the whole set.
             conflicts.append(conflict_row(name, base.get(name), task.get(name), live.get(name)))
             continue
@@ -579,7 +612,7 @@ def compensating_candidate(before_blob,after_blob,live_blob,owned_paths,validate
         if path in before:reverse[path]=before[path]
         else:reverse.pop(path,None)
     # Reuse the normal explicit same-file conflict contract; no automatic hunk merge.
-    return candidate(archive(after,validate),archive(reverse,validate),live_blob,validate)
+    return candidate(archive(after,validate),archive(reverse,validate),live_blob,validate,merge=False)
 
 
 ABILITY_TARGETS = ("/opt/v3/abilities", "/opt/v3/plugins/abilities")
