@@ -815,7 +815,9 @@ impl<
         )?;
         crate::tool_output::record(run, result)?;
         super::health::record_result(run, result);
-        Self::friction_observe(run, result);
+        // A result that opens an improvement report carries the line naming it.
+        let marked = Self::friction_observe(run, result);
+        let result = marked.as_ref().unwrap_or(result);
         // Tool work this run did, for the turn-end task check; the core basics (task list,
         // skills, time, mode) are not work.
         if run["pending"]["name"]
@@ -1227,20 +1229,60 @@ impl<
 
     /// Note the friction tool result `result` shows for the pending call on `run` (rules in
     /// `webagent_improvement_reports::events`) and count the call for the draft window;
-    /// [`Self::improvement_flush`] compares them with the agent's thresholds.
-    fn friction_observe(run: &mut Value, result: &Value) {
-        let events = webagent_improvement_reports::events(run, result, |name| {
+    /// [`Self::improvement_flush`] compares them with the agent's thresholds and records
+    /// them. When the result opens a report, returns the result with the line naming it
+    /// (`improvement_report`), from the kinds the last flush left in `improvement_known`.
+    fn friction_observe(run: &mut Value, result: &Value) -> Option<Value> {
+        use webagent_improvement_reports as reports;
+        let events = reports::events(run, result, |name| {
             webagent_abilities::tool_definitions::is_core(name)
         });
         run["improvement_calls"] = json!(run["improvement_calls"].as_u64().unwrap_or(0) + 1);
         if events.is_empty() {
-            return;
+            return None;
+        }
+        let settings = reports::Settings::from_value(&run["improvement_settings"]);
+        let mut marked = None;
+        if run["task_admin"] == true && settings.enabled && result.is_object() {
+            if let Ok(mut known) =
+                serde_json::from_value::<reports::Known>(run["improvement_known"].clone())
+            {
+                let lines = reports::preview(
+                    &mut known,
+                    &reports::hits(&events, &json!(null), &settings),
+                    &settings,
+                );
+                if !lines.is_empty() {
+                    run["improvement_known"] = json!(known);
+                    let mut shown = run["improvement_previewed"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default();
+                    shown.extend(lines.iter().cloned().map(Value::from));
+                    run["improvement_previewed"] = json!(shown);
+                    let mut result = result.clone();
+                    result["improvement_report"] = json!(lines.join(" "));
+                    marked = Some(result);
+                }
+            }
         }
         if !run["improvement_events"].is_array() {
             run["improvement_events"] = json!([]);
         }
         if let Some(pending) = run["improvement_events"].as_array_mut() {
             pending.extend(events);
+        }
+        marked
+    }
+
+    /// The task list sections of session `sid` as the reports see them (current and busy);
+    /// none before the first list write or when it cannot be read.
+    async fn improvement_sections(app: &Self, sid: &str) -> webagent_improvement_reports::Sections {
+        match app.store.get(&format!("base_tasks:{sid}")).await {
+            Ok(Some(document)) if document["session_id"] == sid => {
+                webagent_improvement_reports::sections(&document["list"])
+            }
+            _ => webagent_improvement_reports::Sections::default(),
         }
     }
 
@@ -1266,29 +1308,46 @@ impl<
             _ => json!([]),
         };
         let settings = reports::Settings::from_value(&run["improvement_settings"]);
+        let previewed = std::mem::take(&mut run["improvement_previewed"]);
         if run["task_admin"] != true || !settings.enabled {
+            run["improvement_known"] = Value::Null;
             return;
         }
         let events = events.as_array().map(Vec::as_slice).unwrap_or(&[]);
         let hits = reports::hits(events, &builds, &settings);
         let key = reports::key(sid);
         let Ok(stored) = app.store.get(&key).await else {
+            run["improvement_known"] = Value::Null;
             return;
         };
         if hits.is_empty() && stored.is_none() {
+            run["improvement_known"] = json!(reports::Known::default());
             return;
         }
         let mut state: reports::Reports = stored
             .and_then(|value| serde_json::from_value(value).ok())
             .unwrap_or_default();
         state.calls = state.calls.saturating_add(calls);
-        let opened = reports::record(&mut state, &hits, &settings);
-        if !opened.is_empty() {
+        let section = if hits.is_empty() {
+            None
+        } else {
+            Self::improvement_sections(app, sid).await.current
+        };
+        let opened = reports::record(&mut state, &hits, &settings, section.as_deref());
+        run["improvement_known"] = json!(reports::known(&state));
+        // Lines a tool result already carried are not repeated in the guidance.
+        let shown = previewed.as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let unseen: Vec<Value> = opened
+            .into_iter()
+            .map(|(_, line)| Value::from(line))
+            .filter(|line| !shown.contains(line))
+            .collect();
+        if !unseen.is_empty() {
             if !run["improvement_opened"].is_array() {
                 run["improvement_opened"] = json!([]);
             }
             if let Some(lines) = run["improvement_opened"].as_array_mut() {
-                lines.extend(opened.into_iter().map(Value::from));
+                lines.extend(unseen);
             }
         }
         run["improvement_retained"] = json!(reports::retained_calls(&state));
@@ -1328,8 +1387,18 @@ impl<
         }
         let settings =
             webagent_improvement_reports::Settings::from_value(&run["improvement_settings"]);
-        // Reports exist only where an administrator's run recorded them.
-        if !settings.enabled || run["closing"]["flag"] == "needs_input" {
+        // Reports exist only where an administrator's run recorded them; with the ability
+        // off they are dropped, so no closed section waits on them.
+        if !settings.enabled {
+            if run["task_admin"] == true {
+                let _ = app
+                    .store
+                    .delete(&webagent_improvement_reports::key(sid))
+                    .await;
+            }
+            return Ok(false);
+        }
+        if run["closing"]["flag"] == "needs_input" {
             return Ok(false);
         }
         let Some(stored) = app
@@ -1342,7 +1411,9 @@ impl<
         let state: webagent_improvement_reports::Reports =
             serde_json::from_value(stored).unwrap_or_default();
         let n = run["improvement_nudges"].as_u64().unwrap_or(0) + 1;
-        let Some(nudge) = webagent_improvement_reports::nudge(&state, &settings, n) else {
+        // Reports of a section still at work wait for its end (docs/improvement-reports.md).
+        let busy = Self::improvement_sections(app, sid).await.busy;
+        let Some(nudge) = webagent_improvement_reports::nudge(&state, &settings, n, &busy) else {
             return Ok(false);
         };
         run["improvement_nudges"] = json!(n);

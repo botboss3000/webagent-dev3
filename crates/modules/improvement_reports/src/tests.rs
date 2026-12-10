@@ -147,17 +147,17 @@ fn metrics_become_hits_at_their_thresholds() {
     assert_eq!(
         keys,
         [
-            "build_work: check failed",
             "file_edit: invalid_arguments",
             "file_search: 3 empty searches in a row",
             "file_read: one result paged 3+ times",
             "step: 15+ tool calls",
             "build_work: call over 60s",
             "file_read: result over 8192 bytes",
+            "build_work: check failed",
         ]
     );
-    assert_eq!(found[1].call.as_deref(), Some("c1"));
-    assert_eq!(found[1].evidence, "bad path");
+    assert_eq!(found[0].call.as_deref(), Some("c1"));
+    assert_eq!(found[0].evidence, "bad path");
 }
 
 /// Thresholds and the switch come from the agent's settings; the ability is off by default.
@@ -200,13 +200,15 @@ fn entries_open_count_and_go_overdue() {
         &mut reports,
         &[hit("file_search: invalid_arguments", "c1")],
         &settings,
+        None,
     );
     assert_eq!(opened.len(), 1);
-    assert!(opened[0].contains("report r1"), "{}", opened[0]);
+    assert!(opened[0].1.contains("report r1"), "{}", opened[0].1);
     assert!(record(
         &mut reports,
         &[hit("file_search: invalid_arguments", "c2")],
-        &settings
+        &settings,
+        None
     )
     .is_empty());
     let entry = &reports.entries[0];
@@ -234,6 +236,7 @@ fn writes_draft_and_settle() {
         &mut reports,
         &[hit("file_read: same range reread", "c1")],
         &settings,
+        None,
     );
     let draft =
         |report: &str, draft: Option<&str>, settle: Option<Outcome>, note: Option<&str>| Write {
@@ -256,7 +259,7 @@ fn writes_draft_and_settle() {
     .unwrap();
     assert_eq!(line, "r1 drafted: file_read: same range reread");
     assert_eq!(reports.entries[0].status, Status::Drafted);
-    assert!(nudge(&reports, &settings, 1).is_some());
+    assert!(nudge(&reports, &settings, 1, &[]).is_some());
     for bad in [
         "notes.md",
         "docs/improvements/x.txt",
@@ -289,12 +292,13 @@ fn writes_draft_and_settle() {
     assert_eq!(reports.entries[0].status, Status::Settled);
     assert!(steps(&reports, &settings, false).is_none());
     assert!(retained_calls(&reports).is_empty());
-    assert!(nudge(&reports, &settings, 1).is_none());
+    assert!(nudge(&reports, &settings, 1, &[]).is_none());
     // A settled kind seen again counts but stays settled.
     record(
         &mut reports,
         &[hit("file_read: same range reread", "c3")],
         &settings,
+        None,
     );
     assert_eq!(reports.entries[0].status, Status::Settled);
     assert_eq!(reports.entries[0].count, 2);
@@ -305,9 +309,63 @@ fn writes_draft_and_settle() {
 fn reminders_stop_at_the_setting() {
     let settings = Settings::from_value(&json!({"enabled":true,"turn_end_nudges":"1"}));
     let mut reports = Reports::default();
-    record(&mut reports, &[hit("x: failed", "c1")], &settings);
-    assert!(nudge(&reports, &settings, 1)
+    record(&mut reports, &[hit("x: failed", "c1")], &settings, None);
+    assert!(nudge(&reports, &settings, 1, &[])
         .unwrap()
         .contains("r1 x: failed (1x)"));
-    assert!(nudge(&reports, &settings, 2).is_none());
+    assert!(nudge(&reports, &settings, 2, &[]).is_none());
+}
+
+/// The line a tool result carries names the id the next flush's record gives, and a
+/// second result of the same kind before the flush opens no twin.
+#[test]
+fn preview_matches_record() {
+    let settings = on();
+    let mut reports = Reports::default();
+    record(&mut reports, &[hit("a: failed", "c1")], &settings, None);
+    let mut seen = known(&reports);
+    let hits = [hit("b: failed", "c2"), hit("a: failed", "c3")];
+    let lines = preview(&mut seen, &hits, &settings);
+    assert_eq!(lines.len(), 1);
+    assert!(
+        lines[0].contains("b: failed; report r2 opened"),
+        "{}",
+        lines[0]
+    );
+    assert!(preview(&mut seen, &[hit("b: failed", "c4")], &settings).is_empty());
+    let opened = record(&mut reports, &hits, &settings, None);
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].1, lines[0]);
+}
+
+/// Entries link to the section open when seen: closing it is refused until they settle,
+/// and the turn-end reminder waits while it is still at work.
+#[test]
+fn sections_hold_their_reports() {
+    let settings = on();
+    let list = json!({"sections":[
+        {"id":"s1","status":"done","steps":[]},
+        {"id":"s2","status":"open","steps":[
+            {"id":"s2.1","status":"in_progress"},
+            {"id":"s2.2","status":"open","closeout":true}]},
+        {"id":"s3","status":"open","steps":[{"id":"s3.1","status":"open","closeout":true}]}]});
+    let found = sections(&list);
+    assert_eq!(found.current.as_deref(), Some("s2"));
+    assert_eq!(found.busy, ["s2"]);
+    let mut reports = Reports::default();
+    record(
+        &mut reports,
+        &[hit("a: failed", "c1")],
+        &settings,
+        Some("s2"),
+    );
+    record(&mut reports, &[hit("b: failed", "c2")], &settings, None);
+    let line = steps(&reports, &settings, false).unwrap();
+    assert!(line.contains("before s2 closes"), "{line}");
+    assert_eq!(due(&reports, &found.busy), ["r2 b: failed (1x)"]);
+    let refusal = blocking(&reports, &["s2".into()]).unwrap();
+    assert!(refusal.contains("r1 a: failed"), "{refusal}");
+    assert!(refusal.contains(TOOL), "{refusal}");
+    assert!(blocking(&reports, &["s3".into()]).is_none());
+    assert_eq!(due(&reports, &[]).len(), 2);
 }

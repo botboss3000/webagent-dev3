@@ -75,6 +75,34 @@ async fn save(
             missing.join(", ")
         );
     }
+    // A section closes only once the improvement reports opened during it are settled
+    // (docs/improvement-reports.md).
+    if receipt == "tasks" {
+        let closing: Vec<String> = next
+            .sections
+            .iter()
+            .filter(|section| {
+                matches!(
+                    section.status,
+                    rules::Status::Done | rules::Status::Cancelled
+                )
+            })
+            .filter(|section| {
+                rules::section(&list, &section.id).is_some_and(|before| before.status.unfinished())
+            })
+            .map(|section| section.id.clone())
+            .collect();
+        if !closing.is_empty() {
+            let key = webagent_improvement_reports::key(call.sid);
+            if let Some(stored) = host.store().get(&key).await? {
+                let reports: webagent_improvement_reports::Reports =
+                    serde_json::from_value(stored).unwrap_or_default();
+                if let Some(refusal) = webagent_improvement_reports::blocking(&reports, &closing) {
+                    bail!(refusal);
+                }
+            }
+        }
+    }
     let marks = rules::marks(&list, &next);
     let mut output = host
         .write_task_list(

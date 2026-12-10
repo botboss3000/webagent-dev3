@@ -2,14 +2,16 @@
 
 The Improvement Reports ability turns friction an agent's tool calls run into into
 per-session reports, and makes the agent follow each one through: a one-line draft soon after
-it happens, then a settlement (usually a spec in `docs/improvements/`) before its turn ends.
+it happens, then a settlement (usually a spec in `docs/improvements/`) before its task list section
+closes, or before the turn ends when it has none.
 It replaces the friction review that Task Progress's "Close out" step used to carry. This
 document is the feature's scope and requirements; mechanics live where they are used:
 
 | Topic | Where |
 | --- | --- |
 | Rules: detection, thresholds, entries, drafts, settlement, steps text, reminders | `crates/modules/improvement_reports/src/lib.rs` (pure, with its tests) |
-| Engine hooks: noting events, the flush, the turn-end reminder | `crates/modules/engine/src/runtime/run.rs` (`friction_observe`, `improvement_flush`, `task_turn_end`, `improvement_settings`) |
+| Engine hooks: noting events and the result's line, the flush, the turn-end reminder | `crates/modules/engine/src/runtime/run.rs` (`friction_observe`, `improvement_flush`, `improvement_sections`, `task_turn_end`, `improvement_settings`) |
+| Section close refusal | `abilities/Core/task_progress/tools/shared/task_list.rs` (`save`) |
 | Report steps in the call's guidance | `crates/modules/engine/src/context/assets.rs` (`project_context`) |
 | Compaction retention of evidence | `crates/modules/engine/src/runtime/block_compaction.rs` (`retained`) |
 | Failed or stale builds as friction | `crates/modules/engine/src/runtime/background.rs` (`build_friction_key`) |
@@ -52,7 +54,9 @@ said (error, message, reason or output).
 
 The flush (`improvement_flush`) runs at the start of every model step and before every tool
 call. It counts tool calls for the draft window, turns events into hits and records them:
-a new `tool: kind` opens report `rN` (at most 32 per session); a known one counts again and
+a new `tool: kind` opens report `rN` (at most 32 per session), linked to the task list
+section current at that moment (the newest open section with a step in progress, else the
+newest open section; none without a list); a known one counts again and
 keeps up to 8 evidence snippets (within `evidence_bytes`, 2048) and 8 call ids. A settled
 report seen again counts but stays settled.
 
@@ -72,10 +76,15 @@ that the spec exists.
 While the ability is on and the session has reports, each model call's guidance gets one
 contribution (`native_improvement_reports`, call lifetime, never in history):
 
-1. **At detection:** one line per report opened since the last call, naming its id and
-   asking for a draft within `draft_calls` (3) tool calls. The line appears in the next model
-   call after the tool result that caused it, not inside that result.
-2. **Report steps:** one line per unsettled report with its count, state and latest evidence.
+1. **At detection:** the tool result that opens a report carries the line itself, in its
+   `improvement_report` field: `Friction recorded: <tool>: <kind>; report rN opened`, asking
+   for a draft within `draft_calls` (3) tool calls and a settlement before its section ends.
+   The engine names the id from the kinds and next id the last flush left on the run
+   (`improvement_known`), and the flush's record gives the same id. Reports a result cannot
+   name (failed builds, or a result before the run's first flush) get the same line in the
+   next call's guidance instead.
+2. **Report steps:** one line per unsettled report with its count, its section, state and
+   latest evidence.
    Once `draft_calls` tool calls pass without a draft, it shows `draft overdue` and asks for
    the drafts now.
 3. **Compaction:** when a background summary starts beside a call, the next call's steps ask
@@ -85,12 +94,21 @@ Because the steps and evidence come from the stored reports, they survive compac
 counted results themselves are also kept whole: block compaction treats unsettled reports'
 call ids like critical calls (never trimmed).
 
+### Section end
+
+A `task_list_write` that marks a section `done` or `cancelled` is refused while reports
+linked to it are unsettled; the refusal names the reports and the `improvement_write` call
+that settles them. The user's own list edits and the app's turn-end settle are not refused.
+
 ### Turn end
 
 After the flush and the task list's own check (`docs/task-progress.md`), a reply that would
-end the turn while reports are unsettled continues with a reminder naming them, up to
-`turn_end_nudges` (2) per run, unless its status flag is `needs_input`. Each reminder costs one
-model call and joins history like the task list's reminder.
+end the turn continues with a reminder naming the reports that are due, up to
+`turn_end_nudges` (2) per run, unless its status flag is `needs_input`. A report is due when
+it has no section, or its section is closed or has no step left but its closeout step;
+reports of a section still at work wait for its end. Each reminder costs one model call and
+joins history like the task list's reminder. With the ability off, an administrator's turn
+end drops the session's reports, so no section waits on them.
 
 ### Settings (Improvement Reports ability, per agent)
 
@@ -103,14 +121,10 @@ model call and joins history like the task list's reminder.
 | `instructions` | write specs in `docs/improvements` | What the agent does with friction it proposes to fix |
 | `empty_searches`, `pages`, `calls_per_step`, `wait_seconds`, `result_bytes` | 3, 3, 15, 60, 8192 | Thresholds |
 
-## Out of scope (MVP)
+## Roadmap
 
-The final design (server-side intake, GitHub issues, cross-session merging, non-administrator
-users) is in `docs/improvements/roadmap/improvement-reports.md`.
-
-- Section-end enforcement: the reminder is per turn, so it is enforced no later than the end
-  of the section's turn.
-- A pre-compaction model call: the compaction ask rides in the next call's guidance.
-- No UI view of reports yet; read them through the session's guidance or storage.
+Server-side intake instead of agent-written files, GitHub issues, merging across sessions,
+non-administrator users and a reports UI are planned in
+[the roadmap spec](improvements/roadmap/improvement-reports.md).
 
 Back to the [documentation index](index.md).

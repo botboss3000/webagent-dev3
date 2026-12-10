@@ -42,12 +42,10 @@ content.
   personal data, file contents beyond the error line), and admins see it only through the
   sink.
 
-### 4. Section-end enforcement and compaction
+### 4. Compaction
 
-- Tie each report to the task list section in progress when it opened, and refuse that
-  section's `done` while its reports are unsettled (needs a chat module port).
-- Ask for drafts in a dedicated step before a blocking compaction, when the cost of one
-  model call is worth it.
+Ask for drafts in a dedicated step before a blocking compaction, when the cost of one model
+call is worth it (today the ask rides in the next call's guidance).
 
 ### 5. UI
 
@@ -63,5 +61,6 @@ across sessions (merged items, counts, sink status).
 ## Code locations (MVP)
 
 `crates/modules/improvement_reports/src/lib.rs` (rules), engine hooks in
-`crates/modules/engine/src/runtime/run.rs` (`improvement_flush`), the tool in
+`crates/modules/engine/src/runtime/run.rs` (`friction_observe`, `improvement_flush`), the
+section close refusal in `abilities/Core/task_progress/tools/shared/task_list.rs`, the tool in
 `abilities/Core/improvement_reports/tools/improvement_write/`.

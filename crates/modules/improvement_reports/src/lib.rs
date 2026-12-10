@@ -134,6 +134,10 @@ pub struct Entry {
     pub outcome: Option<Outcome>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// The task list section open when it was first seen; closing that section waits for
+    /// the entry to settle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
 }
 
 /// A session's report entries and its tool-call count.
@@ -318,17 +322,7 @@ pub fn hits(events: &[Value], builds: &Value, settings: &Settings) -> Vec<Hit> {
         ("wait", settings.wait_seconds),
         ("bytes", settings.result_bytes),
     ];
-    let mut hits: Vec<Hit> = builds
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|key| key.as_str())
-        .map(|key| Hit {
-            key: key.to_owned(),
-            call: None,
-            evidence: "Reported by the build's background notice".into(),
-        })
-        .collect();
+    let mut hits = Vec::new();
     for event in events {
         let call = event["call"].as_str().map(str::to_owned);
         if let Some(key) = event["key"].as_str() {
@@ -363,12 +357,77 @@ pub fn hits(events: &[Value], builds: &Value, settings: &Settings) -> Vec<Hit> {
             evidence: format!("{metric} {n}"),
         });
     }
+    // Builds come last, so the ids [`preview`] gave the tool results' own hits hold.
+    hits.extend(
+        builds
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|key| key.as_str())
+            .map(|key| Hit {
+                key: key.to_owned(),
+                call: None,
+                evidence: "Reported by the build's background notice".into(),
+            }),
+    );
     hits
 }
 
-/// Record `hits` in `reports`: a new kind opens an entry, a known one counts again (a
-/// settled one stays settled). Returns the lines for the agent, one per new entry.
-pub fn record(reports: &mut Reports, hits: &[Hit], settings: &Settings) -> Vec<String> {
+/// The line that tells the agent report `id` opened for `key`.
+fn opened_line(id: &str, key: &str, settings: &Settings) -> String {
+    format!(
+        "Friction recorded: {key}; report {id} opened. Add a one-line draft with {TOOL} \
+         (report \"{id}\", draft) within {} tool calls, then settle it before its task \
+         section ends.",
+        settings.draft_calls
+    )
+}
+
+/// What a tool result needs to know of the session's reports to name the ones it opens:
+/// the next id and the kinds already recorded. The engine keeps it on the run between
+/// flushes, so the line joins the result itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Known {
+    #[serde(default)]
+    pub next: u32,
+    #[serde(default)]
+    pub keys: Vec<String>,
+}
+
+/// The [`Known`] view of `reports`.
+#[must_use]
+pub fn known(reports: &Reports) -> Known {
+    Known {
+        next: reports.next,
+        keys: reports.entries.iter().map(|e| e.key.clone()).collect(),
+    }
+}
+
+/// The lines for the reports `hits` will open when [`record`] runs at the next flush, with
+/// the same ids, noting them in `known` so a later result in the same step opens no twin.
+pub fn preview(known: &mut Known, hits: &[Hit], settings: &Settings) -> Vec<String> {
+    let mut lines = Vec::new();
+    for hit in hits {
+        let key = cut(&hit.key, 120);
+        if known.keys.contains(&key) || known.keys.len() >= MAX_ENTRIES {
+            continue;
+        }
+        known.next += 1;
+        lines.push(opened_line(&format!("r{}", known.next), &key, settings));
+        known.keys.push(key);
+    }
+    lines
+}
+
+/// Record `hits` in `reports`: a new kind opens an entry linked to task list `section`, a
+/// known one counts again (a settled one stays settled). Returns `(id, line)` for the
+/// agent, one per new entry.
+pub fn record(
+    reports: &mut Reports,
+    hits: &[Hit],
+    settings: &Settings,
+    section: Option<&str>,
+) -> Vec<(String, String)> {
     let mut opened = Vec::new();
     for hit in hits {
         let key = cut(&hit.key, 120);
@@ -382,11 +441,7 @@ pub fn record(reports: &mut Reports, hits: &[Hit], settings: &Settings) -> Vec<S
             }
             reports.next += 1;
             let id = format!("r{}", reports.next);
-            opened.push(format!(
-                "Friction recorded as report {id}: {key}. Add a one-line draft with \
-                 {TOOL} (report \"{id}\", draft) within {} tool calls, then settle it.",
-                settings.draft_calls
-            ));
+            opened.push((id.clone(), opened_line(&id, &key, settings)));
             reports.entries.push(Entry {
                 id,
                 key,
@@ -398,6 +453,7 @@ pub fn record(reports: &mut Reports, hits: &[Hit], settings: &Settings) -> Vec<S
                 draft: String::new(),
                 outcome: None,
                 note: String::new(),
+                section: section.map(str::to_owned),
             });
             reports.entries.len() - 1
         };
@@ -556,7 +612,8 @@ pub fn steps(reports: &Reports, settings: &Settings, compacting: bool) -> Option
         return None;
     }
     let mut lines = vec![format!(
-        "Improvement reports to settle with {TOOL} before this work ends ({}):",
+        "Improvement reports to settle with {TOOL} before their task section closes, or \
+         this turn ends when there is none ({}):",
         settings.instructions
     )];
     let mut overdue = false;
@@ -575,8 +632,12 @@ pub fn steps(reports: &Reports, settings: &Settings, compacting: bool) -> Option
             .evidence
             .last()
             .map_or(String::new(), |text| format!("; evidence: {text}"));
+        let section = entry
+            .section
+            .as_ref()
+            .map_or(String::new(), |id| format!(", before {id} closes"));
         lines.push(format!(
-            "- Report {}: {} ({}x), {state}{evidence}",
+            "- Report {}: {} ({}x{section}), {state}{evidence}",
             entry.id, entry.key, entry.count
         ));
     }
@@ -594,10 +655,95 @@ pub fn steps(reports: &Reports, settings: &Settings, compacting: bool) -> Option
     Some(lines.join("\n"))
 }
 
-/// The turn-end reminder `n` of the configured count for unsettled `reports`, or `None`.
+/// The task list's sections as the reports see them: the one new friction joins
+/// (`current`: the newest open section with work in progress, else the newest open one)
+/// and those still at work (`busy`: open, with a step left besides the closeout step).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sections {
+    pub current: Option<String>,
+    pub busy: Vec<String>,
+}
+
+/// [`Sections`] of a stored task list document's `list` (crates/modules/chat task_list).
 #[must_use]
-pub fn nudge(reports: &Reports, settings: &Settings, n: u64) -> Option<String> {
-    let left = unsettled(reports);
+pub fn sections(list: &Value) -> Sections {
+    let unfinished = |status: &Value| matches!(status.as_str(), Some("open" | "in_progress"));
+    let mut found = Sections::default();
+    let mut working = None;
+    for section in list["sections"].as_array().into_iter().flatten() {
+        let Some(id) = section["id"].as_str() else {
+            continue;
+        };
+        if !unfinished(&section["status"]) {
+            continue;
+        }
+        let steps = section["steps"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        if steps.iter().any(|step| step["status"] == "in_progress") {
+            working = Some(id.to_owned());
+        }
+        found.current = Some(id.to_owned());
+        if steps
+            .iter()
+            .any(|step| unfinished(&step["status"]) && step["closeout"] != true)
+        {
+            found.busy.push(id.to_owned());
+        }
+    }
+    if working.is_some() {
+        found.current = working;
+    }
+    found
+}
+
+/// Unsettled entries that are due now: their section ended, is ending (no step left but
+/// its closeout) or they have none. Entries of a section in `busy` wait for its end.
+#[must_use]
+pub fn due(reports: &Reports, busy: &[String]) -> Vec<String> {
+    reports
+        .entries
+        .iter()
+        .filter(|entry| entry.status != Status::Settled)
+        .filter(|entry| entry.section.as_ref().is_none_or(|id| !busy.contains(id)))
+        .map(|entry| format!("{} {} ({}x)", entry.id, entry.key, entry.count))
+        .collect()
+}
+
+/// The refusal for a task list write that closes `closing` sections while entries linked
+/// to them are unsettled, or `None`.
+#[must_use]
+pub fn blocking(reports: &Reports, closing: &[String]) -> Option<String> {
+    let open: Vec<String> = reports
+        .entries
+        .iter()
+        .filter(|entry| entry.status != Status::Settled)
+        .filter(|entry| {
+            entry
+                .section
+                .as_ref()
+                .is_some_and(|id| closing.contains(id))
+        })
+        .map(|entry| format!("{} {}", entry.id, entry.key))
+        .collect();
+    (!open.is_empty()).then(|| {
+        format!(
+            "{} cannot close while its improvement reports are unsettled: {}. Settle each \
+             first with {TOOL} (report, settle \"proposed\" with the spec path under \
+             {SPEC_FOLDER}, \"duplicate\" with the existing spec's path, or \"expected\" \
+             with why), then close the section.",
+            closing.join(", "),
+            open.join("; ")
+        )
+    })
+}
+
+/// The turn-end reminder `n` of the configured count for the [`due`] entries of `reports`
+/// (sections in `busy` still at work), or `None`.
+#[must_use]
+pub fn nudge(reports: &Reports, settings: &Settings, n: u64, busy: &[String]) -> Option<String> {
+    let left = due(reports, busy);
     if left.is_empty() || n > settings.turn_end_nudges {
         return None;
     }

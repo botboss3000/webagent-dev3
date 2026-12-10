@@ -5,13 +5,15 @@ tool calls run into: refused, failed or held calls, results cut short, a cut res
 back, whole-file rewrites for small changes, rereads, empty searches in a row, one result
 paged many times, long steps, slow calls, big results, and failed or stale builds.
 
-- Each new kind opens a report (`r1`, `r2`, …). You are told when it opens, and a
+- Each new kind opens a report (`r1`, `r2`, …), linked to the task section you are working
+  in. The tool result that opened it says so in its `improvement_report` field, and a
   "Report r1: …" step stays in your guidance with its evidence until it is settled, even
   after the history is compacted.
 - Draft first: within the draft window (a few tool calls) add a one-line proposal with
   `improvement_write`, then carry on with the user's work. The report may also be why you
   are stuck: work around it.
-- Settle every report before your turn ends: write or extend the spec in
+- Settle every report before its task section closes (closing it is refused until then),
+  or before your turn ends when it has no section: write or extend the spec in
   `docs/improvements/` (skill `improvement_finder`; the improvement instructions in your
   report step say how), then settle `proposed` with its path, `duplicate` with the existing
   spec's path, or `expected` with why it is not a problem.
