@@ -62,6 +62,18 @@ async fn effective_compaction(app: &App, sid: &str) -> Result<crate::context_com
         .planning(&defaults)
 }
 
+/// What Compact now would fold, planned as the compact endpoint plans it (the context panel's
+/// Compaction details); sizes only, no history text.
+pub(super) async fn compact_estimate(app: &App, sid: &str) -> Result<Value> {
+    let config = effective_compaction(app, sid).await?;
+    let history = app.store.context(sid).await?;
+    let estimate = crate::context_compaction::command_estimate(&history, &config.0)?;
+    Ok(
+        json!({"history_tokens":estimate.history_tokens,"fold_tokens":estimate.fold_tokens,
+        "can_cut":estimate.can_cut,"min_fold_tokens":config.0.min_fold_tokens,"tail_tokens":config.0.tail_tokens}),
+    )
+}
+
 /// Refuses a second fold while one is requested or running.
 async fn compaction_free(app: &App, sid: &str) -> std::result::Result<(), ApiError> {
     let request = app

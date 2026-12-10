@@ -371,11 +371,18 @@ function compactionFacts(data) {
   if (size) {
     const verbatim = size.segments.filter((segment) => segment.group === RECENT).reduce((all, segment) => all + segment.tokens, 0);
     const blocks = size.segments.filter((segment) => segment.kind === 'summary');
-    const tail = controls.tail_tokens || 0;
-    // A fold summarizes the word-for-word history older than the verbatim tail.
-    now.push(['Compactable history', `about ${tokens(Math.max(0, verbatim - tail))}`]);
-    now.push(['Word-for-word history', tokens(verbatim)]);
-    if (controls.min_fold_tokens) now.push(['Compact now needs', `${tokens(controls.min_fold_tokens)} or more`]);
+    // The server plans the fold as Compact now would: history older than the verbatim tail,
+    // up to the nearest cut point. Without its estimate, the panel's own measure stands in.
+    const plan = data?.latest?.compact;
+    if (plan) {
+      now.push(['Compactable history', plan.can_cut ? tokens(plan.fold_tokens) : 'no cut point yet']);
+      now.push(['Word-for-word history', tokens(plan.history_tokens)]);
+      now.push(['Compact now', plan.can_cut && plan.fold_tokens >= plan.min_fold_tokens
+        ? 'ready' : `needs ${tokens(plan.min_fold_tokens)} or more`]);
+    } else {
+      now.push(['Compactable history', `about ${tokens(Math.max(0, verbatim - (controls.tail_tokens || 0)))}`]);
+      now.push(['Word-for-word history', tokens(verbatim)]);
+    }
     const blockTokens = blocks.reduce((all, segment) => all + segment.tokens, 0);
     now.push(['Summary blocks', blocks.length ? `${blocks.length} · ${tokens(blockTokens)}` : 'none yet']);
   }

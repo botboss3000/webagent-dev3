@@ -136,9 +136,13 @@ pub(crate) async fn chat_usage_get(State(app): State<App>, Path(sid): Path<Strin
         usage::limits(&view["usage"]["latest"]["limits"])
     });
     let runs = public_runs(&app, views.into_iter().collect()).await?;
+    // A history the planner cannot read yet (a tool call mid-exchange) shows no estimate.
+    let compact = super::panel_answer::compact_estimate(&app, &sid)
+        .await
+        .unwrap_or(Value::Null);
     let latest=runs.first().map(|run|json!({"id":run["id"],"status":run["status"],"error":run["error"],"model":run["model"],
         "context_summary":run["context_summary"],"context_controls":run["context_controls"],"usage":run["usage"],"compactions":run["compactions"],
-        "context_layout":layout,"limits":limits}));
+        "context_layout":layout,"limits":limits,"compact":compact}));
     Ok(Json(json!({"usage":totals,"latest":latest})))
 }
 pub(crate) async fn chat_controls_get(State(app): State<App>, Path(sid): Path<String>) -> Api {

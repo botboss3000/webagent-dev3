@@ -956,6 +956,32 @@ pub fn plan_command(input: &[Value], config: &Config) -> Result<Option<Plan>> {
 /// after the summary blocks, what the earliest cut that keeps the tail would fold, and the
 /// minimum. Content-free; call it only after `plan_command` returned `None`.
 pub fn command_shortfall(input: &[Value], config: &Config) -> Result<String> {
+    let estimate = command_estimate(input, config)?;
+    if !estimate.can_cut {
+        return Ok(format!(
+            "the {} tokens after the summaries have no point to cut yet (one turn, or a tool call still waiting for its result)",
+            estimate.history_tokens
+        ));
+    }
+    Ok(format!(
+        "{} tokens of history after the summaries; keeping the recent {} tokens leaves {} tokens to fold at the nearest cut point, and at least {} are needed",
+        estimate.history_tokens, config.tail_tokens, estimate.fold_tokens, config.min_fold_tokens
+    ))
+}
+
+/// What a requested fold would summarize now, in provider tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandEstimate {
+    /// History after the leading summary blocks.
+    pub history_tokens: usize,
+    /// The part older than the verbatim tail, up to the nearest cut point (0 with none).
+    pub fold_tokens: usize,
+    /// Whether the history has a point to cut at (a user turn or a finished tool exchange).
+    pub can_cut: bool,
+}
+
+/// The sizes [`command_shortfall`] explains, for the context panel's Compaction details.
+pub fn command_estimate(input: &[Value], config: &Config) -> Result<CommandEstimate> {
     let tokens = |bytes: usize| match config.bytes_per_token {
         Some(ratio) => (bytes as f64 / ratio).round() as usize,
         None => bytes / config.characters_per_token.max(1),
@@ -967,10 +993,11 @@ pub fn command_shortfall(input: &[Value], config: &Config) -> Result<String> {
         bail!("Context has an unfinished or malformed tool exchange");
     };
     let Some(&(last, _)) = boundaries.last() else {
-        return Ok(format!(
-            "the {} tokens after the summaries have no point to cut yet (one turn, or a tool call still waiting for its result)",
-            tokens(live)
-        ));
+        return Ok(CommandEstimate {
+            history_tokens: tokens(live),
+            fold_tokens: 0,
+            can_cut: false,
+        });
     };
     let tail_bytes = config.token_bytes(config.tail_tokens);
     let kept = |index: usize| sizes[index..].iter().sum::<usize>();
@@ -979,13 +1006,11 @@ pub fn command_shortfall(input: &[Value], config: &Config) -> Result<String> {
         .map(|&(index, _)| index)
         .find(|&index| kept(index) <= tail_bytes)
         .unwrap_or(last);
-    Ok(format!(
-        "{} tokens of history after the summaries; keeping the recent {} tokens leaves {} tokens to fold at the nearest cut point, and at least {} are needed",
-        tokens(live),
-        config.tail_tokens,
-        tokens(live - kept(index)),
-        config.min_fold_tokens
-    ))
+    Ok(CommandEstimate {
+        history_tokens: tokens(live),
+        fold_tokens: tokens(live - kept(index)),
+        can_cut: true,
+    })
 }
 
 /// Request overhead is measured from the selected instructions, schemas and framing.
