@@ -815,9 +815,7 @@ impl<
         )?;
         crate::tool_output::record(run, result)?;
         super::health::record_result(run, result);
-        // A result that opens an improvement report carries the line naming it.
-        let marked = Self::friction_observe(run, result);
-        let result = marked.as_ref().unwrap_or(result);
+        Self::friction_observe(run, result);
         // Tool work this run did, for the turn-end task check; the core basics (task list,
         // skills, time, mode) are not work.
         if run["pending"]["name"]
@@ -1230,39 +1228,32 @@ impl<
     /// Note the friction tool result `result` shows for the pending call on `run` (rules in
     /// `webagent_improvement_reports::events`) and count the call for the draft window;
     /// [`Self::improvement_flush`] compares them with the agent's thresholds and records
-    /// them. When the result opens a report, returns the result with the line naming it
-    /// (`improvement_report`), from the kinds the last flush left in `improvement_known`.
-    fn friction_observe(run: &mut Value, result: &Value) -> Option<Value> {
+    /// them. A report the result opens is named at once, from the kinds the last flush left
+    /// in `improvement_known`: its line joins the guidance of the model call right after
+    /// this result. The result itself stays the tool's exact output (provenance checks it).
+    fn friction_observe(run: &mut Value, result: &Value) {
         use webagent_improvement_reports as reports;
         let events = reports::events(run, result, |name| {
             webagent_abilities::tool_definitions::is_core(name)
         });
         run["improvement_calls"] = json!(run["improvement_calls"].as_u64().unwrap_or(0) + 1);
         if events.is_empty() {
-            return None;
+            return;
         }
         let settings = reports::Settings::from_value(&run["improvement_settings"]);
-        let mut marked = None;
-        if run["task_admin"] == true && settings.enabled && result.is_object() {
+        if run["task_admin"] == true && settings.enabled {
             if let Ok(mut known) =
                 serde_json::from_value::<reports::Known>(run["improvement_known"].clone())
             {
-                let lines = reports::preview(
-                    &mut known,
-                    &reports::hits(&events, &json!(null), &settings),
-                    &settings,
-                );
+                let hits = reports::hits(&events, &json!(null), &settings);
+                let lines = reports::preview(&mut known, &hits, &settings);
                 if !lines.is_empty() {
                     run["improvement_known"] = json!(known);
-                    let mut shown = run["improvement_previewed"]
-                        .as_array()
-                        .cloned()
-                        .unwrap_or_default();
-                    shown.extend(lines.iter().cloned().map(Value::from));
-                    run["improvement_previewed"] = json!(shown);
-                    let mut result = result.clone();
-                    result["improvement_report"] = json!(lines.join(" "));
-                    marked = Some(result);
+                    for field in ["improvement_previewed", "improvement_opened"] {
+                        let mut list = run[field].as_array().cloned().unwrap_or_default();
+                        list.extend(lines.iter().cloned().map(Value::from));
+                        run[field] = json!(list);
+                    }
                 }
             }
         }
@@ -1272,7 +1263,6 @@ impl<
         if let Some(pending) = run["improvement_events"].as_array_mut() {
             pending.extend(events);
         }
-        marked
     }
 
     /// The task list sections of session `sid` as the reports see them (current and busy);

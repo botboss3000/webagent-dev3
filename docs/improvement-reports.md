@@ -10,7 +10,7 @@ document is the feature's scope and requirements; mechanics live where they are 
 | Topic | Where |
 | --- | --- |
 | Rules: detection, thresholds, entries, drafts, settlement, steps text, reminders | `crates/modules/improvement_reports/src/lib.rs` (pure, with its tests) |
-| Engine hooks: noting events and the result's line, the flush, the turn-end reminder | `crates/modules/engine/src/runtime/run.rs` (`friction_observe`, `improvement_flush`, `improvement_sections`, `task_turn_end`, `improvement_settings`) |
+| Engine hooks: noting events and naming new reports, the flush, the turn-end reminder | `crates/modules/engine/src/runtime/run.rs` (`friction_observe`, `improvement_flush`, `improvement_sections`, `task_turn_end`, `improvement_settings`) |
 | Section close refusal | `abilities/Core/task_progress/tools/shared/task_list.rs` (`save`) |
 | Report steps in the call's guidance | `crates/modules/engine/src/context/assets.rs` (`project_context`) |
 | Compaction retention of evidence | `crates/modules/engine/src/runtime/block_compaction.rs` (`retained`) |
@@ -76,13 +76,13 @@ that the spec exists.
 While the ability is on and the session has reports, each model call's guidance gets one
 contribution (`native_improvement_reports`, call lifetime, never in history):
 
-1. **At detection:** the tool result that opens a report carries the line itself, in its
-   `improvement_report` field: `Friction recorded: <tool>: <kind>; report rN opened`, asking
-   for a draft within `draft_calls` (3) tool calls and a settlement before its section ends.
-   The engine names the id from the kinds and next id the last flush left on the run
-   (`improvement_known`), and the flush's record gives the same id. Reports a result cannot
-   name (failed builds, or a result before the run's first flush) get the same line in the
-   next call's guidance instead.
+1. **At detection:** the model call right after the tool result that opens a report gets
+   the line `Friction recorded: <tool>: <kind>; report rN opened`, asking for a draft within
+   `draft_calls` (3) tool calls and a settlement before its section ends. The engine names
+   the id as the result arrives, from the kinds and next id the last flush left on the run
+   (`improvement_known`), and the flush's record gives the same id. The result itself is
+   never changed: the history keeps the tool's exact output, which provenance verifies.
+   Reports noticed elsewhere (failed builds) get the same line at the next call.
 2. **Report steps:** one line per unsettled report with its count, its section, state and
    latest evidence.
    Once `draft_calls` tool calls pass without a draft, it shows `draft overdue` and asks for
