@@ -216,6 +216,23 @@ const SPECIMENS = {
   'drawer-swipe': `
     <p class="card-note">On a phone (or at phone width), swipe in from the left edge: the sidebar follows your finger.
       Swipe back toward the edge before letting go to cancel. Swipe anywhere on an open drawer to push it closed.</p>`,
+  // A plain action button and an Archive that asks for a second tap; pressing them does nothing here.
+  'action-button': (body) => live(body, '../../components/action-button/action-button.js', ({ createActionButton }) => {
+    const row = document.createElement('div');
+    row.className = 'g-row';
+    row.append(createActionButton({ label: 'Compact now', onPress: () => {} }).element,
+      createActionButton({ label: 'Archive', iconHtml: icon('archive', 18), tone: 'danger', confirm: 'Archive?', onPress: () => {} }).element);
+    body.append(row);
+  }),
+  // The context panel's footer: the pencil grows into a note composer over its neighbour; sending does nothing here.
+  'expanding-composer': (body) => live(body, '../../components/expanding-composer/expanding-composer.js', ({ createExpandingComposer }) => {
+    const row = document.createElement('div');
+    row.className = 'g-row';
+    row.style.cssText = 'max-width: 360px; flex-wrap: nowrap; align-items: flex-end';
+    const note = createExpandingComposer({ iconHtml: icon('pencil', 18), label: 'Write a note', placeholder: 'A sample note', onSubmit: () => note.fold() });
+    row.append(note.element);
+    body.append(row);
+  }),
   refresh: `
     <div class="g-row">
       <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">

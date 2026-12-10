@@ -5,8 +5,13 @@
 // loader the sidebar uses) to narrow the list. Choosing a row, or New session, hands the session
 // to `select` and closes the shelf. New session first lists the agents this account can start a
 // session with; the chosen agent starts the session through `startAgent`.
+// On a touch screen a row swiped left slides aside to show Rename and Archive action buttons,
+// which follow the finger in from the right edge. Rename opens an expanding composer over the
+// row with the session's name; Archive asks for a second tap, as the right-click menu does.
 
 import { api } from '../../shell/api.js';
+import { createActionButton } from '../../components/action-button/action-button.js';
+import { createExpandingComposer } from '../../components/expanding-composer/expanding-composer.js';
 import { openPopover } from '../../components/popover/popover.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../../components/session-menu/session-menu.js';
 import { icon } from '../../components/icon/icon.js';
@@ -19,7 +24,14 @@ import { createBlock, fillBlock, isLive, setFlagCatalog, tickTimes } from '../co
 const STYLES = ['session-list.css', 'menu.css'].map((name) => `/web/chat/controls/session-dropdown/${name}`)
   .concat('/web/chat/main-chat-avatar/main-chat-avatar.css');
 
+// Width of one swipe action button's slot, in CSS px.
+const ACTION_W = 72;
+// How far a touch moves before it counts as a swipe or a scroll.
+const SWIPE_LOCK_PX = 10;
+
 let open = null;
+// Each swipe frame's Archive button disarm, so closing the row also cancels an armed Archive.
+const disarmers = new WeakMap();
 
 /** Main Chat first, then pinned, then the most recently active. */
 function order(a, b) {
@@ -41,6 +53,27 @@ function rowFor(item, current, agent) {
   avatar.append(agentAvatarElement(agent, 18));
   row.append(avatar, fillBlock(createBlock(), item, item.main_chat ? 'Main Chat' : item.title || 'New Session'));
   return row;
+}
+
+// A row in its swipe frame: Rename and Archive wait off the right edge until the row is swiped
+// left. Main Chat and protected sessions offer Rename only, as their menu has no Archive.
+function swipeFrameFor(item, row, { rename, archive }) {
+  const wrap = document.createElement('div');
+  wrap.className = 'chat-shelf-swipe';
+  wrap.dataset.id = item.id;
+  wrap.dataset.swipeRow = 'closed';
+  const actions = document.createElement('div');
+  actions.className = 'chat-shelf-swipe-actions';
+  actions.append(createActionButton({ label: 'Rename', iconHtml: icon('pencil', 18), stacked: true, className: 'chat-shelf-swipe-btn is-rename', onPress: () => rename(wrap) }).element);
+  if (item.main_chat !== true && item.can_delete !== false) {
+    const archiveButton = createActionButton({ label: 'Archive', iconHtml: icon('archive', 18), stacked: true, tone: 'danger', confirm: 'Archive?', className: 'chat-shelf-swipe-btn is-archive', onPress: () => archive(wrap) });
+    actions.append(archiveButton.element);
+    disarmers.set(wrap, archiveButton.disarm);
+  }
+  for (const button of actions.children) button.tabIndex = -1;
+  wrap.style.setProperty('--actions-w', actions.children.length * ACTION_W + 'px');
+  wrap.append(actions, row);
+  return wrap;
 }
 
 /** Closes the open shelf, if any. */
@@ -189,8 +222,129 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   backdrop.addEventListener('click', done);
   close.addEventListener('click', done);
 
+  const showError = (error) => { status.textContent = error.message; list.prepend(status); };
+
+  // Swipe actions: at most one row shows its buttons; `swipe` is the drag in progress.
+  let swipe = null;
+  let openWrap = null;
+  let swipeEndedAt = 0;
+  const widthOf = (wrap) => wrap.querySelectorAll('.chat-shelf-swipe-btn').length * ACTION_W;
+  const setSwipeX = (wrap, x) => wrap.style.setProperty('--swipe-x', x + 'px');
+  const itemOf = (wrap) => sessions.find((entry) => entry.id === wrap.dataset.id);
+  function closeSwipe(wrap = openWrap) {
+    if (!wrap) return;
+    wrap.classList.remove('is-dragging');
+    setSwipeX(wrap, 0);
+    wrap.dataset.swipeRow = 'closed';
+    for (const button of wrap.querySelectorAll('.chat-shelf-swipe-btn')) button.tabIndex = -1;
+    disarmers.get(wrap)?.();
+    if (openWrap === wrap) openWrap = null;
+  }
+  function openSwipe(wrap) {
+    if (openWrap && openWrap !== wrap) closeSwipe(openWrap);
+    setSwipeX(wrap, -widthOf(wrap));
+    wrap.dataset.swipeRow = 'open';
+    for (const button of wrap.querySelectorAll('.chat-shelf-swipe-btn')) button.tabIndex = 0;
+    openWrap = wrap;
+  }
+  // Rename: an expanding composer grows over the row from its right edge holding the session's
+  // name; its check or Enter saves, Escape or a press outside cancels.
+  function startRename(wrap) {
+    const item = itemOf(wrap);
+    if (!item) return;
+    closeSwipe(wrap);
+    wrap.classList.add('is-renaming');
+    const overlay = document.createElement('div');
+    overlay.className = 'chat-shelf-rename';
+    let finished = false;
+    const finish = (name = '') => {
+      if (finished) return;
+      finished = true;
+      composer.fold();
+      overlay.remove();
+      wrap.classList.remove('is-renaming');
+      if (name && name !== item.title) void mutate(item, 'patch', { title: name }).catch(showError);
+    };
+    const composer = createExpandingComposer({
+      iconHtml: icon('pencil', 18),
+      label: 'Rename',
+      sendIconHtml: icon('check', 18),
+      sendLabel: 'Save name',
+      placeholder: 'Session name',
+      value: item.title || '',
+      multiline: false,
+      dismiss: 'any',
+      onSubmit: (name) => finish(name),
+      onFold: () => finish(),
+    });
+    overlay.append(composer.element);
+    wrap.append(overlay);
+    // A forced layout gives the closed square a frame to grow from.
+    overlay.getBoundingClientRect();
+    composer.open();
+  }
+  // Archive runs on the Archive button's confirming second tap.
+  function archiveSwipe(wrap) {
+    const item = itemOf(wrap);
+    if (!item) return;
+    wrap.classList.add('is-archiving');
+    void mutate(item, 'archive').catch((error) => {
+      wrap.classList.remove('is-archiving');
+      closeSwipe(wrap);
+      showError(error);
+    });
+  }
+  list.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'touch') return;
+    const wrap = event.target.closest('.chat-shelf-swipe');
+    if (!wrap || wrap.classList.contains('is-renaming') || event.target.closest('.chat-shelf-swipe-actions')) return;
+    const base = wrap.dataset.swipeRow === 'open' ? -widthOf(wrap) : 0;
+    swipe = { wrap, id: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, base, x: base, dir: 0, locked: false };
+  }, { passive: true });
+  list.addEventListener('pointermove', (event) => {
+    if (!swipe || event.pointerId !== swipe.id) return;
+    const dx = event.clientX - swipe.startX;
+    const dy = event.clientY - swipe.startY;
+    if (!swipe.locked) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < SWIPE_LOCK_PX) return;
+      // Up-down is a scroll; a rightward swipe on a closed row is left to close the shelf.
+      if (Math.abs(dx) < Math.abs(dy) * 1.2 || (dx > 0 && swipe.base === 0)) { swipe = null; return; }
+      swipe.locked = true;
+      swipe.wrap.classList.add('is-dragging');
+      if (openWrap && openWrap !== swipe.wrap) closeSwipe(openWrap);
+      try { swipe.wrap.setPointerCapture(event.pointerId); } catch { /* the drag still follows */ }
+    }
+    const width = widthOf(swipe.wrap);
+    let x = Math.min(0, swipe.base + dx);
+    // Past fully open the buttons stretch a little and resist.
+    if (x < -width) x = -width + (x + width) * 0.3;
+    const step = event.clientX - swipe.lastX;
+    if (Math.abs(step) >= 4) { swipe.dir = Math.sign(step); swipe.lastX = event.clientX; }
+    swipe.x = x;
+    setSwipeX(swipe.wrap, x);
+  }, { passive: true });
+  const endSwipe = () => {
+    if (!swipe) return;
+    const { wrap, locked, dir, x } = swipe;
+    swipe = null;
+    if (!locked) return;
+    wrap.classList.remove('is-dragging');
+    swipeEndedAt = Date.now();
+    // Settles the way the finger was last moving; holding still keeps the nearer end.
+    const opening = dir ? dir < 0 : x < -widthOf(wrap) / 2;
+    if (opening) openSwipe(wrap); else closeSwipe(wrap);
+  };
+  list.addEventListener('pointerup', endSwipe, { passive: true });
+  list.addEventListener('pointercancel', endSwipe, { passive: true });
+
   const choose = (item) => { done(); select(item); };
   list.addEventListener('click', (event) => {
+    // The release that ends a swipe is not a tap on the row; the action buttons and the rename
+    // composer handle their own presses.
+    if (Date.now() - swipeEndedAt < 400) return;
+    if (event.target.closest('.chat-shelf-swipe-actions, .chat-shelf-rename')) return;
+    // A tap anywhere while a row shows its buttons only puts them away.
+    if (openWrap) { closeSwipe(openWrap); return; }
     const row = event.target.closest('.chat-shelf-row');
     const item = row && sessions.find((entry) => entry.id === row.dataset.id);
     if (item) choose(item);
@@ -358,15 +512,16 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     setFlagCatalog(listing.flags);
     sessions = (Array.isArray(listing) ? listing : listing.sessions || [])
       .filter((item) => agentFilter === null || item.agent_id === agentFilter).sort(order);
+    openWrap = null;
     if (!sessions.length) {
       list.replaceChildren(status);
       status.textContent = agentFilter === null ? 'No sessions yet.' : 'No sessions for this agent yet.';
       return;
     }
-    list.replaceChildren(...sessions.map((item) => rowFor(item, current,
+    list.replaceChildren(...sessions.map((item) => swipeFrameFor(item, rowFor(item, current,
       byId.get(item.agent_id)
         || (item.agent_id === agentId ? agentMeta : null)
-        || { name: item.agent_name || item.agent_id || agentId })));
+        || { name: item.agent_name || item.agent_id || agentId }), { rename: startRename, archive: archiveSwipe })));
     list.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
     }).catch((error) => { status.textContent = 'Sessions unavailable: ' + error.message; });
   }

@@ -51,6 +51,7 @@ try {
           { id: 's2', agent_id: 'agent-b', title: 'Beta session', last_active_at: 10 },
         ], flags: [] };
         if (url === '/sessions') return { id: 'new-' + body.agent_id, agent_id: body.agent_id, title: 'New chat' };
+        if (url.startsWith('/sessions/s')) return {};
         throw Error('Unscoped route ' + url);
       };
       window.agents = async () => ({ agents: [
@@ -79,6 +80,57 @@ try {
     assert.equal(await firstAvatar.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(29, 78, 216)', 'the row uses the stored agent colour');
     assert.equal(await betaAvatar.innerText(), 'B');
     assert.equal(await betaAvatar.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(21, 128, 61)');
+    if (touch) {
+      // A touch swipe left on a row slides it aside to show the Rename and Archive action buttons.
+      const swipeLeft = (id) => page.evaluate((id) => {
+        const row = document.querySelector(`.chat-shelf-row[data-id="${id}"]`);
+        const box = row.getBoundingClientRect();
+        const y = box.top + box.height / 2;
+        const at = (type, x) => row.dispatchEvent(new PointerEvent(type, { pointerType: 'touch', pointerId: 7, clientX: x, clientY: y, bubbles: true }));
+        at('pointerdown', box.right - 20);
+        for (const x of [box.right - 40, box.right - 80, box.right - 130, box.right - 180]) at('pointermove', x);
+        at('pointerup', box.right - 180);
+      }, id);
+      const frame = (id) => page.locator(`.chat-shelf-swipe[data-id="${id}"]`);
+      await swipeLeft('s2');
+      await page.waitForFunction(() => document.querySelector('.chat-shelf-swipe[data-id="s2"]').dataset.swipeRow === 'open');
+      await page.waitForTimeout(450);
+      assert.deepEqual(await frame('s2').locator('.action-button .action-button-label').allInnerTexts(), ['Rename', 'Archive']);
+      const archive = frame('s2').locator('.action-button.is-archive');
+      const shown = await archive.boundingBox();
+      assert.ok(shown.x > 200 && shown.x + shown.width <= 391, 'Archive slid in at the right edge ' + JSON.stringify(shown));
+      // Archive asks for a second tap before it archives.
+      await archive.click();
+      assert.equal(await archive.locator('.action-button-label').innerText(), 'Archive?');
+      assert.equal((await page.evaluate(() => window.calls)).some((call) => call.url === '/sessions/s2/archive'), false, 'one tap does not archive');
+      await archive.click();
+      await page.waitForFunction(() => window.calls.some((call) => call.url === '/sessions/s2/archive' && call.method === 'POST'));
+      await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-swipe[data-swipe-row="closed"]').length === 2);
+      // Rename opens an expanding composer over the row with the session's name; Enter saves it.
+      await swipeLeft('s1');
+      await page.waitForFunction(() => document.querySelector('.chat-shelf-swipe[data-id="s1"]').dataset.swipeRow === 'open');
+      await page.waitForTimeout(450);
+      await frame('s1').locator('.action-button.is-rename').click();
+      const field = frame('s1').locator('.chat-shelf-rename .expanding-composer.is-open .expanding-composer-field');
+      await field.waitFor();
+      assert.equal(await field.inputValue(), 'First session');
+      assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('expanding-composer-field')), true, 'the name field takes focus');
+      await field.fill('Renamed session');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => window.calls.some((call) => call.url === '/sessions/s1' && call.method === 'PATCH' && call.body.title === 'Renamed session'));
+      await page.waitForFunction(() => !document.querySelector('.chat-shelf-rename'));
+      // Escape cancels a rename without closing the shelf or saving.
+      await swipeLeft('s1');
+      await page.waitForFunction(() => document.querySelector('.chat-shelf-swipe[data-id="s1"]').dataset.swipeRow === 'open');
+      await page.waitForTimeout(450);
+      await frame('s1').locator('.action-button.is-rename').click();
+      await field.waitFor();
+      const patches = (await page.evaluate(() => window.calls)).filter((call) => call.method === 'PATCH').length;
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('.chat-shelf-rename'));
+      assert.equal(await page.locator('.chat-shelf').count(), 1, 'Escape leaves the shelf open');
+      assert.equal((await page.evaluate(() => window.calls)).filter((call) => call.method === 'PATCH').length, patches, 'a cancelled rename saves nothing');
+    }
     await filter.click();
     await page.waitForSelector('.popover .chat-shelf-filter-option');
     assert.equal(await page.locator('.chat-shelf-filter-option').count(), 3, 'All agents and every usable agent are listed');
@@ -126,7 +178,7 @@ try {
     assert.deepEqual(await page.evaluate(() => window.started), { agent: 'shared_default', item: { id: 'new-shared_default', agent_id: 'shared_default', title: 'New chat' } });
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf, .chat-shelf-backdrop').length === 0);
     await page.waitForSelector('.popover', { state: 'detached' });
-    const firstPost = (await page.evaluate(() => window.calls)).find((call) => call.method === 'POST');
+    const firstPost = (await page.evaluate(() => window.calls)).find((call) => call.method === 'POST' && call.url === '/sessions');
     assert.equal(firstPost.body.agent_id, 'shared_default', 'double-plus starts a session for the current agent');
     // Reopen: choosing a different agent still starts its session and closes the shelf.
     await page.evaluate(() => { window.started = null; window.openIt(); });
@@ -155,7 +207,7 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
-  console.log('PASS session shelf: All agent sessions by default, the heading filters to All agents or one agent, the New session list marks the open agent, Escape closes the list only, the chosen agent starts its own session, a fixed agent still starts directly, no overflow');
+  console.log('PASS session shelf: a touch swipe shows Rename and Archive, Archive needs a second tap, Rename saves from its composer and Escape cancels it, All agent sessions by default, the heading filters to All agents or one agent, the New session list marks the open agent, Escape closes the list only, the chosen agent starts its own session, a fixed agent still starts directly, no overflow');
 } finally {
   await browser?.close();
   server.close();

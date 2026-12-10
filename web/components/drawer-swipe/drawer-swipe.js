@@ -25,6 +25,8 @@
 // config/web/rubber-band.json. Listens in the capture phase so a page that stops a touch
 // cannot hide it; a sideways drag is claimed (preventDefault) so it neither scrolls nor lets
 // Chrome go back, and an up-down one is left to scroll.
+// A row marked [data-swipe-row] (the session shelf's swipe actions) keeps its own leftward
+// swipe, and every swipe while its actions show (data-swipe-row="open").
 
 import { band, rubberBand, springTransition } from '../rubber-band/rubber-band.js';
 
@@ -111,7 +113,7 @@ function onStart(event) {
   const opener = open ? null : [...drawers].reverse()
     .find((spec) => spec.side === side && (spec.open || spec.trigger) && (spec.enabled ? spec.enabled() : true));
   if (!open && !opener) return;
-  gesture = { open, opener, startX: touch.clientX, startY: touch.clientY, lastX: touch.clientX, dir: 0, locked: false, held: null };
+  gesture = { open, opener, target: event.target, startX: touch.clientX, startY: touch.clientY, lastX: touch.clientX, dir: 0, locked: false, held: null };
 }
 
 function onMove(event) {
@@ -124,6 +126,8 @@ function onMove(event) {
   if (!gesture.locked) {
     if (Math.max(Math.abs(dx), Math.abs(dy)) < lock) return;
     if (Math.abs(dx) < Math.abs(dy) * ratio) { gesture = null; return; }
+    const swipeRow = gesture.open && gesture.target?.closest?.('[data-swipe-row]');
+    if (swipeRow && (dx < 0 || swipeRow.dataset.swipeRow === 'open')) { gesture = null; return; }
     gesture.locked = true;
     if (gesture.open) gesture.held = hold(gesture.open, false);
     else if (gesture.opener.open) {

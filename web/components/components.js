@@ -77,6 +77,20 @@ export const components = [
     css: 'button/button.css',
   },
   {
+    id: 'action-button',
+    title: 'Action button',
+    summary: 'The chat panels\' outlined 44 px button for one action (Compact now, swipe Rename and Archive); optionally asks for a confirming second press.',
+    css: 'action-button/action-button.css',
+    js: 'action-button/action-button.js',
+  },
+  {
+    id: 'expanding-composer',
+    title: 'Expanding composer',
+    summary: 'A square icon button that grows across its row into a small composer with the icon as its send button (the compaction note, swipe Rename).',
+    css: 'expanding-composer/expanding-composer.css',
+    js: 'expanding-composer/expanding-composer.js',
+  },
+  {
     id: 'card',
     title: 'Card',
     summary: 'Bordered surface holding one idea; every other block composes it.',

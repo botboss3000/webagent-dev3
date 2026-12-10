@@ -12,6 +12,8 @@
 // from the session's usage endpoint only when the panel opens.
 
 import { icon } from '../../../components/icon/icon.js';
+import { createActionButton } from '../../../components/action-button/action-button.js';
+import { createExpandingComposer } from '../../../components/expanding-composer/expanding-composer.js';
 import { contextCeiling, contextTokens } from '../../gutter/more-menu.js';
 import { limitsText } from '../../core/activity.js';
 import { optionRow } from '../chat-options/panel.js';
@@ -240,13 +242,14 @@ function render(top, content, data) {
   content.append(list);
 }
 
-/* Compacts now, with `focus` as the note `/compact <focus>` would carry. */
+/* Compacts now, with `focus` as the note `/compact <focus>` would carry; `action` is the
+   Compact now action button. */
 async function compactNow(context, action, focus = '') {
   const client = context.client;
   const session = context.session;
   if (!client || !session) return;
-  action.disabled = true;
-  action.textContent = 'Compacting…';
+  action.element.disabled = true;
+  action.setLabel('Compacting…');
   let message = '';
   try {
     const body = { client_request_id: crypto.randomUUID() };
@@ -276,66 +279,18 @@ async function fill(top, content, foot, usage) {
   }
 }
 
-/* The footer's pencil: a tap grows it across the footer into a note composer (up to three rows,
-   then it scrolls) with the pencil, now its send button, at the right. Enter or the pencil sends
-   Compact now with the note, Shift+Enter adds a line; while empty, any press elsewhere in the panel
-   folds it back into the pencil beside Compact now. */
-function noteButton(context, foot, action) {
-  const form = document.createElement('form');
-  form.className = 'context-note-form';
-  const field = document.createElement('textarea');
-  field.className = 'context-note-field';
-  field.rows = 1;
-  field.placeholder = 'Summary requirements';
-  field.setAttribute('aria-label', 'Compaction note');
-  field.tabIndex = -1;
-  const pencil = document.createElement('button');
-  pencil.type = 'button';
-  pencil.className = 'context-note';
-  pencil.innerHTML = icon('pencil', 18);
-  form.append(field, pencil);
-  const label = (text) => { pencil.setAttribute('aria-label', text); pencil.title = text; };
-  label('Compact with a note');
-  const writing = () => foot.classList.contains('is-writing');
-  const grow = () => { field.style.height = 'auto'; field.style.height = `${field.scrollHeight}px`; };
-  let panel = null;
-  const outside = (event) => {
-    if (!form.contains(event.target) && !field.value.trim()) fold();
-  };
-  const fold = () => {
-    foot.classList.remove('is-writing');
-    field.value = '';
-    field.tabIndex = -1;
-    // Back to the CSS one-row height: measuring now, at zero width, would wrap the placeholder tall.
-    field.style.height = '';
-    field.blur();
-    label('Compact with a note');
-    panel?.removeEventListener('pointerdown', outside, true);
-  };
-  pencil.addEventListener('click', () => {
-    if (writing()) { if (field.value.trim()) form.requestSubmit(); else field.focus(); return; }
-    foot.classList.add('is-writing');
-    field.tabIndex = 0;
-    label('Compact with this note');
-    field.focus();
-    panel = foot.closest('.context-panel');
-    panel?.addEventListener('pointerdown', outside, true);
+/* The footer's pencil: an expanding composer that grows across the footer, over Compact now, into
+   a compaction note; sending it compacts now with the note. */
+function noteButton(context, action) {
+  const note = createExpandingComposer({
+    iconHtml: icon('pencil', 18),
+    label: 'Compact with a note',
+    sendLabel: 'Compact with this note',
+    placeholder: 'Summary requirements',
+    fieldLabel: 'Compaction note',
+    onSubmit: (text) => { note.setBusy(true); void compactNow(context, action, text); },
   });
-  field.addEventListener('input', grow);
-  field.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); form.requestSubmit(); }
-  });
-  field.addEventListener('blur', () => setTimeout(() => {
-    if (writing() && !field.value.trim() && !form.contains(document.activeElement)) fold();
-  }, 0));
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (!field.value.trim()) return;
-    pencil.disabled = true;
-    field.readOnly = true;
-    void compactNow(context, action, field.value);
-  });
-  return form;
+  return note.element;
 }
 
 /* Wraps the scrolling body with top and bottom edge fades and chevrons shown only while more
@@ -378,12 +333,8 @@ function contextView(context, usage) {
   content.className = 'context-panel-body';
   const foot = document.createElement('footer');
   foot.className = 'context-panel-foot';
-  const action = document.createElement('button');
-  action.type = 'button';
-  action.className = 'context-compact';
-  action.textContent = 'Compact now';
-  action.addEventListener('click', () => void compactNow(context, action));
-  foot.append(noteButton(context, foot, action), action);
+  const action = createActionButton({ label: 'Compact now', className: 'context-compact', onPress: () => void compactNow(context, action) });
+  foot.append(noteButton(context, action), action.element);
   wrap.append(top, scrollEdges(content), foot);
   void fill(top, content, foot, usage);
   return wrap;

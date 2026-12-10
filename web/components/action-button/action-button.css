@@ -1,0 +1,21 @@
+/* Action button (action-button.js): an outlined, rounded 44 px button for one action. The host
+   sizes it in its own row; `is-stacked` puts the icon above a small label, `is-danger` marks a
+   destructive action, and `is-armed` is the solid red waiting for its confirming press. */
+.action-button { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; min-width: 0; height: 44px; padding: 0 12px;
+  border: var(--border-width) solid color-mix(in oklab, var(--fg-1) 14%, transparent); border-radius: 14px;
+  background: none; color: var(--fg-1); font: inherit; font-weight: 600; white-space: nowrap; overflow: hidden; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
+.action-button:hover, .action-button:focus-visible { background: var(--bg-tint); border-color: color-mix(in oklab, var(--fg-1) 24%, transparent); outline: none; }
+.action-button:active { background: color-mix(in oklab, var(--accent) 14%, transparent); }
+.action-button:disabled { opacity: 0.6; cursor: default; }
+.action-button-icon { display: inline-flex; flex: none; }
+.action-button-icon svg { display: block; }
+.action-button-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+.action-button.is-stacked { flex-direction: column; gap: 2px; padding: 0 4px; font-size: 12px; font-weight: 500; }
+
+.action-button.is-danger { border-color: var(--danger-mid); color: var(--danger); }
+.action-button.is-danger:hover, .action-button.is-danger:focus-visible { background: var(--danger-soft); border-color: var(--danger); }
+.action-button.is-armed, .action-button.is-armed:hover, .action-button.is-armed:focus-visible { background: var(--danger); border-color: var(--danger); color: var(--bg-0); }
+
+@media (prefers-reduced-motion: reduce) { .action-button { transition: none; } }
