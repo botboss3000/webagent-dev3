@@ -5,7 +5,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 1. `build_work finish` refuses `summary` with no warning beforehand
 
-- **Status:** open
+- **Status:** done before 2026-12-10: `finish` accepts `summary` and ignores it (the begin summary is the release note)
 - **Category:** tool refusal / guidance
 - **Symptom:** `finish` was sent with a `summary` (as `begin` takes one) and was
   refused by argument name; it had to be sent again without it.
@@ -94,7 +94,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 6. A cut-short write result hides the new input digest
 
-- **Status:** open
+- **Status:** done 2026-12-10: write results lead with `status` and `workspace_inputs_sha256`; a new file over 40 lines echoes its first 40 lines and a line count
 - **Category:** oversized result / token waste
 - **Symptom:** same session: the `file_write` creating the new Task Progress doc returned
   `context_truncated` (11619 bytes, the full diff echoed), so `workspace_inputs_sha256`
@@ -107,7 +107,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 7. `broker_id: "new"` on a source write does not start work
 
-- **Status:** open
+- **Status:** done 2026-12-10: `file_edit`/`file_write` schemas and the Codebase Admin summary say a source write needs `build_work begin` first and `new` applies only to reads
 - **Category:** tool refusal / guidance contradiction
 - **Symptom:** same session: `file_edit` with `broker_id:"new"` was refused ("No current
   broker work; start with action=begin, a label and a summary"), although the tool's
@@ -186,7 +186,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 13. An interrupted release leaves its claims held with no way out
 
-- **Status:** mostly done (broker fix by the operator, 2026-12-07: an interrupted release
+- **Status:** done (broker fix by the operator, 2026-12-07: an interrupted release
   with no deployment effect now counts as failed without effects, so `abandon`/`reopen` work)
 - **Category:** workflow friction, misleading notice
 - **Symptom:** release job `10a8303e` (task `closeout-improvement-instructions`) was
@@ -202,8 +202,8 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
     revives one that lapsed anyway.
   - `recover` returns `effect`: "revived" for a lapsed task, otherwise "heartbeat renewed
     only ... nothing else changed" and points to `reopen` for a failed release.
-- **Still open:** a queued patch's "no longer fits" note can reach a task whose change
-  already shipped from another task.
+  - A queued patch that another release already shipped gets an "already contains your
+    queued patch" note instead of "no longer fits" (fit `already_published`).
 - **Acceptance:** a release interrupted with no effects can be abandoned or reopened by its
   owner (done); a queued task survives a long wait; `recover` names its effect.
 - **Release lane:** broker.
@@ -373,7 +373,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 20. A release status result buries the commit, stages and closeout past the cut
 
-- **Status:** open
+- **Status:** done before 2026-12-10: `status` leads with a compact `summary` (status, phase, commit, closeout, stages); long lists page with `detail`
 - **Category:** oversized result / token waste
 - **Symptom:** After release job `35bd721e-bdad-4e13-ae5b-5b3f2f5196f5` completed
   (2026-12-08, task `chat-footer-line-sizing`), `build_work action=status` with that
@@ -410,7 +410,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 21. A waiver refused after a failed release does not say the task closed
 
-- **Status:** open
+- **Status:** done before 2026-12-10: `ui_waivers` on a task closed by a failed release returns `state closed_after_failed_release` with the ready `reopen` call
 - **Category:** misleading results
 - **Symptom:** after a release failed, `build_work ui_waivers` was refused with
   "Open isolated task required". It did not say that the failed release had closed the

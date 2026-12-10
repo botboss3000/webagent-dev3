@@ -179,6 +179,25 @@ class QueueRebaseTests(unittest.TestCase):
         self.assertNotIn("queued_patch",waiter)
         with self.assertRaisesRegex(ValueError,"stale source inputs"):self.apply(waiter,other,"rb-other2-s",expected)
 
+    def test_a_queued_patch_another_release_shipped_is_noted_as_published(self):
+        self.prepare();self.board()
+        first=self.begin("rb-first-p");waiter=self.begin("rb-waiter-p")
+        same=edited(SHARED,30,"same change")
+        self.write(first,"docs/shared.md",same)
+        self.queued(waiter,diff("docs/shared.md",SHARED,same),"rb-wait-p")
+        self.release(first,free=False);self.broker.queued_patch_fits()
+        fit=waiter["queued_patch"]["fit"]
+        self.assertEqual((fit["fits"],fit.get("already_published")),(False,True))
+        notes=[n["text"]for n in self.broker.scheduler.board.notes("rb-waiter-p")["notes"]if not n["text"].startswith("Automatic: task ")]
+        self.assertEqual(len(notes),1);self.assertIn("already contains your queued patch",notes[0]);self.assertNotIn("no longer fits",notes[0])
+
+    def test_a_new_file_write_echoes_only_its_first_lines(self):
+        self.prepare();item=self.begin("rb-newfile-w")
+        result=self.call("file_write",{"task_id":item["task_id"],"path":"docs/long.md","content":"".join(f"row {i}\n"for i in range(150)),
+            "request_id":"rb-newfile-req","expected_inputs_sha256":self.digest(item)})
+        self.assertIn("new file, 150 lines in all",result["diff"]);self.assertNotIn("row 120",result["diff"])
+        self.assertEqual(list(result)[:2],["status","workspace_inputs_sha256"])
+
     def test_dry_run_after_release_notes_the_waiter_and_a_replacement_keeps_its_place(self):
         self.prepare();self.board()
         first=self.begin("rb-first-n");waiter=self.begin("rb-waiter-n");later=self.begin("rb-later-n")

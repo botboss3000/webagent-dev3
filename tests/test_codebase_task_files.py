@@ -47,11 +47,11 @@ class TaskFileTests(unittest.TestCase):
     def test_edit_during_a_running_check_warns_it_goes_stale(self):
         read=self.read()
         self.assertNotIn("warning",self.edit(read))
-        self.broker.jobs["c380c32b-0000"]={"job_id":"c380c32b-0000","task_id":read["task_id"],"operation":"check","status":"running"}
+        self.broker.jobs["c380c32b-0000"]={"job_id":"c380c32b-0000","task_id":read["task_id"],"operation":"check","status":"running","user_id":self.trusted["user_id"]}
         read=self.read()
         result=self.call("file_edit", {"task_id":read["task_id"],"path":read["path"],"old_text":"gamma","new_text":"third",
             "request_id":"during-check","expected_inputs_sha256":read["workspace_inputs_sha256"]})
-        self.assertIn("Check c380c32b is still running",result["warning"])
+        self.assertIn("check c380c32b is running on this task",result["warning"])
 
     def test_edit_autocreates_from_known_exact_text(self):
         result=self.call("file_edit", {"task_id":"auto-edit-01","path":"docs/example.md",

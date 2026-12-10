@@ -1329,6 +1329,15 @@ def file_digests(files):
     return {p: [mode, hashlib.sha256(body).hexdigest()] for p, (mode, body) in files.items()}
 
 
+def queued_patch_published(source, patch):
+    """Is every change in the patch already in `source` (it reverse-applies cleanly)?"""
+    try:
+        source_git(source, ["apply", "--check", "--reverse", "--whitespace=nowarn", "-"], patch.encode())
+    except ValueError:
+        return False
+    return True
+
+
 def queued_patch_fit(source, patch, paths, before, after):
     """Does a patch made on the `before` files still fit the `after` files in `source`?
 
@@ -4826,11 +4835,22 @@ class Broker:
                     source, files = self._release_files_root(blob, queued["paths"], folder)
                     changed, reasons = queued_patch_fit(source, queued["patch"], queued["paths"],
                                                         queued["base"], file_digests(files))
+                    # Another task may have shipped the same change: then the patch is already published.
+                    published = bool(reasons) and queued_patch_published(source, queued["patch"])
                 except (ValueError, OSError) as error:
-                    changed, reasons = [], {"(patch)": "dry run failed: " + str(error)[:160]}
-            fit = {"release": key, "fits": not reasons, "changed": changed, "reasons": reasons, "at": time.time()}
+                    changed, reasons, published = [], {"(patch)": "dry run failed: " + str(error)[:160]}, False
+            fit = {"release": key, "fits": not reasons, "changed": changed, "reasons": reasons, "at": time.time(),
+                   **({"already_published": True} if published else {})}
             queued["fit"] = fit
-            if reasons and (previous is None or previous.get("fits")):
+            if published and not (previous or {}).get("already_published"):
+                text = (f"Release {key[:8]} already contains your queued patch (request {queued['request_id']}): "
+                        "nothing is left to apply. Do not resend it; abandon this task if it has no other work.")
+                try:
+                    self.scheduler.board.call({"action": "post", "author": "broker", "verified": True,
+                                               "to_task": item["task_id"], "text": text})
+                except ValueError:
+                    pass  # Board away: the fit still comes back with every queued apply.
+            elif reasons and not published and (previous is None or previous.get("fits")):
                 where = "; ".join(f"{p} ({r})" for p, r in sorted(reasons.items()))[:450]
                 text = (f"Release {key[:8]} changed files your queued patch (request {queued['request_id']}) needs, "
                         f"and it no longer fits: {where}. Send a corrected patch now with a new request_id "
@@ -6497,7 +6517,13 @@ class Broker:
             },
         }
         # A deletion's diff is the whole old file; one line keeps the result's digest in view.
-        shown = "deleted %s (%d lines)\n" % (path, result["write_receipt"]["lines_before"]) if delete else patch
+        # A new file's diff is the whole file; its first lines and a count keep the result small.
+        if delete:
+            shown = "deleted %s (%d lines)\n" % (path, result["write_receipt"]["lines_before"])
+        elif not exists and patch.count("\n") > 40:
+            shown = "".join(patch.splitlines(True)[:40]) + "... new file, %d lines in all (file_read shows the rest)\n" % result["write_receipt"]["lines_after"]
+        else:
+            shown = patch
         result["diff"] = shown[:16000]
         result["diff_truncated"] = len(shown) > 16000
         result["task_created"] = created
@@ -7684,12 +7710,7 @@ class Broker:
             if name == "build_work":
                 return self.unified_build(request, args)
             if name in ("file_list", "file_read", "file_search", "file_edit", "file_write"):
-                result=self.unified_files(request, trusted, workspace, args)
-                if name in ("file_edit","file_write")and isinstance(result,dict):
-                    # A write during a running check makes that check's result stale; say so now, not when it ends.
-                    running=[j["job_id"]for j in self.jobs.values()if j.get("task_id")==result.get("task_id",args.get("task_id"))and j.get("operation")=="check"and j.get("status")in {"queued","running"}]
-                    if running:result={**result,"warning":"Check "+running[0][:8]+" is still running on this task; this edit makes its result stale. Rerun the check after editing."}
-                return result
+                return self.unified_files(request, trusted, workspace, args)
             if name == "v3_build_rebuild_checkout":
                 return self.rebuild_checkout(args, trusted, workspace)
             if name == "v3_build_adopt_release":
