@@ -47,7 +47,7 @@ try {
       window.request = async (url, method = 'GET', body) => {
         calls.push({ url, method, body });
         if (url === '/sessions?status=active') return { sessions: [
-          { id: 's1', agent_id: 'shared_default', title: 'First session', last_active_at: 20 },
+          { id: 's1', agent_id: 'shared_default', title: 'First session', last_active_at: 20, run_status: 'running' },
           { id: 's2', agent_id: 'agent-b', title: 'Beta session', last_active_at: 10 },
         ], flags: [] };
         if (url === '/sessions') return { id: 'new-' + body.agent_id, agent_id: body.agent_id, title: 'New chat' };
@@ -80,6 +80,10 @@ try {
     assert.equal(await firstAvatar.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(29, 78, 216)', 'the row uses the stored agent colour');
     assert.equal(await betaAvatar.innerText(), 'B');
     assert.equal(await betaAvatar.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(21, 128, 61)');
+    // A running session's avatar carries the Chat options context ring spinner; an idle one does not.
+    assert.equal(await page.locator('.chat-shelf-row[data-id="s1"] .session-live-ring').count(), 1, 'the running session shows the context ring spinner');
+    assert.equal(await page.locator('.chat-shelf-row[data-id="s2"] .session-live-ring').count(), 0, 'an idle session shows no ring');
+    assert.equal(await page.locator('.chat-shelf-row .session-row-agent-running').count(), 0, 'the old live spinner class is gone');
     if (touch) {
       // A touch swipe left on a row slides it aside to show the Rename and Archive action buttons.
       const swipeLeft = (id) => page.evaluate((id) => {

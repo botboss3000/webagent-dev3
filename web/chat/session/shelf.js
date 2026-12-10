@@ -18,10 +18,10 @@ import { icon } from '../../components/icon/icon.js';
 import { addDrawer } from '../../components/drawer-swipe/drawer-swipe.js';
 import { backAnswered, pushBackHandler } from '../../shell/history-back.js';
 import { agentAvatarElement } from '../../components/agent-avatar/agent-avatar.js';
-import { createBlock, fillBlock, isLive, setFlagCatalog, tickTimes } from '../controls/session-dropdown/row.js';
+import { createBlock, fillBlock, isLive, liveRingHTML, setFlagCatalog, tickTimes } from '../controls/session-dropdown/row.js';
 
 // The agent avatar and its Main Chat and live-run treatments come from the session list styles.
-const STYLES = ['session-list.css', 'menu.css'].map((name) => `/web/chat/controls/session-dropdown/${name}`)
+const STYLES = ['row.css', 'session-list.css', 'menu.css'].map((name) => `/web/chat/controls/session-dropdown/${name}`)
   .concat('/web/chat/main-chat-avatar/main-chat-avatar.css');
 
 // Width of one swipe action button's slot, in CSS px.
@@ -48,9 +48,10 @@ function rowFor(item, current, agent) {
   if (item.id === current) row.setAttribute('aria-current', 'true');
   // The agent avatar at the left, as the session dropdown and the Sessions page draw it.
   const avatar = document.createElement('span');
-  avatar.className = 'session-row-agent-icon' + (item.main_chat === true ? ' session-row-agent-main' : item.pinned ? ' sess-title-agent-warning' : '') + (isLive(item) ? ' session-row-agent-running' : '');
+  avatar.className = 'session-row-agent-icon' + (item.main_chat === true ? ' session-row-agent-main' : item.pinned ? ' sess-title-agent-warning' : '');
   avatar.setAttribute('aria-hidden', 'true');
   avatar.append(agentAvatarElement(agent, 18));
+  if (isLive(item)) avatar.insertAdjacentHTML('beforeend', liveRingHTML(18));
   row.append(avatar, fillBlock(createBlock(), item, item.main_chat ? 'Main Chat' : item.title || 'New Session'));
   return row;
 }

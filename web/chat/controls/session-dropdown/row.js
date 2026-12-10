@@ -46,6 +46,25 @@ export function tickTimes(root) {
   }
 }
 const make = (cls, text = '') => Object.assign(document.createElement('span'), {className:cls, textContent:text});
+
+const RING_GAP = 3, RING_STROKE = 2;
+function ringGeom(size) {
+  const r = size / 2 + RING_GAP + RING_STROKE / 2;
+  const box = 2 * (r + RING_STROKE / 2);
+  const c = box / 2;
+  const circ = 2 * Math.PI * r;
+  return { r, box, c, circ };
+}
+/** SVG ring markup for a live session avatar, matching the Chat options context ring spinner. */
+export function liveRingHTML(size = 18) {
+  const { r, box, c, circ } = ringGeom(size);
+  return `<svg class="session-live-ring" viewBox="0 0 ${box} ${box}" width="${box}" height="${box}" aria-hidden="true"><g class="session-live-ring-spin"><circle class="session-live-ring-circle" cx="${c}" cy="${c}" r="${r}" stroke-dasharray="${circ}" stroke-dashoffset="${circ * 0.75}" transform="rotate(-90 ${c} ${c})"/></g></svg>`;
+}
+/** Show or remove the live ring on an avatar element. */
+export function setLiveRing(avatar, live, size = 18) {
+  avatar.querySelector('.session-live-ring')?.remove();
+  if (live) avatar.insertAdjacentHTML('beforeend', liveRingHTML(size));
+}
 /** Build an empty two-line block: title and flag on top, note and time below. */
 export function createBlock() {
   const block = make('srow-block');

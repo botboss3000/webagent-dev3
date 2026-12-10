@@ -15,7 +15,7 @@
  * calls re-render the data.
  */
 
-import { blockHTML,bindNotes,flagToggle,isLive,rowFlag,setFlagCatalog,tickTimes } from '../../../chat/controls/session-dropdown/row.js';
+import { blockHTML,bindNotes,flagToggle,isLive,liveRingHTML,rowFlag,setFlagCatalog,tickTimes } from '../../../chat/controls/session-dropdown/row.js';
 import { _esc,_escAttr,_fmtTime,_formatRelativeTime,positionKebabPopup,icon,claudeMark,codexMark,ICON_PICKER_ICONS,compareSessionsByPinnedOrder,createSessionAdapter } from './adapter.js';
 import { advanceDeleteBtn,resetDeleteBtn } from './delete-control.js';
 import { openStoragePanel,usedPercent } from './storage-panel.js';
@@ -1189,8 +1189,8 @@ function _renderTitleCell(row, colId, depth, isSession, isAuto, childrenOf) {
     // their title, while ordinary session avatars remain passive identity marks.
     const kids = childrenOf ? (childrenOf.get(row.session_id) || []) : [];
     const childCount = kids.length;
-    const avatarClasses = 'session-row-agent-icon sess-title-agent-slot' + (row.main_chat === true ? ' session-row-agent-main' : row.pinned ? ' sess-title-agent-warning' : '') + (isLive(row) ? ' session-row-agent-running' : '');
-    const avatarMark = agentAvatarHtml({ name: row.agent_name || row.agent_id, avatar_color: row.agent_avatar }, 18);
+    const avatarClasses = 'session-row-agent-icon sess-title-agent-slot' + (row.main_chat === true ? ' session-row-agent-main' : row.pinned ? ' sess-title-agent-warning' : '');
+    const avatarMark = agentAvatarHtml({ name: row.agent_name || row.agent_id, avatar_color: row.agent_avatar }, 18) + (isLive(row) ? liveRingHTML(18) : '');
     if (childCount > 0 && !row._cross) {
       const open = _expandedGroups.has(row.session_id);
       inner = '<button type="button" class="' + avatarClasses + ' sess-title-agent-toggle" data-session-id="' + _esc(row.session_id) + '" title="' + (open ? 'Collapse' : 'Expand') + ' ' + childCount + ' subagent' + (childCount === 1 ? '' : 's') + '" aria-label="' + (open ? 'Collapse' : 'Expand') + ' ' + childCount + ' subagent' + (childCount === 1 ? '' : 's') + '" aria-expanded="' + (open ? 'true' : 'false') + '">' + avatarMark + '</button>' + inner;

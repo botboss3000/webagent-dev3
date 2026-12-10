@@ -31,10 +31,10 @@
   .srow-note:hover .srow-note-text { white-space:normal; overflow:visible; }
 }
 .srow-time { flex-shrink:0; font-variant-numeric:tabular-nums; }
-/* A live run spins a ring around the agent avatar. */
-.session-row-agent-running { position:relative; }
-.session-row-agent-running::after { content:''; position:absolute; inset:-3px; border-radius:50%; pointer-events:none;
-  background:conic-gradient(var(--brand) 0deg 90deg, transparent 90deg 360deg);
-  -webkit-mask:radial-gradient(circle, transparent 62%, #000 64%); mask:radial-gradient(circle, transparent 62%, #000 64%);
-  animation:session-radial-spin .8s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .session-row-agent-running::after { animation:none; } }
+/* A live run spins the Chat options context ring around the agent avatar. */
+.session-row-agent-icon { position:relative; overflow:visible; }
+.session-live-ring { position:absolute; inset:-5px; width:calc(100% + 10px); height:calc(100% + 10px); overflow:visible; pointer-events:none; }
+.session-live-ring-circle { fill:none; stroke-width:2; stroke:var(--accent); stroke-linecap:round; }
+.session-live-ring-spin { transform-box:fill-box; transform-origin:center; animation:context-ring-spin 1.6s linear infinite; }
+@keyframes context-ring-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .session-live-ring-spin { animation:none; } }
