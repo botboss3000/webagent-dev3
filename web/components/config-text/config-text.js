@@ -1,41 +1,41 @@
 'use strict';
-// Detail stats: a compact list of "Label: value" lines, the look of a model's details. A line
+// Config text: a compact list of "Label: value" lines, the look of a model's configuration. A line
 // may be read-only, or editable: its value is underlined, and a click or Enter swaps it for a
 // field (a number box or a list) that saves on Enter or leaving it and cancels on Escape.
 // A label may carry a tooltip (the shared "?" badge).
 //
 // Usage:
-//   const stats = createDetailStats(host, {label: 'Limits'});
-//   stats.add({label: 'Model limit', value: '200,000'});
-//   stats.add({label: 'Ceiling', tip: '…', value: () => text, edit: {kind: 'number',
+//   const text = createConfigText(host, {label: 'Limits'});
+//   text.add({label: 'Model limit', value: '200,000'});
+//   text.add({label: 'Ceiling', tip: '…', value: () => text, edit: {kind: 'number',
 //     current: () => 150000 | null, placeholder: () => '200,000 (default)', onSave: async (n) => {}}});
-//   stats.add({label: 'When warm', value: () => text, edit: {kind: 'select', options: [[v, text]],
+//   text.add({label: 'When warm', value: () => text, edit: {kind: 'select', options: [[v, text]],
 //     current: () => v, onSave: async (v) => {}}});
-//   stats.refresh();   // re-reads every line's value
+//   text.refresh();   // re-reads every line's value
 //
 // A number field left blank saves `undefined` (the default). `onSave` may throw an Error whose
 // message is shown under the line.
 import { tipBadge } from '../tooltip/tooltip.js';
 
-export function createDetailStats(host, {label} = {}) {
+export function createConfigText(host, {label} = {}) {
   const list = document.createElement('div');
-  list.className = 'ds-list';
+  list.className = 'ct-list';
   if (label) list.setAttribute('aria-label', label);
   host.append(list);
   const lines = [];
 
   function add(spec) {
     const line = document.createElement('div');
-    line.className = 'ds-line';
+    line.className = 'ct-line';
     const key = document.createElement('span');
-    key.className = 'ds-k';
+    key.className = 'ct-k';
     key.textContent = spec.label + ':';
     const tip = spec.tip ? tipBadge(spec.tip) : null;
     if (tip) key.append(' ', tip);
     const value = document.createElement('span');
-    value.className = 'ds-v';
+    value.className = 'ct-v';
     const error = document.createElement('div');
-    error.className = 'ds-error';
+    error.className = 'ct-error';
     error.hidden = true;
     line.append(key, ' ', value, error);
     list.append(line);
@@ -43,15 +43,15 @@ export function createDetailStats(host, {label} = {}) {
     const show = () => { value.textContent = text(); };
     const fail = (message) => { error.textContent = message || ''; error.hidden = !message; };
     if (spec.edit && !spec.disabled) {
-      value.classList.add('ds-editable');
+      value.classList.add('ct-editable');
       value.tabIndex = 0;
       value.setAttribute('role', 'button');
       value.title = 'Click to change';
       const start = () => {
-        if (line.querySelector('.ds-field')) return;
+        if (line.querySelector('.ct-field')) return;
         fail('');
         const field = spec.edit.kind === 'select' ? document.createElement('select') : document.createElement('input');
-        field.className = 'ac-input ds-field';
+        field.className = 'ac-input ct-field';
         if (spec.edit.kind === 'select') {
           for (const [v, t] of spec.edit.options) field.append(new Option(t, v));
           field.value = spec.edit.current();

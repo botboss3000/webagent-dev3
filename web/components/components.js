@@ -51,11 +51,11 @@ export const components = [
     js: 'tooltip/tooltip.js',
   },
   {
-    id: 'detail-stats',
-    title: 'Detail stats',
-    summary: 'Compact "Label: value" lines; an underlined value is editable in place (number or list), saving on Enter or blur.',
-    css: 'detail-stats/detail-stats.css',
-    js: 'detail-stats/detail-stats.js',
+    id: 'config-text',
+    title: 'Config text',
+    summary: 'Compact "Label: value" config lines; an underlined value is editable in place (number or list), saving on Enter or blur.',
+    css: 'config-text/config-text.css',
+    js: 'config-text/config-text.js',
   },
   {
     id: 'session-menu',

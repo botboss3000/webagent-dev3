@@ -5,7 +5,7 @@
 // and its default limits.
 import {_markDrafted} from '../../../components/models/dom-utils.js';
 import {createConfigList, createNumberRow, createSelectRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
-import {createDetailStats} from '../../../components/detail-stats/detail-stats.js';
+import {createConfigText} from '../../../components/config-text/config-text.js';
 
 const MAX_TOKENS = 1000000;
 const MAX_CEILING = 10000000;
@@ -150,7 +150,7 @@ export function mountCompactionCard(host, draft, {canManage}) {
   return {refresh: () => { refresh(); tint(); }, tint};
 }
 
-/** Per-row limits as detail stats: an underlined value is editable; a blank one is the
+/** Per-row limits as config text: an underlined value is editable; a blank one is the
  * default the server computes for this model. */
 export function createRowCompaction(draft) {
   const open = new Set();
@@ -166,7 +166,7 @@ export function createRowCompaction(draft) {
     title.className = 'model-row-compaction-title';
     title.textContent = 'Context';
     section.append(title);
-    const stats = createDetailStats(section, {label: 'Context for this model'});
+    const stats = createConfigText(section, {label: 'Context for this model'});
     const current = (key) => row.compaction?.[key];
     const limits = () => model()?.limits;
     const store = async (key, next) => {

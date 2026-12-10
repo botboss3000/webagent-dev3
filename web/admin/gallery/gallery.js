@@ -12,7 +12,7 @@ import { installPress } from '../../components/press/press.js';
 import { applySurface, loadSharedStyles, resolveSurface } from '../../components/appearance/appearance.js';
 
 import { tipBadge } from '../../components/tooltip/tooltip.js';
-import { createDetailStats } from '../../components/detail-stats/detail-stats.js';
+import { createConfigText } from '../../components/config-text/config-text.js';
 const COMPONENTS_BASE = new URL('../../components/', import.meta.url);
 
 // Draws a specimen with the component's own module; one that needs the running app says so.
@@ -34,9 +34,9 @@ const SPECIMENS = {
     label.append(tipBadge('The most one call may ever hold, request and reply together.'));
     body.append(label);
   },
-  // Read-only and editable lines drawn by the detail-stats component; editing here saves nothing.
-  'detail-stats': (body) => {
-    const stats = createDetailStats(body, {label: 'Sample limits'});
+  // Read-only and editable lines drawn by the config-text component; editing here saves nothing.
+  'config-text': (body) => {
+    const stats = createConfigText(body, {label: 'Sample limits'});
     stats.add({label: 'Model limit', value: '200,000'});
     let ceiling = null;
     stats.add({label: 'Token ceiling', tip: 'Click the underlined value to change it.',

@@ -1,0 +1,17 @@
+/* Config text: muted label, bright value; an editable value is underlined. */
+.ct-list { display: flex; flex-direction: column; }
+.ct-line { font-size: 12px; line-height: 1.6; color: var(--fg-3); }
+.ct-k { color: var(--fg-3); }
+.ct-v { color: var(--fg-2); font-weight: 700; }
+.ct-editable {
+  cursor: pointer;
+  text-decoration: underline dashed var(--fg-3);
+  text-underline-offset: 3px;
+  -webkit-tap-highlight-color: transparent;
+  border-radius: 3px;
+}
+.ct-editable:hover,
+.ct-editable:focus-visible { text-decoration-style: solid; outline: none; }
+.ct-editable:active { opacity: .6; }
+.ct-field { font-size: 12px; padding: 2px 6px; min-height: 0; height: auto; width: 11em; max-width: 100%; vertical-align: baseline; }
+.ct-error { color: var(--danger, #c0392b); font-size: 11px; }
