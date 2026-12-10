@@ -389,10 +389,7 @@ that answers `needs_decision` for drift is answered by sending `finish` again wi
 `sync_decision` and `expected_sync_digest` (its reply says so in `next`); `decide`
 answers only a paused job.
 
-An orphaned draft whose claims were dropped after `orphan_release_seconds` re-takes
-them on its next edit where nothing else holds or queued them first; claims
-another task took stay with it. `reservations` reports the outcome as
-`claims_after_orphan` (`retaken`, `taken_by_others`). A checkout rebuild marks its
+A checkout rebuild marks its
 task before writing the tree and makes read-only files writable before rewriting
 them, so a press that stops partway resumes with the same `request_id`.
 
@@ -1117,11 +1114,13 @@ back, so backend recovery and a checkout the caller does not own stay with the l
 operator. `scheduler.session_reconcile` is `off` (operator-only), `own` (default) or
 `confirm`, which additionally demands a bounded host-authorization lease.
 
-Any other orphaned task, including an open one or a claim row with no work
-record, keeps its claims for `scheduler.orphan_release_seconds` (default 7200,
-range 1800–86400) after its last heartbeat; then housekeeping drops them so one
-stale holder cannot stall the queue. Its tree stays, and a later apply queues
-for the claims again. Only a completed release waiting for its commit is kept.
+Any other orphaned task keeps its claims until its owner or an administrator
+runs `take_over` (any time, no stall wait; the reply carries `warning` when the
+task had a heartbeat in the last two minutes) or `abandon`. Nothing is released
+by a timer: a waiting task's `reservations` row lists `blocked_by` (holder task,
+session, state, `idle_seconds`, `clear_with`) so whoever looks can clear it. A
+claim row with no work record can never resume and is freed at once. The retired
+`scheduler.orphan_release_seconds` is still accepted in installed configs and ignored.
 A closed task never keeps queued requests, so it cannot block other writers.
 
 ## Task registry trimming

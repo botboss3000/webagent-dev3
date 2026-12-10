@@ -100,8 +100,8 @@ class QueueRebaseTests(unittest.TestCase):
         fixed=self.apply(waiter,diff("docs/shared.md",current,edited(current,30,"both")),"rb-fixed-c")
         self.assertEqual(fixed["status"],"success");self.assertNotIn("rebased",fixed)
 
-    def test_claims_kept_after_a_refusal_drop_when_the_heartbeat_lapses(self):
-        """A dead session cannot hold refused claims forever: the orphan rules release them."""
+    def test_claims_kept_after_a_refusal_stay_when_the_heartbeat_lapses(self):
+        """No timer frees refused claims; the owner or an administrator takes over or abandons."""
         self.prepare();first=self.begin("rb-first-d");waiter=self.begin("rb-waiter-d")
         self.write(first,"docs/shared.md",edited(SHARED,30,"first"))
         expected,_=self.queued(waiter,diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter")),"rb-wait-d")
@@ -109,10 +109,10 @@ class QueueRebaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"no longer fits"):
             self.apply(waiter,diff("docs/shared.md",SHARED,edited(SHARED,30,"waiter")),"rb-wait-d",expected)
         scheduler=self.broker.scheduler;self.assertTrue(self.claims(waiter))
-        later=time.time()+scheduler.orphan_release+max(scheduler.orphan_after,1800)+60
+        kept=self.claims(waiter);later=time.time()+86400
         with patch.object(scheduler.store,"clock",lambda:later):
             scheduler.housekeeping();scheduler.housekeeping()
-        self.assertEqual(self.claims(waiter),[])
+        self.assertEqual(self.claims(waiter),kept)
 
     def test_refuses_rather_than_guesses(self):
         cases={

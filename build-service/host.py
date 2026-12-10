@@ -6744,7 +6744,7 @@ class Broker:
         if action in self.scheduler.actions:return self.scheduler.handle(args,request["trusted"],request["workspace"])
         allowed = {"action", "task_id", "summary", "expected_inputs_sha256", "sync_decision",
             "expected_sync_digest", "offset", "detail", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source"}
-        if action in ("abandon", "suspend", "reconcile"):
+        if action in ("abandon", "suspend", "reconcile", "take_over"):
             allowed |= {"task_key", "reason"}
         if set(args) - allowed:
             raise ValueError("unsupported build_work argument for action %s: %s" % (action, ", ".join(sorted(map(str, set(args) - allowed)))))
@@ -7584,7 +7584,8 @@ class Broker:
                 context.update(state=item.get("status",context["state"]),summary=item.get("summary",""))
                 result["broker_context"]=context
             return result
-        if isinstance(args.get("task_id"),str):
+        # A take_over is not liveness: its warning reads the heartbeat the other session last left.
+        if isinstance(args.get("task_id"),str)and args.get("action")!="take_over":
             with self.lock:self.scheduler.touch_task(args,trusted,workspace)
         if name in ("workspace_seed","source_review","source_patch","v3_workspace_status","v3_workspace_action") or (name=="v3_cargo_task" and "task_id" not in args):
             return self.workspace_request(name,args,trusted,workspace)
@@ -8463,7 +8464,10 @@ class Broker:
                     reason = args.get("reason")
                     if action == "take_over" and reason is None:
                         reason = "Administrator takeover"
+                    # take_over may omit reason (it defaults above); abandon and suspend must give one.
                     allowed = {"action", "task_id", "reason"} | ({"task_key"} if "task_key" in args else set())
+                    if action == "take_over" and "reason" not in args:
+                        allowed.discard("reason")
                     if (set(args) != allowed or not isinstance(reason, str)
                             or not 1 <= len(reason) <= 500):
                         raise ValueError("administrator " + action + " takes task_id and reason (optional exact task_key)")
@@ -8512,8 +8516,12 @@ class Broker:
                         raise PermissionError("Same owner or administrator authorization required")
                     if before["state"] in {"complete", "abandoned", "takeover_pending"}:
                         raise ValueError("Task is " + before["state"] + ", not reclaimable")
-                    if before["state"] != "orphaned" and not admin and not same_owner:
-                        raise ValueError("Task is " + before["state"] + "; only an orphaned task can be taken over without administrator authorization")
+                    # Takeover needs no stall wait; a heartbeat inside the last two minutes means another
+                    # session may still be working on it, so the reply warns that its next step will fail.
+                    idle = int(self.scheduler.store.clock() - before["heartbeat"])
+                    warning = None if before["state"] == "orphaned" or idle >= 120 else (
+                        "Task was active " + str(idle) + "s ago in session \"" + str(self.scheduler.session(before["id"])) +
+                        "\"; that session's next step on it will fail. Tell the user you interrupted live work.")
                     reason = reason or ("Owner recovered orphaned task" if same_owner or same_principal else "Administrator takeover")
                     if same_owner and before["state"] == "orphaned":
                         # Same owner/session: renew ownership with a fresh heartbeat.
@@ -8558,6 +8566,8 @@ class Broker:
                               "scopes": ownership.get("scopes", []), "requested": ownership.get("requested", []),
                               "workspace_path": item.get("workspace_path"), "draft_preserved": True,
                               "base_reconciliation": sync}
+                    if warning:
+                        result["warning"] = warning
                     if sync and sync.get("status") == "conflict":
                         result["available_actions"] = ["reapply_conflicts_then_finish", "abandon"]
                         result["message"] = "Ownership taken over and draft preserved, but the task base conflicts with current source. Re-apply the conflicted changes onto current source before check/finish, or abandon."

@@ -126,7 +126,7 @@ def validate(value):
  if not isinstance(names,list)or len(names)>64 or any(not isinstance(n,str)or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}",n)for n in names):raise ValueError("Invalid secret environment names")
  if policy["mode"]not in {"observe","enforce"}or type(policy["orphan_after_seconds"])is not int or not 60<=policy["orphan_after_seconds"]<=86400:raise ValueError("Invalid ownership policy")
  if type(policy.get("failure_grace_seconds",1800))is not int or not 300<=policy.get("failure_grace_seconds",1800)<=7200:raise ValueError("Invalid failed-release grace window")
- if type(policy.get("orphan_release_seconds",7200))is not int or not 1800<=policy.get("orphan_release_seconds",7200)<=86400:raise ValueError("Invalid orphan release window")
+ # orphan_release_seconds is retired (orphans keep claims until taken over or abandoned); installed configs may still carry it.
  if type(policy.get("note_ttl_seconds",86400))is not int or not 3600<=policy.get("note_ttl_seconds",86400)<=604800:raise ValueError("Invalid blocker note lifetime")
  for key,low,high in [("failed_scratch_retention_seconds",3600,30*86400),("cargo_download_retention_seconds",86400,90*86400),("registry_retention_seconds",3600,90*86400),("registry_keep_finished",0,500),("registry_high_water",100,950)]:
   if type(policy[key])is not int or not low<=policy[key]<=high:raise ValueError("Invalid task registry trim policy: "+key)

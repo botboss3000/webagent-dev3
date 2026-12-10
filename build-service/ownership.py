@@ -309,11 +309,6 @@ class Ownership:
             if any(scope_overlap(a,b)for a in scopes for b in candidates):
                 result.append({"task_id":other["id"],"label":other["label"],"state":other["state"],"scopes":other["scopes"]})
         return result
-    def free_scopes(self,task,scopes):
-        """The scopes no other task holds or queued ahead of this one; reads only, queues nothing."""
-        with self.transaction()as db:
-            value=self.get(task,db)
-            return [s for s in scopes if not self.blockers(value,[s],db)]
     def check(self,task,owner,revision,epoch,db):
         """Fence stale owners and generations before any reservation or completion mutation."""
         value=self.get(task,db)
@@ -495,12 +490,9 @@ class Ownership:
         if not isinstance(reason,str)or not 1<=len(reason)<=500:raise ValueError("Bounded reclaim reason required")
         def operation(db):
             value=self.get(task,db)
-            if value["state"]=="orphaned":
-                pass
-            elif administrator and value["state"]in {"waiting","owned"}:
-                pass
-            else:
-                raise ValueError("Task is "+value["state"]+", not reclaimable; only an orphaned task can be taken over (or an administrator may reclaim a waiting/owned task)")
+            # The caller already proved same owner or administrator; no stall wait applies.
+            if value["state"]not in {"orphaned","waiting","owned"}:
+                raise ValueError("Task is "+value["state"]+", not reclaimable")
             state="owned"if value["scopes"]or value["evidence"].get("post_deployment_release")else"waiting"
             result=self.update(db,value,owner=new_owner,state=state,epoch=value["epoch"]+1,requested=value["requested"],heartbeat=self.clock(),
                                evidence={k:v for k,v in value.get("evidence",{}).items()if k not in {"reclaimed_by","reclaimed_reason","reclaimed_administrator"}}|{"reclaimed_by":new_owner,"reclaimed_reason":reason,"reclaimed_administrator":administrator})

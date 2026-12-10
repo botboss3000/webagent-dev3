@@ -2052,35 +2052,37 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         # A reopened task reacquires its claims on the next apply.
         self.action(item["task_id"],"reopen");self.write(item,"README.md","fixed\n")
         self.assertEqual(store.get(item["key"])["state"],"owned")
-    def test_silent_orphans_release_claims_after_window(self):
+    def test_orphans_keep_claims_until_taken_over(self):
         scheduler=self.broker.scheduler;store=scheduler.store
         item=self.begin("orphan-open");self.write(item,"README.md","open\n")
         before=store.get(item["key"])
         with store.transaction()as db:store.update(db,before,state="orphaned")
-        scheduler.settle();self.assertEqual(store.get(item["key"])["scopes"],before["scopes"])
-        # A claim row whose work record is gone is released the same way.
-        self.broker.work.pop(item["key"],None)
-        with patch.object(store,"clock",return_value=store.clock()+scheduler.orphan_release+1):scheduler.settle()
+        # No timer frees them, however long the task stays silent.
+        with patch.object(store,"clock",return_value=store.clock()+30*86400):scheduler.settle()
+        self.assertEqual(store.get(item["key"])["scopes"],before["scopes"])
+        # A claim row whose work record is gone can never resume and is released at once.
+        self.broker.work.pop(item["key"],None);scheduler.settle()
         after=store.get(item["key"])
         self.assertEqual((after["state"],after["scopes"],after["epoch"]),("waiting",[],before["epoch"]+1))
-    def test_an_orphaned_draft_retakes_its_free_claims_on_the_next_edit(self):
-        scheduler=self.broker.scheduler;store=scheduler.store
-        item=self.begin("orphan-retake");self.write(item,"README.md","mine\n");self.write(item,"docs/keep.md","keep\n")
-        before=store.get(item["key"])
-        with store.transaction()as db:store.update(db,before,state="orphaned")
-        with patch.object(store,"clock",return_value=store.clock()+scheduler.orphan_release+1):scheduler.settle()
-        self.assertEqual(store.get(item["key"])["scopes"],[])
-        # Another task takes one of the dropped claims meanwhile; it is never taken back.
-        thief=self.begin("orphan-thief");self.write(thief,"README.md","theirs\n")
-        stolen=set(store.get(thief["key"])["scopes"])&set(before["scopes"])
-        self.write(item,"docs/next.md","next\n")
-        report=item["claims_after_orphan"];after=set(store.get(item["key"])["scopes"])
-        self.assertEqual(set(report["taken_by_others"]),stolen)
-        self.assertTrue(report["retaken"]);self.assertLessEqual(set(report["retaken"]),after)
-        self.assertFalse(stolen&after)
-        self.assertEqual(set(store.get(thief["key"])["scopes"])&stolen,stolen)
-        rows=self.call("build_work",{"action":"reservations","task_id":item["task_id"]})
-        self.assertEqual(rows["tasks"][0]["claims_after_orphan"],report)
+    def test_owner_takes_over_a_live_task_at_once_with_a_warning(self):
+        store=self.broker.scheduler.store
+        item=self.begin("live-takeover");self.write(item,"README.md","mine\n")
+        before=store.get(item["key"]);self.assertEqual(before["state"],"owned")
+        result=self.call("build_work",{"action":"take_over","task_id":"live-takeover","reason":"fixture takeover"})
+        self.assertTrue(result["taken_over"]);self.assertIn("active",result["warning"])
+        self.assertEqual(result["scopes"],before["scopes"]);self.assertEqual(result["epoch"],before["epoch"]+1)
+        # Silent for a while: no warning.
+        with store.transaction()as db:db.execute("UPDATE tasks SET heartbeat=? WHERE id=?",(store.clock()-600,item["key"]))
+        self.assertNotIn("warning",self.call("build_work",{"action":"take_over","task_id":"live-takeover","reason":"fixture takeover"}))
+    def test_waiting_task_names_its_blocker_and_how_to_clear_it(self):
+        holder=self.begin("blocker-holder");self.write(holder,"README.md","holder\n")
+        waiter=self.begin("blocker-waiter")
+        self.broker.scheduler.store.acquire(waiter["key"],self.broker.scheduler.store.get(waiter["key"])["owner"],
+            self.broker.scheduler.store.get(waiter["key"])["revision"],waiter["ownership_epoch"],["path:README.md"],"blocker-fixture")
+        rows=self.broker.scheduler.list(self.trusted,self.workspace,task_id="blocker-waiter")["tasks"]
+        blocked=rows[0]["blocked_by"]
+        self.assertEqual(blocked[0]["task"],"blocker-holder");self.assertIn("take_over",blocked[0]["clear_with"])
+        self.assertGreaterEqual(blocked[0]["idle_seconds"],0)
     def test_completed_release_keeps_claims_until_commit_release(self):
         item,before=self.failed(status="completed")
         with patch.object(self.broker.scheduler.store,"clock",return_value=time.time()+86400):self.broker.scheduler.settle()

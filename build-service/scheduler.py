@@ -85,7 +85,6 @@ class Scheduler:
         self.mode=policy.get("mode","observe")
         self.orphan_after=policy.get("orphan_after_seconds",300)
         self.failure_grace=policy.get("failure_grace_seconds",1800)
-        self.orphan_release=policy.get("orphan_release_seconds",7200)
         self.registry_retention=policy.get("registry_retention_seconds",604800)
         self.registry_keep=policy.get("registry_keep_finished",200)
         self.registry_high_water=policy.get("registry_high_water",800)
@@ -121,7 +120,8 @@ class Scheduler:
         """Closed tasks never keep queued requests. A failed release keeps its claims for the grace window so
         its owner can reopen, fix and resubmit; once that ends or the heartbeat lapses, every claim drops.
         Abandoned tasks keep nothing. Claims of a completed release wait for its commit and release_claims.
-        Any other orphan frees its claims after orphan_release_seconds without a heartbeat."""
+        Any other orphan keeps its claims until its owner or an administrator takes it over or abandons it;
+        only a claim row with no work record (nothing can resume it) is freed."""
         rows={r["id"]:r for r in self.store.list()if r["scopes"]or r["requested"]}
         for item in list(self.broker.work.values()):
             value=rows.get(item.get("key"))
@@ -135,17 +135,11 @@ class Scheduler:
                 job=self.broker.jobs[item["job_id"]]
                 if value["state"]=="orphaned"or self.store.clock()-job.get("finished_at",job.get("created_at",0))>self.failure_grace:
                     self.store.retire(item["key"],"Failed release "+job["job_id"][:8]+" was not reopened within the grace window")
-        # An orphan silent past orphan_release_seconds frees its claims, as does one with no work record
-        # (nothing can resume it). Its tree stays; a later apply reacquires through the queue.
-        now=self.store.clock();items={i.get("key"):i for i in self.broker.work.values()}
+        # An orphan with no work record can never resume, so its claims go at once.
+        items={i.get("key")for i in self.broker.work.values()}
         for key,value in rows.items():
-            if value["state"]!="orphaned"or now-value["heartbeat"]<=self.orphan_release:continue
-            item=items.get(key)
-            # A completed release keeps its claims for the commit's release_claims.
-            if item is not None and(not self.settled(item)or self.broker.jobs.get(item.get("job_id"),{}).get("status")=="completed"):continue
-            # The draft's next edit re-takes these where still free (reserve); never ones another task took.
-            if item is not None and value["scopes"]:item["lost_claims"]=value["scopes"];self.broker._save_work()
-            self.store.retire(key,"Orphaned task released its claims after "+str(self.orphan_release//60)+" minutes without a heartbeat")
+            if value["state"]=="orphaned"and key not in items:
+                self.store.retire(key,"Orphaned claim row has no work record")
     def trim_registry(self):
         """Hourly, or at once above the high-water mark: forget finished tasks that nothing on disk still uses.
         Both registries refuse new tasks at 1,000 rows. A task goes only when its record holds no claim, its
@@ -353,13 +347,6 @@ class Scheduler:
         """Acquire before edits; failed expansion returns concrete blockers without changing source."""
         value=self.ensure(item,trusted,workspace);self.refresh_waiter(item,value);scopes=self.components(item).scopes(paths,patch)if patch is not None else self.components(item).scopes(paths)
         self.require_clean_waiter(item,value)
-        lost=item.get("lost_claims")if value["state"]=="waiting"and not value["requested"]else None
-        if lost:
-            # An orphan release dropped this draft's claims: take back those still free, report the rest.
-            free=self.store.free_scopes(value["id"],[s for s in lost if s not in scopes])
-            item["claims_after_orphan"]={"retaken":free,"taken_by_others":sorted(set(lost)-set(free)-set(scopes))}
-            item.pop("lost_claims");self.broker._save_work()
-            scopes=sorted(set(scopes)|set(free))
         if value["state"]not in {"waiting","owned"}:
             self.store.assert_owned(value["id"],value["owner"],item["ownership_epoch"],scopes)
             return value
@@ -415,9 +402,14 @@ class Scheduler:
             if r["state"]in {"complete","abandoned"}:continue
             result.append({k:r[k]for k in ["id","label","state","revision","epoch","generation","heartbeat","created","scopes","requested"]}|{"session":self.session(r["id"]),"origin":self.origin(r["id"]),"owned_by_caller":r["owner"]==self.owner(trusted,workspace)})
         if task_id is not None:result=[r for r in result if r["label"]==task_id or r["id"]==task_id]
-        after={i.get("key"):i["claims_after_orphan"]for i in self.broker.work.values()if i.get("claims_after_orphan")}
+        # A queued task names what holds it up and how to clear it; nothing is ever released automatically.
+        full={r["id"]:r for r in rows};now=self.store.clock()
         for r in result:
-            if r["id"]in after:r["claims_after_orphan"]=after[r["id"]]
+            if r["state"]!="waiting"or not r["requested"]:continue
+            with self.store.transaction()as db:blocking=self.store.blockers(full[r["id"]],r["requested"],db)
+            r["blocked_by"]=[{"task":b["label"],"session":self.session(b["task_id"]),"state":b["state"],
+                "idle_seconds":int(now-full[b["task_id"]]["heartbeat"])if b["task_id"]in full else None,
+                "clear_with":"build_work take_over or abandon with task_id "+b["label"]}for b in blocking]
         legacy=[{"task_id":i["task_id"],"state":"legacy_review_required"}for i in self.broker.work.values()if i.get("mode")=="isolated"and i.get("status")!="abandoned"and not any(r["id"]==i["key"]for r in rows)]
         total=len(result);paged=result[offset:offset+limit]
         for r in paged:
