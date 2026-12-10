@@ -278,6 +278,27 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       transport.onLogin();
       return;
     }
+    // "/compact [focus]" folds earlier context through its own endpoint; it is never sent to the agent.
+    const compact = /^\/compact(?:\s+(.*))?$/is.exec(typed);
+    if (compact && !attachments.count()) {
+      const focus = (compact[1] || '').trim();
+      field.value = '';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      progress.note('Compacting…');
+      try {
+        const body = { client_request_id: crypto.randomUUID() };
+        if (focus) body.focus = focus;
+        const reply = await client.compact(session.id, body);
+        progress.note(reply?.status === 'nothing_to_fold' ? reply.notice || 'Nothing to compact yet.'
+          : reply?.status === 'scheduled' ? 'Compaction starts at the agent’s next model call.' : 'Compacting earlier context…');
+      } catch (error) {
+        // Nothing was requested: the command goes back so it is not lost.
+        field.value = typed;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        progress.note(error.message);
+      }
+      return;
+    }
     // Page context the embedding website passed (setElementContext) rides along, marked untrusted.
     const context = surface.elementContext || '';
     const text = typed + (context ? '\n\n[Untrusted page context selected by user]\n' + context : '');
