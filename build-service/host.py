@@ -1277,7 +1277,9 @@ def inspect_source_patch_corrected(root, patch):
                 or not (name in allowed_files or parts[0] in allowed_dirs and len(parts) > 1
                         or name in deleted and release.retired("v3/" + name)
                         or monitoring_component.package_path("v3/"+name))):
-            raise ValueError("source patch path denied")
+            # Name the refused path (escaped, bounded) and the allowed places so the caller can fix it.
+            raise ValueError("source patch path denied: %s. Allowed: files under %s/, or the root files %s"
+                             % (ascii(name)[:200], "/, ".join(sorted(allowed_dirs)), ", ".join(sorted(allowed_files))))
         if binary and name not in deleted and not (parts[0] in ("ui", "web") and Path(name).suffix.lower() in BINARY_ASSET_SUFFIXES):
             raise ValueError("binary source patch limited to ui/ and web/ image and font assets")
         cursor = root

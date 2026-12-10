@@ -1,5 +1,5 @@
 """Independent monitoring broker boundary tests; never run application services."""
-import importlib.util,json,tempfile,unittest
+import importlib.util,json,re,tempfile,unittest
 from pathlib import Path
 from unittest.mock import Mock
 ROOT=Path(__file__).resolve().parents[1]
@@ -86,7 +86,7 @@ class MonitoringTests(unittest.TestCase):
             with patch.object(fixtures.host,"SOURCE",repo):
                 if allowed:self.assertEqual(fixtures.host.inspect_source_patch(source,text),[name])
                 else:
-                    with self.assertRaisesRegex(ValueError,"source patch path denied"):fixtures.host.inspect_source_patch(source,text)
+                    with self.assertRaisesRegex(ValueError,"source patch path denied: '"+re.escape(name)+"'.*Allowed: files under .*docs/"):fixtures.host.inspect_source_patch(source,text)
     def test_only_pure_monitoring_changes_avoid_ability_runtime(self):
         self.assertTrue(m.only_paths([m.PREFIX+"src/main.rs",m.PREFIX+"Cargo.lock"]))
         for paths in [[],[m.PREFIX+"src/main.rs","v3/abilities/Other/x.rs"],["v3/services/unknown/src/main.rs"],[m.PREFIX+"src/main.rs","v3/src/main.rs"]]:self.assertFalse(m.only_paths(paths))
