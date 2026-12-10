@@ -22,7 +22,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 2. Scroll-anchor test stand-in breaks on any new browser function
 
-- **Status:** open
+- **Status:** done: the stand-in page gives safe defaults for layout functions
 - **Category:** flaky / brittle fixture
 - **Symptom:** the first `ui_test` (job `d68cb28e`) failed because
   `web/chat/core/transcript-anchor.js` started calling
@@ -82,7 +82,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 5. `file_search` refuses `regex` on a broker draft
 
-- **Status:** open
+- **Status:** done: the `file_search` skill says draft searches take a literal `query`
 - **Category:** tool refusal
 - **Symptom:** same session: `file_search` with `regex:true` and `broker_id` was refused
   ("A private-draft file_search accepts limit, path, query, plus broker_id"); the agent
@@ -135,7 +135,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 9. Missing dependency bases give a message no agent can act on
 
-- **Status:** open
+- **Status:** done: the failure names `build_work prepare_dependency_cache` and the retry
 - **Category:** notice text / blocker
 - **Symptom:** release `54b6aea3` failed before compiling: "Verified runtime dependency
   bases unavailable; run supported dependency preparation before compiling." No agent
@@ -297,7 +297,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 18. The phone drawer closes only after the whole page starts
 
-- **Status:** open
+- **Status:** done: `renderRoute()` closes the phone menu before loading the page (commit e511291f)
 - **Category:** shell render race / flaky UI test
 - **Symptom:** Task `page-search-field` (release `6017ba3cdf496ade9278c96d2aefbedee01a5945`) failed
   its full UI check `2542f988-7cde-41a9-a93c-3ed7c8839f07` and the focused rerun
@@ -472,7 +472,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 25. UI tests first run at release time
 
-- **Status:** open
+- **Status:** done: `finish` returns `advice` when `web/` files changed with no full passing `ui_test` check on the digest
 - **Category:** workflow friction
 - **Symptom:** small UI tasks went straight to `finish`, so the first UI test run was
   the release. A failure then closed the task (items 21–22) instead of failing a cheap check.

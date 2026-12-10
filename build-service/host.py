@@ -1726,6 +1726,16 @@ def ui_check_summary(result):
     for w in result.get("waived",()):log+="; waived "+w["test"]+"::"+w["name"]+" ("+w["outcome"]+"): "+w["reason"]
     return log
 
+def ui_test_advice(jobs, task_id, digest, changed):
+    """Advice for a finish that changes web/ files with no full passing ui_test check on its digest."""
+    if not any(path.startswith(WEB_SOURCE_PREFIX) for path in changed):return None
+    for job in jobs:
+        result=job.get("ui_test_result")or{}
+        if (job.get("task_id")==task_id and job.get("check_task")=="ui_test" and job.get("status")=="completed"
+                and job.get("inputs_sha256")==digest and not result.get("partial") and not result.get("probe")):return None
+    return ("No full ui_test check passed on this task's current inputs, so the release runs the UI tests first; "
+            "a UI failure then fails the release. Next time run check ui_test before finish.")
+
 class Runner:
     """Own fixed host recipes, confined snapshots, measured execution and verified publication effects."""
     def __init__(self, source=SOURCE, snapshot_helper=None, snapshot_socket=None):
@@ -8832,9 +8842,10 @@ class Broker:
                         self._start_parallel_ui(job)
                     else:
                         self._start_next()
+                    advice=ui_test_advice(list(self.jobs.values()),task_id,current,current_changed)
                     return {"task_id": task_id, "status": "closed",
                             "open_count": len(self._open_work()), "job_id": job_id,
-                            "inputs_sha256": current}
+                            "inputs_sha256": current, **({"advice": advice} if advice else {})}
                 if self.active is not None or self.active_ui is not None:
                     raise ValueError("build or deployment active; close after it finishes")
                 current, _ = context_digest(self.runner.snapshot())

@@ -96,3 +96,13 @@ class SurfaceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FinishAdviceTests(unittest.TestCase):
+    def test_finish_advises_a_ui_check_only_for_untested_web_changes(self):
+        web, done = ["v3/web/shell/shell.js"], {"task_id": "t1", "check_task": "ui_test", "status": "completed", "inputs_sha256": "d1"}
+        self.assertIn("check ui_test before finish", host.ui_test_advice([], "t1", "d1", web))
+        self.assertIsNone(host.ui_test_advice([done], "t1", "d1", web))
+        self.assertIsNotNone(host.ui_test_advice([done], "t1", "d2", web))
+        self.assertIsNotNone(host.ui_test_advice([{**done, "ui_test_result": {"partial": True}}], "t1", "d1", web))
+        self.assertIsNone(host.ui_test_advice([], "t1", "d1", ["v3/docs/x.md"]))
