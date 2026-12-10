@@ -7684,7 +7684,12 @@ class Broker:
             if name == "build_work":
                 return self.unified_build(request, args)
             if name in ("file_list", "file_read", "file_search", "file_edit", "file_write"):
-                return self.unified_files(request, trusted, workspace, args)
+                result=self.unified_files(request, trusted, workspace, args)
+                if name in ("file_edit","file_write")and isinstance(result,dict):
+                    # A write during a running check makes that check's result stale; say so now, not when it ends.
+                    running=[j["job_id"]for j in self.jobs.values()if j.get("task_id")==result.get("task_id",args.get("task_id"))and j.get("operation")=="check"and j.get("status")in {"queued","running"}]
+                    if running:result={**result,"warning":"Check "+running[0][:8]+" is still running on this task; this edit makes its result stale. Rerun the check after editing."}
+                return result
             if name == "v3_build_rebuild_checkout":
                 return self.rebuild_checkout(args, trusted, workspace)
             if name == "v3_build_adopt_release":

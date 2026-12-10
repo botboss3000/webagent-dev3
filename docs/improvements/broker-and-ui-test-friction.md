@@ -67,7 +67,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 4. A check goes stale silently when the task is edited during it
 
-- **Status:** open
+- **Status:** done 2026-12-10: the check start result says to edit nothing until it ends, the `build_work` skill states it once, and a `file_edit`/`file_write` during a running or queued check returns a `warning` naming the check.
 - **Category:** workflow waste / notice text
 - **Symptom:** in session "Mobile Swipe Navigation and URLs" (the Task Progress
   closeout-settings broker task), compile check `c380c32b` ran while the agent kept
@@ -254,7 +254,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 16. Editing a task during a running check makes the check stale
 
-- **Status:** open
+- **Status:** done 2026-12-10: the check start result says to edit nothing until it ends, the `build_work` skill states it once, and a `file_edit`/`file_write` during a running or queued check returns a `warning` naming the check.
 - **Category:** workflow friction / stale verification
 - **Symptom:** A focused UI check `79a96b96-b207-479b-9274-def991bb09a0` was invalidated
   as stale after documentation was edited while the check was running.
