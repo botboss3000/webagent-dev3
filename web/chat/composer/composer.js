@@ -21,12 +21,19 @@ const BUILT_IN = {
 };
 
 
-// What the bar and any control without its own surface block look like: a solid fill in the
-// page background colour, no border, round (the bar a pill, each button a circle), and the
-// theme's text colour (black in light, white in dark) for text and icons. The input has no fill
-// of its own, so it shows the bar behind it.
-const BAR_DEFAULT = { style: 'plain', fill: 'page', ink: 'theme' };
-const CONTROL_DEFAULT = { style: 'plain', fill: 'page', ink: 'inherit', radius_px: 'pill' };
+// What the bar and any control without its own surface block look like when config gives no
+// surface: the bar and controls share the floating tinted glass treatment; the input keeps no
+// fill of its own so it shows the bar behind it.
+const SURFACE_DEFAULT = {
+  style: 'floating',
+  fill: 'tint',
+  fill_alpha: 0.5,
+  backdrop: { blur_px: 10, saturate: 1 },
+  elevation: 4,
+  highlight: 'top',
+};
+const BAR_DEFAULT = { ...SURFACE_DEFAULT, ink: 'theme' };
+const CONTROL_DEFAULT = { ...SURFACE_DEFAULT, ink: 'inherit', radius_px: 'pill' };
 const INPUT_DEFAULT = { style: 'plain', fill: null, ink: 'inherit' };
 
 const CELLS = ['left', 'center', 'right'];

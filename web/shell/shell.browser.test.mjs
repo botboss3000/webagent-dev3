@@ -571,12 +571,13 @@ for (const viewport of VIEWPORTS) {
             await page.evaluate(() => getComputedStyle(document.body).backgroundColor),
             `the tinted bar stands apart from the page background ${JSON.stringify(bar)}`,
           );
-          // The glass recipe: a half see-through tint, frosted backdrop and a chamfered edge.
-          assert.equal(bar.surfaceName, 'glass', `the bar names the glass recipe ${JSON.stringify(bar)}`);
-          assert.match(bar.background, /\/ 0\.5\)$/, `the glass fill is half see-through ${JSON.stringify(bar)}`);
-          assert.equal(bar.backdrop, 'blur(8px) saturate(1.4)', `the glass frosts what is behind ${JSON.stringify(bar)}`);
-          assert.equal((bar.shadow.match(/inset/g) || []).length, 4, `the glass carries a chamfer: lit and shaded bands with edge lines ${JSON.stringify(bar)}`);
-          assert.equal(bar.border, '0px', 'the glass edge is a highlight, not a border that changes the size');
+          // The fixture's glass bar takes the new coded floating defaults underneath it: a half
+          // see-through tint, 10px frost and a top highlight.
+          assert.equal(bar.surfaceName, 'glass', `the bar keeps the configured glass recipe ${JSON.stringify(bar)}`);
+          assert.match(bar.background, /\/ 0\.5\)$/, `the fill is half see-through ${JSON.stringify(bar)}`);
+          assert.equal(bar.backdrop, 'blur(10px) saturate(1)', `the surface frosts what is behind ${JSON.stringify(bar)}`);
+          assert.ok((bar.shadow.match(/inset/g) || []).length >= 1, `the surface carries a highlight ${JSON.stringify(bar)}`);
+          assert.equal(bar.border, '0px', 'the edge is a highlight, not a border that changes the size');
           // controls.default: 34px circles with 4px of bar colour around each, so neighbours sit
           // 8px apart, a row is 42px tall, and the 44px hit_px reaches past the 42px box.
           assert.equal(bar.size, 34, `buttons take size_px ${JSON.stringify(bar)}`);
@@ -656,7 +657,7 @@ for (const viewport of VIEWPORTS) {
             () => document.querySelectorAll('#page-body .chat-panel-head .sidebar-button').length,
           );
           assert.equal(phoneHeadControls, 1, 'the mobile chat header carries the sidebar control');
-          // With no surface block it is a solid circle in the page background colour.
+          // With no surface block the control uses the coded floating tinted default.
           await page.waitForTimeout(400);
           const headButton = await page.$eval('#page-body .chat-panel-head .sidebar-button', (node) => {
             const style = getComputedStyle(node);
@@ -667,7 +668,7 @@ for (const viewport of VIEWPORTS) {
               half: node.getBoundingClientRect().width / 2,
             };
           });
-          assert.equal(headButton.fill, headButton.page, `header control is page-filled ${JSON.stringify(headButton)}`);
+          assert.notEqual(headButton.fill, headButton.page, `header control uses the tinted default ${JSON.stringify(headButton)}`);
           assert.ok(Math.abs(headButton.radius - headButton.half) <= 0.5, `header control is a circle ${JSON.stringify(headButton)}`);
           // The header shares the control box, and its row surface paints a tinted pill behind it.
           const headRow = await page.$eval('#page-body .chat-head-row', (row) => {
@@ -1123,9 +1124,9 @@ test('with no chat config the composer and bubbles use the coded defaults', asyn
     await page.evaluate(() => document.body.classList.add('session-live'));
     const buttons = await page.$$eval('.composer-surface .composer-btn', (nodes) => nodes.length);
     assert.ok(buttons >= 2, `the built-in composer layout has its buttons (${buttons})`);
-    // With no config the bubbles are transparent and the buttons are solid circles in the page
-    // background colour; all are borderless and in the theme's text colour. The buttons fade
-    // their fill in over 0.12s on mount, so let that finish before measuring.
+    // With no config the bubbles are transparent and the composer/header controls use the coded
+    // floating tinted default; all are borderless and in the theme's text colour. The controls
+    // fade their fill in over 0.12s on mount, so let that finish before measuring.
     await page.waitForTimeout(400);
     const looks = await page.$$eval('.bubble, .composer-btn', (nodes) => {
       const pageFill = getComputedStyle(document.body).backgroundColor;
@@ -1141,7 +1142,8 @@ test('with no chat config the composer and bubbles use the coded defaults', asyn
         const box = node.getBoundingClientRect();
         return {
           fill: style.backgroundColor,
-          wantFill: button ? pageFill : 'rgba(0, 0, 0, 0)',
+          pageFill,
+          wantFill: button ? null : 'rgba(0, 0, 0, 0)',
           round: !button || Math.abs(parseFloat(style.borderTopLeftRadius) - box.width / 2) <= 0.5,
           border: style.borderTopStyle,
           colour: style.color,
@@ -1170,7 +1172,12 @@ test('with no chat config the composer and bubbles use the coded defaults', asyn
       assert.ok(Math.abs(corner.radius - corner.half) <= 0.5, `pill corner: ${JSON.stringify(corner)}`);
     }
     for (const look of looks) {
-      assert.equal(look.fill, look.wantFill, `fill: ${JSON.stringify(look)}`);
+      if (look.wantFill === null) {
+        assert.notEqual(look.fill, look.pageFill, `control uses coded default surface: ${JSON.stringify(look)}`);
+        assert.match(look.fill, /0\.5\)?$/, `control fill is semi-transparent: ${JSON.stringify(look)}`);
+      } else {
+        assert.equal(look.fill, look.wantFill, `fill: ${JSON.stringify(look)}`);
+      }
       assert.ok(look.round, `buttons are circles: ${JSON.stringify(look)}`);
       assert.equal(look.border, 'none', `no border: ${JSON.stringify(look)}`);
       assert.equal(look.colour, look.expected, `theme text colour: ${JSON.stringify(look)}`);

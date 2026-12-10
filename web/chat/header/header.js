@@ -9,9 +9,18 @@ import { agentStylesOf, loadChatConfig } from '../../components/chat-config/chat
 import { applyControlBoxes } from '../../components/control-box/control-box.js';
 import { createControl } from '../controls/registry.js';
 
-// What a header control without its own surface block looks like: a solid circle in the page
-// background colour, no border, with the theme's text colour (black in light, white in dark).
-const CONTROL_DEFAULT = { style: 'plain', fill: 'page', ink: 'theme', radius_px: 'pill' };
+// What a header control without its own surface block looks like: the shared floating tinted
+// glass treatment, with the theme's text colour.
+const CONTROL_DEFAULT = {
+  style: 'floating',
+  fill: 'tint',
+  fill_alpha: 0.5,
+  backdrop: { blur_px: 10, saturate: 1 },
+  elevation: 4,
+  highlight: 'top',
+  ink: 'theme',
+  radius_px: 'pill',
+};
 
 const ROWS = 3;
 const CELLS = ['left', 'center', 'right'];

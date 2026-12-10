@@ -3,7 +3,28 @@
   "version": 1,
   "components": { "header": ["controls"] },
   "common": {
-    "controls": {},
+    "controls": {
+      "sidebar": {
+        "surface": {
+          "style": "floating",
+          "fill": "tint",
+          "fill_alpha": 0.5,
+          "backdrop": { "blur_px": 10, "saturate": 1 },
+          "elevation": 4,
+          "highlight": "top"
+        }
+      },
+      "session-title": {
+        "surface": {
+          "style": "floating",
+          "fill": "tint",
+          "fill_alpha": 0.5,
+          "backdrop": { "blur_px": 10, "saturate": 1 },
+          "elevation": 4,
+          "highlight": "top"
+        }
+      }
+    },
     "rows": [
       { "left": [], "center": [], "right": ["session-title"] },
       { "left": [], "center": [], "right": [] },
