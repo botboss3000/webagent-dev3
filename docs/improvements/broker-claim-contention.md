@@ -188,4 +188,47 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
   reservation/note visibility; keep the queued-patch fit/reapply semantics unchanged.
   Do not auto-delete human coordination notes without an audit trail.
 
+## 9. Queued edit superseded by later task writes; wait ends at 2-hour timeout, not on grant
+
+- **Status:** open
+- **Category:** missing/late wake, workflow friction, misleading coordination
+- **Symptom:** a task queued behind a claim conflict kept its `wait` running to the
+  2-hour `still_queued` notice even though the blocking claim was later free. The
+  queued edit was not applied by the broker. A board note on the task said the blocker
+  was "releasing now" while the wait still ran to timeout.
+- **Evidence:** 2026-12-10, this session (task `live-ring-session-avatars`,
+  `4bd52655…`). Queue 1: `file_edit` for `web/chat/session/shelf.js` refused
+  (`ownership_conflict`) behind `shelf-swipe-actions-components`; `wait`
+  (`bg_b8bb2aea…`) returned. Wake received: board note "releasing now" and later a
+  2-hour `still_queued` notice; no `claims_granted`. After the block cleared the edit
+  was re-sent and applied. Queue 2: `file_edit` for
+  `web/pages/sessions/js/sessions-page.js` refused behind orphaned
+  `agent-avatar-colour`; waits (`bg_4561bb…`, `bg_599da8…`, `bg_c3fbca…`) ended with
+  2-hour `still_queued`. Later, after reserve succeeded (`acquired: true`, rev 27),
+  a `claims_granted` notice reported the broker applied the queued edit (digest became
+  `13e509b8…`). During both waits the task made other writes (docs/CSS/test/retries),
+  so `workspace_inputs_sha256` advanced and earlier stale edit attempts were refused.
+- **Root cause (unverified):** the held queued patch is tied to the refused request's
+  digest/context; later task writes can supersede it, leaving the wait with nothing to
+  apply. The `claims_granted` wake may be suppressed or missed when the queued patch is
+  no longer the active one, so only the 2-hour timeout fires. Board-note "releasing
+  now" is not tied to actual claim release.
+- **Code locations:** queued patch storage/application and wait wake logic in
+  `build-service/` (unverified); wait/conflict result text in
+  `abilities/codebase_admin/skills/build_work/SKILL.md`.
+- **Proposed fix:** when a claim becomes grantable, wake the waiter immediately with
+  one of: `claims_granted` + patch applied, `claims_granted` + patch superseded (name
+  the file and current digest), or `claims_granted` + patch no longer fits (name
+  conflicting lines). Never let a superseded queued edit fall through to only the
+  2-hour timeout. When task writes supersede the held patch, emit a notice at write
+  time. Distinguish board-note state from broker claim state in notices.
+- **Acceptance:** a queued edit whose blocker releases wakes within a minute; if the
+  queued patch was superseded by later task writes, the notice says "superseded, resend
+  with digest X" rather than timing out after 2 hours. A "releasing now" note does not
+  substitute for a claims-granted notice.
+- **Release lane:** broker (`host_admin broker_install`, then `finish`); skill text if
+  guidance changes.
+- **Pitfalls:** do not auto-apply a superseded patch against a newer digest; preserve
+  the rule that only the newest refused edit is kept.
+
 Back to the [improvements README](README.md).
