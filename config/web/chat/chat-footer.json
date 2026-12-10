@@ -4,7 +4,7 @@
   "common": {
     "surface": {
       "style": "flat",
-      "fill": "tint",
+      "fill": {"light": "#ffffff", "dark": "tint"},
       "fill_alpha": null,
       "backdrop": null,
       "highlight": null,
