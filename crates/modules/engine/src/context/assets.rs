@@ -310,7 +310,7 @@ impl<
             });
         }
         // Another session's Main Notes changes join the history as tool-call rows, once each,
-        // where they stay (and stay cached); a fold keeps them ahead of its block.
+        // where they stay (and stay cached); a fold keeps them after its block.
         let mut rows = Vec::new();
         // Each update reads as a main_notes_read of the changes since the version before it.
         for (version, text) in updates {

@@ -21,8 +21,8 @@ up to the first byte that changed.
 Four events reshape the request:
 
 - **Fold** (built): summarizes history after the newest block into a new block and
-  keeps that range's retained rows just ahead of it. Nothing before the new rows
-  changes.
+  keeps that range's loaded skills just ahead of it and one trailing group (mode,
+  Main Notes and task list changes) after it. Nothing before the new rows changes.
 - **Merge** (built): once the blocks together pass `merge_tokens`, folds the oldest
   blocks and their rows into one block; their skills and notes go into the
   instructions.
@@ -82,8 +82,8 @@ growth once, including provider-specific representation.
 Synthetic instructions are a model-call projection. They never enter durable
 chat history or the history summarized by compaction. Compaction and Undo reset
 layout metadata while keeping selectors and receipts. A fold does not change the
-instructions: the skills, Main Notes changes and mode it keeps stay in the history
-ahead of its new block (see **Compaction layout and cache reuse**). Unload is
+instructions: the skills it keeps stay in the history ahead of its new block, and the
+Main Notes changes, task list changes and mode it keeps follow the block (see **Compaction layout and cache reuse**). Unload is
 revision-fenced; stale saves or retries cannot resurrect a removed selector.
 
 Stable unchanged bytes and ordering can preserve a provider's reusable prefix.
@@ -153,7 +153,7 @@ its admin setting descriptors still use bytes for those four sizes (open follow-
 **Context panel (built).** Each call's stored size report also carries the request's layout,
 content-free: `instruction_parts` (prompt, ability guidance, skills, Main Notes, task list,
 skill menu, in order, from the projection) and `history_layout` (each summary block, the rows a
-fold kept ahead of it and the verbatim tail, with loaded skills, notes and mode rows marked;
+fold kept around it (skills ahead, the trailing group after) and the verbatim tail, with loaded skills, notes and mode rows marked;
 built from the accounting's cached item sizes). `context_controls` holds the call's
 `trigger_tokens`, `tail_tokens`, `ceiling_tokens` (the fold point), `merge_tokens`,
 `min_fold_tokens`, `summary_tokens`, `summarizer`, `output_reserve_tokens`, the measured
@@ -200,20 +200,31 @@ so compaction keeps everything before its newest summary block byte-identical.
 Agreed design, 2026-11-19; status per part below.
 
 A request reads: tool definitions, instructions (base, skills, Main Notes
-snapshot), then history: R1, B1, R2, B2, ... and the verbatim tail. Bn is a
-summary block; Rn is the retained rows its fold kept ahead of it, as the original
-tool-call exchanges.
+snapshot), then history: S1, B1, S2, B2, ..., Bn, K, and the verbatim tail. Bn is a
+summary block; Sn is the skills its fold kept ahead of it, as the original tool-call
+exchanges; K is the one trailing group after the newest block (latest mode, combined
+Main Notes changes, combined task list changes).
 
-**Fold (built, commit 4802868).** Fold n summarizes the history after the last
-block and keeps, just ahead of its new block: each `load_skill` exchange still
-carrying its text (a skill whose text is in the history stays out of the
-instructions); the latest `set_execution_mode` exchange unless the tail has a
+**Trailing group (built, 2026-12-10).** Mode, Main Notes and task list change often, so
+they are not left between blocks: each fold's range starts with the previous K, and the
+fold puts its new block where K was and a recombined K after it (an earlier combined row
+contributes its changes without its heading). The request changes from the old K onward,
+a few hundred tokens, as it changed from the new rows onward before; and the history holds
+one row per kind instead of one per fold. Skills rarely change, so they stay ahead of the
+block they were folded with.
+
+**Fold (built, commit 4802868; placement changed 2026-12-10).** Fold n summarizes the
+history after the last block and keeps, just ahead of its new block, each `load_skill`
+exchange still carrying its text (a skill whose text is in the history stays out of the
+instructions); and after the block, as K: the latest `set_execution_mode` exchange unless the tail has a
 newer one; and every Main Notes change from the summarized range and the verbatim
 tail (the server's `main_notes_read-…` rows and the session's own
-`main_notes_write` results) combined into one `main_notes_read` exchange. Skills
+`main_notes_write` results) combined into one `main_notes_read` exchange, and every task
+list change combined into one `task_list_read` exchange. Skills
 loaded in the tail stay where they were loaded. Summaries leave all of these out.
 `summary_blocks` and `leading_blocks` in context-contracts compaction find the
-blocks through the rows kept ahead of them, for the planner, the external plan
+blocks through the skill rows kept ahead of them (K is history after the newest
+block), for the planner, the external plan
 validator, the merge cut and the fork summary wording.
 
 **Merge (built).** Once the blocks together pass `merge_tokens`, the oldest are
@@ -253,7 +264,7 @@ session's write arrives as a server-added `main_notes_read-<id>` row with the
 diff for that notes version; this session's own write is its `main_notes_write`
 result, with the entry's line before and after. A fold combines every change in
 the summarized range and in the verbatim tail, oldest first, into one
-`main_notes_read` exchange placed with the fold's other retained rows, and drops
+`main_notes_read` exchange in the trailing group after its block, and drops
 them from the tail. A merge or major reorder drops the diffs and rebuilds the
 snapshot from the current notes.
 
@@ -292,16 +303,17 @@ change the cache estimate reports at the end of each call.
 | --- | --- | --- | --- |
 | Start | T | base, notes v12 | mode, user message |
 | Skill and notes changes | T | base, notes v12 | mode, user, **load_skill A, notes diff v13, own write v14, more turns** |
-| Fold 1 | T | base, notes v12 | **R1 (skill A, mode, notes v13-v14), B1, tail** |
-| Fold 2 | T | base, notes v12 | R1, B1, **R2 (skill B, mode, notes v15), B2, tail** |
-| Fold 3 | T | base, notes v12 | R1, B1, R2, B2, **R3, B3, tail** |
-| Merge | T | base, **skill A, notes v16** | **M (B1 and R1), R2, B2, R3, B3, tail** |
+| Fold 1 | T | base, notes v12 | **S1 (skill A), B1, K (mode, notes v13-v14), tail** |
+| Fold 2 | T | base, notes v12 | S1, B1, **S2 (skill B), B2, K (mode, notes v13-v15), tail** |
+| Fold 3 | T | base, notes v12 | S1, B1, S2, B2, **B3, K, tail** |
+| Merge | T | base, **skill A, notes v16** | **M (B1 and S1), S2, B2, B3, K, tail** |
 | Major reorder | **T** | **base, skills A and B, notes v17, mode** | **M, B2, B3, tail** |
 
 Measured on 2026-11-19 (session 588ba58a): after fold 1 the first change was
 history entry 0, with all 240,568 bytes of tools and instructions reused (63,488
 tokens cached by the provider); after fold 2 the first change was entry 5, right
-after R1 and B1 (252,932 bytes, 66,176 tokens).
+after R1 and B1 (252,932 bytes, 66,176 tokens). (Measured with the earlier layout, which
+kept mode and notes rows ahead of each block.)
 
 **Major reorder (built, commits 4b118d5, f9b7c50).** Triggered when the running model's
 cache is lost (idle past its cache timeout since its last call, or another model made the
@@ -509,8 +521,8 @@ endpoints and bridges give the next step's tool calls a message of their own ins
 joining them to it: the history already sent stays unchanged. Details: docs/task-progress.md.
 
 **Compaction.** A fold keeps every task list change from its range and the verbatim tail
-(agent writes and user-edit rows) as one combined `task_list_read` exchange among its
-retained rows, after the Main Notes one; summaries leave them out. A merge or major reorder
+(agent writes and user-edit rows), the previous trailing group's included, as one combined
+`task_list_read` exchange in the trailing group after its block, after the Main Notes one; summaries leave them out. A merge or major reorder
 drops them and rebuilds the snapshot. With the Model page's **Fold boundary** set to tasks
 (`compaction_thresholds.fold_tasks_retained`, 0 to 9; absent is the verbatim limit), a task
 starting (its first step begins) folds, in the background, the task `retained + 1` behind it

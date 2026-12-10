@@ -124,7 +124,7 @@ pub(crate) async fn guidance_store(
 /// use the notes, then the whole notes, pinned until `basis` changes at a rewind or block
 /// merge) and the updates this session has not received yet, one diff per later notes
 /// version another session wrote. The caller adds each update to the session's history,
-/// where it stays (and stays cached); a fold keeps it ahead of its new summary block.
+/// where it stays (and stays cached); a fold keeps it in the trailing group after its new summary block.
 pub(crate) async fn notes_context_store(
     store: &Store,
     agent: &str,

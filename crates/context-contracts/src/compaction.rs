@@ -492,8 +492,8 @@ fn is_summary(item: &Value, config: &Config) -> bool {
         })
 }
 
-/// Tool calls a fold keeps ahead of its new block instead of summarizing: loaded skills,
-/// Main Notes and task list changes and the execution mode.
+/// Tool calls a fold keeps instead of summarizing: loaded skills (ahead of its new block),
+/// and Main Notes and task list changes and the execution mode (after it).
 fn is_retained_call(item: &Value) -> bool {
     item["type"] == "function_call"
         && matches!(
@@ -510,7 +510,9 @@ fn is_retained_call(item: &Value) -> bool {
 }
 
 /// Indices of the summary blocks at the start of history. Each block may follow the
-/// retained rows its fold kept ahead of it, so the start reads: rows, block, rows, block.
+/// skills its fold kept ahead of it, and the newest is followed by the one trailing group of
+/// mode, Main Notes and task list rows, so the start reads: skills, block, skills, block,
+/// trailing rows.
 pub fn summary_blocks(input: &[Value], config: &Config) -> Vec<usize> {
     let mut retained = HashSet::new();
     let mut blocks = Vec::new();
@@ -529,8 +531,9 @@ pub fn summary_blocks(input: &[Value], config: &Config) -> Vec<usize> {
 }
 
 /// Where the history after the summary blocks starts: everything before it (the blocks and
-/// the rows kept ahead of each) stays byte-identical across folds, so a provider's cached
-/// prefix stays valid.
+/// the skills kept ahead of each) stays byte-identical across folds, so a provider's cached
+/// prefix stays valid. The trailing group after the newest block is part of the history
+/// after it: the next fold recombines it with its own changes after its new block.
 pub fn leading_blocks(input: &[Value], config: &Config) -> usize {
     summary_blocks(input, config)
         .last()
@@ -1280,18 +1283,20 @@ pub fn apply_summary(input: &[Value], plan: &Plan, summary: &str) -> Result<Vec<
         (_, Boundary::CompletedToolExchange) => &plan.config.active_summary_prefix,
     };
     // COMPACTION BLOCKS: everything before the new block stays byte-identical. A fold keeps
-    // the summarized range's retained rows just ahead of its block and the rest of the tail
-    // verbatim for the loop to save; a merge leaves skills and notes to the prompt.
+    // the summarized range's skills just ahead of its block, then one trailing group (mode,
+    // Main Notes, task list) after it, then the rest of the tail verbatim for the loop to
+    // save; a merge leaves skills and notes to the prompt.
     result.extend_from_slice(&input[..plan.first]);
     let block = json!({"role":"user","content":format!("{prefix}{summary}")});
     match plan.kind {
         PlanKind::Fold => {
-            let (kept, tail) = retained_rows(
+            let (ahead, kept, tail) = retained_rows(
                 &input[plan.first..plan.drop_until],
                 &input[plan.drop_until..],
             );
-            result.extend(kept);
+            result.extend(ahead);
             result.push(block);
+            result.extend(kept);
             result.extend(tail);
         }
         PlanKind::Merge => {
@@ -1356,6 +1361,9 @@ fn is_tasks_change(call: &Value) -> bool {
             && call_id(call).is_some_and(|id| id.starts_with("task_list_read-"))
 }
 
+/// Marks the read exchanges a fold combined from earlier changes.
+const COMBINED: &str = "combined at compaction";
+
 /// Every change of one kind from a fold's range and tail combined into one `name` read
 /// exchange under `heading`, oldest first; `own` names the agent's own write tool.
 fn combined_changes(
@@ -1375,6 +1383,13 @@ fn combined_changes(
                 .map_or_else(|| output["output"].to_string(), str::to_owned);
             if call["name"] == own {
                 format!("This session wrote: {body}")
+            } else if call["arguments"]
+                .as_str()
+                .is_some_and(|a| a.contains(COMBINED))
+            {
+                // An earlier fold's combined row: keep its changes, not its heading.
+                body.split_once("\n\n")
+                    .map_or(body.clone(), |(_, rest)| rest.to_owned())
             } else {
                 body
             }
@@ -1383,26 +1398,28 @@ fn combined_changes(
         .join("\n\n");
     let text = format!("{heading}\n\n{text}");
     let id = format!("{name}-{}", &hex::encode(Sha256::digest(&text))[..16]);
-    let arguments = json!({"changed_by":"combined at compaction"}).to_string();
+    let arguments = json!({"changed_by":COMBINED}).to_string();
     Some([
         json!({"type":"function_call","call_id":id,"name":name,"arguments":arguments}),
         json!({"type":"function_call_output","call_id":id,"output":text}),
     ])
 }
 
-/// The rows a fold keeps ahead of its new block, and the tail without the ones it moved:
-/// each `load_skill` exchange still carrying its text (so the skill stays out of the
-/// prompt), the latest mode change unless the tail shows a newer one, and every Main Notes
-/// change and every task list change from the range and the tail, each kind combined into
-/// one read exchange.
-fn retained_rows(range: &[Value], tail: &[Value]) -> (Vec<Value>, Vec<Value>) {
+/// The rows a fold keeps, and the tail without the ones it moved. Ahead of its new block:
+/// each `load_skill` exchange still carrying its text (so the skill stays out of the prompt;
+/// skills rarely change, so they stay put). After it, as one trailing group that each fold
+/// replaces: the latest mode change unless the tail shows a newer one, and every Main Notes
+/// change and every task list change from the range (the previous trailing group included)
+/// and the tail, each kind combined into one read exchange.
+fn retained_rows(range: &[Value], tail: &[Value]) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
     let in_range = exchanges(range);
-    let mut kept = Vec::new();
+    let mut ahead = Vec::new();
     for (call, output) in &in_range {
         if call["name"] == "load_skill" && skill_loaded(output) {
-            kept.extend([(*call).clone(), (*output).clone()]);
+            ahead.extend([(*call).clone(), (*output).clone()]);
         }
     }
+    let mut kept = Vec::new();
     let in_tail = exchanges(tail);
     if !in_tail
         .iter()
@@ -1455,7 +1472,7 @@ fn retained_rows(range: &[Value], tail: &[Value]) -> (Vec<Value>, Vec<Value>) {
     {
         kept.extend(exchange);
     }
-    (kept, tail)
+    (ahead, kept, tail)
 }
 
 /// Major reorder, once the provider cache is gone (idle past the cache timeout, or changed
@@ -1776,10 +1793,12 @@ mod tests {
         assert!(super::plan_until(&input, 4, &small).unwrap().is_none());
     }
 
-    /// A fold keeps loaded skills, the latest mode and one combined Main Notes change ahead
-    /// of its block; the next fold leaves all of that and the first block byte-identical.
+    /// A fold keeps loaded skills ahead of its block and one trailing group (latest mode, one
+    /// combined Main Notes change) after it; the next fold leaves the first block and its
+    /// skills byte-identical and replaces the trailing group with a recombined one after its
+    /// own block.
     #[test]
-    fn folds_keep_retained_rows_ahead_of_each_block() {
+    fn folds_keep_skills_ahead_and_one_trailing_group_after_the_newest_block() {
         let config = requested_config();
         let skill = json!({"status":"success","output":{"status":"loaded","text":"SKILL"}});
         let pair = |id: &str, name: &str, output: String| {
@@ -1805,24 +1824,37 @@ mod tests {
         let once = super::apply_summary(&input, &plan, "first task done").unwrap();
         let names: Vec<_> = once.iter().map(|item| item["name"].clone()).collect();
         assert_eq!(&once[..2], &input[1..3]);
-        assert_eq!(once[3]["output"], "new");
-        assert!(once[5]["output"]
+        assert!(super::is_summary(&once[2], &config));
+        assert_eq!(once[4]["output"], "new");
+        assert!(once[6]["output"]
             .as_str()
             .unwrap()
             .contains("other: +a\n\nThis session wrote: own: +b"));
-        assert!(super::is_summary(&once[6], &config) && once[7] == input[11]);
+        assert_eq!(once[7], input[11]);
         assert_eq!(names.iter().filter(|n| *n == "main_notes_write").count(), 0);
-        assert_eq!(super::leading_blocks(&once, &config), 7);
+        assert_eq!(super::leading_blocks(&once, &config), 3);
         let mut more = once.clone();
         more.push(turn(&"third task ".repeat(30)));
         more.extend(pair("s2", "load_skill", skill.to_string()));
         more.push(turn("fourth task"));
         let plan = super::plan_until(&more, 11, &config).unwrap().unwrap();
-        assert_eq!(plan.first, 7);
+        assert_eq!(plan.first, 3);
         let twice = super::apply_summary(&more, &plan, "third task done").unwrap();
-        assert_eq!(&twice[..7], &once[..7]);
-        assert_eq!(twice[8]["call_id"], "s2");
-        assert_eq!(super::summary_blocks(&twice, &config), vec![6, 9]);
+        assert_eq!(&twice[..3], &once[..3]);
+        assert_eq!(twice[3]["call_id"], "s2");
+        assert_eq!(super::summary_blocks(&twice, &config), vec![2, 5]);
+        assert_eq!(twice[7]["output"], "new");
+        let notes = twice[9]["output"].as_str().unwrap();
+        assert_eq!(
+            notes.matches("Main Notes changes after").count(),
+            1,
+            "{notes}"
+        );
+        assert!(
+            notes.contains("other: +a\n\nThis session wrote: own: +b"),
+            "{notes}"
+        );
+        assert_eq!(twice[10], more[11]);
     }
 
     /// Task mode folds a finished task once the task after it starts, cutting at the first
@@ -1910,7 +1942,7 @@ mod tests {
     }
 
     /// A fold combines the session's task list changes from its range and the tail into one
-    /// `task_list_read` exchange ahead of its block, after the Main Notes one.
+    /// `task_list_read` exchange after its block, after the Main Notes one.
     #[test]
     fn folds_combine_task_list_changes() {
         let config = requested_config();
@@ -1932,21 +1964,21 @@ mod tests {
         ));
         let plan = super::plan_until(&input, 7, &config).unwrap().unwrap();
         let once = super::apply_summary(&input, &plan, "first task done").unwrap();
-        assert_eq!(once[0]["name"], "main_notes_read");
-        assert_eq!(once[2]["name"], "task_list_read");
-        assert!(once[2]["call_id"]
+        assert!(super::is_summary(&once[0], &config));
+        assert_eq!(once[1]["name"], "main_notes_read");
+        assert_eq!(once[3]["name"], "task_list_read");
+        assert!(once[3]["call_id"]
             .as_str()
             .unwrap()
             .starts_with("task_list_read-"));
         assert_eq!(
-            once[3]["output"],
+            once[4]["output"],
             "Task list changes after the list in the instructions, oldest first:\n\n\
              This session wrote: s1 added: Work\n\ns1.2 added by the user"
         );
-        assert!(super::is_summary(&once[4], &config));
         assert!(!once[5..].iter().any(|item| super::call_id(item)
-            .is_some_and(|id| id.starts_with("task_list_read-") && id != once[2]["call_id"])));
-        assert_eq!(super::leading_blocks(&once, &config), 5);
+            .is_some_and(|id| id.starts_with("task_list_read-") && id != once[3]["call_id"])));
+        assert_eq!(super::leading_blocks(&once, &config), 1);
     }
 
     /// An ability-page diff (`updated`) is kept ahead of a block like a loaded skill.

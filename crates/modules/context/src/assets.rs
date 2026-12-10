@@ -255,7 +255,7 @@ pub fn history_basis(session: &Value) -> String {
     ]))
 }
 /// The identity of the session's Main Notes snapshot. An ordinary fold keeps the notes
-/// changes in the history ahead of its new block, so only a rewind or a block merge (which
+/// changes in the history after its new block, so only a rewind or a block merge (which
 /// rewrites the start of the history anyway) rebuilds the snapshot.
 pub fn notes_basis(session: &Value) -> String {
     crate::digest(&json!([
