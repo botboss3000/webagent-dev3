@@ -77,7 +77,7 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
 
 ## 5. Blocker board is unused
 
-- **Status:** open
+- **Status:** resolved 2026-12-09 (broker task `wait-notes`): one automatic note per waiting task on each blocker, `note_with` in refusals, `waiting_behind` in `reservations`
 - **Category:** workflow friction
 - **Symptom:** no note was posted during the session; neither refusal mentions `note`,
   and the skill presents the board as optional. The holders of `module:workspace` had

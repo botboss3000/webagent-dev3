@@ -705,6 +705,21 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.broker.scheduler.board=fixtures.host.scheduler_module.BoardClient(self.root/"board.sock",call=lambda request:module.handle(board,"broker",request))
         return module,board
 
+    def test_queued_task_tells_its_blocker_once_and_counts_as_waiting(self):
+        """A refused edit posts one automatic note on the holder's board and shows in its waiting count."""
+        _,board=self.board()
+        holder=self.begin("wait-holder");self.write(holder,"README.md","held\n")
+        waiter=self.begin("wait-waiter")
+        for _ in range(2):
+            with self.assertRaises(fixtures.host.scheduler_module.Conflict)as refused:self.write(waiter,"README.md","mine\n")
+        blocker=refused.exception.details["blockers"][0]
+        self.assertEqual(blocker["note_with"]["target_task_id"],holder["task_id"])
+        notes=board.list({"task":holder["task_id"]})["notes"]
+        self.assertEqual(len(notes),1);self.assertEqual(notes[0]["from_task"],waiter["task_id"])
+        self.assertIn("path:README.md",notes[0]["text"])
+        rows=self.call("build_work",{"action":"reservations","task_id":holder["task_id"]})["tasks"]
+        self.assertEqual(rows[0]["waiting_behind"],1)
+
     def test_blocker_board_notes_cross_tasks_and_archive_when_the_task_ends(self):
         """Any operator posts on any open task from their own task; the broker vouches for it, and the
         note is archived when that task ends."""

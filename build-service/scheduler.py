@@ -73,7 +73,7 @@ class Conflict(ValueError):
     """Preserve machine-readable blockers through the broker transport."""
     def __init__(self,details):
         """Preserve bounded structured blockers through the broker error transport."""
-        self.details={"kind":"ownership_conflict","next_step":"The request is queued and the task keeps its draft and claims. Call wait with no job_id to be told when the claims are granted, then repeat this call; note the blocking task if you need it to give way.",**details};super().__init__(ownership.canonical(self.details))
+        self.details={"kind":"ownership_conflict","next_step":"The request is queued and the task keeps its draft and claims. Call wait with no job_id to be told when the claims are granted, then repeat this call; the blocking task has been told on its board; send it your own note (blockers[].note_with) if you need it to give way.",**details};super().__init__(ownership.canonical(self.details))
 ARGUMENT_HINTS={"recover":"recover takes task_id, expected_revision and expected_epoch (from reservations); take_over with task_id needs neither"}
 def unsupported_arguments(action,extra):
     """Name what was refused and, where known, what the action takes."""
@@ -360,9 +360,24 @@ class Scheduler:
         revision=value["revision"]if expected is None else expected
         token=request or"reserve-"+hashlib.sha256(ownership.canonical([value["id"],revision,scopes]).encode()).hexdigest()[:48]
         result=self.store.acquire(value["id"],value["owner"],revision,item["ownership_epoch"],scopes,token)
-        if not result["acquired"]:raise Conflict({**result,"blockers":[{**b,"session":self.session(b["task_id"]),"origin":self.origin(b["task_id"])}for b in result["blockers"]]})
+        if not result["acquired"]:
+            blockers=[{**b,"session":self.session(b["task_id"]),"origin":self.origin(b["task_id"]),
+                       "note_with":{"action":"note","task_id":item["task_id"],"target_task_id":b["label"],"reason":"..."}}for b in result["blockers"]]
+            self.announce_wait(item,blockers,result["task"]["requested"]);raise Conflict({**result,"blockers":blockers})
         self.mark_waiter_refresh(item,value,result["task"])
         return result["task"]
+    WAIT_NOTE="Automatic: task {waiter} (session \"{session}\") is queued behind this task for {scopes}. Finish normally if you are close; otherwise release or hand over what it needs."
+    def announce_wait(self,item,blockers,wanted):
+        """Tell each blocking task once, on its board, that this task queues behind it; a board outage never fails the request."""
+        prefix="Automatic: task "+item["task_id"]+" "
+        for b in blockers:
+            try:
+                current=self.board.notes(b["label"],200)
+                if current is None or any(n.get("from_task")==item["task_id"]and n.get("text","").startswith(prefix)for n in current.get("notes",[])):continue
+                scopes=", ".join(([x for x in wanted if x in b.get("scopes",[])]or wanted)[:6])or"its claims"
+                self.board.call({"action":"post","author":self.author(item),"verified":True,"to_task":b["label"],"from_task":item["task_id"],
+                                 "session":self.session(item["key"]),"text":self.WAIT_NOTE.format(waiter=item["task_id"],session=self.session(item["key"]),scopes=scopes)[:1000]})
+            except Exception:pass  # noqa: BLE001 - advice only; the queued request stands
     def guard(self,item,trusted,workspace,paths,request,patch=None):
         """Enforced writes require ownership; observe mode records no implicit conflicting claims."""
         if self.mode!="enforce":return
@@ -409,7 +424,13 @@ class Scheduler:
         if task_id is not None:result=[r for r in result if r["label"]==task_id or r["id"]==task_id]
         # A queued task names what holds it up and how to clear it; nothing is ever released automatically.
         full={r["id"]:r for r in rows};now=self.store.clock()
+        behind={}
+        for w in rows:
+            if w["state"]!="waiting"or not w["requested"]:continue
+            with self.store.transaction()as db:
+                for b in self.store.blockers(w,w["requested"],db):behind[b["task_id"]]=behind.get(b["task_id"],0)+1
         for r in result:
+            if behind.get(r["id"]):r["waiting_behind"]=behind[r["id"]]
             if r["state"]!="waiting"or not r["requested"]:continue
             with self.store.transaction()as db:blocking=self.store.blockers(full[r["id"]],r["requested"],db)
             r["blocked_by"]=[{"task":b["label"],"session":self.session(b["task_id"]),"state":b["state"],

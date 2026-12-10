@@ -191,11 +191,11 @@ class QueueRebaseTests(unittest.TestCase):
         fit=waiter["queued_patch"]["fit"]
         self.assertEqual((fit["fits"],sorted(fit["reasons"])),(False,["docs/shared.md"]))
         self.assertTrue(later["queued_patch"]["fit"]["fits"])
-        notes=self.broker.scheduler.board.notes("rb-waiter-n")["notes"]
+        notes=self.broker.scheduler.board.notes("rb-waiter-n")["notes"];notes=[n for n in notes if not n["text"].startswith("Automatic: task ")]
         self.assertEqual(len(notes),1);self.assertIn("docs/shared.md",notes[0]["text"]);self.assertIn("keeps your place",notes[0]["text"])
         self.assertEqual(self.broker.scheduler.board.notes("rb-later-n")["notes"],[])
         self.broker.queued_patch_fits()  # Once per release: no second note.
-        self.assertEqual(len(self.broker.scheduler.board.notes("rb-waiter-n")["notes"]),1)
+        self.assertEqual(len([n for n in self.broker.scheduler.board.notes("rb-waiter-n")["notes"]if not n["text"].startswith("Automatic: task ")]),1)
         # Releasing task's preflight names the waiting tasks it will move.
         published=edited(SHARED,30,"first")
         replacement=diff("docs/shared.md",published,edited(published,30,"first and waiter"))
