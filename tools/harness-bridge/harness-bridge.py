@@ -405,6 +405,16 @@ def note_limits(provider, windows=None, status=None, detail=None, key=None):
                        **({"detail": detail[:260]} if detail else {}), "updated": int(time.time())}
 
 
+def clear_failed_limit(key):
+    """A call that answered proves the account works again: drop an "over" note that only a
+    failed call recorded (no reported windows), so the next replies stop carrying it. A harness
+    that reports windows keeps its own snapshot."""
+    with LIMITS_LOCK:
+        snap = LIMITS.get(key)
+        if snap and snap["status"] == "over" and not snap["windows"]:
+            del LIMITS[key]
+
+
 def limits_of(keys):
     with LIMITS_LOCK:
         return {key: LIMITS[key] for key in keys if key in LIMITS}
@@ -988,6 +998,7 @@ def post(path, body, timeout=60, url=None, pairing=None):
     # A reply carries the route's latest limits in its usage (shown beside the call's cache share).
     if path == "/api/v3/harness-bridge/reply" and "message" in body:
         route = current_route()
+        clear_failed_limit(route["id"] if route else None)
         snapshot = limits_of([route["id"] if route else None]).get(route["id"] if route else None)
         if snapshot:
             body = {**body, "usage": {**(body.get("usage") or {}), "limits": snapshot}}
@@ -3392,6 +3403,12 @@ def selftest():
                                                         {"name": "week", "used_percent": 61.0, "resets_at": 200}])
     claude_limits({"status": "rejected", "unifiedWindows": {"five_hour": {"utilization": 1.0, "status": "rejected"}}})
     assert limits_of(["r1"])["r1"]["status"] == "over"
+    # A failed call's "over" note (no windows) is dropped once a call answers; reported windows stay.
+    clear_failed_limit("r1")
+    assert limits_of(["r1"])["r1"]["status"] == "over"
+    note_limits("opencode_bridge", status="over", detail="Free usage limit reached", key="r2")
+    clear_failed_limit("r2")
+    assert "r2" not in limits_of(["r2"])
     CURRENT.route = None
     with LIMITS_LOCK:
         LIMITS.clear()
