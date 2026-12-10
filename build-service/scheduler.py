@@ -426,12 +426,16 @@ class Scheduler:
         full={r["id"]:r for r in rows};now=self.store.clock()
         behind={}
         for w in rows:
-            if w["state"]!="waiting"or not w["requested"]:continue
+            # An owned task keeps its claims while it queues for more, so any open request counts.
+            if w["state"]not in {"waiting","owned"}or not w["requested"]:continue
             with self.store.transaction()as db:
                 for b in self.store.blockers(w,w["requested"],db):behind[b["task_id"]]=behind.get(b["task_id"],0)+1
         for r in result:
             if behind.get(r["id"]):r["waiting_behind"]=behind[r["id"]]
-            if r["state"]!="waiting"or not r["requested"]:continue
+            if r["owned_by_caller"]:
+                queued=next((i.get("queued_patch")for i in self.broker.work.values()if i.get("key")==r["id"]),None)
+                if queued:r["queued_patch"]={"request_id":queued["request_id"],"paths":queued["paths"],"fits":(queued.get("fit")or{}).get("fits")}
+            if r["state"]not in {"waiting","owned"}or not r["requested"]:continue
             with self.store.transaction()as db:blocking=self.store.blockers(full[r["id"]],r["requested"],db)
             r["blocked_by"]=[{"task":b["label"],"session":self.session(b["task_id"]),"state":b["state"],
                 "idle_seconds":int(now-full[b["task_id"]]["heartbeat"])if b["task_id"]in full else None,

@@ -2122,6 +2122,14 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         blocked=rows[0]["blocked_by"]
         self.assertEqual(blocked[0]["task"],"blocker-holder");self.assertIn("take_over",blocked[0]["clear_with"])
         self.assertGreaterEqual(blocked[0]["idle_seconds"],0)
+    def test_owned_task_queued_for_more_claims_names_its_blocker(self):
+        holder=self.begin("owned-holder");self.write(holder,"README.md","holder\n")
+        waiter=self.begin("owned-waiter");self.write(waiter,"docs/own.md","mine\n");store=self.broker.scheduler.store
+        v=store.get(waiter["key"]);self.assertEqual(v["state"],"owned")
+        self.assertFalse(store.acquire(waiter["key"],v["owner"],v["revision"],v["epoch"],["path:README.md"],"owned-wait")["acquired"])
+        rows={r["label"]:r for r in self.broker.scheduler.list(self.trusted,self.workspace)["tasks"]}
+        self.assertEqual([b["task"]for b in rows["owned-waiter"]["blocked_by"]],["owned-holder"])
+        self.assertEqual(rows["owned-holder"]["waiting_behind"],1)
     def test_completed_release_keeps_claims_until_commit_release(self):
         item,before=self.failed(status="completed")
         with patch.object(self.broker.scheduler.store,"clock",return_value=time.time()+86400):self.broker.scheduler.settle()

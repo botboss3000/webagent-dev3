@@ -774,6 +774,17 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.assertEqual(board.import_legacy(legacy),1);self.assertFalse(legacy.exists())
         self.assertEqual([n["text"]for n in module.handle(board,"operator",{"action":"list","task":"target-task"})["notes"]],["moved"])
 
+    def test_board_archives_notes_whose_author_task_ended(self):
+        """A note such as "releasing now" is archived once its author's task ends; the author gets no notice."""
+        module,board=self.board()
+        module.handle(board,"broker",{"action":"tasks","live":[{"label":"author-task"},{"label":"target-task"}]})
+        note=module.handle(board,"broker",{"action":"post","author":"t480/claude-code","verified":True,"to_task":"target-task","from_task":"author-task","text":"releasing now"})
+        self.assertEqual(module.handle(board,"broker",{"action":"tasks","live":[{"label":"target-task"}]})["archived"],1)
+        self.assertEqual(module.handle(board,"operator",{"action":"list","task":"target-task"})["notes"],[])
+        archived=module.handle(board,"operator",{"action":"list","task":"target-task","archived":True})["notes"]
+        self.assertEqual([(n["id"],n["removal"])for n in archived],[(note["id"],"author-ended")])
+        self.assertEqual(module.handle(board,"operator",{"action":"list","task":"author-task","notices":True})["notices"],[])
+
     def test_board_delivers_notes_into_app_chats_once(self):
         """The broker names each task's owning chat; the app reads undelivered notes on app-owned tasks, marks
         them, and an undeliverable note gets one automatic reply on the sender's task (never a reply to a reply)."""

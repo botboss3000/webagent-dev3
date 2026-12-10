@@ -8,7 +8,7 @@ local operators. Everyone else is refused. Notes are coordination text only: the
 change ownership, claims or jobs.
 
 A note is open until it is retracted by its author, resolved, cleared as stale (with a
-reason), archived because its task ended, or archived by the backstop after
+reason), archived because its task or its author's task ended, or archived by the backstop after
 backstop_seconds. Archived notes keep who removed them and why, are never returned by a
 default read, and are deleted archive_seconds after archiving. A note cleared by someone
 else leaves its author a one-time notice on their next read.
@@ -196,7 +196,7 @@ class Board:
         self.db.execute("UPDATE notes SET archived_at=?, removed_by=?, removal=?, reason=? WHERE id=?",
                         (self.clock(), by, kind, reason, row["id"]))
         # The author hears once when someone else removed their note, on their next read.
-        if row["from_task"] and by != row["author"] and kind != "retract":
+        if row["from_task"] and by != row["author"] and kind not in {"retract", "author-ended"}:
             text = f"Your note to {row['to_task']} was {'resolved' if kind == 'resolve' else 'cleared'} by {by}" + (f": {reason}" if reason else "")
             self.db.execute("INSERT INTO notices VALUES(?,?,?,?)", (uuid.uuid4().hex[:12], row["from_task"], text[:500], self.clock()))
 
@@ -217,7 +217,12 @@ class Board:
             ended = [row for row in self.db.execute("SELECT * FROM notes WHERE archived_at IS NULL") if row["to_task"] not in labels]
             for row in ended:
                 self.archive_note(row, "broker", "task-ended", "its task completed or was abandoned")
-        return {"archived": len(ended), "tasks": len(labels)}
+            # A note describes its author's state ("releasing now"); once the author's task ends it is stale.
+            stale = [row for row in self.db.execute("SELECT * FROM notes WHERE archived_at IS NULL")
+                     if row["from_task"] and row["from_task"] not in labels]
+            for row in stale:
+                self.archive_note(row, "broker", "author-ended", "the task that wrote it completed or was abandoned")
+        return {"archived": len(ended) + len(stale), "tasks": len(labels)}
 
     def prune(self):
         """Backstop open notes into the archive, then delete archived notes past their keep time."""
