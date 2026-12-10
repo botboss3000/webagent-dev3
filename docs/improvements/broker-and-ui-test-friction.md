@@ -483,4 +483,34 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 - **Release lane:** broker plus `codebase_admin` guidance.
 - **Pitfalls:** do not make the check mandatory for docs-only tasks.
 
+## 26. A subpage back press is dropped while the page transition runs
+
+- **Status:** open
+- **Category:** bug, test friction
+- **Symptom:** `web/components/subpage-list/subpage-list.js` ignores `open()` and
+  `close()` while `animating` is true (the 220 ms slide). A user who presses Back as soon
+  as a category opens sees nothing happen, and a browser fixture that clicks `.spl-back`
+  right after opening times out with `page.waitForFunction: Timeout 8000ms exceeded`.
+- **Evidence:** 2026-12-09, `ui_test` job `eee01f91-5d34-4065-b9e7-71b0426151b6`
+  (`surface-style-pills-gallery`) failed at `back()` in
+  `web/admin/pages/components/components.browser.test.mjs:202`; the fixture now waits for
+  `.spl-menu` hidden inside its `open()` helper. The guard is
+  `if (animating || detail.hidden) return` in `close()`, with `animating` cleared in the
+  same 220 ms timeout that hides the menu.
+- **Root cause:** the guard treats input during a transition as invalid instead of
+  queueing it, and exposes no settled state a caller can wait on.
+- **Code locations:** `web/components/subpage-list/subpage-list.js` `open()` (around line
+  297), `close()` (around line 321) and the `animating` flag; fixture helper in
+  `web/admin/pages/components/components.browser.test.mjs`.
+- **Proposed fix:** honour the request instead of dropping it: keep one pending open or
+  close and apply it when the transition ends. Alternative: keep the guard and expose a
+  `settled` promise or attribute so callers and fixtures wait deterministically.
+- **Acceptance:** a back click during the 220 ms open transition closes the page (or the
+  fixture passes without the extra wait); the fixture clicking back immediately after
+  opening passes at desktop and phone widths.
+- **Release lane:** UI source (subpage-list and its fixtures), `ui_test` check, then
+  `finish`.
+- **Pitfalls:** keep the phone back-press history handling (`claimBack`) consistent, and
+  do not run a queued close after its page level was dropped.
+
 Back to the [improvements list](README.md).
