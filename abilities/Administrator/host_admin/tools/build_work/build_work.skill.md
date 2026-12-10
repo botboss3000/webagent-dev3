@@ -20,7 +20,7 @@ is what each action takes besides `broker_id`.
 | `review`, `reservations` | none |
 | `preflight` | none (`offset` pages a long result) |
 | `check` | `check` (check, test, fmt, clippy, crate, ui_test), `expected_inputs_sha256` (edit nothing until it ends: an edit makes it stale); optional `test_filter` (test only), `feature_profile` (check only), `ui_tests` (ui_test only; partial run), `timeout_seconds` (1–600) |
-| `finish` | `expected_inputs_sha256` only, no `summary` (the begin summary is the release note); when it answers `needs_decision` for checkout drift, send it again with `sync_decision` and the `expected_sync_digest` from that reply |
+| `finish` | `expected_inputs_sha256` only; `summary` is ignored (the begin summary is the release note); when it answers `needs_decision` for checkout drift, send it again with `sync_decision` and the `expected_sync_digest` from that reply |
 | `ui_waivers` | `ui_waivers`: list of `{test: "web/x.test.mjs::exact test name", reason}` (≤ 8, reason 10–300 characters); `[]` clears |
 | `decide` | `sync_decision` (synchronize, proceed, cancel), `expected_sync_digest`; only for a paused job |
 | `reconcile` | `job_id` (your own uncertain release), `reconcile` (adopt, mark_not_installed), `reason` |
@@ -38,7 +38,7 @@ is what each action takes besides `broker_id`.
 | `production_request`, `production_status`, `production_list` | see Production releases |
 
 `check` and `finish` both need `expected_inputs_sha256`: the `workspace_inputs_sha256`
-of your latest file write. `finish` never takes `acceptance` or `summary`: a completed
+of your latest file write. `finish` never takes `acceptance` and ignores `summary`: a completed
 release closes the task itself. `source="published"` (`ui_test` only) overlays the task's changed test files onto published source as a check-only probe; it is never release evidence and never finishable.
 
 Administrator-only: `takeover_preview`, `maintenance`, `reconcile`, `rebuild_checkout`,
