@@ -182,7 +182,7 @@ cycles.
 
 ## 8. The duplicate guard holds a read-only `host_admin check`
 
-- **Status:** open
+- **Status:** resolved before 2026-12-09: `host_admin` `check` and `status` are on the retry guard's read-only list (`retry_guard.rs` `READ_ACTIONS`)
 - **Category:** workflow friction
 - **Symptom:** re-issuing the identical `{"action":"check","request_id":…}` after it
   was cut short was held as `possible_duplicate` and needed `_repeat_of`, even
@@ -217,7 +217,7 @@ cycles.
 
 ## 10. `file_read` refuses the absolute `/code/...` paths an agent already knows
 
-- **Status:** open
+- **Status:** resolved 2026-12-09 (broker task `path-hint`): the refusal names the checkout-relative form; readable roots unchanged
 - **Category:** workflow friction
 - **Symptom:** `file_read` and `file_search` on `/code/build-service/...` returned
   `denied_path` in a non-interactive run, while the checkout-relative path

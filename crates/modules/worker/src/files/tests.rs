@@ -398,8 +398,17 @@ fn checkout_edits_refuse_runtime_state_and_ambiguous_requests() {
     let state = fixture.call("checkout_edit", json!({"path":"data/x","content":"x"}));
     assert_eq!(
         state["output"],
-        "Path must be a live-checkout source path outside runtime state"
+        "Path must be checkout-relative and outside runtime state: use build-service/host.py, not /code/build-service/host.py (the same file)"
     );
+    let absolute = fixture.call(
+        "checkout_edit",
+        json!({"path":"/code/build-service/host.py","content":"x"}),
+    );
+    assert_eq!(absolute["error_kind"], "denied_path");
+    assert!(absolute["output"]
+        .as_str()
+        .unwrap_or("")
+        .contains("checkout-relative"));
     let both = fixture.call(
         "checkout_edit",
         json!({"path":"src/x.rs","content":"x","old_text":"a"}),

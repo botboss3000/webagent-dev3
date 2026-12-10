@@ -345,7 +345,7 @@ fn route(roots: &Roots, name: &str, args: &Value) -> Outcome<Map<String, Value>>
         {
             return Err(rejected_kind(
                 "denied_path",
-                "Path must be a live-checkout source path outside runtime state",
+                "Path must be checkout-relative and outside runtime state: use build-service/host.py, not /code/build-service/host.py (the same file)",
             ));
         }
         if args.contains_key("content")
@@ -649,7 +649,7 @@ fn operation(
             .ok_or_else(|| {
                 rejected_kind(
                     "denied_path",
-                    "Path must be a live-checkout source path outside runtime state",
+                    "Path must be checkout-relative and outside runtime state: use build-service/host.py, not /code/build-service/host.py (the same file)",
                 )
             })?
     } else {
