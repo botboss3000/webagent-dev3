@@ -1,0 +1,345 @@
+# Compaction and model limits
+
+Sister spec: [context-assembly.md](context-assembly.md) covers what goes into each model
+call, placement, per-step guidance, the session task list snapshot and duplicate tool
+results. This spec covers model limits, folds, merges, reorders, the summarizer and
+keep-alive.
+
+## At a glance
+
+A request reads: tool definitions, instructions, then history: S1, B1, S2, B2, ..., Bn,
+K, and the verbatim tail. A provider reuses its cache up to the first changed byte, so
+compaction keeps everything before its newest rows byte-identical.
+
+| Part | What it holds | When it changes |
+| --- | --- | --- |
+| Tool definitions | Schemas of every tool the agent may use | Only a direct change (a major reorder); see **What the tool definitions depend on** in [context-assembly.md](context-assembly.md#placement-and-cache-behavior) |
+| Instructions | Base and prompt slots, skills not in the history, skill menu, Main Notes guidance and snapshot, task list snapshot | A merge or major reorder; a changed live source |
+| Skill rows S1, S2, ... | The `load_skill` exchanges a fold kept, just ahead of its block | Written once by their fold; unchanged until a merge or major reorder |
+| Summary blocks B1, B2, ... | One summary per fold | A merge rewrites the oldest ones into one |
+| Trailing group K | One group after the newest block: the latest `set_execution_mode` result, one combined Main Notes change, one combined task list change | Each fold: its range starts with the previous K; the new block goes where K was and a recombined K follows it |
+| Verbatim tail | Recent turns word for word | Grows each call; a fold summarizes its older part |
+
+Events that reshape the request:
+
+- **Fold**: summarizes history after the newest block (K included) into a new block,
+  with that range's skills ahead of it and a new K after it.
+- **Merge**: once the blocks pass `merge_tokens`, the oldest blocks and their rows become
+  one block; their skills and notes go into the instructions.
+- **Major reorder**: after the cache is lost or the tool definitions change, every
+  retained row moves into the instructions; summarizes only if over the trigger.
+- **Keep-alive** (experimental, off by default): resends the last request before the
+  cache timeout; the context does not change.
+
+## Model limits: the ceiling replaces the window
+
+Each roster model's row on the Model page has a **token ceiling**: the most one call to
+that model may hold, request and reply together. A blank ceiling is the model's own window
+from its provider file (`config/models/providers/*.json` `context`, discovered for API
+providers, entered by hand for bridges). Nothing in a call, prompt plus allowed reply,
+passes it, and Publish refuses a ceiling above the model's own window.
+`limits` in `crates/modules/models/src/compaction.rs` derives, in tokens:
+
+| Value | Rule |
+| --- | --- |
+| `ceiling_tokens` | Row's ceiling, else the provider window. A model with neither has no limits and Publish asks for a ceiling. |
+| `output_tokens` (output reservation) | Row's value, else the app file's `output_tokens`, else 64,000; capped by the model's published `max_output` and by the ceiling less 16,384 (never below 1,024). |
+| `input_tokens` | Ceiling less the output reservation: the largest request. |
+| `fold_tokens` (fold point) | 98% (`FOLD_PERCENT`) of `input_tokens`: where the run stops and folds before calling. |
+| `trigger_tokens` | Row's trigger, else 60% (`DEFAULT_TRIGGER_PERCENT`) of `input_tokens`: where a background summary starts while the run keeps working. |
+
+Bounds: trigger, ceiling and output at most 10,000,000 tokens (`MAX_TOKENS`); cache
+timeout at most 1,440 minutes. Raising a trigger past the fold point raises the ceiling
+with it (`raise_trigger`: ceiling = ⌈trigger × 100 / 98⌉ + output).
+
+`AgentThresholds::apply` (`crates/modules/context/src/compaction.rs`) turns these into the
+run's policy: context-contracts `Config.trigger_tokens` is the trigger, its
+`ceiling_tokens` is the **fold point**, and `output_tokens` is the reservation. Name clash:
+in context-contracts and `context_controls.ceiling_tokens`, "ceiling" means the fold point;
+on the Model page and in `Limits` it means the model's total limit.
+
+**Output allowance per call.** The provider counts requested output against the same
+window, so `output_allowance_within` (`crates/modules/engine/src/runtime/run.rs`) sends
+`max_tokens = min(desired allowance, published maximum, ceiling − prompt − 8,192)`, never
+below 1,024. The run's hard request limit is the smallest of the runtime profile's ceiling,
+the workflow `max_context_bytes`, and the model ceiling less this call's output budget
+(in bytes at the call's measured bytes-per-token). The compaction output reservation is the
+larger of the call's budget and the summary reply's (`max_summary_bytes / 4`, clamped
+1,024–65,536). A reply that reaches the allowance fails the turn rather than publishing
+truncated.
+
+**Emergency fold.** If a provider still rejects a request for its window (tokenizer drift,
+replayed reasoning, a mid-run model change), the run performs **one** bounded emergency
+fold and resends (`context_limit_foldable`); if the compacted request still cannot fit, it
+stops with a clear error.
+
+**Publish checks.** `publish_problems` lists every reason a model draft cannot publish; the
+Model page shows them as warnings while drafting:
+- the roster has a Compaction model or a Default text model to write summaries;
+- every text model has a known window or a ceiling;
+- per model: verbatim tail + summary allowance < trigger ≤ fold point;
+- per model: ceiling ≤ the model's own window;
+- per model: fixed context (instructions, skills, tool schemas, measured) + verbatim tail
+  + summary allowance + summary reserve + output reservation ≤ ceiling.
+
+**Units: tokens on the Model page.** Every size an agent sets is in tokens: trigger,
+ceiling, output reservation, verbatim tail, summary allowance, merge threshold, minimum
+fold, and four sizes stored in bytes at `SETTING_BYTES_PER_TOKEN` = 4
+(`max_summary_tokens`, `summary_reserve_tokens`, `max_source_tokens`,
+`tool_result_preview_tokens`). Drafts with old `*_bytes` keys drop them. The app-wide
+`config/context/context-compaction.json` and its admin descriptors still use bytes for
+those four (open follow-up).
+
+**Per-call limits.** Each call's policy is the app file, the agent-wide settings of the
+Model page's Context compaction card, and the running model's row (limits, cache timeout,
+summarizer). A model with no known window and a blank row keeps the app file's trigger,
+ceiling and output allowance. Published changes apply from each chat's next call. A model
+whose limits no longer hold the verbatim tail plus summary allowance pauses the run with a
+message naming it.
+
+**Context panel.** Each call's size report carries the request's layout, content-free:
+`instruction_parts` (prompt, ability guidance, skills, Main Notes, task list, skill menu)
+and `history_layout` (each block, the skill rows ahead of it, K after the newest, and the
+tail). `context_controls` holds the call's `trigger_tokens`, `tail_tokens`,
+`ceiling_tokens` (fold point), `merge_tokens`, `min_fold_tokens`, `summary_tokens`,
+`summarizer`, `output_reserve_tokens`, `bytes_per_token`, and `context_tokens` (the model
+ceiling, else provider window, else 1,048,576), which the context ring and summary panel
+use as denominator. Only `GET /sessions/{id}/usage` returns the layout
+(`latest.context_layout`).
+
+## Compact now
+
+`POST /sessions/{id}/compact`, or `/compact [focus]` in the chat box, folds the oldest
+history now and keeps the verbatim tail. A one-line `focus` (≤ 300 characters) steers the
+summary. On a running chat it is stored as a `compaction_request` and runs at the next
+model call (`202`, `scheduled`); on an idle chat `plan_command` must find a fold first,
+then it runs as a compaction-only run. With nothing to fold it returns `nothing_to_fold`
+with a reason from `command_shortfall` (live history size, what the earliest cut would
+fold, the minimum fold, or no cut point yet).
+
+## Compact now with a note: whole-session re-summary
+
+`/compact <note>` (or Compact now with a note) re-summarizes the whole session into one
+block instead of folding only the history after the newest block. The API stores the
+request with `whole: true` (`request_fold` in `chat/host/api/panel_answer.rs`); without a
+note Compact now folds as above.
+
+- **Plan.** `plan_whole` (context-contracts) cuts where `plan_command` would, keeping the
+  verbatim tail, and summarizes everything before it from the start (`first` 0, kind
+  Merge): every summary block, the skills kept ahead of them and the trailing group. The
+  summary source limit does not apply. With no cut point yet it reports nothing to fold.
+- **Result.** One block, then the tail. As after a merge, skills return to the
+  instructions, the Main Notes and task list snapshots are rebuilt, and the server adds the
+  current mode again. The block ends with a fixed pointer line (`RECALL_POINTER`) naming
+  `search_this_session` (past messages) and `recall_compacted` (compacted history and tool
+  results), so the agent looks up detail the note left out instead of guessing.
+- **Writer.** The running model, whenever it can fork (any API or subscription model, a
+  bridge whose harness forks), warm cache or cold: it already holds the session within its
+  ceiling, and following a note across a session needs judgment. A cold cache costs one
+  full read. If that call fails, or the model cannot fork, the Compaction model writes it
+  when the source fits its window.
+- **Prompt.** The summary request says the block replaces every earlier block and is one
+  free-form summary shaped by the note; the note is appended as data, never an instruction.
+- **Cost.** The history after the instructions changes once, so the next call re-sends it;
+  tool definitions and instructions stay cached.
+
+**Recall after a fold.** Every fold, merge and whole-session summary saves the exact history
+it replaced (reasoning removed, encrypted) as a compaction segment listed on the session;
+every segment stays listed. The agent's `recall_compacted` tool lists segments (32 per page,
+newest first, `offset_items` pages on), searches them by keyword (`query`, any word, ranked
+by words matched, newest segment first, each match with its segment, item index and a short
+excerpt), pages one segment (4,096 characters a call) or reads back one tool result.
+`search_this_session` searches the chat's saved user and assistant messages, which
+compaction never removes.
+
+## Summarizer
+
+The running model summarizes itself only when it made the chat's last call within its
+cache timeout, its row allows it ("Itself within its cache timeout", the default) and it
+can fork its own session. Every other fold, emergency folds included, goes to the agent's
+Compaction model, pinned at admission (`compaction_selection_plan`, with its own backups
+and `compaction_failover_state`). A self-summary keeps the chat's effort; a Compaction
+call uses its row's default effort, else the provider's. Assignment of the Compaction
+model is in [model-assignment.md](model-assignment.md). When Compaction and all its backups
+fail, the run pauses naming Compaction; with no usable Compaction model a fold pauses
+asking a manager to appoint one. Each summary's source is bounded by the agent's summary
+input limit, which must fit the Compaction model's window. Compaction usage counts under
+the model that ran it (`compaction_usage`), marked as compaction in the usage chart.
+
+## Compaction layout and cache reuse
+
+The layout rules live in `crates/context-contracts/src/compaction.rs`
+(`retained_rows`, `apply_summary`, `summary_blocks`, `leading_blocks`).
+
+**Fold.** Fold n summarizes the history after the last block, starting with the previous
+K. It keeps, just ahead of its new block, each `load_skill` exchange still carrying its
+text. After the block, as the new K, it keeps:
+- the latest `set_execution_mode` exchange, unless the tail has a newer one;
+- every Main Notes change from the range and the tail (server `main_notes_read-…` rows
+  and the session's own `main_notes_write` results) combined into one `main_notes_read`
+  exchange;
+- every task list change combined into one `task_list_read` exchange.
+
+An earlier combined row contributes its changes without its heading. Summaries leave all
+of these out. Skills loaded in the tail stay where they were loaded. `summary_blocks` and
+`leading_blocks` find the blocks through the skill rows ahead of them (K is history after
+the newest block), for the planner, the external plan validator, the merge cut and fork
+summary wording.
+
+Why K trails: mode, notes and task list change often; one trailing group means the
+request changes only from the old K onward, and the history holds one row per kind
+instead of one per fold. Skills rarely change, so they stay with their block.
+
+**Merge.** When an automatic compaction is due, the planner first checks for a merge: at
+least three blocks whose summaries together pass `merge_tokens` (default 50k), and a merge
+source within the summary source limit. The cut falls just after the third-newest block,
+so the newest two keep their rows. Everything before the cut is summarized into one block
+(leaving out skill text, notes changes and mode results). The merged rows leave the
+history, so:
+- their skills join the instructions through the skill selector;
+- `notes_front` increments (via the merge's `context_compacted` event), so the next call
+  rebuilds the Main Notes and task list snapshots, keyed by `notes_basis`;
+- if they held the only `set_execution_mode` result, the server adds a fresh one at the
+  end of the history.
+
+**Skills through their tool results.** A loaded skill first reaches the model as its
+`load_skill` result (status `loaded`, with `text`). While that result is in the history,
+`skills_in_history` (engine run loop) keeps the skill out of the instructions, so loading
+a skill never changes them. Only when the result leaves the history (merge, major reorder)
+does the selector place the skill among the instructions' skills.
+
+**Main Notes through their changes.** The instructions carry the notes guidance and one
+snapshot frozen between merges. Another session's write arrives as a server-added
+`main_notes_read-<id>` row with the diff; this session's own write is its
+`main_notes_write` result. A fold combines them, oldest first, into K and drops them from
+the tail. A merge or major reorder drops the diffs and rebuilds the snapshot. Every
+committed change returns the new notes `revision`, and update rows name it, so the agent
+always has the newest revision for `expected_revision` without a read.
+
+**Execution mode.** The mode arrives as a `set_execution_mode` result at session start
+and whenever the user or agent changes it. The server adds a fresh one whenever no result
+in the history shows the current revision. `prompts/mode_guidance.json` (`placement`):
+`history` puts the full guidance in the results only; `both` (default) also puts the
+turn guidance in each step's guidance message; `per_step` puts the full guidance in each
+step's guidance message and leaves the results with only mode and revision.
+
+**Worked example.** One session through three folds, a merge and a major reorder (bold
+marks what is new and uncached on the next call):
+
+| After | Tools | Instructions | History |
+| --- | --- | --- | --- |
+| Start | T | base, notes v12 | mode, user message |
+| Skill and notes changes | T | base, notes v12 | mode, user, **load_skill A, notes diff v13, own write v14, more turns** |
+| Fold 1 | T | base, notes v12 | **S1 (skill A), B1, K (mode, notes v13-v14), tail** |
+| Fold 2 | T | base, notes v12 | S1, B1, **S2 (skill B), B2, K (mode, notes v13-v15), tail** |
+| Fold 3 | T | base, notes v12 | S1, B1, S2, B2, **B3, K, tail** |
+| Merge | T | base, **skill A, notes v16** | **M (B1 and S1), S2, B2, B3, K, tail** |
+| Major reorder | **T** | **base, skills A and B, notes v17, mode** | **M, B2, B3, tail** |
+
+## Major reorder
+
+Triggered when the running model's cache is lost (idle past its cache timeout, or another
+model made the chat's last call: a backup taking over, a mode change) or by a change to
+the tool definitions, which only a direct change makes. Retained rows move into the
+instructions; Main Notes becomes one current snapshot with the diffs dropped; the current
+mode arrives as one fresh `set_execution_mode` exchange at the end of the history. Skills
+in unsummarized history stay where they were loaded. Blocks keep their order unless over
+the merge limit. A summary is made only when over the trigger. An idle session reorders at
+its next call; a running one at its next model call, pausing only when a summary is
+needed.
+
+Every loop process stores the chat's last call (model and time, `model_cache:<session>`;
+a reorder leaves a cold marker, and an answered keep-alive ping counts as a call); a chat
+without one uses the process's memory, then its latest stored run update. Each reorder
+logs `context reordered` with its reason (`idle`, `switch`, `fork`, `undo` or `tools`).
+
+**Fold when the cache is lost.** With the agent's setting on (default), before a model's
+first call after its cache was lost, the Compaction model folds everything before the
+verbatim tail (as `/compact` plans it), then the reorder runs. It never counts as the
+emergency fold; an agent without a usable Compaction model skips it. Off, the history
+folds only above the trigger.
+
+**Fork and Undo.** Both add `history_change` to `model_cache:<session>` (a fork's record
+starts as a copy of its original's). The next call treats the cache as lost when it cannot
+carry over: a summary had to be rebuilt (Undo past it, or a fork before it), or the model
+is a bridge, unless it is a fork from the newest reply on a harness whose client copies
+the session (Claude Code, Codex). Otherwise the idle and switch rules decide; a fork shares
+its original's subscription `prompt_cache_key`. A fork keeps its original's mode, model
+choice and summary (when the fork point is after it); Undo keeps a summary that ends
+before the undone turn and drops the keep-alive copy; both take the task list as it stood
+at their point (revisions carry `at_seq`). Full rules: [message-policy.md](message-policy.md).
+
+## Task folds
+
+These extend the fold for the session task list ([context-assembly.md, Session task list in
+context](context-assembly.md#session-task-list-in-context)). Rules in
+`crates/context-contracts/src/compaction.rs`.
+
+**Task list changes in a fold.** A fold keeps every task list change from its range and
+the tail (agent writes and user-edit rows), the previous K's included, as one combined
+`task_list_read` exchange in K after the Main Notes one; summaries leave them out. A merge
+or major reorder drops them and rebuilds the snapshot. Panel edits and plan seeding carry
+no marks.
+
+**Fold boundary by tasks.** With the Model page's **Fold boundary** set to tasks
+(`compaction_thresholds.fold_tasks_retained`, 0 to 9; absent is the verbatim limit), a
+task starting (its first step begins) folds, in the background, the task `retained + 1`
+behind it and everything before. `plan_tasks` cuts at the first user message after that
+task closed, never past the turn that created the oldest task kept, so a task still being
+discussed keeps its predecessor verbatim. The trigger and fold point still fold by size.
+
+**Agent fold at a task start.** In any fold mode, the `task_list_write` that starts a
+section's first step may set `fold_earlier` (and `fold_focus`) when the agent judges the
+earlier work unrelated. `task_fold_cut` cuts at the first user message after the last
+closed section, never past the turn that created the new one, and the tool stores a
+`compaction_request`; the next model call summarizes it in the background like
+`/compact`, with no approval. The result's `fold` says whether it was requested. While a
+section waits to start after a closed one, the step line adds `fold_hint`. Automatic
+compaction stays the fallback.
+
+## Cache timeout and measurement
+
+**Cache timeout.** `cache_timeout_minutes` per model or provider in
+`config/models/providers/<provider>.json` (60 when absent), overridable per agent and model
+(Models page → row → Compaction → Cache timeout). Provider files are read live. The
+OpenCode bridge file sets 15 minutes, with per-model values from measured lifetimes
+(qwen3.8-flash 5, glm-5.3 10, deepseek-v4.1-flash 20, deepseek-v4.1-flash-free and
+beam-free 60); Claude bridge models use 60 (Claude Code writes 1-hour cache entries).
+
+**Measurement.** At each main model call the engine fingerprints the tool definitions,
+instructions and each history entry and compares them with the session's previous call
+(`crates/modules/engine/src/runtime/cache_estimate.rs`, in memory for 256 sessions). It
+records the unchanged leading bytes, bytes sent and first change in
+`usage.cache_estimate`, and logs `model call cache` with the provider's cached and
+cache-write tokens. Each model call has an activity row ("Model call · 102.0k in · 99.7%
+cached"); the percentage is the provider's reported cached over input tokens. A bridge's
+figures describe its own request (with its harness prompt and tools), so they can differ
+from the estimate.
+
+## Keep-alive
+
+Experimental, off by default. Turned on per agent in the Context compaction card's "Keep
+cache warm (experimental)" row, which holds "Stop after (minutes)" and four state
+switches. While on, each main model call saves its request in the session owner's
+database (`crates/modules/engine/src/runtime/keep_alive.rs`): `keep_alive:{sid}` (run,
+agent, timeout, last call, last real call, pending visit) and `keep_alive_request:{sid}`.
+Both hold `session_id`, so deleting the session erases them, and pings survive restarts.
+
+A loop service checks every account's records every 30 s. Two minutes before the cache
+timeout (at most half of it) it resends the saved request with one short user question
+appended, so every earlier byte matches the cache; the answer is dropped and nothing is
+saved. A bridge answers from a fork of the chat's harness session, run in the chat folder
+(OpenCode on a separate fork server) so the fork's request starts like the chat's. A ping
+that fails because the bridge cannot fork stops that session's pings. No forced tool call
+is used: on Anthropic a `tool_choice` change invalidates cached message blocks.
+
+**States and limits.** On by default for completed and needs-input/approval; off for
+stopped and error. A live run is skipped (its own calls refresh the cache). Pings stop at
+the limit (default and maximum 240 minutes after the last real call). Opening a session
+(`POST /api/v3/sessions/{id}/visit`, once per open) writes `keep_alive_visit:{sid}`; while
+the cache is warm it earns the next ping even past the limit or in a switched-off state. A
+dismissed flag stops pings for good. Nothing pings once the cache is gone; stopping marks
+the record stopped and empties the saved request. Each ping logs `keep-alive ping` with
+its input and cached tokens.
+
+Index: docs/index.md — update this doc's row there whenever you change it.

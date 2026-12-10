@@ -1,6 +1,6 @@
 {
   "name": "recall_compacted",
-  "description": "List this session's compacted segments or page a compacted segment or read result.",
+  "description": "List this session's compacted segments, search them by keyword, or page a compacted segment or read result.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -24,6 +24,11 @@
         "minimum": 0,
         "type": "integer"
       },
+      "query": {
+        "maxLength": 500,
+        "minLength": 1,
+        "type": "string"
+      },
       "segment_id": {
         "maxLength": 128,
         "minLength": 1,
@@ -40,7 +45,9 @@
   },
   "hints": {
     "arguments": {
-      "limit_chars": "At most 4096 characters per call. To read more, call again with offset_chars set to the result's next_offset_chars while has_more is true."
+      "limit_chars": "At most 4096 characters per call. To read more, call again with offset_chars set to the result's next_offset_chars while has_more is true.",
+      "query": "Words to find in this session's compacted segments (any word; more words matched rank first, then newest). Add segment_id to search one segment. Not with tool_call_id. Each match's item_index works as offset_items for paging that segment.",
+      "offset_items": "With segment_id: first item to page. Without any selector: skips that many newest segments in the listing; continue with next_offset_items while has_more is true."
     }
   },
   "core": true,

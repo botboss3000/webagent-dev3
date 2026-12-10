@@ -2,7 +2,7 @@
 
 Which model serves each kind of model call, its backups, and when a choice is pinned or
 changed. Limits and compaction for the chosen model are in
-[context-assembly.md](context-assembly.md); failure handling in
+[compaction.md](compaction.md); failure handling in
 [recovery-policy.md](recovery-policy.md). Verified against the code on 2026-12-10.
 Paths are relative to the checkout; "sel" is `crates/modules/models/src/selection.rs`.
 
@@ -19,7 +19,7 @@ published as one draft:
 | `mode_models` | Model per execution mode (ask, plan, auto, custom). |
 | `aliases` | Ordered backups per entry: roster entries only, at most 7 (8 candidates with the entry), no duplicates, never itself (`validate_aliases`). |
 | `efforts` | Default reasoning effort per entry. |
-| `compaction` | Per-entry limits and summarizer (`ModelCompaction`; see context-assembly.md). |
+| `compaction` | Per-entry limits and summarizer (`ModelCompaction`; see [compaction.md](compaction.md#model-limits-the-ceiling-replaces-the-window)). |
 
 Roles (`ModelRole`) and the capability each needs:
 

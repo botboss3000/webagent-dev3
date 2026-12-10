@@ -1178,9 +1178,8 @@ impl<
                     .as_array()
                     .cloned()
                     .unwrap_or_default();
-                if entries.len() >= 32 {
-                    entries.remove(0);
-                }
+                // Every segment stays listed: recall reads only listed segments, and the
+                // recall tool pages this list, so its size never bounds one call.
                 entries.push(json!({"segment_id":segment_id,"source_digest":clean_digest,
                 "item_count":clean.len(),"created_at":created_at}));
                 session["compaction_segments"] = json!(entries);

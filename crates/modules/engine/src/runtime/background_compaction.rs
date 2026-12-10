@@ -2,7 +2,7 @@
 //! store key, so it never races run saves; this process-local registry tells a live job from
 //! one a restart cut off.
 use crate::context_compaction::{
-    plan_command, plan_until, turn_key, Boundary, Config, Plan, PlanKind,
+    plan_command, plan_until, plan_whole, turn_key, Boundary, Config, Plan, PlanKind,
 };
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
@@ -25,7 +25,8 @@ pub fn key(sid: &str) -> String {
 
 /// Store key holding a session's pending fold request: `state` is `pending` until a run
 /// starts it (`started`). `until.turn_key` names the user message an agent's task fold stops
-/// at; without it the fold is `/compact`'s, which keeps the tail. `focus` steers the summary.
+/// at; without it the fold is `/compact`'s, which keeps the tail. `focus` steers the summary;
+/// `whole` (Compact now with a note) re-summarizes the whole session into one block.
 pub fn request_key(sid: &str) -> String {
     format!("compaction_request:{sid}")
 }
@@ -47,6 +48,7 @@ pub fn requested_plan(request: &Value, history: &[Value], config: &Config) -> Re
             }
             plan_until(history, index, config)?
         }
+        None if request["whole"] == true => plan_whole(history, config)?,
         None => plan_command(history, config)?,
     };
     plan.ok_or_else(|| anyhow!("too little earlier context to fold"))
@@ -178,10 +180,17 @@ pub fn fork_message(plan: &Plan, history: &[Value], config: &Config) -> String {
             "{source}",
             &format!("(not repeated here: the conversation items above, {start}, {end})"),
         );
+    let whole = if plan.whole {
+        "\n\nThis summary replaces every earlier summary block: cover the whole conversation \
+         before the recent messages, the earlier summaries included, as one free-form summary. \
+         Keep what the user's focus below asks for; leave out what it does not need."
+    } else {
+        ""
+    };
     format!(
         "Context maintenance, not a user request: pause the task and write one summary block \
          of earlier conversation items. Do not call any tools and do not continue the task in \
-         this reply.\n\n{instructions}"
+         this reply.\n\n{instructions}{whole}"
     )
 }
 

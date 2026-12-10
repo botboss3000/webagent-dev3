@@ -94,11 +94,14 @@ async fn compaction_free(app: &App, sid: &str) -> std::result::Result<(), ApiErr
 
 /// Store a `/compact` fold request.
 async fn request_fold(app: &App, sid: &str, source: &str, focus: &str, until: Value) -> Result<()> {
+    // Compact now with a note re-summarizes the whole session; without one it folds only the
+    // history after the newest block.
+    let whole = source == "command" && !focus.is_empty();
     app.store
         .put(
             &format!("compaction_request:{sid}"),
             &json!({"state":"pending","source":source,"focus":focus,"until":until,
-                "requested_at":now()}),
+                "whole":whole,"requested_at":now()}),
         )
         .await
 }
@@ -142,7 +145,8 @@ pub(crate) async fn answer(app: App, sid: String, cid: String, body: Value) -> A
     Ok(sent)
 }
 
-/// `POST /sessions/{id}/compact`: fold the oldest history now and keep the agent's tail.
+/// `POST /sessions/{id}/compact`: fold the oldest history now and keep the agent's tail. With
+/// a `focus` note the whole session before the tail is re-summarized into one block.
 /// On a running chat the fold starts at the next model call; on an idle one it runs as a
 /// compaction-only run. Nothing outside the tail worth folding is reported, not queued.
 pub(crate) async fn compact(app: App, sid: String, body: Value) -> Answer {
@@ -160,7 +164,11 @@ pub(crate) async fn compact(app: App, sid: String, body: Value) -> Answer {
     if !running {
         let config = effective_compaction(&app, &sid).await?;
         let history = app.store.context(&sid).await?;
-        let plan = crate::context_compaction::plan_command(&history, &config.0);
+        let plan = if focus.is_empty() {
+            crate::context_compaction::plan_command(&history, &config.0)
+        } else {
+            crate::context_compaction::plan_whole(&history, &config.0)
+        };
         if !matches!(plan, Ok(Some(_))) {
             let reason = match plan {
                 Err(error) => error.to_string(),

@@ -14,7 +14,8 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [README.md](README.md) | Entry, run/deploy, API orientation | living | 2026-11-24 |
 | [AGENTS.md](AGENTS.md) | Checkout workflow rules | living | 2026-11-24 |
 | [docs/workflow-foundation.md](workflow-foundation.md) | Record ownership, workflow checks, storage | living | 2026-11-24 |
-| [docs/context-assembly.md](context-assembly.md) | Model-call context assembly, model limits (ceiling), compaction, dedup | living | 2026-12-10 |
+| [docs/context-assembly.md](context-assembly.md) | What goes into each model call: placement, per-step guidance, task list in context, provider projection, dedup | living | 2026-12-10 |
+| [docs/compaction.md](compaction.md) | Model limits (ceiling), folds, merges, major reorders, summarizer, task folds, keep-alive | living | 2026-12-10 |
 | [docs/model-assignment.md](model-assignment.md) | Which model serves each kind of call, backups, pinning | living | 2026-12-10 |
 | [docs/capacity.md](capacity.md) | Server capacity limits and how to choose values | living (maintained by codebase_admin skill) | 2026-11-27 |
 | [docs/security-spec.md](security-spec.md) | Security requirements with IDs, threat model, accepted risks | living (cite requirement IDs) | 2026-12-07 |

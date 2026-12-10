@@ -432,6 +432,10 @@ pub struct Plan {
     pub reserve_bytes: usize,
     pub system_input_budget: Option<usize>,
     pub summary_instructions: String,
+    /// Compact now with a note: one block replaces every earlier block and the history
+    /// before the verbatim tail, like a merge from the start, and ends with `RECALL_POINTER`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
     // COMPACTION SNAPSHOT: apply_summary uses the planning settings even if the
     // external JSON changes while main.rs is awaiting the normal agent model.
     config: Config,
@@ -780,6 +784,7 @@ fn requested_plan(
         reserve_bytes: config.summary_reserve_bytes,
         system_input_budget: config.system_input_budget,
         summary_instructions: config.summary_instructions.clone(),
+        whole: false,
         config: config.clone(),
     }))
 }
@@ -955,6 +960,55 @@ pub fn plan_command(input: &[Value], config: &Config) -> Result<Option<Plan>> {
     }
 }
 
+/// The line a whole-session summary ends with, so the agent knows where omitted detail is.
+pub const RECALL_POINTER: &str = "Earlier detail not kept in this summary: use \
+    search_this_session for past messages and recall_compacted for compacted history and tool \
+    results.";
+
+/// Compact now with a note: one summary of everything before the verbatim tail, earlier
+/// summary blocks included, written as a merge from the start (`first` 0). The cut keeps the
+/// tail as `plan_command` does; the summary source limit does not apply, because the running
+/// model summarizes from its own context. `None` when there is no cut point yet.
+pub fn plan_whole(input: &[Value], config: &Config) -> Result<Option<Plan>> {
+    config.validate()?;
+    let blocks = leading_blocks(input, config);
+    let Some(boundaries) = requested_boundaries(input, blocks) else {
+        bail!("Context has an unfinished or malformed tool exchange");
+    };
+    let tail_bytes = config.token_bytes(config.tail_tokens);
+    let kept = |index: usize| {
+        input[index..]
+            .iter()
+            .map(encoded_len)
+            .sum::<Result<usize>>()
+    };
+    let mut chosen = boundaries.last().copied();
+    for &(index, boundary) in &boundaries {
+        if kept(index)? <= tail_bytes {
+            chosen = Some((index, boundary));
+            break;
+        }
+    }
+    let Some((drop_until, boundary)) = chosen.filter(|&(index, _)| index > 0) else {
+        return Ok(None);
+    };
+    let source = input[..drop_until].to_vec();
+    Ok(Some(Plan {
+        drop_until,
+        first: 0,
+        kind: PlanKind::Merge,
+        boundary,
+        source_digest: digest(&source)?,
+        source,
+        max_bytes: encoded_len(&json!(input))?,
+        reserve_bytes: config.summary_reserve_bytes,
+        system_input_budget: config.system_input_budget,
+        summary_instructions: config.summary_instructions.clone(),
+        whole: true,
+        config: config.clone(),
+    }))
+}
+
 /// Why `plan_command` found nothing to fold, in sizes a person can act on: the live history
 /// after the summary blocks, what the earliest cut that keeps the tail would fold, and the
 /// minimum. Content-free; call it only after `plan_command` returned `None`.
@@ -1098,6 +1152,7 @@ fn plan_measured(
                 reserve_bytes,
                 system_input_budget: config.system_input_budget,
                 summary_instructions: config.summary_instructions.clone(),
+                whole: false,
                 config: config.clone(),
             }));
         }
@@ -1190,6 +1245,7 @@ fn plan_measured(
                     reserve_bytes,
                     system_input_budget: config.system_input_budget,
                     summary_instructions: config.summary_instructions.clone(),
+                    whole: false,
                     config: config.clone(),
                 }));
             }
@@ -1235,6 +1291,7 @@ fn plan_measured(
                 reserve_bytes,
                 system_input_budget: config.system_input_budget,
                 summary_instructions: config.summary_instructions.clone(),
+                whole: false,
                 config: config.clone(),
             }));
         }
@@ -1287,7 +1344,11 @@ pub fn apply_summary(input: &[Value], plan: &Plan, summary: &str) -> Result<Vec<
     // Main Notes, task list) after it, then the rest of the tail verbatim for the loop to
     // save; a merge leaves skills and notes to the prompt.
     result.extend_from_slice(&input[..plan.first]);
-    let block = json!({"role":"user","content":format!("{prefix}{summary}")});
+    let block = if plan.whole {
+        json!({"role":"user","content":format!("{prefix}{summary}\n\n{RECALL_POINTER}")})
+    } else {
+        json!({"role":"user","content":format!("{prefix}{summary}")})
+    };
     match plan.kind {
         PlanKind::Fold => {
             let (ahead, kept, tail) = retained_rows(
@@ -1855,6 +1916,43 @@ mod tests {
             "{notes}"
         );
         assert_eq!(twice[10], more[11]);
+    }
+
+    /// Compact now with a note: one block replaces the earlier blocks, the skills and the
+    /// trailing group, keeps the verbatim tail and ends with the recall pointer.
+    #[test]
+    fn whole_session_summary_replaces_every_block_and_keeps_the_tail() {
+        let config = requested_config();
+        let pair = |id: &str, name: &str, output: String| {
+            [
+                json!({"type":"function_call","call_id":id,"name":name,"arguments":"{}"}),
+                json!({"type":"function_call_output","call_id":id,"output":output}),
+            ]
+        };
+        let mut input = vec![turn(&"first task ".repeat(30))];
+        input.extend(pair("m", "set_execution_mode", "auto".into()));
+        input.extend(pair("r", "file_read", "x".repeat(200)));
+        input.push(turn("second task"));
+        let plan = super::plan_until(&input, 5, &config).unwrap().unwrap();
+        let mut history = super::apply_summary(&input, &plan, "first task done").unwrap();
+        history.push(turn(&"third task ".repeat(30)));
+        history.push(turn("latest"));
+        assert_eq!(super::summary_blocks(&history, &config).len(), 1);
+        let whole = super::plan_whole(&history, &config).unwrap().unwrap();
+        assert!(whole.whole && whole.first == 0);
+        assert_eq!(whole.drop_until, history.len() - 1);
+        let once = super::apply_summary(&history, &whole, "everything so far").unwrap();
+        assert_eq!(once.len(), 2);
+        assert!(super::is_summary(&once[0], &config));
+        assert!(once[0]["content"]
+            .as_str()
+            .unwrap()
+            .ends_with(super::RECALL_POINTER));
+        assert_eq!(once[1], history[history.len() - 1]);
+        // One turn and nothing earlier: no cut point.
+        assert!(super::plan_whole(&[turn("only")], &config)
+            .unwrap()
+            .is_none());
     }
 
     /// Task mode folds a finished task once the task after it starts, cutting at the first

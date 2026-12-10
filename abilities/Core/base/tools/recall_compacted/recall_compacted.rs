@@ -12,6 +12,12 @@ use webagent_context::retention as tool_output;
 use webagent_host_core::{digest, key, StoreCore};
 
 const MAX_OUTPUT_BYTES: usize = 16 * 1024;
+/// Segments per listing page; `offset_items` pages the newest-first list.
+const LIST_PAGE: usize = 32;
+/// Characters of item text shown around a search hit.
+const EXCERPT_CHARS: usize = 300;
+/// Search hits kept for ranking before the best `limit_items` are returned.
+const MAX_CANDIDATES: usize = 200;
 /// The compacted-recall tool name.
 pub const TOOLS: &[&str] = &["recall_compacted"];
 /// Whether `name` is the compacted-recall tool.
@@ -40,6 +46,8 @@ struct Args {
     offset_chars: usize,
     #[serde(default = "default_chars")]
     limit_chars: usize,
+    #[serde(default)]
+    query: Option<String>,
 }
 /// Argument types of this family's tools, checked against their tool.json by the crate test.
 pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] =
@@ -58,7 +66,13 @@ fn validate(args: &Args) -> Result<()> {
         || args.offset_chars > 2_000_000
         || args.segment_id.as_deref().is_some_and(|id| !valid_id(id))
         || args.tool_call_id.as_deref().is_some_and(|id| !valid_id(id))
-        || (args.segment_id.is_none() && args.offset_items != 0)
+        || args
+            .query
+            .as_deref()
+            .is_some_and(|q| q.trim().is_empty() || q.chars().count() > 500)
+        || (args.query.is_some()
+            && (args.tool_call_id.is_some() || args.offset_items != 0 || args.offset_chars != 0))
+        || (args.segment_id.is_none() && args.tool_call_id.is_some() && args.offset_items != 0)
         || (args.tool_call_id.is_none() && args.segment_id.is_none() && args.offset_chars != 0)
         || (args.segment_id.is_some() && args.offset_chars != 0 && args.limit_items != 1)
     {
@@ -185,8 +199,8 @@ fn mask_guidance(source: &mut [Value]) {
         }
     }
 }
-fn segment_page(record: &Value, entry: &Value, sid: &str, args: &Args) -> Result<Value> {
-    let id = args.segment_id.as_deref().context("Segment ID required")?;
+/// The verified, guidance-masked source of `record`, which must match its listed `entry`.
+fn verified_source(record: &Value, entry: &Value, sid: &str, id: &str) -> Result<Vec<Value>> {
     if !matches!(record["schema_version"].as_u64(), Some(1 | 2))
         || record["session_id"] != sid
         || record["segment_id"] != id
@@ -204,6 +218,11 @@ fn segment_page(record: &Value, entry: &Value, sid: &str, args: &Args) -> Result
         bail!("Compacted source digest conflict");
     }
     mask_guidance(&mut source);
+    Ok(source)
+}
+fn segment_page(record: &Value, entry: &Value, sid: &str, args: &Args) -> Result<Value> {
+    let id = args.segment_id.as_deref().context("Segment ID required")?;
+    let source = verified_source(record, entry, sid, id)?;
     let total = source.len();
     if args.offset_items > total {
         bail!("Compacted item cursor exceeds source");
@@ -249,6 +268,110 @@ fn segment_page(record: &Value, entry: &Value, sid: &str, args: &Args) -> Result
     }
     Ok(output)
 }
+/// One newest-first page of the segment index starting at `offset`.
+fn list_page(entries: &[Value], offset: usize, note: Option<&str>) -> Value {
+    let page = entries
+        .iter()
+        .rev()
+        .skip(offset)
+        .take(LIST_PAGE)
+        .cloned()
+        .collect::<Vec<_>>();
+    let next = offset.saturating_add(page.len());
+    json!({"segments":page,"count":page.len(),"total_segments":entries.len(),
+        "offset_items":offset,"next_offset_items":next,"has_more":next<entries.len(),
+        "source_kind":"current_session_compaction_index","note":note})
+}
+/// Lowercased distinct words of a search query.
+fn query_words(query: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    for word in query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+    {
+        let word = word.to_lowercase();
+        if !words.contains(&word) {
+            words.push(word);
+        }
+    }
+    words
+}
+/// Up to `EXCERPT_CHARS` characters of `text` around char index `hit`.
+fn excerpt(text: &str, hit: usize) -> String {
+    let start = hit.saturating_sub(EXCERPT_CHARS / 3);
+    text.chars().skip(start).take(EXCERPT_CHARS).collect()
+}
+/// One search hit in one item: (words matched, item index, item summary).
+fn item_hit(item: &Value, index: usize, words: &[String]) -> Option<(usize, Value)> {
+    if item["type"] == "reasoning" {
+        return None;
+    }
+    let text = match &item["content"] {
+        Value::String(text) => text.clone(),
+        Value::Null => item
+            .get("output")
+            .or_else(|| item.get("arguments"))
+            .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
+            .unwrap_or_else(|| item.to_string()),
+        other => other.to_string(),
+    };
+    let lower = text.to_lowercase();
+    let mut matched = 0;
+    let mut first: Option<usize> = None;
+    for word in words {
+        if let Some(byte) = lower.find(word.as_str()) {
+            matched += 1;
+            first = Some(first.map_or(byte, |f| f.min(byte)));
+        }
+    }
+    let first = first?;
+    // Lowercasing can change lengths; fall back to the start when it does.
+    let hit = if lower.chars().count() == text.chars().count() {
+        lower[..first].chars().count()
+    } else {
+        0
+    };
+    Some((
+        matched,
+        json!({"item_index":index,"type":item["type"],"role":item["role"],
+            "tool_name":item["name"],"excerpt":excerpt(&text, hit)}),
+    ))
+}
+/// Search verified segments (newest first) for `words`; at most `limit` results.
+fn search(segments: &[(String, Vec<Value>)], words: &[String], limit: usize) -> Result<Value> {
+    let mut candidates = Vec::new();
+    let mut truncated = false;
+    'outer: for (rank, (id, source)) in segments.iter().enumerate() {
+        for (index, item) in source.iter().enumerate() {
+            if let Some((matched, mut hit)) = item_hit(item, index, words) {
+                if candidates.len() >= MAX_CANDIDATES {
+                    truncated = true;
+                    break 'outer;
+                }
+                hit["segment_id"] = json!(id);
+                hit["words_matched"] = json!(matched);
+                candidates.push((matched, rank, index, hit));
+            }
+        }
+    }
+    let total = candidates.len();
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    let mut matches = candidates
+        .into_iter()
+        .take(limit)
+        .map(|c| c.3)
+        .collect::<Vec<_>>();
+    loop {
+        let output = json!({"source_kind":"compacted_search","words":words,
+            "matches":matches,"count":matches.len(),"total_matches":total,
+            "candidates_truncated":truncated,"segments_searched":segments.len(),
+            "reasoning_included":false,"revocable_guidance_included":false});
+        if serde_json::to_vec(&output)?.len() <= MAX_OUTPUT_BYTES || matches.is_empty() {
+            return Ok(output);
+        }
+        matches.pop();
+    }
+}
 fn tool_result_page(record: &Value, call_id: &str, args: &Args) -> Result<Value> {
     if record["type"] != "function_call_output" || record["call_id"] != call_id {
         bail!("Tool result provenance conflict");
@@ -287,7 +410,30 @@ async fn work(host: &dyn NativeHost, sid: &str, run_id: &str, args: &Value) -> R
         .segment_id
         .as_deref()
         .and_then(|id| entries.iter().find(|entry| entry["segment_id"] == id));
-    let output = if let Some(entry) = segment_entry {
+    let output = if let Some(query) = parsed.query.as_deref() {
+        let words = query_words(query);
+        if words.is_empty() {
+            bail!("Search query has no words");
+        }
+        let mut segments = Vec::new();
+        for entry in entries.iter().rev() {
+            let id = entry["segment_id"].as_str().unwrap_or_default();
+            if parsed.segment_id.as_deref().is_some_and(|want| want != id) {
+                continue;
+            }
+            let record = current
+                .store
+                .get(&format!("compaction_segment:{sid}:{id}"))
+                .await?
+                .context("Compacted segment unavailable")?;
+            segments.push((id.to_owned(), verified_source(&record, entry, sid, id)?));
+        }
+        if parsed.segment_id.is_some() && segments.is_empty() {
+            list_page(&entries, 0, Some("Supplied selectors matched nothing."))
+        } else {
+            search(&segments, &words, parsed.limit_items)?
+        }
+    } else if let Some(entry) = segment_entry {
         let id = parsed.segment_id.as_deref().unwrap();
         let record = current
             .store
@@ -354,17 +500,12 @@ async fn work(host: &dyn NativeHost, sid: &str, run_id: &str, args: &Value) -> R
         } else {
             None
         };
-        result.unwrap_or_else(|| {
-            let recent = entries.iter().rev().take(32).cloned().collect::<Vec<_>>();
-            json!({"segments":recent,"count":recent.len(),"total_segments":entries.len(),
-                "source_kind":"current_session_compaction_index",
-                "note":"Supplied selectors matched nothing."})
-        })
+        result
+            .unwrap_or_else(|| list_page(&entries, 0, Some("Supplied selectors matched nothing.")))
+    } else if parsed.segment_id.is_some() {
+        list_page(&entries, 0, Some("Supplied selectors matched nothing."))
     } else {
-        let recent = entries.iter().rev().take(32).cloned().collect::<Vec<_>>();
-        json!({"segments":recent,"count":recent.len(),"total_segments":entries.len(),
-            "source_kind":"current_session_compaction_index",
-            "note":if parsed.segment_id.is_some() { Some("Supplied selectors matched nothing.") } else { None }})
+        list_page(&entries, parsed.offset_items, None)
     };
     if serde_json::to_vec(&output)?.len() > MAX_OUTPUT_BYTES {
         bail!("Compacted segment list exceeds 16 KiB");
@@ -380,6 +521,7 @@ async fn work(host: &dyn NativeHost, sid: &str, run_id: &str, args: &Value) -> R
         .await?
         .context("Current session unavailable")?;
     if segment_entry.is_some()
+        && parsed.query.is_none()
         && metadata(&latest)?
             .iter()
             .all(|entry| entry["segment_id"] != parsed.segment_id.as_deref().unwrap())
@@ -437,6 +579,7 @@ mod tests {
             tool_call_id: None,
             offset_chars: 0,
             limit_chars: 4096,
+            query: None,
         };
         let page = segment_page(&record, &entry, "owned", &args).unwrap();
         assert_eq!(page["items"].as_array().unwrap().len(), 2);
@@ -471,8 +614,89 @@ mod tests {
             limit_items: 1,
             tool_call_id: None,
             offset_chars: 0,
-            limit_chars: 4096
+            limit_chars: 4096,
+            query: None,
         })
         .is_err());
+    }
+    fn args(value: Value) -> Args {
+        serde_json::from_value(value).unwrap()
+    }
+    #[test]
+    fn query_is_exclusive_and_bounded() {
+        assert!(validate(&args(json!({"query":"build cache"}))).is_ok());
+        assert!(validate(&args(json!({"query":"x","segment_id":"segment-1"}))).is_ok());
+        assert!(validate(&args(json!({"query":"x","tool_call_id":"call-1"}))).is_err());
+        assert!(validate(&args(json!({"query":"x","offset_items":2}))).is_err());
+        assert!(validate(&args(json!({"query":"   "}))).is_err());
+        assert!(validate(&args(json!({"query":"a".repeat(501)}))).is_err());
+        assert!(validate(&args(json!({"offset_items":32}))).is_ok());
+        assert!(validate(&args(json!({"tool_call_id":"c","offset_items":1}))).is_err());
+    }
+    #[test]
+    fn listing_has_no_cap_and_pages_newest_first() {
+        let entries = (0..70)
+            .map(|i| json!({"segment_id":format!("s{i}")}))
+            .collect::<Vec<_>>();
+        let first = list_page(&entries, 0, None);
+        assert_eq!(first["count"], 32);
+        assert_eq!(first["total_segments"], 70);
+        assert_eq!(first["segments"][0]["segment_id"], "s69");
+        assert_eq!(first["has_more"], true);
+        let last = list_page(&entries, 64, None);
+        assert_eq!(last["count"], 6);
+        assert_eq!(last["segments"][5]["segment_id"], "s0");
+        assert_eq!(last["has_more"], false);
+    }
+    fn verified(id: &str, source: Vec<Value>) -> (String, Vec<Value>) {
+        let digest = digest(&source);
+        let entry = json!({"segment_id":id,"source_digest":digest,
+            "item_count":source.len(),"created_at":1});
+        let record = json!({"schema_version":2,"session_id":"owned","segment_id":id,
+            "source_digest":digest,"source":source});
+        (
+            id.into(),
+            verified_source(&record, &entry, "owned", id).unwrap(),
+        )
+    }
+    #[test]
+    fn query_searches_across_segments_ranked_newest_first() {
+        // Newest segment first, as `work` orders them.
+        let segments = vec![
+            verified(
+                "new",
+                vec![
+                    json!({"type":"message","role":"user","content":"The Cache was cold"}),
+                    json!({"type":"reasoning","encrypted_content":"cache SECRET"}),
+                ],
+            ),
+            verified(
+                "old",
+                vec![
+                    json!({"type":"message","role":"assistant","content":"nothing here"}),
+                    json!({"type":"function_call_output","call_id":"c",
+                        "name":"file_read","output":"build cache warmed"}),
+                ],
+            ),
+        ];
+        let words = query_words("BUILD cache");
+        let result = search(&segments, &words, 10).unwrap();
+        assert_eq!(result["count"], 2);
+        // Both words beat one word, regardless of segment age.
+        assert_eq!(result["matches"][0]["segment_id"], "old");
+        assert_eq!(result["matches"][0]["item_index"], 1);
+        assert_eq!(result["matches"][0]["words_matched"], 2);
+        assert_eq!(result["matches"][1]["segment_id"], "new");
+        assert!(!result.to_string().contains("SECRET"));
+        // Within one segment only.
+        let one = search(&segments[..1], &words, 10).unwrap();
+        assert_eq!(one["count"], 1);
+        assert_eq!(one["matches"][0]["segment_id"], "new");
+        assert_eq!(search(&segments, &words, 1).unwrap()["count"], 1);
+        let long = "x".repeat(2000) + "needle" + &"y".repeat(2000);
+        let big = verified("big", vec![json!({"type":"message","content":long})]);
+        let hit = search(&[big], &query_words("needle"), 5).unwrap();
+        let excerpt = hit["matches"][0]["excerpt"].as_str().unwrap();
+        assert!(excerpt.contains("needle") && excerpt.chars().count() <= EXCERPT_CHARS);
     }
 }

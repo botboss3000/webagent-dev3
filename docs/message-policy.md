@@ -12,8 +12,9 @@ works, Stop, Undo, Stop and undo, and Fork. It also covers what the model's cach
 fork or undo, and what happens to the task list. Details owned elsewhere are linked, not
 repeated: queue storage in [workflow-foundation.md](workflow-foundation.md#durable-followup-queue),
 recovery after an interrupted write in [recovery-policy.md](recovery-policy.md), messages between
-sessions in [session-messaging.md](session-messaging.md), and context layout in
-[context-assembly.md](context-assembly.md).
+sessions in [session-messaging.md](session-messaging.md), context layout in
+[context-assembly.md](context-assembly.md), and folds, fork and Undo cache handling in
+[compaction.md](compaction.md#major-reorder).
 
 ## Sending while the agent works  <a id="sending"></a>
 

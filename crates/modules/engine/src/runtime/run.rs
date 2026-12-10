@@ -5102,6 +5102,13 @@ impl<
                     );
                 }
                 if let Some((plan, message, reason, focus)) = background_plan {
+                    // A whole-session summary (Compact now with a note) is the running model's
+                    // whenever it can fork, warm cache or cold: it already holds the session
+                    // within its ceiling, and the note asks for judgment. After it fails once,
+                    // Compaction retries it.
+                    let forkable =
+                        !selection.provider.is_bridge() || selection.provider.bridge_forks();
+                    let self_summary = if plan.whole { forkable } else { self_summary };
                     let request = BackgroundRequest {
                         sid: &sid,
                         selection: &selection,
