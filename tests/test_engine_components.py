@@ -89,13 +89,14 @@ class EngineTests(unittest.TestCase):
     def test_command_timeout_keeps_scrubbed_output_and_private_inspect_stays_empty(self):
         import test_admin_build as fixtures
         runner=fixtures.host.Runner();runner.secrets=["fixture-sensitive-marker"]
-        argv=["python3","-u","-c","print('progress fixture-sensitive-marker',flush=True);import time;time.sleep(2)"]
+        argv=["python3","-u","-c","print('progress fixture-sensitive-marker',flush=True);print('test runtime::slow ... ok',flush=True);import time;time.sleep(2)"]
         for private in (False,True):
             with self.subTest(private=private),self.assertRaisesRegex(TimeoutError,"fixed build task timeout")as result:
                 runner.command(argv,timeout=.05,private_raw=private)
             if private:self.assertEqual(result.exception.log,"")
             else:
                 self.assertIn("progress",result.exception.log);self.assertNotIn("fixture-sensitive-marker",result.exception.log)
+                self.assertIn("last test reported: runtime::slow",str(result.exception))
     def test_filtered_diagnosis_passes_only_a_bounded_name_to_runtime(self):
         import uuid
         import test_admin_build as fixtures

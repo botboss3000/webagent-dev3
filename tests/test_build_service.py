@@ -1273,6 +1273,13 @@ class FeatureProfileBrokerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"unexpected: broker_extra"):
             self.call("build_work",{"action":"ui_waivers","task_id":item["task_id"],"broker_extra":1,"ui_waivers":[row]})
         self.assertEqual(self.call("build_work",{"action":"ui_waivers","task_id":item["task_id"],"ui_waivers":[]})["ui_waivers"],[])
+    def test_check_start_and_finish_refusal_name_the_rule(self):
+        item,args=self.request()
+        with patch.object(self.broker,"_start_next"):
+            result=self.call("build_work",args)
+        self.assertIn("makes its result stale",result["note"])
+        with self.assertRaisesRegex(ValueError,"finish takes task_id and expected_inputs_sha256.*the begin summary is the release note"):
+            self.call("build_work",{"action":"finish","task_id":item["task_id"],"expected_inputs_sha256":"0"*64,"summary":"x"})
     def test_live_input_race_is_stale_without_publication(self):
         item,args=self.request();self.broker.resources.enabled=True
         with patch.object(self.broker,"_start_next"):

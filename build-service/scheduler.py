@@ -947,7 +947,12 @@ class Scheduler:
                 raise ValueError("Reconcile task transition before clearing requests")
             return self.store.clear_pending_requests(value["id"],owner,revision,epoch,args.get("reason"),request)
         if action=="reopen":
-            if set(args)!={"action","task_id","expected_revision","expected_epoch","request_id"}:raise ValueError("Exact reopen request required")
+            wanted={"action","task_id","expected_revision","expected_epoch","request_id"}
+            if set(args)!=wanted:
+                extra,missing=sorted(map(str,set(args)-wanted)),sorted(wanted-set(args))
+                raise ValueError("reopen takes only task_id, expected_revision, expected_epoch and request_id"
+                    +("; unexpected: "+", ".join(extra)if extra else"")+("; missing: "+", ".join(missing)if missing else"")
+                    +"; current expected_revision %s, expected_epoch %s"%(value["revision"],value["epoch"]))
             with self.broker.lock:
                 if not self.failed_release(item):
                     job=self.broker.jobs.get(item.get("job_id"))or{}

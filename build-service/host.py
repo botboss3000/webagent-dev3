@@ -778,6 +778,12 @@ def first_diagnostic(data):
     return None
 FAILURE_COMPILE_MARKERS=("error[E","error: could not compile","error: linking with","error: linking")
 FAILURE_LINE_MARKERS=FAILURE_COMPILE_MARKERS+("panicked at","fatal runtime error","has overflowed its stack")
+def failed_release_reopen(store, item):
+    """The reopen instruction for a task closed by a failed release, with its current revision and epoch."""
+    try:row=store.get(item["key"])
+    except (KeyError,ValueError):return FAILED_RELEASE_REOPEN
+    return FAILED_RELEASE_REOPEN.replace("(expected_revision, expected_epoch and request_id from build_work status)",
+        "(expected_revision %s, expected_epoch %s and a new request_id)"%(row["revision"],row["epoch"]))
 FAILED_RELEASE_REOPEN="This task's last release failed and nothing was deployed. Reopen it with build_work action=reopen (expected_revision, expected_epoch and request_id from build_work status); it keeps your draft and claims. Use broker_id=new only for separate work."
 CARGO_DEPENDENCY_TABLE=re.compile(r"\[(?:target\..+\.)?(?:dev-|build-)?dependencies(?:\.([A-Za-z0-9_-]+))?\]")
 
@@ -1971,6 +1977,10 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                     if time.monotonic() > deadline+paused:
                         error=TimeoutError("fixed build task timeout")
                         error.log=""if private_raw else scrub(bytes(output).decode("utf-8","replace"),self.secrets)
+                        last=re.findall(r"(?m)^test (\S+) \.\.\. ",error.log[-MAX_LOG:])
+                        error.args=("fixed build task timeout after %ds%s%s"%(timeout+paused,
+                            "; stage "+str(job.get("phase"))if job and job.get("phase")else"",
+                            "; last test reported: "+last[-1]if last else"; no test reported yet"),)
                         raise error
                     observe("flush")
                     if select.select([proc.stdout], [], [], .2)[0]:
@@ -5356,6 +5366,8 @@ class Broker:
             self._incoming_lease(trusted)
             key = hashlib.sha256(canonical([trusted["user_id"], workspace, args.get("task_id")])).hexdigest()
             item = self.work.get(key)
+            if item and self.scheduler.failed_release(item):
+                raise ValueError("state closed_after_failed_release: " + failed_release_reopen(self.scheduler.store, item))
             if not item or item.get("mode") != "isolated" or item["status"] != "open":
                 raise ValueError("Open isolated task required (task_id is the task label)")
             now = time.time()
@@ -6343,7 +6355,7 @@ class Broker:
             # A closed generation may return its exact committed receipt, never edit again.
             receipt=item.get("applies",{}).get(args.get("request_id"))if mutating else None
             if receipt and receipt.get("file_request_sha256")==hashlib.sha256(canonical(args)).hexdigest():return dict(receipt)
-            raise ValueError(FAILED_RELEASE_REOPEN if self.scheduler.failed_release(item) else "task is no longer open; use a new Broker ID")
+            raise ValueError(failed_release_reopen(self.scheduler.store,item) if self.scheduler.failed_release(item) else "task is no longer open; use a new Broker ID")
         forwarded = {"task_id": task_id, "path": path}
         if name in ("file_list", "file_read"):
             forwarded.update({k: args[k] for k in ("offset", "limit") if k in args})
@@ -6478,6 +6490,12 @@ class Broker:
         result["diff"] = shown[:16000]
         result["diff_truncated"] = len(shown) > 16000
         result["task_created"] = created
+        checking = [j["job_id"][:8] for j in self.jobs.values() if j.get("operation") == "check"
+                    and j.get("task_id") == task_id and j["status"] in ("queued", "running") and self._owned(j, trusted, workspace)]
+        if checking:
+            result["warning"] = "check " + ", ".join(checking) + " is running on this task; this edit makes its result stale"
+        # Status and the new digest first, so a cut-short result still shows them.
+        result = {k: result[k] for k in ("status", "workspace_inputs_sha256", "warning") if k in result} | result
         item["applies"][args["request_id"]].update(result)
         self._save_work()
         return result
@@ -7346,7 +7364,8 @@ class Broker:
             self.check_runs[job_id]=(job,item,root,blob,before,task,timeout,event)
             self._start_next()
         if request_id:
-            return {"task_id":task_id,"job_id":job_id,"task":task,"feature_profile":profile,"status":"queued","inputs_sha256":before,"log_excerpt":""}
+            return {"task_id":task_id,"job_id":job_id,"task":task,"feature_profile":profile,"status":"queued","inputs_sha256":before,"log_excerpt":"",
+                    **({"note":"Edit nothing in this task until the check ends: an edit makes its result stale."}if task_id is not None else{})}
         # Legacy synchronous callers wait outside the coordination lock.
         deadline=time.monotonic()+timeout
         while time.monotonic()<deadline:
@@ -7541,7 +7560,7 @@ class Broker:
             self.handle({**request,"name":"v3_build_work","arguments":{"action":"begin","task_id":target,"summary":summary,"mode":"isolated"}})
             item=self.work[key];item["broker_managed"]=True;self._save_work()
         replay=name in {"file_edit","file_write"}and receipt and rid in item.get("applies",{})
-        if (name in files or args.get("action")=="begin")and item["status"]!="open"and not replay:raise ValueError(FAILED_RELEASE_REOPEN if self.scheduler.failed_release(item) else "Broker work is closed; use broker_id=new for separate work")
+        if (name in files or args.get("action")=="begin")and item["status"]!="open"and not replay:raise ValueError(failed_release_reopen(self.scheduler.store,item) if self.scheduler.failed_release(item) else "Broker work is closed; use broker_id=new for separate work")
         if args.get("action")=="begin"and item.get("summary")!=(args.get("summary")or"Isolated source work"):
             raise ValueError("Broker work summary changed; select new work explicitly")
         state["current"]=target;self.scheduler.write_record(path,state)
@@ -8637,7 +8656,9 @@ class Broker:
                             "draft_preserved": bool(item.get("workspace_path"))}
                 extra = set(args) - {"action", "task_id", "expected_inputs_sha256", "sync_decision", "expected_sync_digest", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation"}
                 if extra:
-                    raise ValueError("finish does not accept: " + ", ".join(sorted(map(str, extra))))
+                    raise ValueError("finish does not accept: " + ", ".join(sorted(map(str, extra)))
+                                     + ". finish takes task_id and expected_inputs_sha256 (sync_decision and expected_sync_digest only after needs_decision)"
+                                     + ("; the begin summary is the release note" if "summary" in extra else ""))
                 # A null or missing digest names only that field, so the caller fixes the right one.
                 missing = [name for name in ("task_id", "expected_inputs_sha256") if args.get(name) in (None, "")]
                 if missing:
@@ -8657,7 +8678,9 @@ class Broker:
                     job = self.jobs.get(job_id, {})
                     return {"task_id": task_id, "status": "closed", "job_id": job_id,
                             "job_status": job.get("status"), "promoted": self._job_promoted(job),
-                            "open_count": len(self._open_work())}
+                            "open_count": len(self._open_work()),
+                            **({"next_step": failed_release_reopen(self.scheduler.store, item)}
+                               if self.scheduler.failed_release(item) else {})}
                 if item.get("mode") == "isolated":
                     folder = self.work_dir / "trees" / key
                     task_blob = release.snapshot(folder, TASK_CONTEXT, context_digest)
