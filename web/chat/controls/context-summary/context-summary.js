@@ -250,7 +250,9 @@ async function compactNow(context, action, focus = '') {
   if (!client || !session) return;
   action.element.disabled = true;
   action.setLabel('Compacting…');
-  let message = '';
+  // The progress note says so at once, as the typed /compact does; the run's own phase follows.
+  context.note('Compacting…');
+  let message = 'Compacting earlier context…';
   try {
     const body = { client_request_id: crypto.randomUUID() };
     if (focus.trim()) body.focus = focus.trim();

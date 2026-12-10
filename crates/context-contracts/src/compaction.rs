@@ -952,6 +952,42 @@ pub fn plan_command(input: &[Value], config: &Config) -> Result<Option<Plan>> {
     }
 }
 
+/// Why `plan_command` found nothing to fold, in sizes a person can act on: the live history
+/// after the summary blocks, what the earliest cut that keeps the tail would fold, and the
+/// minimum. Content-free; call it only after `plan_command` returned `None`.
+pub fn command_shortfall(input: &[Value], config: &Config) -> Result<String> {
+    let tokens = |bytes: usize| match config.bytes_per_token {
+        Some(ratio) => (bytes as f64 / ratio).round() as usize,
+        None => bytes / config.characters_per_token.max(1),
+    };
+    let blocks = leading_blocks(input, config);
+    let sizes = input.iter().map(encoded_len).collect::<Result<Vec<_>>>()?;
+    let live: usize = sizes[blocks..].iter().sum();
+    let Some(boundaries) = requested_boundaries(input, blocks) else {
+        bail!("Context has an unfinished or malformed tool exchange");
+    };
+    let Some(&(last, _)) = boundaries.last() else {
+        return Ok(format!(
+            "the {} tokens after the summaries have no point to cut yet (one turn, or a tool call still waiting for its result)",
+            tokens(live)
+        ));
+    };
+    let tail_bytes = config.token_bytes(config.tail_tokens);
+    let kept = |index: usize| sizes[index..].iter().sum::<usize>();
+    let index = boundaries
+        .iter()
+        .map(|&(index, _)| index)
+        .find(|&index| kept(index) <= tail_bytes)
+        .unwrap_or(last);
+    Ok(format!(
+        "{} tokens of history after the summaries; keeping the recent {} tokens leaves {} tokens to fold at the nearest cut point, and at least {} are needed",
+        tokens(live),
+        config.tail_tokens,
+        tokens(live - kept(index)),
+        config.min_fold_tokens
+    ))
+}
+
 /// Request overhead is measured from the selected instructions, schemas and framing.
 /// It affects the trigger and retained-history budget, never the summary source.
 pub fn plan_request_cached(
@@ -1986,6 +2022,8 @@ mod tests {
         let plan = super::plan_command(&input, &config).unwrap().unwrap();
         assert_eq!((plan.first, plan.drop_until), (0, 2));
         assert!(super::plan_command(&input[2..], &config).unwrap().is_none());
+        let why = super::command_shortfall(&input[2..], &config).unwrap();
+        assert!(why.contains("at least"), "{why}");
     }
     #[test]
     fn a_repeated_result_does_not_make_the_history_malformed() {

@@ -152,7 +152,8 @@ pub(crate) async fn compact(app: App, sid: String, body: Value) -> Answer {
         if !matches!(plan, Ok(Some(_))) {
             let reason = match plan {
                 Err(error) => error.to_string(),
-                _ => "nothing outside the recent conversation is large enough to fold".into(),
+                _ => crate::context_compaction::command_shortfall(&history, &config.0)
+                    .unwrap_or_else(|error| error.to_string()),
             };
             return Ok((
                 StatusCode::OK,
