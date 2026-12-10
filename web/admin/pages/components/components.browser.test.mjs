@@ -115,8 +115,6 @@ test('the Components page opens each category as its own subpage', async () => {
       const open = async (id, selector) => {
         await page.click(`.spl-row[data-register-for="${id}"]`);
         await page.waitForSelector(`.spl-detail:not([hidden]) ${selector}`);
-        // The list slides out for 220ms and drops any back press until it settles.
-        await page.waitForFunction(() => document.querySelector('.spl-menu')?.hidden === true);
       };
       const back = async () => {
         await page.click('.spl-back');
@@ -163,6 +161,14 @@ test('the Components page opens each category as its own subpage', async () => {
       assert.equal(found.moved, 0, 'clearing empties the result list');
       assert.equal(found.listHidden, false, 'clearing shows the category list again');
       assert.equal(await page.$$eval('.spl-anchors .gallery-card', (nodes) => nodes.length), CARDS, 'every card returns to where it was mounted');
+
+      // A back press inside the 220ms slide is honoured when it ends, not dropped.
+      await page.evaluate(() => {
+        document.querySelector('.spl-row[data-register-for="chat-controls"]').click();
+        document.querySelector('.spl-back').click();
+      });
+      await page.waitForFunction(() => document.querySelector('.spl-detail')?.hidden === true);
+      assert.equal(await page.$eval('.spl-menu', (menu) => menu.hidden), false, 'the list returns after a back press inside the opening slide');
 
       // The web components subpage holds every card from the inventory's frame list.
       await open('web-components', '.gallery-card');

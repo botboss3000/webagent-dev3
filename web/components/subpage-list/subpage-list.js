@@ -161,6 +161,8 @@ export function createSubpageList(host, {label = 'Settings', categories = [], on
   const pages = new Map();
   let currentId = null;
   let animating = false;
+  // A navigation asked for during the slide runs when it ends instead of being dropped.
+  let pending = null;
   // The open pages, outermost first: a category's page, then any page pushed inside it.
   // Each level holds its own phone back entry, so back leaves one level at a time.
   const levels = [];
@@ -292,9 +294,18 @@ export function createSubpageList(host, {label = 'Settings', categories = [], on
     setTimeout(() => menu.classList.remove('is-intro'), entries.length * 45 + 500);
   }
 
+  /* Runs the open or close a press asked for while the slide was still running. */
+  function runPending() {
+    const action = pending;
+    pending = null;
+    action?.();
+  }
+
   function open(id, {align = false} = {}) {
     const entry = pages.get(id);
-    if (!entry || animating) return;
+    if (!entry) return;
+    // A press during the slide waits for it to finish instead of being dropped.
+    if (animating) { pending = () => open(id, {align}); return; }
     // A section that asks to open while its own page is showing only needs the focus kept.
     if (currentId === id && !detail.hidden) return;
     currentId = id;
@@ -316,11 +327,14 @@ export function createSubpageList(host, {label = 'Settings', categories = [], on
       menu.classList.remove('is-out-left');
       animating = false;
       back.focus({preventScroll: true});
+      runPending();
     }, 220);
   }
 
   function close({align = false} = {}) {
-    if (animating || detail.hidden) return;
+    if (detail.hidden) return;
+    // A press during the slide waits for it to finish instead of being dropped.
+    if (animating) { pending = () => close({align}); return; }
     // The list is back, so the history entries these pages claimed are no longer needed.
     while (levels.length > 1) { const level = levels.pop(); dropBack(level); level.onPop?.(); }
     if (levels[0]) dropBack(levels[0]);
@@ -338,6 +352,7 @@ export function createSubpageList(host, {label = 'Settings', categories = [], on
       slot.replaceChildren();
       animating = false;
       menu.querySelector('[data-register-for="' + currentId + '"]')?.focus({preventScroll: true});
+      runPending();
     }, 220);
   }
 
