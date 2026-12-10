@@ -92,38 +92,90 @@ tokens and provider latency are not guaranteed by placement tests. Tool schemas
 remain in each endpoint's native request field; this feature does not move them
 into durable transcript text.
 
-**Output allowance and the provider window.** The provider counts the requested
-output against the same context window as the prompt, so every call sends
-`max_tokens = min(configured allowance (default 64k), the model's published
-maximum, context − prompt − safety)`. The engine derives the same reserve for its
-compaction ceiling (the larger of the call's allowance and the summary's), and the
-summarizer call is clamped the same way. A provider that rejects
-`prompt + allowance` above its window therefore sees conforming requests; the
-allowance is a ceiling, not a target, and a reply that reaches it fails the turn
-rather than being published truncated. If a provider still rejects a request for
-its window (tokenizer drift, replayed reasoning, or a mid-run model change), the
-run performs **one** bounded emergency fold and resends; if the compacted
-envelope still cannot fit, it stops with a clear error instead of retrying.
-The configured allowance is per agent and model (Models page → the model's row →
-Compaction → Output allowance; edited as the model draft and applied by Publish).
+**Model limits: the ceiling replaces the window (built, release 308ae3c, 2026-12-09).**
+Each roster model's row on the Model page has a **token ceiling**: the most one call to that
+model may ever hold, request and reply together. A blank ceiling is the model's own context
+window from its provider file (`config/models/providers/*.json` `context`, discovered for API
+providers, entered by hand for bridges). The ceiling stands in for the window everywhere:
+nothing in a call, prompt plus the reply it may write, ever passes it, and Publish refuses a
+ceiling above the model's own window. `webagent_models::compaction::limits` derives, in tokens:
+
+| Value | Rule |
+| --- | --- |
+| `ceiling_tokens` | Row's ceiling, else the provider window. A model with neither has no limits and Publish asks for a ceiling. |
+| `output_tokens` (output reservation) | Row's value, else the app file's `output_tokens`, else 64,000; capped by the model's published `max_output` and by the ceiling less 16,384 (never below 1,024). |
+| `input_tokens` | Ceiling less the output reservation: the largest request. |
+| `fold_tokens` (fold point) | 98% (`FOLD_PERCENT`) of `input_tokens`: where the run stops and folds before calling. |
+| `trigger_tokens` | Row's trigger, else 60% (`DEFAULT_TRIGGER_PERCENT`) of `input_tokens`: where a background summary starts while the run keeps working. |
+
+Bounds: trigger, ceiling and output at most 10,000,000 tokens (`MAX_TOKENS`, also the
+context-contracts validation bound); cache timeout at most 1,440 minutes. Raising a trigger
+past the fold point from the page raises the ceiling with it (`raise_trigger`: ceiling =
+⌈trigger × 100 / 98⌉ + output).
+
+`AgentThresholds::apply` (context module) turns these into the run's compaction policy:
+the context-contracts `Config.trigger_tokens` is the trigger, its `ceiling_tokens` is the
+**fold point** (not the model ceiling), and `output_tokens` is the reservation. Note the name
+clash: in context-contracts and in `context_controls.ceiling_tokens`, "ceiling" means the fold
+point; on the Model page and in `Limits`, it means the model's total limit.
+
+**Output allowance per call.** The provider counts requested output against the same
+window, so the engine (`output_allowance_within` in `engine/src/runtime/run.rs`) sends
+`max_tokens = min(desired allowance, the model's published maximum, ceiling − prompt −
+8,192)`, never below 1,024. The run's hard request limit is the smallest of the runtime
+profile's ceiling, the workflow `max_context_bytes`, and the model ceiling less this call's
+output budget (converted to bytes with the call's measured bytes-per-token). The output
+reservation used for compaction is the larger of the call's budget and the summary reply's
+(`max_summary_bytes / 4`, clamped 1,024–65,536). The allowance is a ceiling, not a target; a
+reply that reaches it fails the turn rather than being published truncated. If a provider
+still rejects a request for its window (tokenizer drift, replayed reasoning, a mid-run model
+change), the run performs **one** bounded emergency fold and resends
+(`context_limit_foldable`); if the compacted envelope still cannot fit, it stops with a
+clear error instead of retrying.
+
+**Publish checks.** `webagent_models::compaction::publish_problems` lists every reason a
+model draft cannot be published; the Model page shows them as warnings while drafting:
+- the roster has a Compaction model or a Default text model to write summaries;
+- every text model has a known window or a ceiling;
+- per model: verbatim tail + summary allowance < trigger ≤ fold point;
+- per model: ceiling ≤ the model's own window;
+- per model: fixed context (instructions, skills and tool schemas, measured) + verbatim tail
+  + summary allowance + summary reserve + output reservation ≤ ceiling.
+
+**Units: tokens everywhere on the Model page.** Every size an agent sets is in tokens:
+trigger, ceiling, output reservation, verbatim tail, summary allowance, merge threshold,
+minimum fold, and the four sizes the app file keeps in bytes (`max_summary_tokens`,
+`summary_reserve_tokens`, `max_source_tokens`, `tool_result_preview_tokens`), which are
+stored in bytes at `SETTING_BYTES_PER_TOKEN` = 4. Drafts saved with the old `*_bytes` keys
+drop them (`Retired` fields). The app-wide file `config/context/context-compaction.json` and
+its admin setting descriptors still use bytes for those four sizes (open follow-up).
 
 **Context panel (built).** Each call's stored size report also carries the request's layout,
 content-free: `instruction_parts` (prompt, ability guidance, skills, Main Notes, task list,
 skill menu, in order, from the projection) and `history_layout` (each summary block, the rows a
 fold kept ahead of it and the verbatim tail, with loaded skills, notes and mode rows marked;
-built from the accounting's cached item sizes). `context_controls` adds the call's
-`output_reserve_tokens` and the model's `context_tokens`. Only `GET /sessions/{id}/usage`
-returns it (`latest.context_layout`), so the context row in the Chat options panel fetches it
-when the panel opens; the run snapshots stream only the totals.
+built from the accounting's cached item sizes). `context_controls` holds the call's
+`trigger_tokens`, `tail_tokens`, `ceiling_tokens` (the fold point), `merge_tokens`,
+`min_fold_tokens`, `summary_tokens`, `summarizer`, `output_reserve_tokens`, the measured
+`bytes_per_token`, and `context_tokens`, which is the model's **ceiling** (row value, else
+provider window, else 1,048,576). The chat's context ring and the context-summary panel use
+`context_tokens` as their denominator. Only `GET /sessions/{id}/usage` returns the layout
+(`latest.context_layout`); the run snapshots stream only the totals.
 
-**Per-call limits (built, per-model compaction phase 2).** Each call's policy is the app file
+**Compact now (`POST /sessions/{id}/compact`, `/compact [focus]` in the chat box).** Folds
+the oldest history now and keeps the agent's verbatim tail. A one-line `focus` (≤ 300
+characters) steers the summary. On a running chat the fold is stored as a
+`compaction_request` and runs at the next model call (`202`, `scheduled`); on an idle chat
+`plan_command` must find a fold first, then it runs as a compaction-only run. With nothing
+to fold it returns `nothing_to_fold` with a reason from `command_shortfall`: the live
+history after the summaries, what the earliest cut that keeps the tail would fold, and the
+minimum fold, or that there is no cut point yet (one turn, or a tool call waiting).
+
+**Per-call limits (built).** Each call's policy is the app file
 (`config/context/context-compaction.json`), the agent-wide settings of the Model page's
-Context compaction card, and the running model's row on that page: its trigger, ceiling,
-output allowance, cache timeout and summarizer. A blank trigger is 60% and a blank ceiling
-85% of the model's context window less its output allowance
-(`webagent_models::compaction::limits`, which the Model page uses too); a model with no
-known window and a blank row keeps the app file's trigger, ceiling and output allowance.
-Published changes apply from each chat's next call. A model whose limits no longer hold the
+Context compaction card, and the running model's row (limits above, cache timeout and
+summarizer). A model with no known window and a blank row keeps the app file's trigger,
+ceiling and output allowance. Published changes apply from each chat's next call. A model whose limits no longer hold the
 agent's verbatim tail plus summary allowance pauses the run with a message naming it.
 
 **Summarizer (built).** The running model writes a summary itself only when it made the
@@ -132,10 +184,11 @@ timeout", the default) and it can fork its own session. Every other fold, a prov
 context-limit rejection's emergency fold included, goes to the agent's Compaction model,
 pinned at admission like System (`compaction_selection_plan`, with its own backups and
 failover cursor `compaction_failover_state`). A self-summary keeps the chat's effort; a
-Compaction call uses its row's default effort, else the provider's. When Compaction and all
+Compaction call uses its row's default effort, else the provider's. Which model is the
+Compaction model, and its backups, is in [model-assignment.md](model-assignment.md). When Compaction and all
 its backups fail, the run pauses naming Compaction and a resume retries from its first
 model; with no usable Compaction model a fold pauses asking a manager to appoint one. The
-System role no longer limits folds: each summary's source is bounded by the agent's summary
+The Message admission model no longer limits folds: each summary's source is bounded by the agent's summary
 input limit, which must fit the Compaction model's window. Compaction calls' usage also
 counts under the model that ran them (the run's `compaction_usage`), marked as compaction in
 the Model page's usage chart.
@@ -517,7 +570,7 @@ harness session, which it resumes while the history only grows.
 - Private requests never enter the chat's harness session: a background summary is answered
   from a throwaway fork on Claude, OpenCode and Codex while that model's cache is warm, and
   otherwise by the Compaction model; the run status call is answered from a throwaway fork
-  on Claude, OpenCode and Codex, and by the System model on Muse, Antigravity and Gemini,
+  on Claude, OpenCode and Codex, and by the Message admission model on Muse, Antigravity and Gemini,
   which cannot fork (Antigravity's CLI can only resume or continue a conversation). See **Run status (flag and note) stays out of
   context**.
 - Every WebAgent tool reaches the harness model as a full native tool definition, so it can
@@ -546,7 +599,7 @@ about it is ever part of a model call's history, and the reply is never held for
 | In the reply | A model the app calls directly | The per-step guidance message asks the final reply (no tool calls) to end with `flag:` and `note:` lines. `reply_trailer` cuts them from the reply before it joins the history or is published; a valid block is the status. No extra call | Nothing: the request is one call only and the lines never reach history |
 | Status call, same model | A direct model whose reply lacked a valid block | After publication, one call repeats the final request (instructions, tools, history, for the provider cache) plus the reply and the closer message; an invalid answer is retried with its error, then the fallback flag applies | Nothing: the call is outside the run |
 | Fork | Claude, OpenCode and Codex bridges (they never get the in-reply request: their harness would keep the lines) | The same status call, sent as a fork of the chat's harness session, answered and thrown away | Nothing: the chat's own harness session never sees the closer |
-| System model | Muse, Antigravity and Gemini bridges (no fork) | The System model gets a short request (the user's request and the reply) in its own bridge session, `<session>:closing`, never the chat's; no System model means the fallback flag | Nothing |
+| Message admission model | Muse, Antigravity and Gemini bridges (no fork) | The Message admission model (`system_selection_plan`) gets a short request (the user's request and the reply) in its own bridge session, `<session>:closing`, never the chat's; no such model means the fallback flag | Nothing |
 
 The late status is recorded once on the finished run (`save_run` kind `closing_status`,
 which may change only `closing`, its usage and activity rows) and copied to the session

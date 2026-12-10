@@ -14,19 +14,20 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [README.md](README.md) | Entry, run/deploy, API orientation | living | 2026-11-24 |
 | [AGENTS.md](AGENTS.md) | Checkout workflow rules | living | 2026-11-24 |
 | [docs/workflow-foundation.md](workflow-foundation.md) | Record ownership, workflow checks, storage | living | 2026-11-24 |
-| [docs/context-assembly.md](context-assembly.md) | Model-call context assembly, compaction, dedup | living | 2026-12-08 |
+| [docs/context-assembly.md](context-assembly.md) | Model-call context assembly, model limits (ceiling), compaction, dedup | living | 2026-12-10 |
+| [docs/model-assignment.md](model-assignment.md) | Which model serves each kind of call, backups, pinning | living | 2026-12-10 |
 | [docs/capacity.md](capacity.md) | Server capacity limits and how to choose values | living (maintained by codebase_admin skill) | 2026-11-27 |
 | [docs/security-spec.md](security-spec.md) | Security requirements with IDs, threat model, accepted risks | living (cite requirement IDs) | 2026-12-07 |
 | [docs/host-administrator.md](host-administrator.md) | Administrator services and their separation from the app; host and broker control for agents and operators, approvals, undo by layer | living (cite security-spec IDs) | 2026-12-07 |
-| [docs/tool-policy.md](tool-policy.md) | Tool decisions, saved approvals, gates, history retention, tool guidance layers (intended design) | living | 2026-12-08 |
-| [docs/task-progress.md](task-progress.md) | Session task list: filing, steps, the closeout step (docs, friction review), turn-end nudges, settings | living | 2026-12-07 |
+| [docs/tool-policy.md](tool-policy.md) | Tool decisions, saved approvals, gates, history retention, tool guidance layers (intended design) | living | 2026-12-10 |
+| [docs/task-progress.md](task-progress.md) | Session task list: filing, steps, the closeout step (docs, friction review), turn-end nudges, settings | living | 2026-12-10 |
 | [docs/tool-guidance-roadmap.md](tool-guidance-roadmap.md) | Tool guidance conversion roadmap: four-layer split progress, per-tool index, tally | roadmap | 2026-12-02 |
-| [docs/recovery-policy.md](recovery-policy.md) | Failure classes, retries, bridge/approval timers | living | 2026-11-24 |
+| [docs/recovery-policy.md](recovery-policy.md) | Failure classes, retries, bridge/approval timers | living | 2026-12-10 |
 | [docs/build-protocol.md](build-protocol.md) | Unified plan gates every new build is checked against | living gate | 2026-12-01 |
 | [docs/session-messaging.md](session-messaging.md) | Native cross-session messaging (steer/now) | living | 2026-12-05 |
 | [docs/session-creation.md](session-creation.md) | Session-creation contract and status codes, including the optional callback | contract | 2026-12-05 |
 | [docs/direct-messages.md](direct-messages.md) | Direct-message contract (limits, 409 reuse) | contract | 2026-10-18 |
-| [docs/manager.md](manager.md) | Manager review states, claims, scheduler | product | 2026-10-30 |
+| [docs/manager.md](manager.md) | Manager review states, claims, scheduler | product | 2026-12-10 |
 | [docs/orchestration-api.md](orchestration-api.md) | Admin/orchestration API routes and auth | API reference | 2026-12-03 |
 | [docs/ui-journeys.md](ui-journeys.md) | UI routes and acceptance journeys | living (route registry) | 2026-12-03 |
 | [docs/web-chat-config.md](web-chat-config.md) | Web chat appearance and configuration: surface schema, styles, per-agent overrides, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top) and top-bottom fades | living (surface layer released) | 2026-12-08 |
@@ -52,6 +53,6 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/outbound-notifications.md](outbound-notifications.md) | Outbound notifications contract, including per-session callbacks | contract | 2026-12-02 |
 | [docs/main-chat-main-notes.md](main-chat-main-notes.md) | Main chat / main notes settings | spec | 2026-12-05 |
 | [docs/removable-modules.md](removable-modules.md) | Removable module lifecycle | product | 2026-10-18 |
-| [docs/code-tour.md](code-tour.md) | Plain-language architecture tour | living | 2026-11-13 |
+| [docs/code-tour.md](code-tour.md) | Plain-language architecture tour | living | 2026-12-10 |
 | [docs/improvements/README.md](improvements/README.md) | Handoff specs for open improvements (deferred features, broker reporting, browser control friction, broker and UI test friction, stale task base and closed gallery, broker install and refusal hints, phone view swipe, composer fade workflow and test coverage, broker claim force-release recovery, the phone drawer close timing and a dropped back press during a subpage transition, and the per-session context ring design) and the archive of done ones | working specs | 2026-12-10 |
 | [build-service/README.md](../build-service/README.md) | Broker operator guide (begin…close, lanes, exits) | living (release authority) | 2026-11-26 |

@@ -59,6 +59,15 @@ the agent in time, and keep nothing in two places. Details: `docs/tool-policy.md
 - `docs/index.md` indexes every document with its status and last-updated.
   When a change edits any indexed doc, update that doc's row in `docs/index.md`
   in the same patch (and the doc's footer points back at the index).
+- Always keep `docs/` current for back-end design and strategy. A change to how
+  something works behind the UI (what fills a model call, limits and compaction,
+  which model serves each kind of call, run limits, policies, storage, recovery,
+  tools, the broker) updates the doc that describes it in the same patch, after
+  checking each statement against the code; a new back-end area gets its own doc
+  and an index row. UI-only changes update a doc only when one already describes
+  that UI. Key specs: `docs/context-assembly.md` (what fills each model call, the
+  model's limits, compaction) and `docs/model-assignment.md` (which model serves
+  each kind of call, and its backups).
 - Reviewing or updating a feature: first read `docs/index.md` and the docs it
   lists for that feature, then search the code to verify each doc against the
   implementation. When the feature changes, or verification finds a doc wrong,

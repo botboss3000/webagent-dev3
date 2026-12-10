@@ -77,7 +77,7 @@ Two consequences:
 
 - With keep-alive switched on, the cache never times out, so the chat stays on the backup until its
   tools change or keep-alive ends.
-- The System model (used for summaries and session names) keeps its own separate backup state and
+- The Message admission model (run field `system_selection_plan`) and the Compaction model each keep their own separate backup state and
   does not stay on a backup between runs.
 
 ## 2. Bridge models (Claude, OpenCode, Muse, Codex, Antigravity and Gemini Bridges)
@@ -158,7 +158,7 @@ up later; the run moves on (backup, automatic resume or Resume). A restarted scr
 re-pairing: its saved secret stays valid until revoked on the Models page.
 
 **Summaries on bridge models** are made by forking the bridge's own session. A bridge that cannot
-fork (no script online that supports it) sends the summary to the System model instead.
+fork (no script online that supports it) sends the summary to the Compaction model instead.
 
 ## 3. Planned, not built: provider status ping
 
@@ -253,7 +253,7 @@ containers is described in `docs/boot-supervisor.md`.
 
 | Work | After restart |
 | --- | --- |
-| Context summary in progress | Marked failed ("Background summary interrupted by a restart"); the next trigger plans a new one. A summary that fails on the chat's model is retried on the System model |
+| Context summary in progress | Marked failed ("Background summary interrupted by a restart"); the next trigger plans a new one. A summary that fails on the chat's model is retried on the Compaction model |
 | Keep-alive pings | Their records survive; pings resume within 30 seconds and are sent about 2 minutes before a cache would expire, never after it has expired |
 | Session naming | Retried with its own limits (`config/configuration/prompts/session_naming.json`: `attempts_per_job` = 3, `recovery_retry_delay_seconds` = 60, `max_job_attempts` = 3); after that the "New:" title stays |
 | Queued follow-up messages | Re-checked on every pass. After a failed or cancelled run the queue holds ("Previous run stopped or failed; resume the queue when ready") |

@@ -224,7 +224,7 @@ asked for this action and which of their messages did
 - **Models:** the agent's Decision model (a System One decision model such as TypeSafe
   Jev; the request goes to `{base_url}/v1/systemone` from its provider file), then that
   model's aliases in order, which may be decision or text models. An agent with no
-  Decision model uses its System model and that model's aliases. A text model answers in
+  Decision model uses its Default model and that model's aliases. A text model answers in
   one line (`requested u3`). Each model gets `guard.model_seconds`, all together
   `guard.total_seconds`. Every question carries an `instructions` text.
 - **Local models:** self-hosted decision models (Laya, Kev on the sidekick) are the `local`

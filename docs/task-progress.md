@@ -118,7 +118,7 @@ is `needs_input` (it asks the user for an answer or decision), `waiting` (it wai
 background work) or `failed`. A run that ends waiting on its own background work is never
 reminded either. Models the app calls directly state the flag in the reply itself, at no
 cost. A bridge model states none, so its status call (a fork of its harness session, or the
-System model) runs before the decision whenever a reminder is possible.
+Message admission model) runs before the decision whenever a reminder is possible.
 
 After the last reminder the turn ends. The run status request then names the work left, and
 a `complete` or `unverified` flag becomes **`incomplete`**: stopped with task steps still

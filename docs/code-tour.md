@@ -61,10 +61,9 @@ must grant an agent access. Rust mints credential references; browser input
 cannot select another owner's stored secret.
 
 [models/selection.rs](../src/models/selection.rs) separates roster membership,
-capabilities and seven explicit role appointments. Standard routes chat; System
-routes compaction. Image In describes uploaded images, and Voice handles transcription and
-ephemeral conversation routing. Premium and Image Out remain configurable
-without a separate workflow. Decision selects Jev for bounded judgments.
+capabilities and role appointments (Default, Image generation, Voice, Critical guard,
+Dictation, Compaction, Session naming, Message admission, Manager) plus per-mode models;
+see [model-assignment.md](model-assignment.md).
 Each role has independent ordered backups. A permitted
 custom choice selects one roster entry without changing Standard. The chat footer
 reads permitted choices through api/chat_controls.rs. Its revisioned preference
