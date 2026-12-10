@@ -734,7 +734,7 @@ async fn a_lost_cache_folds_on_compaction_before_the_first_call() {
         .await;
         let config_path = app.compaction_config_path.clone();
         let mut config = context_compaction::Config::read(&config_path).unwrap();
-        config.tail_tokens = 100;
+        config.tail_tokens = 1; // The last turn alone is the tail.
         config.summary_tokens = 100;
         config.min_fold_tokens = 100;
         // The 20,000-token request limit must hold the summary reserve beside the history.
@@ -749,7 +749,7 @@ async fn a_lost_cache_folds_on_compaction_before_the_first_call() {
                 .unwrap();
             let mut metadata = store.unseal_agent(&raw).unwrap();
             metadata["compaction_thresholds"] =
-                json!({"tail_tokens":100,"fold_when_cache_lost":false});
+                json!({"tail_tokens":1,"fold_when_cache_lost":false});
             sqlx::query("UPDATE agents SET metadata=? WHERE id=?")
                 .bind(store.seal_agent(&metadata).unwrap())
                 .bind("shared_default")
@@ -1558,7 +1558,7 @@ async fn same_model_fold_retried_with_system(finish_in_gap: bool) {
     let (_root, mut app) = fixture().await;
     let config_path = app.compaction_config_path.clone();
     let mut config = context_compaction::Config::read(&config_path).unwrap();
-    config.tail_tokens = 100;
+    config.tail_tokens = 1; // The last turn alone is the tail.
     config.summary_tokens = 100;
     config.min_fold_tokens = 100;
     config.persist(&config_path).unwrap();
@@ -1647,7 +1647,7 @@ async fn compaction_only_run_folds_without_a_model_call() {
     let config_path = app.compaction_config_path.clone();
     let mut config = context_compaction::Config::read(&config_path).unwrap();
     // A new chat has no warm cache, so the Compaction model writes the summary (D14).
-    config.tail_tokens = 100;
+    config.tail_tokens = 1; // The last turn alone is the tail.
     config.summary_tokens = 100;
     config.min_fold_tokens = 100;
     config.persist(&config_path).unwrap();

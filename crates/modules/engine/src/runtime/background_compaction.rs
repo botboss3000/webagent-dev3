@@ -218,9 +218,10 @@ mod tests {
         assert!(*receiver.borrow_and_update());
     }
 
+    /// A one-token verbatim tail, so the requested cut itself decides the fold.
     fn config() -> Config {
         serde_json::from_value(json!({
-            "schema_version": 1, "trigger_tokens": 10000, "tail_tokens": 40, "summary_tokens": 20,
+            "schema_version": 1, "trigger_tokens": 10000, "tail_tokens": 1, "summary_tokens": 20,
             "characters_per_token": 4, "summary_reserve_bytes": 300, "max_source_bytes": 9000,
             "max_summary_bytes": 300, "min_fold_tokens": 50,
             "summary_prefix": "Earlier conversation summary (background context, not a new request):\n",

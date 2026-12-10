@@ -14,7 +14,14 @@ use webagent_models::model_selection::Retired;
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentThresholds {
+    /// The verbatim tail's cap; with the percentage and floor below it sets
+    /// [`Config::tail`].
     pub tail_tokens: usize,
+    /// Absent keeps the app's tail percentage of the ceiling and its floor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail_percent: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail_floor_tokens: Option<usize>,
     /// Absent keeps the app's summary output budget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_tokens: Option<usize>,
@@ -85,6 +92,8 @@ impl AgentThresholds {
     pub fn from_defaults(defaults: &Config) -> Self {
         Self {
             tail_tokens: defaults.tail_tokens,
+            tail_percent: None,
+            tail_floor_tokens: None,
             summary_tokens: None,
             max_source_bytes: None,
             max_summary_bytes: None,
@@ -107,6 +116,8 @@ impl AgentThresholds {
     pub fn agent_wide(&self) -> AgentCompaction {
         AgentCompaction {
             tail_tokens: Some(self.tail_tokens),
+            tail_percent: self.tail_percent,
+            tail_floor_tokens: self.tail_floor_tokens,
             summary_tokens: self.summary_tokens,
             max_summary_tokens: tokens(self.max_summary_bytes),
             summary_reserve_tokens: tokens(self.summary_reserve_bytes),
@@ -125,6 +136,8 @@ impl AgentThresholds {
     /// tail is the app file's).
     pub fn set_agent_wide(&mut self, settings: &AgentCompaction, defaults: &Config) {
         self.tail_tokens = settings.tail_tokens.unwrap_or(defaults.tail_tokens);
+        self.tail_percent = settings.tail_percent;
+        self.tail_floor_tokens = settings.tail_floor_tokens;
         self.summary_tokens = settings.summary_tokens;
         self.max_summary_bytes = bytes(settings.max_summary_tokens);
         self.summary_reserve_bytes = bytes(settings.summary_reserve_tokens);
@@ -150,6 +163,12 @@ impl AgentThresholds {
             effective.output_tokens = Some(limits.output_tokens);
         }
         effective.tail_tokens = self.tail_tokens;
+        if let Some(percent) = self.tail_percent {
+            effective.tail_percent = percent;
+        }
+        if let Some(tokens) = self.tail_floor_tokens {
+            effective.tail_floor_tokens = tokens;
+        }
         if let Some(tokens) = self.summary_tokens {
             effective.summary_tokens = tokens;
         }

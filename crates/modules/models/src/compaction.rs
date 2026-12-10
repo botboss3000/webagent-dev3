@@ -109,9 +109,15 @@ impl KeepAlive {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentCompaction {
-    /// Verbatim tail: the newest history kept word for word after a fold.
+    /// Verbatim tail cap: the most newest history a fold keeps word for word.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail_tokens: Option<usize>,
+    /// Verbatim tail as a percentage of each model's ceiling, between the floor and the cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail_percent: Option<usize>,
+    /// Verbatim tail floor: the least newest history a fold keeps word for word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail_floor_tokens: Option<usize>,
     /// Summary allowance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_tokens: Option<usize>,
@@ -160,6 +166,8 @@ impl Default for AgentCompaction {
     fn default() -> Self {
         Self {
             tail_tokens: None,
+            tail_percent: None,
+            tail_floor_tokens: None,
             summary_tokens: None,
             max_summary_tokens: None,
             summary_reserve_tokens: None,
@@ -192,6 +200,8 @@ impl AgentCompaction {
             value.is_none_or(|value| range.contains(&value))
         };
         if !within(self.tail_tokens, 1..=MAX_TOKENS)
+            || !within(self.tail_percent, 1..=90)
+            || !within(self.tail_floor_tokens, 1..=MAX_TOKENS)
             || !within(self.summary_tokens, 1..=MAX_TOKENS)
             || !within(
                 self.max_summary_tokens,

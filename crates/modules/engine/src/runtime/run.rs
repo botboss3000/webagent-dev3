@@ -5339,7 +5339,7 @@ impl<
                     .collect::<Vec<_>>());
                 run["dispatch_mode"] =
                     json!({"execution_mode":mode["execution_mode"],"revision":mode["revision"]});
-                run["context_controls"] = json!({"trigger_tokens":compaction_config.trigger_tokens,"tail_tokens":compaction_config.tail_tokens,"characters_per_token":compaction_config.characters_per_token,"bytes_per_token":compaction_config.bytes_per_token,
+                run["context_controls"] = json!({"trigger_tokens":compaction_config.trigger_tokens,"tail_tokens":compaction_config.tail(),"tail_cap_tokens":compaction_config.tail_tokens,"tail_percent":compaction_config.tail_percent,"tail_floor_tokens":compaction_config.tail_floor_tokens,"characters_per_token":compaction_config.characters_per_token,"bytes_per_token":compaction_config.bytes_per_token,
                     "ceiling_tokens":compaction_config.ceiling(),"merge_tokens":compaction_config.merge_tokens,"min_fold_tokens":compaction_config.min_fold_tokens,
                     "summary_tokens":compaction_config.summary_tokens,"summarizer":compaction_config.summarizer,
                     "output_reserve_tokens":output_reserve,"context_tokens":context_tokens});

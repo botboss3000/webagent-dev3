@@ -17,7 +17,15 @@ pub struct Config {
     #[serde(skip)]
     pub summary_instructions: String,
     pub trigger_tokens: usize,
+    /// The most history every fold keeps verbatim; see [`Config::tail`].
     pub tail_tokens: usize,
+    /// The verbatim tail as a percentage of the ceiling, between `tail_floor_tokens` and
+    /// `tail_tokens`.
+    #[serde(default = "default_tail_percent")]
+    pub tail_percent: usize,
+    /// The least history every fold keeps verbatim (never above `tail_tokens`).
+    #[serde(default = "default_tail_floor_tokens")]
+    pub tail_floor_tokens: usize,
     pub summary_tokens: usize,
     /// Desired output allowance sent as the provider's `max_tokens`; the engine caps it by
     /// the model's published maximum and by the room left in its context window. Absent
@@ -92,6 +100,14 @@ pub enum Summarizer {
 fn default_merge_tokens() -> usize {
     50_000
 }
+/// Older policies keep 30% of the ceiling verbatim, within the floor and the cap.
+fn default_tail_percent() -> usize {
+    30
+}
+/// Older policies keep at least 8k tokens verbatim.
+fn default_tail_floor_tokens() -> usize {
+    8_000
+}
 /// Older policies without a minimum requested fold refuse folds under 8k tokens.
 fn default_min_fold_tokens() -> usize {
     8_000
@@ -157,6 +173,8 @@ impl Config {
                 .is_some_and(|tokens| tokens > 10_000_000)
             || !(1..=1_000_000).contains(&self.merge_tokens)
             || !(1..=1_000_000).contains(&self.min_fold_tokens)
+            || !(1..=90).contains(&self.tail_percent)
+            || !(1..=1_000_000).contains(&self.tail_floor_tokens)
             || self
                 .bytes_per_token
                 .is_some_and(|ratio| !(1.0..=16.0).contains(&ratio))
@@ -178,6 +196,15 @@ impl Config {
         self.ceiling_tokens
             .unwrap_or(self.trigger_tokens)
             .max(self.trigger_tokens)
+    }
+    /// The verbatim tail every fold keeps at least: `tail_percent` of the ceiling, kept
+    /// between `tail_floor_tokens` and `tail_tokens`. Folds round it up to a whole turn or
+    /// tool exchange.
+    pub fn tail(&self) -> usize {
+        (self.ceiling() * self.tail_percent / 100).clamp(
+            self.tail_floor_tokens.min(self.tail_tokens),
+            self.tail_tokens,
+        )
     }
     /// The same policy folding only at the ceiling; the main call assembles with it while
     /// a background summary runs from the trigger.
@@ -804,6 +831,15 @@ pub fn plan_until(input: &[Value], until: usize, config: &Config) -> Result<Opti
     {
         bail!("The new task does not start at a completed turn boundary");
     }
+    // The fold still keeps at least the verbatim tail, so a short new task keeps some of
+    // the turns before it.
+    let Some(limit) = tail_turn(input, &boundaries, config)? else {
+        return Ok(None);
+    };
+    let until = until.min(limit);
+    if until <= blocks {
+        return Ok(None);
+    }
     requested_plan(input, blocks, until, Boundary::PriorTurn, config)
 }
 
@@ -882,6 +918,11 @@ pub fn plan_tasks(input: &[Value], retained: usize, config: &Config) -> Result<O
         .find(|(index, kind, id)| *kind == "closed" && id == folded_id && *index > folded_start)
         .and_then(|(closed, _, _)| turns.iter().copied().find(|&turn| turn > *closed));
     let cut = after_close.map_or(limit, |turn| turn.min(limit));
+    // Every fold keeps at least the verbatim tail.
+    let Some(tail_limit) = tail_turn(input, &boundaries, config)? else {
+        return Ok(None);
+    };
+    let cut = cut.min(tail_limit);
     if cut <= blocks {
         return Ok(None);
     }
@@ -921,27 +962,58 @@ pub fn task_fold_cut(input: &[Value], section: &str, config: &Config) -> Result<
         .find(|(index, kind, id)| *kind == "closed" && id != section && *index < kept_from)
         .and_then(|(closed, _, _)| turns.iter().copied().find(|&turn| turn > *closed));
     let cut = after_close.map_or(limit, |turn| turn.min(limit));
+    // Every fold keeps at least the verbatim tail.
+    let Some(tail_limit) = tail_turn(input, &boundaries, config)? else {
+        return Ok(None);
+    };
+    let cut = cut.min(tail_limit);
     if cut <= blocks {
         return Ok(None);
     }
     Ok(requested_plan(input, blocks, cut, Boundary::PriorTurn, config)?.map(|_| cut))
 }
 
-/// `/compact`: fold the oldest history after the earlier blocks and keep the agent's tail
-/// (`tail_tokens`) verbatim, at the earliest completed boundary whose tail fits it, else
-/// at the last one. A source too large for one summary folds its oldest part first.
-/// `None` when nothing worth folding lies outside the tail.
+/// The latest boundary that still keeps at least the verbatim tail ([`Config::tail`]), so
+/// the kept history rounds up to whole turns and tool exchanges. `sizes` are the items'
+/// encoded lengths; `None` when every boundary would keep less than the tail.
+fn tail_cut<'a>(
+    boundaries: impl DoubleEndedIterator<Item = &'a (usize, Boundary)>,
+    sizes: &[usize],
+    config: &Config,
+) -> Option<(usize, Boundary)> {
+    let tail_bytes = config.token_bytes(config.tail());
+    boundaries
+        .rev()
+        .find(|&&(index, _)| sizes[index..].iter().sum::<usize>() >= tail_bytes)
+        .copied()
+}
+
+/// The latest user-turn boundary that keeps at least the verbatim tail, for the task folds.
+fn tail_turn(
+    input: &[Value],
+    boundaries: &[(usize, Boundary)],
+    config: &Config,
+) -> Result<Option<usize>> {
+    let sizes = input.iter().map(encoded_len).collect::<Result<Vec<_>>>()?;
+    let turns = boundaries
+        .iter()
+        .filter(|&&(_, kind)| kind == Boundary::PriorTurn)
+        .copied()
+        .collect::<Vec<_>>();
+    Ok(tail_cut(turns.iter(), &sizes, config).map(|(index, _)| index))
+}
+
+/// `/compact`: fold the oldest history after the earlier blocks and keep at least the
+/// agent's tail ([`Config::tail`]) verbatim, cutting at the latest completed boundary that
+/// keeps it. A source too large for one summary folds its oldest part first. `None` when
+/// nothing worth folding lies outside the tail.
 pub fn plan_command(input: &[Value], config: &Config) -> Result<Option<Plan>> {
     config.validate()?;
     let blocks = leading_blocks(input, config);
     let Some(boundaries) = requested_boundaries(input, blocks) else {
         bail!("Context has an unfinished or malformed tool exchange");
     };
-    let mut tail = vec![0usize; input.len() + 1];
-    for i in (0..input.len()).rev() {
-        tail[i] = tail[i + 1] + serde_json::to_string(&input[i])?.chars().count();
-    }
-    let tail_bytes = config.token_bytes(config.tail_tokens);
+    let sizes = input.iter().map(encoded_len).collect::<Result<Vec<_>>>()?;
     let fitting: Vec<(usize, Boundary)> = boundaries
         .into_iter()
         .filter(|&(index, _)| {
@@ -950,12 +1022,8 @@ pub fn plan_command(input: &[Value], config: &Config) -> Result<Option<Plan>> {
                 .is_ok_and(|source| source.len() <= config.max_source_bytes)
         })
         .collect();
-    let chosen = fitting
-        .iter()
-        .find(|&&(index, _)| tail[index] <= tail_bytes)
-        .or(fitting.last());
-    match chosen {
-        Some(&(index, boundary)) => requested_plan(input, blocks, index, boundary, config),
+    match tail_cut(fitting.iter(), &sizes, config) {
+        Some((index, boundary)) => requested_plan(input, blocks, index, boundary, config),
         None => Ok(None),
     }
 }
@@ -966,8 +1034,8 @@ pub const RECALL_POINTER: &str = "Earlier detail not kept in this summary: use \
     results.";
 
 /// Compact now with a note: one summary of everything before the verbatim tail, earlier
-/// summary blocks included, written as a merge from the start (`first` 0). The cut keeps the
-/// tail as `plan_command` does; the summary source limit does not apply, because the running
+/// summary blocks included, written as a merge from the start (`first` 0). The cut keeps at
+/// least the tail as `plan_command` does; the summary source limit does not apply, because the running
 /// model summarizes from its own context. `None` when there is no cut point yet.
 pub fn plan_whole(input: &[Value], config: &Config) -> Result<Option<Plan>> {
     config.validate()?;
@@ -975,20 +1043,8 @@ pub fn plan_whole(input: &[Value], config: &Config) -> Result<Option<Plan>> {
     let Some(boundaries) = requested_boundaries(input, blocks) else {
         bail!("Context has an unfinished or malformed tool exchange");
     };
-    let tail_bytes = config.token_bytes(config.tail_tokens);
-    let kept = |index: usize| {
-        input[index..]
-            .iter()
-            .map(encoded_len)
-            .sum::<Result<usize>>()
-    };
-    let mut chosen = boundaries.last().copied();
-    for &(index, boundary) in &boundaries {
-        if kept(index)? <= tail_bytes {
-            chosen = Some((index, boundary));
-            break;
-        }
-    }
+    let sizes = input.iter().map(encoded_len).collect::<Result<Vec<_>>>()?;
+    let chosen = tail_cut(boundaries.iter(), &sizes, config);
     let Some((drop_until, boundary)) = chosen.filter(|&(index, _)| index > 0) else {
         return Ok(None);
     };
@@ -1021,8 +1077,8 @@ pub fn command_shortfall(input: &[Value], config: &Config) -> Result<String> {
         ));
     }
     Ok(format!(
-        "{} tokens of history after the summaries; keeping the recent {} tokens leaves {} tokens to fold at the nearest cut point, and at least {} are needed",
-        estimate.history_tokens, config.tail_tokens, estimate.fold_tokens, config.min_fold_tokens
+        "{} tokens of history after the summaries; keeping at least the recent {} tokens (rounded up to whole turns) leaves {} tokens to fold, and at least {} are needed",
+        estimate.history_tokens, config.tail(), estimate.fold_tokens, config.min_fold_tokens
     ))
 }
 
@@ -1031,8 +1087,11 @@ pub fn command_shortfall(input: &[Value], config: &Config) -> Result<String> {
 pub struct CommandEstimate {
     /// History after the leading summary blocks.
     pub history_tokens: usize,
-    /// The part older than the verbatim tail, up to the nearest cut point (0 with none).
+    /// The part older than the verbatim tail, up to the latest cut point that keeps at
+    /// least the tail (0 with none).
     pub fold_tokens: usize,
+    /// The verbatim tail kept at that cut (all the history with none).
+    pub kept_tokens: usize,
     /// Whether the history has a point to cut at (a user turn or a finished tool exchange).
     pub can_cut: bool,
 }
@@ -1049,23 +1108,20 @@ pub fn command_estimate(input: &[Value], config: &Config) -> Result<CommandEstim
     let Some(boundaries) = requested_boundaries(input, blocks) else {
         bail!("Context has an unfinished or malformed tool exchange");
     };
-    let Some(&(last, _)) = boundaries.last() else {
+    if boundaries.is_empty() {
         return Ok(CommandEstimate {
             history_tokens: tokens(live),
             fold_tokens: 0,
+            kept_tokens: tokens(live),
             can_cut: false,
         });
-    };
-    let tail_bytes = config.token_bytes(config.tail_tokens);
-    let kept = |index: usize| sizes[index..].iter().sum::<usize>();
-    let index = boundaries
-        .iter()
-        .map(|&(index, _)| index)
-        .find(|&index| kept(index) <= tail_bytes)
-        .unwrap_or(last);
+    }
+    let kept = tail_cut(boundaries.iter(), &sizes, config)
+        .map_or(live, |(index, _)| sizes[index..].iter().sum::<usize>());
     Ok(CommandEstimate {
         history_tokens: tokens(live),
-        fold_tokens: tokens(live - kept(index)),
+        fold_tokens: tokens(live - kept),
+        kept_tokens: tokens(kept),
         can_cut: true,
     })
 }
@@ -1188,11 +1244,17 @@ fn plan_measured(
     }
     // A fold never summarizes only earlier blocks: it must also age real history,
     // otherwise oversized blocks could retrigger forever.
+    let tail_bytes = config.token_bytes(config.tail());
     let fits = |index: usize| {
-        suffix[index] <= target
-            && (!rolling || tail_chars[index] <= config.token_bytes(config.tail_tokens))
-            && index > blocks
+        suffix[index] <= target && (!rolling || tail_chars[index] <= tail_bytes) && index > blocks
     };
+    // Preferred: the latest boundary that fits the target and still keeps at least the
+    // verbatim tail, so the kept tail rounds up to whole turns and tool exchanges. Only
+    // when none does (the target is tighter than the tail) does the earliest fit apply.
+    let keeps_tail =
+        |index: usize| suffix[index] <= target && tail_chars[index] >= tail_bytes && index > blocks;
+    let mut preferred: Option<(usize, Boundary)> = None;
+    let mut first_turn_fit: Option<usize> = None;
     let mut pending = HashSet::new();
     let mut seen = HashSet::new();
     let mut valid = true;
@@ -1232,24 +1294,14 @@ fn plan_measured(
         // Evaluate a boundary before consuming its user turn. This prevents
         // splitting a function call from its corresponding output.
         if i > blocks && is_user(item) && valid && pending.is_empty() && source_fits(i)? {
-            if fits(i) {
-                let source = input[..i].to_vec();
-                return Ok(Some(Plan {
-                    drop_until: i,
-                    first: blocks,
-                    kind: PlanKind::Fold,
-                    boundary: Boundary::PriorTurn,
-                    source_digest: digest(&source)?,
-                    source,
-                    max_bytes,
-                    reserve_bytes,
-                    system_input_budget: config.system_input_budget,
-                    summary_instructions: config.summary_instructions.clone(),
-                    whole: false,
-                    config: config.clone(),
-                }));
+            if keeps_tail(i) {
+                preferred = Some((i, Boundary::PriorTurn));
             }
-            staged_boundary = Some((i, Boundary::PriorTurn));
+            if fits(i) {
+                first_turn_fit.get_or_insert(i);
+            } else if first_turn_fit.is_none() {
+                staged_boundary = Some((i, Boundary::PriorTurn));
+            }
         }
         match item.get("type").and_then(Value::as_str) {
             Some("function_call") => match call_id(item) {
@@ -1262,9 +1314,14 @@ fn plan_measured(
                 Some(id) if pending.remove(id) => {
                     // Keep later exchanges verbatim while summarizing completed work.
                     if valid && pending.is_empty() && source_fits(i + 1)? {
-                        if fits(i + 1) && active_boundary.is_none() {
+                        if keeps_tail(i + 1) {
+                            preferred = Some((i + 1, Boundary::CompletedToolExchange));
+                        }
+                        // Past the first fitting turn only the preferred cut matters.
+                        let open = first_turn_fit.is_none();
+                        if open && fits(i + 1) && active_boundary.is_none() {
                             active_boundary = Some(i + 1);
-                        } else if !fits(i + 1) {
+                        } else if open && !fits(i + 1) {
                             staged_boundary = Some((i + 1, Boundary::CompletedToolExchange));
                         }
                     }
@@ -1273,6 +1330,24 @@ fn plan_measured(
             },
             _ => {}
         }
+    }
+    let chosen = preferred.or(first_turn_fit.map(|index| (index, Boundary::PriorTurn)));
+    if let Some((drop_until, boundary)) = chosen {
+        let source = input[..drop_until].to_vec();
+        return Ok(Some(Plan {
+            drop_until,
+            first: blocks,
+            kind: PlanKind::Fold,
+            boundary,
+            source_digest: digest(&source)?,
+            source,
+            max_bytes,
+            reserve_bytes,
+            system_input_budget: config.system_input_budget,
+            summary_instructions: config.summary_instructions.clone(),
+            whole: false,
+            config: config.clone(),
+        }));
     }
     if valid && pending.is_empty() {
         if let Some((drop_until, boundary)) = active_boundary
@@ -1833,7 +1908,9 @@ mod tests {
     /// and refuses a boundary inside an open tool exchange or a fold too small to pay off.
     #[test]
     fn plan_until_folds_up_to_the_new_task() {
-        let config = requested_config();
+        // A one-token tail leaves the task cut itself in charge.
+        let mut config = requested_config();
+        config.tail_tokens = 1;
         let block = turn(&format!("{}old work", config.summary_prefix));
         let input = vec![
             block.clone(),
@@ -1860,7 +1937,9 @@ mod tests {
     /// own block.
     #[test]
     fn folds_keep_skills_ahead_and_one_trailing_group_after_the_newest_block() {
-        let config = requested_config();
+        // A one-token tail leaves the task cut itself in charge.
+        let mut config = requested_config();
+        config.tail_tokens = 1;
         let skill = json!({"status":"success","output":{"status":"loaded","text":"SKILL"}});
         let pair = |id: &str, name: &str, output: String| {
             [
@@ -1922,7 +2001,9 @@ mod tests {
     /// trailing group, keeps the verbatim tail and ends with the recall pointer.
     #[test]
     fn whole_session_summary_replaces_every_block_and_keeps_the_tail() {
-        let config = requested_config();
+        // A one-token tail leaves the task cut itself in charge.
+        let mut config = requested_config();
+        config.tail_tokens = 1;
         let pair = |id: &str, name: &str, output: String| {
             [
                 json!({"type":"function_call","call_id":id,"name":name,"arguments":"{}"}),
@@ -1999,7 +2080,9 @@ mod tests {
     /// section, never past the turn that created the new one.
     #[test]
     fn agent_task_fold_cuts_after_the_last_closed_section() {
-        let config = requested_config();
+        // A one-token tail leaves the task cut itself in charge.
+        let mut config = requested_config();
+        config.tail_tokens = 1;
         let write = |id: &str, marks: Value| {
             let output = json!({"status":"success","output":marks}).to_string();
             [
@@ -2164,7 +2247,8 @@ mod tests {
         assert_eq!(&merged[1..], &input[1..]);
     }
 
-    /// `/compact` keeps the configured tail verbatim and folds what lies before it.
+    /// `/compact` keeps at least the configured tail verbatim, rounded up to a whole turn,
+    /// and folds what lies before it.
     #[test]
     fn plan_command_keeps_the_tail() {
         let config = requested_config();
@@ -2174,11 +2258,49 @@ mod tests {
             turn("third"),
             turn("fourth"),
         ];
+        // The last two turns are under the 40-token tail, so the second turn stays too.
         let plan = super::plan_command(&input, &config).unwrap().unwrap();
-        assert_eq!((plan.first, plan.drop_until), (0, 2));
+        assert_eq!((plan.first, plan.drop_until), (0, 1));
+        let estimate = super::command_estimate(&input, &config).unwrap();
+        assert!(estimate.kept_tokens >= config.tail(), "{estimate:?}");
+        assert_eq!(
+            estimate.fold_tokens + estimate.kept_tokens,
+            estimate.history_tokens
+        );
         assert!(super::plan_command(&input[2..], &config).unwrap().is_none());
         let why = super::command_shortfall(&input[2..], &config).unwrap();
         assert!(why.contains("at least"), "{why}");
+    }
+    /// The tail is a share of the ceiling, held between the floor and the cap.
+    #[test]
+    fn tail_is_a_share_of_the_ceiling_within_floor_and_cap() {
+        let mut config = requested_config();
+        config.tail_tokens = 40_000;
+        config.tail_floor_tokens = 8_000;
+        config.trigger_tokens = 100_000;
+        assert_eq!(config.tail(), 30_000);
+        config.ceiling_tokens = Some(400_000);
+        assert_eq!(config.tail(), 40_000);
+        config.trigger_tokens = 48_000;
+        config.ceiling_tokens = None;
+        assert_eq!(config.tail(), 14_400);
+        config.tail_percent = 5;
+        assert_eq!(config.tail(), 8_000);
+    }
+
+    /// Background folds keep at least the tail too: the latest cut that keeps it wins.
+    #[test]
+    fn rolling_fold_keeps_at_least_the_tail() {
+        let config = requested_config();
+        let input = vec![
+            turn(&"a".repeat(400)),
+            turn(&"b".repeat(400)),
+            turn(&"c".repeat(60)),
+            turn("d"),
+        ];
+        let plan = super::plan_rolling(&input, 900, &config).unwrap().unwrap();
+        // "c" and "d" together are under 160 bytes, so "b" stays verbatim as well.
+        assert_eq!(plan.drop_until, 1);
     }
     #[test]
     fn a_repeated_result_does_not_make_the_history_malformed() {

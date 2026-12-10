@@ -91,6 +91,11 @@
 .context-panel .is-history { background: var(--accent); }
 .context-panel .is-per_step { background: oklch(0.7 0.12 190); }
 .context-seg.is-folded, .context-swatch.is-folded { opacity: 0.6; }
+/* The verbatim tail every fold keeps: its own colours under diagonal crosshatch stripes. */
+.context-seg.is-tail, .context-swatch.is-tail {
+  background-image: repeating-linear-gradient(45deg, rgb(255 255 255 / 0.45) 0 1.5px, transparent 1.5px 4px),
+    repeating-linear-gradient(-45deg, rgb(0 0 0 / 0.25) 0 1.5px, transparent 1.5px 4px);
+}
 
 @media (prefers-reduced-motion: reduce) { .context-panel-foot .context-compact, .context-compact-toggle svg { transition: none; } }
 

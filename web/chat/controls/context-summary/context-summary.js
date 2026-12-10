@@ -159,6 +159,26 @@ function segmentsOf(layout, run) {
   return out.filter((segment) => segment.tokens > 0);
 }
 
+/* Splits the word-for-word history at the cut Compact now would use: the newest part, the
+   verbatim tail every fold keeps (the server's `kept_tokens`, scaled to the panel's measure),
+   becomes `tail` segments labelled "(verbatim reserved)"; the older part stays as it is. */
+function splitTail(segments, plan) {
+  if (!plan?.can_cut || !(plan.history_tokens > 0)) return segments;
+  const recent = segments.filter((segment) => segment.group === RECENT);
+  const total = recent.reduce((all, segment) => all + segment.tokens, 0);
+  let left = total * Math.min(1, (plan.kept_tokens ?? plan.history_tokens) / plan.history_tokens);
+  const out = [];
+  for (let i = segments.length - 1; i >= 0; i -= 1) {
+    const segment = segments[i];
+    if (segment.group !== RECENT || left <= 0) { out.unshift(segment); continue; }
+    const kept = Math.min(left, segment.tokens);
+    left -= kept;
+    out.unshift({ ...segment, tokens: kept, tail: true, label: `${segment.label} (verbatim reserved)` });
+    if (segment.tokens > kept) out.unshift({ ...segment, tokens: segment.tokens - kept });
+  }
+  return out.filter((segment) => segment.tokens > 0.5);
+}
+
 function percent(value, total) {
   const share = value / total * 100;
   return share < 0.1 ? '<0.1%' : `${share.toFixed(1)}%`;
@@ -170,7 +190,7 @@ function sizeOf(data) {
   const layout = run?.context_layout;
   if (!layout) return null;
   const controls = run?.context_controls || {};
-  const segments = segmentsOf(layout, run);
+  const segments = splitTail(segmentsOf(layout, run), run?.compact);
   const used = segments.reduce((all, segment) => all + segment.tokens, 0);
   const reserved = controls.output_reserve_tokens || 0;
   const window = controls.context_tokens || (contextTokens(run.context_summary?.max_bytes || 0, run) + reserved) || used;
@@ -213,26 +233,26 @@ function render(top, content, data) {
   bar.setAttribute('aria-label', `Context used ${percent(used, window)}, ${reserved.toLocaleString()} tokens reserved for the response`);
   // The bar spans only the used context, so small sections stay visible.
   const scale = used || 1;
-  const piece = (kind, folded, value, label) => {
+  const piece = (kind, folded, value, label, tail) => {
     const span = document.createElement('span');
-    span.className = `context-seg is-${kind}${folded ? ' is-folded' : ''}`;
+    span.className = `context-seg is-${kind}${folded ? ' is-folded' : ''}${tail ? ' is-tail' : ''}`;
     span.style.flexBasis = `${value / scale * 100}%`;
     span.title = `${label}: ${Math.round(value).toLocaleString()} tokens`;
     bar.append(span);
     return span;
   };
-  for (const segment of segments) piece(segment.kind, segment.folded, segment.tokens, segment.label);
+  for (const segment of segments) piece(segment.kind, segment.folded, segment.tokens, segment.label, segment.tail);
   top.append(bar);
 
   const list = document.createElement('div');
   list.className = 'context-legend';
   let group = '';
   const heading = (text) => list.append(Object.assign(document.createElement('div'), { className: 'context-legend-group', textContent: text }));
-  const row = (kind, label, value, folded) => {
+  const row = (kind, label, value, folded, tail) => {
     const line = document.createElement('div');
     line.className = 'context-legend-row';
     line.innerHTML = '<span></span><span class="context-legend-label"></span><span class="context-legend-value"></span><span class="context-legend-share"></span>';
-    line.firstChild.className = `context-swatch is-${kind}${folded ? ' is-folded' : ''}`;
+    line.firstChild.className = `context-swatch is-${kind}${folded ? ' is-folded' : ''}${tail ? ' is-tail' : ''}`;
     line.querySelector('.context-legend-label').textContent = label;
     line.querySelector('.context-legend-value').textContent = Math.round(value).toLocaleString();
     line.querySelector('.context-legend-share').textContent = percent(value, window);
@@ -240,7 +260,7 @@ function render(top, content, data) {
   };
   for (const segment of segments) {
     if (segment.group !== group) heading(group = segment.group);
-    row(segment.kind, segment.label, segment.tokens, segment.folded);
+    row(segment.kind, segment.label, segment.tokens, segment.folded, segment.tail);
   }
   if (reserved) {
     heading('Not yet used');
@@ -377,6 +397,7 @@ function compactionFacts(data) {
     if (plan) {
       now.push(['Compactable history', plan.can_cut ? tokens(plan.fold_tokens) : 'no cut point yet']);
       now.push(['Word-for-word history', tokens(plan.history_tokens)]);
+      if (plan.can_cut && plan.kept_tokens != null) now.push(['Verbatim tail kept', tokens(plan.kept_tokens)]);
       now.push(['Compact now', plan.can_cut && plan.fold_tokens >= plan.min_fold_tokens
         ? 'ready' : `needs ${tokens(plan.min_fold_tokens)} or more`]);
     } else {
@@ -389,7 +410,10 @@ function compactionFacts(data) {
   const add = (label, value, text = tokens) => { if (value > 0) settings.push([label, text(value)]); };
   add('Background summary starts (trigger)', controls.trigger_tokens);
   add('Run pauses to fold (ceiling)', controls.ceiling_tokens);
-  add('Verbatim tail', controls.tail_tokens);
+  if (controls.tail_percent > 0 && controls.tail_cap_tokens > 0) {
+    settings.push(['Verbatim tail (kept at least)', `${controls.tail_percent}% of ceiling, ${Math.round(controls.tail_floor_tokens || 0).toLocaleString()}–${Math.round(controls.tail_cap_tokens).toLocaleString()} → ${tokens(controls.tail_tokens || 0)}`]);
+  } else add('Verbatim tail', controls.tail_tokens);
+  add('Minimum fold', controls.min_fold_tokens);
   add('Summary block size', controls.summary_tokens, (value) => `up to ${tokens(value)}`);
   add('Blocks merge past', controls.merge_tokens, (value) => `${tokens(value)} together (3+ blocks)`);
   if (controls.merge_tokens > 0) settings.push(['After a merge', '3 blocks: the older ones merged into 1, the newest 2 kept']);

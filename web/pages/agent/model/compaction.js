@@ -27,11 +27,13 @@ function card(title, hint) {
 
 // Agent-wide number settings: key, title, hint, min, max.
 const FIELDS = [
-  ['tail_tokens', 'Verbatim tail', 'Recent estimated tokens kept word for word after a fold.', 1, MAX_TOKENS],
+  ['tail_percent', 'Verbatim tail', 'Share of each model’s ceiling, in percent, kept word for word after every fold, held between the floor and the cap below. A fold rounds it up to whole turns.', 1, 90],
+  ['tail_floor_tokens', 'Verbatim tail floor', 'Least recent history, in tokens, every fold keeps word for word.', 1, MAX_TOKENS],
+  ['tail_tokens', 'Verbatim tail cap', 'Most recent history, in tokens, the verbatim tail reserves.', 1, MAX_TOKENS],
   ['summary_tokens', 'Summary allowance', 'Tokens a summary block may use. A larger allowance keeps more detail when a block covers a long stretch of history.', 1, MAX_TOKENS],
   ['max_summary_tokens', 'Summary block limit', 'Largest summary block stored in the conversation, in tokens.', 1, 16384],
   ['merge_tokens', 'Merge threshold', 'Summary blocks above this total are merged into one checkpoint, keeping the newest two.', 0, MAX_TOKENS],
-  ['min_fold_tokens', 'Minimum fold', 'Smallest history a manual /compact or task fold will summarize.', 0, MAX_TOKENS],
+  ['min_fold_tokens', 'Minimum fold', 'Smallest history a manual /compact or task fold will summarize, in tokens. Less than this and the fold is refused.', 0, MAX_TOKENS],
   ['max_source_tokens', 'Summary input limit', 'Largest history one fold may cover, in tokens. Raise it to summarize everything up to the verbatim tail instead of only the oldest exchange.', 1, 1048576],
   ['tool_result_preview_tokens', 'Tool result preview', 'Largest tool result kept word for word inside a summary input, in tokens.', 256, 16384],
 ];

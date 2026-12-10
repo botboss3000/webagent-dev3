@@ -738,7 +738,7 @@ pub fn measure(request: &Request<'_>) -> Value {
             }
             let tail = suffix[index];
             if tail_chars[index]
-                > request.compaction.tail_tokens * request.compaction.characters_per_token
+                < request.compaction.tail() * request.compaction.characters_per_token
             {
                 tail_character_rejections += 1;
             }
@@ -754,7 +754,7 @@ pub fn measure(request: &Request<'_>) -> Value {
   "max_bytes":request.max_bytes,"instructions_json_bytes":instruction,"base_content_bytes":request.base.len(),
   "guidance_content_bytes":request.guidance.len(),"schemas_json_bytes":schemas,"history_json_bytes":history,"framing_bytes":framing,
   "history_budget_bytes":budget,"summary_reserve_bytes":request.compaction.summary_reserve_bytes,
-  "trigger_tokens_estimated":request.compaction.trigger_tokens,"tail_tokens_estimated":request.compaction.tail_tokens,
+  "trigger_tokens_estimated":request.compaction.trigger_tokens,"tail_tokens_estimated":request.compaction.tail(),
   "characters_per_token":request.compaction.characters_per_token,"overlays":overlays,
   "compaction":{"candidate_boundaries":boundaries,"pending_calls":pending.len(),"duplicate_calls":duplicate,
    "unmatched_calls_or_results":unmatched,"source_limit_rejections":source_rejections,"tail_byte_rejections":tail_rejections,"tail_character_rejections":tail_character_rejections,"history_triggered":characters.iter().sum::<usize>()>request.compaction.trigger_tokens*request.compaction.characters_per_token}})

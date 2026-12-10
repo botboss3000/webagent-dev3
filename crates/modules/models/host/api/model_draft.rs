@@ -213,7 +213,8 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
         "published": live.draft,
         "models": models,
         // The four sizes the policy keeps in bytes show as tokens, like the draft's.
-        "defaults": {"tail_tokens":config.tail_tokens,"summary_tokens":config.summary_tokens,
+        "defaults": {"tail_tokens":config.tail_tokens,"tail_percent":config.tail_percent,
+            "tail_floor_tokens":config.tail_floor_tokens,"summary_tokens":config.summary_tokens,
             "max_summary_tokens":config.max_summary_bytes / compaction::SETTING_BYTES_PER_TOKEN,
             "summary_reserve_tokens":config.summary_reserve_bytes / compaction::SETTING_BYTES_PER_TOKEN,
             "merge_tokens":config.merge_tokens,"min_fold_tokens":config.min_fold_tokens,

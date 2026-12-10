@@ -70,7 +70,9 @@ pub(super) async fn compact_estimate(app: &App, sid: &str) -> Result<Value> {
     let estimate = crate::context_compaction::command_estimate(&history, &config.0)?;
     Ok(
         json!({"history_tokens":estimate.history_tokens,"fold_tokens":estimate.fold_tokens,
-        "can_cut":estimate.can_cut,"min_fold_tokens":config.0.min_fold_tokens,"tail_tokens":config.0.tail_tokens}),
+        "kept_tokens":estimate.kept_tokens,"can_cut":estimate.can_cut,"min_fold_tokens":config.0.min_fold_tokens,
+        "tail_tokens":config.0.tail(),"tail_cap_tokens":config.0.tail_tokens,"tail_percent":config.0.tail_percent,
+        "tail_floor_tokens":config.0.tail_floor_tokens}),
     )
 }
 

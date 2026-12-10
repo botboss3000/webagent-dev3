@@ -20,7 +20,7 @@ the first byte that changed.
 | Skill rows S1, S2, ... | Per fold, the loaded skills (`load_skill` results) it kept, just ahead of its block | Written once by their fold; unchanged until a merge or major reorder |
 | Summary blocks B1, B2, ... | One summary per fold | A merge rewrites the oldest ones into one |
 | Trailing group K | One group after the newest block: latest `set_execution_mode` result, combined Main Notes changes, combined task list changes | Each fold starts its range with the previous K, puts its block where K was and a recombined K after it |
-| Verbatim tail | Recent turns word for word | Grows each call; a fold summarizes its older part |
+| Verbatim tail | Recent turns word for word | Grows each call; every fold keeps at least the tail (a share of the ceiling, rounded up to whole turns) and summarizes the older part |
 | Per-step guidance message | Mode turn guidance, the one-line task state, the run status request (direct models) and, once per new run-health issue, a review prompt | Sent after the history for one call only, never saved |
 
 Folds, merges, major reorders and keep-alive: [compaction.md](compaction.md#at-a-glance).

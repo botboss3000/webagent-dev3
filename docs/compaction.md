@@ -73,6 +73,17 @@ replayed reasoning, a mid-run model change), the run performs **one** bounded em
 fold and resends (`context_limit_foldable`); if the compacted request still cannot fit, it
 stops with a clear error.
 
+**Verbatim tail: a minimum every fold keeps.** `Config::tail()` is `tail_percent` of the
+ceiling (default 30%), held between `tail_floor_tokens` (default 8,000) and the cap
+`tail_tokens` (default 40,000). Every fold — `/compact`, Compact now with a note, the agent's
+task fold, fold by tasks, background summaries and the ceiling fold — cuts at the latest
+safe boundary (a user turn or a finished tool exchange) that keeps at least that much, so
+the kept tail rounds up to whole turns and may run past the cap (40,000 can keep 41–42k).
+With no such boundary a requested fold has nothing to fold. The ceiling fold's hard size
+target still wins: when no boundary both fits it and keeps the tail, it cuts at the earliest
+fitting boundary as before. A requested fold still needs `min_fold_tokens` (default 8,000)
+or more to summarize.
+
 **Publish checks.** `publish_problems` lists every reason a model draft cannot publish; the
 Model page shows them as warnings while drafting:
 - the roster has a Compaction model or a Default text model to write summaries;
@@ -83,8 +94,8 @@ Model page shows them as warnings while drafting:
   + summary allowance + summary reserve + output reservation ≤ ceiling.
 
 **Units: tokens on the Model page.** Every size an agent sets is in tokens: trigger,
-ceiling, output reservation, verbatim tail, summary allowance, merge threshold, minimum
-fold, and four sizes stored in bytes at `SETTING_BYTES_PER_TOKEN` = 4
+ceiling, output reservation, verbatim tail (percent of the ceiling, floor and cap),
+summary allowance, merge threshold, minimum fold, and four sizes stored in bytes at `SETTING_BYTES_PER_TOKEN` = 4
 (`max_summary_tokens`, `summary_reserve_tokens`, `max_source_tokens`,
 `tool_result_preview_tokens`). Drafts with old `*_bytes` keys drop them. The app-wide
 `config/context/context-compaction.json` and its admin descriptors still use bytes for
@@ -100,22 +111,26 @@ message naming it.
 **Context panel.** Each call's size report carries the request's layout, content-free:
 `instruction_parts` (prompt, ability guidance, skills, Main Notes, task list, skill menu)
 and `history_layout` (each block, the skill rows ahead of it, K after the newest, and the
-tail). `context_controls` holds the call's `trigger_tokens`, `tail_tokens`,
+tail). `context_controls` holds the call's `trigger_tokens`, `tail_tokens` (the resolved tail),
+`tail_cap_tokens`, `tail_percent`, `tail_floor_tokens`,
 `ceiling_tokens` (fold point), `merge_tokens`, `min_fold_tokens`, `summary_tokens`,
 `summarizer`, `output_reserve_tokens`, `bytes_per_token`, and `context_tokens` (the model
 ceiling, else provider window, else 1,048,576), which the context ring and summary panel
 use as denominator. Only `GET /sessions/{id}/usage` returns the layout
-(`latest.context_layout`).
+(`latest.context_layout`) and `latest.compact` (`command_estimate`: `history_tokens`,
+`fold_tokens`, `kept_tokens` at the cut Compact now would use, the resolved tail and
+`min_fold_tokens`). The panel's bar hatches the kept tail and lists it as "(verbatim
+reserved)" rows.
 
 ## Compact now
 
 `POST /sessions/{id}/compact`, or `/compact [focus]` in the chat box, folds the oldest
-history now and keeps the verbatim tail. A one-line `focus` (≤ 300 characters) steers the
+history now and keeps at least the verbatim tail. A one-line `focus` (≤ 300 characters) steers the
 summary. On a running chat it is stored as a `compaction_request` and runs at the next
 model call (`202`, `scheduled`); on an idle chat `plan_command` must find a fold first,
 then it runs as a compaction-only run. With nothing to fold it returns `nothing_to_fold`
-with a reason from `command_shortfall` (live history size, what the earliest cut would
-fold, the minimum fold, or no cut point yet).
+with a reason from `command_shortfall` (live history size, what the cut keeping the tail
+would fold, the minimum fold, or no cut point yet).
 
 ## Compact now with a note: whole-session re-summary
 
