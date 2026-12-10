@@ -223,13 +223,15 @@ pub fn admit(
     // A high-risk repeat needs a short reason from the agent, then the user's approval.
     let Some(_reason) = repeat_reason(args) else {
         decide(run, name, call_id, &prior, retry.risk, "held");
-        return Admission::Held(json!({"status":"held","error_kind":"repeat_reason_required",
+        return Admission::Held(
+            json!({"status":"held","error_kind":"repeat_reason_required",
             "repeat_of":prior,"output":format!(
                 "Possible duplicate, not run: this exact {name} call already completed in this run as call {prior}. \
                  Repeating it may duplicate its effect. Verify first: {hint}. \
                  If a repeat is really intended, call again with the same arguments plus \
                  \"{REPEAT_ARG}\":\"{prior}\" and a short \"{REPEAT_REASON_ARG}\" explaining why the repeat is intended. \
-                 The user will be asked to approve the repeat.")}));
+                 The user will be asked to approve the repeat.")}),
+        );
     };
     if run["pending"]["decision"] == "approve" {
         decide(run, name, call_id, &prior, retry.risk, "approved");
@@ -286,12 +288,14 @@ pub fn record(
         return;
     }
     let state = match result {
-        // Nothing happened: a correction or retry is never a duplicate.
+        // Nothing happened: a correction or retry is never a duplicate. A tool proves this
+        // for a failed call with `no_effect` (a broker refusal before any change).
         Some(value)
-            if matches!(
-                value["status"].as_str(),
-                Some("rejected" | "denied" | "held")
-            ) =>
+            if value["no_effect"] == true
+                || matches!(
+                    value["status"].as_str(),
+                    Some("rejected" | "denied" | "held")
+                ) =>
         {
             return;
         }
@@ -522,8 +526,12 @@ mod tests {
             panic!("a high-risk repeat without a reason must be held");
         };
         assert_eq!(result["error_kind"], "repeat_reason_required");
-        assert!(result["output"].as_str().unwrap().contains(REPEAT_REASON_ARG));
-        let repeat = json!({"to":"a","_repeat_of":"c1","_repeat_reason":"the first attempt was rejected"});
+        assert!(result["output"]
+            .as_str()
+            .unwrap()
+            .contains(REPEAT_REASON_ARG));
+        let repeat =
+            json!({"to":"a","_repeat_of":"c1","_repeat_reason":"the first attempt was rejected"});
         assert_eq!(
             admit(&mut run, "send", &repeat, "c2", &high(), None),
             Admission::Approve
@@ -623,6 +631,25 @@ mod tests {
     }
 
     #[test]
+    fn no_effect_refusal_is_never_recorded() {
+        let mut run = json!({});
+        let args = json!({"action":"finish"});
+        let refused = json!({"status":"failed","error_kind":"orphaned","no_effect":true});
+        record(&mut run, "build_work", &args, "c1", Some(&refused), &high());
+        assert_eq!(
+            admit(&mut run, "build_work", &args, "c2", &high(), None),
+            Admission::Run
+        );
+        // Without the proof a failure stays uncertain and its repeat is held.
+        let failed = json!({"status":"failed","error_kind":"orphaned"});
+        record(&mut run, "build_work", &args, "c2", Some(&failed), &high());
+        assert!(matches!(
+            admit(&mut run, "build_work", &args, "c3", &high(), None),
+            Admission::Held(_)
+        ));
+    }
+
+    #[test]
     fn unknown_outcome_and_batch_duplicates_are_held() {
         let mut run = json!({});
         let args = json!({"x":1});
@@ -711,7 +738,14 @@ mod tests {
         );
         // Negative zero stays distinct from zero.
         let mut run = json!({});
-        record(&mut run, "w4", &json!({"ratio":0.0}), "c1", Some(&ok), &high());
+        record(
+            &mut run,
+            "w4",
+            &json!({"ratio":0.0}),
+            "c1",
+            Some(&ok),
+            &high(),
+        );
         assert_eq!(
             admit(&mut run, "w4", &json!({"ratio":-0.0}), "c2", &high(), None),
             Admission::Run
