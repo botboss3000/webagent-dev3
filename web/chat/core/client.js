@@ -299,6 +299,8 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     cancelHelp:(id,body)=>request('/sessions/'+encodeURIComponent(id)+'/help','DELETE',body),
     /** Reads recorded usage totals for one session. */
     usage:id=>request("/sessions/"+encodeURIComponent(id)+"/usage"),
+    /** Reads one run's log events after `after` (the activity group's source). */
+    runLogs:(id,run,after=0)=>request("/sessions/"+encodeURIComponent(id)+"/runs/"+encodeURIComponent(run)+"/logs?after="+after),
     /** Reads administrator context-compaction settings. */
     contextConfig:()=>request("/admin/context-compaction"),
     /** Saves administrator context-compaction settings with PUT. */

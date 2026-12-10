@@ -5,14 +5,28 @@
    4px padding), so its header and footer stay put and only the body between them scrolls. */
 .context-panel { display: flex; flex-direction: column; gap: 10px; padding: 8px 8px 4px; box-sizing: border-box; max-height: calc(min(80vh, 640px) - 20px); min-height: 0; }
 .context-panel-top { flex: none; display: flex; flex-direction: column; gap: 8px; }
-/* The footer: the pencil (an expanding composer), then Compact now (an action button) filling
-   the rest. Both components draw themselves; this only lays out the row. */
-.context-panel-foot { flex: none; display: flex; align-items: flex-end; gap: 8px; }
+/* The footer: Compaction details (a toggle and the facts it opens), the compaction status line,
+   then the actions row: the pencil (an expanding composer) and Compact now (an action button)
+   filling the rest. Both components draw themselves; this only lays out the row. */
+.context-panel-foot { flex: none; display: flex; flex-direction: column; gap: 6px; }
+.context-panel-actions { display: flex; align-items: flex-end; gap: 8px; }
 /* Writing a note: the pencil's box grows across the footer while Compact now shrinks away. */
 .context-panel-foot .context-compact { flex: 1 1 auto; max-width: 100%;
   transition: max-width 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease, padding 0.42s ease, border-width 0.42s ease, margin 0.42s ease, background 0.15s ease, border-color 0.15s ease; }
-.context-panel-foot:has(> .expanding-composer.is-open) .context-compact { max-width: 0; opacity: 0; padding-left: 0; padding-right: 0; border-width: 0; margin-left: -8px; pointer-events: none; }
-.context-panel-foot[hidden] { display: none; }
+.context-panel-actions:has(> .expanding-composer.is-open) .context-compact { max-width: 0; opacity: 0; padding-left: 0; padding-right: 0; border-width: 0; margin-left: -8px; pointer-events: none; }
+.context-panel-foot[hidden], .context-compact-toggle[hidden], .context-compact-details[hidden], .context-compact-status[hidden] { display: none; }
+.context-compact-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 4px; box-sizing: border-box;
+  background: none; border: none; border-radius: 8px; color: var(--fg-2); font: inherit; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; transition: color 0.15s; }
+.context-compact-toggle:hover { color: var(--fg-1); }
+.context-compact-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.context-compact-toggle svg { flex: none; transform: rotate(-90deg); transition: transform 0.2s ease; }
+.context-compact-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.context-compact-details { display: flex; flex-direction: column; gap: 2px; max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; padding: 0 4px 4px; }
+.context-compact-details > .context-legend-group:first-child { margin-top: 0; }
+.context-compact-fact { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; line-height: 1.5; }
+.context-compact-fact > :last-child { text-align: right; color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.context-compact-status { padding: 0 4px; font-size: 12px; line-height: 1.5; color: var(--fg-2); overflow-wrap: anywhere; }
 .context-panel-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; }
 .context-panel-body:empty { display: none; }
 /* The scrolling body's frame: it fades the body's top or bottom edge with an alpha mask (never a
@@ -37,6 +51,17 @@
 .context-scroll-chev.is-down { bottom: 0; }
 .context-scroll-chev.is-down svg { transform: rotate(90deg); }
 .can-scroll-up > .context-scroll-chev.is-up, .can-scroll-down > .context-scroll-chev.is-down { display: grid; }
+/* Touch screens: the browser's overlay bar flashed on every open, so it is hidden and the
+   thumb (context-summary.js sizes and moves it) shows only while the body scrolls: a quick fade
+   in, a slow fade out. Mouse devices keep the app's shared hideaway bar (components/scrollbars). */
+.context-scroll-thumb { display: none; }
+@media (hover: none) {
+  .context-panel-body, .context-compact-details { scrollbar-width: none; }
+  .context-panel-body::-webkit-scrollbar, .context-compact-details::-webkit-scrollbar { display: none; }
+  .context-scroll-thumb { display: block; position: absolute; top: 0; right: 1px; width: 3px; border-radius: 2px; pointer-events: none; z-index: 1;
+    background: color-mix(in oklab, var(--fg-1) 40%, transparent); opacity: 0; transition: opacity 0.6s ease-out; }
+  .context-panel-scroll.is-scrolling > .context-scroll-thumb { opacity: 1; transition-duration: 0.15s; }
+}
 .context-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--fg-2); }
 .context-panel-title { font-size: var(--font-body); font-weight: 600; color: var(--fg-1); }
 .context-panel-limits { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere; }
@@ -67,7 +92,7 @@
 .context-panel .is-per_step { background: oklch(0.7 0.12 190); }
 .context-seg.is-folded, .context-swatch.is-folded { opacity: 0.6; }
 
-@media (prefers-reduced-motion: reduce) { .context-panel-foot .context-compact { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .context-panel-foot .context-compact, .context-compact-toggle svg { transition: none; } }
 
 /* The context ring on the Chat options avatar: the used arc and a live spin (chat.js sets
    .session-live on the chat host while a run is live). Only the used part is drawn: there is

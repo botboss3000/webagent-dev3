@@ -9,13 +9,15 @@
 // The panel section shows the newest call's context in request order (tool schemas, the
 // instructions' parts, the history's summary blocks, kept rows and verbatim tail, the call-only
 // guidance message, then the output reserve) and a Compact now button. That layout is fetched
-// from the session's usage endpoint only when the panel opens.
+// from the session's usage endpoint only when the panel opens. Above the button, Compaction
+// details opens what a fold could summarize now and the settings behind folds, and a status
+// line follows a fold started here with the activity group's own row for it.
 
 import { icon } from '../../../components/icon/icon.js';
 import { createActionButton } from '../../../components/action-button/action-button.js';
 import { createExpandingComposer } from '../../../components/expanding-composer/expanding-composer.js';
 import { contextCeiling, contextTokens } from '../../gutter/more-menu.js';
-import { limitsText } from '../../core/activity.js';
+import { activityRows, limitsText } from '../../core/activity.js';
 import { optionRow } from '../chat-options/panel.js';
 
 const CSS = new URL('./context-summary.css', import.meta.url).href;
@@ -44,8 +46,12 @@ const LABELS = {
   reserved: 'Reserved for response',
 };
 
+const RECENT = 'Recent history (word for word)';
+
 let runs = [];
 let listening = false;
+// Compaction status lines following a fold; each is told of every runs update.
+const followers = new Set();
 
 function attachStyles() {
   if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: CSS }));
@@ -84,6 +90,7 @@ function listen() {
   listening = true;
   document.addEventListener('chat:runs', (event) => {
     runs = event.detail?.runs || [];
+    for (const follow of followers) follow();
     // Only this surface's rings are painted; nothing is computed when none is on screen.
     const root = event.target instanceof Element ? event.target : document;
     const buttons = root.querySelectorAll('.composer-btn-chat-options');
@@ -146,7 +153,7 @@ function segmentsOf(layout, run) {
     let label = LABELS[part.kind] || part.kind;
     if (part.kind === 'summary') label = `${label} B${++block}`;
     else if (folded) label = `Kept: ${label.toLowerCase()}`;
-    out.push({ kind: part.kind, label, tokens: tokens(part.bytes), folded, group: folded ? 'Compacted history' : 'Recent history (word for word)' });
+    out.push({ kind: part.kind, label, tokens: tokens(part.bytes), folded, group: folded ? 'Compacted history' : RECENT });
   }
   if (perStep > 0) out.push({ kind: 'per_step', label: LABELS.per_step, tokens: tokens(perStep), group: 'After the history' });
   return out.filter((segment) => segment.tokens > 0);
@@ -243,8 +250,9 @@ function render(top, content, data) {
 }
 
 /* Compacts now, with `focus` as the note `/compact <focus>` would carry; `action` is the
-   Compact now action button. The panel stays open, so its live refresh shows the fold. */
-async function compactNow(context, action, focus = '') {
+   Compact now action button and `status` the line above it. The panel stays open, so its live
+   refresh shows the fold. */
+async function compactNow(context, action, status, focus = '') {
   const client = context.client;
   const session = context.session;
   if (!client || !session) return;
@@ -252,22 +260,176 @@ async function compactNow(context, action, focus = '') {
   action.setLabel('Compacting…');
   // The progress note says so at once, as the typed /compact does; the run's own phase follows.
   context.note('Compacting…');
+  status.set('Compacting…');
+  // A fold on an idle chat runs as a new run; on a running one, in that run.
+  const before = runs[0]?.id || '';
   let message = 'Compacting earlier context…';
+  let follow = { after: before };
   try {
     const body = { client_request_id: crypto.randomUUID() };
     if (focus.trim()) body.focus = focus.trim();
     const reply = await client.compact(session, body);
-    if (reply?.status === 'nothing_to_fold') message = reply.notice || 'Nothing to compact yet.';
-    else if (reply?.status === 'scheduled') message = 'Compaction starts at the agent’s next model call.';
+    if (reply?.status === 'nothing_to_fold') {
+      message = reply.notice || 'Nothing to compact yet.';
+      follow = null;
+    } else if (reply?.status === 'scheduled') {
+      message = 'Compaction starts at the agent’s next model call.';
+      follow = { run: before };
+    }
   } catch (error) {
     message = error.message;
+    follow = null;
   }
   action.setLabel('Compact now');
   action.element.disabled = false;
   if (message) context.note(message);
+  status.set(message);
+  if (follow) status.follow(follow);
 }
 
-async function fill(top, content, foot, usage) {
+/* The line above Compact now: what a fold asked for here is doing, then that fold's row as
+   the activity group's mini transcript words it (activityRows over the run's log), until the
+   fold ends or the panel closes. */
+const FOLLOW_MS = 2000;
+const FOLLOW_LIMIT_MS = 10 * 60 * 1000;
+const ENDED = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
+const isFoldEvent = (event) => ['compaction_call', 'compaction_result', 'compaction_completed'].includes(event.kind)
+  || (event.kind === 'pipeline' && event.payload?.step === 'compaction_end');
+function compactStatus(context) {
+  const line = document.createElement('div');
+  line.className = 'context-compact-status';
+  line.setAttribute('role', 'status');
+  line.hidden = true;
+  let stop = () => {};
+  const set = (text) => {
+    line.textContent = text || '';
+    line.hidden = !text;
+  };
+  // `run` names the run that will fold; `after` the newest run before the click, so the fold's
+  // own new run is the first newest run after it.
+  const follow = ({ run = '', after = '' }) => {
+    stop();
+    const started = Date.now();
+    const events = [];
+    let id = run;
+    let cursor = 0;
+    let busy = false;
+    const tick = async () => {
+      if (!line.isConnected || Date.now() - started > FOLLOW_LIMIT_MS) { stop(); return; }
+      if (!id && runs[0]?.id && runs[0].id !== after) id = runs[0].id;
+      if (busy || !id || !context.client?.runLogs) return;
+      busy = true;
+      try {
+        for (;;) {
+          const page = await context.client.runLogs(context.session, id, cursor);
+          events.push(...(page?.events || []).filter(isFoldEvent));
+          const next = page?.cursor ?? cursor;
+          const more = page?.has_more && next !== cursor;
+          cursor = next;
+          if (!more) break;
+        }
+      } catch {
+        return;
+      } finally {
+        busy = false;
+      }
+      if (!line.isConnected) return;
+      const row = activityRows(events).filter((candidate) => candidate.category === 'compactions').at(-1);
+      const state = runs.find((candidate) => candidate.id === id);
+      if (row) {
+        // A call row is done once its result joined it; a lone result row is done already.
+        const done = !row.compaction || row.events.length > 1;
+        set(done && row.text.startsWith('Compaction failed') ? row.text : `${row.label}${done ? '' : ' …'}`);
+        if (done) stop();
+      } else if (state?.phase === 'compacting') {
+        set('Compacting earlier context…');
+      } else if (ENDED.has(state?.status)) {
+        set('The run ended without compacting.');
+        stop();
+      }
+    };
+    const timer = setInterval(tick, FOLLOW_MS);
+    const onRuns = () => void tick();
+    followers.add(onRuns);
+    stop = () => {
+      clearInterval(timer);
+      followers.delete(onRuns);
+    };
+    void tick();
+  };
+  return { element: line, set, follow };
+}
+
+/* The Compaction details rows: what a fold could summarize now, then the settings that decide
+   when and how folds run (the newest call's context_controls). */
+function compactionFacts(data) {
+  const controls = data?.latest?.context_controls || {};
+  const size = sizeOf(data);
+  const tokens = (value) => `${Math.round(value).toLocaleString()} tokens`;
+  const now = [];
+  const settings = [];
+  if (size) {
+    const verbatim = size.segments.filter((segment) => segment.group === RECENT).reduce((all, segment) => all + segment.tokens, 0);
+    const blocks = size.segments.filter((segment) => segment.kind === 'summary');
+    const tail = controls.tail_tokens || 0;
+    // A fold summarizes the word-for-word history older than the verbatim tail.
+    now.push(['Compactable history', `about ${tokens(Math.max(0, verbatim - tail))}`]);
+    now.push(['Word-for-word history', tokens(verbatim)]);
+    if (controls.min_fold_tokens) now.push(['Compact now needs', `${tokens(controls.min_fold_tokens)} or more`]);
+    const blockTokens = blocks.reduce((all, segment) => all + segment.tokens, 0);
+    now.push(['Summary blocks', blocks.length ? `${blocks.length} · ${tokens(blockTokens)}` : 'none yet']);
+  }
+  const add = (label, value, text = tokens) => { if (value > 0) settings.push([label, text(value)]); };
+  add('Background summary starts (trigger)', controls.trigger_tokens);
+  add('Run pauses to fold (ceiling)', controls.ceiling_tokens);
+  add('Verbatim tail', controls.tail_tokens);
+  add('Summary block size', controls.summary_tokens, (value) => `up to ${tokens(value)}`);
+  add('Blocks merge past', controls.merge_tokens, (value) => `${tokens(value)} together (3+ blocks)`);
+  if (controls.merge_tokens > 0) settings.push(['After a merge', '3 blocks: the older ones merged into 1, the newest 2 kept']);
+  if (controls.summarizer) settings.push(['Summaries written by', controls.summarizer === 'self' ? 'the chat’s own model' : 'the System model']);
+  add('Reserved for response', controls.output_reserve_tokens);
+  add('Model window', controls.context_tokens);
+  return { now, settings };
+}
+
+/* The footer's Compaction details: a toggle that opens the facts above the status line. */
+function compactionDetails() {
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'context-compact-toggle';
+  toggle.dataset.press = 'wide';
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.innerHTML = `<span>Compaction details</span>${icon('chevron', 16)}`;
+  toggle.hidden = true;
+  const box = document.createElement('div');
+  box.className = 'context-compact-details';
+  box.id = `context-compact-details-${crypto.randomUUID()}`;
+  box.hidden = true;
+  toggle.setAttribute('aria-controls', box.id);
+  toggle.addEventListener('click', () => {
+    const open = box.hidden;
+    box.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+  });
+  const update = (data) => {
+    const { now, settings } = compactionFacts(data);
+    box.replaceChildren();
+    for (const [title, facts] of [['Now', now], ['Settings', settings]]) {
+      if (!facts.length) continue;
+      box.append(Object.assign(document.createElement('div'), { className: 'context-legend-group', textContent: title }));
+      for (const [label, value] of facts) {
+        const fact = document.createElement('div');
+        fact.className = 'context-compact-fact';
+        fact.append(Object.assign(document.createElement('span'), { textContent: label }), Object.assign(document.createElement('span'), { textContent: value }));
+        box.append(fact);
+      }
+    }
+    toggle.hidden = !box.childElementCount;
+  };
+  return { toggle, box, update };
+}
+
+async function fill(top, content, foot, usage, details) {
   const data = await usage;
   if (!data) {
     top.textContent = 'Context details appear once a session is open.';
@@ -276,6 +438,7 @@ async function fill(top, content, foot, usage) {
   }
   try {
     render(top, content, data);
+    details.update(data);
   } catch (error) {
     top.textContent = `Could not read the context: ${error.message}`;
     foot.hidden = true;
@@ -284,7 +447,7 @@ async function fill(top, content, foot, usage) {
 
 /* The footer's pencil: an expanding composer that grows across the footer, over Compact now, into
    a compaction note; sending it compacts now with the note. */
-function noteButton(context, action) {
+function noteButton(context, action, status) {
   const note = createExpandingComposer({
     iconHtml: icon('pencil', 18),
     label: 'Compact with a note',
@@ -293,7 +456,7 @@ function noteButton(context, action) {
     fieldLabel: 'Compaction note',
     onSubmit: async (text) => {
       note.setBusy(true);
-      await compactNow(context, action, text);
+      await compactNow(context, action, status, text);
       note.fold();
     },
   });
@@ -301,7 +464,9 @@ function noteButton(context, action) {
 }
 
 /* Wraps the scrolling body with top and bottom edge fades and chevrons shown only while more
-   content lies past that edge; a chevron tap scrolls most of a page that way. */
+   content lies past that edge; a chevron tap scrolls most of a page that way. On touch screens
+   the browser's own bar is hidden (it flashed on every open) and a thumb shows only while the
+   body scrolls, then fades; its length is the visible share of the body. */
 function scrollEdges(content) {
   const box = document.createElement('div');
   box.className = 'context-panel-scroll';
@@ -317,19 +482,33 @@ function scrollEdges(content) {
     });
     return button;
   };
-  box.append(content, chevron('up'), chevron('down'));
+  const thumb = document.createElement('span');
+  thumb.className = 'context-scroll-thumb';
+  box.append(content, thumb, chevron('up'), chevron('down'));
   const update = () => {
-    const rest = content.scrollHeight - content.clientHeight - content.scrollTop;
+    const view = content.clientHeight;
+    const full = content.scrollHeight;
+    const rest = full - view - content.scrollTop;
     box.classList.toggle('can-scroll-up', content.scrollTop > 1);
     box.classList.toggle('can-scroll-down', rest > 1);
+    const size = full > view + 1 ? Math.min(view, Math.max(24, view * view / full)) : 0;
+    thumb.style.height = `${size}px`;
+    thumb.style.transform = `translateY(${size ? (view - size) * content.scrollTop / (full - view) : 0}px)`;
   };
-  content.addEventListener('scroll', update, { passive: true });
+  let fade = 0;
+  content.addEventListener('scroll', () => {
+    update();
+    box.classList.add('is-scrolling');
+    clearTimeout(fade);
+    fade = setTimeout(() => box.classList.remove('is-scrolling'), 700);
+  }, { passive: true });
   new ResizeObserver(update).observe(content);
   new MutationObserver(update).observe(content, { childList: true, subtree: true });
   return box;
 }
 
-/** The detail view: a pinned header with the bar, the scrolling legend and a pinned Compact now footer. */
+/** The detail view: a pinned header with the bar, the scrolling legend and a pinned footer with
+    Compaction details, the compaction status line and Compact now. */
 function contextView(context, usage) {
   const wrap = document.createElement('section');
   wrap.className = 'context-panel';
@@ -340,18 +519,23 @@ function contextView(context, usage) {
   content.className = 'context-panel-body';
   const foot = document.createElement('footer');
   foot.className = 'context-panel-foot';
-  const action = createActionButton({ label: 'Compact now', className: 'context-compact', onPress: () => void compactNow(context, action) });
-  foot.append(noteButton(context, action), action.element);
+  const status = compactStatus(context);
+  const details = compactionDetails();
+  const action = createActionButton({ label: 'Compact now', className: 'context-compact', onPress: () => void compactNow(context, action, status) });
+  const actions = document.createElement('div');
+  actions.className = 'context-panel-actions';
+  actions.append(noteButton(context, action, status), action.element);
+  foot.append(details.toggle, details.box, status.element, actions);
   wrap.append(top, scrollEdges(content), foot);
-  void fill(top, content, foot, usage);
-  live(wrap, context, top, content, foot, usage);
+  void fill(top, content, foot, usage, details);
+  live(wrap, context, top, content, foot, usage, details);
   return wrap;
 }
 
 /* While the view is open, redraw it whenever the session's context changes (new history,
    tool results, a fold), polling the usage read every few seconds; stops once it is closed. */
 const LIVE_MS = 3000;
-function live(wrap, context, top, content, foot, usage) {
+function live(wrap, context, top, content, foot, usage, details) {
   if (!context.client?.usage || !context.session) return;
   const keyOf = (data) => (data ? JSON.stringify(data.latest ?? data) : '');
   let last = '';
@@ -366,7 +550,7 @@ function live(wrap, context, top, content, foot, usage) {
       const key = keyOf(data);
       if (data && key !== last && wrap.isConnected) {
         last = key;
-        await fill(top, content, foot, Promise.resolve(data));
+        await fill(top, content, foot, Promise.resolve(data), details);
       }
     } finally {
       busy = false;
