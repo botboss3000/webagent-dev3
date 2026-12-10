@@ -5559,6 +5559,10 @@ class Broker:
                 # A compile error sits among warnings in the transcript tail: lead with the error line itself.
                 reason = "error: " + view["failure_line"] + "\n" + reason
             view["reason"] = reason
+        # A failed release's end names the exact reopen call, so its notice needs no status read first.
+        task = next((i for i in getattr(self, "work", {}).values() if i.get("job_id") == job["job_id"]), None)
+        if task is not None and self.scheduler.failed_release(task):
+            view["next_step"] = failed_release_reopen(self.scheduler.store, task)
         preflight = self._queue_preflight(job, administrator) if log_cursor is None else None
         if preflight is not None:
             view["queue_preflight"] = preflight

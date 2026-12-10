@@ -2052,6 +2052,10 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
             "effects_started":False,"finished_at":store.clock(),**job}
         item.update(status="closed",job_id=job_id);self.broker._save_work()
         return item,store.get(item["key"])
+    def test_failed_release_status_names_the_reopen_values(self):
+        item,before=self.failed(label="failed-view")
+        view=self.broker._view(self.broker.jobs[item["job_id"]])
+        self.assertIn("expected_revision %s, expected_epoch %s"%(before["revision"],before["epoch"]),view["next_step"])
     def test_reopen_keeps_tree_and_claims_and_replays(self):
         item,before=self.failed();tree=Path(item["workspace_path"]).parent
         source=self.broker.scheduler_task_snapshot(tree);failed=item["job_id"]
