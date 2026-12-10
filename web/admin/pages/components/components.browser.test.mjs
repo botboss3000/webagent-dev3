@@ -11,8 +11,21 @@ import path from 'node:path';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // The card count comes from the inventory itself, so adding a component needs no edit here.
 const { components, chatComponents } = await import('../../../components/components.js');
-const CARDS = components.length + chatComponents.length;
+// The surface styles card is drawn by the page itself, so it is one more than the inventory.
+const CARDS = components.length + chatComponents.length + 1;
 const WEB = path.resolve(HERE, '../../..');
+// The recipes the fixture server answers with, copied from config/web/styles.json: the card must
+// paint every recipe the config names, and the fixture must not depend on the live config file.
+const STYLES_DOC = {
+  styles: {
+    flat: { elevation: 0 },
+    raised: { fill: 'elev', elevation: 2, highlight: 'top' },
+    floating: { fill: 'elev', elevation: 3, border: 'hairline', highlight: 'top' },
+    glass: { fill_alpha: 0.5, backdrop: { blur_px: 8, saturate: 1.4 }, elevation: 2, bevel_px: 4 },
+    glass_strong: { fill_alpha: 0.75, backdrop: { blur_px: 16, saturate: 1.2 }, elevation: 2, bevel_px: 4 },
+  },
+};
+const STYLES = Object.keys(STYLES_DOC.styles);
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -47,6 +60,7 @@ function startServer() {
       return send(200, JSON.stringify({ is_admin: true, user_id: 'fixture', csrf_token: 'fixture' }));
     }
     if (url.pathname === '/fixture.html') return send(200, FIXTURE, TYPES['.html']);
+    if (url.pathname === '/config/web/styles.json') return send(200, JSON.stringify(STYLES_DOC));
     if (!url.pathname.startsWith('/web/')) return send(404, '{"error":"not found"}');
     const file = path.join(WEB, url.pathname.slice('/web/'.length));
     try {
@@ -101,6 +115,8 @@ test('the Components page opens each category as its own subpage', async () => {
       const open = async (id, selector) => {
         await page.click(`.spl-row[data-register-for="${id}"]`);
         await page.waitForSelector(`.spl-detail:not([hidden]) ${selector}`);
+        // The list slides out for 220ms and drops any back press until it settles.
+        await page.waitForFunction(() => document.querySelector('.spl-menu')?.hidden === true);
       };
       const back = async () => {
         await page.click('.spl-back');
@@ -158,6 +174,33 @@ test('the Components page opens each category as its own subpage', async () => {
       await open('chat-controls', '.gallery-card');
       const controls = await page.$$eval('.spl-detail-body .gallery-card', (nodes) => nodes.map((node) => node.dataset.component));
       assert.ok(controls.includes('send') && controls.includes('typing-ellipsis'), 'the chat control cards are in the second subpage');
+
+      // The surface styles card comes first and lists every recipe beside the coded default row.
+      await page.waitForSelector('.spl-detail:not([hidden]) .g-surface-stage');
+      const surface = await page.evaluate(() => {
+        const card = document.querySelector('.spl-detail-body .gallery-card[data-component="surface-styles"]');
+        const groups = [...card.querySelectorAll('.g-surface-stage > .g-surface-group')];
+        const rows = [...groups[1].querySelectorAll('.g-surface-row')];
+        const name = (row) => row.querySelector('.g-surface-name').textContent;
+        return {
+          first: card === document.querySelector('.spl-detail-body .gallery-card'),
+          pills: [...groups[0].querySelectorAll('.g-surface-pill')].map((pill) => pill.textContent),
+          rows: rows.map(name),
+          shapes: rows.map((row) => row.querySelectorAll('.g-surface-shape').length),
+          knobs: groups[2].querySelectorAll('.g-surface-pill').length,
+          flat: getComputedStyle(groups[0].querySelector('.g-surface-pill')).backgroundColor,
+          header: getComputedStyle(rows[0].querySelector('.g-surface-header')).borderRadius,
+          glass: getComputedStyle(rows.find((row) => name(row) === 'glass').querySelector('.g-surface-composer')).backdropFilter,
+        };
+      });
+      assert.equal(surface.first, true, 'the surface styles card opens the chat controls subpage');
+      assert.deepEqual(surface.pills, STYLES, 'one pill per shared recipe');
+      assert.deepEqual(surface.rows, ['unconfigured', ...STYLES], 'a coded default row above one row per recipe');
+      assert.deepEqual(surface.shapes, surface.rows.map(() => 3), 'each row shows the composer, header and bubble shapes');
+      assert.equal(surface.knobs, 16, 'eight fill tones, three borders and five elevations');
+      assert.equal(surface.flat, 'rgba(0, 0, 0, 0)', 'the flat recipe paints no fill');
+      assert.equal(surface.header, '22px', 'a header control circle is half the 44px stage control size');
+      assert.match(surface.glass, /blur\(8px\)/, 'the glass recipe blurs what is behind it');
       await back();
 
       // Chat action panels get theirs, drawn by the chat's own panel code.

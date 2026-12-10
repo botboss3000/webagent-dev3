@@ -36,15 +36,18 @@ const LIGHT_INK = '#ffffff';
 
 let sharedStyles;
 
-/* Loads the shared style recipes once; a missing file leaves every surface on its own keys. */
+/* Loads the shared style recipes once; every caller waits for the same read, and a missing file leaves every surface on its own keys. */
 export async function loadSharedStyles() {
-  if (sharedStyles !== undefined) return sharedStyles;
-  sharedStyles = {};
-  try {
-    const response = await fetch(CONFIG, { headers: { accept: 'application/json' } });
-    if (response.ok) sharedStyles = (await response.json())?.styles || {};
-  } catch {
-    // Token styling stays in place when the styles file cannot be read.
+  if (sharedStyles === undefined) {
+    sharedStyles = (async () => {
+      try {
+        const response = await fetch(CONFIG, { headers: { accept: 'application/json' } });
+        if (response.ok) return (await response.json())?.styles || {};
+      } catch {
+        // Token styling stays in place when the styles file cannot be read.
+      }
+      return {};
+    })();
   }
   return sharedStyles;
 }

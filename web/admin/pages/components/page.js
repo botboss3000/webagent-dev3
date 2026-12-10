@@ -9,6 +9,7 @@ import { createSubpage, createSubpageList } from '../../../components/subpage-li
 import { createPageSearch } from '../../../components/page-search/page-search.js';
 import { components, chatComponents } from '../../../components/components.js';
 import { mountComponentCards, mountChatControlCards, mountChatPanelCards } from '../../gallery/gallery.js';
+import { surfaceStylesCard } from '../../gallery/surface-styles.js';
 
 export const meta = { title: 'Components', note: 'Live specimens of every component in the inventory' };
 
@@ -61,7 +62,8 @@ export async function start(mount) {
     return grid;
   };
   pageFor(CATEGORIES[0], mountComponentCards);
-  pageFor(CATEGORIES[1], mountChatControlCards);
+  // The surface styles card comes first: it explains the styles every chat part below can name.
+  pageFor(CATEGORIES[1], mountChatControlCards).prepend(surfaceStylesCard());
   await mountChatPanelCards(pageFor(CATEGORIES[2], () => {}));
   register.present();
   // A category row is the group; the cards inside it are what a search shows as results.
