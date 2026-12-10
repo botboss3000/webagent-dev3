@@ -42,9 +42,13 @@ release closes the task itself. `source="published"` (`ui_test` only) overlays t
 
 Administrator-only: `takeover_preview`, `maintenance`, `reconcile`, `rebuild_checkout`,
 and `abandon` or `suspend` or `take_over` on another caller's task. `take_over` is also
-the no-guesswork recovery path for an orphaned task (same owner or admin): it preserves the
-draft, claims, revision and epoch, renews heartbeat, reconciles the base against current
-source, and reports any promotion conflict before `check`/`finish`.
+the no-guesswork recovery path for your own task (same owner or admin), at any time with no
+stall wait: it preserves the draft, claims, revision and epoch, renews heartbeat, reconciles
+the base against current source, and reports any promotion conflict before `check`/`finish`.
+A `warning` in its reply means the task was active minutes ago in another session: tell the
+user you interrupted that work. The broker never frees a stalled task's claims by itself; a
+waiting task's `reservations` row lists `blocked_by` with each holder's session, state,
+idle time and `clear_with`.
 
 `expected_inputs_sha256` is the 64-hex input digest from a fresh review, status or
 file read. Use a distinct stable `request_id` per call that takes one; reuse it to
@@ -115,7 +119,7 @@ When a release fails, its result and notice carry `failing_tests`, `failure_line
 the safe next step: fix the named tests and rerun each with check=test before the next
 finish. Never guess the failing test from the log tail.
 
-When you resume a stopped task, its claims may have lapsed. Use `take_over` with the
+When you resume a stopped task, use `take_over` with the
 task_id (and reason when acting as admin) to recover it without guessing revision/epoch;
 it renews heartbeat, preserves the draft/claims, and reports base conflicts. `recover`
 remains available when you already have the current revision/epoch.

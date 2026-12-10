@@ -2,14 +2,21 @@
 
 ## Status
 
-Partially fixed (core recovery/takeover path landed; wait classification and queued-edit auto-reapply remain)
+Resolved (2026-12-09, broker task `takeover-anytime`)
 
 ## Resolution
 
 - `build-service/ownership.py`: added `reclaim()` (atomic owner/heartbeat reclaim preserving draft, scopes, revision, epoch; bumps epoch and audits).
 - `build-service/host.py`: `abandon` accepts admin `task_id + reason` without `task_key` (resolves unique label/key); refuses with structured blocker when active/live-effect jobs prevent settlement; releases claims and reports released scopes. Added `take_over` action for same-owner/admin: reclaims orphaned settled task, preserves draft/claims, renews heartbeat, reconciles base against current source, reports promotion conflicts before check/finish. `_owned()` allows same authenticated principal/admin to remove session-friction.
 - `abilities/Administrator/host_admin/tools/build_work/build_work.tool.json` and `build_work.skill.md`: expose `take_over`, simplify admin abandon/recovery guidance.
-- Remaining follow-up (not in this fix): `wait` typed orphan/lease classification and automatic queued-patch reapply after claim release.
+- 2026-12-09 (`takeover-anytime`): the owner or an administrator may `take_over` at any time with no
+  stall wait; the reply carries `warning` when the task had a heartbeat in the last two minutes. The
+  two-hour automatic claim release (`orphan_release_seconds`) was removed: stalled tasks keep their claims
+  until taken over or abandoned. A waiting task's `reservations` row lists `blocked_by` (holder, session,
+  state, `idle_seconds`, `clear_with`). Administrator `take_over` through `build_work` was always refused
+  (argument-set mismatch); fixed.
+- Queued-edit reapply after release was already covered by queue-rebase (`apply --wait`); verified
+  2026-12-09 with a deliberately stalled task: abandoning it applied the waiting task's edit, rebased.
 
 ## Category
 
