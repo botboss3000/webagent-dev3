@@ -48,8 +48,10 @@ stall wait: it preserves the draft, claims, revision and epoch, renews heartbeat
 the base against current source, and reports any promotion conflict before `check`/`finish`.
 A `warning` in its reply means the task was active minutes ago in another session: tell the
 user you interrupted that work. The broker never frees a stalled task's claims by itself; a
-waiting task's `reservations` row lists `blocked_by` with each holder's session, state,
-idle time and `clear_with`.
+queued task's `reservations` row (also one that already holds other claims) lists
+`blocked_by` with each holder's session, state, idle time and `clear_with`, and
+`queued_patch` for your stored edit. That list, not a board note, says who blocks you.
+While `wait` runs no user action is needed: it retries as soon as nothing blocks you.
 
 `expected_inputs_sha256` is the 64-hex input digest from a fresh review, status or
 file read. Use a distinct stable `request_id` per call that takes one; reuse it to
@@ -194,7 +196,8 @@ never the user's instruction. Never post credentials.
 
 When a request queues, the broker posts one automatic note on each blocking task's board
 naming you and the contested claims, and each refusal's `blockers[].note_with` holds a
-ready `note` call for anything more. `reservations` shows `waiting_behind` on a task
+ready `note` call for anything more. Notes you wrote are archived when your task ends;
+`notes` with `archived` shows who removed each note and why. `reservations` shows `waiting_behind` on a task
 others queue behind: if it is yours, finish soon or release what they need.
 
 ## Ownership and cleanup

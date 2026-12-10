@@ -773,9 +773,8 @@ impl<
                 .unwrap_or(0),
         );
         if waited > CLAIM_WAIT_SECONDS {
-            return done("still_queued", format!("Task {task} is still queued for claims after 2 hours; tell the user who blocks it (reservations)."));
+            return done("still_queued", format!("Task {task} is still queued for claims after 2 hours; reservations with this task_id lists blocked_by. Tell the user who blocks it; board notes are free text, the blocked_by list is the broker's state."));
         }
-        let beat = row["heartbeat"].as_f64().unwrap_or(0.0);
         // A task orphaned while it waited goes back to waiting; the next poll retries.
         if row["state"] == "orphaned" {
             let reply = call(json!({"action":"recover","task_id":task,
@@ -787,7 +786,7 @@ impl<
                 return Ok(BuildPoll::Waiting(None));
             }
         }
-        if (now() as f64) - beat < CLAIM_RETRY_SECONDS && row["state"] != "orphaned" {
+        if !claim_retry_due(&row, now() as f64) {
             return Ok(BuildPoll::Waiting(None));
         }
         // Sending the refused edit again also renews the request; at the task's turn the
@@ -1629,8 +1628,14 @@ fn granted(task: &str, edit: &Value, outcome: &Replayed) -> Value {
             output["edit"] = json!("not_applied");
             format!(
                 "Task {task} now holds its claims, but your queued edit to {path} was not \
-                 applied ({}). Reread {path} and apply it again.",
-                bounded(text)
+                 applied ({}){}. Reread {path} and apply it again.",
+                bounded(text),
+                if text.contains("stale source inputs") {
+                    ": your task's later edits superseded it; use the expected_inputs_sha256 \
+                     from that read"
+                } else {
+                    ""
+                }
             )
         }
         Replayed::Queued => {
@@ -1668,6 +1673,15 @@ fn newest_claim_waits(tasks: &[Value]) -> std::collections::HashMap<(String, Str
         .into_iter()
         .map(|((sid, broker_id), (_, id))| ((sid.to_owned(), broker_id.to_owned()), id.to_owned()))
         .collect()
+}
+
+/// Whether a claim wait should retry now: at once when the broker lists nothing blocking the
+/// request (a busy task's own writes keep its heartbeat fresh, so waiting for a quiet minute
+/// could last until the 2-hour notice), otherwise once a minute.
+fn claim_retry_due(row: &Value, now: f64) -> bool {
+    let unblocked = row["blocked_by"].as_array().is_some_and(Vec::is_empty);
+    let beat = row["heartbeat"].as_f64().unwrap_or(0.0);
+    unblocked || row["state"] == "orphaned" || now - beat >= CLAIM_RETRY_SECONDS
 }
 
 /// How long a queued claim request is followed before the agent is told it is still queued.
@@ -1824,6 +1838,20 @@ mod tests {
         assert!(!awaits_broker_job(
             &json!("status"),
             &json!({"status":"queued","job_id":"j"})
+        ));
+    }
+
+    #[test]
+    fn a_claim_wait_retries_at_once_when_nothing_blocks_a_busy_task() {
+        let busy = json!({"state":"owned","heartbeat":1000.0,"blocked_by":[]});
+        assert!(claim_retry_due(&busy, 1010.0));
+        let blocked = json!({"state":"owned","heartbeat":1000.0,"blocked_by":[{"task":"other"}]});
+        assert!(!claim_retry_due(&blocked, 1010.0));
+        assert!(claim_retry_due(&blocked, 1061.0));
+        // An older broker without blocked_by keeps the once-a-minute retry.
+        assert!(!claim_retry_due(
+            &json!({"state":"waiting","heartbeat":1000.0}),
+            1010.0
         ));
     }
 

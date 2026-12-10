@@ -103,7 +103,7 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
 ## 7. Claim wait notifies late, with advice for a refused edit
 
 - **Status:** resolved 2026-12-09 (`7637028`, wording part) (wake-up part tracked in
-  [broker-and-ui-test-friction](broker-and-ui-test-friction.md), "`wait` never woke
+  [broker-and-ui-test-friction](../broker-and-ui-test-friction.md), "`wait` never woke
   queued tasks"; this item adds the wrong advice)
 - **Category:** misleading result, workflow friction
 - **Symptom:** `wait` (background call `bg_3272c3ae…`) stayed `running` after the
@@ -121,7 +121,14 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
 
 ## 8. Waiting task cannot see queued claim/blocker relation in reservations
 
-- **Status:** open
+- **Status:** done 2026-12-10 (`a84740a`, broker task `claim-wait-view`, job `e45c742f`; skill
+  text in broker task `claim-wait-wake`). Cause confirmed: `reservations` computed
+  `blocked_by`/`waiting_behind` only for tasks in state `waiting`, but a task that already
+  holds claims stays `owned` while it queues for more. Now any open request counts, and the
+  caller's own row shows `queued_patch` (request, paths, fits). The board archives notes whose
+  author task ended (`removal: author-ended`, no notice to the ended author); `notes` with
+  `archived` already showed who removed a note and why. The skill says `blocked_by` is the
+  broker's state, board notes are free text, and no user action is needed while `wait` runs.
 - **Category:** misleading result, workflow friction, guidance gap
 - **Symptom:** after a `file_edit` was refused with `ownership_conflict` and queued
   (`wait` started), the agent could not confirm from broker state who still blocked the
@@ -190,7 +197,13 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
 
 ## 9. Queued edit superseded by later task writes; wait ends at 2-hour timeout, not on grant
 
-- **Status:** open
+- **Status:** done 2026-12-10 (broker task `claim-wait-wake`). Cause found: the claim wait
+  (`claim_result` in `crates/modules/engine/src/runtime/recovery.rs`) retried only when the
+  task's heartbeat was a minute old. A task busy with other writes keeps its heartbeat fresh,
+  so the wait never retried and fell through to the 2-hour `still_queued` notice. It now
+  retries at once when `reservations` lists an empty `blocked_by` (item 8), else once a
+  minute. An edit refused at the grant for `stale source inputs` now says the task's later
+  edits superseded it. The broker's stored-patch rules are unchanged.
 - **Category:** missing/late wake, workflow friction, misleading coordination
 - **Symptom:** a task queued behind a claim conflict kept its `wait` running to the
   2-hour `still_queued` notice even though the blocking claim was later free. The
@@ -231,4 +244,12 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
 - **Pitfalls:** do not auto-apply a superseded patch against a newer digest; preserve
   the rule that only the newest refused edit is kept.
 
-Back to the [improvements README](README.md).
+## Completion
+
+All nine items done. Items 1–7 on 2026-12-09 (broker tasks `check-claims`, `wait-notes`;
+commits `ed8be4c`, `7637028`). Items 8–9 on 2026-12-10: broker task `claim-wait-view`
+(job `e45c742f`, commit `a84740a`) and app task `claim-wait-wake`. Checks: broker Python
+suites on the local mirror against the unchanged base, no new failures (12 tests that need
+the server's release mounts fail on both); the engine crate's tests for the wait.
+
+Back to [improvements](../README.md) · [documentation index](../../index.md).
