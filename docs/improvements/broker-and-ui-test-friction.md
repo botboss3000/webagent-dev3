@@ -522,7 +522,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 27. `build_work note` takes different argument names from every other action
 
-- **Status:** open
+- **Status:** partly done: the board-note notice now names `task_id`, `target_task_id` and `reason`; `note` still refuses `broker_id` and `notes`
 - **Category:** workflow friction, misleading results
 - **Symptom:** an agent answering a board note with the arguments other actions take
   (`broker_id` to name its own task, `notes` for the text) is refused. Only `task_id`,

@@ -722,8 +722,9 @@ pub(crate) fn board_notice_text(note: &Value) -> String {
     };
     let answer = match note["from_task"].as_str() {
         Some(task) if note["auto"] != true => format!(
-            " Answer with build_work note (target_task_id {task}), or clear it with \
-             build_work note_remove (note_id {}, kind resolve).",
+            " Answer with build_work note (task_id {}, target_task_id {task}, reason <your \
+             reply>), or clear it with build_work note_remove (note_id {}, kind resolve).",
+            text("to_task"),
             text("id")
         ),
         _ => format!(
@@ -948,7 +949,7 @@ mod tests {
         assert!(board.contains("Board note n1 on your broker task mine-task from t480/codex (task other-task, session \"Fixes\")"));
         assert!(
             board.contains("UNVERIFIED")
-                && board.contains("target_task_id other-task")
+                && board.contains("task_id mine-task, target_task_id other-task, reason")
                 && board.contains("release chat?")
         );
         let build = notice_text(&json!({"source":"build","title":"msg-fix","job_id":"j1",
