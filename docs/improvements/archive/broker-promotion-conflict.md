@@ -94,10 +94,14 @@ the release for the rest of the session. Suggested order: 1, 2.
 
 - `take_over` still rejects the argument shape its refusal names; the same three
   refusals reproduced here on 2026-12-08. Already recorded in
-  [install-and-refusal-hints](install-and-refusal-hints.md) item 4 — not
+  [install-and-refusal-hints](../install-and-refusal-hints.md) item 4 — not
   duplicated.
 - Preflight's stale-base warning (`base_behind`, done 2026-12-08) does not cover
   this case: it warns before a release lands, not after live source diverges
   from an open draft.
 
-Back to the [improvements README](README.md).
+## Completion
+
+Both items completed 2026-12-09 (broker task `promotion-merge`); archived 2026-12-10.
+
+Back to [improvements](../README.md) · [documentation index](../../index.md).

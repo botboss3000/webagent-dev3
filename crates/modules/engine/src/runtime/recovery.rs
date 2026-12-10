@@ -1273,6 +1273,19 @@ fn job_title(follow: &Value) -> String {
 /// notice names the finish that would ship the same inputs; the other ending states name
 /// the safe way on, so the agent need not recall it from the skill.
 fn next_step(follow: &Value, output: &Value) -> Option<String> {
+    // A failed release closes its task; the broker names the exact reopen call with its
+    // current revision and epoch.
+    if follow["pending"]["arguments"]["action"] == "finish" {
+        if let Some(reopen) = output["next_step"].as_str() {
+            let fix = if output["status"] == "failed" {
+                "Read failing_tests and failure_line in this result (never the log tail) and \
+                 fix them. "
+            } else {
+                ""
+            };
+            return Some(format!("{fix}{reopen}"));
+        }
+    }
     match output["status"].as_str()? {
         "completed" => passed_check_next(follow),
         // No downloaded dependencies for these inputs: no test ran, so none can be named.
@@ -1408,7 +1421,15 @@ Stages: {}.",
 /// for a finish, instead of the model polling the job.
 pub(crate) fn awaits_broker_job(action: &Value, output: &Value) -> bool {
     match action.as_str() {
-        Some("finish") => output["status"] == "closed",
+        // A repeated finish on a task whose release already ended returns that job's end (and,
+        // after a failure, the reopen call): there is nothing to follow.
+        Some("finish") => {
+            output["status"] == "closed"
+                && !matches!(
+                    output["job_status"].as_str(),
+                    Some("failed" | "cancelled" | "stale" | "completed" | "interrupted")
+                )
+        }
         Some("wait") if output["status"] == "waiting_claims" => true,
         Some("check" | "wait") => {
             output["job_id"].is_string()
@@ -1797,6 +1818,15 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_release_notice_gives_the_brokers_reopen_call() {
+        let follow = json!({"pending":{"arguments":{"action":"finish"}}});
+        let output = json!({"status":"failed","next_step":"Reopen it (expected_revision 4, expected_epoch 1)"});
+        let next = next_step(&follow, &output).unwrap();
+        assert!(next.starts_with("Read failing_tests"));
+        assert!(next.ends_with("expected_epoch 1)"));
+    }
+
+    #[test]
     fn finishes_and_unfinished_checks_wait_for_their_job() {
         let finish = json!("finish");
         let check = json!("check");
@@ -1805,6 +1835,14 @@ mod tests {
             &json!({"status":"closed","job_id":"j"})
         ));
         assert!(!awaits_broker_job(&finish, &json!({"status":"open"})));
+        assert!(!awaits_broker_job(
+            &finish,
+            &json!({"status":"closed","job_id":"j","job_status":"failed"})
+        ));
+        assert!(awaits_broker_job(
+            &finish,
+            &json!({"status":"closed","job_id":"j","job_status":"queued"})
+        ));
         assert!(awaits_broker_job(
             &json!("wait"),
             &json!({"status":"waiting_claims"})

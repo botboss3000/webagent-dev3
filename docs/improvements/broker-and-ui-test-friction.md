@@ -162,7 +162,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 11. `finish` on a closed failed task returns the old job as running
 
-- **Status:** open
+- **Status:** done 2026-12-10 (broker task `failed-release-reopen-app`): the broker already answered a repeated `finish` with `job_status` and the reopen `next_step`; the app no longer reads that reply as a running job and shows it as is
 - **Category:** misleading result
 - **Symptom:** after `54b6aea3` failed, `finish` on the same digest returned "Broker job
   54b6aea3 is running" although the task was closed and unpromoted; nothing ran. Status
@@ -174,7 +174,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 12. `reopen` refusal does not name the offending argument
 
-- **Status:** open
+- **Status:** done (found 2026-12-10 already fixed): the `reopen` refusal names unexpected and missing arguments and the current `expected_revision`/`expected_epoch`
 - **Category:** tool refusal
 - **Symptom:** `reopen` with a `reason` (allowed by the shared schema) and correct
   revision, epoch and request_id was refused "Exact reopen request required" without
@@ -429,7 +429,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 22. The release failure notice and the `reopen` refusal omit the reopen values
 
-- **Status:** open (extends item 12)
+- **Status:** done 2026-12-10 (`a5c3fcd`, broker task `failed-release-reopen-view`; app task `failed-release-reopen-app`): a failed release's job status carries `next_step` with the exact reopen values, and the release-failed notice uses it; the refusal part was already done (item 12)
 - **Category:** workflow friction
 - **Symptom:** `reopen` needs `expected_revision` and `expected_epoch`. Neither the failure
   notice nor the refusal gave them, so the agent had to call `status` first.

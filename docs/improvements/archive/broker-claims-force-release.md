@@ -98,4 +98,8 @@ Broker recovery and claim lifecycle changes in `build-service/`, followed by hos
 - Do not expose or reuse session IDs as broker task identity fields.
 - Do not treat session transfer as cross-owner authorization; sessions are handoff carriers, while ownership remains the authenticated owner or an explicitly delegated team/account.
 
-Back to the [improvements README](README.md).
+## Completion
+
+Completed 2026-12-09 (broker task `takeover-anytime`); archived 2026-12-10.
+
+Back to [improvements](../README.md) · [documentation index](../../index.md).
