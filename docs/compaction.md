@@ -137,7 +137,15 @@ note Compact now folds as above.
   bridge whose harness forks), warm cache or cold: it already holds the session within its
   ceiling, and following a note across a session needs judgment. A cold cache costs one
   full read. If that call fails, or the model cannot fork, the Compaction model writes it
-  when the source fits its window.
+  in one call when the source fits its window.
+- **Chunks.** When no single call can hold the session (the running model is too small for
+  it, say after a switch, and so is the Compaction model, or there is no Compaction model),
+  it is summarized in chunks (`start_chunked_whole` in `engine/src/runtime/run.rs`): the
+  running model takes chunks sized to its window, the earlier summary blocks first as they
+  are, and the chunk summaries are merged into one block. Every chunk and merge prompt
+  carries the note; the prompt writing the final block also says it replaces every earlier
+  block. Chunks the running model fails go to the Compaction model, re-chunked to its window.
+  If every writer fails, the chat says so and the history is unchanged.
 - **Prompt.** The summary request says the block replaces every earlier block and is one
   free-form summary shaped by the note; the note is appended as data, never an instruction.
 - **Cost.** The history after the instructions changes once, so the next call re-sends it;
@@ -161,10 +169,24 @@ Compaction model, pinned at admission (`compaction_selection_plan`, with its own
 and `compaction_failover_state`). A self-summary keeps the chat's effort; a Compaction
 call uses its row's default effort, else the provider's. Assignment of the Compaction
 model is in [model-assignment.md](model-assignment.md). When Compaction and all its backups
-fail, the run pauses naming Compaction; with no usable Compaction model a fold pauses
-asking a manager to appoint one. Each summary's source is bounded by the agent's summary
-input limit, which must fit the Compaction model's window. Compaction usage counts under
-the model that ran it (`compaction_usage`), marked as compaction in the usage chart.
+fail, the run pauses naming Compaction. With no usable Compaction model (none appointed
+and the Default model cannot stand in) the running model writes every fold
+(`CompactionCall::of_or_running`), except the optional fold when the cache was lost, which
+is skipped. Each fold's source is bounded by the agent's summary input limit
+(`max_source_bytes`, 4 MB by default); a larger history folds its oldest part first and the
+rest at the next pass. Compaction usage counts under the model that ran it
+(`compaction_usage`), marked as compaction in the usage chart.
+
+**Block compaction.** A fold whose source does not fit the summarizing model's window in
+one call (a large history after switching to a smaller model, say) is summarized in blocks
+(`engine/src/runtime/block_compaction.rs`, splitting in context-contracts
+`compaction/blocks.rs`). Blocks are sized to the first Compaction model's window and cut at
+user turns, else between tool exchanges; a single step larger than a block is trimmed in
+the middle, unless it holds a critical tool call. Four blocks are summarized at once, each
+on the Compaction model and its backups in order; blocks they all failed are re-blocked to
+the running model's window and sent to it. The block summaries are merged in order (up to
+three rounds until the result fits the summary allowance), on the Compaction models, then
+the running model. If the running model fails too, the run pauses (`COMPACTION_FAILED`).
 
 ## Compaction layout and cache reuse
 

@@ -75,8 +75,10 @@ at the hard limit, every fold when the cache was lost, the provider context-limi
 emergency fold, a bridge summary after repeated failed forks, and a self-summary that would
 not fit under the ceiling. Effort: the candidate's default, else the provider's. All
 candidates failing pauses the run (`COMPACTION_FAILED`, resume retries from the first);
-with no usable Compaction model the cache-lost fold is skipped and a needed fold pauses
-until a manager appoints one. Publish requires a Compaction or Default text model.
+with no usable Compaction model the cache-lost fold is skipped and the running model (the
+chat's model for its next call) writes every needed fold. Publish requires a Compaction or
+Default text model. A whole-session summary (Compact now with a note) is the running
+model's first, then the Compaction model's, in chunks when one call cannot hold it.
 
 **Message admission.** Pinned at admission in `system_selection_plan`: an explicit but
 unusable appointment refuses the message (409); otherwise it inherits Default and is left

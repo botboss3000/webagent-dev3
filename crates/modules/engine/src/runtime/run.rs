@@ -555,6 +555,33 @@ mod compaction_usage_tests {
         record_compaction_usage(&mut run, "", "legacy-model");
         assert_eq!(run["compaction_usage"]["legacy-model"]["calls"], 1);
     }
+
+    /// A chunked summary's usage adds up its successful calls; failed calls add nothing.
+    #[test]
+    fn chunked_usage_adds_up_successful_calls() {
+        let attempt =
+            |response: Result<Value, String>| super::super::block_compaction::BlockAttempt {
+                model: "m".into(),
+                entry_id: "e".into(),
+                label: Value::Null,
+                input_bytes: 0,
+                response,
+                summary: None,
+            };
+        let usage = summed_usage(&[
+            attempt(Ok(
+                json!({"usage":{"input_tokens":100,"output_tokens":10,"cost_usd":0.25}}),
+            )),
+            attempt(Err("failed".into())),
+            attempt(Ok(
+                json!({"usage":{"input_tokens":50,"cost_usd":0.5,"model":"x"}}),
+            )),
+        ]);
+        assert_eq!(usage["input_tokens"], 150);
+        assert_eq!(usage["output_tokens"], 10);
+        assert_eq!(usage["cost_usd"], 0.75);
+        assert!(usage.get("model").is_none());
+    }
 }
 
 #[cfg(test)]
@@ -1480,10 +1507,33 @@ impl<
                 request.entry_id.to_owned(),
             )
         } else {
-            // Without a usable Compaction model the background summary is skipped; the fold at
-            // the ceiling then pauses naming Compaction.
-            let Ok(compaction) = CompactionCall::of(run, X::default_model()) else {
-                return Ok(());
+            // A whole-session summary one call cannot hold goes to chunks (see
+            // `start_chunked_whole`); any other summary that does not fit is skipped and the
+            // fold at the ceiling summarizes it in blocks.
+            macro_rules! chunked {
+                () => {
+                    Self::start_chunked_whole(
+                        app,
+                        run,
+                        plan.clone(),
+                        reason,
+                        focus.clone(),
+                        request.sid,
+                        config,
+                        workflow_policy,
+                        cancel,
+                    )
+                    .await
+                };
+            }
+            // Without a usable Compaction model the running model writes the summary.
+            let compaction = match CompactionCall::of(run, X::default_model()) {
+                Ok(compaction) => compaction,
+                Err(_) if plan.whole => return chunked!(),
+                Err(_) => match CompactionCall::of_or_running(run, X::default_model()) {
+                    Ok(running) => running,
+                    Err(_) => return Ok(()),
+                },
             };
             let selection = compaction.selection;
             let summary_source = app.dedup_summary_source(run, &plan.source).await?;
@@ -1523,10 +1573,12 @@ impl<
                             .filter(|fitted| fitted.len() <= budget)
                         {
                             Some(fitted) => fitted,
+                            None if plan.whole => return chunked!(),
                             None => return Ok(()),
                         }
                     }
                 }
+                Err(_) if plan.whole => return chunked!(),
                 Err(_) => return Ok(()),
             };
             let prompt = background_compaction::with_focus(prompt, focus.as_deref());
@@ -1540,6 +1592,9 @@ impl<
             )
             .is_err()
             {
+                if plan.whole {
+                    return chunked!();
+                }
                 return Ok(());
             }
             (
@@ -1636,6 +1691,112 @@ impl<
             }
             if let Err(error) = app.store.put(&background_compaction::key(&sid), &job).await {
                 eprintln!("Background summary result for session {sid} not saved: {error}");
+            }
+            background_compaction::finish(&sid, done);
+        });
+        Ok(())
+    }
+
+    /// Compact now with a note when one call cannot hold the session (a smaller model, a
+    /// failed self-summary, no Compaction model that fits): the running model summarizes it
+    /// in chunks sized to its window, earlier summary blocks first as they are, with the
+    /// note on every chunk and merge prompt; chunks it fails go to the Compaction model,
+    /// re-chunked to that window. The result applies like any background summary, and a
+    /// failure is shown in the chat.
+    #[allow(clippy::too_many_arguments)]
+    async fn start_chunked_whole(
+        app: &Self,
+        run: &mut Value,
+        plan: context_compaction::Plan,
+        reason: &'static str,
+        focus: Option<String>,
+        sid: &str,
+        config: &context_compaction::Config,
+        workflow_policy: &workflow::Policy,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        let Ok(running) = CompactionCall::running(run, X::default_model()) else {
+            return Ok(());
+        };
+        let fallback = CompactionCall::of(run, X::default_model())
+            .map(CompactionCall::block_model)
+            .unwrap_or_else(|_| running.clone());
+        let summary_source = app.dedup_summary_source(run, &plan.source).await?;
+        let instructions = provider::Provider::instructions_for_snapshot(
+            provider::DEFAULT_INSTRUCTIONS,
+            crate::ports::AgentMetadata::root(app.store.records()),
+            app.abilities.source_root(),
+        )?;
+        let context = config::Config::<C>::read(&app.runtime_path)?.context;
+        let step = format!(
+            "compaction:{}:{}",
+            run["compactions"].as_u64().unwrap_or(0) + 1,
+            uuid::Uuid::new_v4()
+        );
+        compaction_activity(
+            run,
+            format!("{step}:call"),
+            json!({"type":"compaction_call","model":running.selection.model,
+                "input_bytes":summary_source.iter().map(|item| item.to_string().len()).sum::<usize>(),
+                "reason":reason,"focus":focus,"mode":"background","summarizer":"compaction",
+                "fork":false,"blocked":true}),
+        );
+        app.save(run).await?;
+        let sid = sid.to_owned();
+        let mut job = json!({"state":"running","plan":plan,"step":step,"summarizer":"compaction",
+            "fork":false,"reason":reason,"model":running.selection.model,
+            "entry_id":running.entry_id});
+        app.store
+            .put(&background_compaction::key(&sid), &job)
+            .await?;
+        let done = background_compaction::register(&sid);
+        let app = app.clone();
+        let cancel = cancel.child_token();
+        let config = config.clone();
+        let max_context_bytes = workflow_policy.max_context_bytes;
+        let retained: Vec<String> = run["improvement_retained"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_str().map(str::to_owned))
+            .collect();
+        tokio::spawn(async move {
+            let fold = super::block_compaction::BlockFold {
+                plan: &plan,
+                items: plan.summarized(&summary_source),
+                config: &config,
+                context: &context,
+                max_context_bytes,
+                instructions: &instructions,
+                sid: &sid,
+                retained: &retained,
+                focus: focus.as_deref(),
+            };
+            let outcome = Self::block_fold(
+                &app,
+                &fold,
+                std::slice::from_ref(&running),
+                &fallback,
+                &cancel,
+            )
+            .await;
+            match outcome {
+                Ok((attempts, Some(summary))) => {
+                    job["state"] = json!("done");
+                    job["summary"] = json!(summary);
+                    job["usage"] = summed_usage(&attempts);
+                }
+                Ok((_, None)) => {
+                    job["state"] = json!("failed");
+                    job["error"] = json!("every chunk summary failed");
+                }
+                Err(error) => {
+                    job["state"] = json!("failed");
+                    job["error"] = json!(error.to_string());
+                }
+            }
+            if let Err(error) = app.store.put(&background_compaction::key(&sid), &job).await {
+                eprintln!("Chunked summary result for session {sid} not saved: {error}");
             }
             background_compaction::finish(&sid, done);
         });
@@ -4380,9 +4541,9 @@ impl<
                     if let Some(report) = assembly_diagnostic {
                         run["latest_context_assembly"] = report;
                     }
-                    // A fold dispatches only the admission-pinned Compaction role and its own
-                    // backup cursor; without a usable Compaction model the run pauses (D8, D12).
-                    let compaction = match CompactionCall::of(&run, X::default_model()) {
+                    // A fold dispatches the admission-pinned Compaction role and its own backup
+                    // cursor; without a usable Compaction model the running model writes it.
+                    let compaction = match CompactionCall::of_or_running(&run, X::default_model()) {
                         Ok(value) => value,
                         Err(error) => {
                             run["status"] = json!("paused");
@@ -4490,8 +4651,8 @@ impl<
                             max_context_bytes: workflow_policy.max_context_bytes,
                             instructions: &summary_instructions,
                             sid: &sid,
+                            focus: None,
                         };
-                        let models = CompactionCall::backups(&run, X::default_model());
                         let running = match CompactionCall::running(&run, X::default_model()) {
                             Ok(value) => value,
                             Err(error) => {
@@ -4501,6 +4662,10 @@ impl<
                                 return Ok(());
                             }
                         };
+                        let mut models = CompactionCall::backups(&run, X::default_model());
+                        if models.is_empty() {
+                            models.push(running.clone());
+                        }
                         let compaction_step = format!(
                             "compaction:{}:{}",
                             run["compactions"].as_u64().unwrap_or(0) + 1,
@@ -6255,6 +6420,20 @@ impl CompactionCall {
             .collect()
     }
 
+    /// The Compaction call, else the running model when no Compaction model can be used
+    /// (none appointed and the Default model cannot stand in).
+    fn of_or_running(run: &Value, default_model: &str) -> Result<Self> {
+        Self::of(run, default_model).or_else(|_| {
+            let model = Self::running(run, default_model)?;
+            Ok(Self {
+                run: model.run,
+                selection: model.selection,
+                entry_id: model.entry_id,
+                effort: model.effort,
+            })
+        })
+    }
+
     /// The running model, at the chat's own cursor, as a dedicated summary model: it gets
     /// the same block prompts, never the chat's in-cache self-summary request.
     fn running(run: &Value, default_model: &str) -> Result<super::block_compaction::BlockModel> {
@@ -6303,6 +6482,29 @@ fn record_compaction_usage(run: &mut Value, entry_id: &str, model: &str) {
     if let Some(cost) = latest["cost_usd"].as_f64() {
         row["known_cost_usd"] = json!(row["known_cost_usd"].as_f64().unwrap_or(0.0) + cost);
     }
+}
+
+/// The usage of every successful call of a chunked summary, added up field by field.
+fn summed_usage(attempts: &[super::block_compaction::BlockAttempt]) -> Value {
+    let mut total = serde_json::Map::new();
+    for usage in attempts
+        .iter()
+        .filter_map(|attempt| attempt.response.as_ref().ok())
+        .filter_map(|response| response["usage"].as_object())
+    {
+        for (key, value) in usage {
+            let sum = match (total.get(key), value) {
+                (Some(Value::Number(a)), Value::Number(b)) => match (a.as_u64(), b.as_u64()) {
+                    (Some(a), Some(b)) => json!(a.saturating_add(b)),
+                    _ => json!(a.as_f64().unwrap_or(0.0) + b.as_f64().unwrap_or(0.0)),
+                },
+                (None, Value::Number(_)) => value.clone(),
+                _ => continue,
+            };
+            total.insert(key.clone(), sum);
+        }
+    }
+    Value::Object(total)
 }
 
 /// One background summary to start: its plan, the private message a same-model fork adds,

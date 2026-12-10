@@ -180,19 +180,20 @@ pub fn fork_message(plan: &Plan, history: &[Value], config: &Config) -> String {
             "{source}",
             &format!("(not repeated here: the conversation items above, {start}, {end})"),
         );
-    let whole = if plan.whole {
-        "\n\nThis summary replaces every earlier summary block: cover the whole conversation \
-         before the recent messages, the earlier summaries included, as one free-form summary. \
-         Keep what the user's focus below asks for; leave out what it does not need."
-    } else {
-        ""
-    };
+    let whole = if plan.whole { WHOLE_SESSION } else { "" };
     format!(
         "Context maintenance, not a user request: pause the task and write one summary block \
          of earlier conversation items. Do not call any tools and do not continue the task in \
          this reply.\n\n{instructions}{whole}"
     )
 }
+
+/// What a whole-session summary (Compact now with a note) must cover, added to the prompt
+/// that writes the final block.
+pub const WHOLE_SESSION: &str = "\n\nThis summary replaces every earlier summary block: cover \
+     the whole conversation before the recent messages, the earlier summaries included, as one \
+     free-form summary. Keep what the user's focus below asks for; leave out what it does not \
+     need.";
 
 #[cfg(test)]
 mod tests {

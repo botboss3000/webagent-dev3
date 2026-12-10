@@ -52,9 +52,21 @@ pub(super) struct BlockFold<'a> {
     pub sid: &'a str,
     /// Call ids of unsettled improvement reports' evidence, kept whole like critical calls.
     pub retained: &'a [String],
+    /// The user's note for Compact now with a note: added to every block and merge prompt.
+    pub focus: Option<&'a str>,
 }
 
 impl BlockFold<'_> {
+    /// `prompt` with the user's focus; the prompt writing the final block of a whole-session
+    /// summary also says it replaces every earlier block.
+    fn framed(&self, prompt: String, last: bool) -> String {
+        let prompt = if self.plan.whole && last {
+            prompt + background_compaction::WHOLE_SESSION
+        } else {
+            prompt
+        };
+        background_compaction::with_focus(prompt, self.focus)
+    }
     /// Prompt bytes `selection` can take: its ceiling less instructions, the summary
     /// output and a margin, as the single-call path computes it.
     pub fn budget(&self, selection: &provider::ProviderSelection) -> Result<usize> {
@@ -74,7 +86,10 @@ impl BlockFold<'_> {
             end: 0,
             items: Vec::new(),
         };
-        let framing = self.config.block_prompt_for(self.plan, &empty, 0, 1)?.len() + 64;
+        let framing = self
+            .framed(self.config.block_prompt_for(self.plan, &empty, 0, 1)?, true)
+            .len()
+            + 64;
         Ok(self.budget(selection)?.saturating_sub(framing).max(1_024))
     }
 
@@ -228,7 +243,7 @@ impl<
         merge_models.push(running);
         let mut merged = None;
         for round in 0..blocks::MAX_MERGE_ROUNDS {
-            let prompt = fold.config.merge_prompt(&summaries);
+            let prompt = fold.framed(fold.config.merge_prompt(&summaries), true);
             let label = json!({"merge": round + 1, "parts": summaries.len()});
             let (more, result) =
                 Self::try_models(app, fold, &merge_models, prompt, label, cancel).await;
@@ -259,7 +274,12 @@ impl<
         let prompts = blocks
             .iter()
             .enumerate()
-            .map(|(index, block)| fold.config.block_prompt_for(fold.plan, block, index, count))
+            .map(|(index, block)| {
+                let prompt = fold
+                    .config
+                    .block_prompt_for(fold.plan, block, index, count)?;
+                Ok(fold.framed(prompt, count == 1))
+            })
             .collect::<Result<Vec<_>>>()?;
         let results: Vec<_> =
             futures_util::stream::iter(prompts.into_iter().enumerate().map(|(index, prompt)| {
