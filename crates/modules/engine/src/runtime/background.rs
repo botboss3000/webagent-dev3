@@ -609,6 +609,14 @@ impl<
                 )
                 .await;
             }
+            // A parked approval's placeholder runs only once the user decides its card.
+            if task["parked_approval"] == true && task["status"] == "running" {
+                let run = app.run(task["run_id"].as_str().unwrap_or("")).await?;
+                if status(&run) == "waiting_approval" {
+                    return Ok(json!({"call_id":id,"status":"waiting_approval","output":
+                        "Waiting for the user's decision on its approval card; it has not run."}));
+                }
+            }
             return Ok(json!({"call_id":id,"status":task["status"]}));
         }
     }

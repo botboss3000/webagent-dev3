@@ -12,10 +12,16 @@ use sqlx::{Row, SqlitePool};
 const MAX_COMPACTION_SOURCE_BYTES: usize = 4_194_304;
 
 /// A run parked on an approval is indexed as `parked` until it ends, so the
-/// one-open-run-per-conversation checks let the conversation start its next run.
+/// one-open-run-per-conversation checks let the conversation start its next run. Once
+/// decided it is `queued` again and indexed as such, or the scheduler never claims it.
 fn index_status(run: &Value) -> &str {
     let status = run["status"].as_str().unwrap_or("failed");
-    if run["parked"] == true && !matches!(status, "completed" | "cancelled" | "failed") {
+    if run["parked"] == true
+        && !matches!(
+            status,
+            "completed" | "cancelled" | "failed" | "queued" | "running"
+        )
+    {
         "parked"
     } else {
         status
@@ -1995,5 +2001,15 @@ mod compaction_tests {
             compaction_rejection(&source, bytes, 2, &digest, "r-2", "r-1").unwrap(),
             "segment r-2, expected r-1"
         );
+    }
+
+    #[test]
+    fn decided_parked_run_is_indexed_for_the_scheduler() {
+        let parked = |status| serde_json::json!({"status":status,"parked":true});
+        assert_eq!(super::index_status(&parked("waiting_approval")), "parked");
+        assert_eq!(super::index_status(&parked("paused")), "parked");
+        assert_eq!(super::index_status(&parked("queued")), "queued");
+        assert_eq!(super::index_status(&parked("running")), "running");
+        assert_eq!(super::index_status(&parked("completed")), "completed");
     }
 }
