@@ -12,13 +12,14 @@ pub use webagent_browser::pages::Pages;
 
 /// URL parameters the app itself writes. Invite and embed authentication parameters stay
 /// excluded.
-const APP_PARAMS: [&str; 12] = [
+const APP_PARAMS: [&str; 13] = [
     "agent",
     "agentScope",
     "agentView",
     "appView",
     "article",
     "job_id",
+    "main",
     "path",
     "session_id",
     "tab",
@@ -26,7 +27,8 @@ const APP_PARAMS: [&str; 12] = [
     "ui_sample",
     "window",
 ];
-pub(crate) const READ_ACTIONS: [&str; 15] = [
+pub(crate) const READ_ACTIONS: [&str; 16] = [
+    "allowed_sites",
     "animations",
     "close",
     "delay",
@@ -554,6 +556,33 @@ pub fn validate_url(url: &Value, scope: &Scope<'_>, origin: &str) -> Result<Stri
         &parsed.query,
         "",
     ))
+}
+
+/// Whether the app's own page route (the `#` part of an `/app` address, without `#`) is the
+/// page its allowed `query` names, or the phone chat page when `tab=chat` is allowed. The app
+/// moves between pages by this part alone, so the query check does not cover it. A test
+/// account's browser opens any page ([`Pages::persona`]).
+#[must_use]
+pub fn hash_allowed(fragment: &str, query: &[(String, String)], pages: &Pages) -> bool {
+    let route = fragment.trim_start_matches('/');
+    if pages.persona || route.is_empty() {
+        return true;
+    }
+    if route == "chat" || route.starts_with("chat/") {
+        return pages.allows(&[("tab".to_owned(), "chat".to_owned())]);
+    }
+    let tab = query
+        .iter()
+        .find(|(name, _)| name == "tab")
+        .map_or(pages.landing_tab.as_str(), |(_, value)| value.as_str());
+    // The shell's route for each plain tab (web/shell/legacy-url.js TABS).
+    let page = match tab {
+        "builds" => "admin/builds",
+        "host-admin" => "admin/host-admin",
+        "account" | "notifications" | "session-metrics" | "wiki" => tab,
+        _ => return false,
+    };
+    route == page || route.starts_with(&format!("{page}/"))
 }
 
 /// The refusal for `host` outside the allowed `sites`, naming them and the next step.
@@ -1288,5 +1317,54 @@ mod preview_route_tests {
         let text = format!("{fault:?}");
         assert!(text.contains(other), "{text}");
         assert!(text.contains(sid), "{text}");
+    }
+
+    #[test]
+    fn hash_route_must_be_the_named_page_or_chat() {
+        let pages = |list: Value| {
+            Pages::from_authority(&json!({"landing_tab":"session-metrics","app_pages":list}))
+                .unwrap()
+        };
+        let metrics = pages(json!([{"tab":"session-metrics"}]));
+        let with_chat = pages(json!([{"tab":"session-metrics"},{"tab":"chat"}]));
+        let query = |tab: &str| vec![("tab".to_owned(), tab.to_owned())];
+        assert!(super::hash_allowed("", &query("session-metrics"), &metrics));
+        assert!(super::hash_allowed(
+            "/session-metrics",
+            &query("session-metrics"),
+            &metrics
+        ));
+        assert!(super::hash_allowed("/session-metrics", &[], &metrics));
+        assert!(!super::hash_allowed(
+            "/admin/builds",
+            &query("session-metrics"),
+            &metrics
+        ));
+        assert!(!super::hash_allowed(
+            "/admin/host-admin",
+            &query("session-metrics"),
+            &metrics
+        ));
+        assert!(!super::hash_allowed(
+            "/sessions",
+            &query("session-metrics"),
+            &metrics
+        ));
+        assert!(!super::hash_allowed(
+            "/chat",
+            &query("session-metrics"),
+            &metrics
+        ));
+        assert!(super::hash_allowed("/chat", &query("chat"), &with_chat));
+        assert!(!super::hash_allowed(
+            "/sessions",
+            &query("chat"),
+            &with_chat
+        ));
+        assert!(super::hash_allowed(
+            "/admin/builds",
+            &[],
+            &Pages::test_persona()
+        ));
     }
 }

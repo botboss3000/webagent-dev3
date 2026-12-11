@@ -1,6 +1,6 @@
 {
   "name": "browser_read",
-  "description": "Look at web pages in a private server browser: navigate, read text, measure, scroll, screen_size, display_preferences, screenshot.",
+  "description": "Look at web pages in a private server browser: allowed_sites, navigate, read text, measure, scroll, screen_size, display_preferences, screenshot.",
   "effect": "read",
   "retention": {
     "output": "log",
@@ -21,6 +21,7 @@
       "action": {
         "type": "string",
         "enum": [
+          "allowed_sites",
           "navigate",
           "read",
           "measure",
@@ -197,6 +198,7 @@
       "label": "screenshot or a screenshot step: short name shown under the image; always label screenshots the user will compare."
     },
     "actions": {
+      "allowed_sites": "List the sites this browser may open (saved and approved for this chat) or, signed in, the app pages; starts no browser. Check before the first navigate.",
       "navigate": "Open url. App URLs need sign-in on and an allowed page; returns with ready and ready_ms once the app has booted.",
       "read": "Rendered text of selector or the page; truncated results give next_offset. Starts with page_errors.",
       "measure": "Sizes and positions of every match in CSS px; checks first, then 20 elements; styles adds computed CSS at 5 per call.",

@@ -14,10 +14,10 @@
 //! is no caller-supplied JavaScript, origin, profile or filesystem path.
 use super::egress::Guard;
 use super::rules::{
-    canonical_id, origin_of, truthy, validate_args, validate_path, validate_trusted, validate_url,
-    Pages, Scope, Site, Sites, Trusted, APP_SIGNED_OUT,
+    canonical_id, hash_allowed, origin_of, truthy, validate_args, validate_path, validate_trusted,
+    validate_url, Pages, Scope, Site, Sites, Trusted, APP_SIGNED_OUT, PAGE_BLOCKED,
 };
-use super::url::{quote, urlsplit, urlunsplit};
+use super::url::{parse_qsl, quote, urlsplit, urlunsplit};
 use super::webdriver::{self as wd, Driver, Element, Factory, Launch};
 use super::{now, png, scripts, totp, Fault, Settings};
 use super::{COLOR_SCHEMES, KEYS, REDUCED_MOTION, VIEWPORTS};
@@ -211,6 +211,30 @@ fn io_fault(_: std::io::Error) -> Fault {
 
 fn is_symlink(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
+/// What this call's browser may open, without starting it: signed out, the agent's saved
+/// sites plus any approved for this chat with `request_site`; signed in, the app's pages.
+fn allowed_sites(trusted: &Trusted, origin: &str) -> Value {
+    if trusted.cookie.is_some() {
+        let pages: Vec<&Map<String, Value>> = trusted.pages.app_pages.iter().collect();
+        return json!({"status":"success","signed_in":true,"app":origin,
+            "app_pages":pages,"output":format!(
+            "Signed in to the app at {origin}: open {origin}/app?tab=<page> for one of app_pages; the chat is tab=chat at screen_size phone")});
+    }
+    let (allow, block) = trusted
+        .sites
+        .as_ref()
+        .map_or((Vec::new(), Vec::new()), |sites| {
+            (sites.allow.clone(), sites.block.clone())
+        });
+    let output = if allow.is_empty() {
+        "This agent has no allowed sites; ask the user with request_site if that tool is on"
+            .to_owned()
+    } else {
+        format!("This agent may open: {}", allow.join(", "))
+    };
+    json!({"status":"success","signed_in":false,"allowed":allow,"blocked":block,"output":output})
 }
 
 /// Live processes started with `--user-data-dir=<profile>` (exited ones have no command
@@ -642,7 +666,7 @@ impl Service {
                     .into(),
             ));
         }
-        validate_path(
+        let route = validate_path(
             &Value::from(urlunsplit("", "", &parsed.path, &parsed.query, "")),
             &state.sid,
             &state.agent,
@@ -651,7 +675,16 @@ impl Service {
         .map_err(|fault| match fault {
             Fault::Rejected(message) => Fault::Blocked(message),
             fault => fault,
-        })
+        })?;
+        if parsed.path == "/app"
+            && !hash_allowed(&parsed.fragment, &parse_qsl(&parsed.query), &state.pages)
+        {
+            return Err(Fault::Blocked(format!(
+                "{PAGE_BLOCKED} (#{}): this browser shows only the page its address names, or the chat (tab=chat at screen_size phone); config/browser/browser-pages.json lists the pages that do",
+                parsed.fragment.trim_start_matches('/')
+            )));
+        }
+        Ok(route)
     }
 
     /// Authenticates a new private profile as the current caller, reusing only a browser
@@ -1524,6 +1557,9 @@ impl Service {
         let sid = trusted.session_id.clone();
         let mut states = self.states.lock().await;
         Self::purge(&mut states).await;
+        if action == "allowed_sites" {
+            return Ok(allowed_sites(&trusted, &self.origin));
+        }
         if action == "close" {
             if let Some(record) = self.recording(&sid) {
                 record.signal();

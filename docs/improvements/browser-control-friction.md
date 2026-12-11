@@ -5,9 +5,12 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 
 ## 1. The browser guidance never names the app's own address
 
-- **Status:** partly done (task `browser-strict-sites`): every site refusal lists the agent's
+- **Status:** done (tasks `browser-strict-sites`, `browser-sites-chat`): every site refusal lists the agent's
   allowed sites and names `request_site`; knowing an address never makes it openable (item 8).
-  Open: a per-turn line in the agent's context listing its sites (a context-assembly change).
+  Done (task `browser-sites-chat`, user choice 2026-12-11 instead of a per-turn context
+  line): `browser_read` `allowed_sites` lists the saved sites, sites approved for this chat
+  and, signed in, the app pages, without starting a browser; the guidance says to call it
+  before the first navigate.
 - **Category:** guidance gap
 - **Symptom:** to check the app, the agent had to guess its URL. `navigate` to
   `http://localhost/` is refused ("Private and internal addresses are not
@@ -199,7 +202,13 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 
 ## 9. The agent browser cannot check the chat at phone width
 
-- **Status:** open
+- **Status:** fix released, unverified (task `browser-sites-chat`): `{"tab":"chat"}` added to
+  `browser-pages.json`; at `screen_size` `phone`, `/app?tab=chat` opens this conversation's
+  chat page (the session id is forced to the browser's own). `main` is accepted as a route
+  parameter (the shell sets it when moving to the chat page). Found and fixed on the way: the
+  after-action page check ignored the `#` route the shell navigates by, so a click from an
+  allowed page to Builds or Host Admin was not caught; the `#` route must now be the page the
+  address names or the chat.
 - **Category:** verification gap
 - **Symptom:** most use is on phones, but the agent browser cannot show the chat panel at
   phone width. `tab=chat` is refused (it is not in `config/browser/browser-pages.json`), and on

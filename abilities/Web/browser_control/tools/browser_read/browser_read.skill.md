@@ -52,8 +52,9 @@ steps in a `browser_input` script, which is approved once.
 ## Modes
 
 - Signed out (default): only the agent's allowed sites and sites approved for this
-  conversation with `request_site` (a refusal lists them), with a fresh
-  private profile per chat session.
+  conversation with `request_site`, with a fresh private profile per chat session. Call
+  `allowed_sites` before the first navigate to a site: it lists them without starting a
+  browser.
 - Saved site sign-in: ask the user to save each value with `request_credential`, fill the
   sign-in fields with `browser_input` `vault` entries, then `save_login` after they approve.
 - Signed in to the WebAgent app: only when its address is on the allowed sites and an
@@ -65,7 +66,12 @@ steps in a `browser_input` script, which is approved once.
   once. Use its `test_agent_id` for agent pages, never a real agent.
 - App addresses: `https://<app origin>/app?tab=<page>` (agent pages
   `/app?tab=agents&agent=<id>&agentView=<view>`); no `#` routes, no `/web/index.html`.
-  Ordinary signed-in browsers open only the pages in `config/browser/browser-pages.json`.
+  Ordinary signed-in browsers open only the pages in `config/browser/browser-pages.json`
+  (`allowed_sites` lists them), and only that page or the chat: a click to another app page
+  closes the browser.
+- Chat at phone width: `screen_size` `phone`, then navigate to
+  `https://<app origin>/app?tab=chat` (it opens this conversation only); at desktop width
+  the chat is the column beside `tab=session-metrics`.
 
 Rare arguments and outcomes are in the rejection hint or the result. For app routes and
 allowed read APIs, follow the navigation result and the refusal text.

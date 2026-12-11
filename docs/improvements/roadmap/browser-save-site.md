@@ -1,7 +1,13 @@
 # Browser site saving: `save_site` and per-user `request_site`
 
 Proposed 2026-12-07 in session "Mobile Swipe Navigation and URLs" by the user (an
-administrator). Status: open (design agreed in outline; questions below undecided).
+administrator). Status: **deferred** (user decision 2026-12-11): build it as part of the
+tool-approval remembered-approvals work (saved approvals, `docs/tool-policy.md`), where
+`request_site`'s "remember" option belongs. Moved here from `docs/improvements/`.
+
+**Decided 2026-12-11:** `save_site` is on by default for agent operators (owners and editors
+of the agent) and off for members and visitors. Agents already learn their sites with
+`browser_read` `allowed_sites` (task `browser-sites-chat`).
 
 ## Problem
 
@@ -14,7 +20,8 @@ and chat panels never authorize actions.
 
 1. **Two tools.**
    - `save_site`: saves a site for the agent, so it affects every user of that agent.
-     Default access **Owner only**; an owner may change it to members or other
+     Default access **agent operators** (owners and editors; decided 2026-12-11, was Owner
+     only); an owner may change it to members or other
      capability tiers (their prerogative). Marked **critical** so it is recorded in the
      action ledger.
    - `request_site`: per user, one-time by default.
@@ -42,9 +49,8 @@ and chat panels never authorize actions.
 
 ## Prerequisites and related open items
 
-- **Navigate bug:** item 4 in [browser-control-friction](browser-control-friction.md):
-  signed-in navigate refuses every form of the app address. Fix first; a saved app site
-  would be refused the same way today.
+- **Navigate bug:** item 4 in [browser-control-friction](../browser-control-friction.md):
+  done (task `browser-strict-sites`).
 - **Interim check:** `test_login` as a non-admin tier can verify the Abilities page shows
   Doc Closeout and hides the three admin-only Task Progress rows; not yet run.
 - **User check pending:** the user has not yet confirmed the Task Progress settings appear
