@@ -1748,6 +1748,17 @@ def ui_decision_next(job):
             "action=accept_ui_failure with job_id "+job["job_id"]+", paths (exactly these files) and reason; the release "
             "resumes, then follow it with action=wait. Otherwise cancel the job, reopen the task, fix it and finish again.")
 
+def rerun_report(job,jobs,limit=30):
+    """Tests a release saw fail and then pass when re-run alone, each with how many of the last `limit`
+    releases needed that; None when no test needed it."""
+    def passed(j):
+        rows=[r for r in(j.get("test_rerun"),j.get("sidekick"))if isinstance(r,dict)and r.get("recheck")=="passed"]
+        return {t for r in rows for t in r.get("failing_tests")or()}
+    tests=sorted(passed(job))
+    if not tests:return None
+    recent=sorted((j for j in jobs if j.get("operation")=="build_deploy"and j.get("finished_at")),key=lambda j:j["finished_at"])[-limit:]
+    return {"tests":tests,"releases":len(recent),"counts":{t:sum(t in passed(j)for j in recent)for t in tests}}
+
 class Runner:
     """Own fixed host recipes, confined snapshots, measured execution and verified publication effects."""
     def __init__(self, source=SOURCE, snapshot_helper=None, snapshot_socket=None):
@@ -5617,6 +5628,10 @@ class Broker:
             view["next_step"] = failed_release_reopen(self.scheduler.store, task)
         elif job.get("phase") == "awaiting_ui_test_decision" and job.get("status") == "needs_decision" and job.get("ui_test_failure"):
             view["next_step"] = ui_decision_next(job)
+        # Flaky tests stay visible: a test that passed only on its re-run, with how often that happened lately.
+        rerun = rerun_report(job, self.jobs.values())
+        if rerun:
+            view["passed_on_rerun"] = rerun
         preflight = self._queue_preflight(job, administrator) if log_cursor is None else None
         if preflight is not None:
             view["queue_preflight"] = preflight

@@ -110,6 +110,39 @@ class SettingsTests(unittest.TestCase):
             self.assertFalse(w.sidekick_recheck({"sidekick":{"failing_tests":tests}},None,None,{"script":script,"done":["doctests"]}))
         # Replay scripts run the executables without a package folder.
         self.assertEqual(executor.Executor.failed_step_command(["/output/artifacts/tests/b-0000000000000001 --test-threads=8"],[]),"/output/artifacts/tests/b-0000000000000001")
+    def test_a_server_suite_failure_reruns_its_failing_tests_alone_then_the_rest(self):
+        """A suite run on this server that reports failing tests re-runs only those once; passing, the steps
+        after that executable run and the job goes on, recorded in test_rerun; failing again, it fails."""
+        script="set -e\ncd /build/v3 && /output/artifacts/tests/webagent_v3-0123456789abcdef --test-threads=8\ncd /build/v3/crates/a && /output/artifacts/tests/a-fedcba9876543210 --test-threads=8"
+        selection={"argv":["sh","-c",script]}
+        argv,steps=executor.Executor.sidekick_suite_argv(selection)
+        error=RuntimeError("x");error.log="test policy::tests::a ... FAILED\ntest result: FAILED. 1 failed\n"
+        def run(outputs):
+            w=worker();seen=[];job={}
+            def phase(job,name,kind,application,out,argv,recipe):
+                seen.append(argv[2]);value=outputs.pop(0)
+                if isinstance(value,Exception):raise value
+                return value
+            w.phase=phase
+            try:return w.local_recheck(job,None,None,selection,steps,error),job["test_rerun"],seen
+            except Exception as raised:return raised,job["test_rerun"],seen
+        out,record,seen=run(["test policy::tests::a ... ok\n","test b ... ok\ntest result: ok. 1 passed\n"])
+        self.assertEqual((record["recheck"],record["remainder"],record["failing_tests"]),("passed","passed",["policy::tests::a"]))
+        self.assertIn("--exact policy::tests::a",seen[0]);self.assertIn("a-fedcba9876543210",seen[1]);self.assertNotIn("webagent_v3",seen[1])
+        self.assertTrue(out.endswith("test result: ok. 1 passed\n"))
+        again=RuntimeError("test result: FAILED")
+        out,record,_=run([again])
+        self.assertIs(out,error);self.assertEqual(record["recheck"],"failed")
+        later=RuntimeError("y");later.log="test b ... FAILED\ntest result: FAILED.\n"
+        out,record,_=run(["test policy::tests::a ... ok\n",later])
+        self.assertIs(out,later);self.assertEqual(record["remainder"],"failed")
+    def test_the_job_view_counts_recent_releases_a_test_needed_a_rerun_in(self):
+        import test_admin_build as fixtures
+        flaky={"recheck":"passed","failing_tests":["policy::tests::a"]}
+        jobs=[{"operation":"build_deploy","finished_at":i,**({"test_rerun":flaky}if i%2 else{})}for i in range(1,7)]
+        report=fixtures.host.rerun_report(jobs[-2],jobs)
+        self.assertEqual(report,{"tests":["policy::tests::a"],"releases":6,"counts":{"policy::tests::a":3}})
+        self.assertIsNone(fixtures.host.rerun_report(jobs[0]|{"test_rerun":None},jobs))
     def test_control_replies_skip_the_log_scrubber_and_phase_logs_do_not(self):
         """The scrubber masks hash-like values; a masked hash broke the status JSON on the first real job."""
         seen=[]

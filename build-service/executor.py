@@ -535,11 +535,12 @@ class Executor:
             if found and found[2]not in done:return found[1]
             if Executor.suite_step(line)=="doctests"and "doctests"not in done:return None
         return None
-    def sidekick_recheck(self,job,application,output,state):
+    def sidekick_recheck(self,job,application,output,state,record=None):
         """After a test failure on the sidekick, run only its failing tests here, in the same executable. True when
         they all pass: a false alarm, so that step counts as passed and the rest of the suite runs here. False when
-        any fails again, the step is the doctests or the names may be incomplete: the job fails as before."""
-        record=job["sidekick"];tests=record.get("failing_tests")or[]
+        any fails again, the step is the doctests or the names may be incomplete: the job fails as before.
+        record is the sidekick record, or job["test_rerun"] for a suite that failed on this server."""
+        record=job["sidekick"]if record is None else record;tests=record.get("failing_tests")or[]
         command=Executor.failed_step_command(state.get("script")or[],state.get("done")or[])
         if not tests or len(tests)>=10 or command is None:record["recheck"]="not_possible";return False
         threads="--test-threads="+str(self.tuning("test_threads",TEST_THREADS))
@@ -549,10 +550,26 @@ class Executor:
         except PermissionError:raise
         except Exception:record["recheck"]="failed";return False
         if sorted(re.findall(r"^test (\S+) \.\.\. ok$",logs,re.M))!=sorted(tests):record["recheck"]="failed";return False
-        record.update(recheck="passed",decision="fallback")
+        record.update(recheck="passed",**({"decision":"fallback"}if "decision" in record else{}))
         state["done"]=[*(state.get("done")or[]),command.rsplit("/output/artifacts/",1)[1]]
         state["partial"]=state.get("partial","")+logs
         return True
+    def local_recheck(self,job,application,output,selection,steps,error):
+        """A suite run here that reported failing tests: run only those once, alone, in their executable, then the
+        steps after it. Returns the suite output when everything passes (the failure was a flake, recorded in
+        job["test_rerun"]); otherwise raises the failure that stands, so a real failure still fails the job."""
+        failure=self.sidekick_test_failure(error)
+        record=job["test_rerun"]={"failing_tests":(failure or{}).get("tests",[]),"first_failure":self.sidekick_reason(error)[:300]}
+        if failure is None or selection["argv"][:2]!=["sh","-c"]:
+            record["recheck"]="not_possible";raise error
+        partial,done=self.sidekick_partial(getattr(error,"log",None)or str(error),steps)
+        state={"script":selection["argv"][2].split("\n"),"done":done,"partial":partial}
+        if not self.sidekick_recheck(job,application,output,state,record):raise error
+        try:rest=self.phase(job,"test","test",application,output,self.suite_remainder(selection,state["done"]),"engine:rust1.90:test")
+        except Exception:
+            record["remainder"]="failed";raise
+        record["remainder"]="passed"
+        return state["partial"]+rest
     @staticmethod
     def suite_test_failure(error):
         """A suite that ran and reported failing tests, as opposed to a timeout, disconnect, compile or setup error."""
@@ -2438,13 +2455,21 @@ class Executor:
             # The full suite runs beside the live (deployed) release compile.
             release_cargo=release_inputs()
             selection=self.test_selection(job,blob,application,output,state["manifest"])
-            suite=self.concurrent_phase(job,"test","test",application,output,selection["argv"],"engine:rust1.90:test")
+            # Step markers show which executables passed, so a failure can be re-run alone (local_recheck).
+            argv,steps=self.sidekick_suite_argv(selection)
+            suite=self.concurrent_phase(job,"test","test",application,output,argv,"engine:rust1.90:test")
             try:live_log=release(release_cargo)
             finally:
                 try:suite_output=suite.result()
                 except Exception as error:
                     if not Executor.suite_test_failure(error):raise
                     test_failure=error;suite_output=""
+            if test_failure is not None and steps:
+                try:suite_output,test_failure=self.local_recheck(job,application,output,selection,steps,test_failure),None
+                except PermissionError:raise
+                except Exception as again:
+                    if not Executor.suite_test_failure(again):raise
+                    test_failure=again
         if test_failure is not None and any(state.get(key)is None for key in ("manifest","linked","proof")):raise test_failure
         manifest,linked,proof=state["manifest"],state["linked"],state["proof"]
         stable=output/"stable"

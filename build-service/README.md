@@ -948,6 +948,13 @@ here instead. Compile failures and disconnects still finish here. Control replie
 are read raw (the log scrubber masks hash-like values); phase output is scrubbed as usual. Focused tests are skipped on the sidekick path (the release compile has
 already started; the full suite still gates). Stable releases always test here.
 
+A suite run on this server gets the same one re-run: its script marks each executable that passed, and
+when tests fail only those tests run again, alone, then the executables after that one
+(`job.test_rerun`: `failing_tests`, `first_failure`, `recheck`, `remainder`). Anything that fails
+again fails the job; doctest failures and 10 or more failing tests are not re-run. The job view's
+`passed_on_rerun` names every test that passed only on its re-run (here or after the sidekick), with
+how many of the last 30 releases needed that (`counts`), so frequent flakes get reported and fixed.
+
 **Replays.** A release that reuses a verified compile replays its retained test executables on the
 sidekick too (beside packaging, as before). The sidekick keeps executables it has staged or received
 by sha256 (`binaries/`, capped by `binaries_max_bytes`, oldest use first), so the server sends only
