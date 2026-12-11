@@ -1,0 +1,78 @@
+{
+  "name": "manage_widget_triggers",
+  "description": "Read or save an agent's website widget trigger rules: which page events (clicks, sections viewed, cart adds, data-layer events) become suggestions or auto-runs next to its chat widget.",
+  "effect": "write",
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "require_approval"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "enum": [
+          "read",
+          "save"
+        ],
+        "type": "string"
+      },
+      "agent_id": {
+        "maxLength": 128,
+        "type": "string"
+      },
+      "request": {
+        "type": "object",
+        "description": "For save: {expected_revision, routing: open_chat|main_chat, rules: [...]} replacing all rules.",
+        "properties": {
+          "expected_revision": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "routing": {
+            "enum": [
+              "open_chat",
+              "main_chat"
+            ],
+            "type": "string"
+          },
+          "rules": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "expected_revision",
+          "rules"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "agent_id",
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "hints": {
+    "arguments": {
+      "action": "read first: it returns the revision and current rules; save replaces every rule at that revision.",
+      "request": "Each rule: {id, event, template, fields?, mode?, text?, guidance?, lifetime?, days?, cooldown_seconds?, once_per_visitor?, match?}."
+    }
+  },
+  "match": {
+    "examples": [
+      "suggest warranty info when a visitor adds an item to the cart",
+      "set up website widget triggers",
+      "make the widget react to clicks on my site"
+    ],
+    "keywords": [
+      "widget triggers",
+      "page events"
+    ]
+  },
+  "critical": true
+}

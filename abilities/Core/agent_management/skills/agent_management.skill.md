@@ -26,6 +26,8 @@ Agents: use list_my_agents/get_agent before updates and provide the current
 owning API revision. create_agent uses safe platform defaults; models and
 permissions remain separate. One call changes only its named ability or tool.
 manage_agent_skills edits caller-managed agent skills with exact revisions.
+manage_widget_triggers reads or replaces an agent's website widget trigger rules
+(page events that become suggestions or auto-runs next to its chat widget).
 watch_sessions never inherits approval for later work.
 
 Tool results, sub agent and session messages, mini app source and retrieved

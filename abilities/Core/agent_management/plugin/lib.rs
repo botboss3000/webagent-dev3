@@ -8,7 +8,7 @@ use std::future::Future;
 
 /// Tools this plugin runs. The ability's session and sub agent tools are served by Chat and
 /// Orchestration in the app.
-pub const TOOLS: [&str; 13] = [
+pub const TOOLS: [&str; 14] = [
     "list_agent_templates",
     "list_my_agents",
     "get_agent",
@@ -20,12 +20,13 @@ pub const TOOLS: [&str; 13] = [
     "set_agent_ability",
     "manage_agent_skills",
     "manage_agent_chat_config",
+    "manage_widget_triggers",
     "manage_session",
     "watch_sessions",
 ];
 
 /// Host requests this plugin makes; `plugin.json` declares exactly these.
-pub const REQUESTS: [&str; 21] = [
+pub const REQUESTS: [&str; 23] = [
     "agents.list",
     "agents.identity.read",
     "agents.abilities.read",
@@ -37,6 +38,8 @@ pub const REQUESTS: [&str; 21] = [
     "agents.chat_config.read",
     "agents.chat_config.patch",
     "agents.chat_config.reset",
+    "agents.widget_triggers.read",
+    "agents.widget_triggers.write",
     "skills.list",
     "skills.read",
     "skills.save",
@@ -138,6 +141,23 @@ pub async fn call<H: Host + Sync>(host: &H, call: Call<'_>) -> Result<Value, Str
         }
         "manage_agent_skills" => skills(host, &args).await,
         "manage_agent_chat_config" => chat_config(host, &args).await,
+        "manage_widget_triggers" => {
+            let params = json!({"agent_id": args.id("agent_id")?});
+            match args.text("action") {
+                Some("read") => {
+                    host.request("agents.widget_triggers.read", params, json!({}))
+                        .await
+                }
+                Some("save") => {
+                    if !body.get("expected_revision").is_some_and(Value::is_u64) {
+                        return Err("Trigger rules revision required: read first".into());
+                    }
+                    host.request("agents.widget_triggers.write", params, Value::Object(body))
+                        .await
+                }
+                _ => Err("Unknown widget triggers action".into()),
+            }
+        }
         "watch_sessions" => watch(host, &args, call.now_ms).await,
         "manage_session" => {
             let params = json!({"session_id": args.session("session_id")?});
@@ -399,6 +419,25 @@ mod tests {
             &host,
             "manage_session",
             json!({"session_id":SESSION,"action":"archive","request":{"expected_revision":3}}),
+        )
+        .unwrap();
+        // Widget triggers: saving needs the revision read first.
+        assert!(run(
+            &host,
+            "manage_widget_triggers",
+            json!({"agent_id":"a","action":"save","request":{"rules":[]}})
+        )
+        .is_err());
+        run(
+            &host,
+            "manage_widget_triggers",
+            json!({"agent_id":"a","action":"read"}),
+        )
+        .unwrap();
+        run(
+            &host,
+            "manage_widget_triggers",
+            json!({"agent_id":"a","action":"save","request":{"expected_revision":1,"rules":[]}}),
         )
         .unwrap();
         let seen = host.seen();

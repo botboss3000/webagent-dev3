@@ -746,6 +746,11 @@ pub(crate) fn core_tools_router() -> Router<App> {
                 .patch(crate::chat_config::patch)
                 .delete(crate::chat_config::reset),
         )
+        // manage_widget_triggers: the same handlers (and manager check) as the settings page.
+        .route(
+            "/agents/{id}/embed/triggers",
+            get(embed::triggers_get).put(embed::triggers_put),
+        )
         .merge(user_api::router())
 }
 

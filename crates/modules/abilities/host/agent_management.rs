@@ -22,6 +22,7 @@ pub const TOOLS: &[&str] = &[
     "set_agent_ability",
     "manage_agent_skills",
     "manage_agent_chat_config",
+    "manage_widget_triggers",
     "manage_session",
     "watch_sessions",
 ];

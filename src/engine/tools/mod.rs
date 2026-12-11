@@ -497,6 +497,7 @@ mod definition_tests {
         "manage_agent_chat_config",
         "manage_agent_skills",
         "manage_session",
+        "manage_widget_triggers",
         "performance_work",
         "python",
         "read_diagnostics",
