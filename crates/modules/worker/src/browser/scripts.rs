@@ -110,6 +110,20 @@ return false;
 "#;
 
 /// The app's boot stage: `ready`, `signed_out` or `booting`.
+/// The page's main areas, for a `read` without a selector: up to 12 landmarks and labelled
+/// regions, each with a selector that reads it alone and its text length.
+pub const AREAS: &str = r#"
+/* V3_AREAS */
+const pick=[...document.querySelectorAll('main,nav,aside,header,footer,dialog[open],[role=main],[role=navigation],[role=dialog],[role=region][aria-label],section[aria-label]')]
+  .filter(n=>n.checkVisibility&&n.checkVisibility()).slice(0,40);
+const css=n=>n.id?'#'+CSS.escape(n.id):n.getAttribute('aria-label')?n.localName+'[aria-label="'+n.getAttribute('aria-label').replace(/"/g,'\\"')+'"]':n.classList.length?n.localName+'.'+[...n.classList].slice(0,2).map(c=>CSS.escape(c)).join('.'):n.localName;
+const out=[];
+for(const n of pick){const selector=css(n);if(out.some(a=>a.selector===selector))continue;
+  out.push({selector,label:(n.getAttribute('aria-label')||n.localName).slice(0,60),chars:(n.innerText||'').length});
+  if(out.length>=12)break;}
+return out;
+"#;
+
 pub const READY: &str = r#"
 /* V3_BOOT */
 // The app's own boot signals (web/boot/boot.js): revealed once the app is ready, curtain removed after.

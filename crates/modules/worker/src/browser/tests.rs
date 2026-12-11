@@ -116,6 +116,8 @@ impl Mock {
             json!(1)
         } else if source.contains("V3_UNMASK") {
             Value::Null
+        } else if source.contains("V3_AREAS") {
+            json!([{"selector":"main","label":"main","chars":120}])
         } else {
             panic!("Unexpected native script");
         })

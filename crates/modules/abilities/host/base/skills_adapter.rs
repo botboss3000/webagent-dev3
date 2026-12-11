@@ -312,6 +312,8 @@ fn skill_tool_allowed(current: &View, tool: &str) -> bool {
 /// Resolve a tool name to its skill selector. The tool's schema must be sent to this agent;
 /// `None` when no ability ships a skill for it.
 fn tool_skill(current: &View, tool: &str) -> Result<Option<LoadArgs>> {
+    // Models sometimes add the `webagent_` prefix some tool lists show; the tool's own name loads.
+    let tool = tool.strip_prefix("webagent_").unwrap_or(tool);
     let offered = live_tool_decision(
         &current.app,
         &current.access,

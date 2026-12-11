@@ -200,7 +200,7 @@
     "actions": {
       "allowed_sites": "List the sites this browser may open (saved and approved for this chat) or, signed in, the app pages; starts no browser. Check before the first navigate.",
       "navigate": "Open url. App URLs need sign-in on and an allowed page; returns with ready and ready_ms once the app has booted.",
-      "read": "Rendered text of selector or the page; truncated results give next_offset. Starts with page_errors.",
+      "read": "Rendered text of selector or the page; truncated results give next_offset. Starts with page_errors. Without a selector it also lists areas (main regions with a selector each): read one of those next instead of paging the whole page.",
       "measure": "Sizes and positions of every match in CSS px; checks first, then 20 elements; styles adds computed CSS at 5 per call.",
       "pixels": "Rendered colour at up to 20 points or the first match's centre; what is actually painted, masks read as #555555.",
       "performance": "Browser load milestones for the current page in ms; single-page apps keep loading after load.",

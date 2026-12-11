@@ -1692,6 +1692,14 @@ impl Service {
                 result.insert("page_errors".into(), Self::errors_value(state).await);
                 result.extend(read);
                 result.insert("fresh_for_input".into(), Value::from(state.observed));
+                // A whole-page read is long; name the main areas so the next read can target one.
+                if selector.is_none() {
+                    if let Ok(areas @ Value::Array(_)) =
+                        wd::execute(state.driver(), scripts::AREAS, Vec::new()).await
+                    {
+                        result.insert("areas".into(), areas);
+                    }
+                }
                 // The app keeps the open conversation in its route, so report it for checks.
                 // A route the rules do not accept is left out; it never fails the read.
                 if let Ok(url) = self.safe_url(state).await {
@@ -2561,8 +2569,10 @@ impl Service {
                     )
                 {
                     drop_session().await;
-                    json!({"status":"error","error_kind":"browser_crashed",
-                        "output":"The browser tab crashed (often out of memory) and was closed; sign in or navigate again to open a fresh one"})
+                    // `closed` ends the session process too: the next call starts a fresh one,
+                    // which the pool sets to the chat's last screen_size and media first.
+                    json!({"status":"error","error_kind":"browser_crashed","closed":true,
+                        "output":"The browser tab crashed (often out of memory) and was closed. The next navigate opens a fresh browser with the same screen_size and display_preferences; navigate to the page again before reading it"})
                 } else {
                     json!({"status":"error","error_kind":"browser_backend_failed",
                         "output":format!("Private browser backend failed ({name}); credentials were not returned")})
