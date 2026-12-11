@@ -41,9 +41,31 @@
   if(message.type==='result'){
    const request=requests.get(message.id);if(!request)return;requests.delete(message.id);clearTimeout(request.timer);
    if(message.ok)request.resolve(message.result);else request.reject(new Error(typeof message.error==='string'?message.error:'Chat action failed.'));
-  }else if(message.type==='event'&&typeof message.event==='string'){if(message.event==='vibration-config'){const value=message.data?.config;vibrationConfig=typeof value?.enabled==='boolean'&&Number.isSafeInteger(value.duration_ms)&&value.duration_ms>=0?{enabled:value.enabled,duration_ms:value.duration_ms}:null;}else if(message.event==='theme'&&['light','dark'].includes(message.data?.theme)){host.dataset.theme=message.data.theme;iframe.style.colorScheme=message.data.theme;onTheme?.(message.data.theme)}else if(message.event==='minimize')shell?.minimize();else if(message.event==='reader')shell?.setExtraWidth(message.data?.open===true?READER_WIDTH:0);else if(message.event==='close')shell?.close();notify(message.event,message.data);}
+  }else if(message.type==='event'&&typeof message.event==='string'){if(message.event==='vibration-config'){const value=message.data?.config;vibrationConfig=typeof value?.enabled==='boolean'&&Number.isSafeInteger(value.duration_ms)&&value.duration_ms>=0?{enabled:value.enabled,duration_ms:value.duration_ms}:null;}else if(message.event==='theme'&&['light','dark'].includes(message.data?.theme)){host.dataset.theme=message.data.theme;iframe.style.colorScheme=message.data.theme;onTheme?.(message.data.theme)}else if(message.event==='minimize')shell?.minimize();else if(message.event==='reader')shell?.setExtraWidth(message.data?.open===true?READER_WIDTH:0);else if(message.event==='close')shell?.close();else if(message.event==='frame')setFrameGrown(message.data?.grow===true);notify(message.event,message.data);}
  }
  window.addEventListener('message',onMessage);
+ // Panels past the chat's edge: while a panel is open the iframe grows to the visible screen (minus a margin),
+ // transparent outside the chat, and the chat keeps its place inside it; it shrinks back when the panel closes so the
+ // page is clickable again. Too small a screen, or no room to gain, keeps panels inside the frame.
+ const FRAME_MARGIN=8;let grown=false;
+ async function setFrameGrown(grow){
+  const box=iframe.parentElement?.getBoundingClientRect();
+  if(grow&&!grown&&box&&shell?.isOpen()&&innerWidth>=600){
+   const x=FRAME_MARGIN,y=FRAME_MARGIN,w=innerWidth-2*FRAME_MARGIN,h=innerHeight-2*FRAME_MARGIN;
+   if(w<=box.width+32&&h<=box.height+32)return;
+   const radius=parseFloat(getComputedStyle(iframe.closest('.wa-chat-window')||iframe).borderBottomLeftRadius)||0;
+   grown=true;
+   await command('frame',{rect:{x:Math.max(0,box.left-x),y:Math.max(0,box.top-y),w:box.width,h:box.height,r:radius}}).catch(()=>{});
+   if(!grown)return;
+   Object.assign(iframe.style,{position:'fixed',left:x+'px',top:y+'px',width:w+'px',height:h+'px',zIndex:'2147483001'});
+  }else if(!grow&&grown){
+   grown=false;
+   await command('frame',{rect:null}).catch(()=>{});
+   if(grown)return;
+   for(const key of ['position','left','top','width','height','z-index'])iframe.style.removeProperty(key);
+  }
+ }
+ window.addEventListener('resize',()=>{if(grown)setFrameGrown(false)});
  // Purpose: Send a correlated command after readiness; requests time out after 30 seconds and advise reconciling uncertain effects before retry.
  async function command(name,args={}){
   if(destroyed)throw new Error('Widget has been destroyed.');

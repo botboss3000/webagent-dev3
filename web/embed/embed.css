@@ -4,3 +4,10 @@ body { background: var(--bg-0); color: var(--fg-1); font-family: var(--font-sans
 .wa-embed-root #chat-panel { display: flex; flex-direction: column; }
 .wa-embed-root #chat-panel > .chat-surface { flex: 1; min-height: 0; }
 .wa-embed-root .chat-panel-head .sidebar-button { display: none; }
+
+/* Grown frame: the host loader enlarged the iframe so panels can draw past the chat's edge. The
+   chat keeps its own rectangle (--wa-frame-*); everything outside it is transparent. Panels are
+   position:fixed, so they use the whole enlarged frame. */
+body.wa-frame-grown { position: fixed; left: var(--wa-frame-x); top: var(--wa-frame-y); width: var(--wa-frame-w); height: var(--wa-frame-h); background: transparent; overflow: hidden; border-radius: 0 0 var(--wa-frame-r, 0px) var(--wa-frame-r, 0px); }
+html.wa-frame-grown { background: transparent; }
+body.wa-frame-grown .wa-embed-root, body.wa-frame-grown .wa-wiki-reader { height: 100%; background: var(--bg-0); }

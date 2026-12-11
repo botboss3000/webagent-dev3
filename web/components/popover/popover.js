@@ -75,7 +75,9 @@ export function openPopover({ anchor = null, point = null, content, label = '', 
   // instead of closing. A width change (rotation, window resize) still closes it.
   let openWidth = window.innerWidth;
   const resize = () => {
-    if (window.innerWidth !== openWidth) { openWidth = window.innerWidth; popover.close(); return; }
+    // An embedded widget growing its frame for this panel (web/embed/embed-app.js) keeps it open.
+    if (window.innerWidth !== openWidth && !document.body.dataset.frameResizing) { openWidth = window.innerWidth; popover.close(); return; }
+    openWidth = window.innerWidth;
     if (mode !== 'point' && !anchor.isConnected) return;
     place();
   };

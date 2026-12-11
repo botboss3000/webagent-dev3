@@ -254,6 +254,18 @@ async function action(command, args) {
     emit('theme', { theme });
     return { theme };
   }
+  if (command === 'frame') {
+    // The host grew (rect given: where the chat sits inside the larger frame) or restored the frame.
+    const rect = args.rect;
+    const ok = rect && ['x', 'y', 'w', 'h', 'r'].every((key) => Number.isFinite(rect[key]) && rect[key] >= 0 && rect[key] <= 10000);
+    document.documentElement.classList.toggle('wa-frame-grown', Boolean(ok));
+    document.body.classList.toggle('wa-frame-grown', Boolean(ok));
+    for (const key of ['x', 'y', 'w', 'h', 'r']) {
+      if (ok) document.body.style.setProperty(`--wa-frame-${key}`, `${Math.round(rect[key])}px`);
+      else document.body.style.removeProperty(`--wa-frame-${key}`);
+    }
+    return { grown: Boolean(ok) };
+  }
   if (command === 'setDraft') { setDraft(args.text); return { updated: true }; }
   if (command === 'send' && typeof args.text === 'string' && args.text.trim().toLowerCase() === '/login') { login(); return { login: true }; }
   if (command === 'setElementContext') {
@@ -357,6 +369,23 @@ window.addEventListener('pagehide', () => {
   popup?.close();
 });
 parent.postMessage({ namespace, version, type: 'ready', channel }, hostOrigin);
+
+// Panels past the chat's edge: while a panel is open on <body> (popover, dialog, chip popup),
+// ask the host to grow the frame; when the last one closes, ask it to restore. The popover keeps
+// itself open through the resize while body.dataset.frameResizing is set.
+const BODY_PARTS = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'LINK']);
+let framePanels = false;
+const panelOpen = () => [...document.body.children].some((node) => !BODY_PARTS.has(node.tagName)
+  && !node.classList.contains('wa-embed-root') && !node.classList.contains('wa-wiki-reader')
+  && node.id !== 'chat-panel' && !node.hidden && ((box) => box.width * box.height > 0)(node.getBoundingClientRect()));
+new MutationObserver(() => {
+  const open = panelOpen();
+  if (open === framePanels) return;
+  framePanels = open;
+  document.body.dataset.frameResizing = 'true';
+  setTimeout(() => { delete document.body.dataset.frameResizing; }, 400);
+  emit('frame', { grow: open });
+}).observe(document.body, { childList: true });
 // Only sanitized UI configuration crosses the bridge; each host tap requests its own local pulse.
 void vibrationConfigReady.then(() => emit('vibration-config', { config: getVibrationConfig() }));
 emit('theme', { theme: theme === 'light' ? 'light' : 'dark' });
