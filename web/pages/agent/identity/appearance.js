@@ -18,6 +18,7 @@ import { COMPONENTS, LAYERS, collectLeaves, countOverrides, diffPaths, draftEffe
   patchFor, setAt, styleLeaves, styleNameProblem, titleOf } from '../../../components/appearance-rows/appearance-model.js';
 import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
 import { AGENT_FILES, loadChatConfig } from '../../../components/chat-config/chat-config.js';
+import { startAgentChat } from '../../../components/agent-chat/agent-chat.js';
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 
 const node = (tag, className = '', text = '') => {
@@ -40,6 +41,24 @@ const FILE_OF = {composer: 'chat-footer.json', controls: 'chat-footer.json', chi
   'bubble.user': 'chat-messages.json', 'bubble.agent': 'chat-messages.json', frame: 'chat-shell.json', theme: 'chat-shell.json',
   appearance: 'chat-shell.json', 'widget.window': 'chat-widget.json', 'widget.launcher': 'chat-widget.json'};
 const phone = () => window.matchMedia('(max-width: 800px)').matches;
+
+/** Save to JSON's hand-off: every value the draft sets, as the app file, JSON pointer and value
+ *  to write there, for an agent to edit by hand and release through the broker. The app files
+ *  take a bare null for "paint nothing"; the agent's own styles go into config/web/styles.json. */
+export function saveToJsonPrompt(overlay) {
+  const lines = diffPaths({}, overlay).map(path => {
+    const value = getAt(overlay, path);
+    const json = JSON.stringify(value && typeof value === 'object' && value.$none === true ? null : value);
+    if (path[0] === 'styles') return `- config/web/styles.json /${path.slice(1).join('/')} = ${json}`;
+    return `- config/web/chat/${FILE_OF[path[0]] || '?'} /${path.slice(1).join('/')} = ${json}`;
+  });
+  return ['Save this chat look into the app\'s own config files, so it becomes the app\'s default, and release it.',
+    'Open a broker task (build_work begin, broker_id new). Set each JSON pointer below to exactly the value given,',
+    'creating missing objects on the way; leave every other key as it is.', '', ...lines, '',
+    'Edit the files by hand and keep their existing formatting (compact one-line objects stay one line; do not',
+    're-indent or reorder anything else). Run the checks the release needs, finish, and report the commit.',
+    'In the report, show each changed key\'s value before and after, file by file.'].join('\n');
+}
 
 /** The chat files a mount of `profile` reads, resolved with the draft instead of the saved overlay. */
 export function draftFiles(saved, effective, overlay, profile) {
@@ -311,6 +330,48 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
     changed();
     status.textContent = 'Every change is back to the app’s value in the draft. Save to apply it.';
   }, 'ac-btn'));
+
+  // ---- Save to JSON (app administrators): the draft look into the app's own files, through an
+  // agent chat that edits them and releases them with the broker. The agent's overlay is untouched.
+  const jsonHost = node('div', 'apr-json');
+  jsonHost.hidden = true;
+  actions.append(jsonHost);
+  const handoff = node('textarea', 'ac-input apr-json-text');
+  handoff.readOnly = true;
+  handoff.rows = 8;
+  handoff.setAttribute('aria-label', 'Save to JSON hand-off');
+  handoff.hidden = true;
+  const jsonStatus = node('p', 'ac-hint');
+  jsonStatus.setAttribute('role', 'status');
+  const jsonButton = button('Save to JSON…', async element => {
+    const text = saveToJsonPrompt(draft);
+    if (!diffPaths({}, draft).length) { jsonStatus.textContent = 'The draft sets nothing: there is nothing to write into the app files.'; return; }
+    element.disabled = true;
+    jsonStatus.textContent = 'Starting an agent chat…';
+    try {
+      const chat = await startAgentChat(request, text);
+      jsonStatus.textContent = 'Sent to a new agent chat, which edits the files and releases them. ';
+      jsonStatus.append(Object.assign(node('a', '', 'Open the chat'), {href: chat.url}));
+      handoff.hidden = true;
+    } catch (failure) {
+      // The hand-off itself, to paste into an agent chat by hand.
+      jsonStatus.textContent = 'Could not start the chat (' + failure.message + '). Copy this hand-off into an agent chat:';
+      handoff.value = text;
+      handoff.hidden = false;
+    } finally {
+      element.disabled = false;
+    }
+  }, 'ac-btn');
+  const copyButton = button('Copy hand-off', async () => {
+    handoff.value = saveToJsonPrompt(draft);
+    handoff.hidden = false;
+    try { await navigator.clipboard.writeText(handoff.value); jsonStatus.textContent = 'Hand-off copied: paste it into an agent chat.'; }
+    catch { handoff.select(); jsonStatus.textContent = 'Select the hand-off below and copy it.'; }
+  }, 'ac-btn');
+  jsonHost.append(node('p', 'ac-hint', 'Save to JSON (administrators): make this look the app’s default for every agent by '
+    + 'writing it into the app’s config files. An agent chat edits them and releases them; this agent’s own settings stay as they are.'),
+    jsonButton, copyButton, jsonStatus, handoff);
+  void request('/auth/me').then(me => { jsonHost.hidden = me?.is_admin !== true; }).catch(() => {});
 
   // ---- loading: a reload keeps the draft and compares it with the latest saved document
   async function load() {

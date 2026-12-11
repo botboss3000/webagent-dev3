@@ -63,9 +63,19 @@ export async function mountSample(host, mount, { agentId, meta = null, docs, pan
   host.querySelector('.chat-panel-head')?.append(badge);
 }
 
+// The widget's sign-in dialog (chat/core/sign-in-panel.js): its buttons only close it here.
+async function showSignIn(meta) {
+  const sheet = new URL('../core/confirm-panel.css', import.meta.url).href;
+  if (!document.querySelector(`link[href="${sheet}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: sheet }));
+  const { openSignInPanel } = await import('../core/sign-in-panel.js');
+  openSignInPanel({ agent: meta?.name || 'this agent', message: 'This is the sign-in panel. The website widget shows it when a visitor must sign in to continue.',
+    identity: '', signIn: () => {}, guest: () => {} });
+}
+
 async function draw() {
   const { host, mount, agentId, meta, docs } = state;
   await mountSample(host, mount, { agentId, meta, docs, panel: () => state?.panel || '' });
+  if (state?.panel === 'signin') await showSignIn(meta);
   // Choosing a real session from the shelf or the session list ends the preview first.
   const open = host.openSession;
   host.openSession = async (item) => { await closePreview(); return host.openSession === open ? open(item) : host.openSession(item); };

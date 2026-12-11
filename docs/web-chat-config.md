@@ -377,9 +377,20 @@ The Chat options row **Chat configurator** (`web/chat/controls/chat-configurator
 only. In the mock chat it becomes **Back to settings** (on a phone, back to the page with the
 swipe's slide) and **Show a panel**, a list that puts one card on the sample with its matching
 message: tool approval (a run waiting for approval), credential, site access and Git access
-requests (`app_view.request`), an agent question and an agent form (`user_reply` components), run
-recovery, a failed run, or the empty chat. The former surface levers in this row and their Save to
-JSON hand-off were removed with the page.
+requests (`app_view.request`), an agent question and an agent form (`user_reply` components), a
+host request (decided on the Host Admin page, so in the chat it is the agent's message and a
+display-only status panel), the widget's sign-in panel (`core/sign-in-panel.js`, opened as its dialog;
+its buttons only close it), run recovery, a failed run, or the empty chat. The former surface levers
+in this row were removed with the page.
+
+**Save to JSON** (app administrators only, from `/auth/me`): writes the draft look into the app's
+own files so it becomes every agent's default. It starts a chat with `shared_default`
+(`web/components/agent-chat/agent-chat.js`) whose first message lists, for every value the draft
+sets, the file (`config/web/chat/<file>` by component, `config/web/styles.json` for the agent's
+styles), the JSON pointer (`/<layer>/<keys…>`) and the value (a bare `null` for paint nothing), and
+asks the agent to edit them by hand in a broker task, keep their formatting, then check, finish and
+report the commit. **Copy hand-off** copies the same text to paste into an agent chat, and it is
+shown when the chat cannot start. The agent's overlay is untouched.
 
 ## Live look updates
 

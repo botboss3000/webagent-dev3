@@ -13,6 +13,8 @@ export const PANELS = [
   ['access', 'Git access request'],
   ['question', 'Agent question'],
   ['form', 'Agent form'],
+  ['host', 'Host request'],
+  ['signin', 'Sign-in panel'],
   ['recovery', 'Run recovery'],
   ['error', 'Failed run'],
   ['empty', 'Empty chat'],
@@ -86,6 +88,16 @@ const PANEL_PARTS = {
     components: [{ revision: 2, run_id: 'pr3', created_at: T, after_seq: 6, component: { id: 'p_form', type: 'form', authority: 'user_reply',
       title: 'Agent form', data: { prompt: 'This is a form panel.', fields: [{ name: 'email', label: 'Email', type: 'text', required: true },
         { name: 'note', label: 'Note', type: 'text' }] }, lifecycle: {} } }],
+  }),
+  // A host request is decided on the Host Admin page; in the chat the agent reports it waiting.
+  host: () => ({
+    messages: [message(6, 'assistant', 'This message files a host request: the status panel below shows it waiting for an administrator on the Host Admin page.', { run_id: 'pr3' })],
+    components: [{ revision: 2, run_id: 'pr3', created_at: T, after_seq: 6, component: { id: 'p_host', type: 'status', authority: 'display_only',
+      title: 'Host request', data: { sections: [{ label: 'Action', value: 'Restart webagent-dev-v3' }, { label: 'Status', value: 'Waiting for approval on Host Admin' }] }, lifecycle: {} } }],
+  }),
+  // The sign-in panel itself is a dialog (preview.js opens it); the message sits behind it.
+  signin: () => ({
+    messages: [message(6, 'assistant', 'This message needs you signed in: the website widget asks with the sign-in panel in front of the chat.', { run_id: 'pr3' })],
   }),
   recovery: () => ({
     messages: [message(6, 'assistant', 'This message stopped partway: the card below offers to run again or end the run.', { run_id: 'pr3' })],

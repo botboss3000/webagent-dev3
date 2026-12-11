@@ -185,6 +185,13 @@ try{
   assert.equal(await row('user.surface.fill').getAttribute('data-state'),'inherited');
   await save();
   assert.equal(await page.evaluate(()=>JSON.stringify(stub.overlay)),'{}');
+  // Save to JSON's hand-off names each app file, pointer and value (null for paint nothing).
+  const prompt=await page.evaluate(async()=>(await import('/web/pages/agent/identity/appearance.js')).saveToJsonPrompt(
+   {'bubble.user':{common:{user:{surface:{fill:'accent',ink:{$none:true}}}}},styles:{glass:{border:'line'}}}));
+  assert.match(prompt,/- config\/web\/chat\/chat-messages\.json \/common\/user\/surface\/fill = "accent"/);
+  assert.match(prompt,/- config\/web\/chat\/chat-messages\.json \/common\/user\/surface\/ink = null/);
+  assert.match(prompt,/- config\/web\/styles\.json \/glass\/border = "line"/);
+  assert.equal(await page.locator('.apr-json').isHidden(),true,'Save to JSON is for administrators only');
   assert.deepEqual(errors,[]);
   await context.close();
  }
