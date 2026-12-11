@@ -605,6 +605,15 @@ fn persona_key(sid: &str) -> String {
     format!("test_persona_browser:{sid}")
 }
 
+/// Set while `test_login` writes this session's test sign-in: `{run_id, at}`. A browser call of
+/// the same run sent in the same step waits for the sign-in instead of opening as the caller.
+fn persona_pending_key(sid: &str) -> String {
+    format!("test_persona_pending:{sid}")
+}
+
+/// How long a browser call waits for a test sign-in its own run is still writing.
+const PERSONA_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Ends this session's test-account sign-in, if any.
 async fn end_persona(app: &App, sid: &str) -> Result<()> {
     if let Some(old) = app.store.get(&persona_key(sid)).await? {
@@ -652,6 +661,27 @@ pub(crate) async fn test_persona_sign_in(
     if !status.is_some_and(|status| !webagent_engine::runtime::failure::terminal(&status)) {
         anyhow::bail!("test_login works only during a turn of your own chat");
     }
+    app.store
+        .put(
+            &persona_pending_key(sid),
+            &json!({"run_id": run_id, "at": now()}),
+        )
+        .await?;
+    let signed = persona_write(app, actor, sid, run_id, tier, role).await;
+    app.store.delete(&persona_pending_key(sid)).await?;
+    signed
+}
+
+/// The rest of [`test_persona_sign_in`], while its pending marker is set.
+async fn persona_write(
+    app: &App,
+    actor: &str,
+    sid: &str,
+    run_id: &str,
+    tier: &str,
+    role: crate::access::Role,
+) -> Result<Value> {
+    use crate::access::Role;
     let accounts = app.store.accounts_repository();
     let account = if role == Role::Guest {
         accounts
@@ -780,7 +810,8 @@ async fn server_authority(
         .1
     {
         let store = app.store.for_user(&user).await?;
-        for site in once_sites(&store, sid).await? {
+        let agent = host.session_agent_id(sid).await?;
+        for site in once_sites(&store, sid, &agent).await? {
             if !allow.contains(&site) && allow.len() < rules::SERVER_SITES_MAX {
                 allow.push(site);
             }
@@ -873,7 +904,24 @@ async fn persona_authority(
     args: &Value,
 ) -> Result<Option<Value>> {
     use tools::native::NativeHost;
-    let Some(persona) = app.store.get(&persona_key(sid)).await? else {
+    // A test_login of this run sent in the same step may still be writing its sign-in: wait
+    // for it rather than open the app as the caller or end the run's new sign-in early.
+    let deadline = std::time::Instant::now() + PERSONA_WAIT;
+    let mut persona = app.store.get(&persona_key(sid)).await?;
+    while persona.as_ref().is_none_or(|p| p["run_id"] != run_id)
+        && std::time::Instant::now() < deadline
+        && app
+            .store
+            .get(&persona_pending_key(sid))
+            .await?
+            .is_some_and(|pending| {
+                pending["run_id"] == run_id && pending["at"].as_u64().unwrap_or(0) + 30 > now()
+            })
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        persona = app.store.get(&persona_key(sid)).await?;
+    }
+    let Some(persona) = persona else {
         return Ok(None);
     };
     let origin = webagent_webapp::pages::public_origin();
@@ -1199,15 +1247,69 @@ fn once_key(sid: &str) -> String {
 }
 
 /// The sites allowed once for conversation `sid`.
-async fn once_sites(store: &Store, sid: &str) -> Result<Vec<String>> {
-    Ok(store
-        .get(&once_key(sid))
-        .await?
-        .and_then(|record| record["hosts"].as_array().cloned())
-        .unwrap_or_default()
+/// The user's sites allowed for all their conversations with `agent`, until each expires.
+fn agent_grants_key(agent: &str) -> String {
+    format!("administrator_browser:site_grants:{agent}")
+}
+
+/// The longest a remembered site approval lasts.
+const SITE_GRANT_MAX_SECS: u64 = 24 * 3600;
+
+/// Unexpired grants in a record: `{"grants":[{"host","expires_at"}]}`. An older record's
+/// `hosts` (Allow once, before expiries) count for their own conversation until it ends.
+fn live_grants(record: Option<Value>, at: u64) -> Vec<(String, u64)> {
+    let record = record.unwrap_or_default();
+    let mut found: Vec<(String, u64)> = record["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|grant| {
+            Some((
+                grant["host"].as_str()?.to_owned(),
+                grant["expires_at"].as_u64()?,
+            ))
+        })
+        .filter(|(_, expires)| *expires > at)
+        .collect();
+    for host in record["hosts"].as_array().into_iter().flatten() {
+        if let Some(host) = host.as_str() {
+            found.push((host.to_owned(), u64::MAX));
+        }
+    }
+    found
+}
+
+/// Sites the user allowed for this conversation, or for all their conversations with the
+/// session's agent, that have not expired.
+async fn once_sites(store: &Store, sid: &str, agent: &str) -> Result<Vec<String>> {
+    let at = now();
+    let mut sites: Vec<String> = live_grants(store.get(&once_key(sid)).await?, at)
+        .into_iter()
+        .chain(live_grants(store.get(&agent_grants_key(agent)).await?, at))
+        .map(|(host, _)| host)
+        .collect();
+    sites.sort_unstable();
+    sites.dedup();
+    Ok(sites)
+}
+
+/// Remember `site` for `seconds` (at most a day) in the record under `key`, dropping expired
+/// grants and keeping the newest [`rules::ONCE_SITES_MAX`].
+async fn grant_site(store: &Store, key: &str, site: &str, seconds: u64) -> Result<u64> {
+    let at = now();
+    let expires = at + seconds.clamp(3600, SITE_GRANT_MAX_SECS);
+    let mut grants: Vec<(String, u64)> = live_grants(store.get(key).await?, at)
+        .into_iter()
+        .filter(|(host, expires)| host != site && *expires != u64::MAX)
+        .collect();
+    grants.push((site.to_owned(), expires));
+    let skip = grants.len().saturating_sub(rules::ONCE_SITES_MAX);
+    let grants: Vec<Value> = grants[skip..]
         .iter()
-        .filter_map(|host| host.as_str().map(str::to_owned))
-        .collect())
+        .map(|(host, expires)| json!({"host": host, "expires_at": expires}))
+        .collect();
+    store.put(key, &json!({"grants": grants})).await?;
+    Ok(expires)
 }
 
 /// Ask the user to allow a site for Browser Control: an agent editor gets the Allow site panel
@@ -1243,8 +1345,9 @@ async fn request_site(
     let list = |key: &str| rules::server_sites(settings[key].as_str().unwrap_or(""));
     let user = host.actor().to_owned();
     let store = app.store.for_user(&user).await?;
+    let agent = host.session_agent_id(call.sid).await?;
     let mut allow = list("allow_sites");
-    allow.extend(once_sites(&store, call.sid).await?);
+    allow.extend(once_sites(&store, call.sid, &agent).await?);
     let reply = |state: &str, message: String| {
         Ok(json!({"status":"success","output":{"site":site,"state":state,"message":message}}))
     };
@@ -1260,7 +1363,6 @@ async fn request_site(
         }
         rules::SiteStanding::Missing => {}
     }
-    let agent = host.session_agent_id(call.sid).await?;
     if needs_consent(&store, &user, &agent).await? {
         return reply("owner_needed", format!("Only the agent's owner or an administrator can allow sites. Ask the user to have the owner add {site} under Browser Control, Allowed sites."));
     }
@@ -1284,14 +1386,69 @@ async fn request_site(
     reply("requested", format!("The Allow site panel for {site} is open in the user's conversation. Wait for the user, then try the site again; never ask twice."))
 }
 
-/// The Allow site panel's answer: `allow` adds the site to the agent's list, `once` allows it
-/// for this conversation, `dismiss` closes it. The panel closes on every device either way.
+/// `save_site`: add a site to the agent's allowed sites for every user of the agent, exactly as
+/// the owner's Abilities page does. Approval (by default) and who has the tool are the tool
+/// policy's: the owner decides, so no editor check is made here.
+async fn save_site_tool(
+    app: &App,
+    call: tools::native::Call<'_>,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    use tools::native::NativeHost;
+    let host = tools::native_host::Host(app);
+    host.authorize(call, "save_site", args, &cancel).await?;
+    let Some(site) = rules::server_sites(args["site"].as_str().unwrap_or(""))
+        .into_iter()
+        .next()
+    else {
+        anyhow::bail!("invalid_arguments: site is a host such as example.com");
+    };
+    if args["reason"].as_str().unwrap_or("").trim().is_empty() {
+        anyhow::bail!("missing_argument: reason says in one sentence why the agent needs the site");
+    }
+    let (_, visibility, _) = host.ability_controls(call.sid).await?;
+    let settings = &visibility["settings"][rules::SERVER_ABILITY];
+    let list = |key: &str| rules::server_sites(settings[key].as_str().unwrap_or(""));
+    let reply = |state: &str, message: String| {
+        Ok(json!({"status":"success","output":{"site":site,"state":state,"message":message}}))
+    };
+    match rules::site_standing(&site, &list("allow_sites"), &list("block_sites")) {
+        rules::SiteStanding::Allowed => {
+            return reply(
+                "allowed",
+                format!(
+                    "{site} is already on this agent's allowed sites; open it with browser_read."
+                ),
+            );
+        }
+        rules::SiteStanding::Blocked => {
+            return reply("blocked", format!("{site} is on this agent's blocked sites; only the agent's owner can change that."));
+        }
+        rules::SiteStanding::Missing => {}
+    }
+    let agent = host.session_agent_id(call.sid).await?;
+    let actor = host.actor().to_owned();
+    crate::api::ability_admin::save_browser_site(app, &actor, &agent, &site)
+        .await
+        .map_err(|error| anyhow!("Could not save {site}: {}", error.1))?;
+    reply("saved", format!("{site} is saved to this agent's allowed sites for every user; open it with browser_read."))
+}
+
+/// The Allow site panel's answer: `allow` adds the site to the agent's list, `remember` allows
+/// it for the person answering, in this conversation (`scope` `chat`) or all their
+/// conversations with the agent (`agent`), for `hours` (1 to 24), `dismiss` closes it. `once`
+/// is `remember` for this conversation for a day. The panel closes on every device either way.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SiteDecision {
     session: String,
     request_id: String,
     decision: String,
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    hours: Option<u64>,
 }
 
 /// Answer the open Allow site panel; only the agent's editors may allow, as `request_site` checked.
@@ -1329,28 +1486,39 @@ pub(crate) async fn decide_site(
                     .await?;
             json!({"allowed": true, "saved": added, "site": site})
         }
-        "once" => {
+        "once" | "remember" => {
             if needs_consent(&store, &actor, &agent).await? {
                 return Err(ApiError(
                     StatusCode::FORBIDDEN,
                     "Only the agent's owner or an administrator can allow sites".into(),
                 ));
             }
-            let mut hosts = once_sites(&store, &body.session).await?;
-            if !hosts.contains(&site) {
-                hosts.push(site.clone());
+            let hours = if body.decision == "once" {
+                24
+            } else {
+                body.hours.unwrap_or(0)
+            };
+            let scope = body.scope.as_deref().unwrap_or("chat");
+            if !(1..=24).contains(&hours) || !matches!(scope, "chat" | "agent") {
+                return Err(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "Remember a site for 1 to 24 hours, in this chat or all chats with this agent"
+                        .into(),
+                ));
             }
-            let skip = hosts.len().saturating_sub(rules::ONCE_SITES_MAX);
-            store
-                .put(&once_key(&body.session), &json!({"hosts": &hosts[skip..]}))
-                .await?;
-            json!({"allowed": true, "once": true, "site": site})
+            let key = if scope == "agent" {
+                agent_grants_key(&agent)
+            } else {
+                once_key(&body.session)
+            };
+            let expires = grant_site(&store, &key, &site, hours * 3600).await?;
+            json!({"allowed": true, "remembered": scope, "expires_at": expires, "site": site})
         }
         "dismiss" => json!({"dismissed": true}),
         _ => {
             return Err(ApiError(
                 StatusCode::BAD_REQUEST,
-                "decision is allow, once or dismiss".into(),
+                "decision is allow, remember or dismiss".into(),
             ))
         }
     };
@@ -1377,6 +1545,9 @@ pub(crate) async fn execute(
     use tools::native::NativeHost;
     if name == "request_site" {
         return request_site(app, call, args, cancel).await;
+    }
+    if name == "save_site" {
+        return save_site_tool(app, call, args, cancel).await;
     }
     if rules::SERVER_TOOLS.contains(&name) {
         return execute_server(app, call, name, args, cancel).await;
@@ -1917,5 +2088,24 @@ mod persona_ended_tests {
             Some("belongs to another run")
         );
         assert_eq!(persona_ended(&persona, "r1", 996), Some("has expired"));
+    }
+}
+
+#[cfg(test)]
+mod site_grant_tests {
+    use super::live_grants;
+    use serde_json::json;
+
+    /// Remembered sites count until they expire; an older Allow once (no expiry) still counts.
+    #[test]
+    fn grants_expire_and_older_hosts_still_count() {
+        let record = json!({"grants":[{"host":"a.example","expires_at":2000},
+            {"host":"b.example","expires_at":1000}],"hosts":["c.example"]});
+        let hosts: Vec<String> = live_grants(Some(record), 1500)
+            .into_iter()
+            .map(|(host, _)| host)
+            .collect();
+        assert_eq!(hosts, ["a.example", "c.example"]);
+        assert!(live_grants(None, 0).is_empty());
     }
 }

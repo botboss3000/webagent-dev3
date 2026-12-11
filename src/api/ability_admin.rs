@@ -1398,12 +1398,26 @@ pub(crate) async fn settings_set(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     Path((id, ability)): Path<(String, String)>,
-    Json(mut body): Json<SettingsBody>,
+    Json(body): Json<SettingsBody>,
 ) -> Api {
     let _guard = app.gate.lock().await;
     authority(&app, &identity, &id, true).await?;
     let caller = identity["_user_id"].as_str().ok_or_else(denied)?;
-    let mut scoped = admin_agent_view(&app, &id).await?;
+    settings_write(&app, caller, &id, &ability, body).await
+}
+
+/// Save one ability's settings for agent `id` as `caller`, with the same validation, revision
+/// fence and approval revocation as the settings page; the caller checks authority and holds
+/// the gate.
+async fn settings_write(
+    app: &App,
+    caller: &str,
+    id: &str,
+    ability: &str,
+    mut body: SettingsBody,
+) -> Api {
+    let ability = ability.to_owned();
+    let mut scoped = admin_agent_view(app, id).await?;
     scoped.store = scoped.store.for_user(caller).await?;
     let mut value = agent_abilities(&scoped).await?;
     if value["revision"] != body.expected_revision {
@@ -1415,7 +1429,7 @@ pub(crate) async fn settings_set(
     if !admin_only.is_empty() && body.settings.is_object() {
         let administrator = app
             .store
-            .live_access(caller, &id)
+            .live_access(caller, id)
             .await
             .map_err(|_| denied())?
             .tier_ability_permission("codebase_admin")
@@ -1452,15 +1466,14 @@ pub(crate) async fn settings_set(
     // Configuration applies at the next step: policy and tool decisions are re-read per
     // model call and before every tool, so running work is not stopped; only approvals
     // waiting under the old settings are revoked.
-    phase3_api::revoke_waiting_approvals(&app, Some(&id), "this agent's ability settings changed")
+    phase3_api::revoke_waiting_approvals(app, Some(id), "this agent's ability settings changed")
         .await?;
     Ok(Json(value))
 }
 
 /// Add `host` to an agent's Browser Control allowed sites for the chat's Allow site panel,
 /// through `settings_set` so the same editor check, validation and revision fence apply.
-/// Returns false, changing nothing, when the list is empty: the agent may already open any
-/// public site, and a first entry would narrow it to that one.
+/// Returns false when the host was already listed.
 pub(crate) async fn allow_browser_site(
     app: &App,
     identity: &Value,
@@ -1468,37 +1481,61 @@ pub(crate) async fn allow_browser_site(
     host: &str,
 ) -> Result<bool, ApiError> {
     authority(app, identity, agent, true).await?;
+    let caller = identity["_user_id"].as_str().ok_or_else(denied)?;
+    let _guard = app.gate.lock().await;
+    add_browser_site(app, caller, agent, host).await
+}
+
+/// `save_site`: add `host` to agent `agent`'s allowed sites for every user of the agent, as the
+/// owner's Abilities page would. The tool's own policy (approval by default, only operators
+/// unless the owner widens it) is the authority, so no editor check is made here.
+pub(crate) async fn save_browser_site(
+    app: &App,
+    caller: &str,
+    agent: &str,
+    host: &str,
+) -> Result<bool, ApiError> {
+    let _guard = app.gate.lock().await;
+    add_browser_site(app, caller, agent, host).await
+}
+
+async fn add_browser_site(
+    app: &App,
+    caller: &str,
+    agent: &str,
+    host: &str,
+) -> Result<bool, ApiError> {
     let mut scoped = admin_agent_view(app, agent).await?;
-    scoped.store = scoped
-        .store
-        .for_user(identity["_user_id"].as_str().ok_or_else(denied)?)
-        .await?;
+    scoped.store = scoped.store.for_user(caller).await?;
     let value = agent_abilities(&scoped).await?;
     let mut settings = value["settings"][webagent_browser::SERVER_ABILITY].clone();
     if !settings.is_object() {
         settings = json!({});
     }
     let listed = settings["allow_sites"].as_str().unwrap_or("").to_owned();
-    let sites = webagent_browser::server_sites(&listed);
-    if sites.is_empty() {
+    if webagent_browser::server_sites(&listed)
+        .iter()
+        .any(|site| site == host)
+    {
         return Ok(false);
     }
-    if !sites.iter().any(|site| site == host) {
-        settings["allow_sites"] = json!(format!("{}\n{host}", listed.trim_end()));
-        let _saved = settings_set(
-            State(app.clone()),
-            Extension(identity.clone()),
-            Path((
-                agent.to_owned(),
-                webagent_browser::SERVER_ABILITY.to_owned(),
-            )),
-            Json(SettingsBody {
-                expected_revision: value["revision"].as_u64().unwrap_or(0),
-                settings,
-            }),
-        )
-        .await?;
-    }
+    // Only listed sites open (an empty list opens nothing), so the first entry is just added.
+    settings["allow_sites"] = json!(if listed.trim().is_empty() {
+        host.to_owned()
+    } else {
+        format!("{}\n{host}", listed.trim_end())
+    });
+    let _saved = settings_write(
+        app,
+        caller,
+        agent,
+        webagent_browser::SERVER_ABILITY,
+        SettingsBody {
+            expected_revision: value["revision"].as_u64().unwrap_or(0),
+            settings,
+        },
+    )
+    .await?;
     Ok(true)
 }
 #[cfg(test)]
@@ -1754,7 +1791,11 @@ mod optional_package_settings_authority_tests {
 fn keep_admin_only(settings: &mut Value, stored: &Value, admin_only: Vec<(String, Value)>) {
     for (key, default) in admin_only {
         let kept = &stored[&key];
-        settings[&key] = if kept.is_null() { default } else { kept.clone() };
+        settings[&key] = if kept.is_null() {
+            default
+        } else {
+            kept.clone()
+        };
     }
 }
 

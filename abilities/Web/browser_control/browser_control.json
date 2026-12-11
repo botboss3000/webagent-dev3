@@ -48,6 +48,7 @@
     "browser_read",
     "browser_input",
     "browser_record",
-    "request_site"
+    "request_site",
+    "save_site"
   ]
 }

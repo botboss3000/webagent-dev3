@@ -1,9 +1,23 @@
 # Browser site saving: `save_site` and per-user `request_site`
 
 Proposed 2026-12-07 in session "Mobile Swipe Navigation and URLs" by the user (an
-administrator). Status: **deferred** (user decision 2026-12-11): build it as part of the
-tool-approval remembered-approvals work (saved approvals, `docs/tool-policy.md`), where
-`request_site`'s "remember" option belongs. Moved here from `docs/improvements/`.
+administrator). Status: **built** (task `browser-closeout`, user decisions 2026-12-11, superseding the deferral
+the same morning):
+
+- `save_site` (Browser Control): default policy Operator `require_approval`, Member and Visitor
+  `off`; `critical`, so it is in the action ledger. Once allowed it adds the host to the agent's
+  allowed sites exactly as the Abilities page does (`add_browser_site` in
+  `src/api/ability_admin.rs`, same validation and revision fence), for every user of the
+  agent. Who may call it is the tool policy's: an owner who widens it to members or visitors
+  lets them save sites without an editor check.
+- `request_site`: now `critical`. Its Allow site panel offers Allow for me (this chat, or all
+  my chats with this agent; 1, 8 or 24 hours, capped at 24) and Allow for this agent. Grants
+  expire: per chat under `administrator_browser:site_once:{sid}`, across chats under
+  `administrator_browser:site_grants:{agent}` in the answering user's store.
+- Fixed on the way: the add-site helper refused the first site of an empty list (it assumed
+  an empty list allowed any public site, true before the strict list).
+- The open questions below are answered by these decisions, except app pages, which a saved
+  site still cannot reach (the `browser-pages.json` rules apply).
 
 **Decided 2026-12-11:** `save_site` is on by default for agent operators (owners and editors
 of the agent) and off for members and visitors. Agents already learn their sites with

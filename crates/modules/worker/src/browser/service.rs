@@ -1482,9 +1482,10 @@ impl Service {
             return Err(Fault::backend("AttributeError"));
         }
         if !truthy(target.get("allowed")) {
-            return Err(Fault::rejected(
-                "Target is not in the region last read; read a selector that contains it",
-            ));
+            return Err(Fault::rejected(format!(
+                "Target {selector} is not in the region last read ({}); read {selector} or an area that contains it, then retry",
+                if state.observed_selector.is_empty() { "nothing read yet" } else { state.observed_selector.as_str() }
+            )));
         }
         if vault && !truthy(target.get("credential")) {
             return Err(Fault::rejected(
@@ -1738,7 +1739,14 @@ impl Service {
                             state.acted(action);
                             break match self.safe_url(state).await {
                                 Ok(_) => Ok(()),
-                                Err(fault @ Fault::Blocked(_)) => return Err(fault),
+                                // Name what was used, so the agent knows what not to repeat.
+                                Err(Fault::Blocked(message)) => {
+                                    return Err(Fault::Blocked(format!(
+                                        "the {action} on {} \"{}\" ({selector}) reached a closed page. {message}",
+                                        text_of(used.get("tag")),
+                                        text_of(used.get("label"))
+                                    )))
+                                }
                                 Err(_) => Err(()),
                             };
                         }

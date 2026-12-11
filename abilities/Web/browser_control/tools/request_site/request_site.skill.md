@@ -13,5 +13,7 @@ Send `site` (a host such as `example.com`; it covers its subdomains) and a one-s
 | owner_needed | the user cannot edit this agent | tell them the owner must add the site |
 | blocked | on the agent's blocked sites | tell the user; only the owner can change it |
 
-The panel offers Allow (saved to the agent's list), Allow once (this conversation only) and
-Dismiss. Never ask again for a site the user dismissed.
+The panel offers Allow for this agent (saved to the agent's list for every user), Allow for
+me (this conversation, or all my conversations with this agent, for 1, 8 or 24 hours; it then
+expires) and Dismiss. Every request is recorded in the action log. Never ask again for a site
+the user dismissed; after a grant expires, ask again only when the user's request needs it.

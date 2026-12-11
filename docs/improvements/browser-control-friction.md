@@ -104,8 +104,11 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 
 ## 5. `test_login` and browser calls in one step race
 
-- **Status:** guidance done (`9ee939f8`, `browser_read` skill); the optional host-side wait
-  is parked (2026-12-10, user decision: the written rule covers it)
+- **Status:** done (task `browser-closeout`, user decision 2026-12-11): `test_login` sets a
+  pending marker (`test_persona_pending:{sid}`, the run id) while it writes the sign-in, and a
+  browser call of the same run that finds it waits up to 5 s for the sign-in instead of opening
+  as the caller or ending it. Limit: a browser call that starts before `test_login` sets the
+  marker still does not wait; the guidance (sign in first, browse in a later step) stays.
 - **Category:** guidance gap / race
 - **Symptom:** 2026-12-07, same session: `test_login` and a `browser_read` `navigate` sent in
   one model step ran concurrently. The navigate found the previous run's stored test
@@ -253,5 +256,11 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
   regions, each with a selector and text length); the text itself is unchanged.
 - **`load_skill` refused `webagent_browser_read`:** models add the `webagent_` prefix some tool
   lists show; `load_skill` now strips it before looking the tool up.
+
+## 11. Clearer refusals (2026-12-11 live test)
+
+- **Status:** done (task `browser-closeout`). "Target is not in the region last read" now names
+  the target and the region last read; a click or typing that reaches a closed app page names
+  the element used (tag, label, selector) before the page-blocked reason.
 
 Back to the [improvements list](README.md).

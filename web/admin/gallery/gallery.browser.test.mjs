@@ -105,7 +105,7 @@ test('the gallery lists exactly the component folders on disk', async () => {
         'activity', 'activity-group', 'activity-group-open', 'mini-transcript',
       ], `every panel variant is listed at ${width}px`);
       for (const panel of panels) assert.ok(panel.drawn && !/needs the running chat/.test(panel.text), `${panel.id} draws`);
-      assert.match(panels.find((panel) => panel.id === 'site-allowed').text, /Allowed for this conversation/);
+      assert.match(panels.find((panel) => panel.id === 'site-allowed').text, /Allowed for you in this chat for 1 hour/);
       const toolRows = await page.$eval('.gallery-panel[data-panel="activity"] .chat-activity-panel', (node) => node.childElementCount);
       assert.equal(toolRows, 3, 'the activity panel lists its three sample tool calls');
       const group = await page.$eval('.gallery-panel[data-panel="activity-group"] .v2-activity-group', (node) => ({ open: node.open, label: node.querySelector('.tc-head-label')?.textContent || '' }));

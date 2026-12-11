@@ -23,7 +23,7 @@ Later navigations to the site open it signed in. Captchas and push approvals on 
 
 ## Site policy
 
-The agent's Browser Control settings hold an allow list and a block list of hosts; each entry covers its subdomains. Only listed hosts open, the WebAgent app's own address included; an empty allow list opens nothing. Sites the user approves through `request_site` open for this conversation only while that tool stays on. Changes apply at the next browser call. `browser_read` `allowed_sites` lists them without starting a browser; check it before opening a site. A refusal lists them too. Blocked hosts are always refused. Links that lead outside the policy are refused before a click.
+The agent's Browser Control settings hold an allow list and a block list of hosts; each entry covers its subdomains. Only listed hosts open, the WebAgent app's own address included; an empty allow list opens nothing. Sites the user approves through `request_site` open for this conversation or all of that user's conversations with the agent, for at most 24 hours, while that tool stays on. `save_site` adds a site to the agent's list for every user (approval by default). Changes apply at the next browser call. `browser_read` `allowed_sites` lists them without starting a browser; check it before opening a site. A refusal lists them too. Blocked hosts are always refused. Links that lead outside the policy are refused before a click.
 
 ## Tools
 

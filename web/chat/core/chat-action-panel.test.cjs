@@ -150,6 +150,7 @@ test('refreshes keep unchanged cards, carry typed input across changes, defer du
  ui.destroy();
 });
 test('Allow site panel shows the host and reason, sends each decision and closes on dismiss',async()=>{
+ // Allow for me sends the picked scope and hours (first choices: this chat, 1 hour).
  const host=new E(),{api,root}=await moduleAt('chat-action-panel.js',host);const calls=[];
  const ui=api.mountChatActionPanel({root,guard:fn=>fn,request:async(...args)=>{calls.push(args);return {saved:true};},note:()=>{}});
  const all=(n,tag)=>[...(n.tag===tag?[n]:[]),...n.children.flatMap(c=>all(c,tag))];
@@ -157,11 +158,11 @@ test('Allow site panel shows the host and reason, sends each decision and closes
  ui.showSite(detail,'sid');const slot=host.children.find(c=>/Allow site/.test(flat(c)));
  assert.match(flat(slot),/example\.com and its subdomains/);assert.match(flat(slot),/Check the pricing page/);
  const button=label=>all(slot,'button').find(b=>b.textContent===label);
- await button('Allow once').onclick();
- assert.deepEqual(calls[0].slice(0,2),['/browser/site-request','POST']);assert.equal(JSON.stringify(calls[0][2]),JSON.stringify({session:'sid',request_id:detail.requestId,decision:'once'}));
- assert.match(flat(slot),/example\.com allowed/);ui.showSite(null,'sid');assert.match(flat(slot),/Allowed for this conversation/);
+ await button('Allow for me').onclick();
+ assert.deepEqual(calls[0].slice(0,2),['/browser/site-request','POST']);assert.equal(JSON.stringify(calls[0][2]),JSON.stringify({session:'sid',request_id:detail.requestId,decision:'remember',scope:'chat',hours:1}));
+ assert.match(flat(slot),/example\.com allowed/);ui.showSite(null,'sid');assert.match(flat(slot),/Allowed for you in this chat for 1 hour/);
  ui.clearSite();assert.equal(slot.children.length,0);
- ui.showSite({...detail,requestId:'d'.repeat(64)},'sid');await button('Allow').onclick();
+ ui.showSite({...detail,requestId:'d'.repeat(64)},'sid');await button('Allow for this agent').onclick();
  assert.equal(calls[1][2].decision,'allow');assert.match(flat(slot),/Added to this agent/);ui.clearSite();
  ui.showSite({...detail,requestId:'e'.repeat(64)},'sid');await button('Dismiss').onclick();
  assert.equal(calls[2][2].decision,'dismiss');assert.equal(slot.children.length,0);

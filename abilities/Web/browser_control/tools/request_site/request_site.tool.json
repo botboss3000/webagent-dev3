@@ -2,6 +2,7 @@
   "name": "request_site",
   "description": "Ask the user to allow a site for the private server browser; an agent editor answers in a chat panel.",
   "effect": "write",
+  "critical": true,
   "repeat_guard": {
     "risk": "none",
     "hint": "the panel is already open in the user's conversation; wait for their answer instead of asking again"

@@ -1,0 +1,49 @@
+{
+  "name": "save_site",
+  "description": "Save a site to this agent's allowed sites for its private server browser; every user of the agent can then open it.",
+  "effect": "write",
+  "critical": true,
+  "repeat_guard": {
+    "risk": "none",
+    "hint": "the site is saved for the agent once; check allowed_sites instead of saving again"
+  },
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "off",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "site": {
+        "type": "string"
+      },
+      "reason": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "site",
+      "reason"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Saves the site for everyone who uses this agent, exactly as the owner adding it under Browser Control, Allowed sites. For one user or a while, use request_site instead.",
+  "hints": {
+    "arguments": {
+      "site": "The host to save, such as example.com; a pasted URL is reduced to its host, which also covers its subdomains.",
+      "reason": "One sentence for the approval card and the action log: why every user of this agent needs the site."
+    }
+  },
+  "match": {
+    "examples": [
+      "save this site for the agent",
+      "add example.com to the agent's allowed sites"
+    ],
+    "keywords": [
+      "save",
+      "site",
+      "allowlist"
+    ]
+  }
+}

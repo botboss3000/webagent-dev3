@@ -505,9 +505,9 @@ const PANEL_VARIANTS = [
     await press(slot, 'Remove access');
   }],
   ['site', 'Allow site: waiting', (ui) => ui.showSite({ requestId: SAMPLE_ID('1'), host: 'example.com', reason: 'Check the pricing page you asked about.' }, 'specimen')],
-  ['site-allowed', 'Allow site: allowed once', async (ui, slot) => {
+  ['site-allowed', 'Allow site: allowed for me', async (ui, slot) => {
     ui.showSite({ requestId: SAMPLE_ID('2'), host: 'example.com', reason: 'Check the pricing page you asked about.' }, 'specimen');
-    await press(slot, 'Allow once');
+    await press(slot, 'Allow for me');
   }],
   ['tool-approval', 'Tool approval', (ui) => ui.showTool({ approval: { id: 'approval', name: 'file_write', arguments: { path: 'notes.md' } }, run: { id: 'run' }, expanded: new Set(), decide: () => {} })],
   ['messaging-approval', 'Messaging approval', (ui) => ui.showTool({ approval: { id: 'message', name: 'message_session', messaging_binding: { target_title: 'Weekly report' }, arguments: {} }, run: { id: 'run-message' }, expanded: new Set(), decide: () => {} })],

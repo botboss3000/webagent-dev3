@@ -501,6 +501,7 @@ mod definition_tests {
         "python",
         "read_diagnostics",
         "request_site",
+        "save_site",
         "resolve_conflict", // Worker passthrough.
         "sandbox_elements",
         "script_list",

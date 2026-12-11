@@ -495,8 +495,8 @@ export function mountChatActionPanel({root,guard,request,note}) {
   function clearTools(){toolSlot.replaceChildren();toolCards.clear();pendingApprovals=false;updateRoutesVisibility();}
   // Cancel pending confirmation and remove both slots from the supplied composer host.
   function destroy(){cycle=null;roomObserver?.disconnect();globalThis.visualViewport?.removeEventListener?.('resize',fitRoom);messagingRoutes.destroy();cancelMode();clearRuns();clearSendError();clearCredential();host.replaceChildren();}
-  // The Browser Control Allow site panel: an agent editor allows the site for the agent, for this
-  // conversation only, or dismisses it. Session state like the access panel, so it follows every device.
+  // The Browser Control Allow site panel: an agent editor allows the site for themself (this chat
+  // or all their chats with the agent, up to a day), for the agent's every user, or dismisses it. Session state like the access panel, so it follows every device.
   const siteSlot=document.createElement('div');host.insertBefore(siteSlot,credentialSlot);let siteKey='',siteDone=false;
   function clearSite(){siteSlot.replaceChildren();siteKey='';siteDone=false;}
   function showSite(detail,session){
@@ -509,22 +509,39 @@ export function mountChatActionPanel({root,guard,request,note}) {
     body.append(where);
     if(detail.reason){const why=document.createElement('p');why.className='chat-action-message';why.textContent=detail.reason;body.append(why);}
     const status=document.createElement('p');status.className='chat-action-message';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
-    body.append(status);
+    // "Allow for me" remembers the site for the person answering: this chat or all their chats
+    // with this agent, for 1, 8 or 24 hours (the server caps grants at a day).
+    const pickers=document.createElement('div');pickers.className='chat-action-remember chat-action-remember-pickers';
+    const group=(title,name,options)=>{
+      const set=document.createElement('fieldset');const legend=document.createElement('legend');legend.textContent=title;set.append(legend);
+      set.inputs=options.map(([value,text],index)=>{const input=document.createElement('input');input.type='radio';input.name=name+'-'+detail.requestId;input.value=value;input.checked=index===0;
+        const option=document.createElement('label');option.append(input,document.createTextNode(' '+text));set.append(option);return input;});
+      return set;
+    };
+    const reach=group('Allow for me in','site-reach',[['chat','this chat'],['agent','all my chats with this agent']]);
+    const span=group('For','site-hours',[['1','1 hour'],['8','8 hours'],['24','24 hours']]);
+    pickers.append(reach,span);
+    const picked=set=>(set.inputs.find(input=>input.checked)||set.inputs[0]).value;
+    body.append(pickers,status);
     const decide=decision=>async()=>{
       status.textContent=decision==='dismiss'?'Closing…':'Saving…';
+      const payload={session,request_id:detail.requestId,decision};
+      if(decision==='remember'){payload.scope=picked(reach);payload.hours=Number(picked(span));}
       let saved;
-      try{saved=await request('/browser/site-request','POST',{session,request_id:detail.requestId,decision});}
+      try{saved=await request('/browser/site-request','POST',payload);}
       catch(error){status.textContent=error.message;return;}
       if(decision==='dismiss'){clearSite();return;}
       siteDone=true;
-      const message=decision==='once'?'Allowed for this conversation. Tell the agent to continue.'
-        :saved?.saved===false?'This agent already allows any public site. Tell the agent to continue.'
-        :'Added to this agent’s allowed sites. Tell the agent to continue.';
+      const hours=payload.hours===1?'1 hour':payload.hours+' hours';
+      const message=decision==='remember'
+        ?'Allowed for you '+(payload.scope==='agent'?'in all your chats with this agent':'in this chat')+' for '+hours+'. Tell the agent to continue.'
+        :saved?.saved===false?'This site is already on the agent’s allowed sites. Tell the agent to continue.'
+        :'Added to this agent’s allowed sites for everyone who uses it. Tell the agent to continue.';
       siteSlot.replaceChildren(card({title:detail.host+' allowed',message,actions:[{label:'Dismiss',kind:'neutral',run:clearSite}]}));
     };
     siteSlot.replaceChildren(card({title:'Allow site',body,actions:[
-      {label:'Allow',kind:'approve',run:decide('allow')},
-      {label:'Allow once',kind:'neutral',run:decide('once')},
+      {label:'Allow for me',kind:'approve',run:decide('remember')},
+      {label:'Allow for this agent',kind:'neutral',run:decide('allow')},
       // Dismiss clears the request server-side, so the panel disappears on every device.
       {label:'Dismiss',kind:'neutral',run:decide('dismiss')},
     ]}));
