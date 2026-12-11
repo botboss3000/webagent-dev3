@@ -789,82 +789,105 @@ pub(crate) async fn deliver_notices(app: &App) -> Result<()> {
         }
     }
     for (parent, notices) in parents {
-        let keys: Vec<&str> = notices.iter().filter_map(|n| n["key"].as_str()).collect();
-        let session = app.store.get(&key("session", &parent)).await?;
-        let Some(session) = session.filter(|s| s["status"] == "active") else {
-            for k in &keys {
-                app.store.delete(k).await?;
-            }
-            continue;
-        };
-        let mut target = app.clone();
-        target.store = app
-            .store
-            .for_agent(session["agent_id"].as_str().unwrap_or("shared_default"))
-            .await?;
-        let text = notices
-            .iter()
-            .map(notice_text)
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        let body =
-            json!({"text":text,"client_message_id":stable_id("background-notice",&json!(keys))});
-        let mut prepared = match api::chat::prepare_followup(&target, &parent, &body).await {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                tracing::warn!("Background notice deferred: {}", error.1);
-                continue;
-            }
-        };
-        let mut context = notice_context(&text);
-        // A notice that resumes a held queue after a failed run carries the same note as a
-        // user's message would, so the agent knows its last run ended unfinished.
-        let last_run = target.store.followup_last_run(&parent).await?;
-        if let Some(note) = last_run
-            .as_ref()
-            .and_then(api::message_admission::failed_run_note)
+        // One conversation's delivery is time-boxed: a notice that cannot be admitted in time
+        // (a store or database wait) stays staged for a later pass instead of holding the
+        // account's dispatcher, which waits on this step (incident 2026-12-11,
+        // docs/improvements/notice-delivery-stall.md).
+        match tokio::time::timeout(
+            NOTICE_DELIVERY_LIMIT,
+            deliver_conversation(app, &parent, notices),
+        )
+        .await
         {
-            context = format!("{context}\n\n{note}");
+            Ok(result) => result?,
+            Err(_) => {
+                tracing::warn!(session = %parent, "Background notice deferred: delivery took longer than {} s", NOTICE_DELIVERY_LIMIT.as_secs())
+            }
         }
-        prepared.message["context_content"] = json!(context);
-        let (mut entry, mut docs) = crate::followup_queue::prepared_entry(prepared, "steer");
-        // Structured rows let the chat show each notice as a compact activity row.
-        let rows: Vec<Value> = notices
-            .iter()
-            .map(|n| {
-                let source = n["source"].as_str().unwrap_or(if n["spawn"] == true {
-                    "sub_agent"
-                } else {
-                    "session"
-                });
-                json!({"source":source,"spawn":source == "sub_agent",
-                "title":n["title"].as_str().or(n["child_title"].as_str()),
-                "session_id":n["child_session_id"],"status":n["status"],"reason":n["reason"],
-                "attachments":n["attachments"].as_array().map(|files| files.iter().take(4).cloned().collect::<Vec<_>>()).unwrap_or_default(),
-                "reply":n["reply"].as_str().map(|r| r.chars().take(8000).collect::<String>())})
-            })
-            .collect();
-        entry["platform_notice"] = json!({"label":"Background update","notices":rows});
-        for n in &notices {
-            docs.push((
-                format!(
-                    "receipt:background_notice:{}",
-                    n["event_key"].as_str().unwrap_or("")
-                ),
-                json!({"session_id":parent}),
-            ));
-        }
-        let result = json!({"submission_id":entry["id"],"message_id":entry["message_id"],"delivery_state":"queued"});
-        let request = body["client_message_id"].as_str().unwrap_or("").to_owned();
-        target
-            .store
-            .followup_submit(&parent, entry, docs, &request, &digest(&body), &result)
-            .await?;
+    }
+    Ok(())
+}
+
+/// How long one conversation's notice delivery may take in a dispatcher pass.
+const NOTICE_DELIVERY_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Deliver one conversation's staged notices as one steer message (see [`deliver_notices`]).
+async fn deliver_conversation(app: &App, parent: &str, notices: Vec<Value>) -> Result<()> {
+    let parent = parent.to_owned();
+    let keys: Vec<&str> = notices.iter().filter_map(|n| n["key"].as_str()).collect();
+    let session = app.store.get(&key("session", &parent)).await?;
+    let Some(session) = session.filter(|s| s["status"] == "active") else {
         for k in &keys {
             app.store.delete(k).await?;
         }
-        crate::wake::notify(&target).await;
+        return Ok(());
+    };
+    let mut target = app.clone();
+    target.store = app
+        .store
+        .for_agent(session["agent_id"].as_str().unwrap_or("shared_default"))
+        .await?;
+    let text = notices
+        .iter()
+        .map(notice_text)
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let body = json!({"text":text,"client_message_id":stable_id("background-notice",&json!(keys))});
+    let mut prepared = match api::chat::prepare_followup(&target, &parent, &body).await {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            tracing::warn!("Background notice deferred: {}", error.1);
+            return Ok(());
+        }
+    };
+    let mut context = notice_context(&text);
+    // A notice that resumes a held queue after a failed run carries the same note as a
+    // user's message would, so the agent knows its last run ended unfinished.
+    let last_run = target.store.followup_last_run(&parent).await?;
+    if let Some(note) = last_run
+        .as_ref()
+        .and_then(api::message_admission::failed_run_note)
+    {
+        context = format!("{context}\n\n{note}");
     }
+    prepared.message["context_content"] = json!(context);
+    let (mut entry, mut docs) = crate::followup_queue::prepared_entry(prepared, "steer");
+    // Structured rows let the chat show each notice as a compact activity row.
+    let rows: Vec<Value> = notices
+        .iter()
+        .map(|n| {
+            let source = n["source"].as_str().unwrap_or(if n["spawn"] == true {
+                "sub_agent"
+            } else {
+                "session"
+            });
+            json!({"source":source,"spawn":source == "sub_agent",
+            "title":n["title"].as_str().or(n["child_title"].as_str()),
+            "session_id":n["child_session_id"],"status":n["status"],"reason":n["reason"],
+            "attachments":n["attachments"].as_array().map(|files| files.iter().take(4).cloned().collect::<Vec<_>>()).unwrap_or_default(),
+            "reply":n["reply"].as_str().map(|r| r.chars().take(8000).collect::<String>())})
+        })
+        .collect();
+    entry["platform_notice"] = json!({"label":"Background update","notices":rows});
+    for n in &notices {
+        docs.push((
+            format!(
+                "receipt:background_notice:{}",
+                n["event_key"].as_str().unwrap_or("")
+            ),
+            json!({"session_id":parent}),
+        ));
+    }
+    let result = json!({"submission_id":entry["id"],"message_id":entry["message_id"],"delivery_state":"queued"});
+    let request = body["client_message_id"].as_str().unwrap_or("").to_owned();
+    target
+        .store
+        .followup_submit(&parent, entry, docs, &request, &digest(&body), &result)
+        .await?;
+    for k in &keys {
+        app.store.delete(k).await?;
+    }
+    crate::wake::notify(&target).await;
     Ok(())
 }
 /// Owner-only route management. Mutation supports revocation, never model-created grants.

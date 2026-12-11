@@ -2,7 +2,10 @@
 
 ## 1. A staged notice held `followup_tick` for minutes
 
-- **Status:** open; cause not found (2026-12-11).
+- **Status:** guard done (task `notice-delivery-bound`): `deliver_notices` gives each
+  conversation 10 s (`NOTICE_DELIVERY_LIMIT`); a delivery that takes longer is dropped for that
+  pass (its transaction rolls back), the notices stay staged and a warning names the session,
+  so one notice can no longer hold the account's dispatcher. Root cause still open.
 - **Category:** bug, availability
 - **Symptom:** release `7dd338a` (task `site-answer-wakes`) staged a `request_site` notice in
   the chat owner's store (`background_notice:{sid}:site:{request_id}`, source `tool`, the same
@@ -21,6 +24,12 @@
 - **Not known:** which await held. Candidates: something in `prepare_followup` waiting on the
   account gate or a database slot the scheduler already holds; a notice record without
   `call_id`/`run_id`; the session's state after the run that called `request_site` ended.
+- **Read 2026-12-11 (not proven):** no re-entry of the account gate on this path. The likely
+  wait is `followup_submit` (`crates/modules/chat/host/storage/followup_queue.rs` ~134), which
+  takes the agent store's `context_gate` write lock and then a SQLite write transaction with no
+  bound. The second wait ended exactly 180 s after it began (15:21:54 to 15:24:54), so the
+  deletion at about 15:24:30 may not be what ended it. The loop logs for the window were
+  rotated before they were read.
 - **Next:** reproduce on the sidekick tester with a hand-staged notice of the same shape on an
   idle chat, with a per-await timing trace in `deliver_notices`; add a bound so one notice can
   never hold the dispatcher (time-box delivery per pass and defer).
