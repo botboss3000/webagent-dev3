@@ -244,7 +244,7 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 
 ## 10. Follow-ups from the 2026-12-11 live tests
 
-- **Status:** done (task `browser-batch-3`), live check pending.
+- **Status:** done, verified live 2026-12-11 (test chat `7e17d44f`): `allowed_sites` listed the sites; a whole-page read returned `areas` (for example `#sidebar`); a click from Session Metrics that reached `#/admin/functions` closed the browser with `browser_page_blocked`; the Components page opened at 390×844 and 1280×900 with no overflow; `load_skill` loaded `webagent_browser_read`.
 - **Crash forgot the screen size:** `browser_crashed` now also closes the session process
   (`closed: true`), so the next call starts a fresh one that the pool sets to the chat's last
   `screen_size` and `display_preferences`; the message says so.
@@ -253,7 +253,5 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
   regions, each with a selector and text length); the text itself is unchanged.
 - **`load_skill` refused `webagent_browser_read`:** models add the `webagent_` prefix some tool
   lists show; `load_skill` now strips it before looking the tool up.
-- **Live checks still to run:** the `#` route check closes the browser when a click from an
-  allowed page reaches Builds or Host Admin; the Components page opens at phone and desktop.
 
 Back to the [improvements list](README.md).
