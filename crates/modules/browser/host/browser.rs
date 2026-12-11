@@ -1390,7 +1390,7 @@ async fn request_site(
     host.store()
         .module_cas(&key, saved["revision"].as_u64().unwrap_or(0), &saved)
         .await?;
-    reply("requested", format!("The Allow site panel for {site} is open in the user's conversation. End your turn now: the user's answer reaches you as a notice that wakes you. Never ask twice."))
+    reply("requested", format!("The Allow site panel for {site} is open in the user's conversation. End your turn now: the user's answer arrives as their next message. Never ask twice."))
 }
 
 /// `save_site`: add a site to the agent's allowed sites for every user of the agent, exactly as
@@ -1529,32 +1529,31 @@ pub(crate) async fn decide_site(
             ))
         }
     };
-    // The answer completes the request: it reaches the agent as a background notice, which
-    // wakes it, so nobody has to tell it to continue.
-    let reply = match (body.decision.as_str(), result["remembered"].as_str()) {
-        ("dismiss", _) => format!("The user dismissed the request for {site}; do not ask again for it."),
-        ("allow", _) => format!("The user saved {site} to this agent's allowed sites; open it with browser_read and continue."),
-        (_, Some("agent")) => format!("The user allowed {site} for their chats with this agent for {} hours; open it with browser_read and continue.", body.hours.unwrap_or(24)),
-        _ => format!("The user allowed {site} in this chat for {} hours; open it with browser_read and continue.", if body.decision == "once" { 24 } else { body.hours.unwrap_or(24) }),
+    // The answer completes the request: it is sent into the conversation as the user's own
+    // message (as an answered question panel is), which wakes the agent through the normal
+    // message path, so nobody has to tell it to continue.
+    let hours = if body.decision == "once" {
+        24
+    } else {
+        body.hours.unwrap_or(24)
     };
-    let event = format!("site:{}", body.request_id);
-    let notice = format!("background_notice:{}:{event}", body.session);
-    if store.get(&notice).await?.is_none() {
-        store
-            .put(
-                &notice,
-                &json!({"source":"tool","title":"request_site","status":"completed",
-                    "task_id":body.request_id,"reply":reply,"key":notice,"event_key":event,
-                    "session_id":body.session,"created_at":now()}),
-            )
-            .await?;
-        webagent_engine::wake::notify_account(
-            &app.control_dir,
-            &actor,
-            webagent_engine::wake::Kind::Background,
-        )
-        .await;
-    }
+    let text = match (body.decision.as_str(), result["remembered"].as_str()) {
+        ("dismiss", _) => format!("Dismissed the request to open {site}."),
+        ("allow", _) => format!("Saved {site} to this agent's allowed sites."),
+        (_, Some("agent")) => {
+            format!("Allowed {site} in all my chats with this agent for {hours} hours.")
+        }
+        _ => format!("Allowed {site} in this chat for {hours} hours."),
+    };
+    let mut caller = app.clone();
+    caller.store = app.store.for_user(&actor).await?;
+    let scoped = crate::shared_chat::scope(caller, &body.session).await?;
+    let _sent = crate::api::chat::send_message(
+        scoped,
+        body.session.clone(),
+        json!({"text": text, "client_message_id": format!("site-{}", body.request_id)}),
+    )
+    .await?;
     let _guard = app.gate.lock().await;
     let mut saved = store.module_state(&key).await?;
     if saved["state"]["request_id"] == body.request_id.as_str() {

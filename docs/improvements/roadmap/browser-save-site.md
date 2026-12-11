@@ -14,10 +14,13 @@ the same morning):
   my chats with this agent; 1, 8 or 24 hours, capped at 24) and Allow for this agent. Grants
   expire: per chat under `administrator_browser:site_once:{sid}`, across chats under
   `administrator_browser:site_grants:{agent}` in the answering user's store.
-- The panel's answer completes the request (user direction 2026-12-11): `decide_site` stages a
-  `request_site` background notice with the outcome (`background_notice:{sid}:site:{request_id}`)
-  and wakes the account, so the agent continues by itself; the panel closes instead of asking
-  the user to tell the agent to continue. A dismissal is reported the same way.
+- The panel's answer completes the request (user direction 2026-12-11): `decide_site` sends
+  the outcome into the conversation as the answering user's message (as an answered question
+  panel does), for example "Allowed example.com in this chat for 1 hour.", which starts the
+  agent's next turn; the panel closes instead of asking the user to tell the agent to
+  continue. A dismissal is sent the same way. The first version staged a background notice
+  instead; delivering it held the account's loop dispatcher for about three minutes
+  (see `docs/improvements/notice-delivery-stall.md`), so it was replaced.
 - Fixed on the way: the add-site helper refused the first site of an empty list (it assumed
   an empty list allowed any public site, true before the strict list).
 - The open questions below are answered by these decisions, except app pages, which a saved

@@ -160,7 +160,7 @@ test('Allow site panel shows the host and reason, sends each decision and closes
  const button=label=>all(slot,'button').find(b=>b.textContent===label);
  await button('Allow for me').onclick();
  assert.deepEqual(calls[0].slice(0,2),['/browser/site-request','POST']);assert.equal(JSON.stringify(calls[0][2]),JSON.stringify({session:'sid',request_id:detail.requestId,decision:'remember',scope:'chat',hours:1}));
- // The answer wakes the agent with a notice, so the panel closes at once.
+ // The answer is sent as the user's message, so the panel closes at once.
  assert.equal(slot.children.length,0);
  ui.showSite({...detail,requestId:'d'.repeat(64)},'sid');await button('Allow for this agent').onclick();
  assert.equal(calls[1][2].decision,'allow');assert.equal(slot.children.length,0);

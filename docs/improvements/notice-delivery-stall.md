@@ -1,0 +1,30 @@
+# Background notice delivery held the loop dispatcher
+
+## 1. A staged notice held `followup_tick` for minutes
+
+- **Status:** open; cause not found (2026-12-11).
+- **Category:** bug, availability
+- **Symptom:** release `7dd338a` (task `site-answer-wakes`) staged a `request_site` notice in
+  the chat owner's store (`background_notice:{sid}:site:{request_id}`, source `tool`, the same
+  fields as a finished background call's notice without `call_id`/`run_id`) and sent a
+  `Background` wake. From then on the loop's dispatcher waited on `followup_tick` for account
+  `admin` ("Loop dispatch step still waiting", up to 180 s), the watchdog reported "Loop
+  dispatcher has stopped progressing", and the loop exited for a supervised restart at
+  15:19 UTC (exit 70). After the restart the same step waited again from 15:21:54. The notice
+  was never delivered (no `receipt:background_notice:site:*`). Deleting the notice record at
+  about 15:24:30 ended the wait at 15:24:54 without another restart. While it waited, no work
+  started for that account.
+- **Code path:** `scheduler_tick` (`crates/modules/chat/host/followup_queue.rs`) first calls
+  `deliver_notices` (`crates/modules/chat/host/session_messaging.rs`), which groups notices by
+  session, opens the session's agent store and admits one steer message through
+  `prepare_followup`, all inside the account gate the scheduler holds.
+- **Not known:** which await held. Candidates: something in `prepare_followup` waiting on the
+  account gate or a database slot the scheduler already holds; a notice record without
+  `call_id`/`run_id`; the session's state after the run that called `request_site` ended.
+- **Next:** reproduce on the sidekick tester with a hand-staged notice of the same shape on an
+  idle chat, with a per-await timing trace in `deliver_notices`; add a bound so one notice can
+  never hold the dispatcher (time-box delivery per pass and defer).
+- **Workaround in place:** the Allow site answer no longer stages a notice; it is sent as the
+  user's message (task `site-answer-message`).
+
+Back to the [improvements list](README.md).

@@ -529,7 +529,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
       if(decision==='remember'){payload.scope=picked(reach);payload.hours=Number(picked(span));}
       try{await request('/browser/site-request','POST',payload);}
       catch(error){status.textContent=error.message;return;}
-      // The answer reaches the agent as a notice that wakes it, so the panel just closes.
+      // The answer is sent into the chat as the user's message, which wakes the agent, so the panel just closes.
       clearSite();
     };
     siteSlot.replaceChildren(card({title:'Allow site',body,actions:[
