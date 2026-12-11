@@ -31,7 +31,12 @@ all staged notices for a conversation as one steer message (`platform_notice`,
 framed as a background report, never user instructions), committing
 `receipt:background_notice:<event>` with it so a retry never repeats one. The message
 wakes an idle agent and joins a running one at its next step without cutting off
-its work. A parent
+its work. Each conversation's delivery gets 10 s per dispatcher pass
+(`NOTICE_DELIVERY_LIMIT`, `deliver_notices`): a slower one is dropped for that pass (its
+transaction rolls back), its notices stay staged for the next pass, and the step it was in is
+logged and kept as a `notice_deferral:{at}:{session}` record (see logging.md), so one notice
+never holds the account's dispatcher. A chat panel answer is never staged as a notice: the
+Browser Control Allow site answer is sent as the answering user's message. A parent
 that is archived or deleted drops its notices. Archiving a session archives its
 sub agents; deleting it deletes them and cancels automations delivering into it.
 
