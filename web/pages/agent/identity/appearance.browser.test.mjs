@@ -1,7 +1,8 @@
-// Browser fixture: the Identity → Appearance editor against a stubbed chat-config/web API. It runs the
-// real appearance.js, rows and model in Chromium at phone and desktop width: inherited vs own vs none,
-// a {light,dark} colour pair, Use app value, a 400's reason on the row, a 409 locking the rows until
-// reload, contrast warnings, saves in order with the revision fence, and Reset all.
+// Browser fixture: the Identity → Chat configurator editor against a stubbed chat-config/web API. It runs
+// the real appearance.js, rows, model and save shelf in Chromium at phone and desktop width: inherited vs
+// own vs none, a {light,dark} colour pair, Use app value, every edit held as a draft until the shelf's Save
+// sends one patch with the loaded revision, undo and Reset on the shelf, a 400's reason on the shelf, a 409
+// keeping the draft until Reload, contrast warnings, styles, and the app's values for everything.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -60,9 +61,9 @@ try{
     return view();
    };
    const host=document.querySelector('#host');
-   const register=createSubpageList(host,{label:'Identity settings',categories:[{id:'chat-appearance',hint:'Appearance',icon:''}]});
+   const register=createSubpageList(host,{label:'Identity settings',categories:[{id:'chat-configurator',hint:'Chat configurator',icon:''}]});
    renderAppearance(register.stage,request,{agentId:'one',canManage:true});
-   register.present();register.open('chat-appearance');
+   register.present();register.open('chat-configurator');
   });
   const open=async id=>{const d=page.locator(`details[data-component="${id}"]`);if(!(await d.evaluate(n=>n.open)))await d.locator('summary').click();return d;};
   const row=(id)=>page.locator(`[data-leaf="${id}"]`);
@@ -86,103 +87,103 @@ try{
   assert.match(await agentFill.locator('.apr-app').textContent(),/App value: none/);
   assert.equal(await agentFill.getAttribute('data-state'),'inherited');
 
-  // A colour pair: pick light and dark, saved as {light, dark} (never a bare hex).
+  const calls=()=>page.evaluate(()=>stub.calls.length);
+  const shelf=page.locator('.save-shelf');
+  const save=async()=>{await shelf.getByRole('button',{name:'Save',exact:true}).click();await wait(250);};
+
+  // A colour pair: edits are a draft (nothing sent), counted on the shelf, until Save sends one patch.
   await fill.locator('select[aria-label$="colour type"]').selectOption('pair');
-  assert.equal((await page.evaluate(()=>stub.calls.length)),0,'switching to a pair saves nothing yet');
-  await fill.locator('input[aria-label="Fill Light"]').fill('#2563eb');
-  await wait(200);
-  let call=await lastCall();
-  assert.deepEqual(call.body.patch,{'bubble.user':{common:{user:{surface:{fill:{light:'#2563eb',dark:'#1c1c1c'}}}}}});
-  assert.equal(call.body.expected_revision,2);
+  await fill.locator('input[aria-label="Fill Light"]').fill('#2563eb');await wait(100);
+  assert.equal(await calls(),0,'an edit sends nothing');
   assert.equal(await fill.getAttribute('data-state'),'own');
-  assert.match(await fill.locator('.apr-badge').textContent(),/This agent/);
   assert.match(await fill.locator('.apr-app').textContent(),/App value: tint_strong/,'the inherited value stays beside an override');
-  await fill.locator('input[aria-label="Fill Dark"]').fill('#101828');await wait(200);
-  call=await lastCall();assert.equal(call.body.expected_revision,3,'each save carries the revision the last one returned');
-  assert.deepEqual(call.body.patch['bubble.user'].common.user.surface.fill,{light:'#2563eb',dark:'#101828'});
-  assert.match(await page.locator('details[data-component="bubble.user"] .apr-count').textContent(),/1 change/);
-
-  // A tone name saves as a plain word.
-  await fill.locator('select[aria-label$="colour type"]').selectOption('tone');
-  await fill.locator('select[aria-label$="tone"]').selectOption('accent');await wait(200);
-  assert.equal((await lastCall()).body.patch['bubble.user'].common.user.surface.fill,'accent');
-
-  // A number: range-limited by the stepper; saved as a number.
+  assert.match(await shelf.locator('.save-shelf-count').textContent(),/1 unsaved change/);
+  await fill.locator('input[aria-label="Fill Dark"]').fill('#101828');await wait(100);
   const alpha=row('user.surface.fill_alpha');
-  assert.match(await alpha.locator('.apr-app').textContent(),/not set/);
   assert.equal(await alpha.locator('input[type=number]').getAttribute('max'),'1');
-  await alpha.locator('input[type=number]').fill('0.5');await alpha.locator('input[type=number]').blur();await wait(200);
-  assert.equal((await lastCall()).body.patch['bubble.user'].common.user.surface.fill_alpha,0.5);
-
-  // Paint nothing: {$none:true}, shown differently from inherited.
-  await row('user.surface.ink').locator('button',{hasText:'None'}).click();await wait(200);
-  assert.deepEqual((await lastCall()).body.patch['bubble.user'].common.user.surface.ink,{$none:true});
+  await alpha.locator('input[type=number]').fill('0.5');await alpha.locator('input[type=number]').blur();await wait(100);
+  await row('user.surface.ink').locator('button',{hasText:'None'}).click();await wait(100);
   assert.equal(await row('user.surface.ink').getAttribute('data-state'),'none');
-  assert.match(await row('user.surface.ink').locator('.apr-badge').textContent(),/None \(this agent\)/);
+  assert.match(await shelf.locator('.save-shelf-count').textContent(),/3 unsaved changes/);
+  // Undo one change from the shelf's list.
+  await shelf.locator('.save-shelf-count').click();
+  await shelf.locator('.save-shelf-undo').nth(1).click();await wait(100);
+  assert.match(await shelf.locator('.save-shelf-count').textContent(),/2 unsaved changes/);
+  await save();
+  let call=await lastCall();
+  assert.equal(await calls(),1,'Save sends one patch');
+  assert.equal(call.body.expected_revision,2);
+  assert.deepEqual(call.body.patch,{'bubble.user':{common:{user:{surface:{fill:{light:'#2563eb',dark:'#101828'},ink:{$none:true}}}}}});
+  assert.equal(await shelf.isHidden(),true,'nothing left to save');
+  assert.match(await page.locator('details[data-component="bubble.user"] .apr-count').textContent(),/2 changes/);
 
-  // Use app value deletes the key (patch null) and the badge goes back to Inherited.
-  await row('user.surface.fill_alpha').locator('button',{hasText:'Use app value'}).click();await wait(200);
-  assert.deepEqual((await lastCall()).body.patch,{'bubble.user':{common:{user:{surface:{fill_alpha:null}}}}});
-  assert.equal(await row('user.surface.fill_alpha').getAttribute('data-state'),'inherited');
-
+  // Use app value is a draft delete: Save sends null for the key.
+  await row('user.surface.ink').locator('button',{hasText:'Use app value'}).click();await wait(100);
+  assert.equal(await row('user.surface.ink').getAttribute('data-state'),'inherited');
   // A layer: Mobile edits go under mobile, and Common's value shows through on the other layers.
   await page.locator('[data-field="appearance-layer"]').selectOption('mobile');await wait(100);
-  assert.equal(await row('user.surface.fill').getAttribute('data-state'),'inherited');
-  assert.match(await row('user.surface.fill').locator('.apr-app').textContent(),/now accent \(from Common\)/);
-  await row('user.max_width_pct').locator('input[type=number]').fill('70');await row('user.max_width_pct').locator('input[type=number]').blur();await wait(200);
-  assert.deepEqual((await lastCall()).body.patch,{'bubble.user':{mobile:{user:{max_width_pct:70}}}});
+  assert.match(await row('user.surface.fill').locator('.apr-app').textContent(),/from Common/);
+  await row('user.max_width_pct').locator('input[type=number]').fill('70');await row('user.max_width_pct').locator('input[type=number]').blur();await wait(100);
   await page.locator('[data-field="appearance-layer"]').selectOption('common');await wait(100);
+  await save();
+  assert.deepEqual((await lastCall()).body.patch,{'bubble.user':{common:{user:{surface:{ink:null}}},mobile:{user:{max_width_pct:70}}}});
+  assert.equal((await lastCall()).body.expected_revision,3,'each save carries the revision the last one returned');
 
-  // A 400's reason shows on the row, the row goes back to what it held, and the next save still works.
-  const radius=await open('composer');
+  // Shelf Reset drops the draft (two presses) and the rows show the saved look again.
+  await open('composer');
+  await row('surface.style').locator('select').selectOption({index:1});await wait(100);
+  assert.equal(await row('surface.style').getAttribute('data-state'),'own');
+  await shelf.getByRole('button',{name:'Reset'}).click();await shelf.getByRole('button',{name:'Confirm reset'}).click();await wait(150);
+  assert.equal(await row('surface.style').getAttribute('data-state'),'inherited');
+  // A local check still shows on the row.
   const margin=row('surface.margin_px');
   await margin.locator('input[type=text]').fill('1 2');await margin.locator('input[type=text]').blur();await wait(100);
   assert.match(await margin.locator('.cfr-error').textContent(),/one number or four/);
+
+  // A 400's reason shows on the shelf and the draft stays.
   await page.evaluate(()=>{stub.next={status:400,message:'composer.common.surface.style: Unknown style \'nope\''};});
-  await row('surface.style').locator('select').selectOption({index:1});await wait(400);
-  assert.match(await row('surface.style').locator('.cfr-error').textContent(),/Unknown style 'nope'/);
-  assert.equal(await row('surface.style').getAttribute('data-state'),'inherited','a refused save changes nothing');
+  await row('surface.style').locator('select').selectOption({index:1});await wait(100);
+  await save();
+  assert.match(await shelf.locator('.save-shelf-result').textContent(),/Unknown style 'nope'/);
+  assert.equal(await row('surface.style').getAttribute('data-state'),'own','a refused save keeps the draft');
+  await shelf.getByRole('button',{name:'Reset'}).click();await shelf.getByRole('button',{name:'Confirm reset'}).click();await wait(150);
 
   // Contrast warnings are shown, never blocking.
   await fill.locator('select[aria-label$="colour type"]').selectOption('pair');
-  await fill.locator('input[aria-label="Fill Light"]').fill('#ffffff');await fill.locator('input[aria-label="Fill Dark"]').fill('#ffffff');await wait(500);
+  await fill.locator('input[aria-label="Fill Light"]').fill('#ffffff');await fill.locator('input[aria-label="Fill Dark"]').fill('#ffffff');await wait(100);
+  await save();
   assert.match(await page.locator('.apr-warnings').textContent(),/contrast 1\.0:1/);
 
-  // Another tab saves first: the next save is a 409; the banner appears and every row locks.
+  // Another tab saves first: Save gets a 409; the banner appears and the draft stays until Reload.
   await page.evaluate(()=>{stub.revision+=5;});
-  await row('user.surface.elevation').locator('input[type=number]').fill('3');await row('user.surface.elevation').locator('input[type=number]').blur();await wait(400);
+  await row('user.surface.elevation').locator('input[type=number]').fill('3');await row('user.surface.elevation').locator('input[type=number]').blur();await wait(100);
+  await save();
   assert.equal(await page.locator('.apr-banner').isVisible(),true);
-  assert.match(await page.locator('.apr-banner').textContent(),/changed elsewhere/);
-  assert.match(await row('user.surface.elevation').locator('.cfr-error').textContent(),/changed elsewhere/);
-  assert.equal(await row('user.surface.elevation').locator('input[type=number]').isDisabled(),true,'rows lock after a conflict');
-  const writes=await page.evaluate(()=>stub.calls.length);
-  await row('user.surface.border').locator('select').selectOption('line',{force:true}).catch(()=>{});
-  assert.equal(await page.evaluate(()=>stub.calls.length),writes,'a locked editor sends nothing');
+  assert.match(await shelf.locator('.save-shelf-result').textContent(),/changed elsewhere/);
   await page.locator('.apr-banner button',{hasText:'Reload'}).click();await wait(300);
   assert.equal(await page.locator('.apr-banner').isHidden(),true);
-  assert.equal(await row('user.surface.elevation').locator('input[type=number]').isDisabled(),false);
-  await row('user.surface.elevation').locator('input[type=number]').fill('3');await row('user.surface.elevation').locator('input[type=number]').blur();await wait(300);
+  assert.equal(await row('user.surface.elevation').getAttribute('data-state'),'own','Reload keeps the draft');
+  await save();
   assert.equal((await lastCall()).body.patch['bubble.user'].common.user.surface.elevation,3,'saving works again after reload');
 
-  // Styles: add a style, set a key, remove it.
+  // Styles: add a style, set a key, remove it; all in the draft, saved together.
   await page.locator('details[data-part="styles"] summary').click();
   await page.locator('input[aria-label="New style name"]').fill('Bad Name');await page.getByRole('button',{name:'Add style'}).click();
   assert.match(await page.locator('details[data-part="styles"] .cfr-error').last().textContent(),/lowercase/);
-  await page.locator('input[aria-label="New style name"]').fill('agent_glass');await page.getByRole('button',{name:'Add style'}).click();await wait(300);
-  assert.deepEqual((await lastCall()).body.patch,{styles:{agent_glass:{border:'line'}}});
+  await page.locator('input[aria-label="New style name"]').fill('agent_glass');await page.getByRole('button',{name:'Add style'}).click();await wait(100);
   const blur=row('styles.agent_glass.backdrop.blur_px');
-  await blur.locator('input[type=number]').fill('18');await blur.locator('input[type=number]').blur();await wait(300);
-  assert.deepEqual((await lastCall()).body.patch,{styles:{agent_glass:{backdrop:{blur_px:18}}}});
-  // The new style is offered as a Style choice.
-  assert.equal(await row('surface.style').locator('select option[value="agent_glass"]').count(),1);
-  await page.getByRole('button',{name:'Remove style'}).click();await wait(300);
+  await blur.locator('input[type=number]').fill('18');await blur.locator('input[type=number]').blur();await wait(100);
+  assert.equal(await row('surface.style').locator('select option[value="agent_glass"]').count(),1,'the new style is offered as a Style choice');
+  await save();
+  assert.deepEqual((await lastCall()).body.patch,{styles:{agent_glass:{border:'line',backdrop:{blur_px:18}}}});
+  await page.getByRole('button',{name:'Remove style'}).click();await wait(100);
+  await save();
   assert.deepEqual((await lastCall()).body.patch,{styles:{agent_glass:null}});
 
-  // Reset all: two steps, then the overlay is empty and every row is inherited again.
-  await page.getByRole('button',{name:/Reset all to app values/}).click();
-  await page.getByRole('button',{name:'Yes, reset all'}).click();await wait(300);
-  call=await lastCall();assert.equal(call.method,'DELETE');assert.equal(typeof call.body.expected_revision,'number');
+  // The app's values for everything: a draft that empties the overlay, sent by Save.
+  await page.getByRole('button',{name:/app’s values for everything/}).click();await wait(100);
   assert.equal(await row('user.surface.fill').getAttribute('data-state'),'inherited');
+  await save();
   assert.equal(await page.evaluate(()=>JSON.stringify(stub.overlay)),'{}');
   assert.deepEqual(errors,[]);
   await context.close();

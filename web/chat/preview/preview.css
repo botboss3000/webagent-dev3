@@ -1,0 +1,17 @@
+/* The mock chat's label: the chat configurator's sample, never a real conversation. */
+.chat-preview-badge {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink, #fff);
+  font: 600 11px/18px var(--font-sans, system-ui);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+.chat-panel-head:has(.chat-preview-badge) { position: relative; }

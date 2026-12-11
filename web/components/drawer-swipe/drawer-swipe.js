@@ -200,3 +200,20 @@ function listen() {
   document.addEventListener('touchend', onEnd, options);
   document.addEventListener('touchcancel', cancel, options);
 }
+
+/** A button's page switch with the edge swipe's look: `page` slides the way a swipe from `side`
+ *  would carry it (and fades as it does under the finger), then `trigger` switches the page and
+ *  the slide is cleared. Reduced motion switches at once. */
+export function slidePage(page, side, trigger) {
+  if (!page || matchMedia('(prefers-reduced-motion: reduce)').matches) { trigger(); return; }
+  const distance = Math.max(rubberBand().edge_swipe.distance_px, window.innerWidth * 0.35);
+  page.style.transition = `${springTransition()}, opacity 180ms ease`;
+  page.style.transform = `translateX(${side === 'left' ? distance : -distance}px)`;
+  page.style.opacity = '0.5';
+  setTimeout(() => {
+    trigger();
+    page.style.transition = '';
+    page.style.transform = '';
+    page.style.opacity = '';
+  }, Math.min(220, rubberBand().spring.release_ms));
+}

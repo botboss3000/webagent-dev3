@@ -293,4 +293,64 @@ export function countOverrides(overlay, component) {
   return Object.values(overlay?.[component] || {}).reduce((sum, layer) => sum + count(layer), 0);
 }
 
+// ---------------------------------------------------------------------------- draft
+
+/** Lays an overlay layer over a resolved tree the way the server does: objects merge key by key,
+ *  {"$none": true} becomes null (paint nothing), anything else replaces. */
+export function layOver(base, patch) {
+  if (patch === undefined) return base;
+  if (isNone(patch)) return null;
+  if (!isPlain(patch) || isPair(patch) || !isPlain(base)) return structuredClone(patch);
+  const out = {...base};
+  for (const [key, value] of Object.entries(patch)) out[key] = layOver(base[key], value);
+  return out;
+}
+
+/** The effective document for a draft overlay: per component and layer, the app's values, then
+ *  the agent's Common layer, then (for Desktop, Mobile, Widget) that layer. */
+export function draftEffective(inherited, overlay, savedEffective = {}) {
+  const components = {};
+  for (const [name, layers] of Object.entries(inherited?.components || {})) {
+    components[name] = {};
+    for (const [layer, tree] of Object.entries(layers || {})) {
+      const common = layOver(tree, overlay?.[name]?.common);
+      components[name][layer] = layer === 'common' ? common : layOver(common, overlay?.[name]?.[layer]);
+    }
+  }
+  const styles = {...(savedEffective.styles || {}), ...(overlay?.styles || {})};
+  return {components, styles};
+}
+
+/** Every leaf path where two overlays differ (a {$none} or a colour pair counts as one value). */
+export function diffPaths(before, after, path = []) {
+  const leafy = value => value !== undefined && (!isPlain(value) || isNone(value) || isPair(value));
+  if (leafy(before) || leafy(after)) return same(before, after) ? [] : [path];
+  const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
+  return [...keys].flatMap(key => diffPaths(before?.[key], after?.[key], [...path, key]));
+}
+
+/** Writes `value` at `path` in `tree` (undefined deletes it, and parents it leaves empty). */
+export function setAt(tree, path, value) {
+  if (!path.length) return;
+  const [key, ...rest] = path;
+  if (!rest.length) { if (value === undefined) delete tree[key]; else tree[key] = structuredClone(value); return; }
+  if (!isPlain(tree[key])) { if (value === undefined) return; tree[key] = {}; }
+  setAt(tree[key], rest, value);
+  if (!Object.keys(tree[key]).length) delete tree[key];
+}
+
+/** The one merge patch that turns `saved` into `draft`: each differing path set, or null to delete. */
+export function draftPatch(saved, draft) {
+  const patch = {};
+  for (let path of diffPaths(saved, draft)) {
+    const value = getAt(draft, path);
+    // A removed group goes as one null at its top, no higher than a style name or a component layer.
+    if (value === undefined) while (path.length > 2 && getAt(draft, path.slice(0, -1)) === undefined) path = path.slice(0, -1);
+    let node = patch;
+    path.slice(0, -1).forEach(key => { node = node[key] ||= {}; });
+    node[path.at(-1)] = value === undefined ? null : value;
+  }
+  return patch;
+}
+
 export {same, isPlain};

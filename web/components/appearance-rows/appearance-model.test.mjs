@@ -178,3 +178,20 @@ test('onSaved runs inside the save, before the next save builds its body', async
   assert.deepEqual(bodies, [{}, {a: 1}]);
   assert.deepEqual(overlay, {a: 1, b: 2});
 });
+
+test('a draft becomes one merge patch: sets, nones and removed groups', async () => {
+  const {draftPatch, diffPaths, draftEffective, setAt} = await import('./appearance-model.js');
+  const saved = {styles: {glass: {border: 'line', backdrop: {blur_px: 18}}}, composer: {common: {surface: {fill: 'tint'}}}};
+  const draft = {composer: {common: {surface: {fill: 'accent', ink: {$none: true}}}}};
+  assert.deepEqual(diffPaths(saved, draft).map(p => p.join('.')).sort(),
+    ['composer.common.surface.fill', 'composer.common.surface.ink', 'styles.glass.backdrop.blur_px', 'styles.glass.border']);
+  assert.deepEqual(draftPatch(saved, draft), {styles: {glass: null}, composer: {common: {surface: {fill: 'accent', ink: {$none: true}}}}});
+  const copy = structuredClone(draft);
+  setAt(copy, ['composer', 'common', 'surface', 'fill'], undefined);
+  setAt(copy, ['composer', 'common', 'surface', 'ink'], undefined);
+  assert.deepEqual(copy, {}, 'emptied parents go too');
+  const inherited = {components: {composer: {common: {surface: {fill: 'tint', ink: 'auto'}}, mobile: {surface: {fill: 'elev', ink: 'auto'}}}}};
+  const effective = draftEffective(inherited, {composer: {common: {surface: {ink: {$none: true}}}, mobile: {surface: {fill: 'accent'}}}});
+  assert.deepEqual(effective.components.composer.common.surface, {fill: 'tint', ink: null});
+  assert.deepEqual(effective.components.composer.mobile.surface, {fill: 'accent', ink: null});
+});

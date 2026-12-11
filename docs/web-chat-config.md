@@ -327,7 +327,7 @@ bar and any chip placed there), read from the mount's resolved footer by
 chips keep their own look; an agent sets it in its overlay as
 `{"chips": {"common": {"chips": {"surface": {…}}}}}`.
 
-## The chat configurator and the control popover panel
+## The control popover panel and the chat configurator
 
 `web/components/control-popover-panel/` is the shell a control's popover view is built in: a
 pinned head, a scrolling body and a pinned footer inside the popover's height cap, plus the
@@ -335,39 +335,51 @@ surface levers (recipe, fill, fill alpha, blur, saturate, border, elevation, hig
 footer action row (an optional checkbox line above Reset and Save). Choice levers (recipe, fill, border,
 elevation, highlight) are the app's own dropdown (`config-controls` `createSelect`, the one
 setting rows use): its list floats on the page, so a popover's scroll never clips it, and the
-popover treats a press in that list as inside (it stays open; Escape closes only the list). The
-configurator view has no Back header: Escape and a phone's back press return to the Chat options
-rows. The Context view of Chat
+popover treats a press in that list as inside (it stays open; Escape closes only the list). The Context view of Chat
 options and the Components page's surface playground use it; other control panels may move
 onto it as they are touched.
 
-The Chat options row **Chat configurator** (`web/chat/controls/chat-configurator/`, listed in
-`chat-footer.json`'s `controls.chat-options.items`) opens those levers on the open chat. It is
-shown only to a caller who can manage the chat's agent (its `GET …/chat-config/web` succeeds).
+### The Chat configurator page
 
-- Checkboxes pick the targets, any combination, at least one: **Composer** (the `composer`
-  component's `surface`), **Composer controls** (`controls.controls.<id>.surface` for every
-  control this chat shows in the composer) and **Misc controls** (`header.controls.<id>.surface`
-  for the header's controls, and `chips.surface` for the buttons in the band above the
-  composer).
-- Every lever move repaints the ticked targets in this chat at once. The draft is held in
-  memory only: a reload or **Reset** puts back the saved look.
-- **Save** sends one `PATCH …/chat-config/web` writing the same surface into the `common` layer
-  of every ticked target; a key the levers turn off is stored as `{"$none": true}`. A `409`
-  rereads the overlay, keeps the draft on screen and asks to save again. The look push then
-  remounts every open chat with the saved look.
-- Administrators also see **Save to JSON** where `chat-session.json`'s
-  `configurator.save_to_json` is true (dev: on; set it false for production and the box is
-  hidden). Saving with it ticked does not touch the agent's overlay: it starts a new chat with
-  `shared_default` (`web/components/agent-chat/agent-chat.js`, shared with Ability
-  configuration's failed-Save diagnosis) whose first message names, per ticked target, the app
-  file and JSON pointer in its `common` layer (`chat-footer.json /common/surface`,
-  `/common/controls/<id>/surface`, `/common/chips/surface`, `chat-header.json
-  /common/controls/<id>/surface`) and the exact surface keys to merge into that surface (other keys stay), and asks the agent to edit them by
-  hand in a broker task, keeping their formatting, then check, finish and report the commit.
-  The open chat stays put; the panel footer links to the new chat. The box is gated in the
-  browser only: the files change only through the agent's `build_work`, which is itself
-  administrator-only on the server.
+The look is edited on **Agents → the agent → Identity → Chat configurator**
+(`web/pages/agent/identity/appearance.js`; `identitySection=chat-configurator` opens it), shown
+only to someone who can manage the agent (its `GET …/chat-config/web` succeeds). One group per
+component, an **Applies to** layer choice, the agent's own styles, and every key beside the app's
+value, as before; the row model is `web/components/appearance-rows/appearance-model.js`.
+
+- Edits are a **draft** held on the page. The save shelf (`web/components/save-shelf/`, the bar
+  the Abilities and Models pages use) lists them, each with its own undo; **Reset** drops them.
+  **Save** sends the whole draft as one `PATCH …/chat-config/web` (`draftPatch`: each changed key,
+  `null` for a removed one, a removed group as one `null` no higher than a layer or a style
+  name) with the revision the page loaded. A `400`'s reason shows on the shelf and the draft
+  stays; a `409` shows the "changed elsewhere" banner, and **Reload** reads the latest document
+  and keeps the draft, compared with it. **Use the app's values for everything** empties the
+  draft overlay (saved by Save, like any edit). Leaving the page with a draft asks first.
+- **Open chat** shows the **mock chat** (`web/chat/preview/`) in the real chat panel: the
+  desktop column (shown if it was hidden), or on a phone the chat page, reached with the same
+  slide as the edge swipe (`slidePage` in `drawer-swipe.js`). It mounts the real chat on one
+  fixed sample conversation (`sample.js`): your and the agent's bubbles, markdown with a code
+  block and a table, an attachment, the activity group (thinking updates, tool calls done and
+  failed, a compaction and a model fallback, from `elements/index.js`'s sample), a background
+  update, a system line and a task list; each message says what it shows. A fake transport
+  answers every request from the sample, so nothing reaches a session and every button works
+  with nothing behind it. The panel carries a **Preview** label and never writes the address bar.
+- The mock chat paints the **draft**: the page resolves each chat file for the mount's profile
+  client side (the saved resolved file, with each component's keys replaced by
+  `draftEffective`: the app's values, then the draft's Common layer, then its profile layer) and
+  seeds them under a `preview~<agent>` key, so the real agent's cached files stay as saved. Every
+  edit redraws it (250 ms after the last).
+- Leaving the configurator page for any page but the chat, or choosing a real session, puts the
+  panel back on the conversation it showed before.
+
+The Chat options row **Chat configurator** (`web/chat/controls/chat-configurator/`, listed in
+`chat-footer.json`'s `controls.chat-options.items`) opens that page in a real chat, for a manager
+only. In the mock chat it becomes **Back to settings** (on a phone, back to the page with the
+swipe's slide) and **Show a panel**, a list that puts one card on the sample with its matching
+message: tool approval (a run waiting for approval), credential, site access and Git access
+requests (`app_view.request`), an agent question and an agent form (`user_reply` components), run
+recovery, a failed run, or the empty chat. The former surface levers in this row and their Save to
+JSON hand-off were removed with the page.
 
 ## Live look updates
 

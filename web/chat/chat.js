@@ -289,7 +289,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   for (const button of host.querySelectorAll('.composer-btn-chat-options')) button.showAgent?.(meta);
   const attach = (chosen) => {
     // Keep the open session in the address bar, as the legacy app did, so a reload restores it.
-    if (window.self === window.top) try {
+    if (window.self === window.top && !host.dataset.chatPreview) try {
       const url = new URL(location.href);
       if (chosen?.id) url.searchParams.set('session_id', chosen.id);
       else url.searchParams.delete('session_id');

@@ -1,6 +1,0 @@
-/* Chat configurator (chat-configurator.js): the target checkboxes above the shared levers. */
-.chat-configurator-targets { display: flex; flex-wrap: wrap; gap: 0 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
-.chat-configurator-targets > legend { padding: 0; margin-bottom: 2px; }
-.chat-configurator-targets .cpp-option:has(input:disabled) { opacity: 0.8; }
-.chat-configurator-status { margin: 0; font-size: 12px; color: var(--fg-2); }
-.chat-configurator-status[hidden] { display: none; }
