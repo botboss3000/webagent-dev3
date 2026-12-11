@@ -65,8 +65,9 @@ const TARGETS = [
 export function saveToJsonPrompt(locations, spec) {
   const surface = JSON.stringify(spec);
   return ['Save this chat look into the app\'s own chat files and release it.',
-    'Open a broker task (build_work begin, broker_id new). In each file below, set the value at the JSON pointer',
-    'to exactly this surface, replacing what is there: ' + surface,
+    'Open a broker task (build_work begin, broker_id new). In each file below, merge these keys into the surface',
+    'object at the JSON pointer (create it if it is missing): ' + surface,
+    'Set each listed key to exactly that value (null means paint nothing) and leave every other key there as it is.',
     '',
     ...locations.map(([file, pointer]) => `- config/web/chat/${file} ${pointer}`),
     '',

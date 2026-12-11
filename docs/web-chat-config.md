@@ -308,7 +308,7 @@ shown only to a caller who can manage the chat's agent (its `GET …/chat-config
   configuration's failed-Save diagnosis) whose first message names, per ticked target, the app
   file and JSON pointer in its `common` layer (`chat-footer.json /common/surface`,
   `/common/controls/<id>/surface`, `/common/chips/surface`, `chat-header.json
-  /common/controls/<id>/surface`) and the exact surface JSON, and asks the agent to edit them by
+  /common/controls/<id>/surface`) and the exact surface keys to merge into that surface (other keys stay), and asks the agent to edit them by
   hand in a broker task, keeping their formatting, then check, finish and report the commit.
   The open chat stays put; the panel footer links to the new chat. The box is gated in the
   browser only: the files change only through the agent's `build_work`, which is itself
