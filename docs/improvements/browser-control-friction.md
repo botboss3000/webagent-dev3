@@ -30,7 +30,9 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 
 ## 2. `emulate` and `viewport` are easy to confuse
 
-- **Status:** open
+- **Status:** done (task `browser-rename-startup`): renamed so the names say what they do:
+  `viewport` is now `screen_size` (presets phone, tablet, desktop) and `emulate` is now
+  `display_preferences` (dark mode, reduced motion). The old names are refused as unknown.
 - **Category:** tool refusal / guidance
 - **Symptom:** the agent called `emulate` with a phone preset; size presets
   belong to `viewport`. One wasted call.
@@ -100,7 +102,7 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 ## 5. `test_login` and browser calls in one step race
 
 - **Status:** guidance done (`9ee939f8`, `browser_read` skill); the optional host-side wait
-  is open
+  is parked (2026-12-10, user decision: the written rule covers it)
 - **Category:** guidance gap / race
 - **Symptom:** 2026-12-07, same session: `test_login` and a `browser_read` `navigate` sent in
   one model step ran concurrently. The navigate found the previous run's stored test
@@ -141,7 +143,9 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 - **To verify:** with a test-account browser open on an app page, call `test_login` again,
   then in a later step `navigate` and `read`; repeat three times. Pass: no
   `browser_startup_failed`, and the page is kept between steps.
-- **Also open:** `Fault::Startup` and `Fault::Authentication` carry no cause, so a failure
+- **Done (task `browser-rename-startup`):** startup and sign-in failures now name the failed
+  step in `failed_step` and the output (for example `launch driver`, `driver did not answer in
+  15 s`, `open Chromium session`, `app sign-in`). Was: `Fault::Startup` and `Fault::Authentication` carried no cause, so a failure
   cannot be told apart from the result; name the stage (launch, identity check) in the
   result without secrets.
 - **Release lane:** Rust (worker) for the fault detail.

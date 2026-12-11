@@ -434,7 +434,7 @@ impl Chrome {
     /// was given, waits for it, and opens one session with [`capabilities`].
     ///
     /// # Errors
-    /// [`Fault::Startup`] for any failure; a partial start is cleaned up.
+    /// [`Fault::Startup`] naming the failed step; a partial start is cleaned up.
     pub async fn start(
         profile: PathBuf,
         origin: Option<String>,
@@ -442,7 +442,7 @@ impl Chrome {
     ) -> Result<Arc<dyn Driver>, Fault> {
         let port = std::net::TcpListener::bind(("127.0.0.1", 0))
             .and_then(|listener| listener.local_addr())
-            .map_err(|_| Fault::Startup)?
+            .map_err(|_| Fault::Startup("reserve driver port"))?
             .port();
         // The driver and every Chromium process it starts may touch only this profile and
         // its own temporary folder, made fresh for each start.
@@ -451,9 +451,9 @@ impl Chrome {
         std::fs::DirBuilder::new()
             .mode(0o700)
             .create(&temporary)
-            .map_err(|_| Fault::Startup)?;
-        let sandbox =
-            crate::sandbox::prepare_browser(&profile, &temporary).map_err(|_| Fault::Startup)?;
+            .map_err(|_| Fault::Startup("create temporary folder"))?;
+        let sandbox = crate::sandbox::prepare_browser(&profile, &temporary)
+            .map_err(|_| Fault::Startup("prepare sandbox"))?;
         let mut command = Command::new(CHROMEDRIVER);
         command
             .arg(format!("--port={port}"))
@@ -472,7 +472,9 @@ impl Chrome {
         unsafe {
             command.pre_exec(move || sandbox.apply());
         }
-        let child = command.spawn().map_err(|_| Fault::Startup)?;
+        let child = command
+            .spawn()
+            .map_err(|_| Fault::Startup("launch driver"))?;
         let pid = i32::try_from(child.id()).unwrap_or(0);
         let mut chrome = Self {
             port,
@@ -483,9 +485,12 @@ impl Chrome {
         };
         match chrome.open(&profile, origin.as_deref(), launch).await {
             Ok(()) => Ok(Arc::new(chrome)),
-            Err(_) => {
+            Err(fault) => {
                 chrome.quit().await;
-                Err(Fault::Startup)
+                Err(match fault {
+                    Fault::Startup(step) => Fault::Startup(step),
+                    _ => Fault::Startup("open Chromium session"),
+                })
             }
         }
     }
@@ -506,13 +511,13 @@ impl Chrome {
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
             if !self.running() {
-                return Err(Fault::Startup);
+                return Err(Fault::Startup("driver exited"));
             }
             if TcpStream::connect(("127.0.0.1", self.port)).await.is_ok() {
                 break;
             }
             if Instant::now() >= deadline {
-                return Err(Fault::Startup);
+                return Err(Fault::Startup("driver did not answer in 15 s"));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -525,7 +530,7 @@ impl Chrome {
         .await?;
         self.session = created["sessionId"]
             .as_str()
-            .ok_or(Fault::Startup)?
+            .ok_or(Fault::Startup("open Chromium session"))?
             .to_owned();
         self.command("POST", "timeouts", json!({"pageLoad":PAGE_TIMEOUT_MS}))
             .await?;

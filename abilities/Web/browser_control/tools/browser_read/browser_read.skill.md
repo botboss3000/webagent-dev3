@@ -2,7 +2,7 @@
 
 A private Chromium browser on the server for looking at web pages: read rendered text,
 measure layout, sample rendered colours, time loads, wait for conditions, inspect
-animations, scroll, emulate phone/desktop and dark mode, and screenshot into the reply.
+animations, scroll, set phone/desktop size (`screen_size`) and dark mode (`display_preferences`), and screenshot into the reply.
 It is not the user's own browser (that is the Browser Extension ability). Input (click,
 type, press, touch, wheel, pinch, hover) is `browser_input`.
 
@@ -20,9 +20,9 @@ type, press, touch, wheel, pinch, hover) is `browser_input`.
 | mutations | selector, duration_ms | change counts, most changed elements |
 | animations | selector | animation and transition state and timing |
 | scroll | selector, dx, dy | container, position, target box |
-| viewport | preset | sets the size; navigate again afterwards |
+| screen_size | preset | sets the page size (phone, tablet, desktop); navigate again afterwards |
 | keyboard | height | focused |
-| emulate | color_scheme, reduced_motion | sets preferences; navigate again afterwards |
+| display_preferences | color_scheme, reduced_motion | sets dark mode and reduced motion; navigate again afterwards |
 | screenshot | label | attachment |
 | close | - | ends the session |
 | script | steps | steps run in order; optional screenshot per step |

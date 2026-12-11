@@ -39,7 +39,7 @@ One browser per chat session, at most two at once on the server; a session close
 - Scrolling: the page itself does not scroll; main pages scroll inside `#main-panel` and the chat inside its own panel.
 - Chat: messages are `.chat-bubble` elements, `.chat-bubble.user` and `.chat-bubble.agent`.
 - A URL naming this session opens the chat first; on a phone the page behind it loads when you switch to it.
-- Widths: every UI change is checked at phone and desktop width; the `viewport` presets emulate both.
+- Widths: every UI change is checked at phone and desktop width; the `screen_size` presets set both.
 
 ## Readable API routes
 

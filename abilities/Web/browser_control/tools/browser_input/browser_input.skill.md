@@ -35,7 +35,7 @@ Browser Extension ability). Read the target first with `browser_read`; input is
   `vault` types into a sign-in field (user name, email, password or one-time code)
   on the entry's own https site; you never see the value. With `totp: true` the
   entry is an authenticator secret and its current 6-digit code is typed.
-- `touch` and `pinch` need a touch viewport (`viewport` `phone` or `tablet` first).
+- `touch` and `pinch` need a touch screen (`screen_size` `phone` or `tablet` first).
   `touch` without `dx`/`dy` is a tap; with them it drags. `pinch` starts the fingers
   40 px apart and each travels `dx`/`dy`; positive `dx` zooms in.
 - `wheel` fires the page's real wheel handlers; `browser_read` `scroll` moves the

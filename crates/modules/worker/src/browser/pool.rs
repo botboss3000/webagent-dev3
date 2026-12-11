@@ -544,7 +544,7 @@ impl Browsers {
         let trusted = trusted.clone();
         let artifact = args.get("artifact_id").cloned();
         let read = tokio::task::spawn_blocking(move || {
-            let artifact = artifact.ok_or(super::Fault::Startup)?;
+            let artifact = artifact.ok_or(super::Fault::Startup("read artifact id"))?;
             read_artifact(&root, &limits, &base, &trusted, &artifact)
         })
         .await;

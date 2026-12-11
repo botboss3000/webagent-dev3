@@ -88,10 +88,10 @@ pub enum Fault {
     /// The page is one agent browsers may not use; the browser is closed. Reported as
     /// `browser_page_blocked`.
     Blocked(String),
-    /// Chromium could not start.
-    Startup,
-    /// The signed-in browser could not prove the caller's identity.
-    Authentication,
+    /// Chromium could not start; names the step that failed.
+    Startup(&'static str),
+    /// The signed-in browser could not prove the caller's identity; names the step.
+    Authentication(&'static str),
     /// Too many private browsers are open.
     Capacity,
     /// The app or a saved sign-in stopped at `kind`.

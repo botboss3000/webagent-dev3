@@ -515,7 +515,7 @@ impl Service {
             .get_or_try_init(Guard::start)
             .await
             .cloned()
-            .map_err(|_| Fault::Startup)
+            .map_err(|_| Fault::Startup("start egress guard"))
     }
 
     fn recording(&self, sid: &str) -> Option<Arc<Recording>> {
@@ -708,9 +708,12 @@ impl Service {
         };
         let driver = match started {
             Ok(driver) => driver,
-            Err(_) => {
+            Err(fault) => {
                 let _ = std::fs::remove_dir_all(&profile);
-                return Err(Fault::Startup);
+                return Err(match fault {
+                    Fault::Startup(step) => Fault::Startup(step),
+                    _ => Fault::Startup("start browser"),
+                });
             }
         };
         let signed_in = trusted.cookie.is_some();
@@ -771,7 +774,7 @@ impl Service {
             }
             Err(_) => {
                 Self::kill(&mut state).await;
-                Err(Fault::Authentication)
+                Err(Fault::Authentication("app sign-in"))
             }
         }
     }
@@ -1522,7 +1525,7 @@ impl Service {
         state.touched = Instant::now();
         // Viewport and emulation only set how pages render, so they may come before the first
         // navigate.
-        if !matches!(action, "navigate" | "viewport" | "emulate") {
+        if !matches!(action, "navigate" | "screen_size" | "display_preferences") {
             self.safe_url(state).await?;
         }
         let result = self.act(state, action, &args, &trusted).await?;
@@ -1768,19 +1771,19 @@ impl Service {
                 }
                 shot
             }
-            "viewport" => {
+            "screen_size" => {
                 // Device emulation changes width, touch and mobile media queries; navigate
                 // again so boot-time layout reruns.
                 let preset = VIEWPORTS
                     .iter()
                     .find(|(name, _, _)| args.get("preset") == Some(&Value::from(*name)))
                     .copied()
-                    .ok_or_else(|| Fault::rejected("Viewport preset must be one of phone"))?;
+                    .ok_or_else(|| Fault::rejected("screen_size preset must be one of phone"))?;
                 state.viewport = Some(preset.0);
                 state.keyboard = 0;
                 Self::apply_viewport(state).await?;
                 state.observed = false;
-                json!({"viewport":preset.0,"width":preset.1,"height":preset.2,
+                json!({"screen_size":preset.0,"width":preset.1,"height":preset.2,
                     "navigate_required":true})
             }
             "keyboard" => {
@@ -1788,7 +1791,7 @@ impl Service {
                 // emulated screen fires the same resize events the app's keyboard tracking reads.
                 if !matches!(state.viewport, Some("phone" | "phone_small" | "tablet")) {
                     return Err(Fault::rejected(
-                        "keyboard needs a touch viewport: set viewport phone or tablet first",
+                        "keyboard needs a touch screen: set screen_size phone or tablet first",
                     ));
                 }
                 state.keyboard = args.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
@@ -1899,7 +1902,7 @@ impl Service {
                     .await?
             }
             "hover" => self.hover(state, selector.unwrap_or_default()).await?,
-            "emulate" => {
+            "display_preferences" => {
                 for key in ["color_scheme", "reduced_motion"] {
                     if let Some(value) = args.get(key).and_then(Value::as_str) {
                         state.media.insert(key.to_owned(), value.to_owned());
@@ -1991,7 +1994,7 @@ impl Service {
     ) -> Result<Value, Fault> {
         if !matches!(state.viewport, Some("phone" | "phone_small" | "tablet")) {
             return Err(Fault::rejected(
-                "touch needs a touch viewport: set viewport phone or tablet first",
+                "touch needs a touch screen: set screen_size phone or tablet first",
             ));
         }
         let (_target, used) = self.fresh_target(state, selector, false, true).await?;
@@ -2173,7 +2176,7 @@ impl Service {
     ) -> Result<Value, Fault> {
         if !matches!(state.viewport, Some("phone" | "phone_small" | "tablet")) {
             return Err(Fault::rejected(
-                "pinch needs a touch viewport: set viewport phone or tablet first",
+                "pinch needs a touch screen: set screen_size phone or tablet first",
             ));
         }
         let (_target, used) = self.fresh_target(state, selector, false, true).await?;
@@ -2456,14 +2459,22 @@ impl Service {
                         The browser was closed: start the next call or script with navigate (or read after \
                         navigate); the page from an earlier call is not trusted for input."})
             }
-            Ok(Err(fault @ (Fault::Startup | Fault::Authentication | Fault::Capacity))) => {
-                let kind = match fault {
-                    Fault::Startup => "browser_startup_failed",
-                    Fault::Authentication => "browser_authentication_failed",
-                    _ => "browser_capacity",
+            Ok(Err(fault @ (Fault::Startup(_) | Fault::Authentication(_) | Fault::Capacity))) => {
+                // The step is a fixed label from this module, never page or credential text.
+                let (kind, step) = match fault {
+                    Fault::Startup(step) => ("browser_startup_failed", Some(step)),
+                    Fault::Authentication(step) => ("browser_authentication_failed", Some(step)),
+                    _ => ("browser_capacity", None),
                 };
-                json!({"status":"error","error_kind":kind,
-                    "output":"Private browser operation failed; credentials were not returned"})
+                let output = step.map_or_else(
+                    || "Private browser operation failed; credentials were not returned".to_owned(),
+                    |step| {
+                        format!(
+                            "Private browser failed at step: {step}; credentials were not returned"
+                        )
+                    },
+                );
+                json!({"status":"error","error_kind":kind,"failed_step":step,"output":output})
             }
             Ok(Err(Fault::NotReady {
                 kind,

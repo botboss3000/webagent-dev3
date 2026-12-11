@@ -30,7 +30,7 @@ pub(crate) const READ_ACTIONS: [&str; 15] = [
     "animations",
     "close",
     "delay",
-    "emulate",
+    "display_preferences",
     "keyboard",
     "measure",
     "mutations",
@@ -38,9 +38,9 @@ pub(crate) const READ_ACTIONS: [&str; 15] = [
     "performance",
     "pixels",
     "read",
+    "screen_size",
     "screenshot",
     "scroll",
-    "viewport",
     "wait_for",
 ];
 const INPUT_ACTIONS: [&str; 8] = [
@@ -801,7 +801,7 @@ fn permitted(action: &str) -> &'static [&'static str] {
         "click" => &["selector"],
         "type" => &["selector", "text", "vault", "totp"],
         "save_login" => &["origin"],
-        "viewport" => &["preset"],
+        "screen_size" => &["preset"],
         "keyboard" => &["height"],
         "measure" => &["selector", "offset", "styles"],
         "pixels" => &["points", "selector"],
@@ -814,7 +814,7 @@ fn permitted(action: &str) -> &'static [&'static str] {
         "wheel" => &["selector", "dx", "dy"],
         "pinch" => &["selector", "dx", "dy"],
         "hover" => &["selector"],
-        "emulate" => &["color_scheme", "reduced_motion"],
+        "display_preferences" => &["color_scheme", "reduced_motion"],
         "screenshot" => &["label"],
         _ => &[],
     }
@@ -974,7 +974,7 @@ pub fn validate_args(name: &str, args: &mut Map<String, Value>) -> Result<&'stat
             "save_login needs the site's https origin, for example https://example.com",
         ));
     }
-    if action == "viewport"
+    if action == "screen_size"
         && !args
             .get("preset")
             .and_then(Value::as_str)
@@ -982,7 +982,7 @@ pub fn validate_args(name: &str, args: &mut Map<String, Value>) -> Result<&'stat
     {
         let names: Vec<&str> = VIEWPORTS.iter().map(|(name, _, _)| *name).collect();
         return Err(Fault::rejected(format!(
-            "Viewport preset must be one of {}",
+            "screen_size preset must be one of {}",
             names.join(", ")
         )));
     }
@@ -1118,10 +1118,10 @@ pub fn validate_args(name: &str, args: &mut Map<String, Value>) -> Result<&'stat
             names.join(", ")
         )));
     }
-    if action == "emulate" {
+    if action == "display_preferences" {
         if !args.contains_key("color_scheme") && !args.contains_key("reduced_motion") {
             return Err(Fault::rejected(
-                "Emulate needs color_scheme or reduced_motion",
+                "display_preferences needs color_scheme or reduced_motion",
             ));
         }
         let known = |key: &str, table: &[(&str, &str)]| {

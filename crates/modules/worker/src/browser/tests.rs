@@ -600,7 +600,9 @@ async fn current_app_routes_viewport_page_errors_and_named_rejections() {
     // The navigation opened a fresh browser.
     let driver = f.last();
     driver.page().cdp.clear();
-    let phone = f.call(json!({"action":"viewport","preset":"phone"})).await;
+    let phone = f
+        .call(json!({"action":"screen_size","preset":"phone"}))
+        .await;
     assert_eq!(
         pair(&phone["width"], &phone["height"]),
         (json!(390), json!(844))
@@ -620,12 +622,16 @@ async fn current_app_routes_viewport_page_errors_and_named_rejections() {
         ]
     );
     let desktop = f
-        .call(json!({"action":"viewport","preset":"desktop"}))
+        .call(json!({"action":"screen_size","preset":"desktop"}))
         .await;
     assert_eq!(desktop["width"], 1280);
-    let watch = f.call(json!({"action":"viewport","preset":"watch"})).await;
+    let watch = f
+        .call(json!({"action":"screen_size","preset":"watch"}))
+        .await;
     assert!(output(&watch).contains("one of phone"));
-    let tablet = f.call(json!({"action":"viewport","preset":"tablet"})).await;
+    let tablet = f
+        .call(json!({"action":"screen_size","preset":"tablet"}))
+        .await;
     assert_eq!(tablet["width"], 768);
     assert_eq!(
         driver.page().cdp.last().cloned(),
@@ -643,7 +649,7 @@ async fn current_app_routes_viewport_page_errors_and_named_rejections() {
     f.call(json!({"action":"screenshot"})).await;
     assert_eq!(driver.page().cdp[0].1["width"], 768);
     assert_eq!(
-        f.call(json!({"action":"viewport"})).await["status"],
+        f.call(json!({"action":"screen_size"})).await["status"],
         "error"
     );
     driver.page().log = Some(vec![
@@ -679,8 +685,9 @@ async fn touch_drags_with_trusted_events_and_reports_focus() {
             &f.trusted,
         )
         .await;
-    assert!(output(&desktop).contains("touch viewport"), "{desktop}");
-    f.call(json!({"action":"viewport","preset":"phone"})).await;
+    assert!(output(&desktop).contains("touch screen"), "{desktop}");
+    f.call(json!({"action":"screen_size","preset":"phone"}))
+        .await;
     let driver = f.driver(0);
     let scrolled = Arc::new(Mutex::new(0));
     {
@@ -802,8 +809,9 @@ async fn wheel_hover_and_pinch_send_trusted_events() {
             &f.trusted,
         )
         .await;
-    assert!(output(&desktop).contains("touch viewport"), "{desktop}");
-    f.call(json!({"action":"viewport","preset":"phone"})).await;
+    assert!(output(&desktop).contains("touch screen"), "{desktop}");
+    f.call(json!({"action":"screen_size","preset":"phone"}))
+        .await;
     f.call(json!({"action":"read"})).await;
     let start = driver.page().cdp.len();
     let pinch = f
@@ -858,8 +866,9 @@ async fn keyboard_shrinks_the_touch_viewport_from_the_bottom() {
     let f = fixture();
     f.call(json!({"action":"navigate","url":"/app"})).await;
     let desktop = f.call(json!({"action":"keyboard","height":300})).await;
-    assert!(output(&desktop).contains("touch viewport"), "{desktop}");
-    f.call(json!({"action":"viewport","preset":"phone"})).await;
+    assert!(output(&desktop).contains("touch screen"), "{desktop}");
+    f.call(json!({"action":"screen_size","preset":"phone"}))
+        .await;
     let driver = f.driver(0);
     driver.on_script(Box::new(|source, _args| {
         source
@@ -1103,13 +1112,15 @@ async fn measure_wait_animations_scroll_press_pixels_and_emulate() {
         (json!(true), json!(""))
     );
     let sepia = f
-        .call(json!({"action":"emulate","color_scheme":"sepia"}))
+        .call(json!({"action":"display_preferences","color_scheme":"sepia"}))
         .await;
     assert!(output(&sepia).contains("color_scheme must be"));
-    let empty = f.call(json!({"action":"emulate"})).await;
+    let empty = f.call(json!({"action":"display_preferences"})).await;
     assert!(output(&empty).contains("needs color_scheme"));
     let emulated = f
-        .call(json!({"action":"emulate","color_scheme":"dark","reduced_motion":"reduce"}))
+        .call(
+            json!({"action":"display_preferences","color_scheme":"dark","reduced_motion":"reduce"}),
+        )
         .await;
     assert_eq!(
         pair(&emulated["color_scheme"], &emulated["reduced_motion"]),
