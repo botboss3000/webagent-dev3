@@ -27,6 +27,8 @@ const note = (text) => { document.getElementById('notice').textContent = text ||
 const guard = (fn) => async (event) => { event?.preventDefault?.(); try { await fn(event); } catch (error) { note(error.message); } };
 
 let credential = null, identity = {}, expires = 0, authBusy = false, popup = null, authWatch = null;
+// The renewal in flight (see refresh); declared before the startup reconnect uses it.
+let refreshing = null;
 // Auto-run page events waiting for the chat to be free (see drainAutoRuns).
 let runs = [], mainChatId = null, draining = false;
 const pendingRuns = new Map();
@@ -299,7 +301,6 @@ async function guest() {
 }
 
 /** Renews an expired or revoked credential from the resume token, once at a time. */
-let refreshing = null;
 function refresh() {
   refreshing ||= (async () => { authBusy = true; try { return await resume(); } finally { authBusy = false; refreshing = null; } })();
   return refreshing;
