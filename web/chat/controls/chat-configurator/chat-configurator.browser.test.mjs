@@ -80,8 +80,9 @@ try {
   assert.equal(result.refused, null);
   assert.deepEqual(result.preview, ['Back to settings', 'Show a panel']);
   assert.equal(result.value, 'None');
-  assert.deepEqual(result.panels, ['None', 'Tool approval', 'Credential request', 'Site access request', 'Git access request',
-    'Agent question', 'Agent form', 'Host request', 'Sign-in panel', 'Run recovery', 'Failed run', 'Empty chat']);
+  assert.deepEqual(result.panels, ['None', 'Tool approval', 'Messaging approval', 'Run waiting for someone else', 'Credential request',
+    'Site access request', 'Git access request', 'Git access removal', 'Agent question', 'Agent form', 'Host request', 'Sign-in panel',
+    'Run recovery', 'Failed run', 'Message not sent', 'Empty chat']);
   assert.deepEqual(errors, []);
   await page.close();
 } finally {

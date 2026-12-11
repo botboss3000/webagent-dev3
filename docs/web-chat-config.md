@@ -373,9 +373,14 @@ rows (`web/components/config-rows/`):
   desktop column (shown if it was hidden), or on a phone the chat page, reached with the same
   slide as the edge swipe (`slidePage` in `drawer-swipe.js`). It mounts the real chat on one
   fixed sample conversation (`sample.js`): your and the agent's bubbles, markdown with a code
-  block and a table, an attachment, the activity group (thinking updates, tool calls done and
-  failed, a compaction and a model fallback, from `elements/index.js`'s sample), a background
-  update, a system line and a task list; each message says what it shows. A fake transport
+  block, a small and a large table, an attachment, the activity group (from `elements/index.js`'s
+  sample: thinking updates, every kind of tool call done, failed and still running, a saved
+  approval, a mode change, a compaction, a model fallback, an unreachable model and a response),
+  a background update, a system line, every panel an agent presents (to-do list, status, choice
+  and form in each state: open, paged, answered with a comment, dismissed), and a run still
+  working on the last message, so the progress line reads Working…, the typing dots show and
+  Stop replaces Send; each message says what it shows. A send from the sample is refused, which
+  shows the chat's "Message not sent" panel. A fake transport
   answers every request from the sample, so nothing reaches a session and every button works
   with nothing behind it. The panel carries a **Preview** label and never writes the address bar.
 - The mock chat paints the **draft**: the page resolves each chat file for the mount's profile
@@ -390,7 +395,8 @@ The Chat options row **Chat configurator** (`web/chat/controls/chat-configurator
 `chat-footer.json`'s `controls.chat-options.items`) opens that page in a real chat, for a manager
 only. In the mock chat it becomes **Back to settings** (on a phone, back to the page with the
 swipe's slide) and **Show a panel**, a list that puts one card on the sample with its matching
-message: tool approval (a run waiting for approval), credential, site access and Git access
+message: tool approval (a run waiting for approval), messaging approval, a run waiting for someone
+else, Git access removal, message not sent, credential, site access and Git access
 requests (`app_view.request`), an agent question and an agent form (`user_reply` components), a
 host request (decided on the Host Admin page, so in the chat it is the agent's message and a
 display-only status panel), the widget's sign-in panel (`core/sign-in-panel.js`, opened as its dialog;

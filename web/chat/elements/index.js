@@ -10,17 +10,32 @@ import {readActivity,saveActivity,forgetActivity} from '../core/conversation-cac
 // no journal is read. The chat configurator's mock chat (chat/preview) uses the same sample.
 const sampleUrl=new URLSearchParams(location.search).get('ui_sample')==='activity';
 const sample=()=>sampleUrl||Boolean(document.querySelector('[data-chat-preview]'));
+const ok=output=>JSON.stringify({status:'success',output});
+const failed=output=>JSON.stringify({status:'error',output});
 const SAMPLE_EVENTS=[
-  ['agent_step_end',{asst_id:'s1',content:'Reading the activity group styles before changing the layout.'}],
-  ['tool_call',{tool:'file_read',tool_call_id:'c1'}],['tool_result',{tool:'file_read',tool_call_id:'c1',output:'{"status":"success"}'}],
-  ['agent_step_end',{asst_id:'s2',content:'Writing the step rail variant.'}],
-  ['tool_call',{tool:'file_write',tool_call_id:'c2'}],
-  ['tool_result',{tool:'file_write',tool_call_id:'c2',output:'{"status":"error","output":"Path is outside the session workspace"}'}],
-  ['tool_call',{tool:'file_write',tool_call_id:'c3'}],['tool_result',{tool:'file_write',tool_call_id:'c3',output:'{"status":"success"}'}],
-  ['agent_step_end',{asst_id:'s3',content:'Capturing desktop and phone screenshots.'}],
-  ['tool_call',{tool:'browser_input',tool_call_id:'c4'}],['tool_result',{tool:'browser_input',tool_call_id:'c4',output:'{"status":"success"}'}],
+  ['agent_step_end',{asst_id:'s1',content:'This is a thinking update: the agent says what it is about to do.'}],
+  ['tool_call',{tool:'file_read',tool_call_id:'c1'}],['tool_result',{tool:'file_read',tool_call_id:'c1',output:ok('read 120 lines')}],
+  ['tool_call',{tool:'file_list',tool_call_id:'c2'}],['tool_result',{tool:'file_list',tool_call_id:'c2',output:ok('12 files')}],
+  ['tool_call',{tool:'file_write',tool_call_id:'c3'}],['tool_result',{tool:'file_write',tool_call_id:'c3',output:failed('Path is outside the session workspace')}],
+  ['tool_call',{tool:'file_write',tool_call_id:'c4'}],['tool_result',{tool:'file_write',tool_call_id:'c4',output:ok('saved')}],
+  ['agent_step_end',{asst_id:'s2',content:'A second update, after the failed write was retried.'}],
+  ['tool_call',{tool:'web_search',tool_call_id:'c5'}],['tool_result',{tool:'web_search',tool_call_id:'c5',output:ok('5 results')}],
+  ['tool_call',{tool:'browser_read',tool_call_id:'c6'}],['tool_result',{tool:'browser_read',tool_call_id:'c6',output:failed('site not allowed')}],
+  ['tool_call',{tool:'request_site',tool_call_id:'c7'}],['tool_result',{tool:'request_site',tool_call_id:'c7',output:ok({state:'requested'})}],
+  ['tool_call',{tool:'browser_input',tool_call_id:'c8'}],['tool_result',{tool:'browser_input',tool_call_id:'c8',output:ok('clicked')}],
+  ['tool_call',{tool:'shell_exec',tool_call_id:'c9'}],['tool_result',{tool:'shell_exec',tool_call_id:'c9',output:ok('exit 0')}],
+  ['saved_approval',{tool:'shell_exec',match:'these values',reach:'this chat'}],
+  ['mode_change',{from:'ask',to:'auto'}],
+  ['tool_call',{tool:'present_chat_component',tool_call_id:'c10'}],['tool_result',{tool:'present_chat_component',tool_call_id:'c10',output:ok('shown')}],
+  ['tool_call',{tool:'message_session',tool_call_id:'c11'}],['tool_result',{tool:'message_session',tool_call_id:'c11',output:ok('queued')}],
+  ['tool_call',{tool:'build_work',tool_call_id:'c12'}],['tool_result',{tool:'build_work',tool_call_id:'c12',output:ok('release queued')}],
+  ['tool_call',{tool:'host_admin',tool_call_id:'c13'}],['tool_result',{tool:'host_admin',tool_call_id:'c13',output:ok({state:'pending'})}],
   ['compaction_call',{reason:'automatic',model:'sample-model',input_bytes:182000}],['compaction_result',{summary:'Earlier messages folded into a summary.'}],
   ['retry_scheduled',{backup:true,from_model:'main-model',to_model:'backup-model',reason:'quota_exhausted',wait_seconds:0}],
+  ['model_unreachable',{model:'main-model',reason:'timeout'}],
+  ['agent_step_end',{asst_id:'s3',content:'A last update before the reply.'}],
+  ['tool_call',{tool:'file_read',tool_call_id:'c14'}],
+  ['response',{content:'This is a response row: the reply this run sent.'}],
 ].map(([kind,payload],index)=>({session_id:'sample',run_id:'sample',event_id:'sample-'+(index+1),seq:index+1,kind,payload}));
 let sampleShown='';
 async function sampleGet(url) {
@@ -31,7 +46,7 @@ async function sampleGet(url) {
   if(!first || sampleShown===session+'|'+first)return {segments:[],cursor:0};
   sampleShown=session+'|'+first;
   return {segments:[{id:'sample',run_id:'sample',boundary_item_id:first,first_seq:1,last_seq:SAMPLE_EVENTS.length,
-    closed:true,latest:false,last_of_run:true,counts:{tools:4,updates:3,responses:0,modes:0,compactions:1}}],cursor:0};
+    closed:true,latest:false,last_of_run:true,counts:{tools:14,updates:3,responses:1,modes:1,compactions:1}}],cursor:0};
 }
 // Own session-scoped chat elements and a separately authorized private activity view.
 // Group summaries (counts, flags) load only for drawn messages; a group's events load only

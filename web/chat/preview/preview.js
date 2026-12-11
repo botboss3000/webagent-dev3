@@ -33,6 +33,8 @@ function transport(agentId, meta, panel = () => '') {
         if (url.includes('?') || url === '/sessions/' + PREVIEW_SESSION) return sampleSnapshot(panel(), previewAgent(agentId));
         return {};
       }
+      // Nothing is ever sent: a send shows the chat's own "Message not sent" panel.
+      if (method === 'POST' && /\/messages$/.test(url)) throw Object.assign(new Error('This is the message-not-sent panel: the sample chat sends nothing.'), { status: 503 });
       if (url === '/models/agents') return { agents: [{ id: previewAgent(agentId), name: meta?.name || 'Agent', avatar_color: meta?.avatar_color || '' }] };
       if (url.includes('/allowance')) return { limits: [] };
       return {};
@@ -76,6 +78,15 @@ async function draw() {
   const { host, mount, agentId, meta, docs } = state;
   await mountSample(host, mount, { agentId, meta, docs, panel: () => state?.panel || '' });
   if (state?.panel === 'signin') await showSignIn(meta);
+  if (state?.panel === 'send-error') {
+    // A typed message sent from the sample: the transport refuses it, so the chat shows its panel.
+    const input = host.querySelector('.composer-input');
+    if (input) {
+      input.value = 'This message could not be sent.';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      host.querySelector('.composer-btn-send')?.click();
+    }
+  }
   // Choosing a real session from the shelf or the session list ends the preview first.
   const open = host.openSession;
   host.openSession = async (item) => { await closePreview(); return host.openSession === open ? open(item) : host.openSession(item); };
