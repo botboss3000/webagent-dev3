@@ -2627,7 +2627,7 @@ class LiveFileRoutingTests(unittest.TestCase):
  def test_credential_shaped_change_is_refused_by_path_only(self):
   token="ghp_"+"A"*24
   plan=self.plan({"crates/modules/context/prompts/summary.md":"token = "+token})
-  self.assertIn("Possible credentials in changed files: crates/modules/context/prompts/summary.md",plan["refusal"])
+  self.assertIn("Possible credentials in changed files: crates/modules/context/prompts/summary.md line 1 (API key or token)",plan["refusal"])
   self.assertNotIn(token,json.dumps(plan))
   self.assertIsNone(self.plan({"crates/modules/context/prompts/summary.md":"new"})["refusal"])
  def test_broker_credential_scanner_matches_the_shared_samples(self):
@@ -2635,7 +2635,8 @@ class LiveFileRoutingTests(unittest.TestCase):
   samples=[(b"plain text",False),(b"-----BEGIN "+b"PRIVATE KEY-----",True),(b"token = ghp_"+b"A"*24,True),
            (b"https://user:"+b"hunter2abc@host.example",True),(b"https://u:p@example.test",False),
            (b'password = "fixture-password"',False),(b'api_key = "'+b"AbCdEfGh123456"+b'"',True),
-           (b"let secret_name = value();",False),(b"sk-1234567890abcdef",False),(b"AKIA"+b"B"*16,True),(b"sk-"+b"x"*20,True)]
+           (b"let secret_name = value();",False),(b"sk-1234567890abcdef",False),(b"AKIA"+b"B"*16,True),(b"sk-"+b"x"*20,True),
+           (b"| [ta"+b"sk"+b"-progress-and-closeout-notes](x.md) |",False),(b"[a"+b"sk"+b"-mode-approval-prompt](a.md)",False),(b"ta"+b"sk"+b"-status-without-verification",False),(b"use sk-"+b"x"*20,True)]
   for sample,expected in samples:
    with self.subTest(sample=sample[:12]):self.assertEqual(fixtures.host.release.possible_credentials(sample),expected)
  def test_unparseable_live_json_is_refused(self):

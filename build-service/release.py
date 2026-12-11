@@ -61,16 +61,36 @@ _DUMMY_CREDENTIALS = {
 _DUMMY_URLS = {b"https://u:p@example.test", b"https://user:password@example.invalid", b"https://user:password@deb.debian.org"}
 
 
+_KEY = re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})", re.I)
+_URL = re.compile(rb"""(?:https?|ssh)://[^\s/@:"\']+:[^\s/@"\']+@[^\s/"']+""", re.I)
+_ASSIGNMENT = re.compile(rb"""(?<![A-Za-z0-9_-])(?:api[_-]?key|access[_-]?token|password|secret)["']?\s*[:=]\s*(?:["']([A-Za-z0-9_./+!=-]{12,})["']|([A-Za-z0-9_./+!=-]{12,})(?=[\t ]*(?:\r?$|["'])))""", re.I | re.M)
+
+
+def credential_finding(data):
+    """The first credential-shaped match as (line, kind), or None. Key prefixes count only at a
+    word start, so a hyphenated label containing one mid-word passes; never returns matched bytes."""
+    data = re.sub(rb"sk-1234567890abcdef(?![A-Za-z0-9_-])", b"<public-redaction-fixture>", data)
+    found = []
+    match = _KEY.search(data)
+    if match:
+        found.append((match.start(), "private key" if match.group().startswith(b"-") else "API key or token"))
+    for match in _URL.finditer(data):
+        if match.group().lower() not in _DUMMY_URLS:
+            found.append((match.start(), "URL with a password"))
+            break
+    for match in _ASSIGNMENT.finditer(data):
+        if (match.group(1) or match.group(2)) not in _DUMMY_CREDENTIALS:
+            found.append((match.start(), "password or key assignment"))
+            break
+    if not found:
+        return None
+    start, kind = min(found)
+    return data.count(b"\n", 0, start) + 1, kind
+
+
 def possible_credentials(data):
     """True when bytes hold a private key, provider token, credential URL or credential-shaped literal."""
-    data = re.sub(rb"sk-1234567890abcdef(?![A-Za-z0-9_-])", b"<public-redaction-fixture>", data)
-    if re.search(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16}", data, re.I):
-        return True
-    for match in re.finditer(rb"""(?:https?|ssh)://[^\s/@:"\']+:[^\s/@"\']+@[^\s/"']+""", data, re.I):
-        if match.group().lower() not in _DUMMY_URLS:
-            return True
-    pattern = rb"""(?<![A-Za-z0-9_-])(?:api[_-]?key|access[_-]?token|password|secret)["']?\s*[:=]\s*(?:["']([A-Za-z0-9_./+!=-]{12,})["']|([A-Za-z0-9_./+!=-]{12,})(?=[\t ]*(?:\r?$|["'])))"""
-    return any((match.group(1) or match.group(2)) not in _DUMMY_CREDENTIALS for match in re.finditer(pattern, data, re.I | re.M))
+    return credential_finding(data) is not None
 
 
 def live_patterns(files):

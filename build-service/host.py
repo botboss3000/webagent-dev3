@@ -7071,16 +7071,16 @@ class Broker:
         broken=sorted(path for path in live_changed if path.endswith(".json")and malformed(path))
         if broken:
             refusal="Live JSON file does not parse: "+broken[0].removeprefix("v3/")
-        leaked=sorted(path for path in all_changed if path in files and release.possible_credentials(files[path][1]))
+        leaked=sorted((path,found)for path in all_changed if path in files for found in [release.credential_finding(files[path][1])]if found)
         if not host_only and broker_paths and set(current_changed)<=self.host_source_scope()[1]:
             # A build_deploy would rebuild unchanged app images and still not install the broker.
             refusal=("Broker-only change is not installed: build_deploy would rebuild app images and leave the old broker running. "
                      +("Install this task tree while idle (lifecycle.py install --install-tree <task tree hash>), then finish again to publish as host_service_deploy."
                        if trusted.get("local_caller")else"Request host_admin broker_install with this task_id and the tree_hash that status and preflight return; once it is installed, finish again to publish it as host_service_deploy."))
         if leaked:
-            # Paths only: matched bytes never enter receipts or replies.
-            refusal=("Possible credentials in changed files: "+", ".join(p.removeprefix("v3/")for p in leaked[:20])
-                     +". Remove them; for a test fixture keep the value but avoid a credential-shaped literal (for example Rust concat!).")
+            # Path, line and kind of match; matched bytes never enter receipts or replies.
+            refusal=("Possible credentials in changed files: "+", ".join(f"{p.removeprefix('v3/')} line {line} ({kind})"for p,(line,kind)in leaked[:20])
+                     +". Remove them; for a test fixture keep the value but avoid a credential-shaped literal (for example Rust concat!). Key prefixes (sk-, ghp_, AKIA) count only at the start of a word.")
         return {"operation":operation,"changed_paths":sorted(all_changed),"ui_only":ui_only,"plugin_only":plugin_only,"index_only":False,"host_only":host_only,
                 "refusal":refusal,"broker_install_required":bool(broker_paths)and not host_only and not host_split,"shared_ui_paths":shared_ui}
 

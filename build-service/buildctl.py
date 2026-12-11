@@ -639,11 +639,13 @@ def export(task_id, stream, request=call):
 
 
 def credential_findings(paths, root):
-    """Run the broker's credential guard over changed files; returns the flagged paths only."""
+    """Run the broker's credential guard over changed files; returns each flagged path with its
+    first matching line and kind, never the matched bytes."""
     spec = importlib.util.spec_from_file_location("build_client_release", Path(__file__).with_name("release.py"))
     release = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(release)
-    return [p for p in paths if (root / p).is_file() and release.possible_credentials((root / p).read_bytes())]
+    found = ((p, release.credential_finding((root / p).read_bytes())) for p in paths if (root / p).is_file())
+    return [f"{p} line {hit[0]} ({hit[1]})" for p, hit in found if hit]
 
 
 def make_patch(task_id, folder, request=call, run=subprocess.run):
