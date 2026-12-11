@@ -310,9 +310,13 @@ Each group takes `tone.shift` (−0.3–0.3), `color`, `ink`, `shape` and `font`
   keys are refused, numbers are range-checked, colours use the exact colour grammar (a single literal
   needs a `{light, dark}` pair), fonts come from the font list.
 
+Settings rows: `web.appearance.*` in `config/web/chat-ui.settings.json` (base, accent, border
+shift, panel radius/elevation/blur/alpha, inner scale, font, font size, hover shift, active accent,
+and a `_shift` and `_color` row per group); shape rows take any layer, the rest `common` only.
+Whole looks `soft_panels` and `ocean` in `config/web/looks.json` are written in this shape.
+
 Not built yet: the chat configurator still edits the per-component `surface` blocks (its redesign
-around these groups is deferred), settings-catalog rows for the appearance keys, and
-`config/web/looks.json` presets in this shape.
+around these groups is deferred).
 
 ## Chips above the composer
 

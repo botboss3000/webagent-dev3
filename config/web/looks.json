@@ -208,6 +208,8 @@
           }
         }
       }
-    }
+    },
+    {"id": "soft_panels", "label": "Soft panels", "description": "Rounder, lightly lifted panels and popovers with a gently shaded message box.", "examples": ["make the chat softer", "rounder panels everywhere"], "patch": {"appearance": {"common": {"appearance": {"theme": {"border_shift": 0.06, "shape": {"radius_px": 20, "elevation": 2}}, "misc": {"tone": {"shift": 0.04}}, "composer": {"tone": {"shift": 0.06}}}}}}},
+    {"id": "ocean", "label": "Ocean", "description": "Cool blue base with blue user bubbles and an ocean accent.", "examples": ["make the chat ocean blue", "a blue look"], "patch": {"appearance": {"common": {"appearance": {"theme": {"base": {"light": "#eef4fb", "dark": "#16202c"}, "accent": {"light": "#1d6fd8", "dark": "#5aa2f0"}}, "misc": {"tone": {"shift": 0.04}}, "composer": {"tone": {"shift": 0.06}}, "messages": {"user": {"color": {"light": "#d6e6fa", "dark": "#1f3a5c"}}}}}}}}
   ]
 }

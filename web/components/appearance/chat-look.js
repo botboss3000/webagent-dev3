@@ -32,7 +32,7 @@ const SEND = '.composer-btn-send';
 const BUBBLES = { agent: '.bubble-agent', user: '.bubble-user' };
 const MISC = ['.popover', '.chat-action', '.sub-chip-menu', '.session-dropdown-menu', '.chat-activity-panel',
   '.chat-activity-bar', '.chat-zoom-chip', '.message-full-view', '.message-confirm', '.v3-shared-chat-panel',
-  '.notice-card', '.confirm-panel', '#chat-sub-header .sub-chip'].join(',');
+  '.notice-card', '.wa-confirm-panel', '#chat-sub-header .sub-chip'].join(',');
 const ACTIVE = '[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"]';
 
 // Every property this module writes, so a later apply (or a portal copy) can clear and copy them.

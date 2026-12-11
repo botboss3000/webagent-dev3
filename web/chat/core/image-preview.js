@@ -124,7 +124,7 @@ export function openChatImageGallery(items, startIndex = 0, returnFocus = null) 
 
   const stage = document.createElement('div');
   stage.className = 'chat-image-preview-stage';
-  stage.style.cssText = 'position:relative;display:flex;align-items:center;justify-content:center;max-width:100%;max-height:calc(100dvh - 120px);overflow:hidden;border:1px solid rgba(255,255,255,.16);border-radius:12px;background:#111;box-shadow:0 18px 60px rgba(0,0,0,.45);touch-action:none;cursor:zoom-in;-webkit-tap-highlight-color:transparent;';
+  stage.style.cssText = 'position:relative;display:flex;align-items:center;justify-content:center;max-width:100%;max-height:calc(100dvh - 120px);overflow:hidden;border:1px solid rgba(255,255,255,.16);border-radius:var(--ap-misc-radius,12px);background:#111;box-shadow:0 18px 60px rgba(0,0,0,.45);touch-action:none;cursor:zoom-in;-webkit-tap-highlight-color:transparent;';
 
   const image = document.createElement('img');
   image.decoding = 'async';

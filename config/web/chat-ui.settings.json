@@ -1767,6 +1767,8 @@
         "soft",
         "high_contrast",
         "night",
+        "soft_panels",
+        "ocean",
         "default"
       ],
       "whole_document": true,
@@ -2089,6 +2091,599 @@
       "min": 0,
       "max": 60,
       "unit": "%"
+    },
+    {
+      "id": "web.appearance.base",
+      "description": "Base colour of the whole chat look, for light and dark themes: every group (composer, controls, panels, bubbles) shifts lighter or darker from it unless it has its own colour.",
+      "type": "colour",
+      "pointer": "/components/appearance/{layer}/appearance/theme/base",
+      "overlay_pointer": "/appearance/{layer}/appearance/theme/base",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "make the chat look blue",
+        "base colour slate in dark mode",
+        "theme everything around navy"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.appearance.accent",
+      "description": "Accent colour of the chat (send button, active controls, focus), for light and dark themes.",
+      "type": "colour",
+      "pointer": "/components/appearance/{layer}/appearance/theme/accent",
+      "overlay_pointer": "/appearance/{layer}/appearance/theme/accent",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "make the accent purple",
+        "use orange for highlights"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.appearance.border_shift",
+      "description": "How much darker or lighter panel borders are than their fill (0 to 0.3).",
+      "type": "number",
+      "pointer": "/components/appearance/{layer}/appearance/theme/border_shift",
+      "overlay_pointer": "/appearance/{layer}/appearance/theme/border_shift",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "stronger panel borders",
+        "subtler edges on the panels"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator",
+      "min": 0,
+      "max": 0.3
+    },
+    {
+      "id": "web.appearance.panel_radius",
+      "description": "Corner radius of every panel, popover, notification and card in the chat, in pixels (0 to 64). Rows and buttons inside follow it.",
+      "type": "number",
+      "pointer": "/components/appearance/{layer}/appearance/theme/shape/radius_px",
+      "overlay_pointer": "/appearance/{layer}/appearance/theme/shape/radius_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "rounder panels",
+        "square popovers",
+        "panels with 20px corners"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "misc"
+      ],
+      "bounds": "validator",
+      "min": 0,
+      "max": 64,
+      "unit": "px"
+    },
+    {
+      "id": "web.appearance.panel_elevation",
+      "description": "Shadow depth of panels and popovers (0 flat to 4 deep).",
+      "type": "integer",
+      "pointer": "/components/appearance/{layer}/appearance/theme/shape/elevation",
+      "overlay_pointer": "/appearance/{layer}/appearance/theme/shape/elevation",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "flatter panels",
+        "more shadow on popovers"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "misc"
+      ],
+      "bounds": "validator",
+      "min": 0,
+      "max": 4
+    },
+    {
+      "id": "web.appearance.panel_blur",
+      "description": "Background blur behind panels in pixels (0 to 64); needs a see-through fill.",
+      "type": "number",
+      "pointer": "/components/appearance/{layer}/appearance/theme/shape/blur_px",
+      "overlay_pointer": "/appearance/{layer}/appearance/theme/shape/blur_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "frost the panels",
+        "more blur behind popovers"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "misc"
+      ],
+      "bounds": "validator",
+      "min": 0,
+      "max": 64,
+      "unit": "px"
+    },
+    {
+      "id": "web.appearance.panel_alpha",
+      "description": "How see-through panel fills are: 0 invisible, 1 solid.",
+      "type": "number",
+      "pointer": "/components/appearance/{layer}/appearance/theme/shape/fill_alpha",
+      "overlay_pointer": "/appearance/{layer}/appearance/theme/shape/fill_alpha",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "make panels see through",
+        "solid popovers"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "misc"
+      ],
+      "bounds": "validator",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "id": "web.appearance.inner_scale",
+      "description": "Inner corner rule inside panels: empty keeps corners parallel to the panel; a number 0 to 1 makes inner corners that fraction of the panel radius.",
+      "type": "number",
+      "pointer": "/components/appearance/{layer}/appearance/theme/shape/inner_scale",
+      "overlay_pointer": "/appearance/{layer}/appearance/theme/shape/inner_scale",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "smaller corners on rows inside panels"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "misc"
+      ],
+      "bounds": "validator",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "id": "web.appearance.font",
+      "description": "Font family for the whole chat look.",
+      "type": "enum",
+      "pointer": "/components/appearance/{layer}/appearance/theme/font/family",
+      "overlay_pointer": "/appearance/{layer}/appearance/theme/font/family",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "use a rounded font for the chat"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator",
+      "enum": [
+        "system",
+        "inter",
+        "serif",
+        "rounded",
+        "mono"
+      ]
+    },
+    {
+      "id": "web.appearance.font_size",
+      "description": "Base text size of the chat in pixels (8 to 40).",
+      "type": "number",
+      "pointer": "/components/appearance/{layer}/appearance/theme/font/size_px",
+      "overlay_pointer": "/appearance/{layer}/appearance/theme/font/size_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "bigger chat text",
+        "chat text 15px"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator",
+      "min": 8,
+      "max": 40,
+      "unit": "px"
+    },
+    {
+      "id": "web.appearance.hover_shift",
+      "description": "How much a control lightens or darkens on hover (-0.3 to 0.3).",
+      "type": "number",
+      "pointer": "/components/appearance/{layer}/appearance/theme/states/hover/shift",
+      "overlay_pointer": "/appearance/{layer}/appearance/theme/states/hover/shift",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "stronger hover on buttons"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator",
+      "min": -0.3,
+      "max": 0.3
+    },
+    {
+      "id": "web.appearance.active_accent",
+      "description": "How strongly selected or switched-on controls take the accent colour (0 to 1).",
+      "type": "number",
+      "pointer": "/components/appearance/{layer}/appearance/theme/states/active/accent_mix",
+      "overlay_pointer": "/appearance/{layer}/appearance/theme/states/active/accent_mix",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "make selected options more colourful"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "theme"
+      ],
+      "bounds": "validator",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "id": "web.appearance.composer_shift",
+      "description": "Lighter or darker step for the message box at the bottom of the chat, relative to the base colour (-0.3 to 0.3; positive stands further off the page in either theme).",
+      "type": "number",
+      "pointer": "/components/appearance/{layer}/appearance/composer/tone/shift",
+      "overlay_pointer": "/appearance/{layer}/appearance/composer/tone/shift",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "darker message box",
+        "lighter composer"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "bounds": "validator",
+      "min": -0.3,
+      "max": 0.3
+    },
+    {
+      "id": "web.appearance.composer_color",
+      "description": "Own colour for the message box at the bottom of the chat, for light and dark themes, instead of the base colour.",
+      "type": "colour",
+      "pointer": "/components/appearance/{layer}/appearance/composer/color",
+      "overlay_pointer": "/appearance/{layer}/appearance/composer/color",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "make the message box at the bottom of the chat blue"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.appearance.composer_controls_shift",
+      "description": "Lighter or darker step for the buttons inside the message box, relative to the base colour (-0.3 to 0.3; positive stands further off the page in either theme).",
+      "type": "number",
+      "pointer": "/components/appearance/{layer}/appearance/composer_controls/tone/shift",
+      "overlay_pointer": "/appearance/{layer}/appearance/composer_controls/tone/shift",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "lighter send bar buttons"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "bounds": "validator",
+      "min": -0.3,
+      "max": 0.3
+    },
+    {
+      "id": "web.appearance.composer_controls_color",
+      "description": "Own colour for the buttons inside the message box, for light and dark themes, instead of the base colour.",
+      "type": "colour",
+      "pointer": "/components/appearance/{layer}/appearance/composer_controls/color",
+      "overlay_pointer": "/appearance/{layer}/appearance/composer_controls/color",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "make the buttons inside the message box blue"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "composer"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.appearance.misc_shift",
+      "description": "Lighter or darker step for every panel, popover, notification, header frame and card, relative to the base colour (-0.3 to 0.3; positive stands further off the page in either theme).",
+      "type": "number",
+      "pointer": "/components/appearance/{layer}/appearance/misc/tone/shift",
+      "overlay_pointer": "/appearance/{layer}/appearance/misc/tone/shift",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "lighter panels",
+        "darker popovers"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "misc"
+      ],
+      "bounds": "validator",
+      "min": -0.3,
+      "max": 0.3
+    },
+    {
+      "id": "web.appearance.misc_color",
+      "description": "Own colour for every panel, popover, notification, header frame and card, for light and dark themes, instead of the base colour.",
+      "type": "colour",
+      "pointer": "/components/appearance/{layer}/appearance/misc/color",
+      "overlay_pointer": "/appearance/{layer}/appearance/misc/color",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "make every panel, popover, notification, header frame and card blue"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "misc"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.appearance.messages_agent_shift",
+      "description": "Lighter or darker step for the agent's message bubbles, relative to the base colour (-0.3 to 0.3; positive stands further off the page in either theme).",
+      "type": "number",
+      "pointer": "/components/appearance/{layer}/appearance/messages/agent/tone/shift",
+      "overlay_pointer": "/appearance/{layer}/appearance/messages/agent/tone/shift",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "tint the agent's replies"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "messages"
+      ],
+      "bounds": "validator",
+      "min": -0.3,
+      "max": 0.3
+    },
+    {
+      "id": "web.appearance.messages_agent_color",
+      "description": "Own colour for the agent's message bubbles, for light and dark themes, instead of the base colour.",
+      "type": "colour",
+      "pointer": "/components/appearance/{layer}/appearance/messages/agent/color",
+      "overlay_pointer": "/appearance/{layer}/appearance/messages/agent/color",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "make the agent's message bubbles blue"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "messages"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.appearance.messages_user_shift",
+      "description": "Lighter or darker step for your own message bubbles, relative to the base colour (-0.3 to 0.3; positive stands further off the page in either theme).",
+      "type": "number",
+      "pointer": "/components/appearance/{layer}/appearance/messages/user/tone/shift",
+      "overlay_pointer": "/appearance/{layer}/appearance/messages/user/tone/shift",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "darker user bubbles"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "messages"
+      ],
+      "bounds": "validator",
+      "min": -0.3,
+      "max": 0.3
+    },
+    {
+      "id": "web.appearance.messages_user_color",
+      "description": "Own colour for your own message bubbles, for light and dark themes, instead of the base colour.",
+      "type": "colour",
+      "pointer": "/components/appearance/{layer}/appearance/messages/user/color",
+      "overlay_pointer": "/appearance/{layer}/appearance/messages/user/color",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common"
+        ]
+      },
+      "examples": [
+        "make your own message bubbles blue"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "messages"
+      ],
+      "bounds": "validator"
     }
   ]
 }
