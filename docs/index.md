@@ -54,7 +54,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/diagnostics-background-issues.md](diagnostics-background-issues.md) | Background-issue capture design (plus function inventory) | design | 2026-11-24 |
 | [docs/diagnostics-parity.md](diagnostics-parity.md) | Diagnostics parity roadmap | roadmap | 2026-10-18 |
 | [docs/outbound-notifications.md](outbound-notifications.md) | Outbound notifications contract, including per-session callbacks | contract | 2026-12-02 |
-| [docs/main-chat-main-notes.md](main-chat-main-notes.md) | Main chat / main notes settings | spec | 2026-12-05 |
+| [docs/main-chat-main-notes.md](main-chat-main-notes.md) | Main chat / main notes settings, one per user per agent | spec | 2026-12-11 |
 | [docs/removable-modules.md](removable-modules.md) | Removable module lifecycle | product | 2026-10-18 |
 | [docs/code-tour.md](code-tour.md) | Plain-language architecture tour | living | 2026-12-10 |
 | [docs/improvements/README.md](improvements/README.md) | Handoff specs for open improvements (deferred features, broker reporting, browser control friction, broker and UI test friction, stale task base and closed gallery, broker install and refusal hints, phone view swipe, composer fade workflow and test coverage, broker claim force-release recovery, the phone drawer close timing and a dropped back press during a subpage transition, the per-session context ring design, the request_site `_action` mismatch, the file_read result budget and the task_list_write empty field) and the archive of done ones | working specs | 2026-12-11 |

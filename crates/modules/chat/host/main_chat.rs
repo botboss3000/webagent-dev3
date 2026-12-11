@@ -205,9 +205,83 @@ async fn agent_scope(
             "Agent access unavailable".into(),
         ));
     }
+    // A manager works on the owner's notes, which also hold the agent's Main Chat settings;
+    // every other user has their own notes and Main Chat with the agent.
     let mut scoped = app.clone();
-    scoped.store = app.store.for_agent(id).await?.main_chat_owner().await?;
+    let agent = app.store.for_agent(id).await?;
+    scoped.store = if rights["can_manage"] == true {
+        agent.main_chat_owner().await?
+    } else {
+        agent.for_user(actor).await?
+    };
     Ok((scoped, rights))
+}
+/// Open the caller's own Main Chat with agent `id`, creating it the first time: one per user
+/// per agent, for app users and widget visitors alike, while the agent's Main Notes ability
+/// and settings are on. Returns `{session_id}` (null while Main Notes is off).
+pub(crate) async fn agent_open(Extension(app): Extension<App>, Path(id): Path<String>) -> Api {
+    let user = app.store.current_user_id().to_owned();
+    let agent = app.store.for_agent(&id).await?;
+    if !agent.live_access(&user, &id).await?.admitted() {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Agent access unavailable".into(),
+        ));
+    }
+    if !ability_on(&app.store, &id).await? {
+        return Ok(Json(json!({"session_id":null})));
+    }
+    let mut scoped = app.clone();
+    scoped.store = agent;
+    let _guard = app.gate.lock().await;
+    let mut state = scoped.store.main_chat_state().await?;
+    resolve_chat_session(&mut state, &scoped.store).await?;
+    if state["settings"]["enabled"] != true {
+        return Ok(Json(json!({"session_id":null})));
+    }
+    if let Some(sid) = state["session_id"].as_str() {
+        return Ok(Json(json!({"session_id":sid})));
+    }
+    let mut prepared = crate::api::chat_sessions::prepare_session_id(
+        &scoped,
+        &json!({"title":state["settings"]["chat_name"],"agent_id":id}),
+        None,
+    )
+    .await?;
+    let sid = prepared.result["id"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| bad("Main Chat unavailable"))?;
+    prepared.docs[0].1["main_chat"] = json!(true);
+    prepared.docs[0].1["main_chat_agent_id"] = json!(id);
+    let mut extra = prepared.docs;
+    extra.push((
+        key("session_ability_state", &sid),
+        json!({"revision":0,"active":["automation"],"suppressed":[]}),
+    ));
+    let expected = state["revision"].as_u64().unwrap_or(0);
+    let request = uuid::Uuid::new_v4().to_string();
+    let result = scoped
+        .store
+        .main_chat_change(
+            expected,
+            &request,
+            &digest(&json!(["open", sid])),
+            extra,
+            |state| {
+                state["session_id"] = json!(sid);
+                Ok(json!({"session_id":sid}))
+            },
+        )
+        .await
+        .map_err(error)?;
+    scoped
+        .store
+        .register_shared_session(&user, &sid, &id)
+        .await?;
+    scoped.store.index_main_chat_user(&id).await?;
+    wake::notify(&scoped).await;
+    Ok(Json(json!({"session_id":result["session_id"]})))
 }
 pub(crate) async fn agent_read(
     Extension(app): Extension<App>,
@@ -239,7 +313,7 @@ pub(crate) async fn agent_write(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> Api {
-    let (app, _) = agent_scope(&app, &identity, &id, true).await?;
+    let (app, _) = agent_scope(&app, &identity, &id, false).await?;
     write_api(Extension(app), Json(body)).await
 }
 pub(crate) async fn agent_decide(
@@ -248,7 +322,7 @@ pub(crate) async fn agent_decide(
     Path((agent, id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Api {
-    let (app, _) = agent_scope(&app, &identity, &agent, true).await?;
+    let (app, _) = agent_scope(&app, &identity, &agent, false).await?;
     decide_api(Extension(app), Path(id), Json(body)).await
 }
 /// Deletes one Main Notes topic; managers only, revision- and request-checked like writes.
@@ -644,7 +718,8 @@ mod tests {
             .for_user(other["user_id"].as_str().unwrap())
             .await
             .unwrap();
-        assert_eq!(other.main_chat_state().await.unwrap()["notes_version"], 2);
+        // Another account has its own notes with this agent, not the owner's.
+        assert_eq!(other.main_chat_state().await.unwrap()["notes_version"], 0);
         let restored = Store::open(root.path()).await.unwrap();
         assert_eq!(
             restored.main_chat_state().await.unwrap()["notes_version"],
@@ -722,6 +797,100 @@ mod api_tests {
         json!({"expected_revision":revision,"expected_session_revision":session_revision,"request_id":request,
             "settings":{"enabled":enabled,"chat_name":"Coordinator","notes_name":"Agent Notes","write_mode":"new_topics"},
             "skill_overrides":{"contribute":"Contribute sentinel","review":"Review sentinel"}})
+    }
+    #[tokio::test]
+    async fn each_user_has_their_own_main_chat_and_notes_under_the_agents_settings() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        enable_ability_for_test(&app.store, "shared_default").await;
+        // The owner turns Main Chat on; their state holds the agent's settings.
+        let owner = configure_api(
+            Extension(app.clone()),
+            Json(config(0, Value::Null, "enable", true)),
+        )
+        .await
+        .unwrap()
+        .0;
+        let account = app
+            .store
+            .create_user_account("notes-member", "fixture-long-password-hash")
+            .await
+            .unwrap();
+        let member = account["user_id"].as_str().unwrap().to_owned();
+        app.store
+            .update_account_access(&member, 1, crate::access::AccountStatus::Active, "free")
+            .await
+            .unwrap();
+        app.store
+            .set_agent_membership(
+                &member,
+                "shared_default",
+                crate::access::Relationship::Member,
+                0,
+            )
+            .await
+            .unwrap();
+        let mut caller = app.clone();
+        caller.store = app.store.for_user(&member).await.unwrap();
+        let open = || agent_open(Extension(caller.clone()), Path("shared_default".into()));
+        let opened = open().await.unwrap().0;
+        let sid = opened["session_id"].as_str().unwrap().to_owned();
+        assert_ne!(json!(sid), owner["session_id"]);
+        // Opening again returns the same chat; it is the member's own, flagged Main Chat.
+        assert_eq!(open().await.unwrap().0["session_id"], json!(sid));
+        let session = caller.store.get(&key("session", &sid)).await.unwrap();
+        assert_eq!(session.unwrap()["main_chat"], true);
+        assert!(app
+            .store
+            .get(&key("session", &sid))
+            .await
+            .unwrap()
+            .is_none());
+        assert!(caller
+            .store
+            .main_chat_agent_ids()
+            .await
+            .unwrap()
+            .contains(&"shared_default".to_owned()));
+        // The member's notes follow the agent's settings but are their own.
+        let mut scoped = caller.clone();
+        scoped.store = caller.store.for_agent("shared_default").await.unwrap();
+        let state = scoped.store.main_chat_state().await.unwrap();
+        assert_eq!(state["settings"]["chat_name"], "Coordinator");
+        assert_eq!(state["session_id"], json!(sid));
+        let c = json!({"topic_id":"mine","title":"Mine","scope":"A member goal","entry":{"id":"step","text":"Ask about it","state":"open"}});
+        let _ = write_api(
+            Extension(scoped.clone()),
+            Json(json!({"expected_revision":state["revision"],"request_id":"member-note","contribution":c})),
+        )
+        .await
+        .unwrap();
+        let mine = scoped.store.main_chat_state().await.unwrap();
+        assert!(mine["topics"]["mine"].is_object(), "{mine}");
+        let owners = app.store.main_chat_state().await.unwrap();
+        assert!(owners["topics"].get("mine").is_none());
+        assert_eq!(owners["session_id"], owner["session_id"]);
+        // A member reading the agent's notes route sees their own notes.
+        let read = agent_read(
+            Extension(app.clone()),
+            Extension(json!({"_user_id":member})),
+            Path("shared_default".into()),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(read["session_id"], json!(sid));
+        // Main Notes off for the agent: nothing is opened.
+        let current = read_api(Extension(app.clone())).await.unwrap().0;
+        let mut off = current.clone();
+        off["settings"]["enabled"] = json!(false);
+        let _ = configure_api(
+            Extension(app.clone()),
+            Json(json!({"expected_revision":current["revision"],"expected_session_revision":current["session_metadata_revision"],
+                "request_id":"disable","settings":off["settings"],"skill_overrides":{},"confirm_deactivation":true})),
+        )
+        .await
+        .unwrap();
+        assert!(open().await.unwrap().0["session_id"].is_null());
     }
     #[tokio::test]
     async fn a_save_recreates_a_missing_main_chat_session() {

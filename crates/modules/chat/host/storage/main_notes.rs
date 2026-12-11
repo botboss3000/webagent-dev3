@@ -1,9 +1,73 @@
-//! Agent-owned encrypted Notes. A durable journal bridges agent state and user
-//! conversations; its owner-plane receipt makes interrupted transitions replayable.
+//! Encrypted Main Notes, one per user per agent, kept in the agent's database. A durable
+//! journal bridges agent state and the user's conversations; its user-plane receipt makes
+//! interrupted transitions replayable. The agent owner's notes keep the original keys
+//! (`main_chat`, ...); every other user's carry their id. Settings (on/off, names, write
+//! mode, context size, guidance overrides) are the agent's: they live in the owner's state and
+//! every other user reads them from there.
 use super::*;
+/// The owner's notes, journal and emitted-version keys.
 const KEY: &str = "main_chat";
 const PENDING: &str = "main_chat_pending";
+const EMITTED: &str = "main_notes_emitted";
+/// One user's Main Notes keys in the agent's database.
+struct NotesKeys {
+    state: String,
+    pending: String,
+    emitted: String,
+    /// The user owns the agent (their state also holds the agent's settings).
+    owner: bool,
+}
+/// The plain (user, agent) index of non-owners' Main Chats in `app.db`; idempotent.
+async fn main_chat_users_schema(pool: &sqlx::SqlitePool) -> Result<()> {
+    sqlx::query("CREATE TABLE IF NOT EXISTS main_chat_users(user_id TEXT NOT NULL,agent_id TEXT NOT NULL,PRIMARY KEY(user_id,agent_id)) WITHOUT ROWID")
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+/// Agent settings every user's notes follow: copied from the owner's state on each read.
+const AGENT_FIELDS: [&str; 2] = ["settings", "skill_overrides"];
 impl Store {
+    /// This user's notes keys for the bound agent (one indexed read of the agent's owner).
+    async fn notes_keys(&self) -> Result<NotesKeys> {
+        let owner: String = sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+            .bind(&self.agent_id)
+            .fetch_one(&self.app_pool)
+            .await?;
+        Ok(if owner == self.user_id {
+            NotesKeys {
+                state: KEY.into(),
+                pending: PENDING.into(),
+                emitted: EMITTED.into(),
+                owner: true,
+            }
+        } else {
+            NotesKeys {
+                state: format!("{KEY}:user:{}", self.user_id),
+                pending: format!("{PENDING}:user:{}", self.user_id),
+                emitted: format!("{EMITTED}:user:{}", self.user_id),
+                owner: false,
+            }
+        })
+    }
+    /// Give a non-owner's `state` the agent's settings from the owner's state (defaults when
+    /// the owner has none yet).
+    async fn agent_settings_into(&self, keys: &NotesKeys, state: &mut Value) -> Result<()> {
+        if keys.owner {
+            return Ok(());
+        }
+        let owner = self
+            .main_chat_raw(KEY)
+            .await?
+            .unwrap_or_else(crate::main_chat::empty);
+        for field in AGENT_FIELDS {
+            state[field] = owner[field].clone();
+        }
+        Ok(())
+    }
+    /// The calling user's own store: where their Main Chat session and receipts live.
+    async fn main_chat_user(&self) -> Result<Self> {
+        self.for_user(&self.user_id).await
+    }
     async fn main_chat_raw(&self, key: &str) -> Result<Option<Value>> {
         let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
             .bind(key)
@@ -18,13 +82,28 @@ impl Store {
             .await?;
         self.for_user(&owner).await
     }
+    /// The agents whose Main Notes this user has: the ones they own and the ones they opened
+    /// a Main Chat with (`main_chat_users`).
     pub(crate) async fn main_chat_agent_ids(&self) -> Result<Vec<String>> {
-        Ok(
-            sqlx::query_scalar("SELECT id FROM agent_directory WHERE owner_id=? ORDER BY id")
-                .bind(&self.user_id)
-                .fetch_all(&self.app_pool)
-                .await?,
+        main_chat_users_schema(&self.app_pool).await?;
+        Ok(sqlx::query_scalar(
+            "SELECT id FROM agent_directory WHERE owner_id=?1
+             UNION SELECT agent_id FROM main_chat_users WHERE user_id=?1 ORDER BY 1",
         )
+        .bind(&self.user_id)
+        .fetch_all(&self.app_pool)
+        .await?)
+    }
+    /// Record that this user has a Main Chat with `agent` (ids only), so the notes review
+    /// visits it.
+    pub(crate) async fn index_main_chat_user(&self, agent: &str) -> Result<()> {
+        main_chat_users_schema(&self.app_pool).await?;
+        sqlx::query("INSERT OR IGNORE INTO main_chat_users(user_id,agent_id) VALUES(?,?)")
+            .bind(&self.user_id)
+            .bind(agent)
+            .execute(&self.app_pool)
+            .await?;
+        Ok(())
     }
     // Journal recovery has independent SQL transactions. Keep its future on
     // the heap rather than growing every model/context caller's async frame.
@@ -33,13 +112,15 @@ impl Store {
         // high-water mark in one statement (one committed snapshot) instead of three or four.
         // When no journal is pending and no notes wait to be emitted, that snapshot is the
         // answer; otherwise recovery and emission run exactly as before.
+        let keys = self.notes_keys().await?;
         let (pending, state, emitted): (i64, Option<Vec<u8>>, Option<Vec<u8>>) = sqlx::query_as(
             "SELECT EXISTS(SELECT 1 FROM docs WHERE key=?1),
                 (SELECT value FROM docs WHERE key=?2),
-                (SELECT value FROM docs WHERE key='main_notes_emitted')",
+                (SELECT value FROM docs WHERE key=?3)",
         )
-        .bind(PENDING)
-        .bind(KEY)
+        .bind(&keys.pending)
+        .bind(&keys.state)
+        .bind(&keys.emitted)
         .fetch_one(&self.agent_pool)
         .await?;
         if pending == 0 {
@@ -58,42 +139,45 @@ impl Store {
             if quiet {
                 let mut state = state.unwrap_or_else(crate::main_chat::empty);
                 state["agent_id"] = json!(self.agent_id);
+                self.agent_settings_into(&keys, &mut state).await?;
                 return Ok(state);
             }
         }
         Box::pin(self.reconcile_main_chat()).await?;
         let mut state = self
-            .main_chat_raw(KEY)
+            .main_chat_raw(&keys.state)
             .await?
             .unwrap_or_else(crate::main_chat::empty);
         state["agent_id"] = json!(self.agent_id);
+        self.agent_settings_into(&keys, &mut state).await?;
         Ok(state)
     }
     async fn reconcile_main_chat(&self) -> Result<()> {
+        let keys = self.notes_keys().await?;
         // Almost every call finds no pending journal: check with a plain read first, so a
         // model call does not take the agent database's write lock for nothing (staging new
         // notes notifications writes only when there are some). A transition not yet
         // committed stays invisible either way; its writer finishes it.
         let pending: Option<i64> = sqlx::query_scalar("SELECT 1 FROM docs WHERE key=? LIMIT 1")
-            .bind(PENDING)
+            .bind(&keys.pending)
             .fetch_optional(&self.agent_pool)
             .await?;
         if pending.is_none() {
-            return self.emit_main_notes().await;
+            return self.emit_main_notes(&keys).await;
         }
         let mut agent_tx = self.agent_pool.begin().await?;
         sqlx::query("UPDATE docs SET key=key WHERE key IN (?,?)")
-            .bind(KEY)
-            .bind(PENDING)
+            .bind(&keys.state)
+            .bind(&keys.pending)
             .execute(&mut *agent_tx)
             .await?;
         let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
-            .bind(PENDING)
+            .bind(&keys.pending)
             .fetch_optional(&mut *agent_tx)
             .await?;
         if let Some(raw) = raw {
             let pending = self.unseal(&raw)?;
-            let owner = self.main_chat_owner().await?;
+            let owner = self.main_chat_user().await?;
             let request = pending["request"]
                 .as_str()
                 .ok_or_else(|| anyhow!("Invalid Main Chat journal"))?;
@@ -143,7 +227,7 @@ impl Store {
                     {
                         tx.rollback().await?;
                         sqlx::query("DELETE FROM docs WHERE key=?")
-                            .bind(PENDING)
+                            .bind(&keys.pending)
                             .execute(&mut *agent_tx)
                             .await?;
                         agent_tx.commit().await?;
@@ -209,31 +293,31 @@ impl Store {
                     .register_shared_session(owner.current_user_id(), sid, &self.agent_id)
                     .await?;
             }
-            sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(KEY).bind(self.seal(&pending["state"])?).execute(&mut *agent_tx).await?;
+            sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(&keys.state).bind(self.seal(&pending["state"])?).execute(&mut *agent_tx).await?;
             sqlx::query("DELETE FROM docs WHERE key=?")
-                .bind(PENDING)
+                .bind(&keys.pending)
                 .execute(&mut *agent_tx)
                 .await?;
         }
         agent_tx.commit().await?;
-        self.emit_main_notes().await
+        self.emit_main_notes(&keys).await
     }
     /// The committed change log is the durable outbox. Notification staging dedups
     /// by agent/version; a crash before delivery remains recoverable on the next read.
-    async fn emit_main_notes(&self) -> Result<()> {
-        let Some(state) = self.main_chat_raw(KEY).await? else {
+    async fn emit_main_notes(&self, keys: &NotesKeys) -> Result<()> {
+        let Some(state) = self.main_chat_raw(&keys.state).await? else {
             return Ok(());
         };
         let version = state["notes_version"].as_u64().unwrap_or(0);
         let through = self
-            .main_chat_raw("main_notes_emitted")
+            .main_chat_raw(&keys.emitted)
             .await?
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
         if version <= through {
             return Ok(());
         }
-        let owner = self.main_chat_owner().await?;
+        let owner = self.main_chat_user().await?;
         let sid = state["session_id"].as_str().unwrap_or("");
         let last = version.min(through.saturating_add(128));
         let mut tx = owner.pool.begin().await?;
@@ -251,19 +335,20 @@ impl Store {
         }
         tx.commit().await?;
         let mut tx = self.agent_pool.begin().await?;
-        sqlx::query("UPDATE docs SET key=key WHERE key='main_notes_emitted'")
+        sqlx::query("UPDATE docs SET key=key WHERE key=?")
+            .bind(&keys.emitted)
             .execute(&mut *tx)
             .await?;
-        let raw: Option<Vec<u8>> =
-            sqlx::query_scalar("SELECT value FROM docs WHERE key='main_notes_emitted'")
-                .fetch_optional(&mut *tx)
-                .await?;
+        let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+            .bind(&keys.emitted)
+            .fetch_optional(&mut *tx)
+            .await?;
         let before = raw
             .map(|v| self.unseal(&v))
             .transpose()?
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
-        sqlx::query("INSERT INTO docs(key,value) VALUES('main_notes_emitted',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(self.seal(&json!(last.max(before)))?).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(&keys.emitted).bind(self.seal(&json!(last.max(before)))?).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -279,14 +364,15 @@ impl Store {
         F: FnOnce(&mut Value) -> Result<Value>,
     {
         Box::pin(self.reconcile_main_chat()).await?;
+        let keys = self.notes_keys().await?;
         let mut tx = self.agent_pool.begin().await?;
         sqlx::query("UPDATE docs SET key=key WHERE key IN (?,?)")
-            .bind(KEY)
-            .bind(PENDING)
+            .bind(&keys.state)
+            .bind(&keys.pending)
             .execute(&mut *tx)
             .await?;
         if sqlx::query_scalar::<_, i64>("SELECT count(*) FROM docs WHERE key=?")
-            .bind(PENDING)
+            .bind(&keys.pending)
             .fetch_one(&mut *tx)
             .await?
             > 0
@@ -296,7 +382,7 @@ impl Store {
             ));
         }
         let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
-            .bind(KEY)
+            .bind(&keys.state)
             .fetch_optional(&mut *tx)
             .await?;
         let mut state = raw
@@ -304,6 +390,9 @@ impl Store {
             .transpose()?
             .unwrap_or_else(crate::main_chat::empty);
         state["agent_id"] = json!(self.agent_id);
+        // A non-owner's change runs under the agent's current settings (write mode ...); the
+        // copy saved with their notes is only ever replaced on the next read.
+        self.agent_settings_into(&keys, &mut state).await?;
         if let Some(receipt) = state["receipts"].get(request) {
             if receipt["digest"] != fingerprint {
                 return Err(anyhow!("Request identifier reused"));
@@ -340,12 +429,12 @@ impl Store {
         if !extra.is_empty() || session_revision.is_some() && !previous.is_null() {
             let pending = json!({"request":request,"state":state,"extra":extra,"previous_session":if session_revision.is_some(){previous}else{Value::Null},"expected_session_revision":session_revision});
             sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
-                .bind(PENDING)
+                .bind(&keys.pending)
                 .bind(self.seal(&pending)?)
                 .execute(&mut *tx)
                 .await?;
         } else {
-            sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(KEY).bind(self.seal(&state)?).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(&keys.state).bind(self.seal(&state)?).execute(&mut *tx).await?;
         }
         tx.commit().await?;
         Box::pin(self.reconcile_main_chat()).await?;

@@ -372,6 +372,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/models/agents/{id}"),
     read("/api/v3/models/agents/{id}/identity"),
     read("/api/v3/models/agents/{id}/main-chat"),
+    none("/api/v3/models/agents/{id}/main-chat/open"),
     read("/api/v3/models/agents/{id}/main-notes"),
     read("/api/v3/models/agents/{id}/members"),
     none("/api/v3/models/agents/{id}/model-draft"),

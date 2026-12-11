@@ -964,6 +964,10 @@ pub(crate) fn router() -> Router<App> {
             get(crate::main_chat::agent_read).put(crate::main_chat::agent_configure),
         )
         .route(
+            "/models/agents/{id}/main-chat/open",
+            post(crate::main_chat::agent_open),
+        )
+        .route(
             "/models/agents/{id}/main-notes",
             get(crate::main_chat::agent_read).post(crate::main_chat::agent_write),
         )

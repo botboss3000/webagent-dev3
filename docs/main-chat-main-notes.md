@@ -5,6 +5,25 @@ user-scoped cross-session document stored independently of transcript compaction
 Both names are editable on Identity. The canonical session ID and protected
 session metadata establish identity; a display name never does.
 
+## One per user per agent (2026-12-11)
+
+Every user with access to an agent has their own Main Chat and Main Notes with it: the owner,
+members, and website widget visitors alike. The notes live in the agent's database under the
+owner's original keys (`main_chat`, `main_chat_pending`, `main_notes_emitted`) for the owner and
+under `main_chat:user:<user_id>` (and the matching journal and emitted keys) for everyone else
+(`storage/main_notes.rs` `notes_keys`); each user's Main Chat session and transition receipts live
+in that user's own database. The agent's settings (on/off, names, write mode, context size,
+reporting, schedule approval and guidance overrides) stay in the owner's state; every other
+user's state takes them from there on each read and change (`agent_settings_into`), so a
+manager's change applies to everyone. A non-owner's Main Chat is created the first time they
+open it: `POST /api/v3/models/agents/{id}/main-chat/open` returns `{session_id}` (null while
+the Main Notes ability or the agent's Main Chat is off) and records the pair in the plain
+`main_chat_users(user_id, agent_id)` index in `app.db`, which `main_chat_agent_ids` reads so the
+notes review visits that user's notes too. The agent's Main Chat and Main Notes routes give a
+manager the owner's notes (and the settings); everyone else reads and writes their own. Turning
+the agent's Main Chat off stops every user's notes guidance and stops opening new Main Chats;
+existing non-owner Main Chat sessions are kept, not archived.
+
 ## Settings and permissions
 
 On/off is the Main Notes ability (Abilities > Core, `abilities/Core/main_notes`), which
