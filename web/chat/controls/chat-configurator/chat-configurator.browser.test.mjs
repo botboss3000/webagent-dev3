@@ -43,6 +43,9 @@ try {
       window.fetch = async (url, init = {}) => {
         const target = String(url);
         if (target.startsWith('/api/v3/auth/me')) return json({ is_admin: isAdmin, csrf_token: 't' });
+        if (target.startsWith('/config/web/chat/chat-session.json')) return json({ configurator: { save_to_json: true } });
+        if (target === '/api/v3/sessions') { window.chats = (window.chats || 0) + 1; return json({ id: 'new-chat' }); }
+        if (target === '/api/v3/sessions/new-chat/messages') { window.prompt = JSON.parse(init.body).text; return json({ ok: true }); }
         if (target.startsWith('/api/v3/agents/a/chat-config/web')) {
           if (init.method === 'PATCH') {
             if (window.conflictNext) { window.conflictNext = false; return json({ error: 'revision moved' }, 409); }
@@ -97,6 +100,14 @@ try {
       host.querySelector('.cpp-save').click();
       await settle();
       out.misc = window.patches[1]?.patch;
+      const json = host.querySelector('.cpp-actions .cpp-option input');
+      if (json) {
+        json.checked = true;
+        lever('elevation', '1');
+        host.querySelector('.cpp-save').click();
+        await settle();
+        out.toJson = { status: host.querySelector('.chat-configurator-status').textContent, chats: window.chats, patches: window.patches.length, prompt: window.prompt, link: host.querySelector('.chat-configurator-status a')?.getAttribute('href') };
+      }
       return out;
     });
     assert.equal(result.label.includes('Chat configurator'), true);
@@ -114,6 +125,15 @@ try {
     assert.ok(result.chipPainted, 'Misc controls paints the chips above the composer');
     assert.equal(result.misc.chips.common.chips.surface.elevation, 3, 'Misc saves the chips surface');
     assert.deepEqual(Object.keys(result.misc.header.common.controls), ['sidebar']);
+    if (admin) {
+      assert.equal(result.toJson.chats, 1, 'Save to JSON starts one chat: ' + result.toJson.status);
+      assert.equal(result.toJson.patches, 2, 'Save to JSON leaves the agent overlay alone');
+      assert.equal(result.toJson.link, '/app?session_id=new-chat');
+      for (const location of ['chat-footer.json /common/surface', 'chat-footer.json /common/controls/send/surface', 'chat-header.json /common/controls/sidebar/surface', 'chat-footer.json /common/chips/surface']) {
+        assert.ok(result.toJson.prompt.includes(location), `the prompt names ${location}`);
+      }
+      assert.ok(result.toJson.prompt.includes('"elevation":1') && result.toJson.prompt.includes('build_work begin'));
+    }
     assert.deepEqual(errors, []);
     await page.close();
   }

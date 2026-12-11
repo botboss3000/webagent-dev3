@@ -4,13 +4,16 @@
 // The draft lives in memory only: a reload or Reset brings back the saved look. Save writes the
 // levers into the `common` layer of the agent's `web` overlay (PATCH /agents/{id}/chat-config/web,
 // docs/web-chat-config.md), and the look push then remounts every open chat with it.
-// Administrators also see "Save to JSON" (the app's own chat-*.json files through a broker
-// release); it arrives in the next release and is shown disabled until then.
+// Administrators also see "Save to JSON" where chat-session.json's configurator.save_to_json is on:
+// Save then starts a new chat with the agent, asking it to edit the app's own chat-*.json files
+// and release them through the broker; this chat stays open and the agent's overlay is untouched.
 
 import { paintSurface } from '../../../components/appearance/appearance.js';
 import { createControlPanel, createSurfaceLevers, panelActions, specLevers } from '../../../components/control-popover-panel/control-popover-panel.js';
 import { icon } from '../../../components/icon/icon.js';
+import { startAgentChat } from '../../../components/agent-chat/agent-chat.js';
 import { api } from '../../../shell/api.js';
+import { loadSessionConfig } from '../../session/session-config.js';
 import { optionRow } from '../chat-options/panel.js';
 
 const CSS = new URL('./chat-configurator.css', import.meta.url).href;
@@ -25,6 +28,7 @@ const TARGETS = [
     elements: (host) => [...host.querySelectorAll('.composer-surface')].map((element) => ({ element, id: '' })),
     saved: (common) => common?.surface,
     patch: (spec) => ({ composer: { common: { surface: spec } } }),
+    files: () => [['chat-footer.json', '/common/surface']],
   },
   {
     id: 'controls',
@@ -37,6 +41,7 @@ const TARGETS = [
     })),
     saved: (common, ids) => common?.controls?.[ids.find((id) => common?.controls?.[id]?.surface) || '']?.surface,
     patch: (spec, ids) => ({ controls: { common: { controls: Object.fromEntries(ids.map((id) => [id, { surface: spec }])) } } }),
+    files: (ids) => ids.map((id) => ['chat-footer.json', `/common/controls/${id}/surface`]),
   },
   {
     id: 'header',
@@ -51,8 +56,23 @@ const TARGETS = [
       header: { common: { controls: Object.fromEntries(ids.map((id) => [id, { surface: spec }])) } },
       chips: { common: { chips: { surface: spec } } },
     }),
+    files: (ids) => [...ids.map((id) => ['chat-header.json', `/common/controls/${id}/surface`]), ['chat-footer.json', '/common/chips/surface']],
   },
 ];
+
+/* The Save to JSON message: the app-file locations each ticked target owns, the exact surface,
+   and how the agent releases it. The app files take a bare null for "paint nothing". */
+export function saveToJsonPrompt(locations, spec) {
+  const surface = JSON.stringify(spec);
+  return ['Save this chat look into the app\'s own chat files and release it.',
+    'Open a broker task (build_work begin, broker_id new). In each file below, set the value at the JSON pointer',
+    'to exactly this surface, replacing what is there: ' + surface,
+    '',
+    ...locations.map(([file, pointer]) => `- config/web/chat/${file} ${pointer}`),
+    '',
+    'Edit the files by hand and keep their existing formatting (compact one-line objects stay one line; do not',
+    're-indent or reorder anything else). Run the checks the release needs, finish, and report the commit.'].join('\n');
+}
 
 /* A lever spec as the overlay stores it: a key the levers turned off paints nothing, which the
    store's merge patch writes as {"$none": true} (a bare null would delete the key). */
@@ -98,7 +118,7 @@ function draftPainter() {
 /* The configurator view: a checkbox per target (any combination, at least one), the levers that
    restyle every ticked target at once, then Save to JSON (administrators), Reset and Save pinned
    in the footer. */
-function configuratorView(context, { agentId, doc: firstDoc, admin }) {
+function configuratorView(context, { agentId, doc: firstDoc, saveToJson }) {
   attachStyles();
   const host = context.surface?.closest('[data-chat-mount]') || context.surface || document;
   let doc = firstDoc;
@@ -128,7 +148,11 @@ function configuratorView(context, { agentId, doc: firstDoc, admin }) {
   status.className = 'chat-configurator-status';
   status.setAttribute('role', 'status');
   status.hidden = true;
-  const say = (text) => { status.textContent = text || ''; status.hidden = !text; };
+  const say = (text, link = null) => {
+    status.textContent = text || '';
+    if (link) status.append(' ', Object.assign(document.createElement('a'), { href: link.url, textContent: link.label }));
+    status.hidden = !text;
+  };
 
   const common = (choice) => doc?.effective?.components?.[choice.id]?.common || {};
   const items = (choice) => choice.elements(host).filter((item) => item.element.isConnected);
@@ -173,7 +197,7 @@ function configuratorView(context, { agentId, doc: firstDoc, admin }) {
   }
 
   const actions = panelActions({
-    option: admin ? { label: 'Save to JSON', hint: 'Coming in the next release: save into the app’s chat files.', disabled: true } : null,
+    option: saveToJson ? { label: 'Save to JSON', hint: 'Hands the change to a new agent chat that edits the app’s chat files and releases it, instead of saving for this agent.' } : null,
     onReset() {
       draft = false;
       painter.restore();
@@ -183,6 +207,20 @@ function configuratorView(context, { agentId, doc: firstDoc, admin }) {
     async onSave() {
       if (!draft) { say('Nothing to save yet.'); return; }
       actions.setBusy(true);
+      if (actions.checked()) {
+        // The app's files: a new chat with the agent does the edit through a broker release.
+        // This chat stays open and the agent's own overlay is left as it is.
+        try {
+          const locations = chosen().flatMap((choice) => choice.files(ids(choice)));
+          const chat = await startAgentChat(api, saveToJsonPrompt(locations, levers.spec()));
+          say('Sent to a new chat, which releases it.', { url: chat.url, label: 'Open the chat' });
+        } catch (error) {
+          say(`Could not start the chat: ${error.message}`);
+        } finally {
+          actions.setBusy(false);
+        }
+        return;
+      }
       // One merge patch: the same surface into the common layer of every ticked target.
       const spec = overlaySpec(levers.spec());
       const patch = {};
@@ -214,15 +252,19 @@ function configuratorView(context, { agentId, doc: firstDoc, admin }) {
 export async function panelItem(context) {
   const mount = context.surface?.closest('[data-chat-mount]') || document.querySelector('[data-chat-mount]');
   const agentId = mount?.dataset.chatAgent || 'shared_default';
-  const [doc, me] = await Promise.all([
+  const [profile = 'desktop'] = (mount?.dataset.chatMount || '').split('|');
+  const [doc, me, session] = await Promise.all([
     api(`/agents/${encodeURIComponent(agentId)}/chat-config/web`).catch(() => null),
     api('/auth/me').catch(() => null),
+    loadSessionConfig(profile).catch(() => null),
   ]);
   if (!doc) return null;
+  // Save to JSON: administrators only, and only where chat-session.json turns it on.
+  const saveToJson = me?.is_admin === true && session?.configurator?.save_to_json === true;
   return optionRow({
     glyph: icon('layers', 18),
     label: 'Chat configurator',
     chevron: true,
-    onClick: () => context.push('Chat configurator', configuratorView(context, { agentId, doc, admin: me?.is_admin === true })),
+    onClick: () => context.push('Chat configurator', configuratorView(context, { agentId, doc, saveToJson })),
   });
 }

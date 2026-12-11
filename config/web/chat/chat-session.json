@@ -1,5 +1,5 @@
 {
-  "_instructions": "Background behaviour of the web chat session. idle_pause: a chat tab that is hidden for hidden_ms (30000 to 3600000), or visible with no input for idle_ms (60000 to 14400000), stops polling and closes its live connection; the next input or showing the tab resumes it. enabled false or 0 for a rule turns it off. zoom: pinching with two fingers, or Ctrl+wheel, over the transcript scales only the message text between min and max (1 is 100%); step is what the chip's plus and minus change; chip_hide_ms is how long the level chip stays after a change. enabled false turns zoom off. browser_link: silently links the WebAgent browser extension to the signed-in account. composer_focus: when a session opens, the composer's text field takes focus so typing can start at once, unless focus moved elsewhere while it opened; new_session covers a session with no messages yet, existing_session one with messages. Off on phones for existing sessions, where focus opens the keyboard over the conversation. The embedded chat never takes focus.",
+  "_instructions": "Background behaviour of the web chat session. idle_pause: a chat tab that is hidden for hidden_ms (30000 to 3600000), or visible with no input for idle_ms (60000 to 14400000), stops polling and closes its live connection; the next input or showing the tab resumes it. enabled false or 0 for a rule turns it off. zoom: pinching with two fingers, or Ctrl+wheel, over the transcript scales only the message text between min and max (1 is 100%); step is what the chip's plus and minus change; chip_hide_ms is how long the level chip stays after a change. enabled false turns zoom off. browser_link: silently links the WebAgent browser extension to the signed-in account. composer_focus: when a session opens, the composer's text field takes focus so typing can start at once, unless focus moved elsewhere while it opened; new_session covers a session with no messages yet, existing_session one with messages. Off on phones for existing sessions, where focus opens the keyboard over the conversation. The embedded chat never takes focus. configurator.save_to_json: administrators see Save to JSON in the Chat configurator, which hands the edit of the app's chat-*.json files to a new agent chat that releases it through the broker; false hides it (turn it off for production).",
   "version": 1,
   "common": {
     "idle_pause": {
@@ -20,6 +20,9 @@
     "composer_focus": {
       "new_session": true,
       "existing_session": true
+    },
+    "configurator": {
+      "save_to_json": true
     }
   },
   "desktop": {},

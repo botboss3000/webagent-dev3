@@ -301,8 +301,18 @@ shown only to a caller who can manage the chat's agent (its `GET …/chat-config
   of every ticked target; a key the levers turn off is stored as `{"$none": true}`. A `409`
   rereads the overlay, keeps the draft on screen and asks to save again. The look push then
   remounts every open chat with the saved look.
-- Administrators also see **Save to JSON** (write into the app's `config/web/chat/*.json`
-  through a broker release). It is shown disabled until that release lands.
+- Administrators also see **Save to JSON** where `chat-session.json`'s
+  `configurator.save_to_json` is true (dev: on; set it false for production and the box is
+  hidden). Saving with it ticked does not touch the agent's overlay: it starts a new chat with
+  `shared_default` (`web/components/agent-chat/agent-chat.js`, shared with Ability
+  configuration's failed-Save diagnosis) whose first message names, per ticked target, the app
+  file and JSON pointer in its `common` layer (`chat-footer.json /common/surface`,
+  `/common/controls/<id>/surface`, `/common/chips/surface`, `chat-header.json
+  /common/controls/<id>/surface`) and the exact surface JSON, and asks the agent to edit them by
+  hand in a broker task, keeping their formatting, then check, finish and report the commit.
+  The open chat stays put; the panel footer links to the new chat. The box is gated in the
+  browser only: the files change only through the agent's `build_work`, which is itself
+  administrator-only on the server.
 
 ## Live look updates
 

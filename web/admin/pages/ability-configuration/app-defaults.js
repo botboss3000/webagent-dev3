@@ -4,6 +4,7 @@
 import { createRichTextEditor } from '../../../components/rich-text-editor/rich-text-editor.js';
 import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
 import { buildConfigRow } from '../../../pages/agent/abilities/ability-row-controls/ability-row-controls.js';
+import { startAgentChat } from '../../../components/agent-chat/agent-chat.js';
 
 const DRAFTS = '/admin/app-defaults/drafts';
 const LEVELS = ['operator', 'member', 'visitor'];
@@ -290,11 +291,8 @@ async function diagnoseFailedSave(app, job, onStatus) {
     'fix whatever made the release fail, run the checks, finish and report the commit. The drafted files, as the',
     'administrator left them:',
     '', ...parts].join('\n');
-  const session = await app.request('/sessions', 'POST', { agent_id: 'shared_default', client_request_id: crypto.randomUUID() });
-  const id = session.id || session.session_id || session.session?.id;
-  await app.request('/sessions/' + encodeURIComponent(id) + '/messages', 'POST',
-    { text: message, attachment_ids: [], client_message_id: crypto.randomUUID() });
-  location.assign('/app?session_id=' + encodeURIComponent(id));
+  const chat = await startAgentChat((...call) => app.request(...call), message);
+  location.assign(chat.url);
 }
 
 /** Path of a tool's definition or skill file in the checkout. */

@@ -5,6 +5,12 @@
 
 export const components = [
   {
+    id: 'agent-chat',
+    title: 'Agent chat',
+    summary: 'Starts a chat with an agent and sends its first message, for pages that hand a job to an agent (failed-Save diagnosis, Save to JSON).',
+    js: 'agent-chat/agent-chat.js',
+  },
+  {
     id: 'agent-avatar',
     title: 'Agent avatar',
     summary: 'The default identity mark: the first letter of an agent name on the colour stored with that agent.',
