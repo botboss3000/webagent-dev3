@@ -430,26 +430,40 @@ pub(crate) async fn record_turn(app: &App, agent: &str, message_id: &str) -> any
         .await?;
     Ok(())
 }
+/// A level's 24-hour and 30-day message limits with one agent. The 24-hour one is capped by
+/// the agent owner's plan (`ceilings`): its visitor ceiling for the Visitor level (widget
+/// guests included), its member ceiling for every other level. Operators are never limited.
 fn limit_windows(
     level: &crate::capabilities::CapabilityLevel,
+    ceilings: &crate::access::OwnerLimits,
 ) -> [(Option<u32>, i64, &'static str); 2] {
+    let ceiling = if level.id == "visitor" {
+        ceilings.visitor_daily_turns
+    } else {
+        ceilings.member_daily_turns
+    };
     [
-        (level.daily_turns, 86_400, "24 hours"),
+        (
+            webagent_access::run_limits::lower(level.daily_turns, ceiling),
+            86_400,
+            "24 hours",
+        ),
         (level.monthly_turns, 30 * 86_400, "30 days"),
     ]
 }
 
-/// Refuses a new user message once the user's level cap for this agent is
-/// reached over the last 24 hours or 30 days, and alerts the agent's `owner` (once a day,
-/// no names). Operators are never limited.
+/// Refuses a new user message once the user's level cap for this agent (within the owner's
+/// plan `ceilings`) is reached over the last 24 hours or 30 days, and alerts the agent's
+/// `owner` (once a day, no names). Operators are never limited.
 pub(crate) async fn enforce_turn_limits(
     app: &App,
     user: &str,
     agent: &str,
     owner: &str,
     level: &crate::capabilities::CapabilityLevel,
+    ceilings: &crate::access::OwnerLimits,
 ) -> Result<(), ApiError> {
-    let windows = limit_windows(level);
+    let windows = limit_windows(level, ceilings);
     if level.id == "operator" || windows.iter().all(|(limit, _, _)| limit.is_none()) {
         return Ok(());
     }
@@ -501,7 +515,8 @@ async fn allowance(
     let mut limits = Vec::new();
     if access.capability_level.id != "operator" {
         let view = app.store.for_user(user).await?;
-        for (limit, span, label) in limit_windows(&access.capability_level) {
+        for (limit, span, label) in limit_windows(&access.capability_level, &access.owner_totals())
+        {
             let Some(limit) = limit else { continue };
             let used = turns_since(&view, &id, unix_now() - span).await?;
             limits.push(json!({"limit":limit,"used":used,"window":label}));
@@ -708,25 +723,57 @@ mod reassignment_tests {
                 .unwrap();
         }
         let mut level = app.store.capability_levels(agent).await.unwrap().levels["member"].clone();
-        level.monthly_turns = Some(3);
-        assert!(enforce_turn_limits(&app, &user, agent, "admin", &level)
+        let none = crate::access::OwnerLimits::default();
+        // The owner's plan caps a level with no limit of its own, and a higher one.
+        let plan = crate::access::OwnerLimits {
+            member_daily_turns: Some(2),
+            visitor_daily_turns: Some(100),
+            ..Default::default()
+        };
+        let error = enforce_turn_limits(&app, &user, agent, "admin", &level, &plan)
             .await
-            .is_ok());
+            .unwrap_err();
+        assert!(error.1.contains("2 messages per 24 hours"), "{}", error.1);
+        level.daily_turns = Some(50);
+        assert!(
+            enforce_turn_limits(&app, &user, agent, "admin", &level, &plan)
+                .await
+                .is_err()
+        );
+        // The visitor ceiling does not apply to members.
+        let visitors_only = crate::access::OwnerLimits {
+            visitor_daily_turns: Some(1),
+            ..Default::default()
+        };
+        level.daily_turns = None;
+        assert!(
+            enforce_turn_limits(&app, &user, agent, "admin", &level, &visitors_only)
+                .await
+                .is_ok()
+        );
+        level.monthly_turns = Some(3);
+        assert!(
+            enforce_turn_limits(&app, &user, agent, "admin", &level, &none)
+                .await
+                .is_ok()
+        );
         level.daily_turns = Some(2);
-        let error = enforce_turn_limits(&app, &user, agent, "admin", &level)
+        let error = enforce_turn_limits(&app, &user, agent, "admin", &level, &none)
             .await
             .unwrap_err();
         assert_eq!(error.0, StatusCode::FORBIDDEN);
         assert!(error.1.contains("2 messages per 24 hours"));
         level.daily_turns = Some(1);
-        let error = enforce_turn_limits(&app, &user, agent, "admin", &level)
+        let error = enforce_turn_limits(&app, &user, agent, "admin", &level, &none)
             .await
             .unwrap_err();
         assert!(error.1.contains("allows 1 message per 24 hours"));
         level.id = "operator".into();
-        assert!(enforce_turn_limits(&app, &user, agent, "admin", &level)
-            .await
-            .is_ok());
+        assert!(
+            enforce_turn_limits(&app, &user, agent, "admin", &level, &none)
+                .await
+                .is_ok()
+        );
         // The refusals alerted the agent's owner once today (no names).
         let alerts = webagent_engine::usage_ledger::current_owner_alerts(
             &app.store.app_pool,

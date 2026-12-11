@@ -227,6 +227,13 @@ pub struct OwnerLimits {
     /// Days before a widget trial ends that the owner gets a notice (absent: no early notice).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub widget_trial_notice_days: Option<u32>,
+    /// The most messages one visitor (widget guests included) may send one of the owner's
+    /// agents in 24 hours; an operator's lower level limit wins (absent: no ceiling).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visitor_daily_turns: Option<u32>,
+    /// The same ceiling for members and custom levels (operators are never limited).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member_daily_turns: Option<u32>,
 }
 impl OwnerLimits {
     pub fn unlimited(&self) -> bool {
@@ -242,6 +249,12 @@ impl OwnerLimits {
                 .widget_trial_days
                 .is_none_or(|n| (1..=365).contains(&n))
             && self.widget_trial_notice_days.is_none_or(|n| n <= 60)
+            && self
+                .visitor_daily_turns
+                .is_none_or(|n| (1..=1_000_000).contains(&n))
+            && self
+                .member_daily_turns
+                .is_none_or(|n| (1..=1_000_000).contains(&n))
             && (self.widgets != Some(widget_trial::Widgets::Trial)
                 || self.widget_trial_days.is_some())
     }
@@ -283,6 +296,14 @@ impl OwnerLimits {
             widget_trial_notice_days: self
                 .widget_trial_notice_days
                 .or(upper.widget_trial_notice_days),
+            visitor_daily_turns: run_limits::lower(
+                self.visitor_daily_turns,
+                upper.visitor_daily_turns,
+            ),
+            member_daily_turns: run_limits::lower(
+                self.member_daily_turns,
+                upper.member_daily_turns,
+            ),
         }
     }
 }

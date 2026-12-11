@@ -479,6 +479,7 @@ async fn prepare_message_inner(
         &agent_id,
         &access.agent_owner_id,
         &access.capability_level,
+        &access.owner_totals(),
     )
     .await?;
     // C5: daily usage limits of the account level and of the agent, from the usage ledger

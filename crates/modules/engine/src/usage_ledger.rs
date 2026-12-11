@@ -258,7 +258,13 @@ pub async fn refusal_on(
     if access.principal.administrator() {
         return Ok(None);
     }
-    if let Some(limit) = access.tier.daily_turns {
+    // A guest using someone else's agent is the owner's visitor: when the owner's plan sets a
+    // visitor ceiling, that (enforced per agent at message admission) replaces the guest
+    // account's own daily limit. Without one, the guest's own limit still applies.
+    let owner_pays = access.principal.role == webagent_access::Role::Guest
+        && access.agent_owner_id != access.principal.user_id
+        && access.owner_totals().visitor_daily_turns.is_some();
+    if let Some(limit) = access.tier.daily_turns.filter(|_| !owner_pays) {
         let mine = counted(pool, REQUESTER, &access.principal.user_id, day).await?;
         if let Some(refusal) = daily_refusal(mine, Some(limit), "your account level") {
             return Ok(Some(refusal));

@@ -1909,6 +1909,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_guest_on_an_owners_agent_follows_the_owners_visitor_ceiling() {
+        let (_root, store) = opened().await;
+        let user = &free_accounts(&store, &["guestlike"]).await[0];
+        let mut free: crate::access::Tier =
+            serde_json::from_value(store.read_access_policy().unwrap()["tiers"]["free"].clone())
+                .unwrap();
+        free.daily_turns = Some(1);
+        let revision = free.revision;
+        store
+            .save_entitlement_tier(free.clone(), revision)
+            .await
+            .unwrap();
+        let pool = &store.app_pool;
+        let me = user.current_user_id().to_owned();
+        let mut access = store.live_access(&me, "shared_default").await.unwrap();
+        let day = 20_000;
+        use webagent_engine::usage_ledger::{record_on, refusal_on, Turn};
+        record_on(pool, &me, Some("shared_default"), day, Turn::default())
+            .await
+            .unwrap();
+        // A guest on an owner's agent: the guest's own daily limit still applies while the
+        // owner's plan sets no visitor ceiling.
+        access.principal.role = crate::access::Role::Guest;
+        access.agent_owner_id = "agent-owner".into();
+        access.owner_tier_id = "plus".into();
+        let mut plan = free;
+        plan.owner_limits = crate::access::OwnerLimits::default();
+        access.owner_tier = Some(plan.clone());
+        assert!(refusal_on(pool, &access, day).await.unwrap().is_some());
+        // With a visitor ceiling the owner pays: that ceiling (checked per agent at message
+        // admission) replaces the guest's own limit.
+        plan.owner_limits.visitor_daily_turns = Some(50);
+        access.owner_tier = Some(plan);
+        assert!(refusal_on(pool, &access, day).await.unwrap().is_none());
+        // A registered member's own limit is never replaced.
+        access.principal.role = crate::access::Role::User;
+        assert!(refusal_on(pool, &access, day).await.unwrap().is_some());
+    }
+    #[tokio::test]
     async fn daily_limits_refuse_clearly_and_allow_again_the_next_day() {
         let (_root, store) = opened().await;
         let user = &free_accounts(&store, &["daily"]).await[0];
