@@ -551,6 +551,10 @@ def task_session(item):
     found=re.search(r"session=([^;\]]{1,80})",(item.get("summary")or"")[:200])
     return found.group(1).strip()if found else None
 
+# Bounds of build_work review: diff lines kept per file, and bytes of diff in all.
+REVIEW_FILE_LINES = 80
+REVIEW_DIFF_BYTES = 6000
+
 class CommandOutput:
     """Frame before redacting: incomplete or overlong lines never reach readers."""
     limit = 16384
@@ -6973,7 +6977,9 @@ class Broker:
             current = release.entries(release.snapshot(folder, TASK_CONTEXT, context_digest), context_digest)
             paths = [path for path in sorted(set(baseline) | set(current))
                 if release.source_differs(baseline.get(path), current.get(path)) and not release.inspection_path(path)]
-            patches = []
+            # The digest finish needs and per-file counts come first, then a bounded diff, so a
+            # truncated result still carries what the release call requires.
+            files, patches, size, cut = [], [], 0, False
             for path in paths:
                 old = baseline.get(path, (0, b""))[1].decode("utf-8", "replace")
                 new = current.get(path, (0, b""))[1].decode("utf-8", "replace")
@@ -6983,13 +6989,24 @@ class Broker:
                     header += f"deleted file mode 100{baseline[path][0]:o}\n"
                 elif path not in baseline:
                     header += f"new file mode 100{current[path][0]:o}\n"
-                patches.append(header + "".join(difflib.unified_diff(old.splitlines(True), new.splitlines(True),
+                lines = list(difflib.unified_diff(old.splitlines(True), new.splitlines(True),
                     fromfile="/dev/null" if path not in baseline else "a/" + path,
-                    tofile="/dev/null" if path not in current else "b/" + path)))
-                if sum(map(len, patches)) > 16000: break
-            diff = "".join(patches)
-            return {**item, "paths": paths[:64], "paths_truncated": len(paths) > 64,
-                "diff": diff[:16000], "diff_truncated": len(diff) > 16000}
+                    tofile="/dev/null" if path not in current else "b/" + path))
+                body = [l for l in lines[2:] if not l.startswith("@@")]
+                if len(files) < 64:
+                    files.append({"path": path, "added": sum(l.startswith("+") for l in body),
+                        "removed": sum(l.startswith("-") for l in body)})
+                if len(lines) > REVIEW_FILE_LINES:
+                    lines, cut = lines[:REVIEW_FILE_LINES] + [f"... {len(lines) - REVIEW_FILE_LINES} more diff lines in this file\n"], True
+                patch = header + "".join(lines)
+                if size + len(patch) > REVIEW_DIFF_BYTES:
+                    cut = True
+                    break
+                patches.append(patch); size += len(patch)
+            return {"expected_inputs_sha256": item.get("workspace_inputs_sha256") or item.get("inputs_sha256"), "files": files,
+                "paths": paths[:64], "paths_truncated": len(paths) > 64, **item, "diff": "".join(patches),
+                "diff_truncated": cut, "diff_note": "first %d lines per file, %d bytes in all; read a file for the rest"
+                % (REVIEW_FILE_LINES, REVIEW_DIFF_BYTES) if cut else None}
         forwarded = {k: v for k, v in args.items() if k not in
             {"job_id", "request_id", "check", "timeout_seconds", "detail"}}
         if action == "begin": forwarded["mode"] = "isolated"
@@ -8838,11 +8855,12 @@ class Broker:
                             "released_scopes": len(released["scopes"]), "cleared_requests": len(released["requested"]),
                             "released_scope_list": released["scopes"][:40],
                             "draft_preserved": bool(item.get("workspace_path"))}
-                # summary is ignored: the begin summary is the release note.
-                extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "sync_decision", "expected_sync_digest", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation"}
+                # summary is refused: the begin summary is the release note.
+                extra = set(args) - {"action", "task_id", "expected_inputs_sha256", "sync_decision", "expected_sync_digest", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation"}
                 if extra:
                     raise ValueError("finish does not accept: " + ", ".join(sorted(map(str, extra)))
-                                     + ". finish takes task_id and expected_inputs_sha256 (sync_decision and expected_sync_digest only after needs_decision)")
+                                     + ". finish takes task_id and expected_inputs_sha256 (sync_decision and expected_sync_digest only after needs_decision);"
+                                     " the begin summary is the release note")
                 # A null or missing digest names only that field, so the caller fixes the right one.
                 missing = [name for name in ("task_id", "expected_inputs_sha256") if args.get(name) in (None, "")]
                 if missing:

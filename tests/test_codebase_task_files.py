@@ -134,6 +134,16 @@ class TaskFileTests(unittest.TestCase):
         self.assertIn("+changed",review["diff"])
         self.assertEqual(review["workspace_inputs_sha256"],self.read("search-task-01")["workspace_inputs_sha256"])
 
+    def test_review_of_a_long_diff_keeps_the_digest_and_counts(self):
+        read=self.read("long-review-01")
+        self.call("file_write", {"task_id":"long-review-01","path":"docs/long.md","content":"".join("line %d of a long new doc\n" % n for n in range(900)),
+            "request_id":"long-review-write","expected_inputs_sha256":read["workspace_inputs_sha256"]})
+        review=self.call("build_work", {"action":"review","task_id":"long-review-01"})
+        self.assertEqual(list(review)[0],"expected_inputs_sha256")
+        self.assertEqual(review["expected_inputs_sha256"],self.read("long-review-01")["workspace_inputs_sha256"])
+        self.assertIn({"path":"v3/docs/long.md","added":900,"removed":0},review["files"])
+        self.assertTrue(review["diff_truncated"]);self.assertLess(len(json.dumps(review)),8000)
+
     def test_search_reads_mjs_and_refuses_an_unsupported_file_type(self):
         self.runner.blob = context(extra={
             "v3/web/shell/shell.browser.test.mjs": "runShell('bubbles');\nrunShell('toolbar');\n",
