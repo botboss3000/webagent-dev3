@@ -198,7 +198,7 @@ function loadFlagCatalog(request) {
 /* The session an app load opens: the one an old /app link asked for (shell/legacy-url.js), taken
    once by the first chat (an invitation is redeemed into its session, a session id is opened),
    else, when `newest` is set, the caller's most recently active session of any agent; a pin or
-   Main Chat gives no priority. Null keeps the agent's Main Chat. */
+   Main Chat gives no priority. Null opens no session: the first send creates one. */
 async function requestedSession(newest = false) {
   const invite = window.__webagentInvite;
   const id = window.__webagentOpenSession;
@@ -236,8 +236,8 @@ async function requestedSession(newest = false) {
 /**
  * `transport` is for a host without the browser's sign-in cookie (the embed widget): its
  * `request`, `createStream`, `me` and `resolveAsset` replace the cookie ones, `onLogin` answers
- * a typed /login, and `connect: false` waits for host.attachChat(row) instead of opening the
- * Main Chat at once.
+ * a typed /login, and `connect: false` waits for host.attachChat(row) instead of opening a
+ * session at once.
  */
 export async function mountChat(host, mount = 'desktop', agent = '', transport = null, opening = null, agentMeta = null, skipOpenSession = false) {
   if (!host) return host;
@@ -277,8 +277,8 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   await mountChatHeader(host.querySelector('.chat-panel-head'), profile, configAgent);
   await mountMessages(host.querySelector('#chat-messages'), profile, configAgent);
   await mountComposer(host.querySelector('#composer'), profile, configAgent);
-  // The surface draws first; the session attaches when it answers: the agent's Main Chat, until
-  // the session shelf chooses another.
+  // The surface draws first; the session attaches when it answers: the linked or most recent
+  // session, until the session shelf chooses another.
   const agentId = mountAgent || 'shared_default';
   const request = transport?.request || api;
   const meta = agentMeta || await agentIdentity(request, agentId);

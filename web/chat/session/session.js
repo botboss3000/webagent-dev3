@@ -1,4 +1,4 @@
-// Connects a mounted chat surface to a session (the agent's Main Chat unless one is chosen): the transcript shows the
+// Connects a mounted chat surface to the chosen session (none: a new one on first send): the transcript shows the
 // session's messages and follows its live stream, the composer sends to it and Stop cancels
 // its running turn. The transport is the existing chat client (web/chat/core/client.js), the one
 // part of the old chat used as is until the chat engine moves to web/ (see web/README.md).
@@ -46,13 +46,6 @@ function loadScript(src) {
 
 const OPEN_WAIT_MS = 8000;
 
-/** Finds the agent's Main Chat among the caller's active sessions. */
-async function findMainChat(request, agentId) {
-  const listing = await request('/sessions?status=active');
-  const sessions = Array.isArray(listing) ? listing : listing.sessions || [];
-  return sessions.find((item) => item.main_chat === true && item.agent_id === agentId) || null;
-}
-
 /** Focuses the composer field when `allowed` and focus is still where opening began (or nowhere). */
 function focusComposer(composer, source, allowed) {
   const active = document.activeElement;
@@ -62,8 +55,9 @@ function focusComposer(composer, source, allowed) {
 
 /**
  * Attaches `surface` (a mounted chat: .chat-messages with showTranscript/addMessage, and
- * #composer) to `chosen`, a session row, or else the agent's Main Chat. Signed-out visitors and
- * agents without a Main Chat get an empty transcript or a line saying why. Announces the attached row as a
+ * #composer) to `chosen`, a session row. A Main Chat is only ever opened when it is the chosen
+ * row; with none chosen the first send creates a session, and signed-out visitors get a line
+ * saying why. Announces the attached row as a
  * chat:session event on the surface and returns a disconnect function.
  */
 export async function connectSession(surface, agentId = 'shared_default', chosen = null, transport = {}) {
@@ -76,7 +70,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   let me;
   try { me = transport.me || await request('/auth/me'); } catch { transcript.showStatus('Sign in to open this chat.'); return () => {}; }
   await Promise.all(LIBRARIES.map(loadScript));
-  const session = chosen || await findMainChat(request, agentId);
+  const session = chosen;
     // Keep the open session in the address bar in the signed-in browser, as the legacy app did,
   // so a reload restores the same conversation. The embed widget has no address bar of its own.
   if (window.self === window.top) {

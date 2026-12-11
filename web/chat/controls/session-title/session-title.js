@@ -43,7 +43,8 @@ export function create() {
     setLiveRing(avatar, isLive(item), 18);
     fillBlock(block, item, item.main_chat ? 'Main Chat' : item.title || 'New Session');
   };
-  button.showSession({ main_chat: true });
+  // Blank until a session attaches: no session, Main Chat included, is shown before it is chosen.
+  fillBlock(block, {}, '');
   // The time below the title counts up while the control is on the page.
   const clock = setInterval(() => {
     if (button.isConnected) tickTimes(button);

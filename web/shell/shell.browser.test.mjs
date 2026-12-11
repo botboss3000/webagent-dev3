@@ -406,7 +406,9 @@ for (const viewport of VIEWPORTS) {
           assert.ok(mountId.startsWith('desktop|'), `the panel records its mount identity (${mountId})`);
           assert.ok(shell.headerChildren >= 1, 'the chat header grid is mounted');
           assert.ok(shell.footerChildren >= 1, 'the composer grid fills the footer region');
-          assert.ok(shell.innerChildren >= 1, 'the transcript shows a status line until a session opens');
+          // The fixture serves no sessions, so the chat attaches to none (no Main Chat fallback) and
+          // draws the empty new-chat transcript.
+          await page.waitForSelector('#chat-panel #chat-messages:not([data-transcript="empty"])');
           assert.ok(shell.height > 300, `chat panel fills the height (${shell.height}px)`);
 
           // Dragging the divider left widens the column and clamps at the config floor.
@@ -645,10 +647,8 @@ for (const viewport of VIEWPORTS) {
           assert.ok(phoneShell.headerChildren >= 1, 'the chat header grid is mounted on a phone');
           assert.ok(phoneShell.footerChildren >= 1, 'the composer grid fills the footer region on a phone');
           // The hidden desktop dock mounts its own copy of the shell, so scope the bubbles to the page.
-          const pageBubbles = await page.evaluate(
-            () => document.querySelectorAll('#page-body .chat-surface #chat-messages-inner > *').length,
-          );
-          assert.ok(pageBubbles >= 1, `the phone transcript shows a status line until a session opens (${pageBubbles})`);
+          // No sessions: the phone transcript is drawn as an empty new chat, not a Main Chat.
+          await page.waitForSelector('#page-body .chat-surface #chat-messages:not([data-transcript="empty"])');
           assert.ok(phoneShell.height > 300, `chat panel fills the height (${phoneShell.height}px)`);
 
           // The mobile chat header carries the sidebar control from chat-header.json.
@@ -1040,9 +1040,9 @@ async function surfaceContrast(page) {
   });
 }
 
-// The fixture serves no sessions, so the chat shows a status line; this draws a user and an agent message.
+// The fixture serves no sessions, so the chat attaches to none; this draws a user and an agent message.
 async function drawFixtureMessages(page) {
-  await page.waitForSelector('#chat-panel #chat-messages[data-transcript="status"]');
+  await page.waitForSelector('#chat-panel #chat-messages:not([data-transcript="empty"])');
   await page.evaluate(() => document.querySelector('#chat-panel #chat-messages').showTranscript([
     { id: 'fixture-1', seq: 1, role: 'user', text: 'How does a long message wrap?' },
     { id: 'fixture-2', seq: 2, role: 'assistant', text: 'A long reply wraps inside the column and never pushes the composer down.' },
