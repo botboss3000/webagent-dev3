@@ -3,8 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
-// BRIDGE-SHARING: a bridge model holding a role carries a standing warning on the agent Model
-// page, stronger on an agent other people use; other models carry none. Phone and desktop.
+// BRIDGE-SHARING warnings were removed from the models page; ensure no standing warning is rendered.
 const root=path.resolve(new URL('../../..',import.meta.url).pathname);
 const server=http.createServer(async(req,res)=>{
  try{
@@ -37,18 +36,11 @@ try{
   },[standard,shared]);
   const standing=()=>page.locator('.ac-model-bridge-sharing-standing');
   await mount('b',false);
-  assert.equal(await standing().count(),1,'a bridge model in a role shows the warning');
-  assert.match(await standing().textContent(),/In use: Fixture bridge\. Bridge models are recommended for personal use only/);
-  assert.match(await standing().textContent(),/A computer started in personal-use mode .* answers only your own chats/);
-  assert.equal(await standing().evaluate(el=>el.classList.contains('is-shared')),false);
+  assert.equal(await standing().count(),0,'bridge-sharing warning removed');
   await mount('d',false);
-  assert.equal(await standing().count(),0,'no warning while only a non-bridge model holds a role');
+  assert.equal(await standing().count(),0,'no warning for non-bridge model');
   await mount('b',true);
-  assert.equal(await standing().evaluate(el=>el.classList.contains('is-shared')),true,'stronger on a shared agent');
-  assert.match(await standing().textContent(),/This agent is open to other people or website visitors/);
-  // Stacked in the page at both widths: no sideways scrolling, the text wraps inside.
-  const box=await standing().boundingBox();
-  assert.ok(box.width<=page.viewportSize().width-12,'warning fits the width');
+  assert.equal(await standing().count(),0,'no warning on shared agent');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no horizontal scroll');
   assert.deepEqual(errors,[]);
   await context.close();

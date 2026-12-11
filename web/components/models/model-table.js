@@ -80,30 +80,7 @@ function esc(s) {
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
   ));
 }
-const OPENCODE_BRIDGE_NOTE = "Free models (opencode/…) answer only while OpenCode's own tools stay switched on, "
-  + 'so the bridge client keeps them on but rejects every tool use, inside a sandbox that sees only the chat\'s own folder. '
-  + 'OpenCode limits free use and may end it at any time. '
-  + "OpenCode Go models (opencode-go/…) count against your Go plan's usage limits.";
-// BRIDGE-SHARING: a bridge model answers everyone its agent admits, on one person's own
-// account and harness, so it carries a standing warning wherever it can be chosen. The test
-// model (`loadtest`) runs on the server and is not a bridge for this purpose.
-const BRIDGE_SHARING_WARNING = 'Bridge models are recommended for personal use only. This model runs through '
-  + "one person's own account and tool. On an agent that other people or website visitors use, their "
-  + 'conversations go through that account, and data could leak between users. Other people\'s chats are '
-  + 'answered only by a paired computer that runs the bridge in its sandbox, with the program\'s own tools off. '
-  + 'A computer started in personal-use mode (--personal-own-tools: the program\'s own tools on, no sandbox) '
-  + 'answers only your own chats; other people\'s then move to the backup model. The sandbox still shares that '
-  + 'computer\'s network, everyone\'s chats on one link share the program\'s own session store there, and '
-  + 'WebAgent relies on that computer\'s own report that it is sandboxed.';
-const BRIDGE_SHARED_AGENT = 'This agent is open to other people or website visitors. ';
 const isBridgeRow = p => String(p?.provider || '').endsWith('_bridge');
-function bridgeSharingWarning(shared, lead = '') {
-  const el = document.createElement('div');
-  el.className = 'ac-hint ac-model-bridge-sharing' + (shared ? ' is-shared' : '');
-  el.setAttribute('role', 'note');
-  el.textContent = lead + (shared ? BRIDGE_SHARED_AGENT : '') + BRIDGE_SHARING_WARNING;
-  return el;
-}
 function makeCheck() {
   const el = document.createElement('span');
   el.className = 'agents-autosave-check';
@@ -689,21 +666,9 @@ export function mountModelTable(host, opts = {}) {
   savedKeyRow.appendChild(savedKeyCtrl);
   table.appendChild(savedKeyRow);
 
-  // OpenCode Bridge: free and Go-plan models have different limits.
-  const opencodeNoteRow = document.createElement('div');
-  opencodeNoteRow.className = 'ac-ability-row ac-model-cfg-row ac-row-static';
-  opencodeNoteRow.hidden = true;
-  opencodeNoteRow.innerHTML = '<span class="ac-ability-label"><span class="ac-ability-name">Limits</span></span>'
-    + `<span class="ac-model-cfg-control ac-hint" style="margin:0;">${esc(OPENCODE_BRIDGE_NOTE)}</span>`;
-  table.appendChild(opencodeNoteRow);
+  // OpenCode Bridge note removed per request.
 
-  // BRIDGE-SHARING: stays visible under the provider choice while a bridge is chosen.
-  const bridgeSharingRow = document.createElement('div');
-  bridgeSharingRow.className = 'ac-ability-row ac-model-cfg-row ac-model-cfg-stacked ac-row-static';
-  bridgeSharingRow.hidden = true;
-  bridgeSharingRow.innerHTML = '<span class="ac-ability-label"><span class="ac-ability-name">Sharing</span></span>'
-    + '<span class="ac-model-cfg-control"></span>';
-  table.appendChild(bridgeSharingRow);
+  // Bridge-sharing warning removed per request.
 
   // OpenAI subscription account row. Issuing a code never opens a browser;
   // opening OpenAI is a separate, explicit user action.
@@ -2182,10 +2147,7 @@ export function mountModelTable(host, opts = {}) {
     const provName = isCatalogRow(p) ? catalogProviderName() : (S.presets[p.provider]?.name || p.provider || 'custom');
     const automaticRouting = p.routing_mode === 'openrouter_free'
       ? '<div class="ac-hint" style="margin:8px 0 0;"><strong>Automatically routed:</strong> OpenRouter selects a currently available free model for each request. This slot is not pinned to a static model.</div>'
-      : p.provider === 'opencode_bridge'
-        ? `<div class="ac-hint" style="margin:8px 0 0;"><strong>OpenCode Bridge:</strong> ${esc(OPENCODE_BRIDGE_NOTE)}</div>`
-        : '';
-    const bridgeSharing = isBridgeRow(p) ? bridgeSharingWarning(sharedAgent()).outerHTML : '';
+      : '';
     // MODEL-NAME-LEVELS: the Model name line is the model's canonical name — the
     // catalog's alias for a catalog row, the real model id for a BYO row. A catalog
     // row never prints its real upstream id. The Auth line is gone: catalog
@@ -2915,13 +2877,7 @@ export function mountModelTable(host, opts = {}) {
     hint.className = 'ac-hint';
     hint.textContent = 'When a call on this model fails, it moves down this list to the next model able to do that call, under the agent\'s backup policy.';
     section.append(list, addRow, hint);
-    // A bridge model answers only while its paired client runs, so one without a backup can stop a run.
-    if (p.provider?.endsWith('_bridge') && !aliases.length) {
-      const warning = document.createElement('div');
-      warning.className = 'ac-hint ac-model-alias-warning';
-      warning.textContent = 'No backup model. While no paired bridge client is running, a run on this model waits, tries once more and then stops. Add a model above to switch to it instead.';
-      section.appendChild(warning);
-    }
+    // No backup-model warning; bridge availability is handled by runtime fallback/backup configuration.
     body.querySelector('.ac-model-meta-list').appendChild(section);
   }
 
@@ -2952,14 +2908,7 @@ export function mountModelTable(host, opts = {}) {
     const cfgAnchor = advRow;
     _buildSavedHead(cfgAnchor);
     rows.forEach(({ p, readOnly, rolesEditable }) => _buildSavedRow(p, readOnly, false, cfgAnchor, rolesEditable));
-    // BRIDGE-SHARING: a bridge model holding a role gets a standing warning under the list.
-    const bridgeInUse = rows.filter(({ p }) => isBridgeRow(p) && Object.keys(S.roleAssignments).some(role => hasRole(p, role)));
-    if (bridgeInUse.length) {
-      const standing = bridgeSharingWarning(sharedAgent(),
-        `In use: ${bridgeInUse.map(({ p }) => rowDisplayName(p)).join(', ')}. `);
-      standing.classList.add('ac-model-bridge-sharing-standing');
-      saved.insertBefore(standing, cfgAnchor);
-    }
+    // Bridge-sharing standing warning removed per request.
     // keep the advanced row pinned last
     saved.appendChild(advRow);
     // Wire drag-to-reorder on the agent's own rows (not inherited/read-only).
@@ -3087,9 +3036,8 @@ export function mountModelTable(host, opts = {}) {
     const bridge = isBridgeProvider();
     keyInput.value = ''; keyInput.placeholder = bridge ? 'Generate a link token' : 'sk-...';
     generateLinkBtn.hidden = !bridge;
-    opencodeNoteRow.hidden = S.currentProvider !== 'opencode_bridge';
-    bridgeSharingRow.hidden = !isBridgeRow({ provider: S.currentProvider });
-    bridgeSharingRow.lastElementChild.replaceChildren(bridgeSharingWarning(sharedAgent()));
+    // OpenCode bridge note row removed.
+    // Bridge-sharing warning removed.
     validatedCredential = ''; clearTimeout(credentialValidationTimer);
     credentialSelect.hidden = true; credentialSelect.replaceChildren(); credentialLabelInput.value = '';
     S.selectedModel = inlineCatalogAdd ? '' : ((saved && saved.model) || '');
