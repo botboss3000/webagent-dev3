@@ -151,15 +151,21 @@ impl<
                 || !app.run_model_authorized(&run).await
                 || access.as_ref().map_or(true, |access| !access.admitted());
             for pending in restricted {
-                let revisions_valid = match (&controls, &access) {
-                    (Ok((mode, visibility, state)), Ok(access)) => {
-                        pending["mode_revision"].as_u64().unwrap_or(0) == *mode
-                            && pending["visibility_revision"] == visibility["revision"]
-                            && pending["ability_state_revision"] == state["revision"]
-                            && pending["access_revision"] == json!(access.revision)
-                    }
-                    _ => false,
-                };
+                // A settings change leaves a critical or repeat-confirmation card open: when it
+                // is approved, dispatch decides the call against the current settings
+                // (docs/tool-policy.md). Only a credential owner's authorization is bound to
+                // the settings it was requested under.
+                let owner_authorization = !pending["authorization"].is_null();
+                let revisions_valid = !owner_authorization
+                    || match (&controls, &access) {
+                        (Ok((mode, visibility, state)), Ok(access)) => {
+                            pending["mode_revision"].as_u64().unwrap_or(0) == *mode
+                                && pending["visibility_revision"] == visibility["revision"]
+                                && pending["ability_state_revision"] == state["revision"]
+                                && pending["access_revision"] == json!(access.revision)
+                        }
+                        _ => false,
+                    };
                 if !revisions_valid
                     || !app
                         .native

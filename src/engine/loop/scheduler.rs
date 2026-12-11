@@ -68,18 +68,19 @@ mod credential_reconciliation_tests {
                 )
                 .await
                 .unwrap();
+            // A mode change leaves the confirmation open (docs/tool-policy.md, 2026-12-11):
+            // the call is decided against the new mode when it is approved.
             requeue_auto_approval(&app, &rid).await.unwrap();
-            let stopped = app.run(&rid).await.unwrap();
-            assert_eq!(stopped["status"], "stopped");
+            let still = app.run(&rid).await.unwrap();
+            assert_eq!(still["status"], "waiting_approval");
             let held = if batch {
-                &stopped["batch"][0]["pending"]
+                &still["batch"][0]["pending"]
             } else {
-                &stopped["pending"]
+                &still["pending"]
             };
-            assert_eq!(held["state"], "cancelled");
-            assert!(held["decision"].is_null());
+            assert_eq!(held, &pending);
             if batch {
-                assert_eq!(stopped["batch"][1]["pending"]["state"], "executing");
+                assert_eq!(still["batch"][1]["pending"]["state"], "executing");
             }
         }
     }
