@@ -272,10 +272,12 @@ a power loss; it is treated as invalid as above.
 ## 6. The chat page
 
 The chat page follows a numbered event stream. When the connection drops it shows "connecting",
-fetches a snapshot to fill any gap, and reconnects with waits growing up to 30 seconds; the server
-ends each stream after an hour and the page reconnects. Retry and switch activity rows appear as
+fetches a snapshot to fill any gap, and reconnects. The browser retries a dropped connection
+itself, but gives up when a reconnect is answered with an error status (a 502 while the app
+restarts, for example); the page then opens a new stream after the last delivered message, with
+waits growing up to 30 seconds. The server ends each stream after an hour and the page reconnects. Retry and switch activity rows appear as
 described in section 1, grouped under "retry" or "recovering". A run whose tool outcome is in doubt
-shows the recovery panel (section 4) with its diagnostics collapsed. Code: `ui/chat/core/client.js`,
-`ui/chat/core/activity.js`, `ui/chat/core/recovery-details.js`.
+shows the recovery panel (section 4) with its diagnostics collapsed. Code: `web/chat/core/client.js`,
+`web/chat/core/activity.js`, `web/chat/core/recovery-details.js`.
 
 Index: docs/index.md — update this doc's row there whenever you change it.

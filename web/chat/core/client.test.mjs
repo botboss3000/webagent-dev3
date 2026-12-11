@@ -235,3 +235,24 @@ test('resuming a paused chat catches up from its last message without redrawing 
     assert.equal(client.resumeIdle(), false, 'a closed chat is opened, not resumed');
   } finally { client.disconnect(); }
 });
+
+test('a stream the browser closed for good is opened again after the last delivered message', async () => {
+  const streams = [], timers = [];
+  const request = async (path) => (path.endsWith('/visit') || path.endsWith('/administrator/notices')) ? {}
+    : { session: { history_revision: 0 }, messages: [{ id: 'm1', seq: 7 }], last_seq: 7, runs: [] };
+  const createStream = (url) => { const stream = { url, readyState: 0, addEventListener() {}, close() {} }; streams.push(stream); return stream; };
+  const client = createChatClient({ request, note() {}, createStream, EventSourceClass: class {}, cacheUser: () => '',
+    setTimeoutFn: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeoutFn() {} });
+  try {
+    await client.open('s1', () => {}, () => true);
+    streams[0].onerror();
+    assert.equal(timers.length, 0, 'an error the browser retries itself schedules nothing');
+    streams[0].readyState = 2;
+    streams[0].onerror();
+    streams[0].onerror();
+    assert.equal(timers.length, 1, 'one reopen at a time');
+    timers[0].fn();
+    assert.equal(streams.length, 2);
+    assert.match(streams[1].url, /\/sessions\/s1\/events\?after=7$/);
+  } finally { client.disconnect(); }
+});

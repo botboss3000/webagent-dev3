@@ -41,6 +41,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
   function disconnect() {
     ++epoch;
     if (current && current.retry !== null) clearTimeoutFn(current.retry);
+    if (current?.reopen) clearTimeoutFn(current.reopen);
     current = null; loaded = null; paused = null;
     administratorNotices.stop(); source?.close(); source = null; setConnecting(false);
   }
@@ -233,11 +234,21 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
       catch { void recover(state); }
     };
     // Marks transport loss and starts bounded snapshot recovery for the current epoch.
-    source.onerror = () => { if (valid(state)) {setConnecting(true); void recover(state);} };
+    // A refused reconnect (an error status, such as a 502 while the app restarts) closes an
+    // EventSource for good; open a new stream after the last delivered message, backing off to 30 s.
+    const stream = source;
+    source.onerror = () => {
+      if (!valid(state)) return;
+      setConnecting(true); void recover(state);
+      if (stream.readyState !== 2 || state.reopen) return;
+      const delay = Math.min(30000, 1000 * 2 ** Math.min(5, state.reopens || 0));
+      state.reopens = (state.reopens || 0) + 1;
+      state.reopen = setTimeoutFn(() => { state.reopen = null; if (valid(state) && source === stream) connect(state); }, delay);
+    };
     // Clears the connection indicator and, on a reconnect, checks for messages missed while
     // disconnected. The first open needs no check: the stream resumes after the snapshot's last_seq.
     let opened = false;
-    source.onopen = () => { if (valid(state)) {setConnecting(false); if (opened) {state.runCursor = null; void recover(state); announceActivity({session_id:state.id,reconnect:true});} opened = true;} };
+    source.onopen = () => { if (valid(state)) {setConnecting(false); state.reopens = 0; if (opened) {state.runCursor = null; void recover(state); announceActivity({session_id:state.id,reconnect:true});} opened = true;} };
   }
   /** The next older page of the open session (up to 50 messages below the loaded part), stored in
    *  the saved copy; [] when nothing older exists. A rewritten history (409) is left to recover(),
