@@ -1378,17 +1378,19 @@ impl<
         output: &[Value],
     ) -> Result<bool> {
         Box::pin(Self::improvement_flush(app, run, sid)).await;
-        if Box::pin(Self::task_turn_end_tasks(
-            app,
-            run,
-            selection,
-            sid,
-            settings,
-            closing_enabled,
-            request,
-            output,
-        ))
-        .await?
+        // Task Progress off on the Abilities page: no task list check.
+        if run["task_off"] != true
+            && Box::pin(Self::task_turn_end_tasks(
+                app,
+                run,
+                selection,
+                sid,
+                settings,
+                closing_enabled,
+                request,
+                output,
+            ))
+            .await?
         {
             return Ok(true);
         }
@@ -1987,7 +1989,9 @@ impl<
         name: &str,
         visibility: &Value,
     ) -> Result<()> {
+        // Task Progress turned off on the Abilities page turns the gate off with it.
         let mode = match &visibility["settings"]["task_progress"]["task_gate"] {
+            _ if !ability_on(visibility, "task_progress", true) => "off",
             Value::String(mode) => mode.as_str(),
             Value::Bool(false) => "off",
             Value::Bool(true) => "all_tools",
@@ -2550,6 +2554,7 @@ impl<
         // runs (see docs/tool-policy.md).
         run["task_admin"] = json!(access.principal.administrator());
         run["improvement_settings"] = improvement_settings(&visibility);
+        run["task_off"] = json!(!ability_on(&visibility, "task_progress", true));
         Box::pin(Self::improvement_flush(&app, &mut run, &sid)).await;
         Self::task_gate(&app, &run, &sid, &id, &name, &visibility).await?;
         if effective.permission != access::Permission::Off && H::messaging_owns(&name) {
@@ -3548,6 +3553,7 @@ impl<
                 // reach this flush without passing the per-call gate that also sets it.
                 run["task_admin"] = json!(access.principal.administrator());
                 run["improvement_settings"] = improvement_settings(&visibility);
+                run["task_off"] = json!(!ability_on(&visibility, "task_progress", true));
                 Box::pin(Self::improvement_flush(&app, &mut run, &sid)).await;
                 // LOOP-CPU fix 2: one read of what decides "installed" (drift, live module and
                 // MCP names) for this step's selection, gates, description and guidance, so they
@@ -6744,10 +6750,21 @@ fn held_none(flow: std::ops::ControlFlow<()>) -> std::ops::ControlFlow<(), Optio
 fn improvement_settings(visibility: &Value) -> Value {
     let id = webagent_improvement_reports::ID;
     let mut settings = visibility["settings"][id].clone();
-    if visibility["visibility"][id] == "off" {
-        settings["enabled"] = json!(false);
+    if !settings.is_object() {
+        settings = json!({});
     }
+    // The Abilities page toggle is the only switch: on while the agent's visibility for it
+    // is saved and not `off` (it is off until saved on, see `DEFAULT_OFF`).
+    settings["enabled"] = json!(ability_on(visibility, id, false));
     settings
+}
+
+/// Whether ability `id` is on for the agent (its Abilities page toggle): its saved visibility
+/// is not `off`; an unsaved one is `unsaved`, as the catalog's own default for that ability.
+fn ability_on(visibility: &Value, id: &str, unsaved: bool) -> bool {
+    visibility["visibility"][id]
+        .as_str()
+        .map_or(unsaved, |mode| mode != "off")
 }
 
 /// Whether a blocker status a reply claims holds against the run: `waiting` needs a
@@ -6804,5 +6821,34 @@ mod step_end_tests {
         assert_eq!(run["input"][0], earlier);
         assert_eq!(run["input"][1], reasoning);
         assert_eq!(run["input"][2], marked[1]);
+    }
+}
+
+#[cfg(test)]
+mod ability_toggle_tests {
+    use super::{ability_on, improvement_settings};
+    use serde_json::json;
+
+    /// The Abilities page toggle alone turns Improvement Reports on; a stale `enabled` key
+    /// in its settings changes nothing.
+    #[test]
+    fn improvement_reports_follow_the_toggle_only() {
+        let on = json!({"visibility":{"improvement_reports":"on_request"},
+            "settings":{"improvement_reports":{"enabled":false,"draft_calls":4}}});
+        assert_eq!(improvement_settings(&on)["enabled"], true);
+        assert_eq!(improvement_settings(&on)["draft_calls"], 4);
+        let off = json!({"visibility":{"improvement_reports":"off"},
+            "settings":{"improvement_reports":{"enabled":true}}});
+        assert_eq!(improvement_settings(&off)["enabled"], false);
+        assert_eq!(improvement_settings(&json!({}))["enabled"], false);
+    }
+
+    /// An unsaved toggle takes the ability's own default.
+    #[test]
+    fn unsaved_toggle_takes_the_default() {
+        let saved = json!({"visibility":{"task_progress":"off"}});
+        assert!(!ability_on(&saved, "task_progress", true));
+        assert!(ability_on(&json!({}), "task_progress", true));
+        assert!(!ability_on(&json!({}), "improvement_reports", false));
     }
 }

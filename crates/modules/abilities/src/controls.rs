@@ -45,8 +45,9 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         tx.commit().await?;
         Ok(())
     }
-    /// Abilities an agent has off until it is saved on: Main Notes (its Main Chat follows it).
-    pub const DEFAULT_OFF: &'static [&'static str] = &["main_notes"];
+    /// Abilities an agent has off until it is saved on: Main Notes (its Main Chat follows it)
+    /// and Improvement Reports (its toggle is its only on/off switch).
+    pub const DEFAULT_OFF: &'static [&'static str] = &["main_notes", "improvement_reports"];
     /// Project current encrypted agent metadata and disabled connections into effective ability controls.
     pub async fn agent_abilities_for(&self, agent_id: &str) -> Result<Value> {
         if agent_id != self.agent_id {

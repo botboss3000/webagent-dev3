@@ -110,6 +110,15 @@ After the last reminder the turn ends. The run status request then names the wor
 a `complete` or `unverified` flag becomes **`incomplete`**: stopped with task steps still
 open and no reason given.
 
+### On and off
+
+The ability's toggle on the Abilities page is its only on/off switch (on unless saved off).
+Off hides its tools and skills and turns its back end off with them: the task gate files
+nothing, the task list leaves the model's context, and the turn-end check sends no
+reminders (`task_off` on the run, set with the gate's settings in the engine's `run.rs`).
+The critical tool guard is a safety check, not part of the list: its `critical_guard`
+setting keeps applying whatever the toggle says.
+
 ### Settings (Task Progress ability, per agent)
 
 | Setting | Default | Who | Meaning |

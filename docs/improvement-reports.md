@@ -22,8 +22,13 @@ document is the feature's scope and requirements; mechanics live where they are 
 
 ## Scope
 
-- Available to every tier, **off by default**: setting `enabled` on the agent's ability
-  settings turns it on; the ability's visibility `off` also turns it off.
+- Available to every tier, **off by default**: the ability's toggle on the Abilities page is
+  its only on/off switch. Turning it on turns on recording, report steps, section-end and
+  turn-end enforcement, the `improvement_write` tool and skills, and the Improvements panel;
+  off turns all of them off. An agent that never saved the toggle has it off
+  (`DEFAULT_OFF` in `crates/modules/abilities/src/controls.rs`); the engine derives the
+  rules' `enabled` from it (`improvement_settings` in the engine's `run.rs`), so there is no
+  separate setting.
 - Reports are recorded only while an **administrator** is the user (`task_admin`, set at the
   task gate). Other users' sessions record nothing (see the roadmap).
 - The agent writes specs itself, as files under `docs/improvements/`, through ordinary
@@ -130,7 +135,6 @@ show no row.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `enabled` | off | Record friction as reports |
 | `draft_calls` | 3 | Tool calls before a report's draft is overdue |
 | `turn_end_nudges` | 2 | Turn-end reminders while reports are unsettled; `0` none |
 | `evidence_bytes` | 2048 | Evidence text one report keeps |

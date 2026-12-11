@@ -7,7 +7,7 @@
   "order": 16,
   "placeholder": false,
   "readiness": "ready",
-  "migration_note": "Compiled Rust rules (crates/modules/improvement_reports) with engine hooks; reports are kept per session. Off until enabled in the agent's ability settings; reports open only while an administrator is the user.",
+  "migration_note": "Compiled Rust rules (crates/modules/improvement_reports) with engine hooks; reports are kept per session. Off until turned on with its toggle on the Abilities page; reports open only while an administrator is the user.",
   "skill_summary": "Draft and settle the improvement reports the app records from friction.",
   "owner_tier": [
     "free",
@@ -15,14 +15,6 @@
   ],
   "config": {
     "settings": [
-      {
-        "key": "enabled",
-        "label": "Record Improvement Reports",
-        "type": "boolean",
-        "default": false,
-        "hint": "While an administrator is the user, the app records friction the agent's tool calls run into (refused or failed calls, cut results, rereads, empty searches, paging, long steps, slow calls, big results, failed builds) as improvement reports. Each opens a report step the agent drafts within the draft window and settles with improvement_write before its turn ends. Off by default.",
-        "scope": "agent"
-      },
       {
         "key": "draft_calls",
         "label": "Draft Within (Tool Calls)",

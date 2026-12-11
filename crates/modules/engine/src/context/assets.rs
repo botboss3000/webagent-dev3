@@ -286,12 +286,16 @@ impl<
         .await?;
         // The session task list follows the notes, pinned at the same basis; its one-line
         // state joins this step's guidance message only.
-        let (tasks, task_lines, task_updates) = Box::pin(self.native.session_tasks(
-            self.store.records(),
-            &sid,
-            &basis,
-        ))
-        .await?;
+        // Task Progress off on the Abilities page leaves the task list out.
+        let (tasks, task_lines, task_updates) = if run["task_off"] == true {
+            Default::default()
+        } else {
+            Box::pin(
+                self.native
+                    .session_tasks(self.store.records(), &sid, &basis),
+            )
+            .await?
+        };
         notes.extend(tasks);
         let mut contributions = contributions.to_vec();
         // A turn-end nudge (the reply would have ended the turn with task work left) joins
