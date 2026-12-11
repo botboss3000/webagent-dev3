@@ -81,8 +81,11 @@ async function draw() {
   if (state?.panel === 'send-error') {
     // The chat itself never raises this panel today (only the components gallery draws it), so
     // the sample draws it the same way, into the chat's own action panel slot.
+    // After the sample session has attached and drawn its own panels, which clear this slot.
+    await host.chatAttaching?.catch(() => {});
+    await new Promise((done) => setTimeout(done, 300));
     const slot = host.querySelector('#chat-action-panel');
-    if (slot) {
+    if (slot && state?.panel === 'send-error') {
       const { mountChatActionPanel } = await import('../core/chat-action-panel.js');
       const ui = mountChatActionPanel({ root: { querySelector: (selector) => (selector === '#chat-action-panel' ? slot : null) },
         guard: (fn) => fn, request: async () => ({}), note: () => {} });
