@@ -35,7 +35,7 @@
         "scroll_top_fade_px": 4,
         "scroll_bottom_fade_px": 4,
         "idle": { "min_lines": 0, "max_lines": 0 },
-        "active": { "min_lines": 1, "max_lines": 4 }
+        "active": { "min_lines": 0, "max_lines": 3 }
       }
     },
     "active": {
