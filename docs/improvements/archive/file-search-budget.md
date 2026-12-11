@@ -41,7 +41,14 @@
 
 ## 2. A cut-short `file_search` gives no continuation
 
-- **Status:** open; observed twice on 2026-12-11 (after item 1 shipped).
+- **Status:** done (task `fs-continuation`, 2026-12-11). Root cause: one `limited` flag stood
+  for every reason, including a clipped long line (as in `docs/index.md`'s wide table rows) and
+  the 200-match output cap, so all read as "time or size budget". Now the scan records the first
+  real stop (time, read size, per-file 1 MiB, entry count, depth, output), the result names
+  that budget and the file and line it stopped in, lists the top-level entries not searched or
+  only partly, and ends with one `Next:` call; a clipped line no longer marks the search
+  incomplete. No resume cursor: narrowing the path converges because each call lists entries
+  one level down.
 - **Category:** workflow friction
 - **Symptom:** `file_search` over `docs` for `_action`, and over `docs/index.md`,
   both ended with `Search incomplete: stopped at its time or size budget; more
@@ -68,4 +75,4 @@
 - **Pitfalls:** keep item 1's rule that a truncated result never says "No
   matches"; keep the time and size budgets bounded (`docs/capacity.md`).
 
-Back to the [improvement specs](README.md).
+Back to the [improvement specs](../README.md).

@@ -626,6 +626,16 @@ fn search_and_listing_stop_at_their_budgets() {
             .is_some_and(|text| text.starts_with("Search incomplete") && text.contains("budget")),
         "{found}"
     );
+    let text = found["output"].as_str().expect("text");
+    // The 48 MiB budget runs out after 48 files; the last two remain and the next call names one.
+    assert!(text.contains("48 MiB read budget"), "{found}");
+    assert!(text.contains("Not searched or only partly: "), "{found}");
+    assert!(text.contains("49.txt"), "{found}");
+    assert!(
+        text.contains("Next: the same file_search with path"),
+        "{found}"
+    );
+    assert!(!text.contains("No matches"), "{found}");
     let many = fixture.workspace.join("many");
     std::fs::create_dir_all(&many).expect("folder");
     for index in 0..10001 {
@@ -812,4 +822,45 @@ fn folder_search_skips_large_and_binary_files_without_stopping() {
         "{found}"
     );
     assert!(!text.contains("Search incomplete"), "{found}");
+}
+
+#[test]
+fn cut_short_search_names_the_rest_and_the_next_call() {
+    let fixture = fixture();
+    for folder in ["a", "b", "c"] {
+        let dir = fixture.workspace.join(folder);
+        std::fs::create_dir_all(&dir).expect("folder");
+        std::fs::write(dir.join("notes.md"), "needle\n".repeat(150)).expect("file");
+    }
+    let found = fixture.call(
+        "file_search",
+        json!({"path":fixture.workspace.to_string_lossy(),"query":"needle"}),
+    );
+    let text = found["output"].as_str().expect("text");
+    let root = fixture.workspace.to_string_lossy();
+    assert_eq!(found["truncated"], true, "{found}");
+    assert!(
+        text.contains(&format!(
+            "output budget (200 matches or the byte cap) in {root}/b/notes.md line 51"
+        )),
+        "{found}"
+    );
+    assert!(
+        text.contains(&format!("Not searched or only partly: {root}/b, {root}/c.")),
+        "{found}"
+    );
+    assert!(
+        text.ends_with(&format!("search path \"{root}/c\" next.")),
+        "{found}"
+    );
+    // A clipped long line is marked on that line and is not a cut-short search.
+    let long = format!("needle {}\n", "z".repeat(5000));
+    std::fs::write(fixture.workspace.join("long.txt"), long).expect("long");
+    let clipped = fixture.call(
+        "file_search",
+        json!({"path":fixture.path("long.txt"),"query":"needle"}),
+    );
+    let text = clipped["output"].as_str().expect("text");
+    assert!(text.contains("[line clipped]"), "{clipped}");
+    assert!(!text.contains("Search incomplete"), "{clipped}");
 }

@@ -1371,6 +1371,10 @@ struct Search<'a> {
     /// are skipped and named here instead of cutting the search short.
     skip_large: bool,
     skipped: Vec<String>,
+    /// Why the scan stopped early, and the file (with its line, 0 when not started) it stopped in.
+    stop: Option<(&'static str, String, usize)>,
+    /// Top-level entries under the search path that were not searched, or only partly.
+    unsearched: Vec<String>,
 }
 
 fn comment_markers(label: &str) -> &'static [&'static str] {
@@ -1643,6 +1647,8 @@ fn finder(query: &str, limits: find::Limits) -> Search<'_> {
         blocks: Vec::new(),
         skip_large: false,
         skipped: Vec::new(),
+        stop: None,
+        unsearched: Vec::new(),
     }
 }
 
@@ -1777,7 +1783,7 @@ impl Search<'_> {
                 // Name listing: report the path without reading the file.
                 let encoded = label.len() + usize::from(!self.found.is_empty());
                 if self.size + encoded > self.output_bytes || self.found.len() >= 200 {
-                    self.limited = true;
+                    self.halt("output budget (200 results or the byte cap)", label, 0);
                     return Ok(());
                 }
                 self.found.push(label.to_owned());
@@ -1786,7 +1792,7 @@ impl Search<'_> {
             }
         }
         if self.bytes_left <= 0 {
-            self.limited = true;
+            self.halt("48 MiB read budget", label, 0);
             return Ok(());
         }
         let mut reader = File::from(file.try_clone()?);
@@ -1800,11 +1806,14 @@ impl Search<'_> {
             self.skipped.push(label.to_owned());
             return Ok(());
         }
-        if data.len() > LIMIT {
-            self.limited = true;
-            data.truncate(LIMIT);
-        }
+        let cut = data.len() > LIMIT;
+        data.truncate(LIMIT);
         let text = String::from_utf8_lossy(&data);
+        if cut {
+            // Only the first 1 MiB is searched; the reader continues from the next line.
+            let next = split_lines(&text).len() + 1;
+            self.halt("1 MiB per-file budget", label, next);
+        }
         if self.find {
             let named = outline::blocks(label, &text);
             if self.blocks.len() + named.len() > find::MAX_BLOCKS {
@@ -1818,7 +1827,7 @@ impl Search<'_> {
         let hits = if self.regex && !self.query.is_empty() {
             match regex_lines(self.query, &data, self.deadline)? {
                 None => {
-                    self.limited = true;
+                    self.halt("time budget (5 s)", label, 0);
                     return Ok(());
                 }
                 Some(hits) => {
@@ -1838,7 +1847,7 @@ impl Search<'_> {
         for (index, line) in split_lines(&text).into_iter().enumerate() {
             let index = index + 1;
             if Instant::now() >= self.deadline {
-                self.limited = true;
+                self.halt("time budget (5 s)", label, index);
                 return Ok(());
             }
             if self.comments_only && !markers.iter().any(|m| line.trim_start().starts_with(m)) {
@@ -1876,7 +1885,7 @@ impl Search<'_> {
             }
             let encoded = result.len() + usize::from(!self.found.is_empty());
             if self.size + encoded > self.output_bytes || self.found.len() >= 200 {
-                self.limited = true;
+                self.halt("output budget (200 matches or the byte cap)", label, index);
                 return Ok(());
             }
             self.found.push(result);
@@ -1885,48 +1894,78 @@ impl Search<'_> {
         Ok(())
     }
 
+    /// Records the first reason the scan stopped; later checks see it and stop too.
+    fn halt(&mut self, why: &'static str, label: &str, line: usize) {
+        self.limited = true;
+        if self.stop.is_none() {
+            self.stop = Some((why, label.to_owned(), line));
+        }
+    }
+
     fn scan_dir(&mut self, folder: &OwnedFd, prefix: &str, depth: usize) -> Outcome<()> {
         if depth > 32 {
-            self.limited = true;
+            self.halt("folder depth budget (32)", prefix, 0);
             return Ok(());
         }
         let cap = usize::try_from(self.entries_left.max(0)).unwrap_or(0);
         let (mut names, limited) = entries(folder, cap)?;
-        self.limited |= limited;
+        if limited {
+            self.halt("10000-entry budget", prefix, 0);
+        }
         names.sort();
-        for name in names {
-            let entry = String::from_utf8_lossy(&name).into_owned();
-            if depth == 0
-                && self.checkout_top
-                && (SEARCH_SKIPPED.contains(&entry.as_str())
-                    || CHECKOUT_HIDDEN.contains(&entry.as_str()))
-            {
-                continue;
+        let label_of = |entry: &str| {
+            if prefix.is_empty() {
+                entry.to_owned()
+            } else {
+                Path::new(prefix).join(entry).to_string_lossy().into_owned()
             }
-            if self.entries_left <= 0
-                || self.bytes_left <= 0
-                || Instant::now() >= self.deadline
-                || self.size >= self.output_bytes
-            {
-                self.limited = true;
+        };
+        let names: Vec<_> = names
+            .into_iter()
+            .map(|name| {
+                let entry = String::from_utf8_lossy(&name).into_owned();
+                (name, entry)
+            })
+            .filter(|(_, entry)| {
+                depth != 0
+                    || !self.checkout_top
+                    || !(SEARCH_SKIPPED.contains(&entry.as_str())
+                        || CHECKOUT_HIDDEN.contains(&entry.as_str()))
+            })
+            .collect();
+        for (at, (name, entry)) in names.iter().enumerate() {
+            let label = label_of(entry);
+            let why = if self.entries_left <= 0 {
+                Some("10000-entry budget")
+            } else if self.bytes_left <= 0 {
+                Some("48 MiB read budget")
+            } else if Instant::now() >= self.deadline {
+                Some("time budget (5 s)")
+            } else if self.size >= self.output_bytes {
+                Some("output budget (200 matches or the byte cap)")
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                self.halt(why, &label, 0);
+            }
+            if self.stop.is_some() {
+                if depth == 0 {
+                    self.unsearched = names[at..]
+                        .iter()
+                        .map(|(_, entry)| label_of(entry))
+                        .collect();
+                }
                 return Ok(());
             }
             self.entries_left -= 1;
             let Ok(child) = openat(
                 folder,
-                OsStr::from_bytes(&name),
+                OsStr::from_bytes(name),
                 OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
                 Mode::empty(),
             ) else {
                 continue;
-            };
-            let label = if prefix.is_empty() {
-                entry
-            } else {
-                Path::new(prefix)
-                    .join(&entry)
-                    .to_string_lossy()
-                    .into_owned()
             };
             let stat = fstat(&child)?;
             match FileType::from_raw_mode(stat.st_mode) {
@@ -1934,9 +1973,52 @@ impl Search<'_> {
                 FileType::RegularFile => self.scan_file(&child, &label)?,
                 _ => {}
             }
+            if self.stop.is_some() && depth == 0 {
+                // This entry was only partly searched; it and the rest remain.
+                self.unsearched = names[at..]
+                    .iter()
+                    .map(|(_, entry)| label_of(entry))
+                    .collect();
+                return Ok(());
+            }
         }
         Ok(())
     }
+}
+
+/// The cut-short line: why the scan stopped, what it did not reach and one call that continues.
+fn incomplete(
+    (why, label, line): &(&str, String, usize),
+    unsearched: &[String],
+    raw: &str,
+) -> String {
+    let place = match line {
+        0 => label.clone(),
+        line => format!("{label} line {line}"),
+    };
+    let mut text =
+        format!("Search incomplete: stopped at its {why} in {place}, so more matches may exist.");
+    if !unsearched.is_empty() {
+        text.push_str(&format!(
+            " Not searched or only partly: {}{}.",
+            unsearched[..unsearched.len().min(8)].join(", "),
+            if unsearched.len() > 8 { ", ..." } else { "" }
+        ));
+    }
+    let next = if why.starts_with("output") {
+        match unsearched.get(1) {
+            Some(after) => format!("narrow query or file_glob, or search path \"{after}\" next"),
+            None => "narrow query, path or file_glob".to_owned(),
+        }
+    } else if let Some(first) = unsearched.first() {
+        format!("the same file_search with path \"{first}\"")
+    } else if *line > 0 {
+        format!("file_read {{\"path\":\"{label}\",\"offset\":{line}}} to read on from there")
+    } else {
+        format!("narrow path below {raw} or add file_glob")
+    };
+    text.push_str(&format!(" Next: {next}."));
+    text
 }
 
 fn search(
@@ -2029,6 +2111,8 @@ fn search(
         blocks: Vec::new(),
         skip_large: false,
         skipped: Vec::new(),
+        stop: None,
+        unsearched: Vec::new(),
     };
     match FileType::from_raw_mode(fstat(&target)?.st_mode) {
         FileType::RegularFile => search.scan_file(&target, raw)?,
@@ -2051,22 +2135,16 @@ fn search(
             if count > 5 { ", ..." } else { "" }
         ),
     };
-    if search.found.is_empty() && search.limited {
+    if let Some(stop) = &search.stop {
         // An empty page alone reads as "no matches"; say first that the search is incomplete.
-        return Ok(Written::Text(format!(
-            "Search incomplete: it stopped at its time or size budget before covering all of \
-             {raw}, so a match may still exist. Search a narrower path (for example web/, src/ \
-             or one crate) or add file_glob.{skipped}"
-        )));
+        let incomplete = incomplete(stop, &search.unsearched, raw);
+        return Ok(Written::Text(match search.found.is_empty() {
+            true => format!("{incomplete}{skipped}"),
+            false => format!("{}\n{incomplete}{skipped}", search.found.join("\n")),
+        }));
     }
     if search.found.is_empty() && !skipped.is_empty() {
         return Ok(Written::Text(format!("No matches.{skipped}")));
-    }
-    if search.limited {
-        return Ok(Written::Text(format!(
-            "{}\nSearch incomplete: stopped at its time or size budget; more matches may exist.{skipped}",
-            search.found.join("\n")
-        )));
     }
     Ok(Written::Text(format!(
         "{}{skipped}",

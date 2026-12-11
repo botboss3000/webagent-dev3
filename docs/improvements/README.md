@@ -46,7 +46,6 @@ Release lane, Pitfalls.
 | [context-panel-follow-ups](context-panel-follow-ups.md) | Header total and aria-label disagree with the used-only bar; scroll fades and chevrons untested; note composer and Compact now moved to shared components with no panel test, shelf swipe unconfirmed on a phone | bug, accessibility, test coverage, verification gap | open (2 of 3 done, 3 partly) |
 | [session-context-rings](session-context-rings.md) | Session rows show activity only, not each session's context usage; design projects two integers into `run_index` at run settle and adds an optional client paint cache | feature, performance, data design | open (design only) |
 | [roadmap/advanced-widget](roadmap/advanced-widget.md) | Embedded widget acting on the host site through owner-enabled named actions in the loader script | feature, security | roadmap |
-| [file-search-budget](file-search-budget.md) | Literal/regex `file_search` stops at its budget on `abilities/` and the whole checkout, and the result reads like "no matches" (done 2026-12-11); a cut-short result still gives no continuation or unsearched list | workflow friction, correctness risk | open (1 of 2 done) |
 | [friction-review-follow-ups](friction-review-follow-ups.md) | Non-admin agents submit friction for admin review (deferred); a call reported "not run" that ran; credential guard false positive (done); reminder shows friction, docs and improvement instructions (done); friction detection as its own process; blocked step records its friction | feature, bug | open |
 | [notice-delivery-stall](notice-delivery-stall.md) | A staged background notice held the account's loop dispatcher in `followup_tick` for minutes and caused a watchdog restart; cause not found | bug, availability | open |
 | [request-site-action-argument](request-site-action-argument.md) | `request_site` refuses the `_action` its published schema lists (reproduced 2026-12-11, closing the "not reproduced" note in the archive) | bug, guidance gap | open |
@@ -56,6 +55,7 @@ Release lane, Pitfalls.
 
 ## Archive
 
+- [file-search-budget](archive/file-search-budget.md): a cut-short `file_search` names its budget, the unsearched entries and a `Next:` call, done 2026-12-11.
 - [browser-save-site](archive/browser-save-site.md): save_site and request_site remember options in 8aabd1a; the Allow site answer sent as the user's message in 0554387 (after 7dd338a's notice was replaced); verified live, done 2026-12-11.
 - [tool-refusals-read-as-unknown](archive/tool-refusals-read-as-unknown.md): b0fa652: argument refusals of native tools are reported as rejected with the reason; verified live in test chat 1fa37026, done 2026-12-11.
 - [hidden-ability-settings](archive/hidden-ability-settings.md): 45a7bee: every ability's manifest settings are shown; 22 unused settings removed; checked at phone and desktop width, done 2026-12-11.
