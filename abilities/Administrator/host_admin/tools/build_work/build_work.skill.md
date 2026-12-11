@@ -76,6 +76,15 @@ Source writes (`file_edit`, `file_write`) never start work: `begin` comes first.
 that changes `web/` files passes `check` `ui_test` before `finish`; otherwise the release
 is the first UI run, and a failure there closes the task (reopen it, as below).
 
+Get the order right the first time: a refused call held for a repeat stays held. The
+repeat guard holds an identical retry of an earlier call even when that call was refused,
+so do the step it was missing first:
+- New work: `begin` before the first `file_edit`/`file_write`; the first write quotes
+  `workspace_inputs_sha256` from `begin` as `expected_inputs_sha256`.
+- A closed task (failed release): `reopen` before `ui_waivers` or any edit.
+If a retry is still held as `possible_duplicate`, check the earlier call's result: repeat
+with `_repeat_of` only when it was refused and changed nothing.
+
 A full build takes about 25 minutes and fails late, so prove a Rust change first
 on the same unchanged input digest (from a fresh review, list or read):
 

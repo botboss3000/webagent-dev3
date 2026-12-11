@@ -6668,8 +6668,9 @@ fn mark_step_end(run: &mut Value, output: &[Value]) -> Vec<Value> {
 }
 
 /// A final reply's run status block: the output with the `flag:`/`note:` lines cut from
-/// its last text, and the status they give (`None` when they are invalid). `None` when
-/// the reply has no such block, calls tools, or the agent's status is off or bridged.
+/// its last text, and the status they give (`None` when they are invalid, or when the
+/// agent's status is off or bridged: those lines are still cut, as bridge models copy them
+/// from guidance or logs). `None` when the reply has no such block or calls tools.
 fn reply_trailer(
     run: &Value,
     selection: &provider::ProviderSelection,
@@ -6680,12 +6681,10 @@ fn reply_trailer(
     else {
         return Ok(None);
     };
-    if !settings.active()
-        || selection.provider.is_bridge()
-        || !engine_output::tool_calls(output, crate::tool_output::CONTROL_NAME).is_empty()
-    {
+    if !engine_output::tool_calls(output, crate::tool_output::CONTROL_NAME).is_empty() {
         return Ok(None);
     }
+    let keep_status = settings.active() && !selection.provider.is_bridge();
     let config = gate_registry::closing_config()?;
     let Some(index) = output.iter().rposition(|item| item["type"] == "message") else {
         return Ok(None);
@@ -6711,7 +6710,7 @@ fn reply_trailer(
         return Ok(None);
     }
     *text = shown;
-    Ok(Some((items, status)))
+    Ok(Some((items, status.filter(|_| keep_status))))
 }
 
 /// A summary call that outlived `summary_timeout_seconds`. It is a temporary failure that

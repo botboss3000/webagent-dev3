@@ -149,7 +149,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 10. Bridge models copy `flag:`/`note:` control lines into replies
 
-- **Status:** open
+- **Status:** done for final replies: `reply_trailer` cuts a trailing `flag:`/`note:` block for every route and keeps it as run status only for agents with status on and not bridged; `publish_main_message` text is not filtered
 - **Category:** guidance leak / output filtering
 - **Symptom:** same session: a failing test log showed the direct-model run-status
   instruction ("end it with these lines"); the bridge model then appended `flag:` and
@@ -275,7 +275,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 17. Composer fade browser test should cover real overflow and rendering
 
-- **Status:** open
+- **Status:** done: the fixture now uses native textarea overflow and browser scrolling and reads the computed mask
 - **Category:** test coverage / verification gap
 - **Symptom:** The released composer fade fixture manually sets `scrollTop` and dispatches
   a synthetic scroll event. It verifies class toggling and configuration but not real overflow
@@ -335,7 +335,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 19. A fresh task's first source write demands an input digest, and the duplicate guard holds a known-failed call
 
-- **Status:** open
+- **Status:** declined (2026-12-10): the user kept the repeat guard as it is. A refused call retried unchanged is an agent ordering mistake, so the fix is guidance: the `build_work` skill says to `begin` before the first write (quoting `workspace_inputs_sha256`), `reopen` before acting on a closed task, and to use `_repeat_of` only after checking the earlier call was refused
 - **Category:** tool refusal / misleading result / guidance gap
 - **Symptom:** In session "find chat-footer.json. update the top padding to 24px"
   (2026-12-08) the first `file_edit` was refused with "No current broker work; start
@@ -445,7 +445,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 23. Item 19's duplicate guard seen again (2026-12-09)
 
-- **Status:** open (evidence for item 19)
+- **Status:** declined with item 19 (2026-12-10)
 - **Evidence:** the waiver retry after `reopen` was held as possible_duplicate of
   `call_dcd41afa`, a call that had already been refused ("Open isolated task required"). It
   ran only with `_repeat_of`. A call refused with no effect should not count as an earlier

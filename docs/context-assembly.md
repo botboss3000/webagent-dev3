@@ -229,6 +229,10 @@ about it is ever part of a model call's history, and the reply is never held for
 | Fork | Claude, OpenCode and Codex bridges (they never get the in-reply request: their harness would keep the lines) | The same status call, sent as a fork of the chat's harness session, answered and thrown away | Nothing: the chat's own harness session never sees the closer |
 | Message admission model | Muse, Antigravity and Gemini bridges (no fork) | The Message admission model (`system_selection_plan`) gets a short request (the user's request and the reply) in its own bridge session, `<session>:closing`, never the chat's; no such model means the fallback flag | Nothing |
 
+A bridge model or an agent with status off can still end a reply with `flag:`/`note:` lines
+(copied from guidance or a test log). `reply_trailer` cuts such a trailing block from every
+final reply on every route; only a direct model with status on keeps it as the run's status.
+
 The late status is recorded once on the finished run (`save_run` kind `closing_status`,
 which may change only `closing`, its usage and activity rows) and copied to the session
 list, unless a newer run's flag is already there. Each attempt is a `closing:` activity
