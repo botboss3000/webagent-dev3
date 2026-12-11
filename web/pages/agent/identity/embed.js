@@ -12,7 +12,7 @@ export async function renderEmbedSettings(host,request,{agentId}){
  const enabled=row.toggle;enabled.checked=!!current.config.enabled;enabled.disabled=false;
  // The header switch, guest switch and origins save together with one explicit Save.
  const form=createConfigForm(section,{saveLabel:'Save widget settings',onSave:async values=>{
-  current=await request('/agents/'+encodeURIComponent(agentId)+'/embed','PUT',{expected_revision:current.revision,config:{enabled:values.enabled,guest_access:values.guest_access,allowed_origins:values.allowed_origins.split(/\s+/).filter(Boolean)}});
+  current=await request('/agents/'+encodeURIComponent(agentId)+'/embed','PUT',{expected_revision:current.revision,config:{enabled:values.enabled,guest_access:values.guest_access,allowed_origins:values.allowed_origins.split(/\s+/).filter(Boolean),new_guests_per_day:Number(values.new_guests_per_day)||undefined}});
   status.textContent='Widget settings saved';showWidgetPlan(plan,current.widget_plan);
  }});
  form.register('enabled');form.set('enabled',enabled.checked,true);enabled.addEventListener('change',()=>form.set('enabled',enabled.checked));
@@ -20,8 +20,12 @@ export async function renderEmbedSettings(host,request,{agentId}){
  // Origins are a list, one per line, so they keep a plain list box rather than the prose editor.
  const origins=document.createElement('textarea');origins.className='ac-input';origins.rows=3;origins.value=current.config.allowed_origins.join('\n');origins.placeholder='https://example.com';origins.setAttribute('aria-label','Allowed website origins, one per line');
  form.register('allowed_origins');form.set('allowed_origins',origins.value,true);origins.addEventListener('input',()=>form.set('allowed_origins',origins.value));
+ // A daily cap on new guest accounts for this agent; empty leaves only the app-wide cap.
+ const cap=document.createElement('input');cap.type='number';cap.min='1';cap.max='100000';cap.className='ac-input';cap.placeholder='App limit';cap.value=current.config.new_guests_per_day??'';cap.setAttribute('aria-label','New guests per day');
+ const capLabel=document.createElement('label');capLabel.className='ac-hint';capLabel.textContent='New guests per day (empty: the app limit)';capLabel.append(cap);
+ form.register('new_guests_per_day');form.set('new_guests_per_day',cap.value,true);cap.addEventListener('input',()=>form.set('new_guests_per_day',cap.value));
  const hint=document.createElement('p');hint.className='ac-hint';hint.textContent='Allow exact website origins. Agent, account and tool policies govern chat actions. Appearance and launcher choices use chat.json → chat_widget.';
- section.append(origins,hint);form.attach();
+ section.append(origins,capLabel,hint);form.attach();
  const snippet=document.createElement('pre');snippet.style.whiteSpace='pre-wrap';snippet.textContent='<script src="'+location.origin+'/web/embed/loader.js" data-agent="'+agentId+'" async></script>';
  section.append(snippet);
 }

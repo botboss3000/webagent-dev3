@@ -217,6 +217,38 @@ pub(crate) async fn new_account_admitted(app: &App) -> bool {
         .await
 }
 
+/// Count one new website widget guest against its client address group's and its agent's daily
+/// caps (`agent_cap`, the agent's own setting, can only lower the policy's); false, counting
+/// nothing, once either is used. Widget guests do not use the shared sign-up cap.
+pub(crate) async fn widget_guest_admitted(
+    app: &App,
+    agent: &str,
+    client: std::net::IpAddr,
+    agent_cap: Option<u32>,
+) -> bool {
+    let (limits, _) = current(app);
+    let now = now();
+    let address = format!("widget_guests:{}", webagent_accounts::client_group(client));
+    let address_cap = limits.widget_guests_per_address_per_day;
+    let agent_key = format!("widget_guests_agent:{agent}");
+    let agent_cap = agent_cap.map_or(limits.widget_guests_per_agent_per_day, |cap| {
+        cap.min(limits.widget_guests_per_agent_per_day)
+    });
+    let attempts = &app.login_attempts;
+    if attempts.retry_after(&address, address_cap, now).await > 0
+        || attempts.retry_after(&agent_key, agent_cap, now).await > 0
+    {
+        return false;
+    }
+    attempts.hit(address, address_cap, 86_400, now).await
+        && attempts.hit_shared(agent_key, agent_cap, 86_400, now).await
+}
+
+/// Days a widget visitor's resume token stays valid after its last use.
+pub(crate) fn widget_resume_days(app: &App) -> u32 {
+    current(app).0.widget_resume_days
+}
+
 /// Record one wrong pairing code against the client's cap and the shared ceiling.
 pub(crate) async fn pairing_failed(app: &App, client: Option<std::net::IpAddr>) {
     let (limits, _) = current(app);

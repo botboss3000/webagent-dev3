@@ -20,6 +20,9 @@ struct Config {
     allowed_origins: Vec<String>,
     #[serde(default)]
     guest_access: bool,
+    /// New guests this agent admits per day; the access policy's cap still applies when lower.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    new_guests_per_day: Option<u32>,
 }
 fn denied() -> ApiError {
     ApiError(StatusCode::FORBIDDEN, "Embedded chat unavailable".into())
@@ -206,6 +209,12 @@ pub(super) async fn config_put(
     authority(&app, &identity, &id).await?;
     let config: Config = serde_json::from_value(body["config"].clone())
         .map_err(|_| bad("Invalid embed configuration"))?;
+    if config
+        .new_guests_per_day
+        .is_some_and(|cap| !(1..=100_000).contains(&cap))
+    {
+        return Err(bad("New guests per day must be 1 to 100000"));
+    }
     if config.allowed_origins.len() > 32
         || config
             .allowed_origins
@@ -456,6 +465,16 @@ fn first_party(app: &App, headers: &HeaderMap) -> std::result::Result<(), ApiErr
     }
     Ok(())
 }
+/// [`first_party`] for the routes that create a challenge, a guest or a credential: a browser
+/// always names the widget page's origin on these POSTs, so a request without one is a script
+/// and is refused. Scripts can still name any origin; the per-address and per-agent caps bound
+/// what they cost.
+fn first_party_required(app: &App, headers: &HeaderMap) -> std::result::Result<(), ApiError> {
+    if headers.get("origin").is_none() {
+        return Err(denied());
+    }
+    first_party(app, headers)
+}
 pub(super) async fn challenge(
     State(app): State<App>,
     Path(id): Path<String>,
@@ -463,7 +482,7 @@ pub(super) async fn challenge(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Api {
-    first_party(&app, &headers)?;
+    first_party_required(&app, &headers)?;
     let origin = required(&body, "origin", 256)?;
     let config = allowed(&app, &id, origin).await?;
     widget_serves(&app, &id).await?;
@@ -576,6 +595,10 @@ async fn issue(app: &App, doc: &Value, account: &Value) -> Api {
     let id = uuid();
     let expires = (now() + 3600).min(doc["auth_expires"].as_u64().unwrap_or(u64::MAX));
     let mut value = doc.clone();
+    // The resume token itself is never stored in a credential record.
+    if let Some(fields) = value.as_object_mut() {
+        fields.remove("resume_token");
+    }
     value["id"] = json!(id);
     value["expires"] = json!(expires);
     value["user_id"] = json!(user);
@@ -583,9 +606,126 @@ async fn issue(app: &App, doc: &Value, account: &Value) -> Api {
     let credential_key = format!("embed:credential:{}", digest(&json!(token)));
     value["credential_key"] = json!(credential_key);
     app.store.put(&credential_key, &value).await?;
+    let resume = keep_resume(app, doc, &value).await?;
     Ok(Json(
-        json!({"token":token,"credential_id":id,"expires_at":expires,"user":{"user_id":user,"user":account["username"],"role":account["role"],"is_guest":principal.role==access::Role::Guest}}),
+        json!({"token":token,"credential_id":id,"expires_at":expires,"resume_token":resume.0,"resume_expires_at":resume.1,"user":{"user_id":user,"user":account["username"],"role":account["role"],"is_guest":principal.role==access::Role::Guest}}),
     ))
+}
+/// Live credentials one resume token keeps: one per open tab or page load within the hour;
+/// issuing another removes the oldest, so browsing many pages does not fill the per-address cap.
+const RESUME_CREDENTIALS: usize = 4;
+/// Store (or renew) the visitor's resume token for this agent and website, with `credential`
+/// just issued. `doc` carries the resume token being renewed (`resume_token`), if any. A
+/// guest's token lasts the policy's days from its last use; a signed-in visitor's never outlives
+/// the sign-in it came from. Returns the token and its expiry.
+async fn keep_resume(
+    app: &App,
+    doc: &Value,
+    credential: &Value,
+) -> std::result::Result<(String, u64), ApiError> {
+    let token = match doc["resume_token"].as_str() {
+        Some(token) => token.to_owned(),
+        None => format!("{}{}", uuid(), uuid()),
+    };
+    let key = format!("embed:resume:{}", digest(&json!(token)));
+    let days = u64::from(crate::request_limits::widget_resume_days(app));
+    let expires = (now() + days * 86_400).min(doc["auth_expires"].as_u64().unwrap_or(u64::MAX));
+    let old = app.store.get(&key).await?;
+    let mut credentials: Vec<Value> = old
+        .as_ref()
+        .and_then(|old| old["credentials"].as_array().cloned())
+        .unwrap_or_default();
+    credentials.push(credential["credential_key"].clone());
+    while credentials.len() > RESUME_CREDENTIALS {
+        if let Some(stale) = credentials.remove(0).as_str() {
+            app.store.delete(stale).await?;
+        }
+    }
+    let user = credential["user_id"].as_str().ok_or_else(denied)?;
+    let record = json!({
+        "agent_id": credential["agent_id"],
+        "origin": credential["origin"],
+        "user_id": user,
+        "generation": credential["generation"],
+        "auth_key": doc["auth_key"],
+        "auth_expires": doc["auth_expires"],
+        "credentials": credentials,
+        "expires": expires,
+    });
+    // Index row first (expiry and owner, no content), then the encrypted record.
+    sqlx::query("INSERT INTO embed_resume(key,user_id,expires_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET expires_at=excluded.expires_at")
+        .bind(&key)
+        .bind(user)
+        .bind(i64::try_from(expires).unwrap_or(i64::MAX))
+        .execute(&app.store.app_pool)
+        .await
+        .map_err(anyhow::Error::from)?;
+    app.store.put(&key, &record).await?;
+    Ok((token, expires))
+}
+/// Remove up to a batch of expired resume tokens (each a cheap indexed read); runs before each
+/// resume, so the table holds only live tokens plus at most what one quiet day leaves.
+async fn prune_resume(app: &App) -> anyhow::Result<()> {
+    let expired: Vec<String> =
+        sqlx::query_scalar("SELECT key FROM embed_resume WHERE expires_at<=? LIMIT 64")
+            .bind(i64::try_from(now()).unwrap_or(i64::MAX))
+            .fetch_all(&app.store.app_pool)
+            .await?;
+    for key in expired {
+        app.store.delete(&key).await?;
+        sqlx::query("DELETE FROM embed_resume WHERE key=?")
+            .bind(&key)
+            .execute(&app.store.app_pool)
+            .await?;
+    }
+    Ok(())
+}
+/// Reconnect a returning visitor from the resume token their widget kept: the same guest (or
+/// signed-in) account, its chats and history, without creating anything. Refused when the token
+/// is unknown, expired, for another agent or website, or the account changed; the widget then
+/// starts fresh. Saving widget settings does not end resume tokens, only live credentials.
+pub(super) async fn resume(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Api {
+    first_party_required(&app, &headers)?;
+    let origin = required(&body, "origin", 256)?;
+    let token = required(&body, "resume_token", 72)?;
+    if token.len() != 72 {
+        return Err(unauthorized());
+    }
+    let config = allowed(&app, &id, origin).await?;
+    widget_serves(&app, &id).await?;
+    let client = crate::account_authentication::throttle_client(&app, peer, &headers)?;
+    rate(&app, &id, client, "resume").await?;
+    let _guard = app.gate.lock().await;
+    prune_resume(&app).await?;
+    let key = format!("embed:resume:{}", digest(&json!(token)));
+    let doc = app.store.get(&key).await?.ok_or_else(unauthorized)?;
+    if doc["agent_id"] != id.as_str()
+        || doc["origin"] != origin
+        || doc["expires"].as_u64().unwrap_or(0) <= now()
+    {
+        return Err(unauthorized());
+    }
+    let user = doc["user_id"].as_str().ok_or_else(unauthorized)?;
+    let account = app
+        .store
+        .account_by_id(user)
+        .await?
+        .ok_or_else(unauthorized)?;
+    if account["generation"] != doc["generation"] || !source_valid(&app, &doc).await {
+        return Err(unauthorized());
+    }
+    issue(
+        &app,
+        &json!({"agent_id":id,"origin":origin,"revision":config["revision"],"auth_key":doc["auth_key"],"auth_expires":doc["auth_expires"],"resume_token":token}),
+        &account,
+    )
+    .await
 }
 pub(super) async fn redeem(
     State(app): State<App>,
@@ -593,7 +733,7 @@ pub(super) async fn redeem(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Api {
-    first_party(&app, &headers)?;
+    first_party_required(&app, &headers)?;
     let id = required(&body, "challenge_id", 36)?;
     let verifier = required(&body, "code_verifier", 128)?;
     if verifier.len() < 43
@@ -631,7 +771,7 @@ pub(super) async fn guest(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Api {
-    first_party(&app, &headers)?;
+    first_party_required(&app, &headers)?;
     let origin = required(&body, "origin", 256)?;
     let _guard = app.gate.lock().await;
     let config = allowed(&app, &id, origin).await?;
@@ -645,11 +785,15 @@ pub(super) async fn guest(
     widget_serves(&app, &id).await?;
     let client = crate::account_authentication::throttle_client(&app, peer, &headers)?;
     rate(&app, &id, client, "guest").await?;
-    // Embedded guests share the daily new-account cap with sign-up and guest login.
-    if !crate::request_limits::new_account_admitted(&app).await {
+    // Widget guests have their own daily caps (per address group, per agent), so a busy or
+    // abused widget never pauses the app's sign-up.
+    let agent_cap = config["config"]["new_guests_per_day"]
+        .as_u64()
+        .and_then(|cap| u32::try_from(cap).ok());
+    if !crate::request_limits::widget_guest_admitted(&app, &id, client, agent_cap).await {
         return Err(ApiError(
             StatusCode::TOO_MANY_REQUESTS,
-            "New accounts are paused for today; try again tomorrow".into(),
+            "This chat is not taking new guests right now; try again tomorrow".into(),
         ));
     }
     let account = app.store.create_guest_account().await?;
@@ -1003,6 +1147,13 @@ pub(crate) async fn bearer(app: &App, request: &mut Request) -> std::result::Res
 mod tests {
     use super::*;
     use crate::api::router;
+    /// The headers a browser sends from the widget page: its own origin, first party.
+    pub(super) fn widget_page() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("host", HeaderValue::from_static("dev.test"));
+        headers.insert("origin", HeaderValue::from_static("https://dev.test"));
+        headers
+    }
     #[test]
     fn exact_origins_only() {
         assert!(origin_valid("https://example.com"));
@@ -1058,12 +1209,12 @@ mod tests {
             .await
             .is_err());
         let verifier = "fixture-verifier-abcdefghijklmnopqrstuvwxyz-0123456789";
-        let challenge=challenge(State(app.clone()),Path("shared_default".into()),None, HeaderMap::new(),Json(json!({"origin":"https://example.com","code_challenge":URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))}))).await.unwrap().0;
+        let challenge=challenge(State(app.clone()),Path("shared_default".into()),None, widget_page(),Json(json!({"origin":"https://example.com","code_challenge":URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))}))).await.unwrap().0;
         let id = challenge["challenge_id"].as_str().unwrap();
         assert!(redeem(
             State(app.clone()),
             None,
-            HeaderMap::new(),
+            widget_page(),
             Json(json!({"challenge_id":id,"code_verifier":verifier}))
         )
         .await
@@ -1092,11 +1243,11 @@ mod tests {
         )
         .await
         .is_err());
-        assert!(redeem(State(app.clone()),None, HeaderMap::new(),Json(json!({"challenge_id":id,"code_verifier":"wrong-verifier-abcdefghijklmnopqrstuvwxyz-0123456789"}))).await.is_err());
+        assert!(redeem(State(app.clone()),None, widget_page(),Json(json!({"challenge_id":id,"code_verifier":"wrong-verifier-abcdefghijklmnopqrstuvwxyz-0123456789"}))).await.is_err());
         let credential = redeem(
             State(app.clone()),
             None,
-            HeaderMap::new(),
+            widget_page(),
             Json(json!({"challenge_id":id,"code_verifier":verifier})),
         )
         .await
@@ -1105,7 +1256,7 @@ mod tests {
         assert!(redeem(
             State(app.clone()),
             None,
-            HeaderMap::new(),
+            widget_page(),
             Json(json!({"challenge_id":id,"code_verifier":verifier}))
         )
         .await
@@ -1395,7 +1546,7 @@ mod tests {
         let admin = json!({"_user_id":"admin","generation":"fixture-generation","_auth_key":source_key,"expires":now()+3600});
         let _ = config_put(State(app.clone()),Extension(admin.clone()),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
         let verifier = "fixture-verifier-abcdefghijklmnopqrstuvwxyz-0123456789";
-        let challenge=challenge(State(app.clone()),Path("shared_default".into()),None, HeaderMap::new(),Json(json!({"origin":"https://example.com","code_challenge":URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))}))).await.unwrap().0;
+        let challenge=challenge(State(app.clone()),Path("shared_default".into()),None, widget_page(),Json(json!({"origin":"https://example.com","code_challenge":URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))}))).await.unwrap().0;
         let id = challenge["challenge_id"].as_str().unwrap();
         // The administrator may approve the request, but no credential is ever issued.
         let _ = authorize(
@@ -1407,7 +1558,7 @@ mod tests {
         let refused = redeem(
             State(app.clone()),
             None,
-            HeaderMap::new(),
+            widget_page(),
             Json(json!({"challenge_id":id,"code_verifier":verifier})),
         )
         .await
@@ -1562,7 +1713,7 @@ mod tests {
             State(app.clone()),
             Path("shared_default".into()),
             None,
-            HeaderMap::new(),
+            widget_page(),
             Json(json!({"origin":"https://example.com"})),
         )
         .await
@@ -1686,7 +1837,7 @@ mod tests {
                 State(app.clone()),
                 Path("shared_default".into()),
                 None,
-                HeaderMap::new(),
+                widget_page(),
                 Json(json!({"origin":"https://example.com","code_challenge":"invalid"}))
             )
             .await
@@ -1696,7 +1847,7 @@ mod tests {
             State(app),
             Path("shared_default".into()),
             None,
-            HeaderMap::new(),
+            widget_page(),
             Json(json!({"origin":"https://example.com","code_challenge":"a".repeat(43)}))
         )
         .await
@@ -1711,7 +1862,7 @@ mod tests {
             State(app.clone()),
             Path("shared_default".into()),
             None,
-            HeaderMap::new(),
+            widget_page(),
             Json(json!({"origin":"https://example.com"}))
         )
         .await
@@ -1721,7 +1872,7 @@ mod tests {
             State(app.clone()),
             Path("shared_default".into()),
             None,
-            HeaderMap::new(),
+            widget_page(),
             Json(json!({"origin":"https://example.com"}))
         )
         .await
@@ -1731,7 +1882,7 @@ mod tests {
             State(app.clone()),
             Path("shared_default".into()),
             None,
-            HeaderMap::new(),
+            widget_page(),
             Json(json!({"origin":"https://example.com"})),
         )
         .await
@@ -1782,22 +1933,6 @@ mod tests {
             .unwrap();
         assert_eq!(membership["relationship"], "caller");
         assert_ne!(membership["agent_administrator"], true);
-        // Once today's new-account cap is used, an embedded guest is refused too.
-        let mut used = 0;
-        while crate::request_limits::new_account_admitted(&app).await {
-            used += 1;
-            assert!(used < 1000, "the daily new-account cap never filled");
-        }
-        let refused = guest(
-            State(app.clone()),
-            Path("shared_default".into()),
-            None,
-            HeaderMap::new(),
-            Json(json!({"origin":"https://example.com"})),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(refused.0, StatusCode::TOO_MANY_REQUESTS);
         app.store.set_registration_policy("restricted").unwrap();
         assert!(!credential_valid(&app, &doc).await);
         app.store.set_registration_policy("open").unwrap();
@@ -1821,6 +1956,127 @@ mod tests {
         .await
         .is_err());
     }
+    #[tokio::test]
+    async fn widget_guests_resume_and_have_their_own_daily_caps() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        let admin = json!({"_user_id":"admin"});
+        let config = |revision: u64| {
+            json!({"expected_revision":revision,"config":{"enabled":true,"guest_access":true,
+                "allowed_origins":["https://example.com","https://other.example"],
+                "new_guests_per_day":2}})
+        };
+        let _ = config_put(
+            State(app.clone()),
+            Extension(admin.clone()),
+            Path("shared_default".into()),
+            Json(config(0)),
+        )
+        .await
+        .unwrap();
+        let new_guest = |headers: HeaderMap| {
+            guest(
+                State(app.clone()),
+                Path("shared_default".into()),
+                None,
+                headers,
+                Json(json!({"origin":"https://example.com"})),
+            )
+        };
+        // A script that sends no Origin header gets no guest.
+        let refused = new_guest(HeaderMap::new()).await.unwrap_err();
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        // The app's sign-up cap being used up does not stop widget guests.
+        let mut used = 0;
+        while crate::request_limits::new_account_admitted(&app).await {
+            used += 1;
+            assert!(used < 1000, "the daily new-account cap never filled");
+        }
+        let first = new_guest(widget_page()).await.unwrap().0;
+        let token = first["resume_token"].as_str().unwrap().to_owned();
+        assert_eq!(token.len(), 72);
+        let _second = new_guest(widget_page()).await.unwrap();
+        // The agent's own cap of two new guests a day is used.
+        let refused = new_guest(widget_page()).await.unwrap_err();
+        assert_eq!(refused.0, StatusCode::TOO_MANY_REQUESTS);
+        // Saving the settings ends live credentials but not resume tokens.
+        let _ = config_put(
+            State(app.clone()),
+            Extension(admin),
+            Path("shared_default".into()),
+            Json(config(1)),
+        )
+        .await
+        .unwrap();
+        let resume_with = |origin: &str, token: &str, headers: HeaderMap| {
+            resume(
+                State(app.clone()),
+                Path("shared_default".into()),
+                None,
+                headers,
+                Json(json!({"origin":origin,"resume_token":token})),
+            )
+        };
+        // Resuming creates nothing: the same guest and token, a new credential.
+        let back = resume_with("https://example.com", &token, widget_page())
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(back["user"]["user_id"], first["user"]["user_id"]);
+        assert_eq!(back["resume_token"], first["resume_token"]);
+        assert_ne!(back["token"], first["token"]);
+        let credential = |issued: &Value| format!("embed:credential:{}", digest(&issued["token"]));
+        let doc = app.store.get(&credential(&back)).await.unwrap().unwrap();
+        assert!(credential_valid(&app, &doc).await);
+        assert!(doc.get("resume_token").is_none());
+        // Refused: no Origin header, another website, an unknown token.
+        let refused = resume_with("https://example.com", &token, HeaderMap::new())
+            .await
+            .unwrap_err();
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        let refused = resume_with("https://other.example", &token, widget_page())
+            .await
+            .unwrap_err();
+        assert_eq!(refused.0, StatusCode::UNAUTHORIZED);
+        let refused = resume_with("https://example.com", &"x".repeat(72), widget_page())
+            .await
+            .unwrap_err();
+        assert_eq!(refused.0, StatusCode::UNAUTHORIZED);
+        // Many page loads keep only the newest credentials live.
+        let mut issued = vec![back];
+        for _ in 0..RESUME_CREDENTIALS {
+            let next = resume_with("https://example.com", &token, widget_page())
+                .await
+                .unwrap()
+                .0;
+            issued.push(next);
+        }
+        assert!(app
+            .store
+            .get(&credential(&issued[0]))
+            .await
+            .unwrap()
+            .is_none());
+        let newest = app
+            .store
+            .get(&credential(&issued[RESUME_CREDENTIALS]))
+            .await;
+        assert!(newest.unwrap().is_some());
+        // An expired token is refused, and the next resume prunes it.
+        let key = format!("embed:resume:{}", digest(&json!(token)));
+        let mut record = app.store.get(&key).await.unwrap().unwrap();
+        record["expires"] = json!(0);
+        app.store.put(&key, &record).await.unwrap();
+        sqlx::query("UPDATE embed_resume SET expires_at=0")
+            .execute(&app.store.app_pool)
+            .await
+            .unwrap();
+        let refused = resume_with("https://example.com", &token, widget_page())
+            .await
+            .unwrap_err();
+        assert_eq!(refused.0, StatusCode::UNAUTHORIZED);
+        assert!(app.store.get(&key).await.unwrap().is_none());
+    }
     /// One request with a sign-in cookie or a widget bearer; returns the status and JSON body.
     async fn trial_call(
         app: &App,
@@ -1839,6 +2095,10 @@ mod tests {
                 .header("cookie", format!("v3_session={token}"))
                 .header("x-csrf-token", "fixture-csrf"),
             ("bearer", token) => request.header("authorization", format!("Bearer {token}")),
+            // A public POST comes from the widget page, which a browser names as its origin.
+            _ if method == "POST" => request
+                .header("host", "dev.test")
+                .header("origin", "https://dev.test"),
             _ => request,
         };
         let response = router(app.clone())
@@ -2437,7 +2697,7 @@ mod shared_scope_tests {
             State(app.clone()),
             Path("shared_default".into()),
             None,
-            HeaderMap::new(),
+            super::tests::widget_page(),
             Json(json!({"origin":"https://example.com"})),
         )
         .await

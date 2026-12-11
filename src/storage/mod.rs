@@ -285,6 +285,12 @@ impl Store {
         }
         store.pin_conversation_privacy().await?;
         webagent_engine::due::schema(&store.app_pool).await?;
+        // Website widget resume tokens: a plain index (key, owner, expiry) so expired tokens and a
+        // removed account's tokens are found without decrypting every record.
+        sqlx::raw_sql("CREATE TABLE IF NOT EXISTS embed_resume(key TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires_at INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS embed_resume_expiry ON embed_resume(expires_at);")
+            .execute(&store.app_pool)
+            .await?;
         webagent_engine::usage_ledger::schema(&store.app_pool).await?;
         // A loop process opens (and migrates) only the accounts it serves; the API opens every
         // account.

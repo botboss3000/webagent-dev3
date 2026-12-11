@@ -190,8 +190,15 @@ pub struct RequestLimits {
     pub per_user_per_minute: UserLimits,
     /// Wrong pairing codes from all clients together.
     pub pairing_failures_per_minute: u32,
-    /// Registered and guest accounts created, from all clients together.
+    /// Registered and guest accounts created, from all clients together. Website widget
+    /// guests have their own caps below, so a busy widget never pauses sign-up.
     pub new_accounts_per_day: u32,
+    /// Website widget guests one client address group may create per day, over all agents.
+    pub widget_guests_per_address_per_day: u32,
+    /// Website widget guests one agent may admit per day; an agent's own lower setting wins.
+    pub widget_guests_per_agent_per_day: u32,
+    /// Days a widget visitor's resume token stays valid after its last use.
+    pub widget_resume_days: u32,
 }
 impl Default for RequestLimits {
     fn default() -> Self {
@@ -200,6 +207,9 @@ impl Default for RequestLimits {
             per_user_per_minute: UserLimits::default(),
             pairing_failures_per_minute: 20,
             new_accounts_per_day: 50,
+            widget_guests_per_address_per_day: 20,
+            widget_guests_per_agent_per_day: 500,
+            widget_resume_days: 30,
         }
     }
 }
@@ -235,6 +245,15 @@ impl RequestLimits {
                 limits.pairing_failures_per_minute,
             ),
             ("new_accounts_per_day", limits.new_accounts_per_day),
+            (
+                "widget_guests_per_address_per_day",
+                limits.widget_guests_per_address_per_day,
+            ),
+            (
+                "widget_guests_per_agent_per_day",
+                limits.widget_guests_per_agent_per_day,
+            ),
+            ("widget_resume_days", limits.widget_resume_days),
         ] {
             if !(1..=100_000).contains(&value) {
                 bail!("request_limits.{name} must be 1..=100000");

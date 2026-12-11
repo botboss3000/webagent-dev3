@@ -646,6 +646,7 @@ pub(super) fn router(app: App) -> Router {
         .route("/api/v3/embed/{id}/descriptor",get(embed::descriptor))
         .route("/api/v3/embed/{id}/challenge",post(embed::challenge))
         .route("/api/v3/embed/{id}/guest",post(embed::guest))
+        .route("/api/v3/embed/{id}/resume",post(embed::resume))
         .route("/api/v3/embed/redeem",post(embed::redeem))
         .route("/api/v3/core/webhook-receive/{id}",post(tools::core_webhooks::receive).layer(DefaultBodyLimit::max(16384)))
         .route("/api/v3/auth/login",post(login))

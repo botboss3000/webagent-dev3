@@ -56,8 +56,34 @@ async function publicRequest(path, body) {
 let engaged = false;
 for (const type of ['input', 'submit']) document.addEventListener(type, () => { engaged = true; }, { capture: true, once: true });
 
+// A returning visitor's resume token, kept in this widget's own storage (the browser keeps it
+// per website): reloads and other pages of the site reconnect the same guest or sign-in and its
+// chats instead of starting over. Storage can be unavailable; the widget then works per page.
+const RESUME_KEY = 'webagent.widget.resume:' + agentId;
+const storedResume = () => { try { return localStorage.getItem(RESUME_KEY) || ''; } catch { return ''; } };
+const keepResume = (token) => { try { if (token) localStorage.setItem(RESUME_KEY, token); else localStorage.removeItem(RESUME_KEY); } catch { /* storage blocked */ } };
+
+/** Reconnects from the stored resume token; false (token dropped) when it is no longer valid.
+ * Before a chat is open it opens one as `connected` does; later it only swaps the credential, so
+ * the conversation on screen stays. */
+async function resume() {
+  const token = storedResume();
+  if (!token) return false;
+  try {
+    const value = await publicRequest('/embed/' + encodeURIComponent(agentId) + '/resume', { origin: hostOrigin, resume_token: token });
+    if (root.chatControl) adopt(value);
+    else await connected(value);
+    return true;
+  } catch (error) {
+    // Only a refused token is dropped; a network or rate-limit failure keeps it for next time.
+    if (/authentication required/i.test(error.message)) keepResume('');
+    return false;
+  }
+}
+
 /** Bearer requests in the shape the chat client expects; a 401 drops the credential. */
 async function request(path, method = 'GET', body) {
+  if (credential && Date.now() / 1000 >= expires && !authBusy) await refresh();
   if ((engaged || method !== 'GET') && !authBusy) await ensureAuthenticated();
   if (!credential || Date.now() / 1000 >= expires) throw Error('Type /login to sign in, or send a message to chat as a guest');
   const response = await fetch('/api/v3' + path, {
@@ -69,6 +95,8 @@ async function request(path, method = 'GET', body) {
     if (response.status === 401) {
       credential = null;
       clearAssets();
+      // Another tab's page loads can retire this credential: reconnect from the resume token.
+      if (!authBusy && await refresh()) return request(path, method, body);
       root.disconnectChat?.();
       emit('authentication', { connected: false });
     }
@@ -129,13 +157,20 @@ const label = root.querySelector('.chat-session-title-label');
 if (label) label.textContent = descriptor.agent.name || 'WebAgent';
 
 window.lucide?.createIcons();
+// A returning visitor reconnects at once; a first visit still creates nothing until they type.
+void refresh();
 
 /** Switches the chat to a credential: the requested or first session, or the agent's Main Chat. */
-async function connected(value) {
-  clearAssets();
+function adopt(value) {
+  if (value.resume_token) keepResume(value.resume_token);
   credential = value.token;
   expires = value.expires_at;
   identity = { ...value.user, is_admin: false };
+}
+
+async function connected(value) {
+  clearAssets();
+  adopt(value);
   const listing = await request('/sessions?status=active');
   const items = (Array.isArray(listing) ? listing : listing.sessions || []).filter((item) => item.agent_id === agentId);
   const wanted = params.get('session_id');
@@ -154,8 +189,16 @@ async function guest() {
   finally { authBusy = false; }
 }
 
+/** Renews an expired or revoked credential from the resume token, once at a time. */
+let refreshing = null;
+function refresh() {
+  refreshing ||= (async () => { authBusy = true; try { return await resume(); } finally { authBusy = false; refreshing = null; } })();
+  return refreshing;
+}
+
 async function ensureAuthenticated() {
   if (credential && Date.now() / 1000 < expires) return;
+  if (await refresh()) return;
   if (!(access.guest_access && descriptor.config?.guest_access)) throw Error('Sign in to send your message');
   await guest();
 }

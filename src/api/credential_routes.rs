@@ -352,6 +352,7 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/api/v3/embed/{id}/challenge"),
     public("/api/v3/embed/{id}/descriptor"),
     public("/api/v3/embed/{id}/guest"),
+    public("/api/v3/embed/{id}/resume"),
     public("/api/v3/embed/redeem"),
     none("/api/v3/feedback"),
     none("/api/v3/file-manager"),
