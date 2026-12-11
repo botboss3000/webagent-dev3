@@ -793,29 +793,93 @@ pub(crate) async fn deliver_notices(app: &App) -> Result<()> {
         // (a store or database wait) stays staged for a later pass instead of holding the
         // account's dispatcher, which waits on this step (incident 2026-12-11,
         // docs/improvements/notice-delivery-stall.md).
+        let stage = Stage::default();
+        let started = std::time::Instant::now();
         match tokio::time::timeout(
             NOTICE_DELIVERY_LIMIT,
-            deliver_conversation(app, &parent, notices),
+            deliver_conversation(app, &parent, notices, &stage),
         )
         .await
         {
             Ok(result) => result?,
             Err(_) => {
-                tracing::warn!(session = %parent, "Background notice deferred: delivery took longer than {} s", NOTICE_DELIVERY_LIMIT.as_secs())
+                let step = stage.current();
+                tracing::warn!(session = %parent, step, "Background notice deferred: delivery took longer than {} s", NOTICE_DELIVERY_LIMIT.as_secs());
+                record_deferral(app, &parent, step, started.elapsed()).await;
             }
         }
     }
     Ok(())
 }
 
+/// The step a conversation's notice delivery is in, named in the deferral warning and record.
+#[derive(Default)]
+struct Stage(std::sync::Mutex<&'static str>);
+
+impl Stage {
+    fn current(&self) -> &'static str {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Run `step`, naming it as the current stage; one that takes over 2 s is logged by name.
+    async fn run<T>(
+        &self,
+        name: &'static str,
+        parent: &str,
+        step: impl std::future::Future<Output = T>,
+    ) -> T {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = name;
+        let started = std::time::Instant::now();
+        let out = step.await;
+        let took = started.elapsed();
+        if took >= std::time::Duration::from_secs(2) {
+            tracing::warn!(session = %parent, step = name, waited_ms = took.as_millis() as u64, "Background notice delivery step was slow");
+        }
+        out
+    }
+}
+
+/// Keep a deferral as a document (`notice_deferral:{at}:{session}`) so the evidence survives
+/// the loop container being replaced at the next release; best effort, bounded to 2 s.
+async fn record_deferral(app: &App, parent: &str, step: &str, took: std::time::Duration) {
+    let at = now();
+    let record = json!({"session_id": parent, "step": step, "waited_ms": took.as_millis() as u64,
+        "limit_ms": NOTICE_DELIVERY_LIMIT.as_millis() as u64, "at": at});
+    let key = format!("notice_deferral:{at}:{parent}");
+    let write = app.store.put(&key, &record);
+    if !matches!(
+        tokio::time::timeout(std::time::Duration::from_secs(2), write).await,
+        Ok(Ok(_))
+    ) {
+        tracing::warn!(session = %parent, "Background notice deferral could not be recorded");
+    }
+}
+
 /// How long one conversation's notice delivery may take in a dispatcher pass.
 const NOTICE_DELIVERY_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Deliver one conversation's staged notices as one steer message (see [`deliver_notices`]).
-async fn deliver_conversation(app: &App, parent: &str, notices: Vec<Value>) -> Result<()> {
+async fn deliver_conversation(
+    app: &App,
+    parent: &str,
+    notices: Vec<Value>,
+    stage: &Stage,
+) -> Result<()> {
     let parent = parent.to_owned();
     let keys: Vec<&str> = notices.iter().filter_map(|n| n["key"].as_str()).collect();
-    let session = app.store.get(&key("session", &parent)).await?;
+    let session = stage
+        .run(
+            "read session",
+            &parent,
+            app.store.get(&key("session", &parent)),
+        )
+        .await?;
     let Some(session) = session.filter(|s| s["status"] == "active") else {
         for k in &keys {
             app.store.delete(k).await?;
@@ -823,9 +887,13 @@ async fn deliver_conversation(app: &App, parent: &str, notices: Vec<Value>) -> R
         return Ok(());
     };
     let mut target = app.clone();
-    target.store = app
-        .store
-        .for_agent(session["agent_id"].as_str().unwrap_or("shared_default"))
+    target.store = stage
+        .run(
+            "open agent store",
+            &parent,
+            app.store
+                .for_agent(session["agent_id"].as_str().unwrap_or("shared_default")),
+        )
         .await?;
     let text = notices
         .iter()
@@ -833,7 +901,14 @@ async fn deliver_conversation(app: &App, parent: &str, notices: Vec<Value>) -> R
         .collect::<Vec<_>>()
         .join("\n\n");
     let body = json!({"text":text,"client_message_id":stable_id("background-notice",&json!(keys))});
-    let mut prepared = match api::chat::prepare_followup(&target, &parent, &body).await {
+    let mut prepared = match stage
+        .run(
+            "prepare message",
+            &parent,
+            api::chat::prepare_followup(&target, &parent, &body),
+        )
+        .await
+    {
         Ok(prepared) => prepared,
         Err(error) => {
             tracing::warn!("Background notice deferred: {}", error.1);
@@ -843,7 +918,13 @@ async fn deliver_conversation(app: &App, parent: &str, notices: Vec<Value>) -> R
     let mut context = notice_context(&text);
     // A notice that resumes a held queue after a failed run carries the same note as a
     // user's message would, so the agent knows its last run ended unfinished.
-    let last_run = target.store.followup_last_run(&parent).await?;
+    let last_run = stage
+        .run(
+            "read last run",
+            &parent,
+            target.store.followup_last_run(&parent),
+        )
+        .await?;
     if let Some(note) = last_run
         .as_ref()
         .and_then(api::message_admission::failed_run_note)
@@ -880,9 +961,14 @@ async fn deliver_conversation(app: &App, parent: &str, notices: Vec<Value>) -> R
     }
     let result = json!({"submission_id":entry["id"],"message_id":entry["message_id"],"delivery_state":"queued"});
     let request = body["client_message_id"].as_str().unwrap_or("").to_owned();
-    target
-        .store
-        .followup_submit(&parent, entry, docs, &request, &digest(&body), &result)
+    stage
+        .run(
+            "write to the chat queue",
+            &parent,
+            target
+                .store
+                .followup_submit(&parent, entry, docs, &request, &digest(&body), &result),
+        )
         .await?;
     for k in &keys {
         app.store.delete(k).await?;

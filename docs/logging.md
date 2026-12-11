@@ -94,3 +94,11 @@ These files print straight to standard error with `eprintln!`. No level setting 
 
 Moving them onto `tracing` targets would bring them under `config/system/logging.json`; that
 has not been done.
+
+## Background notice delivery
+
+`deliver_notices` (`crates/modules/chat/host/session_messaging.rs`) gives each conversation
+10 s per dispatcher pass. A step that takes 2 s or more warns "Background notice delivery step
+was slow" (`step`, `waited_ms`, `session`); a delivery past the limit warns "Background notice
+deferred" with the step it was in and keeps a `notice_deferral:{at}:{session}` document, since
+container logs are lost when a release replaces the loop container.

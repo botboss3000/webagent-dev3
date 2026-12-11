@@ -30,6 +30,11 @@
   bound. The second wait ended exactly 180 s after it began (15:21:54 to 15:24:54), so the
   deletion at about 15:24:30 may not be what ended it. The loop logs for the window were
   rotated before they were read.
+- **Evidence capture (task `notice-delivery-trace`):** each delivery step (read session, open
+  agent store, prepare message, read last run, write to the chat queue) that takes 2 s or more
+  logs "Background notice delivery step was slow" with the step and `waited_ms`; a deferral
+  logs the step it was in and saves a `notice_deferral:{at}:{session}` document (step,
+  waited_ms, limit_ms), which survives the loop container being replaced at a release.
 - **Next:** reproduce on the sidekick tester with a hand-staged notice of the same shape on an
   idle chat, with a per-await timing trace in `deliver_notices`; add a bound so one notice can
   never hold the dispatcher (time-box delivery per pass and defer).
