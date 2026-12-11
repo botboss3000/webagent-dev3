@@ -75,15 +75,17 @@ try {
           input.dispatchEvent(new Event('input', { bubbles: true }));
           return;
         }
-        // A choice row drills into its list; a pick returns to the levers.
-        input.click();
-        host.querySelector(`.chat-configurator-choices [data-choice="${value}"]`).click();
+        // A choice lever is the app's dropdown over a native select: its value and change event.
+        input.value = value;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
       };
       const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
-      host.querySelector('[data-lever="border"]').click();
-      const drilled = { list: host.querySelectorAll('.chat-configurator-choices [data-choice]').length, levers: Boolean(host.querySelector('.cpp-levers')) };
-      host.querySelector('.chat-options-back').click();
-      const out = { drilled, backToLevers: Boolean(host.querySelector('.cpp-levers [data-lever="border"]')), label: row.textContent, lastLocked: box('composer').disabled, saveToJson: Boolean(host.querySelector('.cpp-actions .cpp-option')) };
+      // Pressing a choice lever opens the app's own floating list, not the device picker.
+      const border = host.querySelector('[data-lever="border"]');
+      border.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+      const listed = document.querySelectorAll('.ctl-select-panel [role="option"]').length;
+      document.querySelector('.ctl-select-panel [role="option"]:nth-child(3)').click();
+      const out = { listed, picked: border.value, backButtons: host.querySelectorAll('.chat-options-back').length, label: row.textContent, lastLocked: box('composer').disabled, saveToJson: Boolean(host.querySelector('.cpp-actions .cpp-option')) };
       box('controls').checked = true;
       box('controls').dispatchEvent(new Event('change'));
       lever('border', 'strong');
@@ -121,8 +123,9 @@ try {
       return out;
     });
     assert.equal(result.label.includes('Chat configurator'), true);
-    assert.deepEqual(result.drilled, { list: 4, levers: false }, 'a choice row drills into its list');
-    assert.ok(result.backToLevers, 'Back returns to the levers');
+    assert.equal(result.listed, 4, 'the border dropdown lists its four choices');
+    assert.equal(result.picked, 'hairline', 'a pick sets the lever');
+    assert.equal(result.backButtons, 0, 'no Back buttons');
     assert.equal(result.lastLocked, true, 'the only ticked target cannot be unticked');
     assert.equal(result.saveToJson, admin, 'Save to JSON shows for administrators only');
     assert.ok(result.draft.composer && result.draft.send, 'both ticked targets are painted');

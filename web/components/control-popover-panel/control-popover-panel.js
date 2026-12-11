@@ -9,6 +9,7 @@
 //   panelActions({ onReset, onSave, option })  -> { element, setBusy(busy), checked() }
 
 import { createActionButton } from '../action-button/action-button.js';
+import { createSelect } from '../config-controls/config-controls.js';
 
 const CSS = new URL('./control-popover-panel.css', import.meta.url).href;
 if (typeof document !== 'undefined' && !document.querySelector(`link[href="${CSS}"]`)) {
@@ -91,7 +92,7 @@ export function specLevers(spec, fallback = LEVER_DEFAULTS) {
 
 /* The surface levers. `onChange(spec, state)` runs after every move; a recipe pick snaps every
    lever to that recipe first. */
-export function createSurfaceLevers({ styles = {}, onChange = () => {}, state: start = LEVER_DEFAULTS, chooser = inlineChooser } = {}) {
+export function createSurfaceLevers({ styles = {}, onChange = () => {}, state: start = LEVER_DEFAULTS } = {}) {
   const state = { ...LEVER_DEFAULTS, ...start };
   let initial = { ...state };
   const element = document.createElement('div');
@@ -110,7 +111,7 @@ export function createSurfaceLevers({ styles = {}, onChange = () => {}, state: s
 
   // One labelled control; a slider also shows its current value beside the name.
   const addControl = (name, text, input, format = null) => {
-    const label = document.createElement(input.tagName === 'BUTTON' ? 'div' : 'label');
+    const label = document.createElement('label');
     label.className = 'cpp-control';
     const head = document.createElement('span');
     head.className = 'cpp-control-head';
@@ -131,30 +132,20 @@ export function createSurfaceLevers({ styles = {}, onChange = () => {}, state: s
     fields[name] = { input, reading, format };
   };
 
-  // A choice lever: a row showing the current value that opens the choices through `chooser`
-  // (a drilled-in list in a popover, or the list inline under the row).
+  // A choice lever: the app's own dropdown (config-controls createSelect, the one setting rows
+  // use), whose list floats over the page, so a popover's scroll never clips it.
   const choose = (name, text, options) => {
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'cpp-choice';
-    row.setAttribute('aria-haspopup', 'listbox');
-    row.innerHTML = '<span class="cpp-choice-value"></span><span class="cpp-choice-chevron" aria-hidden="true">›</span>';
-    const shown = row.querySelector('.cpp-choice-value');
-    // setValue writes `.value`: the row shows it as its text.
-    Object.defineProperty(row, 'value', { get: () => shown.textContent, set: (value) => { shown.textContent = value; } });
-    row.value = state[name];
-    row.addEventListener('click', () => chooser({
-      name,
-      title: text,
-      anchor: row,
-      choices: options.map((option) => ({ id: option, name: option, selected: option === state[name] })),
-      pick(value) {
+    const select = createSelect({
+      label: text,
+      options: options.map((option) => [option, option]),
+      value: state[name],
+      onChange(value) {
         if (name === 'style') return recipe(value);
         setValue(name, value);
         changed();
       },
-    }));
-    addControl(name, text, row);
+    });
+    addControl(name, text, select.input);
   };
 
   const slide = (name, text, min, max, step, format) => {
@@ -201,41 +192,6 @@ export function createSurfaceLevers({ styles = {}, onChange = () => {}, state: s
     },
     recipe,
   };
-}
-
-/* The default chooser: the choices as a list right under the row, closed again by a pick or by
-   pressing the row once more. */
-function inlineChooser({ anchor, choices, pick }) {
-  const open = anchor.nextElementSibling?.classList.contains('cpp-inline-list') ? anchor.nextElementSibling : null;
-  if (open) { open.remove(); anchor.setAttribute('aria-expanded', 'false'); return; }
-  const list = choiceList(choices, (choice) => {
-    list.remove();
-    anchor.setAttribute('aria-expanded', 'false');
-    pick(choice.id);
-  });
-  list.classList.add('cpp-inline-list');
-  anchor.after(list);
-  anchor.setAttribute('aria-expanded', 'true');
-}
-
-/** A list of choices, the selected one marked; `pick(choice)` runs on a press. */
-export function choiceList(choices, pick) {
-  const list = document.createElement('ul');
-  list.className = 'cpp-list';
-  list.setAttribute('role', 'listbox');
-  for (const choice of choices) {
-    const item = document.createElement('li');
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.dataset.choice = choice.id;
-    button.setAttribute('role', 'option');
-    button.setAttribute('aria-selected', String(choice.selected === true));
-    button.textContent = choice.name;
-    button.addEventListener('click', () => pick(choice));
-    item.append(button);
-    list.append(item);
-  }
-  return list;
 }
 
 /* The footer's actions: an optional checkbox line above Reset and Save. `option` is

@@ -4,4 +4,3 @@
 .chat-configurator-targets .cpp-option:has(input:disabled) { opacity: 0.8; }
 .chat-configurator-status { margin: 0; font-size: 12px; color: var(--fg-2); }
 .chat-configurator-status[hidden] { display: none; }
-.chat-configurator-choices { overflow-y: auto; min-height: 0; flex: 1 1 auto; }

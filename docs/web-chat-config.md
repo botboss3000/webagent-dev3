@@ -283,9 +283,11 @@ chips keep their own look; an agent sets it in its overlay as
 pinned head, a scrolling body and a pinned footer inside the popover's height cap, plus the
 surface levers (recipe, fill, fill alpha, blur, saturate, border, elevation, highlight) and a
 footer action row (an optional checkbox line above Reset and Save). Choice levers (recipe, fill, border,
-elevation, highlight) are rows showing the current value with a chevron, not native selects: in
-the chat configurator a row drills into an option list inside the view (Back returns to the
-levers), and on the Components page the list opens inline under the row. The Context view of Chat
+elevation, highlight) are the app's own dropdown (`config-controls` `createSelect`, the one
+setting rows use): its list floats on the page, so a popover's scroll never clips it, and the
+popover treats a press in that list as inside (it stays open; Escape closes only the list). The
+configurator view has no Back header: Escape and a phone's back press return to the Chat options
+rows. The Context view of Chat
 options and the Components page's surface playground use it; other control panels may move
 onto it as they are touched.
 

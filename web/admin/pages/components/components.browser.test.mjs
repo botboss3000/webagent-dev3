@@ -200,12 +200,12 @@ test('the Components page opens each category as its own subpage', async () => {
         blur.value = '16';
         blur.dispatchEvent(new Event('input', { bubbles: true }));
         const after = read();
-        // A choice lever opens its list inline; a pick closes it and shows in the JSON.
+        // A choice lever is the app's dropdown: pressing it opens the floating list, a pick sets it.
         const border = play.querySelector('[data-lever="border"]');
-        border.click();
-        const inline = play.querySelectorAll('.cpp-inline-list [data-choice]').length;
-        play.querySelector('.cpp-inline-list [data-choice="strong"]').click();
-        const choice = { inline, open: Boolean(play.querySelector('.cpp-inline-list')), shown: border.value, json: read().json.includes('"border": "strong"') };
+        border.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        const inline = document.querySelectorAll('.ctl-select-panel [role="option"]').length;
+        document.querySelector('.ctl-select-panel [role="option"]:nth-child(4)').click();
+        const choice = { inline, open: Boolean(document.querySelector('.ctl-select-panel')), shown: border.value, json: read().json.includes('"border": "strong"') };
         return {
           choice,
           first: card === document.querySelector('.spl-detail-body .gallery-card'),

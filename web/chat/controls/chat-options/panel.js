@@ -154,7 +154,8 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
   // Escape in a drilled-in list returns to the panel's rows; on the rows it closes the panel.
   // It listens on window in capture so it runs before the popover's own Escape handler.
   const stepBack = (event) => {
-    if (event.key !== 'Escape' || !inLevel) return;
+    // With a dropdown's list open, Escape closes only that list.
+    if (event.key !== 'Escape' || !inLevel || document.querySelector('.ctl-select-panel')) return;
     event.preventDefault();
     event.stopPropagation();
     void context.back();

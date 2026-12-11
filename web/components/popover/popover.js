@@ -59,6 +59,9 @@ export function openPopover({ anchor = null, point = null, content, label = '', 
   const swallow = (event) => { event.preventDefault(); event.stopPropagation(); };
   const outside = (event) => {
     if (element.contains(event.target) || anchor?.contains(event.target)) return;
+    // A dropdown's list (config-controls createSelect) floats on the body: a press in it belongs
+    // to a control inside the panel, so the panel stays open.
+    if (event.target.closest?.('.ctl-select-panel')) return;
     if (event.button === 0) {
       event.preventDefault();
       document.addEventListener('click', swallow, { capture: true, once: true });
@@ -66,7 +69,8 @@ export function openPopover({ anchor = null, point = null, content, label = '', 
     }
     popover.close();
   };
-  const keys = (event) => { if (event.key === 'Escape') { event.stopPropagation(); popover.close(); } };
+  // Escape with a dropdown's list open closes only that list.
+  const keys = (event) => { if (event.key === 'Escape' && !document.querySelector('.ctl-select-panel')) { event.stopPropagation(); popover.close(); } };
   // A phone's keyboard opening or closing changes only the height: the panel follows its anchor
   // instead of closing. A width change (rotation, window resize) still closes it.
   let openWidth = window.innerWidth;
