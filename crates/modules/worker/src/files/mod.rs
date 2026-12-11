@@ -42,6 +42,9 @@ pub(crate) const IMPLEMENTATION_VERSION: &str = "2.0.0";
 const LIMIT: usize = 1024 * 1024;
 /// Matches the broker read bound so one file_read cannot flood the model context.
 const READ_LIMIT: usize = 16000;
+/// Byte budget of a page read without an explicit `limit`, kept under the 8192-byte
+/// big-result report threshold so a short document comes back in pages, not whole.
+const DEFAULT_PAGE_BYTES: usize = 6000;
 /// Runtime state and other writers' material never change through a source edit.
 const CHECKOUT_PRIVATE: [&str; 9] = [
     "data",
@@ -1175,6 +1178,11 @@ fn read(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome
     let limit = int_argument(args, "limit", 2000)
         .filter(|limit| (1..=2000).contains(limit))
         .ok_or_else(|| rejected("limit must be between 1 and 2000 lines"))?;
+    let budget = if args.contains_key("limit") {
+        READ_LIMIT
+    } else {
+        DEFAULT_PAGE_BYTES
+    };
     let file = File::from(open_at(
         directory,
         leaf,
@@ -1212,15 +1220,19 @@ fn read(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome
         if total < offset || next_offset.is_some() {
             continue;
         }
-        if total >= offset + limit || output_size + line.len() > READ_LIMIT {
-            truncated = true;
+        if total >= offset + limit || output_size + line.len() > budget {
             if !output.is_empty() {
+                truncated = true;
                 next_offset = Some(total);
                 continue;
             }
-            // A single line over the budget (minified JSON) is cut, not returned whole.
-            line.truncate(READ_LIMIT);
-            cut_line = Some(total);
+            // A single line over the full budget (minified JSON) is cut, not returned whole;
+            // one under it fills the page alone even when the default page is smaller.
+            if line.len() > READ_LIMIT {
+                truncated = true;
+                line.truncate(READ_LIMIT);
+                cut_line = Some(total);
+            }
         }
         output_size += line.len();
         output.extend_from_slice(&line);
@@ -1231,6 +1243,10 @@ fn read(directory: &OwnedFd, leaf: &OsStr, args: &Map<String, Value>) -> Outcome
     if let Some(line) = cut_line {
         result["hint"] = json!(format!(
             "Line {line} was cut at {READ_LIMIT} bytes; for single-line files use file_search or python to extract fields."
+        ));
+    } else if let (Some(next), false) = (next_offset, args.contains_key("limit")) {
+        result["hint"] = json!(format!(
+            "Default page ends at {DEFAULT_PAGE_BYTES} bytes; continue with offset {next}, or set limit for a larger page."
         ));
     }
     Ok(result)

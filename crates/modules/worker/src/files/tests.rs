@@ -572,6 +572,42 @@ fn reads_page_beyond_the_first_mebibyte() {
 }
 
 #[test]
+fn default_page_stops_at_its_byte_budget() {
+    let fixture = fixture();
+    let content: String = (0..120)
+        .map(|index| format!("line-{index:03}: {}\n", "x".repeat(60)))
+        .collect();
+    assert!(content.len() > 6000 && content.len() < 16000);
+    std::fs::create_dir_all(&fixture.workspace).expect("workspace");
+    std::fs::write(fixture.workspace.join("doc.md"), &content).expect("file");
+    let path = fixture.path("doc.md");
+    let first = fixture.call("file_read", json!({"path":path}));
+    let text = first["output"].as_str().expect("text");
+    assert!(text.len() <= 6000 && text.ends_with('\n'), "{first}");
+    assert_eq!(first["full_bytes"], content.len());
+    assert!(first["hint"]
+        .as_str()
+        .expect("hint")
+        .contains("continue with offset"));
+    let mut whole = text.to_owned();
+    let mut next = first["next_offset"].clone();
+    while let Some(offset) = next.as_i64() {
+        let page = fixture.call("file_read", json!({"path":path,"offset":offset}));
+        whole.push_str(page["output"].as_str().expect("text"));
+        next = page["next_offset"].clone();
+    }
+    assert_eq!(whole, content);
+    let explicit = fixture.call("file_read", json!({"path":path,"limit":200}));
+    assert_eq!(explicit["output"], content);
+    assert_eq!(explicit["next_offset"], Value::Null);
+    let long = "y".repeat(7000);
+    std::fs::write(fixture.workspace.join("one.json"), &long).expect("file");
+    let single = fixture.call("file_read", json!({"path":fixture.path("one.json")}));
+    assert_eq!(single["output"], long);
+    assert_eq!(single["truncated"], false);
+}
+
+#[test]
 fn search_and_listing_stop_at_their_budgets() {
     let fixture = fixture();
     std::fs::create_dir_all(&fixture.workspace).expect("workspace");

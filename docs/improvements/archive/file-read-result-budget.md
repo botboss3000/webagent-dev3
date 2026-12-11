@@ -2,7 +2,7 @@
 
 ## 1. A 8.6 KB doc comes back in one result
 
-- **Status:** open; observed 2026-12-11.
+- **Status:** done 2026-12-11 (broker task `fr-default-page`): a read without `limit` stops at `DEFAULT_PAGE_BYTES` (6000) in `crates/modules/worker/src/files/mod.rs`, sets `next_offset` and a hint; an explicit `limit` keeps the 16000-byte page. A first line between 6000 and 16000 bytes is returned whole, not cut. Test `default_page_stops_at_its_byte_budget`.
 - **Category:** workflow friction, token economy
 - **Symptom:** reading `docs/improvements/README.md` (8692 bytes, 75 lines)
   with no `limit` returned the whole file (8983 bytes of result), which the
@@ -39,4 +39,4 @@
   the agent knows the size; a `limit` the caller sets must not be silently
   reduced.
 
-Back to the [improvements list](README.md).
+Back to the [improvements list](../README.md).
