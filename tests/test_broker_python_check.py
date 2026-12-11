@@ -1,0 +1,82 @@
+"""check=python_test runs named broker tests in a locked container and fails only on failures it introduced."""
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+import uuid
+
+import test_admin_build as fixtures
+
+host = fixtures.host
+PASSED = "test_a (test_x.A.test_a) ... ok\n\nRan 1 test in 0.01s\n\nOK\n"
+
+
+def failed(*names):
+    error = RuntimeError("fixed command failed")
+    error.log = "".join("FAIL: %s (test_x.A.%s)\n" % (n, n) for n in names) + "Ran 2 tests in 0.01s\n\nFAILED\n"
+    return error
+
+
+class PythonCheckTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.broker = host.Broker(Path(self.temp.name) / "jobs", fixtures.FakeRunner())
+        self.root = Path(self.temp.name) / "task"
+        (self.root / "v3/tests").mkdir(parents=True)
+        (self.root / "v3/tests/test_x.py").write_text("")
+        self.job = {"job_id": str(uuid.uuid4())}
+        self.argv = []
+
+    def tearDown(self):
+        self.broker.shutdown(); self.temp.cleanup()
+
+    def check(self, outputs, published=("v3/tests/test_x.py",)):
+        def command(argv, timeout=0):
+            self.argv.append(argv); value = outputs.pop(0)
+            if isinstance(value, Exception): raise value
+            return value
+        with patch.object(self.broker.runner, "command", command, create=True), \
+                patch.object(host.release, "snapshot", return_value=b"tree"), \
+                patch.object(host.release, "extract", lambda root, blob, validate: root.mkdir(parents=True)), \
+                patch.object(host.release, "entries", return_value={p: (0o644, b"") for p in published}), \
+                patch.object(self.broker, "_current_release_blob", return_value=b"live"), \
+                patch.dict(host.CONFIG["scheduler"], {"ui_test_image": "sha256:" + "e" * 64}), \
+                patch.object(host, "STATE", Path(self.temp.name)):
+            return self.broker.python_test_check(self.job, self.root, ["test_x"], 60)
+
+    def test_a_passing_run_is_locked_down_and_recorded(self):
+        self.assertIn("ran 1; 0 new failure", self.check([PASSED]))
+        argv = self.argv[0]
+        for flag in ("--network", "none", "--read-only", "--cap-drop", "ALL", "--entrypoint", "python3"):
+            self.assertIn(flag, argv)
+        self.assertEqual(argv[-4:], ["-m", "unittest", "-v", "test_x"])
+        self.assertEqual(self.job["python_test_result"]["status"], "passed")
+
+    def test_only_failures_the_published_source_lacks_fail_the_check(self):
+        summary = self.check([failed("test_a"), failed("test_a")])
+        self.assertIn("not caused by this task): test_x.A.test_a", summary)
+        with self.assertRaises(RuntimeError) as raised:
+            self.check([failed("test_a", "test_b"), failed("test_a")])
+        self.assertEqual(raised.exception.failed_tests, ["test_x.A.test_b"])
+        self.assertEqual(self.job["python_test_result"]["failing_on_published_too"], ["test_x.A.test_a"])
+
+    def test_a_new_test_file_has_no_published_baseline(self):
+        with self.assertRaises(RuntimeError):
+            self.check([failed("test_a")], published=())
+        self.assertEqual(len(self.argv), 1)
+
+    def test_requests_name_existing_test_files_only(self):
+        for bad in (["../x.py"], ["tests/x.py"], [], ["tests/test_x.py"] * 17):
+            with self.assertRaises(ValueError):
+                host.python_test_target(bad[0]) if len(bad) == 1 else self.broker.cargo_request(
+                    {"task_id": "task-12345", "task": "python_test", "expected_inputs_sha256": "1" * 64, "python_tests": bad},
+                    {"user_id": "u", "lease_until": time.time() + 60, "access_fingerprint": "f" * 64}, "w")
+        with self.assertRaisesRegex(ValueError, "do not exist"):
+            with patch.object(host.release, "snapshot", return_value=b"tree"), \
+                    patch.dict(host.CONFIG["scheduler"], {"ui_test_image": "sha256:" + "e" * 64}):
+                self.broker.python_test_check(self.job, self.root, ["test_missing"], 60)
+
+
+if __name__ == "__main__":
+    unittest.main()

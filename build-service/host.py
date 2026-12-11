@@ -1748,6 +1748,22 @@ def ui_decision_next(job):
             "action=accept_ui_failure with job_id "+job["job_id"]+", paths (exactly these files) and reason; the release "
             "resumes, then follow it with action=wait. Otherwise cancel the job, reopen the task, fix it and finish again.")
 
+PYTHON_TEST_ID=re.compile(r"tests/(test_[a-z0-9_]+)\.py(?:::([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?))?")
+
+def python_test_target(value):
+    """A unittest name from tests/test_x.py or tests/test_x.py::Class[.test]; anything else is refused."""
+    match=PYTHON_TEST_ID.fullmatch(value)if isinstance(value,str)else None
+    if not match:raise ValueError("python_tests entries are tests/test_x.py or tests/test_x.py::Class.test_name")
+    return match[1]+("."+match[2]if match[2]else"")
+
+def unittest_failures(text):
+    """Failed or errored test IDs from `python -m unittest -v` output; a module that failed to import is named
+    by its module."""
+    found=[]
+    for name,where in re.findall(r"^(?:FAIL|ERROR): (\S+) \(([^)]+)\)",text,re.M):
+        found.append(name+" (import failed)"if where.startswith("unittest.")else where)
+    return sorted(set(found))
+
 def rerun_report(job,jobs,limit=30):
     """Tests a release saw fail and then pass when re-run alone, each with how many of the last `limit`
     releases needed that; None when no test needed it."""
@@ -5441,6 +5457,55 @@ class Broker:
                              "status passed_with_waivers with each waiver's outcome; any other failure still fails. "
                              "Releases always run every selected fixture.")}
 
+    def python_test_check(self, job, root, targets, timeout):
+        """Run the named broker Python tests on the task's candidate in a locked container (no network, read-only,
+        app user). Failures the published source has too are reported but do not fail the check: some suites
+        need host access this container never has."""
+        image = CONFIG.get("scheduler", {}).get("ui_test_image")
+        if not isinstance(image, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", image):
+            raise ValueError("Protected pinned test runtime required")
+        def run(blob, names):
+            scratch = STATE / "python-test-mounts"; scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if scratch.is_symlink(): raise ValueError("Python test mount directory symlink")
+            mount = Path(tempfile.mkdtemp(dir=scratch)) / "tree"
+            try:
+                release.extract(mount, blob, context_digest)
+                for path in [mount.parent, mount, *mount.rglob("*")]:
+                    if not path.is_symlink(): path.chmod(0o755 if path.is_dir() else 0o644)
+                try:
+                    return self.runner.command(["docker", "run", "--rm", "--network", "none", "--init", "--read-only", "--cap-drop", "ALL",
+                        "--security-opt", "no-new-privileges", "--user", str(CONFIG["app_uid"]) + ":" + str(CONFIG["app_gid"]),
+                        "--memory", "1g", "--pids-limit", "256", "--cpus", "2", "--tmpfs", "/tmp:rw,size=512m,mode=1777",
+                        "--env", "HOME=/tmp", "--env", "PYTHONDONTWRITEBYTECODE=1",
+                        "--mount", "type=bind,src=" + str(mount) + ",dst=/candidate,readonly", "--workdir", "/candidate/v3/tests",
+                        "--entrypoint", "python3", image, "-B", "-m", "unittest", "-v", *names], timeout=timeout), True
+                except RuntimeError as error:
+                    return getattr(error, "log", None) or str(error), False
+            finally:
+                shutil.rmtree(mount.parent, ignore_errors=True)
+        candidate = release.snapshot(root, CONTEXT, context_digest)
+        files = {"v3/tests/" + t.split(".")[0] + ".py" for t in targets}
+        missing = sorted(f for f in files if not (root / f).is_file())
+        if missing: raise ValueError("python_tests name files that do not exist: " + ", ".join(missing))
+        output, ok = run(candidate, targets)
+        failed = unittest_failures(output)
+        ran = re.findall(r"^Ran (\d+) tests?", output, re.M)
+        if not ok and not failed: raise RuntimeError("Python tests did not run: " + output[-1500:])
+        known = []
+        if failed:
+            published = self._current_release_blob(); live = release.entries(published, context_digest)
+            existing = [t for t in targets if "v3/tests/" + t.split(".")[0] + ".py" in live]
+            known = sorted(set(failed) & set(unittest_failures(run(published, existing)[0]))) if existing else []
+        new = sorted(set(failed) - set(known))
+        job["python_test_result"] = {"status": "failed" if new else "passed", "tests": targets, "ran": int(ran[-1]) if ran else 0,
+                                     "new_failures": new, "failing_on_published_too": known}
+        summary = "Python tests: ran %s; %d new failure(s)%s" % (ran[-1] if ran else "?", len(new),
+                  "; also failing on published source (not caused by this task): " + ", ".join(known) if known else "")
+        if new:
+            error = RuntimeError(summary + ": " + ", ".join(new) + "\n" + output[-3000:]); error.failed_tests = new
+            raise error
+        return summary
+
     def _accept_ui_failure(self, args, trusted, workspace, agent=False):
         """Pass only the exact twice-failed UI fixtures of one paused pre-effect release.
 
@@ -5601,7 +5666,7 @@ class Broker:
         live_tail = "".join(event["text"] for event in live.get("events", [])) if live.get("state") in {"executing", "paused"} else ""
         raw = scrub(job.get("log", "") + live_tail, self.runner.secrets).encode("utf-8") if log_cursor is None else b""
         tail = bounded_text(raw, PUBLIC_LOG)
-        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "early_work", "finished_at", "rebuild_closeout") if key in job}
+        view = {key: job[key] for key in ("job_id", "operation", "status", "phase", "inputs_sha256", "created_at", "images", "rollback", "changed_paths", "tool_name", "access_fingerprint", "isolated", "batch_parent", "batch_members", "synchronization", "sync_ack_digest", "maintenance", "consumer_adoption", "consumer_before", "plugin_artifacts", "resource_waiting", "engine_execution_modes", "engine_artifacts", "compiler_memory_cap", "compiler_cap_outcomes", "compiler_recipe", "compiler_runtime", "linker_proof", "test_filter", "feature_profile", "linked_stable", "optimized_mode_equivalence", "package_memory_cap", "package_cap_outcomes", "package_failures", "publication_policy_version", "preparation", "dependency_bases", "dependency_refresh", "packaging_preflight", "packaging_resume", "compiler_checkpoint", "dependency_cache", "check_task", "test_group", "test_repeat", "test_run_timeout", "test_group_result", "runtime_preflight", "verification_cache", "focused_verification", "sidekick", "test_reuse", "phase_timings", "active_verification", "publication_wait", "publication_wait_history", "last_resource_wait", "broker_install", "browser_sync", "ui_test_failure", "ui_test_override", "ui_test_selection", "ui_test_result", "python_test_selection", "python_test_result", "early_work", "finished_at", "rebuild_closeout") if key in job}
         if isinstance(view.get("compiler_runtime"),dict):
             # The installed package lists run to tens of kilobytes and push the failure fields out of a reader's view.
             view["compiler_runtime"]={key:value for key,value in view["compiler_runtime"].items() if key not in ("before_packages","after_packages")}
@@ -6874,7 +6939,7 @@ class Broker:
         if action == "check":
             return call("v3_cargo_task", {"task_id": args.get("task_id"),
                 "task": args.get("check", "check"), "expected_inputs_sha256": args.get("expected_inputs_sha256"),
-                "timeout_seconds": args.get("timeout_seconds", 600),**({"request_id":args["request_id"]}if "request_id"in args else{}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"source":args["source"]}if "source"in args else{})})
+                "timeout_seconds": args.get("timeout_seconds", 600),**({"request_id":args["request_id"]}if "request_id"in args else{}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"python_tests":args["python_tests"]}if "python_tests"in args else{}),**({"source":args["source"]}if "source"in args else{})})
         if action == "receipt":
             return call("v3_source_receipt", {"task_id": args.get("task_id"), "request_id": args.get("request_id")})
         if action == "review":
@@ -7372,10 +7437,10 @@ class Broker:
 
     def cargo_request(self,args,trusted,workspace):
         """Capture under the coordinator lock; compile an isolated copy outside it and attest unchanged inputs."""
-        if set(args)-{"task_id","task","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source"}or not{"task_id","task","expected_inputs_sha256"}<=set(args):
+        if set(args)-{"task_id","task","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests"}or not{"task_id","task","expected_inputs_sha256"}<=set(args):
             raise ValueError("Task-scoped Cargo check arguments required")
         task_id,task=args["task_id"],args["task"];expected=args["expected_inputs_sha256"];timeout=args.get("timeout_seconds",600)
-        if not isinstance(task_id,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",task_id)or task not in {"check","test","fmt","clippy","crate","ui_test","resource_probe","execution_probe","dependencies","runtime_readability"}or not isinstance(expected,str)or not re.fullmatch(r"[a-f0-9]{64}",expected)or type(timeout)is not int or not 1<=timeout<=600:
+        if not isinstance(task_id,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",task_id)or task not in {"check","test","fmt","clippy","crate","ui_test","python_test","resource_probe","execution_probe","dependencies","runtime_readability"}or not isinstance(expected,str)or not re.fullmatch(r"[a-f0-9]{64}",expected)or type(timeout)is not int or not 1<=timeout<=600:
             raise ValueError("Bounded task Cargo request required")
         source=args.get("source","draft")
         if source not in {"draft","published"}:
@@ -7400,6 +7465,11 @@ class Broker:
             if task!="ui_test"or not isinstance(args["ui_tests"],list)or not 1<=len(args["ui_tests"])<=16:raise ValueError("ui_tests is a list of 1-16 UI test IDs for check=ui_test")
             ids=[self._ui_test_id(v)for v in args["ui_tests"]]
             selection={"files":sorted({p for p,_ in ids}),"names":sorted({n for _,n in ids if n})}
+        python_targets=None
+        if "python_tests"in args or task=="python_test":
+            if task!="python_test"or not isinstance(args.get("python_tests"),list)or not 1<=len(args["python_tests"])<=16:
+                raise ValueError("python_tests is a list of 1-16 test IDs (tests/test_x.py or tests/test_x.py::Class.test_name) for check=python_test")
+            python_targets=sorted({python_test_target(v)for v in args["python_tests"]})
         if selected is not None and not(trusted.get("local_caller")is True or self.resources.enabled):raise PermissionError("Filtered tests require enforced resource admission")
         if task in executor_module.LINT_TASKS and not self.resources.enabled:raise PermissionError("Format, Clippy and crate checks require enforced resource admission")
         cap=executor_module.compiler_cap(args.get("compiler_memory_cap"))
@@ -7407,6 +7477,7 @@ class Broker:
         signature=[task_id,task,expected,timeout]if cap is None else[task_id,task,expected,timeout,cap]
         if selected is not None:signature+=[selected]
         if selection:signature+=[{"ui_tests":selection}]
+        if python_targets:signature+=[{"python_tests":python_targets}]
         if profile!="default":signature+=[{"feature_profile":profile}]
         if source!="draft":signature+=[{"source":source}]
         request_signature=hashlib.sha256(canonical(signature)).hexdigest()
@@ -7448,7 +7519,7 @@ class Broker:
             job={"job_id":job_id,"request_key":request_key or "check-"+job_id,"check_signature":request_signature,"task_id":task_id,"user_id":trusted["user_id"],"workspace":workspace,
                 "operation":"check","check_task":task,"status":"queued","phase":"queued_check","created_at":time.time(),"started_at":None if request_id else time.time(),
                 "inputs_sha256":before,"lease_until":time.time()+(900 if task=="ui_test"else timeout)+120,"access_fingerprint":trusted["access_fingerprint"],
-                "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"check_source":source}if source!="draft" else{})}
+                "images":{},"log":"","phase_history":[],"summary":("Isolated UI test probe against published source" if source=="published" else "Isolated Cargo "+task),"compiler_memory_cap":cap,"test_filter":selected,"feature_profile":profile,**({"lint_paths":lint_paths}if lint_paths is not None else{}),**({"changed_paths":changed_paths}if changed_paths is not None else{}),**({"ui_test_selection":selection}if selection else{}),**({"python_test_selection":python_targets}if python_targets else{}),**({"check_source":source}if source!="draft" else{})}
             if ownership_value:
                 job.update(ownership_id=key,ownership_epoch=ownership_value["epoch"],source_generation=ownership_value["generation"])
             self.jobs[job_id]=job;self._save(job)
@@ -7550,6 +7621,7 @@ class Broker:
                     log=("Published-source probe (check-only; not release evidence). ")+log
                     result={**result,"probe":True,"check_source":"published"}
                 if result:job["ui_test_result"]={k:result[k]for k in("status","tests","executed_tests","reused_tests","waived","partial","skipped_tests","test_names","probe","check_source")if k in result}
+            elif task=="python_test":log=self.python_test_check(job,root,job["python_test_selection"],timeout)
             elif self.resources.enabled:
                 if task=="runtime_readability":
                     previous={role:self.runner.inspect(name)for role,name in zip(("api","loop"),TARGETS)}
@@ -7738,8 +7810,8 @@ class Broker:
         if name=="build_work"and args.get("action")=="test_group":return self.test_group_request(args,trusted,workspace)
         if name=="build_work"and args.get("action")=="ui_waivers":return self.set_ui_waivers(args,trusted,workspace)
         if name=="build_work"and args.get("action")=="check":
-            if set(args)-{"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source"}:raise ValueError("Unsupported check arguments")
-            return self.cargo_request({"task_id":args.get("task_id"),"task":args.get("check","check"),"expected_inputs_sha256":args.get("expected_inputs_sha256"),"timeout_seconds":args.get("timeout_seconds",600),**({"request_id":args["request_id"]} if "request_id" in args else {}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"source":args["source"]}if "source"in args else{})},trusted,workspace)
+            if set(args)-{"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests"}:raise ValueError("Unsupported check arguments")
+            return self.cargo_request({"task_id":args.get("task_id"),"task":args.get("check","check"),"expected_inputs_sha256":args.get("expected_inputs_sha256"),"timeout_seconds":args.get("timeout_seconds",600),**({"request_id":args["request_id"]} if "request_id" in args else {}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"python_tests":args["python_tests"]}if "python_tests"in args else{}),**({"source":args["source"]}if "source"in args else{})},trusted,workspace)
         with self.lock:
             if name == "build_service_maintenance":
                 if not(trusted.get("local_caller") or self.administrator(trusted)) or set(args)-{"action","task_id"} or args.get("action") not in {"status","drain","resume"}:raise PermissionError("Operator or administrator maintenance required")

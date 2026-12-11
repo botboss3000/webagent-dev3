@@ -104,7 +104,8 @@
           "fmt",
           "clippy",
           "crate",
-          "ui_test"
+          "ui_test",
+          "python_test"
         ]
       },
       "commit": {
@@ -313,6 +314,16 @@
           "published"
         ],
         "description": "check only: 'published' runs changed ui_test files against the published source (probe; never release evidence). default draft."
+      },
+      "python_tests": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 16,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
       }
     },
     "required": [
@@ -329,7 +340,7 @@
       "label": "label is a lowercase hyphenated slug naming the outcome, 8 to 60 characters of letters, digits and hyphens, no leading or trailing hyphen (for example abilities-chart-refresh). It must be unique; pick another if it is taken.",
       "summary": "summary is one plain sentence (up to 200 characters) describing the outcome. Leave out chat and session IDs; the runtime attaches them.",
       "job_id": "job_id is the Broker Job ID a finish, check or status result returned.",
-      "check": "check is one of check, test, fmt, clippy, crate or ui_test. crate compiles only the packages your changed Rust files belong to, with their tests (about 1 minute against 4 to 6 for check): run it after each round of Rust edits.",
+      "check": "check is one of check, test, fmt, clippy, crate, ui_test or python_test. crate compiles only the packages your changed Rust files belong to, with their tests (about 1 minute against 4 to 6 for check): run it after each round of Rust edits.",
       "feature_profile": "feature_profile applies only to check=check: default compiles the linked build; live compiles the live host without the linked implementation crates.",
       "test_filter": "test_filter applies only to check=test: a test-name substring such as a module path (letters, digits, underscore and colon, up to 160).",
       "timeout_seconds": "timeout_seconds is 1 to 600 and applies to a check.",
@@ -359,7 +370,8 @@
       "ui_waivers": "ui_waivers is the complete list for your task, at most 8 rows, each exactly {test, reason} and nothing else. test is the fixture path, two colons, then the test's full name exactly as the failing-tests summary prints it after the cross mark, for example web/shell/shell.browser.test.mjs::phone edge swipes switch between the main page and the chat, kept in the address (a path alone, a partial name, or a path outside web/ or ui/ is refused). reason is 10-300 characters saying why the failure is unrelated. Send [] to clear. If a row is refused, fix that row and resend the whole list; do not drop the waiver to get a pass.",
       "source": "check only, ui_test: source='published' overlays the task's changed test files onto published source to prove they fail/pass on live code. Probe only; never reused as release evidence and never finishable.",
       "detail": "detail pages a job's long lists, one section per call: tests, artifacts, preparation or phases, with optional offset (default 0). Each page returns total, offset, next_offset and up to 25 entries (about 4 KB). The default status result is compact: summary, counts and a short log; the whole report is on the Builds page for the user.",
-      "offset": "offset is where a detail page starts (0 by default); next_offset in the reply is the next page, or null at the end."
+      "offset": "offset is where a detail page starts (0 by default); next_offset in the reply is the next page, or null at the end.",
+      "python_tests": "python_tests (check=python_test only) lists 1-16 broker Python tests to run: tests/test_x.py for a whole file, or tests/test_x.py::Class.test_name for one test. They run in a locked container with no network, against your task's files. Failures the published source has too are listed as not caused by your task and do not fail the check; any other failure does."
     },
     "actions": {
       "begin": "begin takes broker_id new, label and summary, nothing else. It opens one independently deployable outcome; it never builds or deploys.",

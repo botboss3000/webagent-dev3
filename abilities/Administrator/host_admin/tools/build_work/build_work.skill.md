@@ -19,7 +19,7 @@ is what each action takes besides `broker_id`.
 | `status` | optional `job_id` (optional `detail` = tests, artifacts, preparation or phases, plus `offset`, pages that list), or `task_id` (label or 64-hex id) to read another task |
 | `review`, `reservations` | none |
 | `preflight` | none (`offset` pages a long result) |
-| `check` | `check` (check, test, fmt, clippy, crate, ui_test), `expected_inputs_sha256` (edit nothing until it ends: an edit makes it stale); optional `test_filter` (test only), `feature_profile` (check only), `ui_tests` (ui_test only; partial run), `timeout_seconds` (1–600) |
+| `check` | `check` (check, test, fmt, clippy, crate, ui_test, python_test), `expected_inputs_sha256` (edit nothing until it ends: an edit makes it stale); optional `test_filter` (test only), `feature_profile` (check only), `ui_tests` (ui_test only; partial run), `python_tests` (python_test only, required), `timeout_seconds` (1–600) |
 | `finish` | `expected_inputs_sha256` only; `summary` is ignored (the begin summary is the release note); when it answers `needs_decision` for checkout drift, send it again with `sync_decision` and the `expected_sync_digest` from that reply |
 | `ui_waivers` | `ui_waivers`: list of `{test: "web/x.test.mjs::exact test name", reason}` (≤ 8, reason 10–300 characters); `[]` clears |
 | `decide` | `sync_decision` (synchronize, proceed, cancel), `expected_sync_digest`; only for a paused job |
@@ -117,6 +117,10 @@ on the same unchanged input digest (from a fresh review, list or read):
    When you changed no file in a failing test's folder and the failure is unrelated,
    `accept_ui_failure` lets the release continue; otherwise cancel, reopen and fix. Name
    each accepted file and any frequent failure in your report.
+6. check=python_test for broker changes (`build-service/`, `tests/test_*.py`): name the
+   test files in `python_tests`. Releases do not run them, so run them before finish. A
+   failure the published source also has is listed as not caused by your task; any other
+   failure fails the check.
 
 Which UI tests run: the broker follows imports, `src`/`href` and CSS `url()`
 references under `web/` and `ui/`. A changed file affects itself and every file that

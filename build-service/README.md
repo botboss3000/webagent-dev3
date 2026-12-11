@@ -97,6 +97,12 @@ the live checkout or containers by hand. All commands below run **on the server*
    `--ui-test FILE[::exact test name]` (repeatable; API `ui_tests`) runs only those
    fixtures or tests. That result says `PARTIAL run, not a full gate`, lists skipped
    fixtures, and records nothing for reuse; releases ignore it.
+   `python_test` (API and `build_work` only, with `python_tests`: 1-16 of `tests/test_x.py`
+   or `tests/test_x.py::Class.test_name`) runs those broker Python tests with `unittest -v` in
+   the pinned UI-test image: no network, read-only, app user, 1 GB, 2 CPUs. Releases never run
+   these tests. When some fail, the same tests run on published source; failures it shares
+   are listed in `python_test_result.failing_on_published_too` and do not fail the check
+   (some suites need host access the container lacks), and any other failure does.
 6. `preflight TASK`. A change confined to `build-service/` is a broker-only task:
    `install-broker TASK` while the broker is idle (it drains, installs from the
    task tree and always restarts the service; the app keeps running), then preflight again.
