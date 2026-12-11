@@ -58,8 +58,8 @@ the live checkout or containers by hand. All commands below run **on the server*
    private folder. Edit there. Run quick checks there if useful (Python suites:
    `python3 -B -m unittest` from `tests/`).
 3. `patch TASK ~/scratch/TASK` writes a unified diff from the task tree to your
-   copy after the Git Control credential guard (blocked files are named, never
-   printed). Build test fixtures without credential-shaped literals.
+   copy after the Git Control credential guard (blocked files are named with the
+   line and kind of match, never printed). Build test fixtures without credential-shaped literals.
 4. `inputs --task TASK` gives the digest; `apply TASK --patch PATCH --expected DIGEST --request-id TASK-apply-N`.
    Apply again with a new patch from the same workcopy for later edits.
    The reply lists the claims the edit took (`module:` scopes); broad ones such
@@ -366,7 +366,7 @@ may be added or replaced with Git binary hunks from `git diff --binary`. Binary
 hunks elsewhere, data-less `Binary files ... differ` diffs, renames and copies are
 refused. The 1 MiB operator patch bound applies to the encoded patch.
 
-Preflight and finish refuse a release whose changed files hold possible credentials (private keys, provider tokens, credential URLs or credential-shaped literals), naming only the paths. The scanner is `release.possible_credentials`, a broker copy of the git_control commit/push scanner kept in agreement by tests; test fixtures keep their values but avoid credential-shaped literals.
+Preflight and finish refuse a release whose changed files hold possible credentials (private keys, provider tokens, credential URLs or credential-shaped literals), naming each file with the line and kind of its first match (for example `docs/x.md line 41 (API key or token)`), never the matched bytes. Key prefixes (`sk-`, `ghp_`…, `AKIA`) count only at the start of a word, so hyphenated names such as `ask-mode-…` or `task-status-…` pass (`release.credential_finding`). The scanner is `release.possible_credentials`, a broker copy of the git_control commit/push scanner kept in agreement by tests; test fixtures keep their values but avoid credential-shaped literals.
 
 Source changes are compared by bytes and the executable bit only, in task review,
 preflight, finish and acceptance alike. A private-tree mode rewrite (for example
