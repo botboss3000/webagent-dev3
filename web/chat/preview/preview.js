@@ -81,6 +81,11 @@ async function settled(host) {
 // Leaving the configurator page (anywhere but the chat itself) ends the preview.
 window.addEventListener('hashchange', () => setTimeout(() => {
   if (!state || location.hash.startsWith('#/chat')) return;
+  // Back on the configurator's own address (the phone's Back to settings) keeps it; the page may
+  // not be drawn yet when this runs, so the address decides.
+  let home = '';
+  try { home = new URL(state.route, location.href).hash; } catch {}
+  if (location.hash === home && new URLSearchParams(location.search).get('identitySection') === 'chat-configurator') return;
   if (!document.querySelector('[data-chat-configurator]')?.getClientRects().length) void closePreview();
 }, 0));
 
