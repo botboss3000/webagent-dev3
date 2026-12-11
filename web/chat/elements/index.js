@@ -385,7 +385,8 @@ function renderActivity(state,target) {
   ellipsis.update((state.runs||[]).filter(run=>!run.session_id||run.session_id===session),{enabled:config?.typing_ellipsis?.enabled!==false});
   // Preserve the tail position as public messages and activity groups arrive.
   if(container.lastElementChild!==ellipsis.element)container.append(ellipsis.element);
-  if(!chatUiFlag('show_activity_groups',false) || config?.activity_group?.enabled===false || !isAdmin()) {
+  // The sample (chat configurator preview) shows its group to anyone: it holds no private journal.
+  if(!chatUiFlag('show_activity_groups',false) || config?.activity_group?.enabled===false || (!isAdmin() && !sample())) {
     stopActivity();return;
   }
   // A run starting or ending changes group flags and counts without new activity rows.
