@@ -133,7 +133,7 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 
 ## 7. A new sign-in on an open browser fails to start; pages lost between calls
 
-- **Status:** second fix released, unverified (task `browser-restart-wait`); `005695c0` did not fix it (live test 2026-12-10: 3 of 3 restarts failed at `open Chromium session`)
+- **Status:** third fix released, unverified (task `browser-session-handoff`). `browser-restart-wait` ended the startup failures, but 3 of 3 sign-in switches then failed once as `browser_crashed` (live test 2026-12-11)
 - **Category:** bug
 - **Symptom:** 2026-12-07, same session: with a browser open, a `test_login` (new cookie)
   followed by `navigate` often failed `browser_startup_failed`; closing the browser first
@@ -160,6 +160,15 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
   one starts; a fresh folder per start would leave two browsers running.
 - **Also fixed:** a restart (new account, sites or agent) keeps the chosen `screen_size` and
   `display_preferences`; they are applied again on the next navigate or capture.
+- **Real cause (task `browser-session-handoff`, process trace 2026-12-11):** a sign-in
+  change pins the chat to a new browser session process (`pool.rs` `authority`). With the
+  browser container (`settings.host`), `terminate` only closed the connection and the new
+  process started at once; when the old one exited about 2 s later its cleanup removed the
+  chat's `chrome` profile folder, which the new browser was using, and it died. Now the host
+  closes its side only after the old process is gone, and the worker waits for that (at most
+  15 s) before starting the new one. The worker also keeps each chat's last `screen_size`
+  and `display_preferences` and replays them into the new process (the `browser-restart-wait`
+  carry only worked inside one process).
 - **Release lane:** Rust (worker).
 
 ## 8. The browser opens addresses nobody allowed or approved (security)

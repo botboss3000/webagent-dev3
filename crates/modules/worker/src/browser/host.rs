@@ -223,7 +223,6 @@ async fn session(
         _ = tokio::io::copy(&mut stdout, &mut write) => {}
     }
     drop(stdin);
-    let _ = write.shutdown().await;
     if tokio::time::timeout(CLOSE_GRACE, child.wait())
         .await
         .is_err()
@@ -250,6 +249,9 @@ async fn session(
             libc::killpg(pid, libc::SIGKILL);
         }
     }
+    // Closing only now tells the worker the process is gone: its cleanup removes the
+    // chat's profile folder, which the next process for the same chat reuses.
+    let _ = write.shutdown().await;
     Ok(())
 }
 

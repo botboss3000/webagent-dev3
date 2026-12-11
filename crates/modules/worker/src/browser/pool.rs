@@ -73,11 +73,21 @@ impl Item {
 
     /// SIGTERM to the process group, SIGKILL after five seconds, then SIGKILL to whatever
     /// of the group is left.
-    /// A host connection is closed instead; the browser host then ends that browser.
+    /// A host connection is closed instead; the browser host then ends that browser and
+    /// closes its side once the process is gone, which is awaited here (at most 15 s) so a
+    /// new process for the same chat never starts while the old one still cleans up the
+    /// chat's profile folder.
     async fn terminate(&self) {
         let mut process = self.process.lock().await;
         let Some(process) = process.as_mut() else {
-            let _ = self.io.lock().await.0.shutdown().await;
+            let mut io = self.io.lock().await;
+            let _ = io.0.shutdown().await;
+            let mut sink = tokio::io::sink();
+            let _ = tokio::time::timeout(
+                Duration::from_secs(15),
+                tokio::io::copy(&mut io.1, &mut sink),
+            )
+            .await;
             return;
         };
         if matches!(process.try_wait(), Ok(None)) {
@@ -116,6 +126,10 @@ struct Inner {
     sessions: HashMap<String, Arc<Item>>,
     queue: Vec<Waiter>,
     reaping: bool,
+    /// Each chat's last `screen_size` and `display_preferences` arguments, replayed into a
+    /// new process for the chat (a sign-in or agent change starts one), so the page size
+    /// and media survive the switch.
+    display: HashMap<String, BTreeMap<String, Value>>,
 }
 
 impl Inner {
@@ -214,6 +228,7 @@ impl Browsers {
     pub async fn close(&self, sid: &str) {
         let mut inner = self.inner.lock().await;
         inner.queue.retain(|waiter| waiter.sid != sid);
+        inner.display.remove(sid);
         Self::drop_locked(&mut inner, sid, None).await;
     }
 
@@ -447,6 +462,7 @@ impl Browsers {
             return invalid("Browser authorization expired");
         }
         let artifact = name == "administrator_artifact_get";
+        let mut replay = Vec::new();
         let item = {
             let mut inner = self.inner.lock().await;
             let identity = authority(trusted);
@@ -470,6 +486,13 @@ impl Browsers {
                 }
                 match self.start(supervisor, trusted).await {
                     Ok(item) => {
+                        if name == "browser_read" && args["action"] != "close" {
+                            replay = inner
+                                .display
+                                .get(&sid)
+                                .map(|saved| saved.values().cloned().collect())
+                                .unwrap_or_default();
+                        }
                         inner.sessions.insert(sid.clone(), Arc::clone(&item));
                         if !inner.reaping {
                             inner.reaping = true;
@@ -500,6 +523,13 @@ impl Browsers {
             let steps = args["steps"].as_array().map_or(0, Vec::len);
             limit = super::service::Service::script_budget(steps) + limit * 3;
         }
+        for saved in &replay {
+            let _ = tokio::time::timeout(
+                CALL_TIMEOUT,
+                exchange(&mut io, "browser_read", saved, base, trusted),
+            )
+            .await;
+        }
         let exchanged =
             tokio::time::timeout(limit, exchange(&mut io, name, args, base, trusted)).await;
         // Idle time counts from the end of a call, so a long call is not reaped right after.
@@ -508,6 +538,21 @@ impl Browsers {
         self.recount(&sid).await;
         match exchanged {
             Ok(Some(result)) => {
+                let action = args["action"].as_str().unwrap_or_default();
+                if name == "browser_read" {
+                    let mut inner = self.inner.lock().await;
+                    if action == "close" {
+                        inner.display.remove(&sid);
+                    } else if result["status"] == "success"
+                        && matches!(action, "screen_size" | "display_preferences")
+                    {
+                        inner
+                            .display
+                            .entry(sid.clone())
+                            .or_default()
+                            .insert(action.to_owned(), args.clone());
+                    }
+                }
                 if result["status"] == "uncertain"
                     || truthy(result.get("closed"))
                     || result["error_kind"] == "browser_authentication_failed"
