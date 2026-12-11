@@ -151,6 +151,7 @@ contracts, family grouping, both-theme/narrow-layout regression, and active
 container configuration provenance. Reference functions remain pending in
 `v3/v2_ref` because their containing UI port is incomplete.
 
+- Chat configurator: /app?identitySection=chat-configurator#/agents/<agent>/identity (Agents → agent → Identity → Chat configurator). Verify Open chat shows the sample with the Preview label (phone: the chat page with the swipe slide), that a row edit repaints the sample and adds to the save shelf without saving, that Chat options in the sample offers Back to settings and Show a panel (each panel appears with its message), that Open widget shows the launcher and window, and that Reset brings back the saved look. Check at phone and desktop width.
 - App All Settings: /app?tab=app&appView=all-settings (Config directory → All Settings), and an agent's Identity → Chat configurator (its rows edit a draft saved by the save shelf). Verify the category list (one per settings file, chat split by surface), that Advanced lists every editable config file, that each row's control fits its type (switch, dropdown, stepper with unit, px/% width, text), that a change saves with the spinner and check and survives a reload, and that "bigger chat text" in the search box opens the Chat category with the font size row highlighted. Check at phone and desktop width.
 - App Functions: /app?tab=app&appView=functions. Verify saved concurrency in
   the clickable summary, expanded settings, save/reload persistence and restart

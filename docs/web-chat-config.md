@@ -315,8 +315,8 @@ shift, panel radius/elevation/blur/alpha, inner scale, font, font size, hover sh
 and a `_shift` and `_color` row per group); shape rows take any layer, the rest `common` only.
 Whole looks `soft_panels` and `ocean` in `config/web/looks.json` are written in this shape.
 
-Not built yet: the chat configurator still edits the per-component `surface` blocks (its redesign
-around these groups is deferred).
+The Chat configurator page edits these groups through their setting rows (section "The Chat
+configurator page").
 
 ## Chips above the composer
 
@@ -390,7 +390,15 @@ rows (`web/components/config-rows/`):
   seeds them under a `preview~<agent>` key, so the real agent's cached files stay as saved. Every
   edit redraws it (250 ms after the last).
 - Leaving the configurator page for any page but the chat, or choosing a real session, puts the
-  panel back on the conversation it showed before.
+  panel back on the conversation it showed before. Returning to the configurator's own address
+  (a phone's Back to settings) keeps the preview.
+- **Open widget** (`web/chat/preview/widget-preview.js`) shows the website widget's own launcher
+  and floating window (`web/chat/widget/window.js`, as `embed/loader.js` builds them) over the page,
+  with the sample chat inside, all painted from the draft (chat-widget.json's window and launcher,
+  and the widget profile's chat files). No iframe and no embed descriptor: nothing leaves the page.
+  Every edit redraws it; **Close widget preview** or leaving the page removes it.
+- The sample shows its activity group to any viewer (`elements/index.js` lets the sample past the
+  administrator check that real activity needs), since it holds no private journal.
 
 The Chat options row **Chat configurator** (`web/chat/controls/chat-configurator/`, listed in
 `chat-footer.json`'s `controls.chat-options.items`) opens that page in a real chat, for a manager
