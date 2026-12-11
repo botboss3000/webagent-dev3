@@ -1,0 +1,26 @@
+{
+  "_instructions": "Log levels of the API and agent-loop processes, read once when a process starts: a change takes effect at the next restart (docs/logging.md). levels maps a log target (a Rust crate or module path such as webagent_engine::runtime::cache_estimate) to off, error, warn, info, debug or trace; the most specific target wins, and a target not listed logs errors only. RUST_LOG, when set in a container, is applied after this file and wins. An unreadable or invalid file uses the levels shipped with the release and logs that it did. For a production release set the info lines marked development in docs/logging.md to warn.",
+  "schema_version": 1,
+  "levels": {
+    "feedback": "info",
+    "webagent_abilities": "warn",
+    "webagent_access": "warn",
+    "webagent_administration": "warn",
+    "webagent_administration_host": "warn",
+    "webagent_chat": "warn",
+    "webagent_engine": "warn",
+    "webagent_engine::runtime::cache_estimate": "info",
+    "webagent_engine::runtime::dispatch_timing": "info",
+    "webagent_engine::runtime::keep_alive": "info",
+    "webagent_extensions": "warn",
+    "webagent_files": "warn",
+    "webagent_host_core": "warn",
+    "webagent_manager": "warn",
+    "webagent_models": "warn",
+    "webagent_notifications": "warn",
+    "webagent_system": "warn",
+    "webagent_system_host": "warn",
+    "webagent_v3": "info",
+    "webagent_webapp": "warn"
+  }
+}

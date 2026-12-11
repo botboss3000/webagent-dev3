@@ -59,6 +59,7 @@ mod gate_controls;
 mod gate_registry;
 mod live_assets;
 mod live_files;
+mod logging;
 #[path = "runtime_config.rs"]
 mod loop_runtime;
 #[path = "../crates/modules/chat/host/main_chat.rs"]

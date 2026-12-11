@@ -852,18 +852,12 @@ pub(crate) async fn run_process() -> Result<()> {
         println!("{}", crate::engine_components::context_smoke().await?);
         return Ok(());
     }
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::from_default_env()
-                .add_directive("webagent_v3=info".parse()?)
-                // Engine warnings say why a run was stopped, refused or deferred.
-                .add_directive("webagent_engine=warn".parse()?)
-                // One line per model call with cache statistics (cache_estimate.rs).
-                .add_directive("webagent_engine::runtime::cache_estimate=info".parse()?)
-                // One line per experimental keep-alive ping (keep_alive.rs).
-                .add_directive("webagent_engine::runtime::keep_alive=info".parse()?),
-        )
-        .init();
+    // Levels per log target from config/system/logging.json (docs/logging.md).
+    let (log_filter, log_problem) = crate::logging::filter()?;
+    tracing_subscriber::fmt().with_env_filter(log_filter).init();
+    if let Some(problem) = log_problem {
+        tracing::error!("{problem}");
+    }
     if let Some(path) = std::env::args()
         .skip(1)
         .find_map(|arg| arg.strip_prefix("--validate-assets=").map(PathBuf::from))

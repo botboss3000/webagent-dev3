@@ -23,6 +23,7 @@ pub mod call_context;
 pub mod components;
 pub mod config;
 pub mod critical_guard;
+pub mod dispatch_timing;
 pub mod failure;
 pub mod followup;
 pub mod health;

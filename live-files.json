@@ -51,6 +51,7 @@
     "config/storage/storage-settings.json",
     "config/system/*.settings.json",
     "config/system/capacity.json",
+    "config/system/logging.json",
     "config/ui/*.json",
     "config/web/*.json",
     "config/web/chat/*.json",

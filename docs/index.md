@@ -24,7 +24,8 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/task-progress.md](task-progress.md) | Session task list: filing, steps, the closeout step (docs), turn-end nudges, on and off (the Abilities page toggle), settings | living | 2026-12-10 |
 | [docs/improvement-reports.md](improvement-reports.md) | Improvement Reports ability: friction detection, per-session reports, drafts, settlement, compaction safety, turn-end reminders, the Improvements panel, settings (the Abilities page toggle is the only switch) | living | 2026-12-10 |
 | [docs/tool-guidance-roadmap.md](tool-guidance-roadmap.md) | Tool guidance conversion roadmap: four-layer split progress, per-tool index, tally | roadmap | 2026-12-02 |
-| [docs/recovery-policy.md](recovery-policy.md) | Failure classes, retries, bridge/approval timers | living | 2026-12-10 |
+| [docs/recovery-policy.md](recovery-policy.md) | Failure classes, retries, bridge/approval timers | living | 2026-12-11 |
+| [docs/logging.md](logging.md) | Log levels per target (`config/system/logging.json`), development-only lines, loop dispatch diagnostics, standard-error output | living | 2026-12-11 |
 | [docs/build-protocol.md](build-protocol.md) | Unified plan gates every new build is checked against | living gate | 2026-12-01 |
 | [docs/session-messaging.md](session-messaging.md) | Native cross-session messaging (steer/now) | living | 2026-12-05 |
 | [docs/session-creation.md](session-creation.md) | Session-creation contract and status codes, including the optional callback | contract | 2026-12-05 |

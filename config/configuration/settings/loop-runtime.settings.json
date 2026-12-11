@@ -435,6 +435,31 @@
       "max": 60000,
       "bounds": "validator",
       "notes": "0 = off (the default): no clock read per transaction. Changes no transaction; a message send waits up to 5 s for this lock before it fails."
+    },
+    {
+      "id": "loop.diagnostics.dispatch_wait_warn_ms",
+      "description": "Diagnostics only: warn in the loop log each time a dispatch step (account gate, loop commands, follow-ups, message queues, run index) has waited this many more milliseconds, naming the step and account; it keeps waiting. 0 turns the warning off.",
+      "type": "integer",
+      "pointer": "/diagnostics/dispatch_wait_warn_ms",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "warn when the loop dispatcher waits too long",
+        "find why a queued message is not starting",
+        "turn off the dispatch wait warning",
+        "log slow loop dispatch steps"
+      ],
+      "areas": [
+        "server",
+        "performance",
+        "diagnostics"
+      ],
+      "unit": "ms",
+      "min": 0,
+      "max": 60000,
+      "bounds": "validator",
+      "notes": "10000 when left out. Read live. Only logs: the step is never cancelled; the loop watchdog still restarts a loop stalled for 180 s."
     }
   ],
   "excluded": {

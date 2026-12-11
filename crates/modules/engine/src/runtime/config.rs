@@ -272,12 +272,23 @@ impl Sampling {
     }
 }
 /// Loop diagnostics that change no behaviour.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Diagnostics {
     /// Warn when an account-database write transaction holds its lock at least this many
     /// milliseconds (`runtime::held_write`); 0 = off (no timing at all), at most 60,000.
     pub held_write_warn_ms: u64,
+    /// Warn each time a loop dispatch step has waited this many more milliseconds
+    /// (`runtime::dispatch_timing`); 0 = off, at most 60,000, 10,000 when left out.
+    pub dispatch_wait_warn_ms: u64,
+}
+impl Default for Diagnostics {
+    fn default() -> Self {
+        Self {
+            held_write_warn_ms: 0,
+            dispatch_wait_warn_ms: super::dispatch_timing::DEFAULT_WARN_MS,
+        }
+    }
 }
 /// Revision shadow sampling settings. Only the shadow's own reads and comparison are skipped;
 /// no access decision depends on them.
@@ -401,6 +412,9 @@ impl<C: SchemaCatalog> Config<C> {
         }
         if self.diagnostics.held_write_warn_ms > super::held_write::MAX_WARN_MS {
             bail!("Invalid held write warning threshold");
+        }
+        if self.diagnostics.dispatch_wait_warn_ms > super::dispatch_timing::MAX_WARN_MS {
+            bail!("Invalid dispatch wait warning threshold");
         }
         if !self.revision_shadow.valid() {
             bail!("Invalid revision shadow sampling");

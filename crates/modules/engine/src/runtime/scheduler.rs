@@ -446,6 +446,9 @@ impl<
                             previous.scheduler.loops,
                         );
                         super::held_write::configure(previous.diagnostics.held_write_warn_ms);
+                        super::dispatch_timing::configure(
+                            previous.diagnostics.dispatch_wait_warn_ms,
+                        );
                         if let Some(writer) = &writer {
                             writer.writer().configure(previous.scheduler.writer());
                         }
@@ -577,32 +580,60 @@ impl<
                         let mark = app.store.contents_mark(&user);
                         let mut queued_here = Vec::new();
                         let mut complete = true;
+                        // DISPATCH-TIMING: each awaited step warns while it waits too long.
+                        let mut pass = super::dispatch_timing::Pass::start();
                         progress.at(Stage::DispatchGate);
-                        let _account_gate = crate::send_future(app.handles.gate.lock()).await;
+                        let _account_gate = crate::send_future(super::dispatch_timing::watch(
+                            "account_gate",
+                            &user,
+                            app.handles.gate.lock(),
+                        ))
+                        .await;
+                        pass.mark("account_gate");
                         progress.at(Stage::Commands);
-                        if let Err(error) =
-                            crate::send_future(user_app.store.acknowledge_loop_commands()).await
+                        if let Err(error) = crate::send_future(super::dispatch_timing::watch(
+                            "acknowledge_loop_commands",
+                            &user,
+                            user_app.store.acknowledge_loop_commands(),
+                        ))
+                        .await
                         {
                             tracing::error!("Loop command validation failed: {error}");
                             continue;
                         }
-                        if let Err(error) = crate::send_future(
+                        pass.mark("acknowledge_loop_commands");
+                        if let Err(error) = crate::send_future(super::dispatch_timing::watch(
+                            "followup_tick",
+                            &user,
                             user_app.native.followup_tick(user_app.native_view()),
-                        )
+                        ))
                         .await
                         {
                             complete = false;
                             tracing::warn!("Followup queue reconciliation deferred: {error}");
                         }
-                        if let Err(error) =
-                            crate::send_future(user_app.store.drain_message_queues()).await
+                        pass.mark("followup_tick");
+                        if let Err(error) = crate::send_future(super::dispatch_timing::watch(
+                            "drain_message_queues",
+                            &user,
+                            user_app.store.drain_message_queues(),
+                        ))
+                        .await
                         {
                             complete = false;
                             tracing::warn!("Message queue drain deferred: {error}");
                         }
+                        pass.mark("drain_message_queues");
                         progress.at(Stage::RunScan);
                         // The plain run index (no window, no decrypt) names the runs to act on.
-                        let runs = crate::send_future(user_app.store.scheduler_runs()).await;
+                        let runs = crate::send_future(super::dispatch_timing::watch(
+                            "scheduler_runs",
+                            &user,
+                            user_app.store.scheduler_runs(),
+                        ))
+                        .await;
+                        pass.mark("scheduler_runs");
+                        pass.finish(&user);
                         complete &= runs.is_ok();
                         if let Ok(runs) = runs {
                             // The account's earliest approval expiry, stored after the pass

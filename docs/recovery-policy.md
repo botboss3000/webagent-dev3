@@ -228,7 +228,9 @@ turn pauses with "Paused after 3 failed attempts".
 
 **Unexpected hangs.** Each loop process writes its row in `loop_members` (`app.db`) every 2
 seconds. Its watchdog warns after 120 seconds without progress and exits after 180 seconds so that
-Docker restarts it. `/health/ready` and the loop container's health check fail unless every loop
+Docker restarts it. Before that, each per-account dispatch step that has waited longer than
+`diagnostics.dispatch_wait_warn_ms` (10 s by default) logs a warning naming the step and the
+account, and keeps waiting ([logging.md](logging.md)). `/health/ready` and the loop container's health check fail unless every loop
 `0..n` has a serving row (written once its start-up recovery is done) younger than 10 seconds
 and all live rows agree on `n`.
 

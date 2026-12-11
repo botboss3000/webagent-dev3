@@ -3,6 +3,7 @@
     "context_budget_bytes": 16777216
   },
   "diagnostics": {
+    "dispatch_wait_warn_ms": 10000,
     "held_write_warn_ms": 0
   },
   "context": {
