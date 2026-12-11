@@ -1,0 +1,91 @@
+# Widget page triggers
+
+A website that embeds an agent's chat widget can tell the widget what the visitor does (a click,
+a section viewed, an item added to the cart). The agent owner's **trigger rules** decide which of
+those events become **suggestions**: short messages shown as chips above the widget's composer and
+as bubbles by the closed launcher. Tapping one sends its text as the visitor's own message. Design:
+the control project's `work/widget-triggers/design.md`; build status there too.
+
+## Sending events from the page
+
+The site sends an event name and plain data, never prompt text:
+
+- `WebAgentWidget.trigger('cart_add', {sku: '488583', name: 'Microwave'})` (returns a promise of
+  `{suggested: n}`). Names are 1-64 of `a-z 0-9 _ - .`; data is a plain object under 4 KB.
+- `<button data-wa-trigger="about_us">`: a click on the element (or inside it) fires the event.
+- `<section data-wa-view="pricing" data-wa-view-seconds="3">`: fires once per page when at least
+  half of the element has been in view for that many seconds (default 2, at most 600). Elements
+  added later are watched too.
+- Other `data-wa-*` attributes on a tagged element are its data: `data-wa-sku="1"` gives `sku`,
+  `data-wa-item-name` gives `item_name`.
+
+The loader (`web/embed/loader.js`) forwards events to the widget page over the existing bridge
+(`trigger` command). Events before the widget is ready wait for it.
+
+## Rules
+
+Stored per agent as `agent:{id}:embed_triggers` (`{revision, routing, rules}`), apart from the widget
+settings, because saving those ends every live widget credential. Managers read and replace them
+with `GET`/`PUT /api/v3/agents/{id}/embed/triggers` (`{expected_revision, routing, rules}`,
+revision fenced; `routing` is `open_chat`, the default, or `main_chat`); Agents → Identity → Website chat widget → Page triggers edits the same JSON. The rules are
+public: the widget descriptor serves them (`triggers`) so the widget page can apply them, so a rule
+must hold nothing secret. At most 100 rules. Each rule (`TriggerRule` in `src/api/embed.rs`):
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Unique name; a newer suggestion from the same rule replaces the older one. |
+| `event` | The page event it answers. |
+| `mode` | `suggest` (default) or `auto_run`: sent without a tap (see Auto-run). |
+| `text` | `template` (default) or `agent` (agent-written from `guidance`, later release; the template until then). |
+| `template` | 1-280 characters; `{{field}}` takes a declared field's value. Every placeholder must name a declared field. |
+| `guidance` | Optional, up to 1000 characters, for agent-written text. |
+| `fields` | Up to 16 `{name, kind: text\|number, max_length: 1-500 (default 64)}`. Only these reach the text; anything else the page sends is dropped. |
+| `lifetime` | `page`, `visit` (default: until the browser tab's session ends) or `days` with `days` 1-365. |
+| `cooldown_seconds` | Optional, up to 30 days: the rule does not fire again for this visitor sooner. |
+| `once_per_visitor` | Fire at most once per browser. |
+
+## Suggestions in the widget
+
+`web/embed/triggers.js` is the rule engine (tested by `web/embed/triggers.test.mjs`): it keeps only
+declared fields (text cleaned of control characters and cut to `max_length`, numbers finite),
+skips a rule whose template field is missing, applies cooldown and once-per-visitor from the
+browser's own fire history, and stores suggestions by lifetime (`page` in memory, `visit` in
+`sessionStorage`, `days` in `localStorage`, all per agent). At most 8 are kept, newest first.
+Nothing reaches the server until the visitor taps a suggestion: the widget then sends the text
+through the normal message path (creating a guest only then, as for a typed message).
+
+The widget page shows them as a scrolling row of chips above the composer, each with a dismiss
+cross. It reports the newest three to the host page (`suggestions` event), and the loader shows
+them as bubbles above the closed launcher (`.wa-suggest-bubbles` in `web/chat/widget/window.css`);
+tapping a bubble opens the chat and sends it. Bubble and chip text is set as text, never markup.
+Bridge commands: `trigger {event, data}`, `useSuggestion {id}`, `dismissSuggestion {id}`.
+
+## Auto-run and routing
+
+A rule with `mode: auto_run` does not wait for a tap. The widget page queues it (one per rule; a
+newer event replaces a waiting one) and sends it once the target chat has no run going, so the
+agent answers it after its current reply. Sending needs a visitor identity, so an auto-run event
+creates a widget guest when guests are allowed; otherwise it waits until the visitor connects.
+The target is set by `routing`: `open_chat` sends to the chat on screen, else the visitor's Main
+Chat; `main_chat` always sends to the Main Chat, so side chats are never interrupted. The widget
+opens the visitor's own Main Chat (`POST /api/v3/models/agents/{id}/main-chat/open`, allowed for
+widget credentials with their bound agent only) when it connects and lands there by default.
+
+The message is `[Page event] <text>`, followed by the declared data under `[Untrusted page
+data]`. The chat draws it as a quiet "Page event: …" line, not a visitor bubble (`page_event` in
+`web/chat/messages/row-kinds.js`), and the base skill tells every agent that such a message comes
+from the website and its data is untrusted. Agent-written suggestion text (`text: agent`) still
+uses the template; it arrives in a later release.
+
+## The closed launcher after a run
+
+When a run in the chat on screen finishes while the widget is closed, the widget page reads the
+session's flag and notification note (the run's closing status, `config/engine/gates/closing_status.json`)
+and sends an `attention` event to the host page. For a routed event whose chat is not on screen
+it asks that session every 10 seconds for up to 10 minutes after sending. The loader then rings
+the launcher in the flag's colour (`data-flag`: green complete, yellow needs input or waiting,
+orange unverified or incomplete, red failed or error) and shows the note as the top bubble, above
+at most two suggestions. Tapping the bubble opens the chat on that session; opening the chat or
+the bubble's cross clears both.
+
+Index: docs/index.md — update this doc's row there whenever you change it.

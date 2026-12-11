@@ -28,6 +28,30 @@ export async function renderEmbedSettings(host,request,{agentId}){
  section.append(origins,capLabel,hint);form.attach();
  const snippet=document.createElement('pre');snippet.style.whiteSpace='pre-wrap';snippet.textContent='<script src="'+location.origin+'/web/embed/loader.js" data-agent="'+agentId+'" async></script>';
  section.append(snippet);
+ await renderTriggerRules(section,request,agentId);
+}
+// Page triggers (docs/widget-triggers.md): the rules that turn the website's events into
+// suggestions by the widget, edited as JSON and saved on their own (saving them does not sign
+// widget visitors out). The agent's widget_triggers tool writes the same rules.
+async function renderTriggerRules(section,request,agentId){
+ const path='/agents/'+encodeURIComponent(agentId)+'/embed/triggers';
+ const heading=document.createElement('h4');heading.className='ac-subheading';heading.textContent='Page triggers';
+ const hint=document.createElement('p');hint.className='ac-hint';hint.textContent='Rules that turn website events (WebAgentWidget.trigger, data-wa-trigger, data-wa-view) into suggestions next to the widget. JSON list of rules; see docs/widget-triggers.md.';
+ const status=document.createElement('p');status.className='ac-hint';status.setAttribute('role','status');
+ const editor=document.createElement('textarea');editor.className='ac-input';editor.rows=8;editor.spellcheck=false;editor.setAttribute('aria-label','Page trigger rules (JSON)');editor.style.fontFamily='var(--font-mono, monospace)';
+ section.append(heading,hint,editor,status);
+ let current;try{current=await request(path)}catch(error){status.textContent='Trigger rules unavailable: '+error.message;editor.disabled=true;return}
+ editor.value=JSON.stringify(current.rules,null,2);
+ const routing=document.createElement('select');routing.className='ac-input';routing.setAttribute('aria-label','Where auto-run events go');
+ for(const [value,label] of [['open_chat','The chat that is open, else the Main Chat'],['main_chat','Always the Main Chat']])routing.append(new Option('Auto-run events: '+label,value));
+ routing.value=current.routing||'open_chat';editor.before(routing);
+ const form=createConfigForm(section,{saveLabel:'Save trigger rules',onSave:async values=>{
+  let rules;try{rules=JSON.parse(values.rules)}catch{throw Error('Rules must be valid JSON')}
+  current=await request(path,'PUT',{expected_revision:current.revision,routing:values.routing,rules});
+  editor.value=JSON.stringify(current.rules,null,2);form.set('rules',editor.value,true);status.textContent='Trigger rules saved';
+ }});
+ form.register('routing');form.set('routing',routing.value,true);routing.addEventListener('change',()=>form.set('routing',routing.value));
+ form.register('rules');form.set('rules',editor.value,true);editor.addEventListener('input',()=>form.set('rules',editor.value));form.attach();
 }
 // Describes the agent owner's widget plan: included, not included, or the one-time trial with its end date.
 function showWidgetPlan(line,plan){

@@ -10,6 +10,8 @@ import { openSignInPanel } from '../chat/core/sign-in-panel.js';
 import { createFetchStream } from '../chat/core/fetch-stream.js';
 import { createWikiReader } from './wiki-reader.js';
 import { vibrationConfigReady, getVibrationConfig } from '../components/vibrate/vibrate.js';
+import { createSuggestionStore } from './triggers.js';
+import { PAGE_EVENT } from '../chat/messages/row-kinds.js';
 
 const params = new URL(location.href).searchParams;
 const hostOrigin = params.get('origin');
@@ -25,7 +27,9 @@ const note = (text) => { document.getElementById('notice').textContent = text ||
 const guard = (fn) => async (event) => { event?.preventDefault?.(); try { await fn(event); } catch (error) { note(error.message); } };
 
 let credential = null, identity = {}, expires = 0, authBusy = false, popup = null, authWatch = null;
-let runs = [];
+// Auto-run page events waiting for the chat to be free (see drainAutoRuns).
+let runs = [], mainChatId = null, draining = false;
+const pendingRuns = new Map();
 const assetUrls = new Map();
 
 // Attachments need the bearer too: each is fetched once and shown from an object URL.
@@ -146,7 +150,7 @@ const transport = {
   createStream: (url) => createFetchStream(url, { headers: () => ({ Authorization: 'Bearer ' + credential }) }),
   resolveAsset,
   onLogin: () => login(),
-  onRuns: (items) => { runs = items; },
+  onRuns: (items) => { noteFinishedRuns(items); runs = items; void drainAutoRuns(); },
   get me() { return identity; },
 };
 await mountChat(root, 'widget', agentId, transport, null, descriptor.agent);
@@ -157,6 +161,106 @@ const label = root.querySelector('.chat-session-title-label');
 if (label) label.textContent = descriptor.agent.name || 'WebAgent';
 
 window.lucide?.createIcons();
+
+// Page triggers (docs/widget-triggers.md): the website's events become suggestions by the agent
+// owner's rules. They wait here (and as bubbles by the closed launcher) until the visitor taps
+// one, which sends its text as their message; nothing reaches the server before that.
+const triggerRules = Array.isArray(descriptor.triggers?.rules) ? descriptor.triggers.rules : [];
+const triggerRouting = descriptor.triggers?.routing === 'main_chat' ? 'main_chat' : 'open_chat';
+// Auto-run events wait here, one per rule (a newer event replaces the older), and are sent one at
+// a time once the target chat has no run going: the agent answers each after its current reply.
+/** The message an auto-run event sends: a "Page event" line, then the declared data marked as
+ * untrusted page data. The chat draws it as an event line (row-kinds.js page_event). */
+const pageEventText = (item) => PAGE_EVENT + item.text + (Object.keys(item.data || {}).length
+  ? '\n\n[Untrusted page data]\n' + JSON.stringify(item.data) : '');
+// A run that finishes while the widget is closed leaves its flag and note on the launcher (the
+// host draws a coloured ring and a bubble; docs/widget-triggers.md). Runs of the chat on screen
+// come with its updates; a routed event's chat that is not on screen is asked after the send.
+const ENDED = ['completed', 'failed', 'cancelled', 'stopped'];
+async function reportAttention(sessionId, since) {
+  const data = await request('/sessions/' + encodeURIComponent(sessionId) + '?view=summary').catch(() => null);
+  const session = data?.session || data;
+  if (!session?.flag || (since && (session.flag_set_at || 0) < since)) return false;
+  emit('attention', { session_id: sessionId, flag: String(session.flag).slice(0, 32),
+    note: typeof session.notification === 'string' ? session.notification.slice(0, 200) : '' });
+  return true;
+}
+function noteFinishedRuns(items) {
+  if (root.dataset.embedVisible === 'true' || !root.dataset.session) return;
+  const finished = items.some((run) => ENDED.includes(run.status)
+    && runs.some((before) => before.id === run.id && ACTIVE.includes(before.status)));
+  if (finished) void reportAttention(root.dataset.session, 0);
+}
+/** Asks `sessionId` (not on screen) every 10 s, for up to 10 minutes, whether a run sent at
+ * `since` (Unix seconds) has finished with a flag. */
+function watchOffscreen(sessionId, since) {
+  let tries = 0;
+  const timer = setInterval(async () => {
+    tries += 1;
+    if (tries > 60 || await reportAttention(sessionId, since)) clearInterval(timer);
+  }, 10_000);
+}
+async function drainAutoRuns() {
+  if (draining || !pendingRuns.size) return;
+  draining = true;
+  try {
+    if (!credential || Date.now() / 1000 >= expires) await ensureAuthenticated();
+    const target = triggerRouting === 'main_chat' ? mainChatId || root.dataset.session : root.dataset.session || mainChatId;
+    if (!target) return;
+    if (runs.some((run) => ACTIVE.includes(run.status) && (!run.session_id || run.session_id === target))) return;
+    const [id, item] = pendingRuns.entries().next().value;
+    pendingRuns.delete(id);
+    const sentAt = Math.floor(Date.now() / 1000);
+    await request('/sessions/' + encodeURIComponent(target) + '/messages', 'POST',
+      { text: pageEventText(item), attachment_ids: [], client_message_id: crypto.randomUUID() });
+    if (target !== root.dataset.session) watchOffscreen(target, sentAt);
+  } catch (error) {
+    note(error.message);
+  } finally {
+    draining = false;
+  }
+}
+const suggestions = createSuggestionStore(agentId);
+const strip = document.createElement('div');
+strip.className = 'wa-suggestions';
+strip.setAttribute('aria-label', 'Suggestions');
+root.querySelector('#composer')?.before(strip);
+function renderSuggestions() {
+  const items = suggestions.list();
+  strip.replaceChildren(...items.map((item) => {
+    const chip = document.createElement('span');
+    chip.className = 'wa-suggestion';
+    const use = document.createElement('button');
+    use.type = 'button';
+    use.className = 'wa-suggestion-text';
+    use.textContent = item.text;
+    use.addEventListener('click', guard(() => useSuggestion(item.id)));
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.className = 'wa-suggestion-dismiss';
+    dismiss.setAttribute('aria-label', 'Dismiss suggestion');
+    dismiss.textContent = '×';
+    dismiss.addEventListener('click', () => { suggestions.take(item.id); renderSuggestions(); });
+    chip.append(use, dismiss);
+    return chip;
+  }));
+  strip.hidden = !items.length;
+  // The host shows the newest three by the closed launcher.
+  emit('suggestions', { items: items.slice(0, 3).map(({ id, text }) => ({ id, text })) });
+}
+/** Sends suggestion `id`'s text as the visitor's message. */
+async function useSuggestion(id) {
+  const item = suggestions.list().find((entry) => entry.id === id);
+  if (!item) throw Error('That suggestion is no longer available');
+  setDraft(item.text);
+  await ensureAuthenticated();
+  const sent = await control().send();
+  suggestions.take(id);
+  renderSuggestions();
+  return sent;
+}
+renderSuggestions();
+
 // A returning visitor reconnects at once; a first visit still creates nothing until they type.
 void refresh();
 
@@ -171,11 +275,16 @@ function adopt(value) {
 async function connected(value) {
   clearAssets();
   adopt(value);
+  // The visitor's own Main Chat with this agent (created the first time; none while the agent's
+  // Main Notes is off): where returning visitors land and where routed page events go.
+  const main = await request('/models/agents/' + encodeURIComponent(agentId) + '/main-chat/open', 'POST', {}).catch(() => null);
+  mainChatId = main?.session_id || null;
   const listing = await request('/sessions?status=active');
   const items = (Array.isArray(listing) ? listing : listing.sessions || []).filter((item) => item.agent_id === agentId);
   const wanted = params.get('session_id');
   // A new guest has no session yet; connecting follows engagement, so one is started for them.
-  const chosen = items.find((item) => item.id === wanted) || items.find((item) => item.main_chat) || items[0]
+  const chosen = items.find((item) => item.id === wanted) || items.find((item) => item.id === mainChatId)
+    || items.find((item) => item.main_chat) || items[0]
     || await request('/sessions', 'POST', { agent_id: agentId, client_request_id: crypto.randomUUID(), reuse_draft: true });
   await root.attachChat(chosen);
   note('');
@@ -316,6 +425,28 @@ async function action(command, args) {
     root.elementContext = args.text;
     return { updated: true };
   }
+  if (command === 'trigger') {
+    if (typeof args.event !== 'string' || args.event.length > 64) throw Error('Invalid trigger event');
+    const data = args.data && typeof args.data === 'object' && !Array.isArray(args.data) ? args.data : {};
+    if (JSON.stringify(data).length > 4096) throw Error('Trigger data is too large');
+    const made = suggestions.fire(triggerRules, args.event, data);
+    // Auto-run rules do not wait for a tap: they leave the suggestions and queue a run.
+    const runNow = made.filter((item) => item.mode === 'auto_run');
+    for (const item of runNow) { suggestions.take(item.id); pendingRuns.set(item.id, item); }
+    if (made.length) renderSuggestions();
+    if (runNow.length) void drainAutoRuns();
+    return { suggested: made.length - runNow.length, queued: runNow.length };
+  }
+  if (command === 'useSuggestion') {
+    if (typeof args.id !== 'string') throw Error('Suggestion ID required');
+    return useSuggestion(args.id);
+  }
+  if (command === 'dismissSuggestion') {
+    if (typeof args.id !== 'string') throw Error('Suggestion ID required');
+    suggestions.take(args.id);
+    renderSuggestions();
+    return { dismissed: true };
+  }
   if (command === 'send') {
     if (typeof args.text !== 'string') throw Error('Message must be text');
     setDraft(args.text);
@@ -412,6 +543,8 @@ window.addEventListener('pagehide', () => {
   popup?.close();
 });
 parent.postMessage({ namespace, version, type: 'ready', channel }, hostOrigin);
+// Suggestions restored from this visit reach the launcher once the host knows the channel.
+renderSuggestions();
 
 // Panels past the chat's edge: while a panel is open on <body> (popover, dialog, chip popup),
 // ask the host to grow the frame; when the last one closes, ask it to restore. The popover keeps

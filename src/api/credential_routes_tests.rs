@@ -370,7 +370,7 @@ fn the_widget_allowlist_stays_inside_the_chat() {
         .collect();
     assert_eq!(
         allowed.len(),
-        32,
+        33,
         "a change to the widget allowlist needs a decision"
     );
     for route in allowed {
@@ -381,7 +381,10 @@ fn the_widget_allowlist_stays_inside_the_chat() {
                 || path.starts_with("/api/v3/approvals/")
                 || path == "/api/v3/user/status"
                 || path == "/api/v3/agents/{id}/access-summary"
-                || path == "/api/v3/wiki/articles/{slug}",
+                || path == "/api/v3/wiki/articles/{slug}"
+                // Decided 2026-12-11: a widget visitor has their own Main Chat with the bound
+                // agent (embed::scope_request refuses any other agent).
+                || path == "/api/v3/models/agents/{id}/main-chat/open",
             "{path}"
         );
         for refused in [

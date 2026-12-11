@@ -11,3 +11,17 @@ body { background: var(--bg-0); color: var(--fg-1); font-family: var(--font-sans
 body.wa-frame-grown { position: fixed; left: var(--wa-frame-x); top: var(--wa-frame-y); width: var(--wa-frame-w); height: var(--wa-frame-h); background: transparent; overflow: hidden; border-radius: 0 0 var(--wa-frame-r, 0px) var(--wa-frame-r, 0px); }
 html.wa-frame-grown { background: transparent; }
 body.wa-frame-grown .wa-embed-root, body.wa-frame-grown .wa-wiki-reader { height: 100%; background: var(--bg-0); }
+
+/* Page-trigger suggestions above the composer (docs/widget-triggers.md): one scrolling row of
+   chips; tapping one sends its text, the cross dismisses it. */
+.wa-suggestions { display: flex; gap: 6px; overflow-x: auto; padding: 6px 12px 2px; scrollbar-width: none; }
+.wa-suggestions[hidden] { display: none; }
+.wa-suggestions::-webkit-scrollbar { display: none; }
+.wa-suggestion { flex: none; display: inline-flex; align-items: center; max-width: 80%; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-elev); }
+.wa-suggestion button { font: inherit; color: var(--fg-1); background: transparent; border: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.wa-suggestion-text { min-height: 36px; padding: 6px 4px 6px 12px; font-size: 13px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wa-suggestion-dismiss { min-width: 32px; min-height: 36px; padding: 0 10px 0 4px; color: var(--fg-3, var(--fg-2)); font-size: 16px; }
+.wa-suggestion:hover { border-color: var(--accent, var(--border)); }
+.wa-suggestion button:active { opacity: .7; }
+.wa-suggestion button:focus-visible { outline: 2px solid var(--accent, #8caaff); outline-offset: -2px; border-radius: 999px; }
+@media (pointer: coarse) { .wa-suggestion-text, .wa-suggestion-dismiss { min-height: 44px; } }

@@ -512,6 +512,10 @@ pub(super) fn router(app: App) -> Router {
             "/agents/{id}/embed",
             get(embed::config_get).put(embed::config_put),
         )
+        .route(
+            "/agents/{id}/embed/triggers",
+            get(embed::triggers_get).put(embed::triggers_put),
+        )
         .route("/embed/challenges/{id}", get(embed::challenge_info))
         .route("/embed/authorize", post(embed::authorize))
         .route(

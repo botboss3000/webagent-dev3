@@ -46,3 +46,11 @@ body.light-mode .wa-launcher-main,:host([data-theme=light]) .wa-launcher-main{co
   -webkit-tap-highlight-color:transparent;
 }
 
+
+/* Page-trigger suggestion bubbles by the closed launcher (docs/widget-triggers.md). */
+.wa-suggest-bubbles{position:absolute;bottom:calc(100% + 12px);right:0;display:flex;flex-direction:column;align-items:flex-end;gap:6px;width:max-content;max-width:min(300px,calc(100vw - 40px))}.wa-suggest-bubbles[hidden]{display:none}.wa-chat-launcher[data-position$=left] .wa-suggest-bubbles{right:auto;left:0;align-items:flex-start}.wa-chat-launcher[data-position^=top] .wa-suggest-bubbles{bottom:auto;top:calc(100% + 12px)}
+.wa-suggest-bubble{display:flex;align-items:flex-start;max-width:100%;border:1px solid var(--border,#555);border-radius:16px 16px 4px 16px;background:var(--bg-elev,#24262e);color:var(--fg-1,#e8e8ec);box-shadow:0 6px 22px #0004;animation:wa-bubble-in .25s ease-out}.wa-chat-launcher[data-position$=left] .wa-suggest-bubble{border-radius:16px 16px 16px 4px}
+.wa-chat-launcher .wa-suggest-bubble button{min-height:44px;-webkit-tap-highlight-color:transparent}.wa-suggest-text{flex:1;padding:10px 4px 10px 14px;text-align:left;font-size:14px;line-height:1.35}.wa-suggest-dismiss{min-width:36px;padding:0 10px 0 4px;font-size:16px;opacity:.7}.wa-chat-launcher .wa-suggest-bubble button:active{opacity:.6}
+/* A run finished while the chat was closed: a ring in the flag's colour and its note on top. */
+.wa-chat-launcher[data-flag]>.wa-launcher-main{outline:3px solid var(--wa-flag,#8caaff);outline-offset:3px}.wa-chat-launcher[data-flag=complete]{--wa-flag:#4ade80}.wa-chat-launcher[data-flag=needs_input],.wa-chat-launcher[data-flag=waiting]{--wa-flag:#facc15}.wa-chat-launcher[data-flag=unverified],.wa-chat-launcher[data-flag=incomplete]{--wa-flag:#fb923c}.wa-chat-launcher[data-flag=failed],.wa-chat-launcher[data-flag=error]{--wa-flag:#f87171}.wa-attention-bubble{border-color:var(--wa-flag,#8caaff)}
+@keyframes wa-bubble-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.wa-suggest-bubble{animation:none}}

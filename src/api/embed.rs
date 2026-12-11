@@ -24,6 +24,219 @@ struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     new_guests_per_day: Option<u32>,
 }
+/// The trigger rules of an agent's widget (docs/widget-triggers.md): which page events (by
+/// name) become suggestions near the widget. Kept apart from `Config` because saving that ends
+/// every live widget credential; served publicly in the descriptor, so a rule holds no secret.
+#[derive(Deserialize, Serialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Triggers {
+    /// Where auto-run events go: `open_chat` (the chat on screen, else the visitor's Main
+    /// Chat) or `main_chat` (always the Main Chat, so side chats are never interrupted).
+    #[serde(default = "open_chat")]
+    routing: String,
+    #[serde(default)]
+    rules: Vec<TriggerRule>,
+}
+fn open_chat() -> String {
+    "open_chat".into()
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TriggerRule {
+    /// Stable id; a newer suggestion of the same rule replaces the older one.
+    id: String,
+    /// The event name the page sends (`WebAgentWidget.trigger`, `data-wa-trigger`,
+    /// `data-wa-view`).
+    event: String,
+    /// `suggest` (a chip the visitor taps) or `auto_run`.
+    #[serde(default = "suggest")]
+    mode: String,
+    /// `template` (fill `template`) or `agent` (the agent writes it from `guidance`).
+    #[serde(default = "template")]
+    text: String,
+    /// The suggestion text; `{{field}}` takes a declared field's value.
+    template: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    guidance: Option<String>,
+    /// The only page data the rule accepts; anything else the page sends is dropped.
+    #[serde(default)]
+    fields: Vec<TriggerField>,
+    /// How long an untapped suggestion stays: `page`, `visit` or `days`.
+    #[serde(default = "visit")]
+    lifetime: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    days: Option<u32>,
+    /// Seconds before the rule may fire again for this visitor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cooldown_seconds: Option<u32>,
+    /// Fire at most once per visitor (per browser).
+    #[serde(default)]
+    once_per_visitor: bool,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TriggerField {
+    name: String,
+    /// `text` or `number`.
+    #[serde(default = "text_kind")]
+    kind: String,
+    /// Characters kept of a text value.
+    #[serde(default = "field_length")]
+    max_length: u32,
+}
+fn suggest() -> String {
+    "suggest".into()
+}
+fn template() -> String {
+    "template".into()
+}
+fn visit() -> String {
+    "visit".into()
+}
+fn text_kind() -> String {
+    "text".into()
+}
+fn field_length() -> u32 {
+    64
+}
+/// Rules one widget may hold.
+const MAX_TRIGGER_RULES: usize = 100;
+/// A rule id, event or field name: 1-64 of `a-z`, `0-9`, `_`, `-`, `.`.
+fn trigger_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-.".contains(&b))
+}
+impl Triggers {
+    /// Refuse anything a widget must not serve: unknown modes, bad names, placeholders that
+    /// name no declared field, oversized text.
+    fn validate(&self) -> std::result::Result<(), String> {
+        if !matches!(self.routing.as_str(), "open_chat" | "main_chat") {
+            return Err("Trigger routing must be open_chat or main_chat".into());
+        }
+        if self.rules.len() > MAX_TRIGGER_RULES {
+            return Err(format!("Use at most {MAX_TRIGGER_RULES} trigger rules"));
+        }
+        let mut ids = std::collections::HashSet::new();
+        for rule in &self.rules {
+            let named = |what: &str| format!("Trigger rule {}: {what}", rule.id);
+            if !trigger_name(&rule.id) || !ids.insert(rule.id.as_str()) {
+                return Err(format!(
+                    "Trigger rule ids must be unique, 1-64 of a-z 0-9 _ - . ({})",
+                    rule.id
+                ));
+            }
+            if !trigger_name(&rule.event) {
+                return Err(named("the event name must be 1-64 of a-z 0-9 _ - ."));
+            }
+            if !matches!(rule.mode.as_str(), "suggest" | "auto_run") {
+                return Err(named("mode must be suggest or auto_run"));
+            }
+            if !matches!(rule.text.as_str(), "template" | "agent") {
+                return Err(named("text must be template or agent"));
+            }
+            if rule.template.trim().is_empty() || rule.template.chars().count() > 280 {
+                return Err(named("the template must be 1-280 characters"));
+            }
+            if rule
+                .guidance
+                .as_ref()
+                .is_some_and(|g| g.chars().count() > 1000)
+            {
+                return Err(named("guidance is at most 1000 characters"));
+            }
+            if rule.fields.len() > 16 {
+                return Err(named("at most 16 fields"));
+            }
+            let mut names = std::collections::HashSet::new();
+            for field in &rule.fields {
+                if !trigger_name(&field.name)
+                    || !names.insert(field.name.as_str())
+                    || !matches!(field.kind.as_str(), "text" | "number")
+                    || !(1..=500).contains(&field.max_length)
+                {
+                    return Err(named(
+                        "fields need unique names, kind text or number, and a max_length of 1-500",
+                    ));
+                }
+            }
+            let mut rest = rule.template.as_str();
+            while let Some(start) = rest.find("{{") {
+                let after = &rest[start + 2..];
+                let end = after
+                    .find("}}")
+                    .ok_or_else(|| named("unclosed {{ in the template"))?;
+                if !names.contains(after[..end].trim()) {
+                    return Err(named(
+                        "the template names a field the rule does not declare",
+                    ));
+                }
+                rest = &after[end + 2..];
+            }
+            match (rule.lifetime.as_str(), rule.days) {
+                ("page" | "visit", None) => {}
+                ("days", Some(days)) if (1..=365).contains(&days) => {}
+                _ => return Err(named("lifetime is page, visit, or days with days 1-365")),
+            }
+            if rule.cooldown_seconds.is_some_and(|s| s > 30 * 86_400) {
+                return Err(named("cooldown_seconds is at most 30 days"));
+            }
+        }
+        Ok(())
+    }
+}
+/// The stored trigger rules of agent `id` (none yet: revision 0, no rules).
+async fn triggers_record(app: &App, id: &str) -> std::result::Result<Value, ApiError> {
+    Ok(admin_agent_view(app, id)
+        .await?
+        .store
+        .get(&format!("agent:{id}:embed_triggers"))
+        .await?
+        .unwrap_or_else(|| json!({"revision":0,"routing":"open_chat","rules":[]})))
+}
+pub(super) async fn triggers_get(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path(id): Path<String>,
+) -> Api {
+    authority(&app, &identity, &id).await?;
+    Ok(Json(triggers_record(&app, &id).await?))
+}
+/// Replace the rules at `expected_revision`; managers only. Live credentials are untouched.
+pub(super) async fn triggers_put(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Api {
+    authority(&app, &identity, &id).await?;
+    let mut shape = json!({"rules":body["rules"]});
+    if !body["routing"].is_null() {
+        shape["routing"] = body["routing"].clone();
+    }
+    let triggers: Triggers = serde_json::from_value(shape)
+        .map_err(|error| bad(&format!("Invalid trigger rules: {error}")))?;
+    triggers.validate().map_err(|message| bad(&message))?;
+    let expected = body["expected_revision"]
+        .as_u64()
+        .ok_or_else(|| bad("Expected revision required"))?;
+    let _guard = app.gate.lock().await;
+    if triggers_record(&app, &id).await?["revision"] != expected {
+        return Err(conflict("Trigger rules changed"));
+    }
+    let value = json!({
+        "revision": expected.checked_add(1).ok_or_else(|| bad("Revision exhausted"))?,
+        "routing": triggers.routing,
+        "rules": triggers.rules,
+    });
+    admin_agent_view(&app, &id)
+        .await?
+        .store
+        .put(&format!("agent:{id}:embed_triggers"), &value)
+        .await?;
+    Ok(Json(value))
+}
 fn denied() -> ApiError {
     ApiError(StatusCode::FORBIDDEN, "Embedded chat unavailable".into())
 }
@@ -331,9 +544,16 @@ pub(super) async fn descriptor(
     // chat-widget.json and of each chat file, resolved for this agent. No chat_common, so server
     // behaviour such as the execution mode never reaches an anonymous visitor.
     let (widget, web_chat) = widget_files(&app, &id).await?;
+    // The page events this widget turns into suggestions (public by design: no secrets).
+    let triggers = triggers_record(&app, &id).await?;
     let mut response = Json(json!({
         "agent": {"id": id, "name": name, "avatar_color": avatar_color},
         "config": config["config"],
+        "triggers": {
+            "revision": triggers["revision"],
+            "routing": triggers.get("routing").cloned().unwrap_or_else(|| json!("open_chat")),
+            "rules": triggers["rules"],
+        },
         "widget": widget,
         "web_chat": web_chat,
     }))
@@ -1033,6 +1253,12 @@ async fn scope_request(
     // The route itself was checked against the widget allowlist (`credential_routes`).
     // The only agent route on it is the panel's read of the bound agent's privacy mode.
     if path.starts_with("/agents/") && path != format!("/agents/{agent}/access-summary") {
+        return Err(denied());
+    }
+    // The visitor's own Main Chat, with the bound agent only.
+    if path.starts_with("/models/agents/")
+        && path != format!("/models/agents/{agent}/main-chat/open")
+    {
         return Err(denied());
     }
     // A widget's credential remains bound to one agent, even when the canonical
@@ -2077,6 +2303,107 @@ mod tests {
         assert_eq!(refused.0, StatusCode::UNAUTHORIZED);
         assert!(app.store.get(&key).await.unwrap().is_none());
     }
+    #[tokio::test]
+    async fn trigger_rules_validate_save_by_revision_and_reach_the_descriptor() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let admin = json!({"_user_id":"admin"});
+        let _ = config_put(
+            State(app.clone()),
+            Extension(admin.clone()),
+            Path("shared_default".into()),
+            Json(json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}})),
+        )
+        .await
+        .unwrap();
+        let put = |who: &Value, body: Value| {
+            triggers_put(
+                State(app.clone()),
+                Extension(who.clone()),
+                Path("shared_default".into()),
+                Json(body),
+            )
+        };
+        let rule = json!({"id":"cart-add","event":"cart_add","template":"Want the warranty for {{ name }}?",
+            "fields":[{"name":"name"},{"name":"sku","max_length":12}],"lifetime":"days","days":3});
+        let saved = put(&admin, json!({"expected_revision":0,"rules":[rule]}))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(saved["revision"], 1);
+        assert_eq!(saved["rules"][0]["mode"], "suggest");
+        assert_eq!(saved["rules"][0]["text"], "template");
+        // A stale revision is refused.
+        let stale = put(&admin, json!({"expected_revision":0,"rules":[]}))
+            .await
+            .unwrap_err();
+        assert_eq!(stale.0, StatusCode::CONFLICT);
+        // Refused shapes: an undeclared placeholder, an unknown mode, days without a count,
+        // duplicate ids, an unknown key, a bad event name.
+        let base = |change: &dyn Fn(&mut Value)| {
+            let mut rule = json!({"id":"r","event":"e","template":"Hi"});
+            change(&mut rule);
+            json!({"expected_revision":1,"rules":[rule]})
+        };
+        for body in [
+            base(&|r| r["template"] = json!("Hi {{who}}")),
+            base(&|r| r["mode"] = json!("shout")),
+            base(&|r| r["lifetime"] = json!("days")),
+            base(&|r| r["extra"] = json!(true)),
+            base(&|r| r["event"] = json!("Cart Add")),
+            json!({"expected_revision":1,"rules":[{"id":"r","event":"e","template":"a"},{"id":"r","event":"f","template":"b"}]}),
+        ] {
+            let refused = put(&admin, body.clone()).await.unwrap_err();
+            assert_eq!(refused.0, StatusCode::BAD_REQUEST, "{body}");
+        }
+        // Only the agent's managers may change them.
+        let member = widget_member(&app, "trigger-member").await;
+        let refused = put(
+            &json!({"_user_id":member}),
+            json!({"expected_revision":1,"rules":[]}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        // Saving rules leaves the widget settings (and so its live credentials) alone, and the
+        // public descriptor carries the rules.
+        assert_eq!(
+            settings(&app, "shared_default").await.unwrap()["revision"],
+            1
+        );
+        let mut args = HashMap::new();
+        args.insert("origin".to_owned(), "https://example.com".to_owned());
+        let answered = descriptor(
+            State(app.clone()),
+            Path("shared_default".into()),
+            Query(args),
+            HeaderMap::new(),
+        )
+        .await
+        .unwrap();
+        let bytes = axum::body::to_bytes(answered.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["triggers"]["revision"], 1);
+        assert_eq!(body["triggers"]["rules"][0]["event"], "cart_add");
+        assert_eq!(body["triggers"]["routing"], "open_chat");
+        // Routing is open_chat or main_chat, nothing else.
+        let refused = put(
+            &admin,
+            json!({"expected_revision":1,"routing":"anywhere","rules":[]}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.0, StatusCode::BAD_REQUEST);
+        let saved = put(
+            &admin,
+            json!({"expected_revision":1,"routing":"main_chat","rules":[]}),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(saved["routing"], "main_chat");
+    }
     /// One request with a sign-in cookie or a widget bearer; returns the status and JSON body.
     async fn trial_call(
         app: &App,
@@ -2770,7 +3097,14 @@ mod shared_scope_tests {
                     .map(move |method| (method.to_owned(), concrete(route.path)))
             })
             .collect();
-        assert_eq!(listed.len(), 36);
+        assert_eq!(listed.len(), 37);
+        // The widget opens its visitor's Main Chat with its own agent only.
+        assert_eq!(
+            call("POST", "/api/v3/models/agents/other-agent/main-chat/open")
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
         for (method, path) in &listed {
             let response = call(method, path).await;
             assert_ne!(

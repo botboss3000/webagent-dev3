@@ -41,7 +41,7 @@
   if(message.type==='result'){
    const request=requests.get(message.id);if(!request)return;requests.delete(message.id);clearTimeout(request.timer);
    if(message.ok)request.resolve(message.result);else request.reject(new Error(typeof message.error==='string'?message.error:'Chat action failed.'));
-  }else if(message.type==='event'&&typeof message.event==='string'){if(message.event==='vibration-config'){const value=message.data?.config;vibrationConfig=typeof value?.enabled==='boolean'&&Number.isSafeInteger(value.duration_ms)&&value.duration_ms>=0?{enabled:value.enabled,duration_ms:value.duration_ms}:null;}else if(message.event==='theme'&&['light','dark'].includes(message.data?.theme)){host.dataset.theme=message.data.theme;iframe.style.colorScheme=message.data.theme;onTheme?.(message.data.theme)}else if(message.event==='minimize')shell?.minimize();else if(message.event==='reader')shell?.setExtraWidth(message.data?.open===true?READER_WIDTH:0);else if(message.event==='close')shell?.close();else if(message.event==='frame')setFrameGrown(message.data?.grow===true);notify(message.event,message.data);}
+  }else if(message.type==='event'&&typeof message.event==='string'){if(message.event==='vibration-config'){const value=message.data?.config;vibrationConfig=typeof value?.enabled==='boolean'&&Number.isSafeInteger(value.duration_ms)&&value.duration_ms>=0?{enabled:value.enabled,duration_ms:value.duration_ms}:null;}else if(message.event==='theme'&&['light','dark'].includes(message.data?.theme)){host.dataset.theme=message.data.theme;iframe.style.colorScheme=message.data.theme;onTheme?.(message.data.theme)}else if(message.event==='minimize')shell?.minimize();else if(message.event==='reader')shell?.setExtraWidth(message.data?.open===true?READER_WIDTH:0);else if(message.event==='close')shell?.close();else if(message.event==='frame')setFrameGrown(message.data?.grow===true);else if(message.event==='suggestions')showBubbles(message.data?.items);else if(message.event==='attention')showAttention(message.data);notify(message.event,message.data);}
  }
  window.addEventListener('message',onMessage);
  // Panels past the chat's edge: while a panel is open the iframe grows to the visible screen (minus a margin),
@@ -66,6 +66,58 @@
   }
  }
  window.addEventListener('resize',()=>{if(grown)setFrameGrown(false)});
+ // Page triggers (docs/widget-triggers.md): the newest suggestions show as bubbles by the closed
+ // launcher; tapping one opens the chat and sends it. Text only (textContent), never markup.
+ let bubbles=null,bubbleItems=[];
+ function showBubbles(items){
+  bubbleItems=Array.isArray(items)?items.filter(item=>typeof item?.id==='string'&&typeof item?.text==='string').slice(0,3):[];
+  if(!launcher)return;
+  if(!bubbles){bubbles=document.createElement('div');bubbles.className='wa-suggest-bubbles';launcher.element.append(bubbles)}
+  const note=attention?.note?(()=>{const bubble=document.createElement('div');bubble.className='wa-suggest-bubble wa-attention-bubble';bubble.dataset.flag=attention.flag;
+   const open=document.createElement('button');open.type='button';open.className='wa-suggest-text';open.textContent=attention.note;
+   const session=attention.session;open.addEventListener('click',async()=>{await api.open();if(session)command('selectSession',{sessionId:session}).catch(()=>{})});
+   const dismiss=document.createElement('button');dismiss.type='button';dismiss.className='wa-suggest-dismiss';dismiss.textContent='×';dismiss.setAttribute('aria-label','Dismiss');
+   dismiss.addEventListener('click',()=>{attention=null;paintAttention()});
+   bubble.append(open,dismiss);return bubble})():null;
+  bubbles.replaceChildren(...(note?[note]:[]),...bubbleItems.slice(0,note?2:3).map(item=>{
+   const bubble=document.createElement('div');bubble.className='wa-suggest-bubble';
+   const use=document.createElement('button');use.type='button';use.className='wa-suggest-text';use.textContent=item.text;
+   use.addEventListener('click',async()=>{await api.open();command('useSuggestion',{id:item.id}).catch(error=>notify('error',{message:error.message}))});
+   const dismiss=document.createElement('button');dismiss.type='button';dismiss.className='wa-suggest-dismiss';dismiss.textContent='×';dismiss.setAttribute('aria-label','Dismiss suggestion');
+   dismiss.addEventListener('click',()=>{command('dismissSuggestion',{id:item.id}).catch(()=>{})});
+   bubble.append(use,dismiss);return bubble;
+  }));
+  bubbles.hidden=!bubbleItems.length&&!note;
+ }
+ // A run that finished while the chat was closed: the launcher takes the run's flag as a ring
+ // colour (data-flag) and its note becomes the top bubble; opening the chat clears both.
+ let attention=null;
+ function showAttention(data){
+  const flag=typeof data?.flag==='string'&&/^[a-z_]{1,32}$/.test(data.flag)?data.flag:'';
+  if(!flag||shell?.isOpen())return;
+  attention={flag,note:typeof data.note==='string'?data.note.slice(0,200):'',session:typeof data.session_id==='string'?data.session_id:''};
+  paintAttention();
+ }
+ function paintAttention(){
+  if(!launcher)return;
+  if(attention)launcher.element.dataset.flag=attention.flag;else delete launcher.element.dataset.flag;
+  showBubbles(bubbleItems);
+ }
+ // Elements the site tags: data-wa-trigger="event" fires on click, data-wa-view="event" once per
+ // page when at least half of it stays in view for data-wa-view-seconds (default 2). Other
+ // data-wa-* attributes are the event's data (data-wa-sku -> sku); the agent owner's rules keep
+ // only the fields they declare.
+ function tagData(element,skip){const data={};for(const [key,value] of Object.entries(element.dataset)){if(key.startsWith('wa')&&key.length>2&&!skip.includes(key)){const name=key[2].toLowerCase()+key.slice(3);data[name.replace(/[A-Z]/g,c=>'_'+c.toLowerCase())]=value}}return data}
+ function onTagClick(event){const element=event.target?.closest?.('[data-wa-trigger]');if(!element||host.contains(element))return;api.trigger(element.dataset.waTrigger,tagData(element,['waTrigger','waView','waViewSeconds'])).catch(()=>{})}
+ document.addEventListener('click',onTagClick,true);
+ const viewed=new WeakSet(),viewTimers=new WeakMap();
+ const viewer='IntersectionObserver' in window?new IntersectionObserver(entries=>{for(const entry of entries){const element=entry.target;
+  if(entry.intersectionRatio>=0.5&&!viewed.has(element)){const seconds=Math.min(600,Math.max(0,Number(element.dataset.waViewSeconds)||2));viewTimers.set(element,setTimeout(()=>{viewed.add(element);viewer.unobserve(element);api.trigger(element.dataset.waView,tagData(element,['waTrigger','waView','waViewSeconds'])).catch(()=>{})},seconds*1000))}
+  else{clearTimeout(viewTimers.get(element))}}},{threshold:[0,0.5]}):null;
+ function watchViews(root){if(!viewer)return;for(const element of root.querySelectorAll?.('[data-wa-view]')||[])if(!viewed.has(element))viewer.observe(element)}
+ watchViews(document);
+ const tagWatcher=new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node.nodeType===1){if(node.matches?.('[data-wa-view]')&&!viewed.has(node))viewer?.observe(node);watchViews(node)}});
+ tagWatcher.observe(document.body,{childList:true,subtree:true});
  // Purpose: Send a correlated command after readiness; requests time out after 30 seconds and advise reconciling uncertain effects before retry.
  async function command(name,args={}){
   if(destroyed)throw new Error('Widget has been destroyed.');
@@ -81,7 +133,7 @@
  }
  // API methods expose the supported chat commands and UI events; destroy rejects pending work and removes host-owned UI/listeners.
  const api={
-  async open(){await initialized;shell.open();launcher.hide();await command('visibility',{visible:true});notify('open',{})},
+  async open(){await initialized;shell.open();launcher.hide();attention=null;paintAttention();await command('visibility',{visible:true});notify('open',{})},
   async minimize(){await initialized;shell.minimize()},
   async close(){await initialized;shell.close()},
   setTheme:theme=>command('setTheme',{theme}),
@@ -93,8 +145,15 @@
   continue:()=>command('continue'),
   approve:(approvalId,decision)=>command('approve',{approvalId,decision}),
   recover:(runId,decision,output)=>command('recover',{runId,decision,output}),
+  // A page event for the agent owner's trigger rules: a name (a-z 0-9 _ - .) and plain data.
+  trigger(event,data={}){
+   if(typeof event!=='string'||!/^[a-z0-9_.-]{1,64}$/.test(event))return Promise.reject(new TypeError('Trigger event must be 1-64 of a-z 0-9 _ - .'));
+   let plain;try{plain=JSON.parse(JSON.stringify(data??{}))}catch{return Promise.reject(new TypeError('Trigger data must be plain JSON.'))}
+   if(!plain||typeof plain!=='object'||Array.isArray(plain)||JSON.stringify(plain).length>4096)return Promise.reject(new TypeError('Trigger data must be an object under 4 KB.'));
+   return command('trigger',{event,data:plain});
+  },
   on(event,listener){if(typeof listener!=='function')throw new TypeError('Listener must be a function.');if(!listeners.has(event))listeners.set(event,new Set());listeners.get(event).add(listener);return ()=>listeners.get(event)?.delete(listener)},
-  destroy(){destroyed=true;rejectReady(new Error('Widget destroyed.'));clearTimeout(timer);window.removeEventListener('message',onMessage);for(const request of requests.values()){clearTimeout(request.timer);request.reject(new Error('Widget destroyed.'))}requests.clear();shell?.destroy();launcher?.destroy();host.remove()}
+  destroy(){destroyed=true;document.removeEventListener('click',onTagClick,true);tagWatcher.disconnect();viewer?.disconnect();rejectReady(new Error('Widget destroyed.'));clearTimeout(timer);window.removeEventListener('message',onMessage);for(const request of requests.values()){clearTimeout(request.timer);request.reject(new Error('Widget destroyed.'))}requests.clear();shell?.destroy();launcher?.destroy();host.remove()}
  };
  // Purpose: Load the public embed descriptor, derive the widget profile, and create the iframe shell and launcher.
  const initialized=(async()=>{
@@ -119,6 +178,7 @@
   iframe.hidden=false;
   launcher=createChatLauncher({profile,feedback,storageKey:'webagent.widget.'+origin+'.'+agent+'.draft',onOpen:()=>api.open(),onPickup:text=>command('setElementContext',{text}),onAction:async type=>{if(type==='close_all'){await api.close();return}await api.open();if(type==='sessions')await command('showSessions');else if(type==='new_session')await api.newSession();else if(type!=='open_all')throw new Error('Unknown launcher action');},onSend:async text=>{await api.open();return command('send',{text})}});
   shadow.append(launcher.element);
+  showBubbles(bubbleItems);
   // The visitor's theme can change while the page is open: pairs resolve again, nothing is refetched.
   onTheme=next=>{light=next==='light';const fresh=themedProfile(resolved,light);shell.setProfile(fresh);launcher.setProfile(fresh)};
   return descriptor;

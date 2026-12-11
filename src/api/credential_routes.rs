@@ -89,6 +89,8 @@ pub(crate) const ROUTES: &[Route] = &[
     both("/api/v3/sessions/{id}/background", "GET"),
     both("/api/v3/sessions/{id}/first-message", "GET"),
     widget("/api/v3/sessions/{id}/visit", "POST"),
+    // The visitor's own Main Chat with the widget's agent (created the first time).
+    widget("/api/v3/models/agents/{id}/main-chat/open", "POST"),
     // Send, and the follow-up queue's delivery choices for the visitor's own messages.
     widget("/api/v3/sessions/{id}/messages", "POST"),
     widget("/api/v3/sessions/{id}/messages/{mid}/delivery", "PATCH"),
@@ -251,6 +253,7 @@ pub(crate) const ROUTES: &[Route] = &[
     read("/api/v3/agents/{id}/context-composition"),
     read("/api/v3/agents/{id}/context-composition/revision"),
     none("/api/v3/agents/{id}/embed"),
+    none("/api/v3/agents/{id}/embed/triggers"),
     none("/api/v3/agents/{id}/mcp/connections/{connection}"),
     none("/api/v3/agents/{id}/mcp"),
     none("/api/v3/agents/{id}/mcp/inspect"),
@@ -372,7 +375,6 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/models/agents/{id}"),
     read("/api/v3/models/agents/{id}/identity"),
     read("/api/v3/models/agents/{id}/main-chat"),
-    none("/api/v3/models/agents/{id}/main-chat/open"),
     read("/api/v3/models/agents/{id}/main-notes"),
     read("/api/v3/models/agents/{id}/members"),
     none("/api/v3/models/agents/{id}/model-draft"),
