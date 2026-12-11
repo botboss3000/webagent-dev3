@@ -103,7 +103,7 @@ before fixing. Suggested order: 1, 2, 3, 5, 4, 6.
 ## 7. Claim wait notifies late, with advice for a refused edit
 
 - **Status:** resolved 2026-12-09 (`7637028`, wording part) (wake-up part tracked in
-  [broker-and-ui-test-friction](../broker-and-ui-test-friction.md), "`wait` never woke
+  [broker-and-ui-test-friction](broker-and-ui-test-friction.md), "`wait` never woke
   queued tasks"; this item adds the wrong advice)
 - **Category:** misleading result, workflow friction
 - **Symptom:** `wait` (background call `bg_3272c3ae…`) stayed `running` after the

@@ -1,5 +1,13 @@
 # Broker finish and UI test stand-in friction
 
+**Archived 2026-12-10.** 25 of 27 items done, 2 declined (19 and 23: the user kept the repeat
+guard; `build_work` skill guidance on call order instead). Releases on 2026-12-10, by commit:
+`20495c5` (4, 16), `a31f790` (13, 14), `9383a90` (1, 6, 7, 13, 20, 21), `7e9adfe` (27 notice),
+`43e794d` (2, 5, 9, 18, 25), `9b5a5a2` (10, 17; 19 and 23 declined), `87825a7` (8, 15, 24, 27).
+Earlier releases closed 3, 11, 12, 22 and 26. Follow-ups beyond the list: Rust release tests
+re-run once alone before failing (`31acbf6`) and `build_work check=python_test` (job `98ffb6f7`).
+Open caveat from item 10: `publish_main_message` text is not filtered for `flag:`/`note:` lines.
+
 Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 `chat-first-bubble-anchor-pad`, release job `40d36a47`).
 
