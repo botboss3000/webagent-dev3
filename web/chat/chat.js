@@ -288,6 +288,9 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   host.chatAgentMeta = meta;
   for (const button of host.querySelectorAll('.composer-btn-chat-options')) button.showAgent?.(meta);
   const attach = (chosen) => {
+    // A mount replaced since (another agent, the configurator's preview) ignores its late attach,
+    // such as the session request this mount started before it was replaced.
+    if (host.dataset.chatMount !== identity) return Promise.resolve();
     // Keep the open session in the address bar, as the legacy app did, so a reload restores it.
     if (window.self === window.top && !host.dataset.chatPreview) try {
       const url = new URL(location.href);
@@ -358,7 +361,8 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     meta.avatar_color = next.avatar_color || meta.avatar_color;
     host.chatAgentMeta = meta;
     host.querySelector('.composer-btn-chat-options')?.showAgent?.(meta);
-    showRow();
+    // With no session open yet there is no title row to redraw.
+    if (row) showRow();
   }, { signal });
   // Right-click or long-press on the title: the session list's options for the open session.
   const mutate = async (item, action, fields = {}) => {
