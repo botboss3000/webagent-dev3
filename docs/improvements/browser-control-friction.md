@@ -133,7 +133,7 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 
 ## 7. A new sign-in on an open browser fails to start; pages lost between calls
 
-- **Status:** third fix released, unverified (task `browser-session-handoff`). `browser-restart-wait` ended the startup failures, but 3 of 3 sign-in switches then failed once as `browser_crashed` (live test 2026-12-11)
+- **Status:** done, verified live 2026-12-11 (test chat `aa9c662a`: two `test_login` switches, no startup failure or crash, width kept at 390; tasks `browser-restart-wait`, `browser-session-handoff`). `browser-restart-wait` ended the startup failures, but 3 of 3 sign-in switches then failed once as `browser_crashed` (live test 2026-12-11)
 - **Category:** bug
 - **Symptom:** 2026-12-07, same session: with a browser open, a `test_login` (new cookie)
   followed by `navigate` often failed `browser_startup_failed`; closing the browser first
@@ -211,7 +211,7 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 
 ## 9. The agent browser cannot check the chat at phone width
 
-- **Status:** fix released, unverified (task `browser-sites-chat`): `{"tab":"chat"}` added to
+- **Status:** done, verified live 2026-12-11 (test chat `f032f581`: signed in as the owner at `phone`, `/app?tab=chat` opened at 390 px with the message box visible; tasks `browser-sites-chat`, `browser-viewport-first`): `{"tab":"chat"}` added to
   `browser-pages.json`; at `screen_size` `phone`, `/app?tab=chat` opens this conversation's
   chat page (the session id is forced to the browser's own). `main` is accepted as a route
   parameter (the shell sets it when moving to the chat page). Found and fixed on the way: the
