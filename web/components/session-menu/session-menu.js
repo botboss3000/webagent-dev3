@@ -31,12 +31,18 @@ function entries(item, actions) {
     ['pin', item.pinned ? 'Unpin session' : 'Pin session', item.pinned ? 'pin-off' : 'pin', actions.pin],
     ['auto-rename', 'Auto rename', 'wand-2', null],
     ['rename', 'Rename session', 'pencil', actions.rename],
-    ['widget', 'Open in widget', 'messages-square', null],
+    ['widget', 'Open in widget', 'messages-square', actions.widget || (() => openInWidget(item))],
     ['refresh', 'Refresh session', 'refresh-cw', actions.refresh],
     ['scratchpad', 'Start a scratchpad', 'notepad-text', null],
     ...(flag ? [['flag', flag.title, flag.glyph, () => actions.flag(flag.changes)]] : []),
     ...(protectedSession ? [] : [['archive', 'Archive session', 'archive', actions.archive, 'Archive?']]),
   ];
+}
+
+/** Opens the widget test page, which embeds the agent's real widget snippet, on this session. */
+function openInWidget(item) {
+  const query = new URLSearchParams({ agent: item.agent_id || '', session: item.id });
+  window.open(`/web/embed/try.html?${query}`, '_blank', 'noopener');
 }
 
 /** Applies one menu action to a session through `request`: patch fields, archive, unarchive or delete. */

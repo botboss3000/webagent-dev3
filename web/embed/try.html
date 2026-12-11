@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- Widget test page: loads the real embed snippet (web/embed/loader.js) on this app's own
+     origin and opens one session in it, so the widget can be checked without an outside site.
+     Opened from the session menu's "Open in widget": try.html?agent=<agent id>&session=<session id>. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Widget test</title>
+<link rel="icon" href="/web/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/web/shell/tokens.css">
+<style>
+ body{margin:0;padding:16px;font:15px/1.5 system-ui,sans-serif;background:var(--bg,#fff);color:var(--text,#111)}
+ main{max-width:640px}
+ pre{white-space:pre-wrap;word-break:break-all;padding:8px;border:1px solid #8884;border-radius:6px}
+ [data-state=error]{color:#b42318}
+</style>
+<script type="module" src="/web/embed/try.js"></script>
+</head>
+<body>
+<main>
+ <h1>Widget test page</h1>
+ <p>This page embeds the agent's chat widget with the same snippet a website uses:</p>
+ <pre id="snippet"></pre>
+ <p id="status" role="status">Loading the widget…</p>
+</main>
+</body>
+</html>
