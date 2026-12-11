@@ -262,8 +262,8 @@ editor shows the preset whose whole patch the overlay contains, otherwise `custo
 overrides) or `default` (none).
 
 The rows are drawn from `GET /api/v3/config/settings?page=agent:<id>`: Identity → Chat
-customization lists the appearance rows for the chosen surface plus the whole-look row, and the
-All Settings pages draw a `colour` row (a tone dropdown or a light and dark pair) and the
+configurator lists the whole-look row, then the appearance rows and the chat behaviour rows for the
+chosen surface, and holds every edit in its draft (next section but one); the All Settings pages draw a `colour` row (a tone dropdown or a light and dark pair) and the
 whole-look dropdown. A saved value answers with `warnings` (contrast) and the `effective` value;
 the chat repaints by itself: the session stream (section "Live look updates") sends
 `config_updated` within about three seconds.
@@ -341,20 +341,34 @@ onto it as they are touched.
 
 ### The Chat configurator page
 
-The look is edited on **Agents → the agent → Identity → Chat configurator**
-(`web/pages/agent/identity/appearance.js`; `identitySection=chat-configurator` opens it), shown
-only to someone who can manage the agent (its `GET …/chat-config/web` succeeds). One group per
-component, an **Applies to** layer choice, the agent's own styles, and every key beside the app's
-value, as before; the row model is `web/components/appearance-rows/appearance-model.js`.
+The look and behaviour of an agent's chats are edited on **Agents → the agent → Identity → Chat
+configurator** (`web/pages/agent/identity/appearance.js`; `identitySection=chat-configurator` opens
+it), shown only to someone who can manage the agent. It replaced the former Appearance page and
+the former Server behaviour (chat customization) page. Everything is drawn in the shared settings
+rows (`web/components/config-rows/`):
 
-- Edits are a **draft** held on the page. The save shelf (`web/components/save-shelf/`, the bar
+- the **plain-words box** (`createComposerBox`): a request in plain words lists the matching rows
+  and changes; its Apply saves at once, and the page then rereads both documents and keeps the draft;
+- a **Surface** choice (Common, Desktop, Mobile, Widget) for the rows below it;
+- the **Whole look** row: a preset from `config/web/looks.json` laid over the draft (the server's
+  merge), or Default for none; it reads Custom when the draft holds other values;
+- the **look rows** from the descriptors in `config/web/chat-ui.settings.json`, by area (theme,
+  whole-chat appearance, message box, message field, messages, header, chat frame, website widget):
+  each shows the draft's value at its `overlay_pointer`, else the effective value at its `pointer`,
+  and **Use app value** deletes the agent's own value; a colour's "none" is stored as `{"$none": true}`;
+- the **behaviour rows** (owner `config/chat/chat-preferences.json`) for the surface, editing the
+  agent's `chat` overlay (`…/chat-config/chat`) at the key their id names;
+- **Styles of your own** (border, backdrop blur, corner radius per style), **Advanced: every
+  appearance value** and **Advanced: every chat behaviour value** (raw rows over the effective
+  documents for the surface), and **Use the app's look / behaviour for everything**.
+
+- Edits of either document are a **draft** held on the page. The save shelf (`web/components/save-shelf/`, the bar
   the Abilities and Models pages use) lists them, each with its own undo; **Reset** drops them.
-  **Save** sends the whole draft as one `PATCH …/chat-config/web` (`draftPatch`: each changed key,
+  **Save** sends each changed document as one `PATCH` (`draftPatch`: each changed key,
   `null` for a removed one, a removed group as one `null` no higher than a layer or a style
   name) with the revision the page loaded. A `400`'s reason shows on the shelf and the draft
-  stays; a `409` shows the "changed elsewhere" banner, and **Reload** reads the latest document
-  and keeps the draft, compared with it. **Use the app's values for everything** empties the
-  draft overlay (saved by Save, like any edit). Leaving the page with a draft asks first.
+  stays; a `409` shows the "changed elsewhere" banner, and **Reload** reads the latest documents
+  and keeps the draft, compared with them. Leaving the page with a draft asks first.
 - **Open chat** shows the **mock chat** (`web/chat/preview/`) in the real chat panel: the
   desktop column (shown if it was hidden), or on a phone the chat page, reached with the same
   slide as the edge swipe (`slidePage` in `drawer-swipe.js`). It mounts the real chat on one
