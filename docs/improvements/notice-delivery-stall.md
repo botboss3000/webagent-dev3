@@ -35,6 +35,18 @@
   logs "Background notice delivery step was slow" with the step and `waited_ms`; a deferral
   logs the step it was in and saves a `notice_deferral:{at}:{session}` document (step,
   waited_ms, limit_ms), which survives the loop container being replaced at a release.
+- **Reproduction attempts on development, 2026-12-11 (not reproduced):** with the 10 s guard
+  and step timing live. (1) Chat A of the default agent waiting on a `save_site` approval
+  while chat B's background `file_list` (`_execution_mode: background`, enabled for the test
+  with the tool's execution mode `model`) finished: the notice reached B in about 5 s. (2) The
+  same, with an agent settings change fired as B's background call started, which revoked A's
+  waiting approval ("Specific action authorization changed") as the panel's Allow did in the
+  incident: delivered normally. Neither logged a slow step or a deferral. Remaining
+  differences from the incident: the record was written by the API process, not the engine;
+  it had no `call_id`/`run_id`/`hint`; and it went to the chat that had itself just called
+  `request_site`. The sidekick tester could not be used (its storage reports "not a
+  database" since before this test); its Load Test agent had also lost its model and was
+  restored.
 - **Next:** reproduce on the sidekick tester with a hand-staged notice of the same shape on an
   idle chat, with a per-await timing trace in `deliver_notices`; add a bound so one notice can
   never hold the dispatcher (time-box delivery per pass and defer).
