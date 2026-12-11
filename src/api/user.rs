@@ -392,6 +392,22 @@ async fn tasks_read(Extension(app): Extension<App>, Path(sid): Path<String>) -> 
         .await
         .into_response()
 }
+/// The chat's Improvements panel: the session's improvement reports, read-only (the agent
+/// settles them with `improvement_write`). Reports exist only for administrators' runs.
+async fn improvements_read(Extension(app): Extension<App>, Path(sid): Path<String>) -> Response {
+    let app = match session_app(app, &sid).await {
+        Ok(app) => app,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = guard_access(&app, false, false) {
+        return error.into_response();
+    }
+    use webagent_native_tools::improvement_reports as reports;
+    match app.store.get(&reports::reports_key(&sid)).await {
+        Ok(stored) => Json(reports::panel(stored)).into_response(),
+        Err(error) => crate::ApiError::from(error).into_response(),
+    }
+}
 async fn actions_read(Extension(app): Extension<App>, Path(sid): Path<String>) -> Response {
     let app = match session_app(app, &sid).await {
         Ok(app) => app,
@@ -981,6 +997,7 @@ pub(crate) fn router() -> Router<App> {
         .route("/sessions/{sid}/runs/{rid}/progress", get(progress))
         .route("/sessions/{sid}/issues", get(issues))
         .route("/sessions/{sid}/tasks", get(tasks_read).post(tasks_write))
+        .route("/sessions/{sid}/improvements", get(improvements_read))
         .route("/sessions/{sid}/actions", get(actions_read))
         .route(
             "/sessions/{sid}/actions/{id}/resolve",

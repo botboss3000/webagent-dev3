@@ -380,3 +380,25 @@ fn the_gate_refusal_is_not_friction() {
     let result = json!({"status":"error","error_kind":"task_list_rejected","output":refusal});
     assert!(keys(&mut run, "task_list_write", json!({}), result).is_empty());
 }
+
+/// The panel lists reports newest first with tool and kind split out; bad data shows none.
+#[test]
+fn panel_lists_reports_newest_first() {
+    let stored = json!({"entries":[
+        {"id":"r1","key":"file_read: not_found","count":2,"status":"settled","seen_at":1,
+         "outcome":"expected","note":"missing on purpose","evidence":["a","b"]},
+        {"id":"r2","key":"browser: invalid_request","count":1,"seen_at":4,"section":"s1"}
+    ],"next":2,"calls":5});
+    let view = panel(Some(stored));
+    assert_eq!(view["total"], 2);
+    assert_eq!(view["settled"], 1);
+    assert_eq!(view["reports"][0]["id"], "r2");
+    assert_eq!(view["reports"][0]["status"], "detected");
+    assert_eq!(view["reports"][0]["section"], "s1");
+    assert_eq!(view["reports"][1]["tool"], "file_read");
+    assert_eq!(view["reports"][1]["kind"], "not_found");
+    assert_eq!(view["reports"][1]["outcome"], "expected");
+    assert_eq!(view["reports"][1]["evidence"], json!(["b", "a"]));
+    assert_eq!(panel(Some(json!("bad")))["total"], 0);
+    assert_eq!(panel(None)["reports"], json!([]));
+}

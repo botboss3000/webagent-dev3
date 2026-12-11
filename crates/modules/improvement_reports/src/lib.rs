@@ -161,6 +161,45 @@ pub fn key(sid: &str) -> String {
     format!("session_improvements:{sid}")
 }
 
+/// The chat's Improvements panel (`GET /sessions/{sid}/improvements`): session reports as
+/// stored under [`key`], newest first, each with its tool and kind split out and its newest
+/// evidence; `settled` counts settled reports. Unreadable or missing data shows none.
+#[must_use]
+pub fn panel(stored: Option<Value>) -> Value {
+    let reports: Reports = stored
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    let settled = reports
+        .entries
+        .iter()
+        .filter(|entry| entry.status == Status::Settled)
+        .count();
+    let rows: Vec<Value> = reports
+        .entries
+        .iter()
+        .rev()
+        .map(|entry| {
+            let (tool, kind) = entry
+                .key
+                .split_once(": ")
+                .unwrap_or(("", entry.key.as_str()));
+            json!({
+                "id": entry.id,
+                "tool": tool,
+                "kind": kind,
+                "count": entry.count,
+                "status": entry.status,
+                "draft": entry.draft,
+                "outcome": entry.outcome.map(Outcome::word),
+                "note": entry.note,
+                "section": entry.section,
+                "evidence": entry.evidence.iter().rev().take(3).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json!({"reports": rows, "settled": settled, "total": reports.entries.len()})
+}
+
 /// The storage key of failed-build friction waiting for session `sid`'s next flush.
 #[must_use]
 pub fn pending_key(sid: &str) -> String {

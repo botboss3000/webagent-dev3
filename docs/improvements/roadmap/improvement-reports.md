@@ -49,8 +49,10 @@ call is worth it (today the ask rides in the next call's guidance).
 
 ### 5. UI
 
-A Reports panel per session (open, drafted, settled, with links) and an administrator list
-across sessions (merged items, counts, sink status).
+The per-session panel is built (Chat options, Improvements; see
+[the feature doc](../../improvement-reports.md)). Still to come: links from a report to its
+spec and evidence calls, and an administrator list across sessions (merged items, counts,
+sink status).
 
 ## Open questions
 

@@ -22,7 +22,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/host-administrator.md](host-administrator.md) | Administrator services and their separation from the app; host and broker control for agents and operators, approvals, undo by layer | living (cite security-spec IDs) | 2026-12-07 |
 | [docs/tool-policy.md](tool-policy.md) | Tool decisions, saved approvals, gates, history retention, tool guidance layers (intended design) | living | 2026-12-10 |
 | [docs/task-progress.md](task-progress.md) | Session task list: filing, steps, the closeout step (docs), turn-end nudges, settings | living | 2026-12-10 |
-| [docs/improvement-reports.md](improvement-reports.md) | Improvement Reports ability: friction detection, per-session reports, drafts, settlement, compaction safety, turn-end reminders, settings | living | 2026-12-10 |
+| [docs/improvement-reports.md](improvement-reports.md) | Improvement Reports ability: friction detection, per-session reports, drafts, settlement, compaction safety, turn-end reminders, the Improvements panel, settings | living | 2026-12-10 |
 | [docs/tool-guidance-roadmap.md](tool-guidance-roadmap.md) | Tool guidance conversion roadmap: four-layer split progress, per-tool index, tally | roadmap | 2026-12-02 |
 | [docs/recovery-policy.md](recovery-policy.md) | Failure classes, retries, bridge/approval timers | living | 2026-12-10 |
 | [docs/build-protocol.md](build-protocol.md) | Unified plan gates every new build is checked against | living gate | 2026-12-01 |

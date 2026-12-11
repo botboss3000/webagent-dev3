@@ -7,6 +7,9 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 use webagent_improvement_reports::{self as rules, Reports};
 
+/// The chat's Improvements panel reads the session's reports with these (src/api/user.rs).
+pub use rules::{key as reports_key, panel};
+
 /// Tools this adapter executes; their schemas live in the ability's `tools/<tool>/<tool>.tool.json`.
 pub const TOOLS: &[&str] = &[rules::TOOL];
 /// Whether this adapter executes tool `name`.

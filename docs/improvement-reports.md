@@ -113,6 +113,19 @@ reports of a section still at work wait for its end. Each reminder costs one mod
 joins history like the task list's reminder. With the ability off, an administrator's turn
 end drops the session's reports, so no section waits on them.
 
+### Improvements panel
+
+The chat's Chat options popover lists an **Improvements** row, after Tasks, once the session
+has a report; it shows settled of all reports and opens a read-only list
+(`web/chat/controls/improvements-chip.js`). Each report shows its id, `tool: kind`, how often
+it was counted and its section, its status (detected, drafted, settled with the outcome),
+the draft, the outcome's note (spec path, reason or covering spec) and its newest evidence.
+The list loads when the chat opens and after each agent reply. Its data is
+`GET /api/v3/sessions/{sid}/improvements` (anyone who can view the chat; signed-in app only,
+not embeds or the agent browser): `{reports, settled, total}`, newest first, shaped by
+`panel` in the module crate. Reports exist only for administrators' runs, so other chats
+show no row.
+
 ### Settings (Improvement Reports ability, per agent)
 
 | Setting | Default | Meaning |
@@ -127,7 +140,7 @@ end drops the session's reports, so no section waits on them.
 ## Roadmap
 
 Server-side intake instead of agent-written files, GitHub issues, merging across sessions,
-non-administrator users and a reports UI are planned in
+and non-administrator users are planned in
 [the roadmap spec](improvements/roadmap/improvement-reports.md).
 
 Back to the [documentation index](index.md).

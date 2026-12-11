@@ -14,6 +14,7 @@ import { createTasksChip } from '../controls/tasks-chip.js';
 import { createBrokerChip } from '../controls/broker-chip.js';
 import { createArtifactsChip } from '../controls/artifacts-chip.js';
 import { createActionsChip } from '../controls/actions-chip.js';
+import { createImprovementsChip } from '../controls/improvements-chip.js';
 import { createMainNotes } from '../elements/main-notes/index.js';
 
 // The old chat's panel skins; details.css lays them flat inside the popover.
@@ -125,9 +126,10 @@ export function mountDetails({ sessionId, agentId, request, sendText, openSessio
   let changed = () => {};
   const onChange = () => changed();
   // Each section draws into its own host, which its popover holds under the section's heading.
-  const hosts = Object.fromEntries(['subagents', 'tasks', 'builds', 'artifacts', 'actions', 'notes'].map((id) => [id, make('div', 'chat-details-body')]));
+  const hosts = Object.fromEntries(['subagents', 'tasks', 'improvements', 'builds', 'artifacts', 'actions', 'notes'].map((id) => [id, make('div', 'chat-details-body')]));
   const subagents = createSubagents({ request, sessionId, agentId, host: hosts.subagents, onChange, openSession });
   const tasks = createTasksChip({ session: () => sessionId, request, note, canEdit, host: hosts.tasks, onChange });
+  const improvements = createImprovementsChip({ session: () => sessionId, request, host: hosts.improvements, onChange });
   const builds = createBrokerChip({ request, note, family: () => subagents.family(), host: hosts.builds, onChange });
   const artifacts = createArtifactsChip({ session: () => sessionId, send: sendText, host: hosts.artifacts, onChange });
   const actions = createActionsChip({ session: () => sessionId, request, canResolve: canControl, host: hosts.actions, onChange });
@@ -136,11 +138,13 @@ export function mountDetails({ sessionId, agentId, request, sendText, openSessio
   const section = (id, title, provider, has = () => !!provider.summary()) => ({ id, title, has, host: hosts[id], panel: () => provider.panel(), summary: () => provider.summary() });
   builds.open(sessionId);
   actions.open();
+  void improvements.refresh();
   void subagents.load();
   return {
     sections: [
       section('subagents', 'Sub-agents', subagents),
       section('tasks', 'Tasks', tasks, () => tasks.has()),
+      section('improvements', 'Improvements', improvements, () => improvements.has()),
       section('builds', 'Builds', builds),
       section('artifacts', 'Artifacts', artifacts),
       section('actions', 'Actions', actions),
@@ -152,7 +156,7 @@ export function mountDetails({ sessionId, agentId, request, sendText, openSessio
     },
     published(item) {
       builds.published(item);
-      if (item?.role === 'assistant') void actions.refresh();
+      if (item?.role === 'assistant') { void actions.refresh(); void improvements.refresh(); }
     },
     /** Called when any section changes. */
     watch(fn) { changed = fn || (() => {}); },
@@ -162,6 +166,7 @@ export function mountDetails({ sessionId, agentId, request, sendText, openSessio
       artifacts.disconnect();
       tasks.disconnect();
       actions.disconnect();
+      improvements.disconnect();
       notes.destroy();
     },
   };

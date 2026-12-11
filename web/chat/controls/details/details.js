@@ -1,12 +1,12 @@
 // Details: Chat options rows for the open session's details (chat/session/details.js): its
-// sub-agents, tasks, builds, artifacts, actions and Main Notes. Only sections with items get a
+// sub-agents, tasks, improvement reports, builds, artifacts, actions and Main Notes. Only sections with items get a
 // row; pressing one closes the panel and opens that section in its own popover.
 
 import { icon } from '../../../components/icon/icon.js';
 import { optionRow } from '../chat-options/panel.js';
 import { openSection } from '../../session/details.js';
 
-const GLYPHS = { subagents: 'fork', tasks: 'list', builds: 'hammer', artifacts: 'box', actions: 'zap', notes: 'book' };
+const GLYPHS = { subagents: 'fork', tasks: 'list', improvements: 'gauge', builds: 'hammer', artifacts: 'box', actions: 'zap', notes: 'book' };
 
 export function panelItem(context) {
   const details = context.surface?.chatDetails;
