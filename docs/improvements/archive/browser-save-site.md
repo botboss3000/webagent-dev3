@@ -70,7 +70,7 @@ and chat panels never authorize actions.
 
 ## Prerequisites and related open items
 
-- **Navigate bug:** item 4 in [browser-control-friction](../browser-control-friction.md):
+- **Navigate bug:** item 4 in [browser-control-friction](browser-control-friction.md):
   done (task `browser-strict-sites`).
 - **Interim check:** `test_login` as a non-admin tier can verify the Abilities page shows
   Doc Closeout and hides the three admin-only Task Progress rows; not yet run.
@@ -94,4 +94,8 @@ Tool code, protected form and ledger: broker build. Skills and `tool.json`: live
 - `request_site` with "remember" auto-approves the same site for that user only.
 - A model-written message cannot complete either form.
 
-Back to the [improvements list](README.md).
+Back to the [improvements list](../README.md).
+
+## Completion
+
+Completed 2026-12-11: save_site and request_site remember options in 8aabd1a; the Allow site answer sent as the user's message in 0554387 (after 7dd338a's notice was replaced); verified live.

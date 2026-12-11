@@ -33,4 +33,8 @@
   that `bail!` on bad arguments have the same shape and should be checked the same way.
 - **Release lane:** code (ability adapter, Rust).
 
-Back to the [improvements list](README.md).
+Back to the [improvements list](../README.md).
+
+## Completion
+
+Completed 2026-12-11 in b0fa652: argument refusals of native tools are reported as rejected with the reason; verified live in test chat 1fa37026.

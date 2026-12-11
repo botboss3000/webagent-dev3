@@ -25,7 +25,7 @@ panel and the Components page panel specimens.
   on B names A's release and the path, and the documented next step makes B's `ui_test`
   see the new source.
 - **Release lane:** broker (`build-service/`, needs `broker_install`).
-- **Shipped:** 2026-12-08 in release job `110c04f6` (commit `b99afade`): `build-service/host.py` gains `_base_behind_report()`, and the preflight reply carries `base_behind` (`status: "base_behind_release"`, the changed files with `same_folder`/`referenced_by_task_edit` reasons, the promoting releases and the next step). Acceptance test: `test_preflight_names_a_promoted_release_that_changes_a_file_the_task_reads` in `tests/test_admin_build.py`. The same release carries the admin-finish attestation fix that publishing it exposed (see [install-and-refusal-hints](archive/install-and-refusal-hints.md)).
+- **Shipped:** 2026-12-08 in release job `110c04f6` (commit `b99afade`): `build-service/host.py` gains `_base_behind_report()`, and the preflight reply carries `base_behind` (`status: "base_behind_release"`, the changed files with `same_folder`/`referenced_by_task_edit` reasons, the promoting releases and the next step). Acceptance test: `test_preflight_names_a_promoted_release_that_changes_a_file_the_task_reads` in `tests/test_admin_build.py`. The same release carries the admin-finish attestation fix that publishing it exposed (see [install-and-refusal-hints](install-and-refusal-hints.md)).
 - **Pitfalls:** do not silently rewrite a task's draft; the agent must see and accept it.
 
 ## 2. The agent browser cannot open the Components page to verify UI work
@@ -49,4 +49,8 @@ panel and the Components page panel specimens.
 - **Pitfalls:** opening any other Administrator page would weaken the agent browser's
   isolation; scope it to the gallery only.
 
-Back to the [improvements list](README.md).
+Back to the [improvements list](../README.md).
+
+## Completion
+
+Completed 2026-12-11. Item 1 (base_behind in preflight) 2026-12-08; item 2 (Components page for agent browsers) in a7dec94, verified live in test chat 7e17d44f.

@@ -54,4 +54,8 @@
 - **Pitfalls:** settings save as one whole object per ability (`wholeObjectSaver`); a type the
   validator refuses would fail every save for that ability. Check at phone and desktop width.
 
-Back to the [improvement specs](README.md).
+Back to the [improvement specs](../README.md).
+
+## Completion
+
+Completed 2026-12-11 in 45a7bee: every ability's manifest settings are shown; 22 unused settings removed; checked at phone and desktop width.

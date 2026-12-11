@@ -265,4 +265,8 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
   the target and the region last read; a click or typing that reaches a closed app page names
   the element used (tag, label, selector) before the page-blocked reason.
 
-Back to the [improvements list](README.md).
+Back to the [improvements list](../README.md).
+
+## Completion
+
+Completed 2026-12-11. Items 1-11 done (item 5 by the same-step test sign-in wait). Releases: 1818efb, 58711b2, 5a3ed6b, a286c41, 9ebd212, 8aae4f9, eb03d2e, 8aabd1a, 1921aa5; verified live in test chats aa9c662a, f032f581, 7e17d44f and 2e4596e5.
