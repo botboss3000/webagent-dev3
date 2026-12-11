@@ -6258,15 +6258,18 @@ impl<
                                     }
                                 }
                                 // Settling is bookkeeping: a failure never fails the turn.
-                                if let Err(error) = Box::pin(app.native.session_tasks_end(
-                                    app.store.records(),
-                                    &task_sid,
-                                    &id,
-                                    (!waiting).then_some(text.as_str()),
-                                ))
-                                .await
-                                {
-                                    tracing::warn!(run_id=%id, %error, "task list settle skipped");
+                                // Task Progress off on the Abilities page writes no list.
+                                if run["task_off"] != true {
+                                    if let Err(error) = Box::pin(app.native.session_tasks_end(
+                                        app.store.records(),
+                                        &task_sid,
+                                        &id,
+                                        (!waiting).then_some(text.as_str()),
+                                    ))
+                                    .await
+                                    {
+                                        tracing::warn!(run_id=%id, %error, "task list settle skipped");
+                                    }
                                 }
                             }
                             if text.len() > publication_policy.max_publication_bytes {

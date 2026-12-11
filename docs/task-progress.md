@@ -114,8 +114,8 @@ open and no reason given.
 
 The ability's toggle on the Abilities page is its only on/off switch (on unless saved off).
 Off hides its tools and skills and turns its back end off with them: the task gate files
-nothing, the task list leaves the model's context, and the turn-end check sends no
-reminders (`task_off` on the run, set with the gate's settings in the engine's `run.rs`).
+nothing, the task list leaves the model's context, the turn-end check sends no
+reminders and the turn's end settles nothing (`task_off` on the run, set with the gate's settings in the engine's `run.rs`).
 The critical tool guard is a safety check, not part of the list: its `critical_guard`
 setting keeps applying whatever the toggle says.
 
