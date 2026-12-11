@@ -44,12 +44,22 @@ try {
       window.calls = [];
       window.started = null;
       window.selected = null;
+      window.allSessions = [
+        { id: 's1', agent_id: 'shared_default', title: 'First session', last_active_at: 20, run_status: 'running' },
+        { id: 's2', agent_id: 'agent-b', title: 'Beta session', last_active_at: 10 },
+      ];
+      window.delay = 0;
       window.request = async (url, method = 'GET', body) => {
         calls.push({ url, method, body });
-        if (url === '/sessions?status=active') return { sessions: [
-          { id: 's1', agent_id: 'shared_default', title: 'First session', last_active_at: 20, run_status: 'running' },
-          { id: 's2', agent_id: 'agent-b', title: 'Beta session', last_active_at: 10 },
-        ], flags: [] };
+        if (url.startsWith('/sessions?')) {
+          // The server's paging: `limit` rows from `offset`, for one `agent` when given.
+          const query = new URLSearchParams(url.split('?')[1]);
+          if (window.delay) await new Promise((resolve) => setTimeout(resolve, window.delay));
+          const rows = allSessions.filter((item) => !query.get('agent') || item.agent_id === query.get('agent'));
+          const offset = Number(query.get('offset') || 0);
+          const end = query.get('limit') ? Math.min(rows.length, offset + Number(query.get('limit'))) : rows.length;
+          return { sessions: rows.slice(offset, end), next_offset: end < rows.length ? end : null, flags: [] };
+        }
         if (url === '/sessions') return { id: 'new-' + body.agent_id, agent_id: body.agent_id, title: 'New chat' };
         if (url.startsWith('/sessions/s')) return {};
         throw Error('Unscoped route ' + url);
@@ -208,10 +218,45 @@ try {
     assert.deepEqual(await page.evaluate(() => window.selected), { id: 'new-shared_default', agent_id: 'shared_default', title: 'New chat' });
     assert.equal(await page.locator('.popover').count(), 0, 'no agent list for a single-agent host');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'no horizontal overflow');
+    if (!touch && !light) {
+      // A long list shows its first 40 sessions and loads 40 more only when scrolled near the end.
+      await page.evaluate(() => {
+        document.querySelector('.chat-shelf-backdrop')?.click();
+        window.allSessions = Array.from({ length: 95 }, (_, n) => ({ id: 'm' + n, agent_id: 'shared_default', title: 'Session ' + n, last_active_at: 1000 - n }));
+        window.calls = [];
+      });
+      await page.waitForFunction(() => !document.querySelector('.chat-shelf'));
+      await page.evaluate(() => window.openIt());
+      await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 40);
+      await page.waitForTimeout(300);
+      assert.equal(await page.locator('.chat-shelf-row').count(), 40, 'only the first page is drawn before scrolling');
+      const listed = async () => (await page.evaluate(() => window.calls)).filter((call) => call.url.startsWith('/sessions?')).map((call) => new URLSearchParams(call.url.split('?')[1]).get('offset'));
+      assert.deepEqual(await listed(), ['0'], 'one request, for the first page only');
+      const scrollEnd = () => page.evaluate(() => { const list = document.querySelector('.chat-shelf-list'); list.scrollTop = list.scrollHeight; });
+      await scrollEnd();
+      await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 80);
+      await scrollEnd();
+      await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 95);
+      assert.equal(await page.locator('.chat-shelf-more').count(), 0, 'no loading marker once every session is shown');
+      assert.deepEqual(await listed(), ['0', '40', '80'], 'each page is requested once');
+      assert.equal(await page.locator('.chat-shelf-row').first().getAttribute('data-id'), 'm0', 'the server order is kept');
+      // Reopening draws the kept first page at once, while the fresh one is still on its way.
+      await page.evaluate(() => { document.querySelector('.chat-shelf-backdrop').click(); window.delay = 2000; });
+      await page.waitForFunction(() => !document.querySelector('.chat-shelf'));
+      const shownAt = await page.evaluate(async () => {
+        const start = performance.now();
+        window.openIt();
+        while (!document.querySelector('.chat-shelf-row')) await new Promise((resolve) => setTimeout(resolve, 10));
+        return performance.now() - start;
+      });
+      assert.ok(shownAt < 500, 'the kept rows show before the fresh page arrives (' + Math.round(shownAt) + ' ms)');
+      assert.equal(await page.locator('.chat-shelf-row').count(), 40);
+      await page.evaluate(() => { window.delay = 0; });
+    }
     assert.deepEqual(errors, []);
     await context.close();
   }
-  console.log('PASS session shelf: a touch swipe shows Rename and Archive, Archive needs a second tap, Rename saves from its composer and Escape cancels it, All agent sessions by default, the heading filters to All agents or one agent, the New session list marks the open agent, Escape closes the list only, the chosen agent starts its own session, a fixed agent still starts directly, no overflow');
+  console.log('PASS session shelf: the first 40 sessions show, scrolling loads 40 more at a time, a reopen shows the kept page at once, a touch swipe shows Rename and Archive, Archive needs a second tap, Rename saves from its composer and Escape cancels it, All agent sessions by default, the heading filters to All agents or one agent, the New session list marks the open agent, Escape closes the list only, the chosen agent starts its own session, a fixed agent still starts directly, no overflow');
 } finally {
   await browser?.close();
   server.close();

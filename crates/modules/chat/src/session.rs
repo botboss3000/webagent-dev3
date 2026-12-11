@@ -3,7 +3,8 @@ use crate::RecordCodec;
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sqlx::{Row, Sqlite, SqlitePool, Transaction};
+use sqlx::{Sqlite, SqlitePool, Transaction};
+use std::collections::HashMap;
 
 pub const MIGRATION_KEY: &str = "storage:session_metadata_v1";
 
@@ -349,13 +350,23 @@ pub async fn prepare_session_document<C: RecordCodec>(
     with_session_metadata(&next, None)
 }
 
-/// The newest run's status, with an approval pause reported as `waiting_approval`.
-pub async fn latest_run_status(
+/// The newest run's status of each of `ids` that has a run, with an approval pause reported as
+/// `waiting_approval`: one statement for the whole list.
+async fn latest_run_statuses(
     tx: &mut Transaction<'_, Sqlite>,
-    sid: &str,
-) -> Result<Option<String>> {
-    Ok(sqlx::query_scalar("SELECT CASE status WHEN 'parked' THEN 'waiting_approval' ELSE status END FROM run_index WHERE session_id=? ORDER BY updated_at DESC,id DESC LIMIT 1")
-        .bind(sid).fetch_optional(&mut **tx).await?)
+    ids: &[&str],
+) -> Result<HashMap<String, String>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT session_id, CASE status WHEN 'parked' THEN 'waiting_approval' ELSE status END
+        FROM (SELECT session_id, status, row_number() OVER (PARTITION BY session_id
+                ORDER BY updated_at DESC, id DESC) AS newest
+            FROM run_index WHERE session_id IN (SELECT value FROM json_each(?)))
+        WHERE newest=1",
+    )
+    .bind(serde_json::to_string(ids)?)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 /// Project active or archived public sessions and order pins, activity and identities deterministically.
@@ -364,23 +375,51 @@ pub async fn ordered_sessions_status<C: RecordCodec>(
     codec: &C,
     archived: bool,
 ) -> Result<Vec<Value>> {
+    ordered_sessions_among(pool, codec, archived, None).await
+}
+
+/// [`ordered_sessions_status`] over only the session records in `ids` when given, so a caller
+/// that knows the plain session facts decrypts just the records that can match.
+pub async fn ordered_sessions_among<C: RecordCodec>(
+    pool: &SqlitePool,
+    codec: &C,
+    archived: bool,
+    ids: Option<&[String]>,
+) -> Result<Vec<Value>> {
     let mut tx = pool.begin().await?;
-    let rows = sqlx::query("SELECT value FROM docs WHERE key LIKE 'session:%' ORDER BY key")
-        .fetch_all(&mut *tx)
-        .await?;
+    let rows: Vec<Vec<u8>> = match ids {
+        None => {
+            sqlx::query_scalar("SELECT value FROM docs WHERE key LIKE 'session:%' ORDER BY key")
+                .fetch_all(&mut *tx)
+                .await?
+        }
+        Some(ids) => {
+            sqlx::query_scalar(
+                "SELECT d.value FROM json_each(?) j JOIN docs d ON d.key='session:'||j.value
+            ORDER BY d.key",
+            )
+            .bind(serde_json::to_string(ids)?)
+            .fetch_all(&mut *tx)
+            .await?
+        }
+    };
     let mut summaries = Vec::with_capacity(rows.len());
-    for row in rows {
-        let session = codec.unseal(&row.get::<Vec<u8>, _>("value"))?;
+    for raw in rows {
+        let session = codec.unseal(&raw)?;
         if session["module_silent"] != true
             && session["status"] == if archived { "archived" } else { "active" }
         {
-            let sid = session["id"]
-                .as_str()
-                .ok_or_else(|| anyhow!("Invalid session ID"))?;
-            let mut summary = public_session(&session)?;
-            summary["run_status"] = json!(latest_run_status(&mut tx, sid).await?);
-            summaries.push(summary);
+            if !session["id"].is_string() {
+                return Err(anyhow!("Invalid session ID"));
+            }
+            summaries.push(public_session(&session)?);
         }
+    }
+    let listed: Vec<&str> = summaries.iter().filter_map(|s| s["id"].as_str()).collect();
+    let statuses = latest_run_statuses(&mut tx, &listed).await?;
+    for summary in &mut summaries {
+        let status = summary["id"].as_str().and_then(|sid| statuses.get(sid));
+        summary["run_status"] = json!(status);
     }
     tx.commit().await?;
     summaries.sort_by(|a, b| {

@@ -166,16 +166,46 @@ impl Store {
     /// each active conversation with a public message. An untouched new conversation is
     /// a draft, not an active list row.
     pub async fn ordered_visible_sessions_status(&self, archived: bool) -> Result<Vec<Value>> {
-        let mut visible = Vec::new();
-        for summary in self.ordered_sessions_status(archived).await? {
-            let Some(sid) = summary["id"].as_str() else {
-                continue;
-            };
-            if archived || summary["main_chat"] == true || self.session_has_content(sid).await? {
-                visible.push(summary);
-            }
+        use webagent_storage::revisions as rev;
+        let wanted = if archived { "archived" } else { "active" };
+        // The plain session facts name the records that can match, so the others are not
+        // decrypted; without facts every record is read as before.
+        let ids: Option<Vec<String>> = self.session_facts().await.map(|facts| {
+            facts
+                .into_iter()
+                .filter(|s| s.status.as_deref() == Some(wanted) && !s.has(rev::FLAG_MODULE_SILENT))
+                .map(|s| s.id)
+                .collect()
+        });
+        let summaries = webagent_chat::session::ordered_sessions_among(
+            &self.pool,
+            self,
+            archived,
+            ids.as_deref(),
+        )
+        .await?;
+        if archived {
+            return Ok(summaries);
         }
-        Ok(visible)
+        let listed: Vec<&str> = summaries.iter().filter_map(|s| s["id"].as_str()).collect();
+        let with_content: std::collections::HashSet<String> = sqlx::query_scalar(
+            "SELECT DISTINCT session_id FROM chat WHERE role IN ('user','assistant')
+            AND session_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(serde_json::to_string(&listed)?)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .collect();
+        Ok(summaries
+            .into_iter()
+            .filter(|s| {
+                s["main_chat"] == true
+                    || s["id"]
+                        .as_str()
+                        .is_some_and(|sid| with_content.contains(sid))
+            })
+            .collect())
     }
 
     /// Whether a session holds a public user or assistant message.

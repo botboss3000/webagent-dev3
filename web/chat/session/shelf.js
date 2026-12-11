@@ -8,8 +8,11 @@
 // On a touch screen a row swiped left slides aside to show Rename and Archive action buttons,
 // which follow the finger in from the right edge. Rename opens an expanding composer over the
 // row with the session's name; Archive asks for a second tap, as the right-click menu does.
+// The list shows the first 40 sessions (the last ones fetched at once, then fresh ones) and loads
+// the next 40 when it is scrolled near its end (session/shelf-pages.js).
 
 import { api } from '../../shell/api.js';
+import { cachedFirstPage, refreshFirstPage, sessionPage } from './shelf-pages.js';
 import { createActionButton } from '../../components/action-button/action-button.js';
 import { createExpandingComposer } from '../../components/expanding-composer/expanding-composer.js';
 import { openPopover } from '../../components/popover/popover.js';
@@ -32,12 +35,14 @@ const SWIPE_LOCK_PX = 10;
 let open = null;
 // Each swipe frame's Archive button disarm, so closing the row also cancels an armed Archive.
 const disarmers = new WeakMap();
+// The agent roster the shelf last loaded, so rows drawn from a kept page get their avatars at once.
+let lastRoster = null;
 
-/** Main Chat first, then pinned, then the most recently active. */
-function order(a, b) {
-  return (b.main_chat === true) - (a.main_chat === true)
-    || (b.pinned === true) - (a.pinned === true)
-    || (b.last_active_at || 0) - (a.last_active_at || 0);
+/** Adds the session list stylesheets the shelf's rows use, once per page. */
+export function addShelfStyles() {
+  for (const href of STYLES) {
+    if (!document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
+  }
 }
 
 function rowFor(item, current, agent) {
@@ -112,9 +117,7 @@ export function slideAway(shelf, backdrop, after) {
  */
 export function openShelf({ agentId, current, select, trigger, actions, request = api, agents = null, startAgent = null, agentMeta = null }) {
   if (open) return;
-  for (const href of STYLES) {
-    if (!document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
-  }
+  addShelfStyles();
   const supportsFilter = typeof agents === 'function';
   // null lists every agent's sessions; an agent id narrows the list. A single-agent host has no
   // filter and keeps showing only its own sessions.
@@ -129,7 +132,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     if (agentChoices) return Promise.resolve(agentChoices);
     if (!choicesPromise) {
       choicesPromise = Promise.resolve().then(agents)
-        .then((body) => (agentChoices = agentList(body)))
+        .then((body) => (lastRoster = agentChoices = agentList(body)))
         .catch((error) => { choicesPromise = null; throw error; });
     }
     return choicesPromise;
@@ -211,6 +214,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     filterMenu?.close();
     filterMenu = null;
     clearInterval(timer);
+    moreObserver.disconnect();
     document.removeEventListener('keydown', onKey);
     trigger?.setAttribute('aria-expanded', 'false');
     slideAway(shelf, backdrop, () => { if (actions && shelf.contains(actions)) actions.remove(); });
@@ -488,7 +492,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   // Right-click or long-press on a row: the session options, in a popover.
   const mutate = async (item, action, fields = {}) => {
     await mutateSession(request, item, action, fields);
-    await load();
+    await reloadShown();
   };
   const rename = (item, row) => {
     const label = row.querySelector('.session-row-title-label');
@@ -506,25 +510,94 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     }),
     onError: (error) => { status.textContent = error.message; list.prepend(status); },
   });
-  function load() {
-    const choices = supportsFilter ? loadChoices().catch(() => []) : Promise.resolve([]);
-    return Promise.all([request('/sessions?status=active'), choices]).then(([listing, choices]) => {
-    const byId = new Map(choices.map((agent) => [agent.id, agent]));
-    setFlagCatalog(listing.flags);
-    sessions = (Array.isArray(listing) ? listing : listing.sessions || [])
-      .filter((item) => agentFilter === null || item.agent_id === agentFilter).sort(order);
+  // Paging: `nextOffset` is where the next page starts (null: every session is shown); `generation`
+  // moves with each reload, so a page that arrives for an older list is dropped.
+  let nextOffset = null;
+  let loadingMore = false;
+  let generation = 0;
+  // The agents by id, for each row's avatar.
+  let roster = new Map();
+  const setRoster = (agents) => { roster = new Map(agents.map((agent) => [agent.id, agent])); };
+  const more = document.createElement('p');
+  more.className = 'chat-shelf-status chat-shelf-more';
+  more.textContent = 'Loading more…';
+  const moreObserver = new IntersectionObserver((entries) => {
+    if (entries.some((entry) => entry.isIntersecting)) void loadMore();
+  }, { root: list, rootMargin: '0px 0px 300px 0px' });
+  // Observing again reports the marker's current position, so a page too short to scroll still
+  // loads the next one.
+  const watchMore = () => {
+    moreObserver.disconnect();
+    if (nextOffset === null) { more.remove(); return; }
+    list.append(more);
+    moreObserver.observe(more);
+  };
+  const frameFor = (item) => swipeFrameFor(item, rowFor(item, current,
+    roster.get(item.agent_id)
+      || (item.agent_id === agentId ? agentMeta : null)
+      || { name: item.agent_name || item.agent_id || agentId }), { rename: startRename, archive: archiveSwipe });
+  /** Replaces the list with `page`, the first page of the current filter. */
+  function showFirstPage(page) {
+    setFlagCatalog(page.flags);
+    sessions = page.sessions;
+    nextOffset = page.next;
     openWrap = null;
     if (!sessions.length) {
+      moreObserver.disconnect();
       list.replaceChildren(status);
       status.textContent = agentFilter === null ? 'No sessions yet.' : 'No sessions for this agent yet.';
       return;
     }
-    list.replaceChildren(...sessions.map((item) => swipeFrameFor(item, rowFor(item, current,
-      byId.get(item.agent_id)
-        || (item.agent_id === agentId ? agentMeta : null)
-        || { name: item.agent_name || item.agent_id || agentId }), { rename: startRename, archive: archiveSwipe })));
-    list.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
-    }).catch((error) => { status.textContent = 'Sessions unavailable: ' + error.message; });
+    const scrolled = list.scrollTop > 0;
+    list.replaceChildren(...sessions.map(frameFor));
+    watchMore();
+    if (!scrolled) list.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+  }
+  /** Shows the current filter's first page: the kept one at once (unless `kept` is false), then a fresh one. */
+  function load({ kept = true } = {}) {
+    const run = ++generation;
+    const filter = agentFilter;
+    const cached = kept ? cachedFirstPage(request, filter) : null;
+    if (cached) {
+      setRoster(agentChoices || lastRoster || []);
+      showFirstPage(cached);
+    }
+    const choices = supportsFilter ? loadChoices().catch(() => []) : Promise.resolve([]);
+    return Promise.all([refreshFirstPage(request, filter), choices]).then(([page, choices]) => {
+      if (run !== generation) return;
+      setRoster(choices);
+      showFirstPage(page);
+    }).catch((error) => {
+      if (run !== generation) return;
+      if (cached) showError(error);
+      else status.textContent = 'Sessions unavailable: ' + error.message;
+    });
+  }
+  /** Appends the next page when the list is scrolled near its end. */
+  function loadMore() {
+    if (nextOffset === null || loadingMore) return Promise.resolve();
+    loadingMore = true;
+    const run = generation;
+    return sessionPage(request, agentFilter, nextOffset).then((page) => {
+      if (run !== generation) return;
+      const shown = new Set(sessions.map((item) => item.id));
+      const added = page.sessions.filter((item) => !shown.has(item.id));
+      sessions = sessions.concat(added);
+      nextOffset = page.next;
+      more.before(...added.map(frameFor));
+      watchMore();
+    }).catch((error) => { if (run === generation) showError(error); })
+      .finally(() => { loadingMore = false; });
+  }
+  /** After a change, fetches fresh rows for as many sessions as were shown. */
+  async function reloadShown() {
+    const shown = sessions.length;
+    await load({ kept: false });
+    while (nextOffset !== null && sessions.length < shown) {
+      const before = sessions.length;
+      await loadMore();
+      if (sessions.length === before) break;
+    }
   }
   void load();
 }

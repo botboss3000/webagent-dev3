@@ -7,6 +7,7 @@ import { mountChatHeader } from './header/header.js';
 import { mountComposer } from './composer/composer.js';
 import { mountMessages } from './messages/messages.js';
 import { connectSession } from './session/session.js';
+import { cachedFirstPage, refreshFirstPage } from './session/shelf-pages.js';
 import { api } from '../shell/api.js';
 import { isLive, setFlagCatalog } from './controls/session-dropdown/row.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../components/session-menu/session-menu.js';
@@ -425,6 +426,15 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
       select: (item) => { void host.openSession(item); },
     }));
   }, { signal });
+  // Once the page is idle, the shelf's code, styles and first page are fetched, so it opens on rows.
+  const prefetchShelf = () => {
+    if (signal.aborted) return;
+    const shelfAgent = transport ? agentId : null;
+    if (!cachedFirstPage(request, shelfAgent)) void refreshFirstPage(request, shelfAgent).catch(() => {});
+    void import('./session/shelf.js').then(({ addShelfStyles }) => addShelfStyles()).catch(() => {});
+  };
+  if (window.requestIdleCallback) requestIdleCallback(prefetchShelf, { timeout: 5000 });
+  else setTimeout(prefetchShelf, 2000);
   if (!transport) watchConfig(host, { mount, agent, configAgent, profile, signal, transport, current: () => row || (host.dataset.session ? { id: host.dataset.session } : null) });
   if (opening) void attach(opening);
   else if (transport?.connect !== false && !skipOpenSession) void requestedSession(!transport).then((session) => {

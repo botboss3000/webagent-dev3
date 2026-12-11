@@ -191,6 +191,16 @@ Main Chat leads pins in both session lists, using strict `main_chat === true`
 metadata. Rename and pin state do not change its identity; an ordinary chat named
 Main Chat remains ordinary. No engine or authorization behavior changed.
 
+The server's session list (`GET /api/v3/sessions`, `crates/modules/chat/host/api/sessions.rs`)
+orders the same way: Main Chat, pins, then the most recently active. It returns every row, or
+one page with `limit` (1–100) and `offset` plus `next_offset` (null on the last page), and
+`agent` narrows it to one agent's sessions. Agent access is decided once per agent, not per row.
+The plain session facts (`session_index`) choose which session records are decrypted, so archived
+and deleted records are skipped, and each row's run status and message check are one statement
+for the whole list. The chat's session shelf asks for 40 rows at a time and the next 40 only when
+scrolled near the end; it keeps each filter's first page for the page load and draws it at once
+on the next open while a fresh one loads (`web/chat/session/shelf-pages.js`).
+
 | Owner | Contract |
 | --- | --- |
 | session-dropdown/list.js::label | Synchronizes the selected trigger's Main Chat wavy class versus ordinary pinned-circle class. Clears stale classes on selection changes; existing visibility/deletion guards remain. |

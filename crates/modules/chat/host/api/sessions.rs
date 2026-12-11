@@ -57,28 +57,58 @@ pub(crate) async fn session_search_scoped(
     page["server_time"] = json!(now());
     Ok(Json(page))
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SessionListArgs {
     pub status: Option<String>,
+    /// One page of at most `limit` rows (1–100) from `offset`; without it, every row.
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+    /// Only this agent's sessions.
+    pub agent: Option<String>,
 }
+/// The session list (the chat's session shelf, the widget): Main Chat, pins, then the most
+/// recently active, whole or one page at a time, optionally for one agent.
 pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionListArgs>) -> Api {
     let archived = match args.status.as_deref().unwrap_or("active") {
         "active" => false,
         "archived" => true,
         _ => return Err(bad("Invalid session status")),
     };
+    if args.limit.is_some_and(|limit| !(1..=100).contains(&limit)) {
+        return Err(bad("Invalid session list limit"));
+    }
+    let agent_of = |row: &Value| {
+        row["agent_id"]
+            .as_str()
+            .unwrap_or("shared_default")
+            .to_owned()
+    };
+    let wanted = |row: &Value| {
+        args.agent
+            .as_deref()
+            .is_none_or(|agent| agent_of(row) == agent)
+    };
     let list = app.store.ordered_visible_sessions_status(archived).await?;
     let actor = crate::shared_chat::actor(&app);
+    // Access is decided once per agent: a list holds many sessions of a few agents.
+    let mut admitted = std::collections::HashMap::new();
     let mut allowed = Vec::new();
-    for row in list {
-        let agent = row["agent_id"].as_str().unwrap_or("shared_default");
-        if app
-            .store
-            .live_access(actor, agent)
-            .await
-            .is_ok_and(|a| a.admitted())
-        {
+    for row in list.into_iter().filter(|row| wanted(row)) {
+        let agent = agent_of(&row);
+        let allowed_agent = match admitted.get(&agent) {
+            Some(allowed) => *allowed,
+            None => {
+                let allowed = app
+                    .store
+                    .live_access(actor, &agent)
+                    .await
+                    .is_ok_and(|a| a.admitted());
+                admitted.insert(agent, allowed);
+                allowed
+            }
+        };
+        if allowed_agent {
             allowed.push(row);
         }
     }
@@ -102,7 +132,7 @@ pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionL
             continue;
         }
         let mut summary = scoped.store.session_read_summary(sid).await?;
-        if (summary["status"] == "archived") != archived {
+        if (summary["status"] == "archived") != archived || !wanted(&summary) {
             continue;
         }
         if summary["main_chat"] != true && !scoped.store.session_has_content(sid).await? {
@@ -113,9 +143,9 @@ pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionL
         list.push(summary);
     }
     list.sort_by(|a, b| {
-        b["pinned"]
-            .as_bool()
-            .cmp(&a["pinned"].as_bool())
+        (b["main_chat"] == true)
+            .cmp(&(a["main_chat"] == true))
+            .then_with(|| b["pinned"].as_bool().cmp(&a["pinned"].as_bool()))
             .then_with(|| {
                 b["last_active_at"]
                     .as_i64()
@@ -123,9 +153,15 @@ pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionL
             })
             .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
     });
+    let offset = args.offset.unwrap_or(0);
+    let end = args.limit.map_or(list.len(), |limit| {
+        offset.saturating_add(limit).min(list.len())
+    });
+    let next_offset = (end < list.len()).then_some(end);
+    let mut list: Vec<Value> = list.into_iter().take(end).skip(offset).collect();
     add_live_runs(&app, &mut list).await?;
     Ok(Json(
-        json!({"sessions":list,"flags":flag_catalog(),"server_time":now()}),
+        json!({"sessions":list,"next_offset":next_offset,"flags":flag_catalog(),"server_time":now()}),
     ))
 }
 /// Give each row whose newest run is live that run's start time and latest activity
@@ -1166,6 +1202,89 @@ async fn lifecycle_session_api(
 }
 
 #[cfg(test)]
+mod session_list_page_tests {
+    use super::*;
+    // Pages follow Main Chat, then pins, then the newest activity; the agent filter and run
+    // status come from the batched reads.
+    #[tokio::test]
+    async fn session_list_pages_in_main_chat_pin_activity_order() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let mut ids = Vec::new();
+        for active in [100, 300, 200] {
+            let sid = crate::runtime_tests::conversation(&app).await;
+            crate::runtime_tests::queued(&app, &sid).await;
+            let mut doc = app.store.get(&key("session", &sid)).await.unwrap().unwrap();
+            doc["last_active_at"] = json!(active);
+            doc["pinned"] = json!(active == 100);
+            app.store.put(&key("session", &sid), &doc).await.unwrap();
+            ids.push(sid);
+        }
+        let page = |limit, offset, agent: Option<&str>| {
+            sessions(
+                State(app.clone()),
+                Query(SessionListArgs {
+                    status: None,
+                    limit,
+                    offset,
+                    agent: agent.map(str::to_owned),
+                }),
+            )
+        };
+        let ids_of = |listing: &Value| -> Vec<String> {
+            listing["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["id"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let whole = page(None, None, None).await.unwrap().0;
+        assert!(whole["next_offset"].is_null());
+        let all = ids_of(&whole);
+        // The fixture's Main Chat leads, then the pin, then the newest activity.
+        let main_chats = whole["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .take_while(|s| s["main_chat"] == true)
+            .count();
+        assert!(whole["sessions"].as_array().unwrap()[main_chats..]
+            .iter()
+            .all(|s| s["main_chat"] != true));
+        let mine: Vec<&String> = all.iter().filter(|id| ids.contains(id)).collect();
+        assert_eq!(mine, [&ids[0], &ids[1], &ids[2]]);
+        assert!(whole["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| ids.iter().any(|id| s["id"] == json!(id)))
+            .all(|s| s["run_status"] == "queued"));
+        // Pages of two follow the same order, each next_offset naming the next page.
+        let mut paged = Vec::new();
+        let mut offset = Some(0);
+        while let Some(at) = offset {
+            let listing = page(Some(2), Some(at), None).await.unwrap().0;
+            paged.extend(ids_of(&listing));
+            offset = listing["next_offset"].as_u64().map(|next| next as usize);
+            assert!(offset.is_none_or(|next| next == at + 2));
+        }
+        assert_eq!(paged, all);
+        let filtered = page(None, None, Some("shared_default")).await.unwrap().0;
+        assert_eq!(ids_of(&filtered), all);
+        let other = page(None, None, Some("agent-elsewhere")).await.unwrap().0;
+        assert!(other["sessions"].as_array().unwrap().is_empty());
+        assert_eq!(
+            page(Some(0), None, None).await.unwrap_err().0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            page(Some(101), None, None).await.unwrap_err().0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+}
+
+#[cfg(test)]
 mod silent_session_tests {
     use super::*;
     #[tokio::test]
@@ -1183,7 +1302,7 @@ mod silent_session_tests {
         doc["module_silent"] = json!(true);
         doc["title"] = json!("Needle private execution");
         app.store.put(&key("session", &silent), &doc).await.unwrap();
-        let listed = sessions(State(app.clone()), Query(SessionListArgs { status: None }))
+        let listed = sessions(State(app.clone()), Query(SessionListArgs::default()))
             .await
             .unwrap()
             .0;
@@ -1447,7 +1566,7 @@ mod session_creation_recovery_tests {
         );
         assert_eq!(app.store.live_session_count().await.unwrap(), count);
         // An untouched conversation stays out of the session list.
-        let listed = sessions(State(app.clone()), Query(SessionListArgs { status: None }))
+        let listed = sessions(State(app.clone()), Query(SessionListArgs::default()))
             .await
             .unwrap()
             .0;
@@ -1479,7 +1598,7 @@ mod session_creation_recovery_tests {
             .0["id"],
             json!(sid)
         );
-        let listed = sessions(State(app.clone()), Query(SessionListArgs { status: None }))
+        let listed = sessions(State(app.clone()), Query(SessionListArgs::default()))
             .await
             .unwrap()
             .0;
