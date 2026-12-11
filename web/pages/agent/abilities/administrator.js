@@ -109,9 +109,9 @@ function buildOptimizationControls({ ability, data, request, scope, levelId, sta
   return panel;
 }
 
-// Abilities whose manifest settings save as one object through the generic validator.
-const manifestSettings = new Set(['agent_management', 'browser_extension', 'browser_control', 'web_search',
-  'task_progress']);
+// Every ability's manifest settings (config.settings) save as one object through the generic
+// validator, except abilities with their own panel.
+const bespokeSettings = new Set(['optimization', 'git_control', 'mcp', 'main_notes']);
 // The Default Agent reaches all owned sessions and may delegate unless its owner changes it.
 const defaultAgentSettings = { session_scope: 'owned', allow_delegation: true };
 function buildManifestSettings({ ability, data, request, scope, levelId, status }) {
@@ -128,7 +128,8 @@ function buildManifestSettings({ ability, data, request, scope, levelId, status 
   const values = {};
   const save = wholeObjectSaver({ ability, data, request, scope, status, values,
     saving: 'Saving agent settings…', notice: 'Agent settings saved.',
-    check: all => declared.some(item => item.type === 'number' && !Number.isInteger(all[item.key]))
+    check: all => declared.some(item => (item.type === 'number' || item.type === 'range')
+      && Number.isInteger(item.step ?? 1) && !Number.isInteger(all[item.key]))
       ? 'Use a whole number within each setting\'s range.' : '' });
   for (const item of declared) {
     const options = { title: item.label, hint: item.hint || '', disabled: !enabled, onSave: save(item.key) };
@@ -149,7 +150,8 @@ function buildManifestSettings({ ability, data, request, scope, levelId, status 
 }
 export function buildAdministratorControls({ ability, data, repository, request, scope,
   levelId, status, rerender }) {
-  if (manifestSettings.has(ability.id) && data.authority?.can_manage === true) {
+  if (!bespokeSettings.has(ability.id) && ability.config?.settings?.length
+    && data.authority?.can_manage === true) {
     return buildManifestSettings({ ability, data, request, scope, levelId, status });
   }
   if (ability.id === 'optimization' && data.authority?.can_manage === true) {

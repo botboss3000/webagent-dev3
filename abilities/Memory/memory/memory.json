@@ -12,13 +12,6 @@
   "config": {
     "settings": [
       {
-        "key": "memory_recall",
-        "label": "Recall Past Info",
-        "type": "boolean",
-        "default": true,
-        "hint": "Search long-term memory before answering."
-      },
-      {
         "key": "memory_save",
         "label": "Remember Conversations",
         "type": "boolean",

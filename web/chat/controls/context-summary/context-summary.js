@@ -231,7 +231,9 @@ function render(top, content, data) {
   const bar = document.createElement('div');
   bar.className = 'context-bar';
   bar.setAttribute('role', 'img');
-  bar.setAttribute('aria-label', `Context used ${percent(used, window)}, ${reserved.toLocaleString()} tokens reserved for the response`);
+  // The label names what the bar draws: the used context by section (no response reserve).
+  const drawn = segments.map((segment) => `${segment.label} ${Math.round(segment.tokens).toLocaleString()}`);
+  bar.setAttribute('aria-label', `Context used ${used.toLocaleString()} tokens, ${percent(used, window)} of the window: ${drawn.join(', ')}`);
   // The bar spans only the used context, so small sections stay visible.
   const scale = used || 1;
   const piece = (kind, folded, value, label, tail) => {

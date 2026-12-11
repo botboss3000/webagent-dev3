@@ -2,7 +2,19 @@
 
 ## 1. Manifest settings shown only for an allow-list
 
-- **Status:** open
+- **Status:** done (task `batch-b-ui`, 2026-12-11). The Abilities page now shows every ability's
+  `config.settings` (only optimization, git_control, mcp and main_notes keep their own panels),
+  so a new ability's settings can no longer be missed; a number with a fractional step is no
+  longer refused as "not a whole number". 22 of the 30 hidden keys were read by no code at all
+  (a search of crates/, src/, plugins/, abilities/ and web/) and were removed from their
+  manifests instead of shown: all ten `context_control` settings (superseded by per-model
+  compaction), the document, SQL and workspace recall settings, `memory_recall`,
+  `js_render_posture` (its hint promised a prompt note that nothing writes) and
+  `max_delivery_channels`. Shown now: automation's five live settings, `memory_save`,
+  `max_length`, and Improvement Reports' settings (also missing before).
+  `manifest-settings.browser.test.mjs` checks, with fixture abilities of every setting type
+  (the UI test container has no abilities/ folder), that each setting appears and is
+  read-only away from the Operator level.
 - **Category:** bug (missing UI)
 - **Symptom:** An ability's `config.settings` in its manifest (`abilities/<group>/<id>/<id>.json`)
   never appear on the agent's Abilities page unless the ability is named in a hard-coded list.

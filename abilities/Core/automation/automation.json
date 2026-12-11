@@ -64,17 +64,6 @@
         "hint": "A daily ceiling on how many times a single event trigger may fire. A noisy source (a busy inbox, a chatty channel) could otherwise wake the agent hundreds of times a day; this caps the per-day spend. The agent may request a lower cap per trigger, but never a higher one than this."
       },
       {
-        "key": "max_delivery_channels",
-        "label": "Max Delivery Targets",
-        "type": "number",
-        "default": 3,
-        "min": 1,
-        "max": 10,
-        "step": 1,
-        "ceiling": "max",
-        "hint": "Caps result destinations. This module currently accepts exactly one explicit destination: an existing conversation, a new conversation or silent execution. External delivery adapters are unavailable."
-      },
-      {
         "key": "require_approval",
         "label": "Require Human Approval",
         "type": "boolean",

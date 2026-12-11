@@ -5,7 +5,7 @@ Follow-ups from the 2026-12-09 context-summary chat panel work (releases `1cd851
 
 ## 1. Header total and bar label disagree with the used-only bar
 
-- **Status:** open
+- **Status:** done (task `batch-b-ui`, 2026-12-11): the bar's aria-label lists the drawn sections with their tokens and the used share of the window, and no response reserve; the header keeps "used / window · %" as the limit indicator (the user can still choose used only).
 - **Category:** bug, accessibility
 - **Symptom:** the bar now scales to used context only (`const scale = used || 1;` in
   `render()`). The header total still reads "used / window · %", and the bar's aria-label
@@ -24,7 +24,7 @@ Follow-ups from the 2026-12-09 context-summary chat panel work (releases `1cd851
 
 ## 2. Scroll fades and chevrons have no test
 
-- **Status:** open
+- **Status:** done (task `batch-b-ui`): `context-summary.browser.test.mjs` fills the body past its height and checks the fade classes and both chevrons at the top, the end and after each click.
 - **Category:** test coverage
 - **Symptom:** `scrollEdges(content)` toggles `can-scroll-up` and `can-scroll-down` on
   `.context-panel-scroll` and the chevrons scroll the body. No browser test covers them.
@@ -41,7 +41,7 @@ Follow-ups from the 2026-12-09 context-summary chat panel work (releases `1cd851
 
 ## 3. The note composer and Compact now moved to shared components with no panel test
 
-- **Status:** open
+- **Status:** partly done (task `batch-b-ui`): the same test renders the panel at phone and desktop width in both themes with the real shared note composer and Compact now button and checks they show with no sideways overflow. Not yet covered: the pencil focus, Compact collapsing while a note is written, Enter to send, the two Escape presses and the compaction request body.
 - **Category:** test coverage, verification gap
 - **Symptom:** release `4f81eccf` (2026-12-09, task `shelf-swipe-actions-components`)
   replaced the panel's own pencil note composer and Compact now button with the new shared
