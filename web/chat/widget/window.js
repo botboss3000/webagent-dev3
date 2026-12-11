@@ -2,10 +2,10 @@
 // Purpose: Use fallback geometry whenever a configured or saved value is non-finite.
 // null, '' and a missing value are unset (the config's own null): Number(null) is 0, which must not win.
 const finite=(v,d)=>v===null||v===undefined||v===''||typeof v==='boolean'?d:Number.isFinite(Number(v))?Number(v):d;
-/** Clamps widget dimensions and position to the viewport using profile min/default sizes; narrow viewports use the full available width. */
+/** Clamps widget dimensions and position to the viewport using profile min/default sizes; narrow viewports use the full width inside a wider margin and at most 80% of the height, so the page stays visible around it. */
 export function clampGeometry(value,profile={},viewport={width:innerWidth,height:innerHeight}){
- const cfg=profile.window||{}, margin=8, maxW=Math.max(1,viewport.width-margin*2),maxH=Math.max(1,viewport.height-margin*2);
  const narrow=viewport.width<480;
+ const cfg=profile.window||{}, margin=narrow?16:8, maxW=Math.max(1,viewport.width-margin*2),maxH=Math.max(1,narrow?Math.round(viewport.height*0.8):viewport.height-margin*2);
  const width=narrow?maxW:Math.min(maxW,Math.max(Math.min(maxW,finite(cfg.min_width,300)),finite(value.width,finite(cfg.width,440))));
  const height=Math.min(maxH,Math.max(Math.min(maxH,finite(cfg.min_height,320)),finite(value.height,finite(cfg.height,620))));
  return {width,height,x:narrow?margin:Math.max(margin,Math.min(viewport.width-width-margin,finite(value.x,viewport.width-width-20))),y:Math.max(margin,Math.min(viewport.height-height-margin,finite(value.y,viewport.height-height-20)))};
