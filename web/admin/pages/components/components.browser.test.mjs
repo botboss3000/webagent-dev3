@@ -200,7 +200,14 @@ test('the Components page opens each category as its own subpage', async () => {
         blur.value = '16';
         blur.dispatchEvent(new Event('input', { bubbles: true }));
         const after = read();
+        // A choice lever opens its list inline; a pick closes it and shows in the JSON.
+        const border = play.querySelector('[data-lever="border"]');
+        border.click();
+        const inline = play.querySelectorAll('.cpp-inline-list [data-choice]').length;
+        play.querySelector('.cpp-inline-list [data-choice="strong"]').click();
+        const choice = { inline, open: Boolean(play.querySelector('.cpp-inline-list')), shown: border.value, json: read().json.includes('"border": "strong"') };
         return {
+          choice,
           first: card === document.querySelector('.spl-detail-body .gallery-card'),
           pills: [...groups[0].querySelectorAll('.g-surface-pill')].map((pill) => pill.textContent),
           rows: rows.map(name),
@@ -222,6 +229,7 @@ test('the Components page opens each category as its own subpage', async () => {
       assert.equal(surface.header, '22px', 'a header control circle is half the 44px stage control size');
       assert.match(surface.glass, /blur\(8px\)/, 'the glass recipe blurs what is behind it');
       assert.equal(surface.before.controls, 8, 'the playground exposes eight levers');
+      assert.deepEqual(surface.choice, { inline: 4, open: false, shown: 'strong', json: true }, 'a choice lever picks from its inline list');
       assert.equal(surface.before.playShapes, 3, 'the playground previews the three shapes');
       assert.match(surface.before.blur, /blur\(8px\)/, 'the playground starts from the glass blur');
       assert.match(surface.after.blur, /blur\(16px\)/, 'moving the blur lever repaints the preview');

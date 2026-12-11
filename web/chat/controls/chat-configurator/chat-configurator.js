@@ -14,7 +14,7 @@ import { icon } from '../../../components/icon/icon.js';
 import { startAgentChat } from '../../../components/agent-chat/agent-chat.js';
 import { api } from '../../../shell/api.js';
 import { loadSessionConfig } from '../../session/session-config.js';
-import { optionRow } from '../chat-options/panel.js';
+import { optionList, optionRow } from '../chat-options/panel.js';
 
 const CSS = new URL('./chat-configurator.css', import.meta.url).href;
 
@@ -165,8 +165,31 @@ function configuratorView(context, { agentId, doc: firstDoc, saveToJson }) {
   const savedLevers = () => specLevers(chosen()[0]?.saved(common(chosen()[0]), ids(chosen()[0])));
   const paintTicked = () => Promise.all(chosen().map((choice) => painter.paint(items(choice), levers.spec(), styles())));
 
+  // A choice lever drills into its list inside this view, under a Back to the configurator; a pick
+  // comes back with the draft applied.
+  const chooser = ({ title, choices, pick }) => {
+    const parts = [...panel.element.children];
+    const back = () => panel.element.replaceChildren(...parts);
+    const head = document.createElement('div');
+    head.className = 'chat-options-head';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'chat-options-back';
+    button.setAttribute('aria-label', 'Back');
+    button.innerHTML = icon('chevron', 16);
+    button.addEventListener('click', back);
+    const name = document.createElement('span');
+    name.textContent = title;
+    head.append(button, name);
+    const list = optionList(choices, (choice) => { back(); pick(choice.id); });
+    list.classList.add('chat-configurator-choices');
+    panel.element.replaceChildren(head, list);
+    list.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+  };
+
   const levers = createSurfaceLevers({
     styles: styles() || {},
+    chooser,
     state: savedLevers(),
     onChange: () => {
       draft = true;

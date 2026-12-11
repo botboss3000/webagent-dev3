@@ -282,7 +282,10 @@ chips keep their own look; an agent sets it in its overlay as
 `web/components/control-popover-panel/` is the shell a control's popover view is built in: a
 pinned head, a scrolling body and a pinned footer inside the popover's height cap, plus the
 surface levers (recipe, fill, fill alpha, blur, saturate, border, elevation, highlight) and a
-footer action row (an optional checkbox line above Reset and Save). The Context view of Chat
+footer action row (an optional checkbox line above Reset and Save). Choice levers (recipe, fill, border,
+elevation, highlight) are rows showing the current value with a chevron, not native selects: in
+the chat configurator a row drills into an option list inside the view (Back returns to the
+levers), and on the Components page the list opens inline under the row. The Context view of Chat
 options and the Components page's surface playground use it; other control panels may move
 onto it as they are touched.
 

@@ -70,15 +70,25 @@ try {
       const box = (id) => host.querySelector(`[data-target="${id}"]`);
       const lever = (name, value) => {
         const input = host.querySelector(`[data-lever="${name}"]`);
-        input.value = value;
-        input.dispatchEvent(new Event(input.type === 'range' ? 'input' : 'change', { bubbles: true }));
+        if (input.type === 'range') {
+          input.value = value;
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          return;
+        }
+        // A choice row drills into its list; a pick returns to the levers.
+        input.click();
+        host.querySelector(`.chat-configurator-choices [data-choice="${value}"]`).click();
       };
       const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
-      const out = { label: row.textContent, lastLocked: box('composer').disabled, saveToJson: Boolean(host.querySelector('.cpp-actions .cpp-option')) };
+      host.querySelector('[data-lever="border"]').click();
+      const drilled = { list: host.querySelectorAll('.chat-configurator-choices [data-choice]').length, levers: Boolean(host.querySelector('.cpp-levers')) };
+      host.querySelector('.chat-options-back').click();
+      const out = { drilled, backToLevers: Boolean(host.querySelector('.cpp-levers [data-lever="border"]')), label: row.textContent, lastLocked: box('composer').disabled, saveToJson: Boolean(host.querySelector('.cpp-actions .cpp-option')) };
       box('controls').checked = true;
       box('controls').dispatchEvent(new Event('change'));
       lever('border', 'strong');
       await settle();
+      out.borderShown = host.querySelector('[data-lever="border"]').value;
       out.draft = { composer: composer.dataset.surface, send: send.dataset.surface, padding: composer.style.padding };
       host.querySelector('.cpp-reset').click();
       await settle();
@@ -111,9 +121,12 @@ try {
       return out;
     });
     assert.equal(result.label.includes('Chat configurator'), true);
+    assert.deepEqual(result.drilled, { list: 4, levers: false }, 'a choice row drills into its list');
+    assert.ok(result.backToLevers, 'Back returns to the levers');
     assert.equal(result.lastLocked, true, 'the only ticked target cannot be unticked');
     assert.equal(result.saveToJson, admin, 'Save to JSON shows for administrators only');
     assert.ok(result.draft.composer && result.draft.send, 'both ticked targets are painted');
+    assert.equal(result.borderShown, 'strong', 'the row shows the picked value');
     assert.equal(result.draft.padding, '4px', 'the chat\'s own padding survives the paint');
     assert.deepEqual(result.reset, { style: 'padding: 4px', surface: null }, 'Reset puts the chat back');
     assert.match(result.conflict, /changed somewhere else/);
