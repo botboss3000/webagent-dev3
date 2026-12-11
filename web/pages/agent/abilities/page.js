@@ -500,6 +500,10 @@ export async function renderAbilities(host, request, options) {
     const rowInfo = new Map();
     let current = null;
     const bodies = new Map();
+    // Built ability pages wait here between visits. The list holder shows only the
+    // ability rows, so a page parked anywhere else would render inline in the list.
+    const parked = node('div', 'ab-parked');
+    parked.hidden = true;
     const searchIndex = node('div', 'ab-search-index');
     searchIndex.style.display = 'none';
     const openFromSearch = (ability) => (event) => {
@@ -559,21 +563,19 @@ export async function renderAbilities(host, request, options) {
       buildAbilityBody(pageHost, ability);
       paintTokenFigures(pageHost);
       bodies.set(ability.id, pageHost);
-      // Kept in the hidden group body so the page can be pushed back after a search result opens it.
-      holder.append(pageHost);
+      parked.append(pageHost);
       return pageHost;
     };
     const openAbility = (ability, claim = true) => {
       if (current) register.pop();
       const pageHost = bodyFor(ability);
-      if (!pageHost.isConnected) holder.append(pageHost);
       const entry = {element: pageHost, abilityId: ability.id};
       // A restored page claims nothing, so a reload never adds a history entry.
       const pushed = register.push({title: ability.name, body: pageHost, claim, anyWidth: true, onPop: () => {
         if (current === entry) { current = null; scopeChart(groupId, null); }
         if (expandedAbility === ability.id) expandedAbility = null;
-        // Keep the built page in the group body so it can be opened again.
-        if (!pageHost.isConnected) holder.append(pageHost);
+        // Keep the built page so it can be opened again.
+        if (!pageHost.isConnected) parked.append(pageHost);
         holder.querySelector('.spl-row[data-register-link="' + ability.id + '"]')?.focus({preventScroll: true});
       }});
       if (pushed) { current = entry; scopeChart(groupId, ability.id); }
@@ -615,8 +617,6 @@ export async function renderAbilities(host, request, options) {
       rowInfo.set(ability.id, {name: ability.name, incomplete, status,
         search: [ability.name, ability.description, ability.skill_summary].filter(Boolean).join(' ')});
       abilityPages.set(ability.id, {groupId, open: claim => openAbility(ability, claim)});
-      // Build now so page search can find this ability's tool/skill rows by content.
-      bodyFor(ability);
       // Lightweight searchable rows (results open the real config page on click).
       indexAbility(ability);
     }
@@ -636,7 +636,7 @@ export async function renderAbilities(host, request, options) {
       button.title = [info.name, info.status].filter(Boolean).join(' · ');
     }
     // Hidden index rows give page search actual config rows (tool/skill) to show as results.
-    holder.append(searchIndex);
+    holder.append(searchIndex, parked);
   }
   let promptsSection = null;
   if (prompts) {
