@@ -195,9 +195,11 @@ function loadFlagCatalog(request) {
   return flagCatalog;
 }
 
-/* The session an old /app link asked for (shell/legacy-url.js), taken once by the first chat:
-   an invitation is redeemed into its session, a session id is opened. Null keeps Main Chat. */
-async function requestedSession() {
+/* The session an app load opens: the one an old /app link asked for (shell/legacy-url.js), taken
+   once by the first chat (an invitation is redeemed into its session, a session id is opened),
+   else, when `newest` is set, the caller's most recently active session of any agent; a pin or
+   Main Chat gives no priority. Null keeps the agent's Main Chat. */
+async function requestedSession(newest = false) {
   const invite = window.__webagentInvite;
   const id = window.__webagentOpenSession;
   window.__webagentInvite = window.__webagentOpenSession = null;
@@ -220,7 +222,15 @@ async function requestedSession() {
   } catch (error) {
     console.warn('chat: the linked session could not open', error);
   }
-  return null;
+  if (!newest) return null;
+  try {
+    const listing = await api('/sessions?status=active');
+    const sessions = Array.isArray(listing) ? listing : listing.sessions || [];
+    return sessions.reduce((best, item) => ((item.last_active_at || 0) > (best?.last_active_at || 0) ? item : best), null);
+  } catch (error) {
+    console.warn('chat: the session list could not be read', error);
+    return null;
+  }
 }
 
 /**
@@ -411,9 +421,10 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   }, { signal });
   if (!transport) watchConfig(host, { mount, agent, configAgent, profile, signal, transport, current: () => row || (host.dataset.session ? { id: host.dataset.session } : null) });
   if (opening) void attach(opening);
-  else if (transport?.connect !== false && !skipOpenSession) void requestedSession().then((session) => {
+  else if (transport?.connect !== false && !skipOpenSession) void requestedSession(!transport).then((session) => {
     if (session?.agent_id && session.agent_id !== agentId) {
-      void mountChat(host, mount, session.agent_id, transport, session, agentMeta);
+      // Another agent's session: that agent's own name and avatar are read for its chat.
+      void mountChat(host, mount, session.agent_id, transport, session);
     } else {
       attach(session);
     }
