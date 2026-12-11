@@ -81,9 +81,14 @@ class RerunAndPauseTests(unittest.TestCase):
     def test_unparseable_or_other_lane_failure_keeps_failing(self):
         ui, _, job, _ = unit([RuntimeError("fixed command failed: killed")])
         with self.assertRaisesRegex(RuntimeError, "killed"): ui.frontend_tests(job, Path("/x"), EVIDENCE, 1, "rev")
-        ui, _, job, _ = unit([failure(A), failure(A)], operation="ui_deploy")
+        ui, _, job, _ = unit([failure(A), failure(A)], operation="plugin_deploy")
         with self.assertRaises(RuntimeError): ui.frontend_tests(job, Path("/x"), EVIDENCE, 1, "rev")
         self.assertNotIn("ui_test_failure", job)
+
+    def test_ui_only_release_pauses_too(self):
+        ui, _, job, _ = unit([failure(A), failure(A)], operation="ui_deploy")
+        self.assertIsNone(ui.frontend_tests(job, Path("/x"), EVIDENCE, 1, "rev"))
+        self.assertEqual(job["phase"], "awaiting_ui_test_decision")
 
     def test_bound_override_skips_only_accepted_files(self):
         ui, broker, job, _ = unit([{"status": "passed"}])
@@ -145,6 +150,40 @@ class OperatorAcceptTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "stale"): self.accept([A, B])
         self.assertEqual((self.job["status"], self.job.get("ui_test_override")), ("needs_decision", None))
 
+
+
+class AgentAcceptTests(unittest.TestCase):
+    """The job's own agent accepts only failing tests whose folder its change left alone."""
+    tearDown = OperatorAcceptTests.tearDown
+
+    def setUp(self):
+        OperatorAcceptTests.setUp(self)
+        self.job.update(user_id="admin", workspace="w", changed_paths=["v3/ui/settings/page.js"])
+        self.agent = {"user_id": "admin", "session_id": "w", "lease_until": time.time() + 60, "access_fingerprint": "f" * 64}
+
+    def agent_accept(self, files):
+        return self.broker.unified_build({"id": "x", "name": "build_work", "workspace": "w", "trusted": self.agent},
+                                         {"action": "accept_ui_failure", "job_id": self.job["job_id"], "paths": files,
+                                          "reason": "edge swipe flake, unrelated to settings"})
+
+    def test_unrelated_failure_resumes_and_records_the_agent(self):
+        with patch.object(self.broker, "_owned", return_value=True), patch.object(self.broker, "_start_next"):
+            self.agent_accept([A.removeprefix("v3/"), B])
+        override = self.job["ui_test_override"]
+        self.assertEqual((override["by"], override["self_accepted"], self.job["status"]), ("admin", True, "queued"))
+
+    def test_failure_in_a_touched_folder_needs_the_operator(self):
+        self.job["changed_paths"] = ["v3/ui/chat/composer.css"]
+        with patch.object(self.broker, "_owned", return_value=True), patch.object(self.broker, "_start_next"):
+            with self.assertRaisesRegex(PermissionError, "ui/chat/"): self.agent_accept([A, B])
+        self.assertEqual(self.job["status"], "needs_decision")
+
+    def test_paused_view_names_the_call_and_frequent_failures(self):
+        self.job["ui_test_failure"]["history"] = {"jobs": 10, "files": {A: {"passed": 6, "failed": 4}, B: {"passed": 9, "failed": 1}}}
+        step = self.broker._view(self.job)["next_step"]
+        self.assertIn("accept_ui_failure with job_id " + self.job["job_id"], step)
+        self.assertIn(A.removeprefix("v3/") + " failed in 4 of the last 10 releases", step)
+        self.assertNotIn(B.removeprefix("v3/") + " failed in", step)
 
 
 class MarkNotInstalledTests(unittest.TestCase):

@@ -85,7 +85,8 @@
           "dependency_cache_status",
           "retry_verified_failed_release",
           "retry_packaging_release",
-          "ui_waivers"
+          "ui_waivers",
+          "accept_ui_failure"
         ]
       },
       "archived": {
@@ -387,7 +388,8 @@
       "ui_waivers": "ui_waivers takes your broker_id (omit it to use your current task; it must be an open task, suspended is fine) and ui_waivers, nothing else. It records known failing tests unrelated to your change. Waived tests still run in check=ui_test and in the release; a run whose only failures are exactly those tests reports passed_with_waivers with each waiver's outcome, and any other failure still fails. If it is refused: an 'unexpected' field means remove that field; 'Open isolated task required' means the broker_id names no open task of yours (check status); a test-ID or reason error names the rule to fix. Set waivers before check=ui_test or finish, and report every waiver you set.",
       "take_over": "take_over takes task_id (and reason as administrator, or when taking over another session's task). It reclaims a settled task for the caller at any time (no stall wait; a reply warning names a session active in the last two minutes): preserves draft, claims, revision and epoch, renews heartbeat, reconciles the task base against current source, and reports any promotion conflict before check/finish. No task_key or epoch guessing. Refused when jobs are active or have unreconciled live effects.",
       "recover": "recover renews heartbeat for your own task when you already know the current revision/epoch; for orphaned-task recovery with no guessed fields use take_over.",
-      "takeover": "takeover is advanced administrator transfer to a specific prepared destination task. For normal orphan recovery use take_over."
+      "takeover": "takeover is advanced administrator transfer to a specific prepared destination task. For normal orphan recovery use take_over.",
+      "accept_ui_failure": "accept_ui_failure takes job_id (the paused release), paths (exactly the failing UI test files the pause named) and reason (10-300 characters, why the failure is unrelated). Use it only when the release paused with phase awaiting_ui_test_decision and your change touched no file in a failing test's folder; otherwise it is refused, so fix the test or cancel. The release resumes; follow it with wait."
     }
   },
   "match": {

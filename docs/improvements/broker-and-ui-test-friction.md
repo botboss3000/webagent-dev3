@@ -121,7 +121,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 8. Full test runs hit the build time limit without naming a test
 
-- **Status:** open
+- **Status:** done: the timeout error names the stage and the last test reported (`fixed build task timeout after Ns; stage …; last test reported: …`)
 - **Category:** flaky / build
 - **Symptom:** session "Mobile Swipe Navigation and URLs", 2026-12-07: full `check
   test` jobs `33f902af` (task `token-waste-friction`) and `4d201323` (the Task Progress
@@ -232,7 +232,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 15. Full UI checks can fail on an unrelated fixture timeout
 
-- **Status:** open
+- **Status:** done (2026-12-10): twice-failed UI fixtures pause a `build_deploy` or `ui_deploy` before deployment; the pause notice names the files, and the job's agent can accept an unrelated one (see item 24)
 - **Category:** flaky UI test / verification
 - **Symptom:** During composer fade task `composer-scroll-top-fade`, full UI check
   `fe36fe54-79e9-46c3-a649-87b2deff872f` reported 53 passes and one timeout at
@@ -453,7 +453,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 24. Known unrelated test failures must be waived again for every task
 
-- **Status:** open
+- **Status:** done (2026-12-10): instead of a fixed known-failures list, a paused release lets its own agent `accept_ui_failure` for failing test files whose folder the change did not touch (others need the operator); the notice flags files that failed in 2+ recent releases so they are reported and fixed
 - **Category:** workflow friction, token waste
 - **Symptom:** the same failing test (`shell-edge-swipe-test`) had to be waived and
   re-approved by the user on four tasks in one session. Each time cost a failed release or
@@ -522,7 +522,7 @@ Found 2026-12-06 in session "First User Bubble Positioning" (broker task
 
 ## 27. `build_work note` takes different argument names from every other action
 
-- **Status:** partly done: the board-note notice now names `task_id`, `target_task_id` and `reason`; `note` still refuses `broker_id` and `notes`
+- **Status:** done: `note` accepts `broker_id` and `notes`/`text`/`message` as well as `task_id` and `reason`, and the board-note notice names the full call
 - **Category:** workflow friction, misleading results
 - **Symptom:** an agent answering a board note with the arguments other actions take
   (`broker_id` to name its own task, `notes` for the text) is refused. Only `task_id`,

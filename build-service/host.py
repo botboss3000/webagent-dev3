@@ -1736,6 +1736,18 @@ def ui_test_advice(jobs, task_id, digest, changed):
     return ("No full ui_test check passed on this task's current inputs, so the release runs the UI tests first; "
             "a UI failure then fails the release. Next time run check ui_test before finish.")
 
+def ui_decision_next(job):
+    """The next step for a release paused on twice-failed UI fixtures, naming files that fail often."""
+    failure=job["ui_test_failure"];history=failure.get("history")or{}
+    files=[f.removeprefix("v3/")for f in failure["files"]]
+    often=["%s failed in %d of the last %d releases"%(f.removeprefix("v3/"),c["failed"],history.get("jobs",0))
+           for f,c in(history.get("files")or{}).items()if c.get("failed",0)>=2]
+    return ("UI tests failed twice before any deployment: "+", ".join(files)+". "
+            +("Frequent failure: "+"; ".join(often)+"; say so in your report so it gets fixed. "if often else"")
+            +"If the failure is unrelated to your change and you changed no file in that test's folder, call build_work "
+            "action=accept_ui_failure with job_id "+job["job_id"]+", paths (exactly these files) and reason; the release "
+            "resumes, then follow it with action=wait. Otherwise cancel the job, reopen the task, fix it and finish again.")
+
 class Runner:
     """Own fixed host recipes, confined snapshots, measured execution and verified publication effects."""
     def __init__(self, source=SOURCE, snapshot_helper=None, snapshot_socket=None):
@@ -5418,8 +5430,11 @@ class Broker:
                              "status passed_with_waivers with each waiver's outcome; any other failure still fails. "
                              "Releases always run every selected fixture.")}
 
-    def _accept_ui_failure(self, args, trusted, workspace):
-        """Operator judgement passes only the exact twice-failed UI fixtures of one paused pre-effect build_deploy."""
+    def _accept_ui_failure(self, args, trusted, workspace, agent=False):
+        """Pass only the exact twice-failed UI fixtures of one paused pre-effect release.
+
+        The local operator may accept any of them; the job's own agent (agent=True) only test files
+        whose folder its change did not touch, since a change there may be what broke them."""
         files, reason = args["accept_ui_failure"], args["reason"]
         if not isinstance(files, list) or not files or not all(isinstance(f, str) for f in files) or len(set(files)) != len(files):
             raise ValueError("Exact failing UI test files required")
@@ -5430,7 +5445,7 @@ class Broker:
         with self.lock:
             job = self.jobs.get(args["job_id"]) if isinstance(args["job_id"], str) else None
             failure = (job or {}).get("ui_test_failure")
-            if (not job or job.get("operation") != "build_deploy" or job.get("status") != "needs_decision"
+            if (not job or job.get("operation") not in ("build_deploy", "ui_deploy") or job.get("status") != "needs_decision"
                     or job.get("phase") != "awaiting_ui_test_decision" or not failure or job.get("effects_started")):
                 raise ValueError("Job is not paused on a UI test decision")
             if not self._owned(job, trusted, workspace) or job.get("revoked") or job.get("access_fingerprint") != fingerprint:
@@ -5439,12 +5454,19 @@ class Broker:
                 raise ValueError("UI test failure record is stale")
             if sorted(files) != sorted(failure["files"]):
                 raise ValueError("Accepted files must exactly equal the failing files: " + ", ".join(failure["files"]))
-            job["ui_test_override"] = {"files": sorted(files), "reason": reason, "accepted_at": time.time(), "by": scheduler_module.LOCAL_OPERATOR,
+            if agent:
+                changed = [p.removeprefix("v3/") for p in job.get("changed_paths", ())]
+                for name in (f.removeprefix("v3/") for f in files):
+                    folder = name.rpartition("/")[0] + "/"
+                    if any(p == name or (p.startswith(folder) and "/" not in p[len(folder):]) for p in changed):
+                        raise PermissionError("Your change touched " + folder + ", the folder of " + name
+                                              + "; fix the failure, or ask the operator to accept it")
+            job["ui_test_override"] = {"files": sorted(files), "reason": reason, "accepted_at": time.time(), "by": trusted["user_id"] if agent else scheduler_module.LOCAL_OPERATOR, "self_accepted": agent,
                                        "inputs_sha256": job["inputs_sha256"], "history": self.ui_publication.history(sorted(files))}
             # Same durable requeue as a synchronization "proceed": the candidate is rebased onto the live
             # base, so any changed input yields a new inputs_sha256 and the override no longer applies.
             job.update(status="queued", phase="waiting", lease_until=deadline, sync_resume=True,
-                       reason="Operator accepted the UI test failure; resuming publication")
+                       reason=("Agent" if agent else "Operator") + " accepted the UI test failure; resuming publication")
             self._save(job)
             self._start_next()
             return {"job_id": job["job_id"], "status": job["status"], "ui_test_override": job["ui_test_override"]}
@@ -5593,6 +5615,8 @@ class Broker:
         task = next((i for i in getattr(self, "work", {}).values() if i.get("job_id") == job["job_id"]), None)
         if task is not None and self.scheduler.failed_release(task):
             view["next_step"] = failed_release_reopen(self.scheduler.store, task)
+        elif job.get("phase") == "awaiting_ui_test_decision" and job.get("status") == "needs_decision" and job.get("ui_test_failure"):
+            view["next_step"] = ui_decision_next(job)
         preflight = self._queue_preflight(job, administrator) if log_cursor is None else None
         if preflight is not None:
             view["queue_preflight"] = preflight
@@ -6800,6 +6824,13 @@ class Broker:
         if action=="rebuild_checkout":return self._rebuild_checkout_session(args,request["trusted"],request["workspace"])
         if action=="successor_task":return self.successor_task(request,args)
         if action=="ui_waivers":return self.set_ui_waivers(args,request["trusted"],request["workspace"])
+        if action=="accept_ui_failure":
+            if set(args)-{"action","job_id","paths","reason","broker_id","task_id","request_id"}:
+                raise ValueError("accept_ui_failure takes job_id, paths (exactly the failing UI test files) and reason")
+            # Notices print the files without the archive's v3/ prefix; accept either spelling.
+            paths=[p if not isinstance(p,str) or p.startswith("v3/") else "v3/"+p for p in args.get("paths") or []]
+            return self._accept_ui_failure({"job_id":args.get("job_id"),"accept_ui_failure":paths,"reason":args.get("reason")},
+                                           request["trusted"],request["workspace"],agent=True)
         if action=="release_claims":return self.release_claims(request,args)
         if action=="maintenance":
             # Administrators drain or resume the broker like the local operator; mode is status, drain or resume.

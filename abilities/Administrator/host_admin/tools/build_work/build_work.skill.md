@@ -27,6 +27,7 @@ is what each action takes besides `broker_id`.
 | `rebuild_checkout` | `request_id`, `expected_sync_digest` (preflight's `checkout_drift.digest`, not its task `synchronization` digest) |
 | `wait` | `job_id`, or none to follow your queued claim request (after any refused edit, check or finish) |
 | `cancel` | `job_id` |
+| `accept_ui_failure` | `job_id`, `paths` (exactly the failing UI test files), `reason`; only for a release paused on UI tests |
 | `receipt` | `request_id` |
 | `reopen` | `expected_revision`, `expected_epoch`, `request_id` (all from status), nothing else |
 | `reserve` | `paths`, `expected_revision`, `expected_epoch` (from `reservations`) (a Cargo.toml edit may add only crates already pinned in Cargo.lock; new crates are refused at edit time) |
@@ -111,6 +112,11 @@ on the same unchanged input digest (from a fresh review, list or read):
    The test still runs; only a failure of exactly that test passes, as
    `PASSED WITH WAIVERS` (never a plain pass). Name each waiver in your report. Use
    `ui_tests` only to retry one fixture or test quickly: it is a partial run, not the gate.
+   If UI tests fail twice during a release, it pauses before deploying (phase
+   `awaiting_ui_test_decision`) and its notice names the files and any that fail often.
+   When you changed no file in a failing test's folder and the failure is unrelated,
+   `accept_ui_failure` lets the release continue; otherwise cancel, reopen and fix. Name
+   each accepted file and any frequent failure in your report.
 
 Which UI tests run: the broker follows imports, `src`/`href` and CSS `url()`
 references under `web/` and `ui/`. A changed file affects itself and every file that

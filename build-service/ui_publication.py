@@ -279,7 +279,7 @@ class UIPublication:
         finally:shutil.rmtree(folder,ignore_errors=True)
 
     def frontend_tests(self,job,destination,evidence,attempt,revision):
-        """Run selected fixtures; rerun only failing files once, then pause a build_deploy for operator judgement.
+        """Run selected fixtures; rerun only failing files once, then pause a build_deploy or ui_deploy for a decision.
 
         Returns None after a durable needs_decision pause. No lock is held here and no effect has started.
         """
@@ -301,14 +301,14 @@ class UIPublication:
                 rerun=run(job["job_id"],destination,{**evidence,"tests":files})
             except RuntimeError as again:
                 failed=failing_fixtures(str(again),files)
-                if failed is None or job.get("operation")!="build_deploy":raise
+                if failed is None or job.get("operation")not in {"build_deploy","ui_deploy"}:raise
                 with self.broker.lock:
                     job.pop("ui_test_override",None)
                     job["ui_test_failure"]={"files":failed,"attempts":2,"output_tail":self.scrub(str(again))[-4000:],"at":time.time(),"inputs_sha256":job["inputs_sha256"],"history":self.history(failed)}
                     job.setdefault("ui_verification_history",[]).append({"attempt":attempt,"base_release_id":revision,"rerun":True,"files":files,"result":{"status":"failed","tests":failed}})
                     job.update(status="needs_decision",phase="awaiting_ui_test_decision",
                         reason="UI tests failed twice: "+", ".join(failed)+"; "+(next((l.strip()[:200]+"; " for l in str(again).splitlines() if l.strip().startswith("\u2716")),""))
-                        +"no deployment effects started; fix them or an operator may accept exactly these files with a reason")
+                        +"no deployment effects started; fix them, or accept exactly these files with a reason when they are unrelated (build_work accept_ui_failure)")
                     self.broker._save(job)
                 return None
             with self.broker.lock:
