@@ -80,12 +80,12 @@
       gap: 4px;
       padding: 2px 10px;
       min-height: var(--chat-tabs-size, 26px);
-      border-radius: 14px;
-      background: var(--chat-pill-bg, color-mix(in oklab, var(--bg-elev) 82%, transparent));
+      border-radius: var(--ap-misc-radius, 14px);
+      background: var(--ap-misc-fill, var(--chat-pill-bg, color-mix(in oklab, var(--bg-elev) 82%, transparent)));
       /* Match the chat composer’s visible pill border on each individual tab. */
-      border: var(--border-width) solid color-mix(in oklab, var(--fg-1) 22%, transparent);
-      backdrop-filter: blur(12px) saturate(140%);
-      -webkit-backdrop-filter: blur(12px) saturate(140%);
+      border: var(--border-width) solid var(--ap-misc-border, color-mix(in oklab, var(--fg-1) 22%, transparent));
+      backdrop-filter: var(--ap-misc-backdrop, blur(12px) saturate(140%));
+      -webkit-backdrop-filter: var(--ap-misc-backdrop, blur(12px) saturate(140%));
       color: var(--fg-2);
       font: inherit;
       font-size: var(--chat-tabs-font-size, 12px);
@@ -123,10 +123,10 @@
 /* Every chip panel and menu: its corners match the 14px radius of the chips that open it. */
 .sub-chip-menu {
   position: fixed;
-  background: var(--bg-elev);
-  border: var(--border-width) solid var(--border);
-  border-radius: 14px;
-  box-shadow: 0 6px 16px rgba(var(--shadow-rgb), 0.4);
+  background: var(--ap-misc-fill, var(--bg-elev));
+  border: var(--border-width) solid var(--ap-misc-border, var(--border));
+  border-radius: var(--ap-misc-radius, 14px);
+  box-shadow: var(--ap-misc-shadow, 0 6px 16px rgba(var(--shadow-rgb), 0.4));
   z-index: 2000;
   min-width: 150px;
   padding: 4px;
@@ -151,7 +151,7 @@ body.light-mode .sub-chip-menu {
 .spawn-prompt {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   width: 100%; min-height: 32px; margin: 0 0 4px; padding: 4px 8px; border: var(--border-width) solid transparent;
-  border-radius: 8px; background: none; color: var(--fg-1); font: inherit; font-size: calc(13px * var(--font-scale, 1)); text-align: left;
+  border-radius: var(--ap-radius-inner, 8px); background: none; color: var(--fg-1); font: inherit; font-size: calc(13px * var(--font-scale, 1)); text-align: left;
   overflow-wrap: anywhere; cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
 .spawn-prompt:hover { border-color: var(--border); text-decoration: underline; }

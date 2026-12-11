@@ -425,6 +425,14 @@ The mount repaints a changed look by mounting again for the same session, not by
 hash below: a mount whose rows, controls or styles are unchanged is not told apart from one that
 changed. A draft being typed postpones that remount until the next time the tab is shown.
 
+Appearance variables (grouped redesign, in progress): chat stylesheets outside the
+`[data-surface]` path read their panel paint from `--ap-misc-fill`, `--ap-misc-border`,
+`--ap-misc-shadow`, `--ap-misc-backdrop`, `--ap-misc-radius`, `--ap-radius-inner` and
+`--ap-composer-radius`, each with today's value as the fallback. Nothing sets them yet, so the
+look is unchanged; the grouped `appearance.json` resolver will set them per group. Done so far:
+composer, header, chips band, transcript cards and notices (task 1a); popovers, panels and the
+widget follow.
+
 Not built:
 
 - the free-form editor on the agent's page: one row per component with the inherited value beside

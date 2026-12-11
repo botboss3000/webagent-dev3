@@ -29,7 +29,7 @@
 /* Background updates, run notices and system lines: quiet rows, not bubbles. */
 .chat-transcript-status { margin: 24px var(--bubble-pad); color: var(--fg-2); font-size: calc(13px * var(--font-scale, 1)); text-align: center; }
 .notice-row { display: flex; flex-direction: column; gap: 2px; padding-inline: var(--bubble-pad); color: var(--fg-2); font-size: calc(13px * var(--font-scale, 1)); }
-.notice-card { margin: 0 var(--bubble-pad); padding: 10px 12px; border-radius: 14px; background: var(--bg-tint); color: var(--fg-1); font-size: calc(13px * var(--font-scale, 1)); }
+.notice-card { margin: 0 var(--bubble-pad); padding: 10px 12px; border-radius: var(--ap-misc-radius, 14px); background: var(--ap-misc-fill, var(--bg-tint)); color: var(--fg-1); font-size: calc(13px * var(--font-scale, 1)); }
 .notice-card strong { display: block; margin-bottom: 2px; }
 .notice-label { display: block; margin: 0 var(--bubble-pad) 2px; color: var(--fg-2); font-size: calc(12px * var(--font-scale, 1)); }
 /* Admission review status under a message; a message the agent never received is a prominent notice. */

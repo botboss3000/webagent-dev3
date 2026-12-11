@@ -48,11 +48,11 @@
     gap: 6px;
     margin: 0;
     padding: 5px 16px;
-    border-radius: 14px;
-    background: var(--chat-pill-bg, color-mix(in oklab, var(--bg-elev) 82%, transparent));
-    border: var(--border-width) solid color-mix(in oklab, currentColor 12%, transparent);
-    -webkit-backdrop-filter: blur(12px) saturate(140%);
-            backdrop-filter: blur(12px) saturate(140%);
+    border-radius: var(--ap-misc-radius, 14px);
+    background: var(--ap-misc-fill, var(--chat-pill-bg, color-mix(in oklab, var(--bg-elev) 82%, transparent)));
+    border: var(--border-width) solid var(--ap-misc-border, color-mix(in oklab, currentColor 12%, transparent));
+    -webkit-backdrop-filter: var(--ap-misc-backdrop, blur(12px) saturate(140%));
+            backdrop-filter: var(--ap-misc-backdrop, blur(12px) saturate(140%));
     color: inherit;
     font: inherit;
     font-size: 13px;
@@ -108,14 +108,14 @@
 }
 .chat-activity-panel {
     pointer-events: auto; width: 100%; box-sizing: border-box;
-    max-height: 240px; overflow-y: auto; padding: 4px; border-radius: 11px;
+    max-height: 240px; overflow-y: auto; padding: 4px; border-radius: var(--ap-misc-radius, 11px);
     /* Cap the gesture at the panel's edge — don't chain the swipe into the
        chat transcript scroller when the panel hits top/bottom. */
     overscroll-behavior: contain;
-    background: color-mix(in oklab, var(--bg-elev) 96%, transparent);
-    border: var(--border-width) solid var(--border);
-    -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
-    box-shadow: 0 8px 24px -12px rgba(var(--shadow-rgb), 0.35);
+    background: var(--ap-misc-fill, color-mix(in oklab, var(--bg-elev) 96%, transparent));
+    border: var(--border-width) solid var(--ap-misc-border, var(--border));
+    -webkit-backdrop-filter: var(--ap-misc-backdrop, blur(8px)); backdrop-filter: var(--ap-misc-backdrop, blur(8px));
+    box-shadow: var(--ap-misc-shadow, 0 8px 24px -12px rgba(var(--shadow-rgb), 0.35));
     display: flex; flex-direction: column; gap: 2px;
   }
 .chat-activity-panel[hidden] { display: none; }

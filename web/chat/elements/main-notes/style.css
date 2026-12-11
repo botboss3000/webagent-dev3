@@ -25,7 +25,7 @@
 .main-notes-notice { margin: 0 0 6px; }
 .main-notes-notice:empty { display: none; }
 .main-notes-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 2px; }
-.main-notes-card .ac-btn { border: var(--border-width) solid var(--border); border-radius: var(--r-sm, 6px); padding: 5px 9px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.main-notes-card .ac-btn { border: var(--border-width) solid var(--ap-misc-border, var(--border)); border-radius: var(--ap-radius-inner, var(--r-sm, 6px)); padding: 5px 9px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .main-notes-card .ac-btn:disabled { opacity: .55; cursor: default; }
 .main-notes-card a.ac-btn { display: inline-flex; align-items: center; text-decoration: none; }
 .main-notes-entry { padding-block: 2px; }

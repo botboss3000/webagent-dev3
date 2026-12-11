@@ -15,14 +15,14 @@
 
 .bubble-more-popover .bubble-more { display: flex; flex-direction: column; padding: 4px; }
 .bubble-more-title { padding: 6px 10px 4px; font-size: 12px; font-weight: 600; color: var(--fg-3); }
-.bubble-more-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--fg-1); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.bubble-more-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: var(--ap-radius-inner, 8px); background: transparent; color: var(--fg-1); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .bubble-more-row:hover:not(:disabled) { background: var(--bg-tint); }
 .bubble-more-row:disabled { cursor: default; opacity: 1; }
 .bubble-more-label { display: inline-flex; align-items: center; gap: 6px; }
 .bubble-more-value { font-size: 11px; color: var(--fg-3); }
 
 /* Full view and the undo confirmation. */
-.message-full-view, .message-confirm { max-width: min(640px, calc(100vw - 24px)); max-height: 80vh; padding: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--bg-elev); color: var(--fg-1); }
+.message-full-view, .message-confirm { max-width: min(640px, calc(100vw - 24px)); max-height: 80vh; padding: 0; border: 1px solid var(--ap-misc-border, var(--border)); border-radius: var(--ap-misc-radius, 16px); background: var(--ap-misc-fill, var(--bg-elev)); color: var(--fg-1); }
 .message-full-view::backdrop, .message-confirm::backdrop { background: rgb(0 0 0 / .45); }
 .message-full-view header { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--border); }
 .message-full-view h2 { margin: 0; font-size: 14px; }
