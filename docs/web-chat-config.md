@@ -268,6 +268,52 @@ whole-look dropdown. A saved value answers with `warnings` (contrast) and the `e
 the chat repaints by itself: the session stream (section "Live look updates") sends
 `config_updated` within about three seconds.
 
+## Grouped appearance
+
+`chat-shell.json` owns an `appearance` component (key `appearance`): one look for the whole chat in
+five fixed groups, applied by `web/components/appearance/chat-look.js` after the shell's `theme`.
+Every key defaults to `null`, and a null key writes nothing, so the app's own look stays until a key
+is set (the app defaults are today's tokens).
+
+| Part | Keys |
+| --- | --- |
+| `theme` | `base`, `accent` (colour or `{light, dark}`), `border_shift` (0–0.3, default 0.08 when a fill is set), `shape` (`radius_px`, `elevation` 0–4, `blur_px`, `saturate`, `fill_alpha`, `border` none/hairline/line/strong, `inner_scale` 0–1), `font` (`family` from the font list, `size_px` 8–40), `states` (`hover.shift`, `pressed.shift`, `active.accent_mix`) |
+| `composer` | the composer bar |
+| `composer_controls` | every button inside the composer; `send` {`color`, `ink`} |
+| `misc` | everything else: header and footer frames, chips band, popovers and the chat-options panels, action and notification panels, chip popups, dialogs, drawer, transcript cards |
+| `messages.agent`, `messages.user` | the bubbles |
+
+Each group takes `tone.shift` (−0.3–0.3), `color`, `ink`, `shape` and `font`.
+
+- **Colour.** A group's colour is its own `color`, else `theme.base`, else the page, moved by
+  `tone.shift` in OKLCH lightness in the *raised* direction: lighter in the dark theme, darker in
+  the light one, so one number reads as "stands off the page" in both. Borders are the fill moved a
+  further `border_shift`. `auto` ink (the default once a fill is set) is computed in CSS from the
+  painted colour: black on light fills, white on dark ones.
+- **Shape.** `misc` takes `theme.shape` with its own `shape` laid over. Inside a panel, rows,
+  buttons and inputs read `--ap-radius-inner`: concentric (outer radius less 8px) by default, or
+  outer × `inner_scale`. A null radius on the composer, its controls and bubbles stays a pill
+  (half the height of one line, or of the controls inside), never the panel radius.
+- **Layers.** Outside `common` only `shape` keys may change: colours and fonts are the same in every
+  layout for an agent.
+- **Meaning colours** (danger, success, warning) are not configurable.
+- **Panels outside the chat.** A panel appended to `<body>` (popover, dialog, chip popup) while the
+  person was using a chat copies that chat's `--ap-*` values and its scope attribute, so it matches;
+  the same shared component elsewhere keeps the app's look. `#app-notifications` takes the look
+  whenever it is applied.
+- **How it paints.** The resolver writes `--ap-misc-{fill,border,shadow,backdrop,radius,ink}`,
+  `--ap-radius-inner`, `--ap-composer-radius`, `--ap-{composer,controls,send,agent,user}-{fill,ink}`,
+  `--accent` and `--font-sans` on the chat host, and one `<style id="ap-look-…">` scoped by
+  `data-ap-look` for group colours, radii, elevation, font sizes and the states. The panel
+  stylesheets read the `--ap-misc-*` values with today's value as fallback.
+- **Validation** (`check_appearance` in `crates/modules/webapp/src/web_config.rs`): unknown groups and
+  keys are refused, numbers are range-checked, colours use the exact colour grammar (a single literal
+  needs a `{light, dark}` pair), fonts come from the font list.
+
+Not built yet: the chat configurator still edits the per-component `surface` blocks (its redesign
+around these groups is deferred), settings-catalog rows for the appearance keys, and
+`config/web/looks.json` presets in this shape.
+
 ## Chips above the composer
 
 `chat-footer.json` owns a `chips` component (`components.chips: ["chips"]`): `chips.surface`

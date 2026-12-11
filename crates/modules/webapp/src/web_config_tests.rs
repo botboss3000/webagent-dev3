@@ -678,3 +678,55 @@ fn the_look_choices_and_the_shipped_presets_agree() {
     ids.sort();
     assert_eq!(choices, ids);
 }
+
+#[test]
+fn appearance_overlay_accepts_grouped_settings() {
+    let overlay = json!({"appearance": {"common": {"appearance": {
+        "theme": {"base": {"light": "#f4f4f5", "dark": "#1e1f22"}, "accent": "accent",
+            "border_shift": 0.08, "shape": {"radius_px": 14, "elevation": 2, "blur_px": 10,
+            "inner_scale": 0.6}, "font": {"family": "inter", "size_px": 15},
+            "states": {"hover": {"shift": 0.04}, "active": {"accent_mix": 0.2}}},
+        "composer": {"tone": {"shift": 0.06}, "shape": {"radius_px": null}},
+        "composer_controls": {"send": {"color": "accent", "ink": "auto"}},
+        "misc": {"tone": {"shift": 0.04}},
+        "messages": {"user": {"color": {"light": "#dbeafe", "dark": "#1e3a5f"}}}
+    }}, "mobile": {"appearance": {"misc": {"shape": {"radius_px": 20}}}}}});
+    check(&real_base(), &overlay).expect("grouped appearance accepted");
+}
+
+#[test]
+fn appearance_overlay_refuses_bad_values() {
+    for (overlay, expected) in [
+        (
+            json!({"appearance": {"common": {"appearance": {"misc": {"tone": {"shift": 0.9}}}}}}),
+            "from -0.3 to 0.3",
+        ),
+        (
+            json!({"appearance": {"common": {"appearance": {"misc": {"color": "#ff0000"}}}}}),
+            "{light, dark} pair",
+        ),
+        (
+            json!({"appearance": {"common": {"appearance": {"popover": {}}}}}),
+            "not an appearance group",
+        ),
+        (
+            json!({"appearance": {"common": {"appearance": {"misc": {"send": {}}}}}}),
+            "not an appearance setting",
+        ),
+        (
+            json!({"appearance": {"mobile": {"appearance": {"misc": {"tone": {"shift": 0.1}}}}}}),
+            "only shape",
+        ),
+        (
+            json!({"appearance": {"common": {"appearance": {"theme": {"font": {"family": "comic"}}}}}}),
+            "must be one of",
+        ),
+        (
+            json!({"appearance": {"common": {"appearance": {"messages": {"bot": {}}}}}}),
+            "not agent or user",
+        ),
+    ] {
+        let message = refusal(&overlay);
+        assert!(message.contains(expected), "{overlay}: {message}");
+    }
+}

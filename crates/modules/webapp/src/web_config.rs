@@ -604,6 +604,14 @@ fn check_component(
                 check_theme(&format!("{name}.{layer_name}.{key}"), value)?;
                 continue;
             }
+            if name == "appearance" && key == "appearance" {
+                check_appearance(
+                    &format!("{name}.{layer_name}.{key}"),
+                    value,
+                    layer_name == "common",
+                )?;
+                continue;
+            }
             check_value(
                 context,
                 &format!("{name}.{layer_name}.{key}"),
@@ -691,6 +699,180 @@ fn check_theme(path: &str, value: &Value) -> Check<()> {
             _ => {
                 return Err(Invalid::new(format!("{at} is not a theme setting")));
             }
+        }
+    }
+    Ok(())
+}
+
+/// The appearance groups (docs/web-chat-config.md, "Grouped appearance").
+const APPEARANCE_GROUPS: [&str; 4] = ["composer", "composer_controls", "misc", "messages"];
+const APPEARANCE_BORDERS: [&str; 4] = ["none", "hairline", "line", "strong"];
+
+fn object_at<'a>(path: &str, value: &'a Value) -> Check<&'a Map<String, Value>> {
+    value
+        .as_object()
+        .ok_or_else(|| Invalid::new(format!("{path} must be an object")))
+}
+
+/// Validate the grouped `appearance` block. Outside `common` only shape keys may change.
+fn check_appearance(path: &str, value: &Value, common: bool) -> Check<()> {
+    if value.is_null() || is_none(value) {
+        return Ok(());
+    }
+    for (key, val) in object_at(path, value)? {
+        let at = format!("{path}.{key}");
+        if key == "theme" {
+            check_appearance_theme(&at, val, common)?;
+        } else if key == "messages" {
+            for (side, part) in object_at(&at, val)? {
+                if side != "agent" && side != "user" {
+                    return Err(Invalid::new(format!("{at}.{side} is not agent or user")));
+                }
+                check_appearance_group(&format!("{at}.{side}"), part, common, false)?;
+            }
+        } else if APPEARANCE_GROUPS.contains(&key.as_str()) {
+            check_appearance_group(&at, val, common, key == "composer_controls")?;
+        } else {
+            return Err(Invalid::new(format!(
+                "{at} is not an appearance group; use theme, {}",
+                APPEARANCE_GROUPS.join(", ")
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn check_appearance_theme(path: &str, value: &Value, common: bool) -> Check<()> {
+    for (key, val) in object_at(path, value)? {
+        let at = format!("{path}.{key}");
+        if val.is_null() {
+            continue;
+        }
+        if !common && key != "shape" {
+            return Err(Invalid::new(format!(
+                "{at}: only shape may differ per layout"
+            )));
+        }
+        match key.as_str() {
+            "base" | "accent" => check_colour(&at, val, false)?,
+            "border_shift" => {
+                number_between(&at, val, 0.0, 0.3)?;
+            }
+            "shape" => check_appearance_shape(&at, val, true)?,
+            "font" => check_appearance_font(&at, val)?,
+            "states" => {
+                for (state, part) in object_at(&at, val)? {
+                    let sat = format!("{at}.{state}");
+                    for (k, v) in object_at(&sat, part)? {
+                        let kat = format!("{sat}.{k}");
+                        match (state.as_str(), k.as_str()) {
+                            ("hover" | "pressed", "shift") => {
+                                number_between(&kat, v, -0.3, 0.3)?;
+                            }
+                            ("active", "accent_mix") | ("disabled", "opacity") => {
+                                number_between(&kat, v, 0.0, 1.0)?;
+                            }
+                            _ => return Err(Invalid::new(format!("{kat} is not a state setting"))),
+                        }
+                    }
+                }
+            }
+            _ => {
+                return Err(Invalid::new(format!(
+                    "{at} is not an appearance theme setting"
+                )))
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_appearance_group(path: &str, value: &Value, common: bool, controls: bool) -> Check<()> {
+    for (key, val) in object_at(path, value)? {
+        let at = format!("{path}.{key}");
+        if val.is_null() || is_none(val) {
+            continue;
+        }
+        if !common && key != "shape" {
+            return Err(Invalid::new(format!(
+                "{at}: only shape may differ per layout"
+            )));
+        }
+        match key.as_str() {
+            "tone" => {
+                for (k, v) in object_at(&at, val)? {
+                    if k != "shift" {
+                        return Err(Invalid::new(format!("{at}.{k} is not a tone setting")));
+                    }
+                    number_between(&format!("{at}.shift"), v, -0.3, 0.3)?;
+                }
+            }
+            "color" => check_colour(&at, val, false)?,
+            "ink" => check_colour(&at, val, true)?,
+            "shape" => check_appearance_shape(&at, val, false)?,
+            "font" => check_appearance_font(&at, val)?,
+            "send" if controls => {
+                for (k, v) in object_at(&at, val)? {
+                    match k.as_str() {
+                        "color" => check_colour(&format!("{at}.color"), v, false)?,
+                        "ink" => check_colour(&format!("{at}.ink"), v, true)?,
+                        _ => return Err(Invalid::new(format!("{at}.{k} is not a send setting"))),
+                    }
+                }
+            }
+            _ => return Err(Invalid::new(format!("{at} is not an appearance setting"))),
+        }
+    }
+    Ok(())
+}
+
+fn check_appearance_shape(path: &str, value: &Value, theme: bool) -> Check<()> {
+    for (key, val) in object_at(path, value)? {
+        let at = format!("{path}.{key}");
+        if val.is_null() {
+            continue;
+        }
+        match key.as_str() {
+            "radius_px" => {
+                number_between(&at, val, 0.0, 64.0)?;
+            }
+            "elevation" => {
+                let level = number_between(&at, val, 0.0, 4.0)?;
+                if level.fract() != 0.0 {
+                    return Err(Invalid::new(format!("{at} must be a whole number")));
+                }
+            }
+            "blur_px" => {
+                number_between(&at, val, 0.0, 64.0)?;
+            }
+            "saturate" => {
+                number_between(&at, val, 0.0, 4.0)?;
+            }
+            "fill_alpha" => {
+                number_between(&at, val, 0.0, 1.0)?;
+            }
+            "inner_scale" if theme => {
+                number_between(&at, val, 0.0, 1.0)?;
+            }
+            "border" => word_of(&at, val, &APPEARANCE_BORDERS)?,
+            _ => return Err(Invalid::new(format!("{at} is not a shape setting"))),
+        }
+    }
+    Ok(())
+}
+
+fn check_appearance_font(path: &str, value: &Value) -> Check<()> {
+    for (key, val) in object_at(path, value)? {
+        let at = format!("{path}.{key}");
+        if val.is_null() {
+            continue;
+        }
+        match key.as_str() {
+            "family" => word_of(&at, val, &FONT_KEYS)?,
+            "size_px" => {
+                number_between(&at, val, 8.0, 40.0)?;
+            }
+            _ => return Err(Invalid::new(format!("{at} is not a font setting"))),
         }
     }
     Ok(())

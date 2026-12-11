@@ -1,6 +1,7 @@
 // Mounts the chat shell partial into a host element, then its own header, transcript and composer.
 // Behaviour only: the markup is chat.html, the frame styles are chat.css.
 
+import { applyChatLook } from '../components/appearance/chat-look.js';
 import { WEB_ASSET_VERSION } from '../shell/version.js';
 import { mountChatHeader } from './header/header.js';
 import { mountComposer } from './composer/composer.js';
@@ -264,8 +265,9 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   const config = await loadChatConfig('chat-shell.json', { agent: configAgent, profile });
   await paintSurface(host, config.surface || { style: 'plain' }, agentStylesOf(config));
   applyChatTheme(host, config.theme);
+  applyChatLook(host, config.appearance);
   if (!host._chatThemeObserver) {
-    host._chatThemeObserver = new MutationObserver(() => applyChatTheme(host, host._chatTheme));
+    host._chatThemeObserver = new MutationObserver(() => { applyChatTheme(host, host._chatTheme); applyChatLook(host, host._chatLook); });
     host._chatThemeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
   }
   const widths = config.widths || {};
