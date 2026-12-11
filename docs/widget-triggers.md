@@ -22,6 +22,20 @@ The site sends an event name and plain data, never prompt text:
 The loader (`web/embed/loader.js`) forwards events to the widget page over the existing bridge
 (`trigger` command). Events before the widget is ready wait for it.
 
+## Rules that need no site code
+
+A rule may carry a `match`; the loader then watches the page itself and fires the rule's `event`
+(the site adds nothing but the script tag). `match` fields: `on` is `click` or `view` (with a CSS
+`selector` up to 200 characters and/or `text` the element must contain, case-insensitive, up to
+100), `load` (with `url`, text the page path and query must contain), or `datalayer` (with
+`datalayer_event`: a `window.dataLayer.push({event: ...})` entry, the Google Tag Manager
+convention many shops already use; existing entries before the widget loaded are not replayed).
+`url` also narrows the other kinds; `view` takes `seconds` (0-600, default 2) of at least half the
+element in view, once per element and page. The data is `{text, url, title}` of the element or
+page, or the data-layer entry's plain fields with its `ecommerce` object's and first `ecommerce.items`
+entry's (`item_id`, `item_name`, `price`, ...); as always only the rule's declared fields are kept.
+Selectors break when a site's layout changes; `data-wa-*` attributes or the JS call are steadier.
+
 ## Rules
 
 Stored per agent as `agent:{id}:embed_triggers` (`{revision, routing, rules}`), apart from the widget
@@ -43,6 +57,7 @@ must hold nothing secret. At most 100 rules. Each rule (`TriggerRule` in `src/ap
 | `lifetime` | `page`, `visit` (default: until the browser tab's session ends) or `days` with `days` 1-365. |
 | `cooldown_seconds` | Optional, up to 30 days: the rule does not fire again for this visitor sooner. |
 | `once_per_visitor` | Fire at most once per browser. |
+| `match` | Optional no-code watch (see Rules that need no site code). |
 
 ## Suggestions in the widget
 

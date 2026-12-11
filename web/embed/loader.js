@@ -118,6 +118,50 @@
  watchViews(document);
  const tagWatcher=new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node.nodeType===1){if(node.matches?.('[data-wa-view]')&&!viewed.has(node))viewer?.observe(node);watchViews(node)}});
  tagWatcher.observe(document.body,{childList:true,subtree:true});
+ // Rules that need no site code (a rule's `match`): the loader watches the page and fires the
+ // rule's event with what it saw. Data is the element's text, the page path and title, or a
+ // data-layer entry's plain fields (and its first ecommerce item's); the rule keeps only the
+ // fields it declares.
+ const pageData=element=>({text:(element?.innerText||element?.textContent||'').trim().slice(0,500),url:location.pathname+location.search,title:document.title.slice(0,200)});
+ const urlMatches=match=>!match.url||(location.pathname+location.search).includes(match.url);
+ function elementMatches(element,match){
+  if(!element||host.contains(element))return null;
+  let found=element;
+  if(match.selector){try{found=element.closest(match.selector)}catch{return null}if(!found)return null}
+  if(match.text&&!(found.innerText||found.textContent||'').toLowerCase().includes(match.text.toLowerCase()))return null;
+  return found;
+ }
+ function plainFields(object){const out={};for(const [key,value] of Object.entries(object||{}))if(['string','number','boolean'].includes(typeof value))out[key]=value;return out}
+ function watchRules(rules){
+  const fire=(rule,data)=>api.trigger(rule.event,data).catch(()=>{});
+  const matched=(rules||[]).filter(rule=>rule?.match&&typeof rule.event==='string');
+  if(!matched.length)return;
+  for(const rule of matched)if(rule.match.on==='load'&&urlMatches(rule.match))fire(rule,pageData(document.body));
+  const clicks=matched.filter(rule=>rule.match.on==='click');
+  if(clicks.length)document.addEventListener('click',event=>{for(const rule of clicks){if(!urlMatches(rule.match))continue;const found=elementMatches(event.target,rule.match);if(found)fire(rule,pageData(found))}},true);
+  const views=matched.filter(rule=>rule.match.on==='view'&&rule.match.selector);
+  if(views.length&&'IntersectionObserver' in window){
+   const seen=new WeakMap(),timers=new WeakMap();
+   // Each watched element remembers its rules; a rule fires once per element and page.
+   const observer=new IntersectionObserver(entries=>{for(const entry of entries){
+    const done=seen.get(entry.target)||new Set();seen.set(entry.target,done);clearTimeout(timers.get(entry.target));
+    if(entry.intersectionRatio<0.5)continue;
+    timers.set(entry.target,setTimeout(()=>{for(const rule of entry.target.__waRules||[]){
+     if(done.has(rule.id)||!urlMatches(rule.match)||!elementMatches(entry.target,{text:rule.match.text}))continue;
+     done.add(rule.id);fire(rule,pageData(entry.target))}},Math.min(600,Math.max(0,...(entry.target.__waRules||[]).map(rule=>rule.match.seconds??2)))*1000))}},{threshold:[0,0.5]});
+   const scan=()=>{for(const rule of views){let nodes=[];try{nodes=document.querySelectorAll(rule.match.selector)}catch{continue}for(const node of nodes){if(host.contains(node))continue;node.__waRules=node.__waRules||[];if(!node.__waRules.includes(rule)){node.__waRules.push(rule);observer.observe(node)}}}};
+   scan();new MutationObserver(scan).observe(document.body,{childList:true,subtree:true});
+  }
+  const layer=matched.filter(rule=>rule.match.on==='datalayer');
+  if(layer.length){
+   // Google Tag Manager style: window.dataLayer is an array of objects with an `event` name.
+   const dataLayer=window.dataLayer=Array.isArray(window.dataLayer)?window.dataLayer:[];
+   const look=entry=>{if(!entry||typeof entry!=='object'||typeof entry.event!=='string')return;for(const rule of layer){if(rule.match.datalayer_event!==entry.event||!urlMatches(rule.match))continue;
+    const item=Array.isArray(entry.ecommerce?.items)?entry.ecommerce.items[0]:null;fire(rule,{...plainFields(entry.ecommerce),...plainFields(item),...plainFields(entry)})}};
+   const push=dataLayer.push.bind(dataLayer);
+   dataLayer.push=(...entries)=>{const result=push(...entries);for(const entry of entries)try{look(entry)}catch{}return result};
+  }
+ }
  // Purpose: Send a correlated command after readiness; requests time out after 30 seconds and advise reconciling uncertain effects before retry.
  async function command(name,args={}){
   if(destroyed)throw new Error('Widget has been destroyed.');
@@ -179,6 +223,7 @@
   launcher=createChatLauncher({profile,feedback,storageKey:'webagent.widget.'+origin+'.'+agent+'.draft',onOpen:()=>api.open(),onPickup:text=>command('setElementContext',{text}),onAction:async type=>{if(type==='close_all'){await api.close();return}await api.open();if(type==='sessions')await command('showSessions');else if(type==='new_session')await api.newSession();else if(type!=='open_all')throw new Error('Unknown launcher action');},onSend:async text=>{await api.open();return command('send',{text})}});
   shadow.append(launcher.element);
   showBubbles(bubbleItems);
+  watchRules(descriptor.triggers?.rules);
   // The visitor's theme can change while the page is open: pairs resolve again, nothing is refetched.
   onTheme=next=>{light=next==='light';const fresh=themedProfile(resolved,light);shell.setProfile(fresh);launcher.setProfile(fresh)};
   return descriptor;

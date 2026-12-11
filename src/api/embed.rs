@@ -72,6 +72,61 @@ struct TriggerRule {
     /// Fire at most once per visitor (per browser).
     #[serde(default)]
     once_per_visitor: bool,
+    /// Fire the event without any site code: the loader watches the page for this.
+    #[serde(default, rename = "match", skip_serializing_if = "Option::is_none")]
+    on_page: Option<TriggerMatch>,
+}
+/// A no-code rule: what on the page fires the rule's event (docs/widget-triggers.md).
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TriggerMatch {
+    /// `click` (an element matching `selector`/`text`), `view` (such an element in view for
+    /// `seconds`), `load` (a page whose address matches `url`) or `datalayer` (a
+    /// `dataLayer.push` whose `event` is `datalayer_event`).
+    on: String,
+    /// A CSS selector, up to 200 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selector: Option<String>,
+    /// Text the element must contain (case-insensitive), up to 100 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    /// Text the page address (path and query) must contain, up to 200 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    /// Seconds in view for `view` (0-600, default 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seconds: Option<u32>,
+    /// The data-layer event name for `datalayer`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    datalayer_event: Option<String>,
+}
+impl TriggerMatch {
+    fn validate(&self) -> std::result::Result<(), &'static str> {
+        let short = |value: &Option<String>, max: usize| {
+            value
+                .as_ref()
+                .is_none_or(|v| !v.trim().is_empty() && v.chars().count() <= max)
+        };
+        if !short(&self.selector, 200) || !short(&self.text, 100) || !short(&self.url, 200) {
+            return Err("match selector, text and url must be short and not empty");
+        }
+        if self.seconds.is_some_and(|s| s > 600) {
+            return Err("match seconds is at most 600");
+        }
+        match self.on.as_str() {
+            "click" | "view" if self.selector.is_some() || self.text.is_some() => Ok(()),
+            "load" if self.url.is_some() => Ok(()),
+            "datalayer"
+                if self
+                    .datalayer_event
+                    .as_deref()
+                    .is_some_and(|e| !e.is_empty() && e.len() <= 64) =>
+            {
+                Ok(())
+            }
+            _ => Err("match needs on click or view with a selector or text, load with a url, or datalayer with a datalayer_event"),
+        }
+    }
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -181,6 +236,9 @@ impl Triggers {
             }
             if rule.cooldown_seconds.is_some_and(|s| s > 30 * 86_400) {
                 return Err(named("cooldown_seconds is at most 30 days"));
+            }
+            if let Some(on_page) = &rule.on_page {
+                on_page.validate().map_err(named)?;
             }
         }
         Ok(())
@@ -2324,7 +2382,8 @@ mod tests {
             )
         };
         let rule = json!({"id":"cart-add","event":"cart_add","template":"Want the warranty for {{ name }}?",
-            "fields":[{"name":"name"},{"name":"sku","max_length":12}],"lifetime":"days","days":3});
+            "fields":[{"name":"name"},{"name":"sku","max_length":12}],"lifetime":"days","days":3,
+            "match":{"on":"datalayer","datalayer_event":"add_to_cart"}});
         let saved = put(&admin, json!({"expected_revision":0,"rules":[rule]}))
             .await
             .unwrap()
@@ -2332,6 +2391,7 @@ mod tests {
         assert_eq!(saved["revision"], 1);
         assert_eq!(saved["rules"][0]["mode"], "suggest");
         assert_eq!(saved["rules"][0]["text"], "template");
+        assert_eq!(saved["rules"][0]["match"]["datalayer_event"], "add_to_cart");
         // A stale revision is refused.
         let stale = put(&admin, json!({"expected_revision":0,"rules":[]}))
             .await
@@ -2350,6 +2410,11 @@ mod tests {
             base(&|r| r["lifetime"] = json!("days")),
             base(&|r| r["extra"] = json!(true)),
             base(&|r| r["event"] = json!("Cart Add")),
+            base(&|r| r["match"] = json!({"on":"click"})),
+            base(&|r| r["match"] = json!({"on":"load"})),
+            base(&|r| r["match"] = json!({"on":"datalayer"})),
+            base(&|r| r["match"] = json!({"on":"hover","selector":"a"})),
+            base(&|r| r["match"] = json!({"on":"view","selector":"#x","seconds":601})),
             json!({"expected_revision":1,"rules":[{"id":"r","event":"e","template":"a"},{"id":"r","event":"f","template":"b"}]}),
         ] {
             let refused = put(&admin, body.clone()).await.unwrap_err();
