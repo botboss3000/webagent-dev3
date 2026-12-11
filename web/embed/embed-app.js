@@ -89,15 +89,28 @@ const access = await publicRequest('/auth/access-mode').catch(() => ({ guest_acc
 // follows the theme.
 seedChatConfig({ agent: agentId, profile: 'widget', docs: descriptor.web_chat });
 const windowStyle = descriptor.widget?.window || {};
-let theme = ['light', 'dark'].includes(windowStyle.theme) ? windowStyle.theme : null;
-if (!theme) try { theme = localStorage.getItem('v3-theme'); } catch { /* storage blocked */ }
-document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
-document.body.classList.toggle('light-mode', theme === 'light');
+// The host website drives light or dark: the loader's data-theme (light, dark or auto) arrives as
+// ?theme= and later as the setTheme command. auto, or nothing from the site, follows the agent's
+// window.theme, then the visitor's system setting. color-scheme matches so a transparent frame
+// never shows a white box behind it.
 const TONES = { page: '--bg-0', elev: '--bg-elev', tint: '--bg-tint', tint_2: '--bg-tint-2', tint_strong: '--bg-tint-strong', accent: '--accent', accent_soft: '--accent-soft', danger: '--danger' };
-const chosen = themed(windowStyle.background, isLightTheme());
-const background = typeof chosen === 'string' ? chosen.trim() : '';
-if (TONES[background]) document.body.style.setProperty('--bg-0', `var(${TONES[background]})`);
-else if (background && CSS.supports('color', background)) document.body.style.setProperty('--bg-0', background);
+const systemLight = matchMedia('(prefers-color-scheme: light)');
+let hostTheme = ['light', 'dark', 'auto'].includes(params.get('theme')) ? params.get('theme') : 'auto';
+let theme = 'dark';
+function applyTheme() {
+  const fixed = ['light', 'dark'].includes(windowStyle.theme) ? windowStyle.theme : null;
+  theme = hostTheme !== 'auto' ? hostTheme : fixed || (systemLight.matches ? 'light' : 'dark');
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.style.colorScheme = theme;
+  document.body.classList.toggle('light-mode', theme === 'light');
+  const chosen = themed(windowStyle.background, isLightTheme());
+  const background = typeof chosen === 'string' ? chosen.trim() : '';
+  if (TONES[background]) document.body.style.setProperty('--bg-0', `var(${TONES[background]})`);
+  else if (background && CSS.supports('color', background)) document.body.style.setProperty('--bg-0', background);
+  else document.body.style.removeProperty('--bg-0');
+}
+applyTheme();
+systemLight.addEventListener('change', () => { if (hostTheme === 'auto') { applyTheme(); emit('theme', { theme }); } });
 
 const transport = {
   connect: false,
@@ -233,6 +246,13 @@ async function action(command, args) {
     root.dataset.embedVisible = String(args.visible);
     document.dispatchEvent(new Event('v3:chat-visibility'));
     return { visible: args.visible };
+  }
+  if (command === 'setTheme') {
+    if (!['light', 'dark', 'auto'].includes(args.theme)) throw Error('Theme must be light, dark or auto');
+    hostTheme = args.theme;
+    applyTheme();
+    emit('theme', { theme });
+    return { theme };
   }
   if (command === 'setDraft') { setDraft(args.text); return { updated: true }; }
   if (command === 'send' && typeof args.text === 'string' && args.text.trim().toLowerCase() === '/login') { login(); return { login: true }; }
