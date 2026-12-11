@@ -379,8 +379,9 @@ rows (`web/components/config-rows/`):
   a background update, a system line, every panel an agent presents (to-do list, status, choice
   and form in each state: open, paged, answered with a comment, dismissed), and a run still
   working on the last message, so the progress line reads Working…, the typing dots show and
-  Stop replaces Send; each message says what it shows. A send from the sample is refused, which
-  shows the chat's "Message not sent" panel. A fake transport
+  Stop replaces Send; each message says what it shows. A send from the sample is refused. The
+  "Message not sent" choice draws that panel directly into the chat's action panel slot, as the
+  components gallery does: the chat itself never raises it today (`showSendError` has no caller). A fake transport
   answers every request from the sample, so nothing reaches a session and every button works
   with nothing behind it. The panel carries a **Preview** label and never writes the address bar.
 - The mock chat paints the **draft**: the page resolves each chat file for the mount's profile

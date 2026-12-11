@@ -79,14 +79,17 @@ async function draw() {
   await mountSample(host, mount, { agentId, meta, docs, panel: () => state?.panel || '' });
   if (state?.panel === 'signin') await showSignIn(meta);
   if (state?.panel === 'send-error') {
-    // A typed message sent from the sample: the transport refuses it, so the chat shows its panel.
-    const input = host.querySelector('.composer-input');
-    if (input) {
-      input.value = 'This message could not be sent.';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      host.querySelector('.composer-btn-send')?.click();
+    // The chat itself never raises this panel today (only the components gallery draws it), so
+    // the sample draws it the same way, into the chat's own action panel slot.
+    const slot = host.querySelector('#chat-action-panel');
+    if (slot) {
+      const { mountChatActionPanel } = await import('../core/chat-action-panel.js');
+      const ui = mountChatActionPanel({ root: { querySelector: (selector) => (selector === '#chat-action-panel' ? slot : null) },
+        guard: (fn) => fn, request: async () => ({}), note: () => {} });
+      ui.showSendError({ message: 'This is the message-not-sent panel: the sample chat sends nothing.', retry: async () => {} });
     }
   }
+
   // Choosing a real session from the shelf or the session list ends the preview first.
   const open = host.openSession;
   host.openSession = async (item) => { await closePreview(); return host.openSession === open ? open(item) : host.openSession(item); };
