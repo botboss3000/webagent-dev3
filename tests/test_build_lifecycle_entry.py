@@ -55,6 +55,17 @@ class StaleTreeGuardTests(unittest.TestCase):
         tree,release=self.layout(base={"host.py":b"newer"},tree={"host.py":b"newer"},installed={"host.py":b"theirs"})
         self.assertEqual(lifecycle.stale_tree(tree,release,lambda name:{blob} if name=="host.py" else set()),[])
         self.assertEqual(lifecycle.stale_tree(tree,release,lambda name:set()),["host.py"])
+    def test_an_installed_uncommitted_tree_is_a_base_only_for_trees_carrying_its_lines(self):
+        """Install A, its finish cancelled: B cut from HEAD passes once it carries A's added lines (hints item 1)."""
+        root=Path(tempfile.mkdtemp());self.addCleanup(__import__("shutil").rmtree,root)
+        a,release=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom A\n"},installed={"host.py":b"one\nfrom A\n"})
+        lifecycle.record_lineage(root,a,"r1");lineage=lifecycle.read_lineage(root)
+        self.assertEqual(lineage[0]["files"]["host.py"]["added"],["from A"])
+        lost,_=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom B\n"},installed={})
+        self.assertEqual(lifecycle.stale_tree(lost,release,lineage=lineage),["host.py"])
+        kept,_=self.layout(base={"host.py":b"one\n"},tree={"host.py":b"one\nfrom A\nfrom B\n"},installed={})
+        self.assertEqual(lifecycle.stale_tree(kept,release,lineage=lineage),[])
+        self.assertEqual(lifecycle.stale_tree(kept,release),["host.py"])
     def test_install_refuses_unless_explicitly_overridden(self):
         source=(Path(__file__).resolve().parents[1]/"build-service/lifecycle.py").read_text()
         self.assertIn("--allow-stale-tree",source)

@@ -34,7 +34,30 @@ def committed_blobs(checkout,name):
  out=subprocess.run(["git","-c","safe.directory="+str(checkout),"-C",str(checkout),"log","--format=","--raw","--no-abbrev",
                      "HEAD","--","build-service/"+name],capture_output=True,text=True)
  return {field for line in out.stdout.splitlines() for field in line.split()[2:4]} if out.returncode==0 else set()
-def stale_tree(tree,installed,history=lambda name:set()):
+def git_blob(body):return hashlib.sha1(b"blob %d\0"%len(body)+body).hexdigest()
+LINEAGE="install-lineage.json"
+def record_lineage(install_root,tree,release):
+ """Remember what an install changed against its tree's base, so a later tree that carries those changes is not
+ taken for a rollback while the install's own release never committed (its finish failed or was cancelled)."""
+ import tarfile
+ tree=Path(tree);path=Path(install_root)/LINEAGE
+ with tarfile.open(tree/"baseline.tar") as archive:
+  base={m.name[len("v3/build-service/"):]:archive.extractfile(m).read() for m in archive.getmembers()
+        if m.isfile() and m.name.startswith("v3/build-service/") and "/" not in m.name[len("v3/build-service/"):]}
+ files={}
+ for item in sorted((tree/"v3/build-service").iterdir()):
+  if not item.is_file() or item.is_symlink() or base.get(item.name)==item.read_bytes():continue
+  old=set(base.get(item.name,b"").decode("utf-8","replace").splitlines());body=item.read_bytes()
+  added=sorted({l.strip() for l in body.decode("utf-8","replace").splitlines() if l.strip() and l not in old})[:4000]
+  files[item.name]={"installed_blob":git_blob(body),"added":added}
+ entries=json.loads(path.read_text()) if path.is_file() else []
+ entries=[e for e in entries if e.get("release")!=release][-19:]+[{"release":release,"at":time.time(),"files":files}]
+ atomic(path,entries)
+def read_lineage(install_root):
+ path=Path(install_root)/LINEAGE
+ try:return json.loads(path.read_text()) if path.is_file() else []
+ except (OSError,ValueError):return []
+def stale_tree(tree,installed,history=lambda name:set(),lineage=()):
  """Broker files a tree would revert: it differs from the installed release and did not start from it.
 
  A task tree is cut from the checkout at begin (baseline.tar). If another release
@@ -53,8 +76,12 @@ def stale_tree(tree,installed,history=lambda name:set()):
   current=path.read_bytes()
   # A release can commit broker files without installing them; a tree cut after that commit
   # moves forward from the installed bytes when they are an earlier committed version.
-  blob=hashlib.sha1(b"blob %d\0"%len(current)+current).hexdigest()
-  if candidate.read_bytes()!=current and base.get(name)!=current and blob not in history(name):stale.append(name)
+  blob=git_blob(current)
+  if candidate.read_bytes()!=current and base.get(name)!=current and blob not in history(name):
+   # Installed but never committed: the tree moves forward when it carries every line that install added.
+   recorded=next((e["files"][name]for e in reversed(list(lineage))if e.get("files",{}).get(name,{}).get("installed_blob")==blob),None)
+   lines={l.strip() for l in candidate.read_bytes().decode("utf-8","replace").splitlines()}
+   if recorded is None or any(l not in lines for l in recorded["added"]):stale.append(name)
  return stale
 BOOT_PIN="50-reviewed-broker-release.conf"
 def boot_pin(value,unit_root="/etc/systemd/system"):
@@ -156,7 +183,7 @@ def install(args):
  if args.install_tree and args.config and Path(args.config).exists():
   installed=Path(json.loads(Path(args.config).read_text()).get("service_dir",""))
   if installed.is_dir():
-   stale=stale_tree(reviewed.parent.parent,installed,lambda name:committed_blobs(checkout,name))
+   stale=stale_tree(reviewed.parent.parent,installed,lambda name:committed_blobs(checkout,name),read_lineage(value["install_root"]))
    if stale and not args.allow_stale_tree:
     raise RuntimeError("Tree would revert the installed broker release ("+installed.name[:8]+") in: "+", ".join(stale)
                        +"; begin a fresh task from checkout HEAD and re-apply, or pass --allow-stale-tree for a deliberate rollback")
@@ -210,6 +237,10 @@ def install(args):
   if previous:atomic(config_path,json.loads(previous))
   else:config_path.unlink(missing_ok=True)
   raise
+ # Best effort: a missing record only means a later tree may need --allow-stale-tree, never a failed install.
+ if args.install_tree:
+  try:record_lineage(value["install_root"],reviewed.parent.parent,release)
+  except (OSError,ValueError,__import__("tarfile").TarError):pass
  unit_name="webagent-build-"+value["instance"]+".service"
  text="[Unit]\nDescription=WebAgent build service "+value["instance"]+"\nAfter=docker.service\nRequires=docker.service\n\n[Service]\nType=simple\nEnvironment=WEBAGENT_BUILD_CONFIG="+str(config_path)+"\nExecStart=/usr/bin/python3 -I "+value["service_dir"]+"/bootstrap.py --foreground\nRestart=on-failure\nTimeoutStopSec=90\nUMask=0077\n\n[Install]\nWantedBy=multi-user.target\n"
  unit=Path("/etc/systemd/system")/unit_name

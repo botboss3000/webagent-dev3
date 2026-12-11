@@ -78,5 +78,16 @@ class PythonCheckTests(unittest.TestCase):
                 self.broker.python_test_check(self.job, self.root, ["test_missing"], 60)
 
 
+
+class TestChangeAdviceTests(unittest.TestCase):
+    def test_source_without_a_test_gets_advice_and_a_test_silences_it(self):
+        rs = "v3/crates/modules/chat/src/lib.rs"
+        before, after = {rs: (0o644, b"fn a() {}")}, {rs: (0o644, b"fn a() {} fn b() {}")}
+        self.assertIn("crates/modules/chat/src/lib.rs", host.test_change_advice([rs], before, after))
+        tested = {rs: (0o644, b"fn a() {} #[test] fn t() {}")}
+        self.assertIsNone(host.test_change_advice([rs], before, tested))
+        self.assertIsNone(host.test_change_advice([rs, "v3/web/shell/shell.browser.test.mjs"], before, after))
+        self.assertIsNone(host.test_change_advice(["v3/docs/x.md", "v3/config/web/a.json"], {}, {}))
+
 if __name__ == "__main__":
     unittest.main()

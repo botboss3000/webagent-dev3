@@ -1,5 +1,7 @@
 # Broker install, stale-tree and refusal hints
 
+**Archived 2026-12-10.** All items resolved: most on 2026-12-09 (broker tasks `refusal-hints`, `path-hint`); item 7 by `check=python_test` (`5728d00`) and the zero-match test filter failure, item 1 by install lineage (both broker task `test-advice-lineage`).
+
 Found while publishing item 1 of
 [stale-base-and-closed-gallery](stale-base-and-closed-gallery.md) (the stale-base
 preflight warning) plus the admin-attestation fix needed to publish it. Every item
@@ -8,7 +10,7 @@ cycles.
 
 ## 1. An installed-but-uncommitted release makes every later install look like a rollback
 
-- **Status:** deferred 2026-12-09: needs a decision (install lineage record vs. committing installed bytes; both loosen the revert guard)
+- **Status:** resolved 2026-12-10 (broker task `test-advice-lineage`): installs record lineage (`install-lineage.json`); a tree passes the revert guard for a never-committed installed release only when it carries every line that install added
 - **Category:** broker lifecycle, workflow friction
 - **Symptom:** A task tree installs with `host_admin broker_install` (health test
   passes), then its `finish` is cancelled before any effect. The live broker now
@@ -156,7 +158,7 @@ cycles.
 
 ## 7. `check=test` has no Python unit-test stage
 
-- **Status:** deferred 2026-12-09: needs a decision (new Python unit-test check vs. a zero-match warning)
+- **Status:** resolved 2026-12-10: `build_work check=python_test` (commit `5728d00`) runs broker Python tests; a `check=test` whose filter matches no Rust test now fails instead of reporting success (`test-advice-lineage`)
 - **Category:** test coverage, verification gap
 - **Symptom:** `tests/test_admin_build.py` changes cannot be validated in-app.
   `build_work check=test` with a Python test name runs the Rust executor, matches

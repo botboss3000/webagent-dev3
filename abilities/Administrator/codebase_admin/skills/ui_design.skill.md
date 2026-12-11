@@ -26,7 +26,9 @@ Most use is on a phone. Every UI change must work at phone width (about
 360–412 CSS px) and at desktop width with one shared layout. Put controls and
 help text below their heading rather than beside a fixed label column, let rows
 wrap rather than shrink inputs, and keep text and buttons inside their
-container. Check both widths in a browser before release and report both. Test
+container. Check both widths in a browser before release and report both. A new control or
+behaviour gets a browser fixture (`*.browser.test.mjs`) in the same `web/` folder
+that fails without the change; run it with `build_work check=ui_test`. Test
 dark and light themes too.
 
 ### Investigate presentation and layout

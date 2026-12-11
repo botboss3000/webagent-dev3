@@ -92,6 +92,9 @@ the live checkout or containers by hand. All commands below run **on the server*
 5. Optional server checks: `check TASK --check check|test|fmt|clippy|ui_test [--test-filter NAME] --expected DIGEST --request-id ID`.
    Ignored, load-sensitive tests run as listed groups: `test-group` (see Opt-in test groups).
    A release runs the full suite anyway; use checks to catch errors before queueing.
+   A `test` check whose `--test-filter` matches no Rust test fails (nothing was checked).
+   `finish` returns `advice` when source changed with no test change (a test file, or more
+   `#[test]` functions in a changed Rust file); it never blocks the release.
    `ui_test` runs the browser fixtures the task's changed paths select, exactly as a
    release's UI stage does, and never deploys; a failure's output is in `log_excerpt`.
    `--ui-test FILE[::exact test name]` (repeatable; API `ui_tests`) runs only those
@@ -1043,6 +1046,12 @@ also differs from the installed bytes means the tree was cut before that release
 and would silently revert it; the install is refused and names the files. Begin
 a fresh task from checkout HEAD and re-apply, or pass `--allow-stale-tree` for a
 deliberate rollback.
+Each tree install also records what it changed against its tree's base
+(`install-lineage.json` under the install root: per file, the installed blob and the
+lines it added; the last 20 installs). When an installed release never committed
+(its finish failed or was cancelled), a later tree counts as moving forward from it
+only if it carries every line that install added; otherwise the file is named as
+stale as before.
 
 ## Operator release from any SSH session
 

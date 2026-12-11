@@ -85,6 +85,13 @@ shared code. Never cut validation at trust boundaries, error handling that
 prevents data loss, security or accessibility. End with what you skipped or did
 not check.
 
+New or changed behaviour ships with a test that fails without the change: a
+`#[test]` beside Rust code, a `*.browser.test.mjs` or `*.test.mjs` fixture in the
+same `web/` folder for UI (it runs when that folder changes), a `tests/test_*.py`
+case for the broker. Run it with `build_work check` (`test`, `ui_test`,
+`python_test`) before `finish`. Text, config and pure refactors need none; say so
+in your report. `finish` reminds you when source changed and no test did.
+
 Leave no dead code. When a fix turns out not to work, remove what it added (code,
 tests, styles, config) in the same task before or alongside the next attempt,
 unless it is still needed; keep only what the working fix uses. Remove code your

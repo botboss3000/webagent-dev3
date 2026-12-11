@@ -1736,6 +1736,18 @@ def ui_test_advice(jobs, task_id, digest, changed):
     return ("No full ui_test check passed on this task's current inputs, so the release runs the UI tests first; "
             "a UI failure then fails the release. Next time run check ui_test before finish.")
 
+TEST_PATH=re.compile(r"(^|/)tests?/|\.test\.(mjs|js|cjs)$|(^|/)test_[^/]*\.py$|_test\.rs$")
+
+def test_change_advice(changed,before,after):
+    """Advice for a release that changes source code but no test; None when a test changed (a test file, or more
+    #[test] functions in a changed Rust file) or no source changed."""
+    source=[p for p in changed if p.endswith((".rs",".js",".mjs",".py"))and not TEST_PATH.search(p)]
+    if not source or any(TEST_PATH.search(p)for p in changed):return None
+    marks=lambda body:len(re.findall(rb"#\[(?:tokio::)?test\b",body))
+    if any(p.endswith(".rs")and marks(after.get(p,(0,b""))[1])>marks(before.get(p,(0,b""))[1])for p in source):return None
+    return ("This release changes source ("+", ".join(p.removeprefix("v3/")for p in source[:3])+(", ..."if len(source)>3 else"")
+            +") but no test. When a change adds or alters behaviour, add a test that fails without it, or say in your report why none is needed.")
+
 def ui_decision_next(job):
     """The next step for a release paused on twice-failed UI fixtures, naming files that fail often."""
     failure=job["ui_test_failure"];history=failure.get("history")or{}
@@ -7629,7 +7641,11 @@ class Broker:
                 else:
                     log=self.runner.executor.probe(job)if task in {"resource_probe","execution_probe"}else self.runner.executor.check(job,blob,task,timeout,lambda p,b:release.extract(p,b,context_digest))
                     # Last, because a notice shows only the end of the log.
-                    if task=="test":log+=executor_module.test_summary(log)
+                    if task=="test":
+                        summary=executor_module.test_summary(log);log+=summary
+                        # A filter that matched nothing proves nothing: Python tests use check=python_test.
+                        if job.get("test_filter")and summary.startswith("Tests: 0 run"):
+                            raise ValueError("The test filter matched no Rust test, so nothing was checked; broker Python tests use check=python_test")
             else:log=self.runner.cargo_task(root,self.state/"checks"/job_id,task,timeout)
             status="completed"
         except Exception as error:
@@ -8955,12 +8971,13 @@ class Broker:
                                 finished_at=time.time())
                     self._save_work()
                     # These attested archives were persisted above; do not overlap their inspection buffers with build preparation.
+                    test_advice=test_change_advice(current_changed,release.entries(base_blob,context_digest),release.entries(candidate,context_digest))
                     del base_blob,task_blob,live,candidate
                     if ui_only and self._can_start_parallel_ui():
                         self._start_parallel_ui(job)
                     else:
                         self._start_next()
-                    advice=ui_test_advice(list(self.jobs.values()),task_id,current,current_changed)
+                    advice=" ".join(a for a in(ui_test_advice(list(self.jobs.values()),task_id,current,current_changed),test_advice)if a)
                     return {"task_id": task_id, "status": "closed",
                             "open_count": len(self._open_work()), "job_id": job_id,
                             "inputs_sha256": current, **({"advice": advice} if advice else {})}
