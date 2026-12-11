@@ -107,8 +107,10 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 - **Status:** done (task `browser-closeout`, user decision 2026-12-11): `test_login` sets a
   pending marker (`test_persona_pending:{sid}`, the run id) while it writes the sign-in, and a
   browser call of the same run that finds it waits up to 5 s for the sign-in instead of opening
-  as the caller or ending it. Limit: a browser call that starts before `test_login` sets the
-  marker still does not wait; the guidance (sign in first, browse in a later step) stays.
+  as the caller or ending it. The live test (chat `367e3886`) showed the navigate usually
+  starts first, before the marker, and opened as the caller; task `browser-signin-step-wait`
+  also waits while the run record's current step (`batch`) holds an unfinished `test_login`,
+  which holds whichever call starts first. The guidance (sign in first) stays.
 - **Category:** guidance gap / race
 - **Symptom:** 2026-12-07, same session: `test_login` and a `browser_read` `navigate` sent in
   one model step ran concurrently. The navigate found the previous run's stored test

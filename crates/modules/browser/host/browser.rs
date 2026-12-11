@@ -905,18 +905,25 @@ async fn persona_authority(
 ) -> Result<Option<Value>> {
     use tools::native::NativeHost;
     // A test_login of this run sent in the same step may still be writing its sign-in: wait
-    // for it rather than open the app as the caller or end the run's new sign-in early.
+    // for it rather than open the app as the caller or end the run's new sign-in early. The
+    // step's calls are in the run record (`batch`), so the wait holds whichever call starts
+    // first; the pending marker covers a sign-in already being written.
     let deadline = std::time::Instant::now() + PERSONA_WAIT;
+    let store = app.store.for_user(host.actor()).await?;
     let mut persona = app.store.get(&persona_key(sid)).await?;
     while persona.as_ref().is_none_or(|p| p["run_id"] != run_id)
         && std::time::Instant::now() < deadline
-        && app
+        && (app
             .store
             .get(&persona_pending_key(sid))
             .await?
             .is_some_and(|pending| {
                 pending["run_id"] == run_id && pending["at"].as_u64().unwrap_or(0) + 30 > now()
             })
+            || store
+                .get(&format!("run:{run_id}"))
+                .await?
+                .is_some_and(|run| login_in_step(&run)))
     {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         persona = app.store.get(&persona_key(sid)).await?;
@@ -2063,6 +2070,15 @@ mod tests {
 
 /// Why a stored test sign-in no longer holds for a call in `run_id` at `now`: made in another
 /// run, or expired (within five seconds of its end); `None` while it holds.
+/// Whether the run's current step holds a Diagnostics `test_login` that has not finished.
+fn login_in_step(run: &Value) -> bool {
+    run["batch"].as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|item| item["pending"]["name"] == "test_login" && item["state"] != "done")
+    })
+}
+
 fn persona_ended(persona: &Value, run_id: &str, now: u64) -> Option<&'static str> {
     if persona["run_id"] != run_id {
         return Some("belongs to another run");
@@ -2075,7 +2091,19 @@ fn persona_ended(persona: &Value, run_id: &str, now: u64) -> Option<&'static str
 
 #[cfg(test)]
 mod persona_ended_tests {
-    use super::persona_ended;
+    use super::{login_in_step, persona_ended};
+
+    /// A browser call waits only while a test_login of its own step is unfinished.
+    #[test]
+    fn a_test_login_in_the_step_holds_the_wait() {
+        let step = |state: &str| {
+            serde_json::json!({"batch":[{"pending":{"name":"test_login"},"state":state},
+                {"pending":{"name":"browser_read"},"state":"executing"}]})
+        };
+        assert!(login_in_step(&step("executing")));
+        assert!(!login_in_step(&step("done")));
+        assert!(!login_in_step(&serde_json::json!({"batch":null})));
+    }
     use serde_json::json;
 
     /// A test sign-in holds only in its own run before it expires, and says why otherwise.
