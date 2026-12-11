@@ -72,7 +72,8 @@ export function saveToJsonPrompt(locations, spec) {
     ...locations.map(([file, pointer]) => `- config/web/chat/${file} ${pointer}`),
     '',
     'Edit the files by hand and keep their existing formatting (compact one-line objects stay one line; do not',
-    're-indent or reorder anything else). Run the checks the release needs, finish, and report the commit.'].join('\n');
+    're-indent or reorder anything else). Run the checks the release needs, finish, and report the commit.',
+    'In the report, show each changed key\'s value before and after, file by file.'].join('\n');
 }
 
 /* A lever spec as the overlay stores it: a key the levers turned off paints nothing, which the
