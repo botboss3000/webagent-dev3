@@ -2,6 +2,26 @@
 //! Current Engine scope/catalog/actor/binding always replace captured root defaults.
 use crate::*;
 use webagent_engine::runtime::native::{Call, NativeDispatch, View};
+
+/// A native tool that refused its arguments (`invalid_arguments: ...` or
+/// `missing_argument: ...`) changed nothing: report that with its reason, instead of the
+/// failure the engine would treat as an unknown outcome and hold on a corrected retry.
+fn argument_refusal(result: Result<Value>) -> Result<Value> {
+    match result {
+        Err(error) => {
+            let message = error.to_string();
+            match ["invalid_arguments:", "missing_argument:"]
+                .iter()
+                .find_map(|prefix| message.strip_prefix(prefix))
+            {
+                Some(reason) => Ok(json!({"status":"rejected","no_effect":true,
+                    "error_kind":"invalid_arguments","output":reason.trim()})),
+                None => Err(error),
+            }
+        }
+        ok => ok,
+    }
+}
 impl
     NativeDispatch<
         Store,
@@ -22,6 +42,8 @@ impl
         request: Call,
     ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
         async move {
+            argument_refusal(
+                async move {
             let app = self.host.app(view);
             let Call {
                 sid,
@@ -493,6 +515,9 @@ impl
             } else {
                 tools::execute(&name, &args, &sid, &app.tool_socket, cancel).await
             }
+                }
+                .await,
+            )
         }
     }
     #[cfg(test)]
@@ -732,5 +757,27 @@ impl
         sid: &'a str,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
         async move { crate::session_messaging::revalidate(&self.host.app(view), sid).await }
+    }
+}
+
+#[cfg(test)]
+mod argument_refusal_tests {
+    use super::argument_refusal;
+
+    /// An argument refusal is a certain no-change with its reason; other failures stay failures.
+    #[test]
+    fn argument_refusals_report_no_effect() {
+        let refused = argument_refusal(Err(anyhow::anyhow!(
+            "invalid_arguments: site is a host such as example.com"
+        )))
+        .unwrap();
+        assert_eq!(refused["status"], "rejected");
+        assert_eq!(refused["no_effect"], true);
+        assert_eq!(refused["output"], "site is a host such as example.com");
+        assert!(argument_refusal(Err(anyhow::anyhow!("database locked"))).is_err());
+        assert_eq!(
+            argument_refusal(Ok(serde_json::json!({"status":"success"}))).unwrap()["status"],
+            "success"
+        );
     }
 }

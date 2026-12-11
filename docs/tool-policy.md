@@ -157,6 +157,12 @@ user's approval card; after an approval the step runs again and passes every che
 second time. Schema-aware normalization beyond these representation-independent rules is
 planned in `docs/improvements/roadmap/schema-aware-repeat-normalization.md`.
 
+A native tool that refuses its arguments before changing anything says so: an error message
+starting with `invalid_arguments:` or `missing_argument:` becomes a `rejected` result with
+`no_effect: true` and the reason (`argument_refusal`, `crates/modules/engine/host/native.rs`),
+so the model sees why and the repeat guard does not hold the corrected call. Any other native
+error on a write is an unknown outcome.
+
 ## 6. What `effect` drives once a call runs
 
 `effect` (`read` or `write`) never decides access. It drives recovery (an interrupted

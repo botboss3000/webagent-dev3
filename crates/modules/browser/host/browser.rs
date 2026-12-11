@@ -1541,9 +1541,12 @@ pub(crate) async fn decide_site(
         ("dismiss", _) => format!("Dismissed the request to open {site}."),
         ("allow", _) => format!("Saved {site} to this agent's allowed sites."),
         (_, Some("agent")) => {
-            format!("Allowed {site} in all my chats with this agent for {hours} hours.")
+            format!(
+                "Allowed {site} in all my chats with this agent for {}.",
+                plural_hours(hours)
+            )
         }
-        _ => format!("Allowed {site} in this chat for {hours} hours."),
+        _ => format!("Allowed {site} in this chat for {}.", plural_hours(hours)),
     };
     let mut caller = app.clone();
     caller.store = app.store.for_user(&actor).await?;
@@ -2095,6 +2098,15 @@ mod tests {
 
 /// Why a stored test sign-in no longer holds for a call in `run_id` at `now`: made in another
 /// run, or expired (within five seconds of its end); `None` while it holds.
+/// "1 hour", "8 hours".
+fn plural_hours(hours: u64) -> String {
+    if hours == 1 {
+        "1 hour".to_owned()
+    } else {
+        format!("{hours} hours")
+    }
+}
+
 /// Whether the run's current step holds a Diagnostics `test_login` that has not finished.
 fn login_in_step(run: &Value) -> bool {
     run["batch"].as_array().is_some_and(|items| {

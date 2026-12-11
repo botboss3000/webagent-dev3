@@ -35,14 +35,26 @@ pub async fn execute(
     if !owns(name) {
         bail!("Unknown improvement reports tool");
     }
-    let request: rules::Write = webagent_abilities::tool_arguments::read(name, args)?;
+    // A refused argument changes nothing: say so with the reason, so the engine does not
+    // report an unknown outcome and the corrected call is not held as a repeat.
+    let rejected = |error: anyhow::Error| {
+        json!({"status":"rejected","no_effect":true,"error_kind":"invalid_arguments",
+            "output":error.to_string()})
+    };
+    let request: rules::Write = match webagent_abilities::tool_arguments::read(name, args) {
+        Ok(request) => request,
+        Err(error) => return Ok(rejected(error)),
+    };
     host.authorize(call, name, args, &cancel).await?;
     let key = rules::key(call.sid);
     let mut reports: Reports = match host.store().get(&key).await? {
         Some(value) => serde_json::from_value(value)?,
         None => Reports::default(),
     };
-    let change = rules::write(&mut reports, request)?;
+    let change = match rules::write(&mut reports, request) {
+        Ok(change) => change,
+        Err(error) => return Ok(rejected(error)),
+    };
     host.store()
         .put(&key, &serde_json::to_value(&reports)?)
         .await?;

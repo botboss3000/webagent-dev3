@@ -2,7 +2,14 @@
 
 ## 1. `improvement_write` argument mistakes become `outcome_unknown`
 
-- **Status:** open; cause found 2026-12-11 (read in the code), fix awaiting the user's go-ahead.
+- **Status:** done (task `refusals-not-unknown`, 2026-12-11). `improvement_write` returns an
+  argument or rule refusal as `{"status":"rejected","no_effect":true,"error_kind":
+  "invalid_arguments","output":<reason>}`. The same applies to every native tool through the
+  native dispatcher (`argument_refusal` in `crates/modules/engine/host/native.rs`): an error
+  whose message starts with `invalid_arguments:` or `missing_argument:` (83 such refusals in
+  Git hosts and Browser Control's `request_site`/`save_site`) is reported as a certain no-change
+  with its reason. `retry_guard::record` already ignores such results, so the corrected call
+  runs. Other native errors still read as an unknown outcome.
 - **Category:** bug, workflow friction
 - **Symptom:** in test chats on 2026-12-10 and 12-11 the agent's `improvement_write` calls
   often came back "The tool failed before confirming its result; it may or may not have
