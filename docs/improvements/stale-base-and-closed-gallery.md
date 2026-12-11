@@ -30,7 +30,9 @@ panel and the Components page panel specimens.
 
 ## 2. The agent browser cannot open the Components page to verify UI work
 
-- **Status:** open
+- **Status:** done (task `agent-tools-batch-a`, user decision 2026-12-11): `{"tab":"components"}`
+  is in `browser-pages.json`, `/app?tab=components` opens the gallery (`#/admin/components`,
+  `web/shell/legacy-url.js`), and the worker's `#` route check accepts that page only.
 - **Category:** guidance gap / verification gap
 - **Symptom:** to check the gallery at phone and desktop widths, `browser_read navigate`
   to `/web/admin/gallery/index.html` is refused ("The browser opens app pages (/app?...)

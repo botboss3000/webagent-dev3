@@ -80,6 +80,37 @@ pub fn secret(data: &[u8]) -> bool {
     (0..data.len()).any(|at| key_at(data, at)) || url_credentials(data) || assignments(data)
 }
 
+/// The first line holding something credential-shaped, 1-based, with the kind of match;
+/// never the matched bytes. Every pattern fits within one line.
+#[must_use]
+pub fn finding(data: &[u8]) -> Option<(usize, &'static str)> {
+    data.split(|byte| *byte == b'\n')
+        .enumerate()
+        .find_map(|(index, line)| kind(line).map(|kind| (index + 1, kind)))
+}
+
+fn kind(line: &[u8]) -> Option<&'static str> {
+    if !secret(line) {
+        return None;
+    }
+    let key = |at: usize| key_at(line, at);
+    Some(if (0..line.len()).any(key) {
+        if starts_with_any_begin(line) {
+            "private key"
+        } else {
+            "API key or token"
+        }
+    } else if url_credentials(line) {
+        "URL with a password"
+    } else {
+        "password or key assignment"
+    })
+}
+
+fn starts_with_any_begin(line: &[u8]) -> bool {
+    (0..line.len()).any(|at| starts_with_ci(line, at, b"-----BEGIN "))
+}
+
 /// Private keys and well-known token prefixes, case-insensitively.
 fn key_at(data: &[u8], at: usize) -> bool {
     if starts_with_ci(data, at, b"-----BEGIN ") {
@@ -96,6 +127,10 @@ fn key_at(data: &[u8], at: usize) -> bool {
         if after != usize::MAX && starts_with_ci(data, after, b"PRIVATE KEY-----") {
             return true;
         }
+    }
+    // Key prefixes count only at a word start, so `ask-mode-…` or `task-status-…` passes.
+    if at > 0 && word(data[at - 1]) {
+        return false;
     }
     if starts_with_ci(data, at, b"sk-") && run(data, at + 3, word) >= 16 {
         return true;
@@ -269,6 +304,19 @@ mod tests {
             (assembled(&["sk-", "1234567890abcdef"]), false),
             (assembled(&["AKIA", &"B".repeat(16)]), true),
             (assembled(&["sk-", &"x".repeat(20)]), true),
+            (
+                assembled(&["| [ta", "sk", "-progress-and-closeout-notes](x.md) |"]),
+                false,
+            ),
+            (
+                assembled(&["[a", "sk", "-mode-approval-prompt](a.md)"]),
+                false,
+            ),
+            (
+                assembled(&["ta", "sk", "-status-without-verification"]),
+                false,
+            ),
+            (assembled(&["use sk-", &"x".repeat(20)]), true),
         ] {
             assert_eq!(
                 secret(&text),
@@ -277,6 +325,18 @@ mod tests {
                 String::from_utf8_lossy(&text)
             );
         }
+    }
+
+    #[test]
+    fn finding_names_the_line_and_kind() {
+        let assembled = |parts: &[&str]| parts.concat().into_bytes();
+        assert_eq!(super::finding(b"plain\ntext"), None);
+        let key = assembled(&["one\ntwo\nuse sk-", &"x".repeat(20)]);
+        assert_eq!(super::finding(&key), Some((3, "API key or token")));
+        let url = assembled(&["a\nhttps://", "bob:hunter2", "@git.example.com/x"]);
+        assert_eq!(super::finding(&url), Some((2, "URL with a password")));
+        let pem = assembled(&["-----BEGIN ", "PRIVATE KEY-----"]);
+        assert_eq!(super::finding(&pem), Some((1, "private key")));
     }
 
     #[test]

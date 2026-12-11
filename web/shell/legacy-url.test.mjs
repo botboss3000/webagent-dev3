@@ -13,6 +13,7 @@ test('old tab links map to the new routes', () => {
   assert.equal(at('?tab=agents&agent=shared_default&agentView=abilities').hash, '#/agents/shared_default/abilities');
   assert.equal(at('?tab=agents&agentScope=sessions').hash, '#/sessions');
   assert.equal(at('?tab=agents&agentView=create').hash, '#/agents/new');
+  assert.equal(at('?tab=components').hash, '#/admin/components');
   assert.equal(at('?tab=unknown').hash, '');
 });
 

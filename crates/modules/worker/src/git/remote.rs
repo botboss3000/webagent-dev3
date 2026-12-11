@@ -700,8 +700,10 @@ pub(super) async fn commit_and_push(
     }
     for name in &selected {
         if let Some((data, _)) = read_source(root, &repo, &json!(name), true, GIT_SOURCE_LIMIT)? {
-            if guard::secret(&data) {
-                return Err(rejected("Source contains possible credentials"));
+            if let Some((line, kind)) = guard::finding(&data) {
+                return Err(rejected(format!(
+                    "Source contains possible credentials: {name} line {line} ({kind}); key prefixes (sk-, ghp_, AKIA) count only at a word start"
+                )));
             }
         }
     }

@@ -576,7 +576,7 @@ fn search_and_listing_stop_at_their_budgets() {
     let fixture = fixture();
     std::fs::create_dir_all(&fixture.workspace).expect("workspace");
     let big = vec![b'x'; LIMIT];
-    for index in 0..34 {
+    for index in 0..50 {
         std::fs::write(fixture.workspace.join(format!("{index:02}.txt")), &big).expect("file");
     }
     let found = fixture.call(
@@ -587,7 +587,7 @@ fn search_and_listing_stop_at_their_budgets() {
     assert!(
         found["output"]
             .as_str()
-            .is_some_and(|text| text.contains("budget")),
+            .is_some_and(|text| text.starts_with("Search incomplete") && text.contains("budget")),
         "{found}"
     );
     let many = fixture.workspace.join("many");
@@ -755,4 +755,25 @@ fn search_treats_a_pipe_as_alternation() {
             .is_some_and(|text| text.starts_with("invalid search regex: use ripgrep")),
         "{bad}"
     );
+}
+
+#[test]
+fn folder_search_skips_large_and_binary_files_without_stopping() {
+    let fixture = fixture();
+    std::fs::create_dir_all(&fixture.workspace).expect("workspace");
+    std::fs::write(fixture.workspace.join("big.db"), vec![b'x'; LIMIT + 10]).expect("big");
+    std::fs::write(fixture.workspace.join("tool.bin"), b"needle\0binary").expect("binary");
+    std::fs::write(fixture.workspace.join("notes.md"), "a needle here\n").expect("text");
+    let found = fixture.call(
+        "file_search",
+        json!({"path":fixture.workspace.to_string_lossy(),"query":"needle"}),
+    );
+    let text = found["output"].as_str().expect("text");
+    assert_eq!(found["truncated"], false, "{found}");
+    assert!(text.contains("notes.md"), "{found}");
+    assert!(
+        text.contains("Not searched (2 binary or over 1 MiB)"),
+        "{found}"
+    );
+    assert!(!text.contains("Search incomplete"), "{found}");
 }

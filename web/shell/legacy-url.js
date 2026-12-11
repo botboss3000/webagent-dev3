@@ -10,6 +10,8 @@ const TABS = {
   notifications: '/notifications',
   'session-metrics': '/session-metrics',
   wiki: '/wiki',
+  // The read-only component gallery (no data, no actions); agent browsers may open it.
+  components: '/admin/components',
 };
 // App sub-pages whose new route differs from their old id; the rest keep their id.
 const APP_VIEWS = { files: 'file-manager', config: 'dashboard', models: 'model-catalog' };

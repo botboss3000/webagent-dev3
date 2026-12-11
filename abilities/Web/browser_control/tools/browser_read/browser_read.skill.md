@@ -72,6 +72,8 @@ steps in a `browser_input` script, which is approved once.
 - Chat at phone width: `screen_size` `phone`, then navigate to
   `https://<app origin>/app?tab=chat` (it opens this conversation only); at desktop width
   the chat is the column beside `tab=session-metrics`.
+- Component gallery: `https://<app origin>/app?tab=components` (read-only; no data or
+  actions) to check shared components at phone and desktop width.
 
 Rare arguments and outcomes are in the rejection hint or the result. For app routes and
 allowed read APIs, follow the navigation result and the refusal text.

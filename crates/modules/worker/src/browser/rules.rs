@@ -579,6 +579,7 @@ pub fn hash_allowed(fragment: &str, query: &[(String, String)], pages: &Pages) -
     let page = match tab {
         "builds" => "admin/builds",
         "host-admin" => "admin/host-admin",
+        "components" => "admin/components",
         "account" | "notifications" | "session-metrics" | "wiki" => tab,
         _ => return false,
     };

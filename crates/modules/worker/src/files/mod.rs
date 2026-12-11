@@ -1351,6 +1351,10 @@ struct Search<'a> {
     /// Collect named blocks for a plain-language lookup instead of matching lines.
     find: bool,
     blocks: Vec<find::Candidate>,
+    /// Inside a folder search, files over [`LIMIT`] or holding a NUL byte (binaries, databases)
+    /// are skipped and named here instead of cutting the search short.
+    skip_large: bool,
+    skipped: Vec<String>,
 }
 
 fn comment_markers(label: &str) -> &'static [&'static str] {
@@ -1621,6 +1625,8 @@ fn finder(query: &str, limits: find::Limits) -> Search<'_> {
         checkout_top: false,
         find: true,
         blocks: Vec::new(),
+        skip_large: false,
+        skipped: Vec::new(),
     }
 }
 
@@ -1771,6 +1777,13 @@ impl Search<'_> {
         let want = (LIMIT + 1).min(self.bytes_left as usize);
         let mut data = read_up_to(&mut reader, want)?;
         self.bytes_left -= data.len() as i64;
+        if self.skip_large && (data.len() > LIMIT || data.iter().take(8192).any(|byte| *byte == 0))
+        {
+            // Not text worth searching: it costs only what was read and never ends the search.
+            self.bytes_left += data.len() as i64;
+            self.skipped.push(label.to_owned());
+            return Ok(());
+        }
         if data.len() > LIMIT {
             self.limited = true;
             data.truncate(LIMIT);
@@ -1992,12 +2005,14 @@ fn search(
         found: Vec::new(),
         size: 0,
         entries_left: 10_000,
-        bytes_left: (32 * LIMIT) as i64,
-        deadline: Instant::now() + Duration::from_secs(2),
+        bytes_left: (48 * LIMIT) as i64,
+        deadline: Instant::now() + Duration::from_secs(5),
         limited: false,
         checkout_top,
         find: false,
         blocks: Vec::new(),
+        skip_large: false,
+        skipped: Vec::new(),
     };
     match FileType::from_raw_mode(fstat(&target)?.st_mode) {
         FileType::RegularFile => search.scan_file(&target, raw)?,
@@ -2006,19 +2021,41 @@ fn search(
                 return Err(rejected("a query is required for directory search"));
             }
             let prefix = if raw == "." { "" } else { raw };
+            search.skip_large = true;
             search.scan_dir(&target, prefix, 0)?;
         }
         _ => return Err(rejected("search path must be a regular file or directory")),
     }
     *scan_limited = search.limited;
+    let skipped = match search.skipped.len() {
+        0 => String::new(),
+        count => format!(
+            "\nNot searched ({count} binary or over 1 MiB): {}{}",
+            search.skipped[..count.min(5)].join(", "),
+            if count > 5 { ", ..." } else { "" }
+        ),
+    };
     if search.found.is_empty() && search.limited {
-        // An empty page alone reads as "no matches"; say the scan stopped before covering the path.
+        // An empty page alone reads as "no matches"; say first that the search is incomplete.
         return Ok(Written::Text(format!(
-            "No matches in the part scanned: the search stopped at its time or size budget \
-             before covering {raw}. Search a narrower path (for example web/, src/ or one crate)."
+            "Search incomplete: it stopped at its time or size budget before covering all of \
+             {raw}, so a match may still exist. Search a narrower path (for example web/, src/ \
+             or one crate) or add file_glob.{skipped}"
         )));
     }
-    Ok(Written::Text(search.found.join("\n")))
+    if search.found.is_empty() && !skipped.is_empty() {
+        return Ok(Written::Text(format!("No matches.{skipped}")));
+    }
+    if search.limited {
+        return Ok(Written::Text(format!(
+            "{}\nSearch incomplete: stopped at its time or size budget; more matches may exist.{skipped}",
+            search.found.join("\n")
+        )));
+    }
+    Ok(Written::Text(format!(
+        "{}{skipped}",
+        search.found.join("\n")
+    )))
 }
 
 #[cfg(test)]

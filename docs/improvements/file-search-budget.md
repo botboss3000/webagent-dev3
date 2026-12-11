@@ -2,7 +2,13 @@
 
 ## 1. Partial searches of `abilities/` and the whole checkout
 
-- **Status:** open
+- **Status:** done (task `agent-tools-batch-a`, 2026-12-11). Root cause: any file over 1 MiB
+  set the "stopped at its budget" flag, so `abilities/` (one 4.1 MB MCP binary) always read as
+  cut short though every file was searched; the checkout also held a 98.6 MB
+  `plugins/diagnostics/logs.db` and was near the 32 MiB byte budget. Now a folder search skips
+  binaries (a NUL byte in the first 8 KB) and files over 1 MiB without stopping and names them
+  under "Not searched"; budgets are 48 MiB and 5 s; a cut-short result starts with "Search
+  incomplete" and never with "No matches".
 - **Category:** workflow friction, correctness risk
 - **Symptom:** A literal or regex `file_search` over `abilities/` or the whole checkout stops
   at its time or size budget and returns `No matches in the part scanned` with

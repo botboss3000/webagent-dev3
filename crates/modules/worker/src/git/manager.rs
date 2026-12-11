@@ -906,8 +906,10 @@ async fn commit(root: &Path, repo: &Path, args: &Map<String, Value>) -> Outcome<
     for name in &paths {
         manager::parts(&json!(name), false)?;
         let content = read_source(root, repo, &json!(name), true, GIT_SOURCE_LIMIT)?;
-        if content.is_some_and(|(content, _)| guard::secret(&content)) {
-            return Err(rejected("Source contains possible credentials"));
+        if let Some((line, kind)) = content.and_then(|(content, _)| guard::finding(&content)) {
+            return Err(rejected(format!(
+                "Source contains possible credentials: {name} line {line} ({kind}); key prefixes (sk-, ghp_, AKIA) count only at a word start"
+            )));
         }
     }
     let staged = command(

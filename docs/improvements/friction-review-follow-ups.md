@@ -23,7 +23,16 @@
 
 ## 2. A call reported "not run" that ran
 
-- **Status:** open
+- **Status:** open; diagnosed 2026-12-11, race not yet proven. The "not run" result
+  (`engine/src/runtime/run.rs` ~2167, `execute_tool_step` when a user message is pending) is
+  written before any dispatch, and calls already running detach as `running`
+  (`run.rs` ~2821, `batch.rs` ~700). Yet the 12-07 edit applied, which the single-step code
+  cannot do; candidates: (a) the step read a stale in-memory copy of the run
+  (`HeldRun::after_save`) while a batch had already written `pending=null` and dispatched;
+  (b) two loop processes on one run; (c) `detach_batch` skips a call with no background
+  task capacity (`batch.rs` ~276) while it keeps running. Next: read the 12-07 run's step
+  journal for two dispatches, then fix the cause it shows; the proposed guard re-reads the
+  stored run under the gate and returns `running` for any call already dispatched.
 - **Category:** bug (tool outcome reporting)
 - **Symptom:** When the user sends a message mid-run, a pending `file_edit` returns
   `Requested but not run: the user sent a message before this call started`, yet the edit was
@@ -42,7 +51,11 @@
 
 ## 3. The credential guard flags ordinary hyphenated words
 
-- **Status:** open
+- **Status:** done 2026-12-11: broker copy (task `guard-boundary-broker`, `29ace6b`) and app
+  guard (task `agent-tools-batch-a`). Key prefixes (`sk-`, `ghp_`…, `AKIA`) count only at a
+  word start, and every refusal names the file, line and kind of match (never the bytes), for
+  example `docs/improvements/README.md line 41 (API key or token)`. Shared samples include
+  `ask-mode-approval-prompt` and `task-status-without-verification`.
 - **Category:** bug (false positive), workflow friction
 - **Symptom:** `build_work finish` refused this docs-only spec twice with "Possible
   credentials in changed files", naming the file but not the line. The match was a broker
