@@ -18,9 +18,13 @@ if (!agent) {
     if (!widget) { say('The widget loader did not start.', true); return; }
     widget.on('error', ({ message }) => say(`${message} To test here, turn on website embedding for this agent and allow the origin ${location.origin} (Agents → Identity → Website chat widget).`, true));
     // The API waits for the widget to be ready; a refused origin surfaces through 'error' above.
-    widget.open()
+    const show = () => widget.open()
       .then(() => session && widget.selectSession(session))
       .then(() => say(session ? 'Widget open on the chosen session.' : 'Widget open.'))
       .catch((error) => say(`Widget could not open: ${error.message}`, true));
+    const retry = document.getElementById('retry');
+    retry.hidden = !session;
+    retry.addEventListener('click', show);
+    show();
   });
 }
