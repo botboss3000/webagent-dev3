@@ -420,14 +420,8 @@ pub(crate) async fn level_set(
         .await
         .map_err(update_error)?;
     // Configuration applies at the next step: policy and tool decisions are re-read per
-    // model call and before every tool, so running work is not stopped; only approvals
-    // waiting under the old settings are revoked.
-    phase3_api::revoke_waiting_approvals(
-        &app,
-        Some(&id),
-        "this agent's capability level settings changed",
-    )
-    .await?;
+    // model call and before every tool, so running work is not stopped; a waiting approval
+    // stays open and is checked against them when approved.
     Ok(Json(json!({"capability_levels":saved})))
 }
 #[derive(Deserialize)]
@@ -473,13 +467,7 @@ pub(crate) async fn member_set(
         .map_err(update_error)?;
     // Configuration applies at the next step: each tool call is re-decided against live
     // permissions, so a revoked tool is refused like a disabled one and running work is not
-    // stopped; only approvals waiting under the old settings are revoked.
-    phase3_api::revoke_waiting_approvals(
-        &app,
-        Some(&id),
-        "a member's capability level in this agent changed",
-    )
-    .await?;
+    // stopped; a waiting approval stays open and is checked against them when approved.
     Ok(Json(json!({"membership":member})))
 }
 #[derive(Deserialize)]
@@ -523,14 +511,8 @@ pub(crate) async fn permissions_set(
         .await
         .map_err(update_error)?;
     // Configuration applies at the next step: policy and tool decisions are re-read per
-    // model call and before every tool, so running work is not stopped; only approvals
-    // waiting under the old settings are revoked.
-    phase3_api::revoke_waiting_approvals(
-        &app,
-        Some(&id),
-        "this agent's ability permissions changed",
-    )
-    .await?;
+    // model call and before every tool, so running work is not stopped; a waiting approval
+    // stays open and is checked against them when approved.
     Ok(Json(value))
 }
 async fn visibility(
@@ -609,14 +591,8 @@ async fn visibility(
         .save_agent_abilities(&value, body.expected_revision)
         .await?;
     // Configuration applies at the next step: policy and tool decisions are re-read per
-    // model call and before every tool, so running work is not stopped; only approvals
-    // waiting under the old settings are revoked.
-    phase3_api::revoke_waiting_approvals(
-        &app,
-        Some(&id),
-        "this agent's ability visibility changed",
-    )
-    .await?;
+    // model call and before every tool, so running work is not stopped; a waiting approval
+    // stays open and is checked against them when approved.
     if main_notes {
         // Main Chat follows the Main Notes ability; its save takes the gate itself.
         drop(_guard);
@@ -1464,10 +1440,8 @@ async fn settings_write(
         .save_agent_abilities(&value, body.expected_revision)
         .await?;
     // Configuration applies at the next step: policy and tool decisions are re-read per
-    // model call and before every tool, so running work is not stopped; only approvals
-    // waiting under the old settings are revoked.
-    phase3_api::revoke_waiting_approvals(app, Some(id), "this agent's ability settings changed")
-        .await?;
+    // model call and before every tool, so running work is not stopped; a waiting approval
+    // stays open and is checked against them when approved.
     Ok(Json(value))
 }
 

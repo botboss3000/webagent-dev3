@@ -368,14 +368,8 @@ pub(crate) async fn agent_ability_visibility_set(
         .save_agent_abilities(&value, body.expected_revision)
         .await?;
     // Configuration applies at the next step: policy and tool decisions are re-read per
-    // model call and before every tool, so running work is not stopped; only approvals
-    // waiting under the old settings are revoked.
-    phase3_api::revoke_waiting_approvals(
-        &app,
-        Some(&id),
-        "this agent's ability visibility changed",
-    )
-    .await?;
+    // model call and before every tool, so running work is not stopped; a waiting approval
+    // stays open and is checked against them when approved.
     Ok(Json(value))
 }
 #[cfg(test)]
@@ -408,10 +402,8 @@ pub(crate) async fn agent_tool_mode_set(
         .save_agent_abilities(&value, body.expected_revision)
         .await?;
     // Configuration applies at the next step: policy and tool decisions are re-read per
-    // model call and before every tool, so running work is not stopped; only approvals
-    // waiting under the old settings are revoked.
-    phase3_api::revoke_waiting_approvals(&app, Some(&id), "this agent's tool modes changed")
-        .await?;
+    // model call and before every tool, so running work is not stopped; a waiting approval
+    // stays open and is checked against them when approved.
     Ok(Json(value))
 }
 // Tenant connections are the sole credential authority after the catalog migration.

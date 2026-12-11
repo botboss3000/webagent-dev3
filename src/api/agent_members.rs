@@ -310,13 +310,7 @@ async fn ladder(
     tx.commit().await.map_err(anyhow::Error::from)?;
     // Configuration applies at the next step: each tool call is re-decided against live
     // permissions, so a revoked tool is refused like a disabled one and running work is not
-    // stopped; only approvals waiting under the old settings are revoked.
-    crate::phase3_api::revoke_waiting_approvals(
-        &app,
-        Some(&id),
-        "this agent's capability levels changed",
-    )
-    .await?;
+    // stopped; a waiting approval stays open and is checked against them when approved.
     Ok(Json(json!({"capability_levels":body.ladder})))
 }
 async fn summary(

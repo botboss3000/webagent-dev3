@@ -299,7 +299,7 @@ impl<
                 .context(failure::Step::Authorization)?
             {
                 return Ok(
-                    json!({"status":"denied","output":"Tool authorization changed; no operation dispatched"}),
+                    json!({"status":"denied","output":"Not run: the agent's settings or this user's access changed after the call was requested, and the call is no longer allowed under the current ones; no operation dispatched"}),
                 );
             }
             let mut run = app.run(&run_id).await.context(failure::Step::RunRecord)?;

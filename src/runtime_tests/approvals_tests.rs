@@ -637,7 +637,10 @@ async fn task_gate_files_the_request_before_the_first_change_without_an_extra_ca
 }
 
 #[tokio::test]
-async fn ability_changes_revoke_waiting_approvals_for_both_scopes() {
+/// A settings change leaves a waiting approval open (user decision 2026-12-11): the approval
+/// takes the current revisions when it is given, and dispatch decides the call against the
+/// current settings and access.
+async fn ability_changes_keep_waiting_approvals_open_for_both_scopes() {
     use axum::http::Method;
     let (_root, app) = fixture().await;
     let sid = conversation(&app).await;
@@ -676,18 +679,16 @@ async fn ability_changes_revoke_waiting_approvals_for_both_scopes() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(app.run(&rid).await.unwrap()["status"], "stopped");
-    assert_eq!(
-        approval(
-            State(app.clone()),
-            Path("old-visibility-approval".into()),
-            Json(json!({"client_request_id":uuid(),"decision":"approve"}))
-        )
-        .await
-        .unwrap_err()
-        .0,
-        StatusCode::CONFLICT
-    );
+    assert_eq!(app.run(&rid).await.unwrap()["status"], "waiting_approval");
+    let _accepted = approval(
+        State(app.clone()),
+        Path("old-visibility-approval".into()),
+        Json(json!({"client_request_id":uuid(),"decision":"approve"})),
+    )
+    .await
+    .expect("an approval given after a settings change is accepted");
+    let approved = app.run(&rid).await.unwrap();
+    assert_eq!(approved["pending"]["visibility_revision"], 2, "{approved}");
 
     let (status, _) = ability_request(
         &app,
@@ -717,17 +718,17 @@ async fn ability_changes_revoke_waiting_approvals_for_both_scopes() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(app.run(&rid).await.unwrap()["status"], "queued");
+    assert_eq!(app.run(&rid).await.unwrap()["status"], "waiting_approval");
+    let _accepted = approval(
+        State(app.clone()),
+        Path("old-session-approval".into()),
+        Json(json!({"client_request_id":uuid(),"decision":"approve"})),
+    )
+    .await
+    .expect("an approval given after a session ability change is accepted");
     assert_eq!(
-        approval(
-            State(app.clone()),
-            Path("old-session-approval".into()),
-            Json(json!({"client_request_id":uuid(),"decision":"approve"}))
-        )
-        .await
-        .unwrap_err()
-        .0,
-        StatusCode::CONFLICT
+        app.run(&rid).await.unwrap()["pending"]["ability_state_revision"],
+        2
     );
 }
 

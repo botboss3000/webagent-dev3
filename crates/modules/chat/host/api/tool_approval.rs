@@ -44,9 +44,11 @@ pub(crate) async fn approval(
     if status(&run) != "waiting_approval" {
         return Err(conflict("Approval is no longer pending"));
     }
-    let sid = run["session_id"]
+    let sid_owned = run["session_id"]
         .as_str()
-        .ok_or_else(|| anyhow!("Run without a session"))?;
+        .ok_or_else(|| anyhow!("Run without a session"))?
+        .to_owned();
+    let sid = sid_owned.as_str();
     if !webagent_actions::outcome::may_confirm_new_intent(
         &run,
         app.store.current_user_id(),
@@ -155,7 +157,11 @@ pub(crate) async fn approval(
             Some(choice)
         }
     };
-    let agent_id = run["agent_id"].as_str().unwrap_or("shared_default");
+    let agent_owned = run["agent_id"]
+        .as_str()
+        .unwrap_or("shared_default")
+        .to_owned();
+    let agent_id = agent_owned.as_str();
     let access = crate::shared_chat::live_access(
         &app.store,
         run["requester_user_id"]
@@ -196,28 +202,26 @@ pub(crate) async fn approval(
                 "Policy or session mode changed; owner authorization cancelled",
             ));
         }
-        // BATCH-APPROVAL-REVOCATION: a changed policy invalidates only this
-        // call. Its next pass gets a new pending ID and fresh revisions.
+        // Settings or the session mode changed since the card appeared. The user's click is
+        // still their decision: the call takes the current revisions, and dispatch checks it
+        // against the current settings and this user's access before anything runs
+        // (`foreground_authorized`), refusing it with a reason when it is no longer allowed.
+        // A changed setting never cancels the card (docs/tool-policy.md).
+        let current = json!({"access_revision": access.revision, "mode_revision": mode_revision,
+            "visibility_revision": visibility["revision"].as_u64().unwrap_or(0),
+            "ability_state_revision": ability_state["revision"].as_u64().unwrap_or(0)});
         let stale_id = run["pending"]["id"].clone();
-        if let Some(items) = run["batch"].as_array_mut() {
-            for item in items {
-                if item["pending"]["id"] == stale_id {
-                    item["state"] = json!("new");
-                    item["pending"] = Value::Null;
-                    item["result"] = Value::Null;
-                    break;
+        for (key, value) in current.as_object().into_iter().flatten() {
+            run["pending"][key] = value.clone();
+            if let Some(items) = run["batch"].as_array_mut() {
+                for item in items
+                    .iter_mut()
+                    .filter(|item| item["pending"]["id"] == stale_id)
+                {
+                    item["pending"][key] = value.clone();
                 }
             }
-            run["pending"] = Value::Null;
-        } else {
-            run["pending"]["state"] = json!("requested");
-            run["pending"]["decision"] = Value::Null;
         }
-        run["status"] = json!("queued");
-        app.save(&mut run).await?;
-        return Err(conflict(
-            "Policy or session mode changed; a new gate decision is required",
-        ));
     }
     // The saved approval is written with the decision, from the fresh policy's switches.
     let saved = match remember {

@@ -111,21 +111,6 @@ async fn stop_runs(
     Ok(())
 }
 
-/// Stop runs waiting for an approval after a configuration change: the approval was bound to
-/// the old settings. Running and queued work continues and reads the change at its next step.
-pub(crate) async fn revoke_waiting_approvals(
-    app: &App,
-    agent_filter: Option<&str>,
-    cause: &str,
-) -> Result<(), ApiError> {
-    for user_id in app.store.all_user_ids().await? {
-        let mut caller = app.clone();
-        caller.store = app.store.for_user(&user_id).await?;
-        stop_runs(&caller, agent_filter, &["waiting_approval"], cause).await?;
-    }
-    Ok(())
-}
-
 /// Called while holding App.gate after an access mutation.
 pub(crate) async fn stop_user_runs(
     app: &App,
@@ -133,15 +118,28 @@ pub(crate) async fn stop_user_runs(
     agent_filter: Option<&str>,
     cause: &str,
 ) -> Result<(), ApiError> {
+    stop_runs_now(app, user_id, agent_filter, cause, false).await
+}
+
+/// Stop `user_id`'s work on the agent(s) and close their session resources. With
+/// `in_flight` (a connection or credential change, whose call may be using it) running work
+/// stops too; without it (an access change) a running run finishes the call it is in and its
+/// next model call or tool call re-reads the access and is refused.
+async fn stop_runs_now(
+    app: &App,
+    user_id: &str,
+    agent_filter: Option<&str>,
+    cause: &str,
+    in_flight: bool,
+) -> Result<(), ApiError> {
     let mut caller = app.clone();
     caller.store = app.store.for_user(user_id).await?;
-    stop_runs(
-        &caller,
-        agent_filter,
-        &["queued", "running", "waiting_approval", "waiting_external"],
-        cause,
-    )
-    .await?;
+    let statuses: &[&str] = if in_flight {
+        &["queued", "running", "waiting_approval", "waiting_external"]
+    } else {
+        &["queued", "waiting_approval", "waiting_external"]
+    };
+    stop_runs(&caller, agent_filter, statuses, cause).await?;
     let mut closure_error = None;
     for session in caller.store.list("session:").await? {
         let agent = session["agent_id"].as_str().unwrap_or("shared_default");
@@ -323,7 +321,7 @@ pub(crate) async fn stop_agent_runs(
 ) -> Result<(), ApiError> {
     let mut closure_error = None;
     for user_id in app.store.all_user_ids().await? {
-        if let Err(error) = stop_user_runs(app, &user_id, Some(agent_id), cause).await {
+        if let Err(error) = stop_runs_now(app, &user_id, Some(agent_id), cause, true).await {
             closure_error = Some(error);
         }
     }
@@ -821,8 +819,7 @@ async fn change_agent_tool_permissions(
         .map_err(|_| stale("Agent permissions changed; reload before saving"))?;
     // Configuration applies at the next step: each tool call is re-decided against live
     // permissions, so a revoked tool is refused like a disabled one and running work is not
-    // stopped; only approvals waiting under the old settings are revoked.
-    revoke_waiting_approvals(&app, Some(&id), "this agent's tool permissions changed").await?;
+    // stopped; a waiting approval stays open and is checked against them when approved.
     Ok(Json(value))
 }
 #[derive(Deserialize)]
@@ -861,8 +858,7 @@ async fn change_agent_tool_callers(
         .map_err(|_| stale("Agent caller restrictions changed; reload before saving"))?;
     // Configuration applies at the next step: each tool call is re-decided against live
     // permissions, so a revoked tool is refused like a disabled one and running work is not
-    // stopped; only approvals waiting under the old settings are revoked.
-    revoke_waiting_approvals(&app, Some(&id), "this agent's tool caller rules changed").await?;
+    // stopped; a waiting approval stays open and is checked against them when approved.
     Ok(Json(value))
 }
 #[derive(Deserialize)]
@@ -901,8 +897,7 @@ async fn change_agent_ability_permissions(
         .map_err(|_| stale("Agent ability permissions changed; reload before saving"))?;
     // Configuration applies at the next step: each tool call is re-decided against live
     // permissions, so a revoked tool is refused like a disabled one and running work is not
-    // stopped; only approvals waiting under the old settings are revoked.
-    revoke_waiting_approvals(&app, Some(&id), "this agent's ability permissions changed").await?;
+    // stopped; a waiting approval stays open and is checked against them when approved.
     Ok(Json(value))
 }
 #[derive(Deserialize)]

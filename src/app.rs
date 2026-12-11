@@ -586,13 +586,6 @@ async fn session_ability_state(app: &App, sid: &str) -> Result<Value> {
 async fn ability_controls(app: &App, sid: &str) -> Result<(u64, Value, Value)> {
     app.engine().ability_controls(sid).await
 }
-fn invalidate_waiting_run(mut run: Value) -> Value {
-    run["pending"]["state"] = json!("requested");
-    run["pending"]["decision"] = Value::Null;
-    run["status"] = json!("queued");
-    run["updated_at"] = json!(now());
-    run
-}
 async fn session_mode(app: &App, sid: &str) -> Result<Value> {
     app.engine().session_mode(sid).await
 }

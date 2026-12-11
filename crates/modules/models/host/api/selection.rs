@@ -221,7 +221,8 @@ async fn member_set(
         .map_err(|_| {
             crate::conflict("Membership update rejected: check authority, account and revision")
         })?;
-    // MEMBERSHIP-REVOCATION: stop active work now, preserving uncertain effects for review.
+    // MEMBERSHIP-REVOCATION: stop queued and waiting work now; a running call finishes and the
+    // next model call or tool call is refused by its live access check.
     crate::phase3_api::stop_user_runs(
         &app,
         &body.user_id,

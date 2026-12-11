@@ -419,18 +419,12 @@ pub(crate) async fn session_ability_set(
         .push(json!(ability_id));
     }
     state["revision"] = json!(state["revision"].as_u64().unwrap() + 1);
-    let mut docs = vec![(key("session_ability_state", &id), state.clone())];
-    for view in app.store.active_runs().await? {
-        if view["session_id"] != id || view["status"] != "waiting_approval" {
-            continue;
-        }
-        let run = invalidate_waiting_run(app.run(view["id"].as_str().unwrap()).await?);
-        docs.push((key("run", run["id"].as_str().unwrap()), run));
-    }
+    // The change applies at the next step (docs/tool-policy.md): a waiting approval stays
+    // open and is decided against the new state when given, and running work is not stopped.
+    let docs = vec![(key("session_ability_state", &id), state.clone())];
     app.store
         .atomic_docs_event(docs, &id, "session_abilities_changed", &state)
         .await?;
-    phase3_api::stop_session_runs(&app, &id).await?;
     Ok(Json(state))
 }
 pub(crate) async fn session_abilities(State(app): State<App>, Path(id): Path<String>) -> Api {

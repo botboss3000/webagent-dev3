@@ -94,6 +94,29 @@ run adds them in one statement. There is no statement per call or per model call
 crashed run's counts are lost. `GET /agents/{id}/tool-use` returns the caller's own rows for
 the page's Tool use section.
 
+### When a settings or access change takes effect (decided 2026-12-11)
+
+- **Next step or call, never mid-call.** Policy, guidance, tool lists and the model are read
+  again at every model call, and every tool call is decided against the live settings and the
+  caller's live access just before it runs (`foreground_authorized`). A call already running
+  finishes under the settings it started with.
+- **Waiting approvals stay open.** No settings change (ability visibility, ability settings,
+  tool modes, permissions, caller rules, capability levels) stops a run or cancels a waiting
+  card. When the user approves, the call takes the current settings revisions and dispatch
+  decides it against the current settings: a call that is no longer allowed is refused with
+  "Not run: the agent's settings or this user's access changed after the call was requested,
+  and the call is no longer allowed under the current ones". Approving one card (for example
+  `save_site`) therefore never cancels another chat's card.
+- **Exception: owner authorization** (credential ownership, `pending.authorization`) is still
+  cancelled when the policy or mode changes before it is given.
+- **Access removed** (membership, tier order, page access, leaving an agent): queued and
+  waiting work stops at once; a running run finishes the call it is in, then its next model
+  call stops it ("Access changed; run stopped") or its next tool call is refused. The user's
+  session resources (browser, host jobs, terminals) still close at once, since they carry the
+  user's own sign-in.
+- **Connection or credential changes** (repository, MCP, bridge connections) stop the agent's
+  running work at once (`stop_agent_runs`), since the call in flight may be using them.
+
 ## 4. The task gate
 
 Before a tool call the gate covers runs, the session task list accounts for every user
