@@ -177,7 +177,8 @@ const pageEventText = (item) => PAGE_EVENT + item.text + (Object.keys(item.data 
   ? '\n\n[Untrusted page data]\n' + JSON.stringify(item.data) : '');
 // A run that finishes while the widget is closed leaves its flag and note on the launcher (the
 // host draws a coloured ring and a bubble; docs/widget-triggers.md). Runs of the chat on screen
-// come with its updates; a routed event's chat that is not on screen is asked after the send.
+// come with its updates while the widget is open; once it closes during a run, and after every
+// auto-run send, the session itself is asked.
 const ENDED = ['completed', 'failed', 'cancelled', 'stopped'];
 async function reportAttention(sessionId, since) {
   const data = await request('/sessions/' + encodeURIComponent(sessionId) + '?view=summary').catch(() => null);
@@ -193,14 +194,17 @@ function noteFinishedRuns(items) {
     && runs.some((before) => before.id === run.id && ACTIVE.includes(before.status)));
   if (finished) void reportAttention(root.dataset.session, 0);
 }
-/** Asks `sessionId` (not on screen) every 10 s, for up to 10 minutes, whether a run sent at
- * `since` (Unix seconds) has finished with a flag. */
+/** Asks `sessionId` every 10 s, for up to 10 minutes, whether a run sent at `since` (Unix
+ * seconds) has finished with a flag. One watch per session at a time. */
+const watches = new Map();
 function watchOffscreen(sessionId, since) {
+  clearInterval(watches.get(sessionId));
   let tries = 0;
   const timer = setInterval(async () => {
     tries += 1;
-    if (tries > 60 || await reportAttention(sessionId, since)) clearInterval(timer);
+    if (tries > 60 || await reportAttention(sessionId, since)) { clearInterval(timer); watches.delete(sessionId); }
   }, 10_000);
+  watches.set(sessionId, timer);
 }
 async function drainAutoRuns() {
   if (draining || !pendingRuns.size) return;
@@ -215,7 +219,8 @@ async function drainAutoRuns() {
     const sentAt = Math.floor(Date.now() / 1000);
     await request('/sessions/' + encodeURIComponent(target) + '/messages', 'POST',
       { text: pageEventText(item), attachment_ids: [], client_message_id: crypto.randomUUID() });
-    if (target !== root.dataset.session) watchOffscreen(target, sentAt);
+    // A closed widget's chat does not follow live updates, so ask the session itself.
+    watchOffscreen(target, sentAt);
   } catch (error) {
     note(error.message);
   } finally {
@@ -399,6 +404,10 @@ async function action(command, args) {
   if (command === 'visibility') {
     if (typeof args.visible !== 'boolean') throw Error('Visibility must be boolean');
     root.dataset.embedVisible = String(args.visible);
+    // Closed mid-run: the launcher still learns how the run ended.
+    if (!args.visible && root.dataset.session && runs.some((run) => ACTIVE.includes(run.status))) {
+      watchOffscreen(root.dataset.session, Math.floor(Date.now() / 1000));
+    }
     document.dispatchEvent(new Event('v3:chat-visibility'));
     return { visible: args.visible };
   }

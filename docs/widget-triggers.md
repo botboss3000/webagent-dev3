@@ -79,10 +79,11 @@ uses the template; it arrives in a later release.
 
 ## The closed launcher after a run
 
-When a run in the chat on screen finishes while the widget is closed, the widget page reads the
-session's flag and notification note (the run's closing status, `config/engine/gates/closing_status.json`)
-and sends an `attention` event to the host page. For a routed event whose chat is not on screen
-it asks that session every 10 seconds for up to 10 minutes after sending. The loader then rings
+When a run finishes while the widget is closed, the widget page reads the session's flag and
+notification note (the run's closing status, `config/engine/gates/closing_status.json`) and sends
+an `attention` event to the host page. A closed widget's chat does not follow live updates, so
+after every auto-run send, and when the widget closes while a run is going, it asks that session
+every 10 seconds for up to 10 minutes. The loader then rings
 the launcher in the flag's colour (`data-flag`: green complete, yellow needs input or waiting,
 orange unverified or incomplete, red failed or error) and shows the note as the top bubble, above
 at most two suggestions. Tapping the bubble opens the chat on that session; opening the chat or
