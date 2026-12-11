@@ -43,8 +43,8 @@
           },
           "summary": {
             "type": "string",
-            "minLength": 20,
-            "maxLength": 4000
+            "maxLength": 4000,
+            "description": "At least 20 characters; empty or omitted leaves it unchanged."
           },
           "requests": {
             "type": "array",

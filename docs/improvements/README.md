@@ -55,7 +55,6 @@ Release lane, Pitfalls.
 | [notice-delivery-stall](notice-delivery-stall.md) | A staged background notice held the account's loop dispatcher in `followup_tick` for minutes and caused a watchdog restart; cause not found | bug, availability | open |
 | [request-site-action-argument](request-site-action-argument.md) | `request_site` refuses the `_action` its published schema lists (reproduced 2026-12-11, closing the "not reproduced" note in the archive) | bug, guidance gap | open |
 | [file-read-result-budget](file-read-result-budget.md) | `file_read` returns short docs whole, above the 8 KB result budget, with no byte ceiling on the default page | workflow friction, token economy | open |
-| [task-list-empty-field](task-list-empty-field.md) | `task_list_write` refuses a whole step update over an empty optional `section.summary` | workflow friction | open |
 | [broker-finish-and-review](broker-finish-and-review.md) | `build_work` `finish` advertises `summary` that it then ignores, and `review` returns the whole 19 KB diff with the digest `finish` needs outside the truncated preview | guidance gap, workflow friction | open |
 | [roadmap/improvement-reports](roadmap/improvement-reports.md) | Final Improvement Reports design: server-written intake with sinks (file, admin inbox, GitHub issues), cross-session merging by event key, non-admin users, section-end enforcement, UI | feature | proposed |
 | [roadmap/schema-aware-repeat-normalization](roadmap/schema-aware-repeat-normalization.md) | Repeat-guard identity: schema-free canonicalization (`3`/`3.0`, `null`/omitted, negative zero kept) is in; schema-aware step 2 (declared types, defaults, nullable `null`) is planned | correctness risk, workflow friction | proposed |
@@ -63,6 +62,7 @@ Release lane, Pitfalls.
 
 ## Archive
 
+- [task-list-empty-field](archive/task-list-empty-field.md): empty `section.summary` on `task_list_write` means unchanged, done 2026-12-11.
 - [broker-release-reporting](archive/broker-release-reporting.md): end notice/status commit+stages, failing-test parsing, reused-test labeling, test-selection guidance, and `source="published"` ui_test probe, done 2026-12-06/07.
 
 - [agent-tool-gaps](archive/agent-tool-gaps.md): wrong-draft publish guard, focus trace, `checkout_edit` guidance; `_action` not reproduced, done 2026-12-06.

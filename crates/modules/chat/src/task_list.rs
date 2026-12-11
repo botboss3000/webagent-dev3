@@ -323,7 +323,12 @@ fn open_sections(list: &List) -> String {
 
 /// Apply `write` to `list` at time `now` (milliseconds): the next revision and one line per
 /// change, or why the write is refused. Nothing changes unless every part is valid.
-pub fn apply(list: &List, write: Write, now: u64) -> Result<(List, Vec<String>)> {
+pub fn apply(list: &List, mut write: Write, now: u64) -> Result<(List, Vec<String>)> {
+    // An empty summary on a patch means "leave it alone", like an omitted one.
+    write.section.summary = write
+        .section
+        .summary
+        .filter(|summary| !summary.trim().is_empty());
     let mut next = list.clone();
     next.revision = list
         .revision
@@ -451,7 +456,8 @@ pub fn apply(list: &List, write: Write, now: u64) -> Result<(List, Vec<String>)>
     }
     changes.extend(sync_closeout(section, now));
     if let Some(summary) = write.section.summary.as_deref() {
-        section.summary = text(&cut(summary, 1200), 20, 1200, "A section summary")?;
+        section.summary = text(&cut(summary, 1200), 20, 1200, "A section summary")
+            .map_err(|error| anyhow!("{error}; omit `summary` to leave it unchanged"))?;
     }
     // A section is open, done or cancelled; `in_progress` on a section means open.
     if let Some(status) = write
@@ -1672,6 +1678,39 @@ mod tests {
         let step = &list.sections[0].steps[1];
         assert_eq!((step.started_at, step.finished_at), (Some(10), Some(20)));
         assert_eq!(step.outcome, "cookie path fixed");
+    }
+
+    #[test]
+    fn empty_summary_leaves_the_section_summary_alone() {
+        let (list, _) = apply(
+            &List::default(),
+            write(
+                serde_json::json!({"section":{"title":"Check queue","summary":""},
+                "steps":[{"label":"Read board"}]}),
+            ),
+            1,
+        )
+        .unwrap();
+        assert!(list.sections[0].summary.is_empty());
+        let (list, _) = apply(
+            &list,
+            write(
+                serde_json::json!({"section":{"id":"s1","notes":"Board read","summary":""},
+                "steps":[{"id":"s1.1","status":"done"}]}),
+            ),
+            2,
+        )
+        .unwrap();
+        assert_eq!(list.sections[0].steps[0].status, Status::Done);
+        assert!(list.sections[0].summary.is_empty());
+        let refused = apply(
+            &list,
+            write(serde_json::json!({"section":{"id":"s1","summary":"Too short"}})),
+            3,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("omit `summary`"), "{refused}");
     }
 
     #[test]

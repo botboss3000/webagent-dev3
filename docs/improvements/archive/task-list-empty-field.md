@@ -2,7 +2,10 @@
 
 ## 1. `"summary": ""` rejects the whole step update
 
-- **Status:** open; observed 2026-12-11.
+- **Status:** done 2026-12-11 (broker task `tl-empty-summary`): the rules treat an empty
+  summary as omitted, the schema no longer refuses it, and a short non-empty one is
+  refused with "omit `summary` to leave it unchanged". The check is the shared schema
+  validator plus `crates/modules/chat/src/task_list.rs` `apply`, not a `task_progress` crate.
 - **Category:** workflow friction
 - **Symptom:** a section update that changed the notes and finished a step
   also carried `"summary": ""` in the section object. The whole call was
@@ -33,4 +36,4 @@
   with content; a section created with an empty summary must still take the
   default (no summary).
 
-Back to the [improvements list](README.md).
+Back to the [improvements list](../README.md).
