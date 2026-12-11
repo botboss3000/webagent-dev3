@@ -115,18 +115,6 @@ document.title = descriptor.agent.name || 'WebAgent';
 const label = root.querySelector('.chat-session-title-label');
 if (label) label.textContent = descriptor.agent.name || 'WebAgent';
 
-// The widget's own window buttons, after the title in the header's right cell.
-const head = root.querySelector('[data-chat-head-cell="right"]') || root.querySelector('.chat-panel-head');
-const windowButtons = document.createElement('span');
-windowButtons.className = 'wa-embed-window';
-for (const [name, text, iconName] of [['minimize', 'Minimize chat', 'minus'], ['close', 'Close chat', 'x']]) {
-  const button = Object.assign(document.createElement('button'), { type: 'button', className: 'wa-embed-window-btn' });
-  button.setAttribute('aria-label', text);
-  button.innerHTML = `<i data-lucide="${iconName}" aria-hidden="true"></i>`;
-  button.onclick = () => emit(name);
-  windowButtons.append(button);
-}
-head?.append(windowButtons);
 window.lucide?.createIcons();
 
 /** Switches the chat to a credential: the requested or first session, or the agent's Main Chat. */

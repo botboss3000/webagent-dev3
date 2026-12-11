@@ -1,16 +1,6 @@
 /* The widget on the new chat: the chat fills the iframe, the shell's sidebar control has no
-   sidebar to open here, and the widget's own minimize and close buttons end the header. */
+   sidebar to open here; the widget's minimize and close buttons are in the window bar above. */
 body { background: var(--bg-0); color: var(--fg-1); font-family: var(--font-sans); }
 .wa-embed-root #chat-panel { display: flex; flex-direction: column; }
 .wa-embed-root #chat-panel > .chat-surface { flex: 1; min-height: 0; }
 .wa-embed-root .chat-panel-head .sidebar-button { display: none; }
-.wa-embed-window { display: inline-flex; gap: 4px; align-items: center; }
-.wa-embed-window-btn {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 36px; height: 36px; padding: 0; border: 1px solid transparent; border-radius: 999px;
-  background: none; color: var(--fg-2); cursor: pointer; -webkit-tap-highlight-color: transparent;
-}
-.wa-embed-window-btn:hover { background: var(--bg-2); color: var(--fg-1); }
-.wa-embed-window-btn:active { border-color: var(--accent); }
-.wa-embed-window-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.wa-embed-window-btn svg { width: 18px; height: 18px; }
