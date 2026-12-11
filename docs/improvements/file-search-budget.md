@@ -39,4 +39,33 @@
 - **Pitfalls:** keep the budget bounded (shared server capacity, `docs/capacity.md`); do not
   follow symlinks out of the checkout.
 
+## 2. A cut-short `file_search` gives no continuation
+
+- **Status:** open; observed twice on 2026-12-11 (after item 1 shipped).
+- **Category:** workflow friction
+- **Symptom:** `file_search` over `docs` for `_action`, and over `docs/index.md`,
+  both ended with `Search incomplete: stopped at its time or size budget; more
+  matches may exist.` There is no `next_offset`, no list of what was not
+  searched, and no next call to make, so a partial result cannot be paged to
+  completion and a negative-looking answer stays unproven.
+- **Evidence:** results `call_2f0c0b748e7749d1a7838ef7` and
+  `call_5d8b0d230c3c4cfcac31db01` (both `truncated: true`, the output ending in
+  that line). In the first case the needed match was in the returned part only
+  by luck.
+- **Unknowns:** whether the worker scan can cheaply return a continuation
+  cursor, or whether the cheaper fix is guidance text.
+- **Code locations:** worker file search `crates/modules/worker/src/files/`;
+  `abilities/*/file_search/file_search.skill.md`.
+- **Proposed fix:** either return a resume cursor for a cut-short scan, or have
+  the cut-short text name the working next call, for example "Search
+  incomplete: 412 of 900 files; narrow `path` or `file_glob`". Item 1's proposed
+  fix promised to name the unsearched folders; the current text does not.
+- **Acceptance:** a cut-short `file_search` names what was not searched and one
+  working next call; a test asserts a truncated result never ends with only the
+  generic line.
+- **Release lane:** code (worker file search) plus its skill text; a
+  guidance-only variant ships in the live-file lane.
+- **Pitfalls:** keep item 1's rule that a truncated result never says "No
+  matches"; keep the time and size budgets bounded (`docs/capacity.md`).
+
 Back to the [improvement specs](README.md).
