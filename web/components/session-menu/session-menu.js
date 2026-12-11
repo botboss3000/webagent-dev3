@@ -39,10 +39,31 @@ function entries(item, actions) {
   ];
 }
 
-/** Opens the widget test page, which embeds the agent's real widget snippet, on this session. */
-function openInWidget(item) {
-  const query = new URLSearchParams({ agent: item.agent_id || '', session: item.id });
-  window.open(`/web/embed/try.html?${query}`, '_blank', 'noopener');
+/** Shows the agent's website widget over the app, added with the same loader script a website
+ * embeds, and opens this session in it. Another agent's widget replaces the current one. */
+async function openInWidget(item) {
+  let widget = window.WebAgentWidget;
+  if (widget && document.querySelector('script[data-webagent-test]')?.dataset.agent !== item.agent_id) {
+    widget.destroy();
+    delete window.WebAgentWidget;
+    document.querySelector('script[data-webagent-test]')?.remove();
+    widget = null;
+  }
+  if (!widget) {
+    const script = Object.assign(document.createElement('script'), { src: '/web/embed/loader.js' });
+    Object.assign(script.dataset, { agent: item.agent_id || '', webagentTest: '' });
+    await new Promise((resolve, reject) => {
+      script.onload = resolve;
+      script.onerror = () => reject(new Error('The widget loader did not load.'));
+      document.body.append(script);
+    });
+    widget = window.WebAgentWidget;
+  }
+  await widget.open();
+  // The widget has its own sign-in: as a guest it cannot open this account's session.
+  try { await widget.selectSession(item.id); } catch (error) {
+    throw new Error(`${error.message}. Sign in inside the widget (Sign in, or type /login), then choose Open in widget again.`);
+  }
 }
 
 /** Applies one menu action to a session through `request`: patch fields, archive, unarchive or delete. */
