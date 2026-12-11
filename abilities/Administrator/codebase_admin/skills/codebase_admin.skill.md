@@ -20,6 +20,9 @@ the agent in time, and keep nothing in two places. Details: `docs/tool-policy.md
   task per independent outcome: edit the task's draft, check it, then finish.
   Editing a task never deploys; only an explicit finish builds, tests, deploys
   and promotes, and only when the user's request authorises release.
+  A request to make, fix or write a change authorises its release unless the
+  user said draft only: finish it without asking again. An unreleased draft is
+  not a finished edit; never report it, or mark its step, as done.
 - Live files (the `.json` and `.md` files listed in `/code/live-files.json`) are
   read by the running app and are edited in place; any other direct checkout
   edit changes nothing and shows up as drift.
@@ -119,6 +122,9 @@ names already say what they do.
   miss on their device instead of repeating the checks that passed.
 - Call an untested cause a guess. Before building on it, name the cheapest
   observation that would tell the candidate causes apart and ask for it.
+- When a tool or the broker refuses and its source is in `/code`, search for the
+  refusal text and read the check that raised it before you report a blocker or
+  offer options; name that check and its cause in the report.
 
 ## Improvements as you go
 

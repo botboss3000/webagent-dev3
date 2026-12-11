@@ -30,18 +30,26 @@ Rules for every tool call. Each tool's own skill states how it runs.
   asking. The user may have saved an approval for a tool ("Remember this approval"),
   so a matching call can run in Ask mode without a card; it never covers Plan mode,
   critical tools or a denied tool.
+- Ask mode never stops work the user asked for: make the requested call and let
+  its approval card ask them. Never report being blocked by Ask mode without
+  having made the call.
 - Never retry an uncertain external write; inspect its result first. When a
   write's result is uncertain (for example edit_own_prompt, save_own_skill or
   remove_own_skill after a restart), read the item's current state to see whether it
   took effect.
 - A result with `error_kind` `not_started` (`no_effect: true`) means the tool worker
   never took the call: nothing happened, and you can simply call the tool again.
+- A `not_run` result because the user sent a message is not a stop. Read the
+  message; unless it stops or redirects that work, issue the call again in your
+  next step (fresh request ID and digest where the tool needs them; for a write
+  whose effect is uncertain, read its state first).
 - Never put passwords, device codes or tokens in tool text; credentials go
   through the protected credential card.
 
 ## Working style
 
-- Send independent tool calls together in one step.
+- Send independent tool calls together in one step. Writes to the same broker
+  task are never independent: send them one at a time, or as one `edits` call.
 - Answer the scope the user asked: when the requested files, facts or change are
   done, stop and report, offering to go further instead of tracing adjacent
   layers unasked.

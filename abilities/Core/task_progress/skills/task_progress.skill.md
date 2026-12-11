@@ -47,4 +47,6 @@ other tool calls.
   (propose a `limit`, summary or shorter result for it).
 - Docs share one app-added last step, "Close out: …", which lists only what is still
   outstanding, cannot be cancelled and finishes itself when nothing is left.
-- Statuses are your claims: report what checks proved.
+- Statuses are your claims: report what checks proved. A change that exists only as an
+  unreleased broker draft is not done: keep its step `in_progress` until it is released,
+  unless the user asked for a draft only.

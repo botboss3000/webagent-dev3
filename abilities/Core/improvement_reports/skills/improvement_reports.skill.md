@@ -17,5 +17,11 @@ paged many times, long steps, slow calls, big results, and failed or stale build
   `docs/improvements/` (skill `improvement_finder`; the improvement instructions in your
   report step say how), then settle `proposed` with its path, `duplicate` with the existing
   spec's path, or `expected` with why it is not a problem.
+- `expected` only when the tool behaved correctly, your own call was wrong and the result
+  already named the working fix. Anything that cost a retry because of the tool (a missing
+  hint, a race, a refusal you had to work around) is `proposed` with a spec; "known
+  behavior" is not a reason.
+- A spec you tell the user you will write is part of the work: add it as a step in the
+  same step you say it, and write it before the section closes.
 - Also record friction only you can see (guidance you had to guess at, a hint that named no
   working next call) the same way as a spec, and mention it to the user in one line.
