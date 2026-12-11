@@ -527,17 +527,10 @@ export function mountChatActionPanel({root,guard,request,note}) {
       status.textContent=decision==='dismiss'?'Closing…':'Saving…';
       const payload={session,request_id:detail.requestId,decision};
       if(decision==='remember'){payload.scope=picked(reach);payload.hours=Number(picked(span));}
-      let saved;
-      try{saved=await request('/browser/site-request','POST',payload);}
+      try{await request('/browser/site-request','POST',payload);}
       catch(error){status.textContent=error.message;return;}
-      if(decision==='dismiss'){clearSite();return;}
-      siteDone=true;
-      const hours=payload.hours===1?'1 hour':payload.hours+' hours';
-      const message=decision==='remember'
-        ?'Allowed for you '+(payload.scope==='agent'?'in all your chats with this agent':'in this chat')+' for '+hours+'. Tell the agent to continue.'
-        :saved?.saved===false?'This site is already on the agent’s allowed sites. Tell the agent to continue.'
-        :'Added to this agent’s allowed sites for everyone who uses it. Tell the agent to continue.';
-      siteSlot.replaceChildren(card({title:detail.host+' allowed',message,actions:[{label:'Dismiss',kind:'neutral',run:clearSite}]}));
+      // The answer reaches the agent as a notice that wakes it, so the panel just closes.
+      clearSite();
     };
     siteSlot.replaceChildren(card({title:'Allow site',body,actions:[
       {label:'Allow for me',kind:'approve',run:decide('remember')},

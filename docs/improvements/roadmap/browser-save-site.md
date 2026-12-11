@@ -14,6 +14,10 @@ the same morning):
   my chats with this agent; 1, 8 or 24 hours, capped at 24) and Allow for this agent. Grants
   expire: per chat under `administrator_browser:site_once:{sid}`, across chats under
   `administrator_browser:site_grants:{agent}` in the answering user's store.
+- The panel's answer completes the request (user direction 2026-12-11): `decide_site` stages a
+  `request_site` background notice with the outcome (`background_notice:{sid}:site:{request_id}`)
+  and wakes the account, so the agent continues by itself; the panel closes instead of asking
+  the user to tell the agent to continue. A dismissal is reported the same way.
 - Fixed on the way: the add-site helper refused the first site of an empty list (it assumed
   an empty list allowed any public site, true before the strict list).
 - The open questions below are answered by these decisions, except app pages, which a saved

@@ -160,10 +160,10 @@ test('Allow site panel shows the host and reason, sends each decision and closes
  const button=label=>all(slot,'button').find(b=>b.textContent===label);
  await button('Allow for me').onclick();
  assert.deepEqual(calls[0].slice(0,2),['/browser/site-request','POST']);assert.equal(JSON.stringify(calls[0][2]),JSON.stringify({session:'sid',request_id:detail.requestId,decision:'remember',scope:'chat',hours:1}));
- assert.match(flat(slot),/example\.com allowed/);ui.showSite(null,'sid');assert.match(flat(slot),/Allowed for you in this chat for 1 hour/);
- ui.clearSite();assert.equal(slot.children.length,0);
+ // The answer wakes the agent with a notice, so the panel closes at once.
+ assert.equal(slot.children.length,0);
  ui.showSite({...detail,requestId:'d'.repeat(64)},'sid');await button('Allow for this agent').onclick();
- assert.equal(calls[1][2].decision,'allow');assert.match(flat(slot),/Added to this agent/);ui.clearSite();
+ assert.equal(calls[1][2].decision,'allow');assert.equal(slot.children.length,0);
  ui.showSite({...detail,requestId:'e'.repeat(64)},'sid');await button('Dismiss').onclick();
  assert.equal(calls[2][2].decision,'dismiss');assert.equal(slot.children.length,0);
  ui.destroy();

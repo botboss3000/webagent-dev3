@@ -245,7 +245,7 @@ test('the Components page opens each category as its own subpage', async () => {
         text: node.textContent,
       })));
       assert.deepEqual(panels.map((panel) => panel.id), [
-        'credential', 'credential-saved', 'access', 'access-revoke', 'access-removed', 'site', 'site-allowed',
+        'credential', 'credential-saved', 'access', 'access-revoke', 'access-removed', 'site',
         'tool-approval', 'messaging-approval', 'run-waiting', 'send-error',
         'choice', 'choice-answered', 'form', 'form-paged', 'form-answered', 'form-dismissed', 'status', 'todo',
         'activity', 'activity-group', 'activity-group-open', 'mini-transcript',
