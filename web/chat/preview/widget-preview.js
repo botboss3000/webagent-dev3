@@ -34,7 +34,6 @@ export async function openWidgetPreview({ agentId, meta = null, docs }) {
   const light = document.body.classList.contains('light-mode');
   const profile = themedProfile(docs('widget')['chat-widget.json'] || {}, light);
   const panel = Object.assign(document.createElement('div'), { className: 'chat-preview-widget' });
-  panel.style.cssText = 'width:100%;height:100%;display:flex;flex-direction:column';
   document.body.append(panel);
   const shell = createFloatingChat({
     panel, profile, embedded: true, storageKey: 'webagent.widget.preview.geometry',

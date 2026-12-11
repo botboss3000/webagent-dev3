@@ -55,9 +55,9 @@ export async function mountSample(host, mount, { agentId, meta = null, docs, pan
   for (const profile of ['desktop', 'mobile', 'widget']) seedChatConfig({ agent, profile, docs: docs(profile) });
   host.dataset.chatPreview = '1';
   host.dataset.chatMount = '';
+  attachStyles();
   await mountChat(host, mount, agent, transport(agentId, meta, panel),
     { id: PREVIEW_SESSION, agent_id: agent, title: 'Preview' }, meta);
-  attachStyles();
   const badge = Object.assign(document.createElement('span'), { className: 'chat-preview-badge', textContent: 'Preview' });
   badge.setAttribute('role', 'status');
   host.querySelector('.chat-panel-head')?.append(badge);
