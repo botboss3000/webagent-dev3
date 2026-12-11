@@ -11,8 +11,8 @@
 .v3-shared-chat-status:empty { display: none; }
 .v3-shared-chat-panel { position: absolute; z-index: 80; top: 80px; left: 12px; right: 12px; max-width: 500px;
   max-height: calc(100% - 96px); overflow: auto; margin: auto; padding: 16px; display: flex; flex-wrap: wrap; gap: 10px;
-  background: var(--bg-1); color: var(--fg-1); border: 1px solid var(--border); border-radius: 12px;
-  box-shadow: 0 10px 30px rgb(0 0 0 / 0.3); }
+  background: var(--ap-misc-fill, var(--bg-1)); color: var(--fg-1); border: 1px solid var(--ap-misc-border, var(--border)); border-radius: var(--ap-misc-radius, 12px);
+  box-shadow: var(--ap-misc-shadow, 0 10px 30px rgb(0 0 0 / 0.3)); }
 .v3-shared-chat-panel[hidden] { display: none; }
 .v3-shared-chat-panel > strong, .v3-shared-chat-panel > input, .v3-shared-chat-panel > div { width: 100%; min-width: 0; }
 .v3-shared-chat-panel input { background: var(--bg-2); color: inherit; border: 1px solid var(--border); padding: 8px; }

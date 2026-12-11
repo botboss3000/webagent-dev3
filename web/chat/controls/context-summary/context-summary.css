@@ -13,7 +13,7 @@
 .context-panel-actions:has(> .expanding-composer.is-open) .context-compact { max-width: 0; opacity: 0; padding-left: 0; padding-right: 0; border-width: 0; margin-left: -8px; pointer-events: none; }
 .context-panel-foot[hidden], .context-compact-toggle[hidden], .context-compact-details[hidden], .context-compact-status[hidden] { display: none; }
 .context-compact-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 4px; box-sizing: border-box;
-  background: none; border: none; border-radius: 8px; color: var(--fg-2); font: inherit; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer;
+  background: none; border: none; border-radius: var(--ap-radius-inner, 8px); color: var(--fg-2); font: inherit; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer;
   -webkit-tap-highlight-color: transparent; transition: color 0.15s; }
 .context-compact-toggle:hover { color: var(--fg-1); }
 .context-compact-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

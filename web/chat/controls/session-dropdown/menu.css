@@ -51,10 +51,10 @@
     max-width: none;
     max-height: min(480px, 60vh);
     overflow-y: auto;
-    background: var(--bg-elev);
-    border: var(--border-width) solid var(--border);
-    border-radius: 8px;
-    box-shadow: 0 8px 24px rgba(var(--shadow-rgb),0.4);
+    background: var(--ap-misc-fill, var(--bg-elev));
+    border: var(--border-width) solid var(--ap-misc-border, var(--border));
+    border-radius: var(--ap-misc-radius, 8px);
+    box-shadow: var(--ap-misc-shadow, 0 8px 24px rgba(var(--shadow-rgb),0.4));
     z-index: 1001;
     padding: 4px;
     box-sizing: border-box;

@@ -4,10 +4,10 @@
 .wa-confirm-panel {
   width: 100%;
   max-width: 420px;
-  background: var(--bg-elev);
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow-modal, 0 30px 80px -20px rgba(var(--shadow-rgb), 0.6));
+  background: var(--ap-misc-fill, var(--bg-elev));
+  border: var(--border-width) solid var(--ap-misc-border, var(--border));
+  border-radius: var(--ap-misc-radius, var(--r-lg));
+  box-shadow: var(--ap-misc-shadow, var(--shadow-modal, 0 30px 80px -20px rgba(var(--shadow-rgb), 0.6)));
   padding: 20px 20px 16px;
   transform: translateY(8px) scale(0.985);
   transition: transform 0.16s ease;

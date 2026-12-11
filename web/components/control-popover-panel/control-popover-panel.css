@@ -12,7 +12,7 @@
 .cpp-control-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .cpp-control-name { font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-3); }
 .cpp-reading { font-variant-numeric: tabular-nums; color: var(--fg-3); }
-.cpp-field { min-height: 32px; padding: 3px 6px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-1); color: var(--fg-1); font: inherit; font-size: 12px; -webkit-tap-highlight-color: transparent; }
+.cpp-field { min-height: 32px; padding: 3px 6px; border: 1px solid var(--ap-misc-border, var(--border)); border-radius: var(--ap-radius-inner, var(--r-sm)); background: var(--bg-1); color: var(--fg-1); font: inherit; font-size: 12px; -webkit-tap-highlight-color: transparent; }
 .cpp-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cpp-range { width: 100%; min-height: 24px; padding: 0; border: none; background: none; accent-color: var(--accent); }
 

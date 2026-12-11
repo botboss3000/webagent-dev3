@@ -36,7 +36,7 @@
   width: 100%;
   min-height: 44px;
   padding: 0 10px;
-  border-radius: 10px;
+  border-radius: var(--ap-radius-inner, 10px);
   text-align: left;
 }
 .chat-options-row-icon { display: grid; place-items: center; flex: none; width: 20px; color: var(--fg-2); }
@@ -90,7 +90,7 @@
   width: 100%;
   min-height: 44px;
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: var(--ap-radius-inner, 10px);
   text-align: left;
 }
 .chat-options-list button:disabled { opacity: 0.5; cursor: default; }

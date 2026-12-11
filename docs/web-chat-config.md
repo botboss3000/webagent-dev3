@@ -430,8 +430,9 @@ Appearance variables (grouped redesign, in progress): chat stylesheets outside t
 `--ap-misc-shadow`, `--ap-misc-backdrop`, `--ap-misc-radius`, `--ap-radius-inner` and
 `--ap-composer-radius`, each with today's value as the fallback. Nothing sets them yet, so the
 look is unchanged; the grouped `appearance.json` resolver will set them per group. Done so far:
-composer, header, chips band, transcript cards and notices (task 1a); popovers, panels and the
-widget follow.
+composer, header, chips band, transcript cards and notices (task 1a); the popover shell, chat
+options and its panels, action and notification panels, chip popups, session menu, drawer,
+sharing and confirm dialogs (task 1b). The widget window keeps its own `chat-widget.json` paint.
 
 Not built:
 

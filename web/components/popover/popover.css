@@ -1,8 +1,8 @@
 /* Popover: a floating panel anchored to the control that opened it. Surface tokens only, so it
    follows the theme; content brings its own layout. */
 .popover { position: fixed; z-index: 10060; box-sizing: border-box; max-width: calc(100vw - 24px); padding: 6px; margin: 0; list-style: none;
-  border-radius: 20px; background: var(--bg-elev, var(--bg-0)); color: var(--fg-1);
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--fg-1) 8%, transparent), 0 24px 48px -16px color-mix(in oklab, #000 35%, transparent);
+  border-radius: var(--ap-misc-radius, 20px); background: var(--ap-misc-fill, var(--bg-elev, var(--bg-0))); color: var(--fg-1);
+  box-shadow: var(--ap-misc-shadow, 0 0 0 1px color-mix(in oklab, var(--fg-1) 8%, transparent), 0 24px 48px -16px color-mix(in oklab, #000 35%, transparent));
   opacity: 0; transform: translateY(8px) scale(0.96); filter: blur(6px); pointer-events: none;
   transition: opacity 0.2s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease; }
 .popover[data-placement="below"], .popover[data-placement="point"] { transform: translateY(-8px) scale(0.96); }

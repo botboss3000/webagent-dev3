@@ -27,10 +27,10 @@
    countdown strip shown before a prompt it asked to send. */
 .artifact-card.artifact-card-element:not(.artifact-card-inline) { width: min(560px, calc(100vw - 16px)); }
 .artifact-element { margin-top: 8px; }
-.artifact-element-frame { display: block; width: 100%; border: var(--border-width) solid var(--border); border-radius: 8px; background: var(--bg-1, transparent); }
+.artifact-element-frame { display: block; width: 100%; border: var(--border-width) solid var(--ap-misc-border, var(--border)); border-radius: var(--ap-radius-inner, 8px); background: var(--bg-1, transparent); }
 .artifact-element-status { margin: 4px 0; color: var(--fg-2); font-size: 12px; }
-.artifact-element-countdown { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 8px; border: var(--border-width) solid var(--border); border-radius: 8px; font-size: 12px; }
+.artifact-element-countdown { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 8px; border: var(--border-width) solid var(--ap-misc-border, var(--border)); border-radius: var(--ap-radius-inner, 8px); font-size: 12px; }
 .artifact-element-countdown-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.artifact-element-cancel { min-height: 32px; padding: 4px 12px; border: var(--border-width) solid var(--border); border-radius: 8px; background: none; color: var(--fg-1); font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.artifact-element-cancel { min-height: 32px; padding: 4px 12px; border: var(--border-width) solid var(--ap-misc-border, var(--border)); border-radius: var(--ap-radius-inner, 8px); background: none; color: var(--fg-1); font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .artifact-element-cancel:active { background: color-mix(in oklab, var(--fg-1) 10%, transparent); }
 .artifact-element-cancel:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
