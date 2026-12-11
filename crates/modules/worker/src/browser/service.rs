@@ -1607,6 +1607,8 @@ impl Service {
                 state.observed = false;
                 state.observed_missing = false;
                 let url = format!("{}{route}", self.origin);
+                // Before the load too: the app picks its phone or desktop layout as it starts.
+                Self::apply_viewport(state).await?;
                 wd::get(state.driver(), &url).await?;
                 state.acted("navigate");
                 Self::apply_viewport(state).await?;
@@ -1628,6 +1630,7 @@ impl Service {
                 state.observed = false;
                 state.observed_missing = false;
                 Self::restore_site(state, site).await?;
+                Self::apply_viewport(state).await?;
                 wd::get(state.driver(), &url).await?;
                 state.acted("navigate");
                 Self::apply_viewport(state).await?;

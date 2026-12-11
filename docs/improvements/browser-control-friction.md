@@ -218,6 +218,10 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
   after-action page check ignored the `#` route the shell navigates by, so a click from an
   allowed page to Builds or Host Admin was not caught; the `#` route must now be the page the
   address names or the chat.
+- **Live test 2026-12-11:** at `phone`, the signed-in `/app?tab=chat` landed on `#/sessions`
+  and was closed: `navigate` applied the screen size only after the page loaded, so the app
+  chose its desktop layout. Task `browser-viewport-first` applies it before the load as well.
+  Under a test account the chat opened at 390 px.
 - **Category:** verification gap
 - **Symptom:** most use is on phones, but the agent browser cannot show the chat panel at
   phone width. `tab=chat` is refused (it is not in `config/browser/browser-pages.json`), and on
