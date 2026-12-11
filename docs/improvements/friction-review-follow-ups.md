@@ -51,11 +51,20 @@
   key prefix check finds that prefix inside the word.
 - **Evidence:** `key_at` in `crates/modules/worker/src/git/guard.rs` (near line 95) tests
   the prefix at every byte, with no check that the byte before it is a word boundary.
+- **Evidence (broker copy, 2026-12-11):** the broker's own copy, `possible_credentials` in
+  `build-service/release.py` (line 64), uses the unanchored pattern
+  `sk-[A-Za-z0-9_-]{16,}`. It matched ordinary spec filenames in a docs table: one whose
+  first word ends in the letters `s`,`k` followed by `-mode-…`, and one followed by
+  `-status-…`. `build_work finish` refused twice with "Possible credentials in changed
+  files: docs/improvements/README.md"; the README held no key. Renaming the two topics to
+  drop that letter pair before the hyphen unblocked the finish.
 - **Proposed fix:** require a non-word byte (or the start) before the prefix, like the
   public fixture check in `secret()` does after it; and name the matching line and pattern
-  kind in the refusal so the author can fix it in one try.
-- **Acceptance:** guard tests: a hyphenated label containing the prefix mid-word passes;
-  a real-shaped key at a word start still fails; the refusal names file and line.
+  kind in the refusal so the author can fix it in one try. Apply the same boundary rule in
+  the broker copy and keep the shared samples in step.
+- **Acceptance:** guard tests (app and broker copy): a hyphenated label containing the
+  prefix mid-word passes; a real-shaped key at a word start still fails; the refusal names
+  file and line.
 - **Release lane:** code (worker guard, shared broker samples must match).
 
 ## 4. The turn-end reminder shows friction, docs and improvement instructions
