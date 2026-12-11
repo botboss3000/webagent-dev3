@@ -14,7 +14,7 @@ body.wa-frame-grown .wa-embed-root, body.wa-frame-grown .wa-wiki-reader { height
 
 /* Page-trigger suggestions above the composer (docs/widget-triggers.md): one scrolling row of
    chips; tapping one sends its text, the cross dismisses it. */
-.wa-suggestions { display: flex; gap: 6px; overflow-x: auto; padding: 6px 12px 2px; scrollbar-width: none; }
+.wa-suggestions { display: flex; gap: 6px; overflow-x: auto; padding: 0 12px 6px; scrollbar-width: none; pointer-events: auto; }
 .wa-suggestions[hidden] { display: none; }
 .wa-suggestions::-webkit-scrollbar { display: none; }
 .wa-suggestion { flex: none; display: inline-flex; align-items: center; max-width: 80%; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-elev); }

@@ -226,7 +226,9 @@ const suggestions = createSuggestionStore(agentId);
 const strip = document.createElement('div');
 strip.className = 'wa-suggestions';
 strip.setAttribute('aria-label', 'Suggestions');
-root.querySelector('#composer')?.before(strip);
+// First in the composer's footer (a column pinned to the bottom), so the chips sit just above
+// the message box.
+root.querySelector('#composer')?.prepend(strip);
 function renderSuggestions() {
   const items = suggestions.list();
   strip.replaceChildren(...items.map((item) => {
