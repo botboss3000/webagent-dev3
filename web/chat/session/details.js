@@ -6,6 +6,7 @@
 //   mountDetails(...)   per attached session: keeps every section's data current
 //   openSection(...)    one section's popover, opened from its Chat options row
 
+import { createControlPanel } from '../../components/control-popover-panel/control-popover-panel.js';
 import { openPopover } from '../../components/popover/popover.js';
 import { backAnswered, pushBackHandler } from '../../shell/history-back.js';
 import { createExpandList } from '../../components/expand-list/expand-list.js';
@@ -178,8 +179,11 @@ export function openSection(section, anchor) {
   for (const href of STYLES) {
     if (!document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
   }
-  const content = make('div', 'chat-details-panel');
-  content.append(make('h2', 'chat-details-title', section.title), section.host);
+  // The shared panel shell: the title pinned on top, the section scrolling under it.
+  const panel = createControlPanel({ className: 'chat-details-panel' });
+  panel.head.append(make('h2', 'chat-details-title', section.title));
+  panel.body.append(section.host);
+  const content = panel.element;
   section.host.hidden = false;
   // The phone's back press closes the popover before it leaves the chat.
   let releaseBack = null;

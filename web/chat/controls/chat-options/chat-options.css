@@ -100,3 +100,8 @@
 .chat-options-list [aria-selected="true"] .option-name::after { content: ' ✓'; color: var(--accent); }
 .chat-options-list .is-confirm { background: color-mix(in srgb, var(--danger) 14%, transparent); }
 .chat-options-list .is-confirm .option-note { color: var(--danger); }
+
+/* A control-popover-panel view under the Back header fits the popover's cap less that header
+   (40px and the view's gap), so its pinned footer stays on screen. */
+.chat-options-head + .control-popover-panel { max-height: calc(min(80vh, 640px) - 68px); }
+.control-popover-panel.chat-options-models { padding: 0; }

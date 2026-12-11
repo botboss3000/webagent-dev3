@@ -74,7 +74,7 @@ try {
         input.dispatchEvent(new Event(input.type === 'range' ? 'input' : 'change', { bubbles: true }));
       };
       const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
-      const out = { label: row.textContent, lastLocked: box('composer').disabled, saveToJson: Boolean(host.querySelector('.cpp-option-hint')) };
+      const out = { label: row.textContent, lastLocked: box('composer').disabled, saveToJson: Boolean(host.querySelector('.cpp-actions .cpp-option')) };
       box('controls').checked = true;
       box('controls').dispatchEvent(new Event('change'));
       lever('border', 'strong');

@@ -3,6 +3,7 @@
 // chosen model's levels. As a bar button (create) it shows the model name and opens the same row.
 // It reads GET /sessions/{id}/controls and saves with PUT /sessions/{id}/model (client.model).
 
+import { createControlPanel } from '../../../components/control-popover-panel/control-popover-panel.js';
 import { icon } from '../../../components/icon/icon.js';
 import { openOptionsPanel, optionList, optionRow } from '../chat-options/panel.js';
 
@@ -85,8 +86,8 @@ function effortSlider(model, chosen, pick) {
 function modelView(context, initial) {
   let state = initial;
   let busy = false;
-  const body = document.createElement('div');
-  body.className = 'chat-options-models';
+  // The shared panel shell: the list scrolls in the body, the effort slider stays in the footer.
+  const panel = createControlPanel({ className: 'chat-options-models' });
   const slot = document.createElement('div');
   async function apply(entryId, effort) {
     if (busy) return;
@@ -120,9 +121,10 @@ function modelView(context, initial) {
       : []));
     if (refocus) slot.querySelector('[aria-checked="true"]')?.focus();
   }
-  body.append(list, slot);
+  panel.body.append(list);
+  panel.foot.append(slot);
   paint();
-  return body;
+  return panel.element;
 }
 
 /** The panel row: the current model (and its effort); a tap opens the model list and effort slider. */

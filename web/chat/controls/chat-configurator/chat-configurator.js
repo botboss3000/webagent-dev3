@@ -199,7 +199,7 @@ function configuratorView(context, { agentId, doc: firstDoc, saveToJson }) {
   }
 
   const actions = panelActions({
-    option: saveToJson ? { label: 'Save to JSON', hint: 'Hands the change to a new agent chat that edits the app’s chat files and releases it, instead of saving for this agent.' } : null,
+    option: saveToJson ? { label: 'Save to JSON' } : null,
     onReset() {
       draft = false;
       painter.restore();

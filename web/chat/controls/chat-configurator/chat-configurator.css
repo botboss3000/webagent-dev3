@@ -4,5 +4,3 @@
 .chat-configurator-targets .cpp-option:has(input:disabled) { opacity: 0.8; }
 .chat-configurator-status { margin: 0; font-size: 12px; color: var(--fg-2); }
 .chat-configurator-status[hidden] { display: none; }
-/* Under the Chat options Back header (40px and the view's gap), so Reset and Save stay on screen. */
-.chat-options-view > .chat-configurator { max-height: calc(min(80vh, 640px) - 68px); }

@@ -1,11 +1,11 @@
 /* Session details popover (details.js): one section's title over its body, an old chat header
    panel laid flat here: no popup position, size cap, border or shadow of its own. */
-.chat-details-panel {
+.control-popover-panel.chat-details-panel {
   padding: var(--space-2);
 }
 
 .chat-details-title {
-  margin: 0 0 var(--space-2);
+  margin: 0;
   padding: 0 var(--space-1);
   color: var(--fg-1);
   font-size: 15px;
