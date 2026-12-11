@@ -527,21 +527,20 @@ pub fn validate_url(url: &Value, scope: &Scope<'_>, origin: &str) -> Result<Stri
     if !host.contains('.') || host_matches(host, &local) {
         return Err(internal());
     }
-    // The app opens only signed in, where its page rules apply; signed out it would offer
-    // its sign-in page to whatever credentials the agent can type.
-    if origin_of(origin).split_once("://").map(|(_, app)| app) == Some(host) {
-        return Err(Fault::rejected(APP_SIGNED_OUT));
-    }
     if host_matches(host, &sites.block) {
         return Err(Fault::rejected(format!(
             "This agent's site policy blocks {host}"
         )));
     }
-    if !sites.allow.is_empty() && !host_matches(host, &sites.allow) {
-        return Err(Fault::rejected(format!(
-            "This agent may only open: {}",
-            sites.allow.join(", ")
-        )));
+    // Only the agent's saved sites and sites approved for this conversation open; an empty
+    // list opens nothing, the app's own address included.
+    if !host_matches(host, &sites.allow) {
+        return Err(Fault::rejected(not_allowed(host, &sites.allow)));
+    }
+    // The app opens only signed in, where its page rules apply; signed out it would offer
+    // its sign-in page to whatever credentials the agent can type.
+    if origin_of(origin).split_once("://").map(|(_, app)| app) == Some(host) {
+        return Err(Fault::rejected(APP_SIGNED_OUT));
     }
     let path = if parsed.path.is_empty() {
         "/"
@@ -555,6 +554,17 @@ pub fn validate_url(url: &Value, scope: &Scope<'_>, origin: &str) -> Result<Stri
         &parsed.query,
         "",
     ))
+}
+
+/// The refusal for `host` outside the allowed `sites`, naming them and the next step.
+#[must_use]
+pub fn not_allowed(host: &str, sites: &[String]) -> String {
+    let listed = if sites.is_empty() {
+        "This agent has no allowed sites".to_owned()
+    } else {
+        format!("This agent may only open: {}", sites.join(", "))
+    };
+    format!("{host} is not allowed. {listed}. Ask the user with request_site if that tool is on; otherwise the agent's owner adds the site under Browser Control, Allowed sites")
 }
 
 /// Why a signed-out browser may not open this app.
@@ -591,7 +601,7 @@ pub fn validate_path(
         || parsed.path.contains('%')
     {
         return Err(Fault::rejected(
-            "Only exact relative development routes are supported",
+            "Open app pages by their full address with an /app route and no # part, for example https://<app address>/app?tab=<page>",
         ));
     }
     if parsed.path.contains("//")

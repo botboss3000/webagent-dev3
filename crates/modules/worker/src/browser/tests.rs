@@ -381,7 +381,7 @@ impl Fixture {
         if let Some(public) = public.as_object_mut() {
             public.remove("cookie");
         }
-        public["sites"] = json!({"allow":[],"block":[]});
+        public["sites"] = json!({"allow":["example.com","example.org","refused.test"],"block":[]});
         if let (Value::Object(public), Value::Object(extra)) = (&mut public, extra) {
             public.extend(extra);
         }
@@ -1152,6 +1152,8 @@ async fn signed_out_public_urls_site_policy_guard_and_tool_split() {
         ("https://example.com:8080/", "ports 80 and 443"),
         ("/app", "full http"),
         ("https://sub.blocked-by-policy.test/", "blocks"),
+        ("https://example.com/", "no allowed sites"),
+        ("https://dev.webagent.live/app", "no allowed sites"),
     ] {
         let result = validate_url(&json!(url), &Scope::SignedOut { sites: &sites }, ORIGIN);
         assert!(
@@ -1174,7 +1176,7 @@ async fn signed_out_public_urls_site_policy_guard_and_tool_split() {
     ));
     let bad = f.signed_out(json!({"sites":{"allow":["Bad Host"],"block":[]}}));
     assert!(validate_trusted(&f.base, &bad).is_err());
-    let public = f.signed_out(json!({"sites":{"allow":[],"block":["blocked-by-policy.test"]}}));
+    let public = f.signed_out(json!({"sites":{"allow":["example.com","example.org","refused.test"],"block":["blocked-by-policy.test"]}}));
     lock(&f.start).refuse = Some("refused.test".into());
     let opened = f
         .tool(
@@ -1261,7 +1263,7 @@ async fn signed_out_public_urls_site_policy_guard_and_tool_split() {
     let outside = f
         .call(json!({"action":"navigate","url":"https://example.com/"}))
         .await;
-    assert!(output(&outside).contains("Only exact relative"));
+    assert!(output(&outside).contains("full address with an /app route"));
 }
 
 #[tokio::test]
@@ -1903,7 +1905,7 @@ fn a_test_account_browser_names_its_account_but_the_folder_stays_the_callers() {
     assert!(validate_trusted(&base, &plain).is_err());
     let mut signed_out = persona.clone();
     signed_out["cookie"] = Value::Null;
-    signed_out["sites"] = json!({"allow":[],"block":[]});
+    signed_out["sites"] = json!({"allow":["example.com","example.org","refused.test"],"block":[]});
     signed_out.as_object_mut().unwrap().remove("pages");
     assert!(validate_trusted(&base, &signed_out).is_err());
     let mut bad = persona.clone();
@@ -2221,11 +2223,12 @@ async fn app_pages_outside_the_rules_are_refused_and_close_the_browser() {
     assert_eq!(f.started(), 2);
 }
 
-/// Signed out, the app's own address is refused, so no typed credential signs a browser in.
+/// Signed out, the app's own address is refused even when allowed, so no typed credential
+/// signs a browser in.
 #[tokio::test]
 async fn signed_out_browsers_never_open_the_app() {
     let f = fixture();
-    let public = f.signed_out(json!({}));
+    let public = f.signed_out(json!({"sites":{"allow":["dev.webagent.live"],"block":[]}}));
     for url in [
         format!("{ORIGIN}/"),
         format!("{ORIGIN}/app?tab=agents"),

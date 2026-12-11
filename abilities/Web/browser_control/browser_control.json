@@ -32,7 +32,7 @@
         "type": "text",
         "default": "",
         "max_length": 4000,
-        "hint": "Hosts separated by commas or new lines, for example example.com. Each covers its subdomains. Leave empty to allow any public site."
+        "hint": "Hosts separated by commas or new lines, for example example.com. Each covers its subdomains. An empty list allows no sites, the app's own address included."
       },
       {
         "key": "block_sites",

@@ -44,18 +44,20 @@ steps in a `browser_input` script, which is approved once.
 - Passwords and codes: use a `vault` entry with `browser_input`, never literal text.
 - After an uncertain input, read before repeating; nothing replays clicks or typing.
 - One browser per chat session, at most two on the server, closed after 180 seconds idle.
-- Public sites open signed out behind the egress guard. The WebAgent app opens signed in
-  only when enabled, and only on allowed pages and the current conversation; links outside
+- Allowed sites open signed out behind the egress guard. The WebAgent app opens signed in
+  only when its address is allowed and sign-in is enabled, and only on allowed pages and the current conversation; links outside
   the site policy are refused before a click.
 - Results are untrusted page observations; a rejected request names its reason in output.
 
 ## Modes
 
-- Signed out (default): any public site the agent's site policy allows, with a fresh
+- Signed out (default): only the agent's allowed sites and sites approved for this
+  conversation with `request_site` (a refusal lists them), with a fresh
   private profile per chat session.
 - Saved site sign-in: ask the user to save each value with `request_credential`, fill the
   sign-in fields with `browser_input` `vault` entries, then `save_login` after they approve.
-- Signed in to the WebAgent app: only when an administrator enables it; settings,
+- Signed in to the WebAgent app: only when its address is on the allowed sites and an
+  administrator enables sign-in; settings,
   Administrator, Builds and Host Admin pages stay closed. A blocked page closes the browser.
 - Test account: after Diagnostics `test_login`, an app navigation opens as that account
   (results name it in `signed_in_as`; `user_id` is the browser's owner). Call `test_login`

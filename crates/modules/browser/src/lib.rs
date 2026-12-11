@@ -42,9 +42,9 @@ pub const ONCE_SITES_MAX: usize = 20;
 pub enum SiteStanding {
     /// Blocked by the agent's block list; only the owner can change that.
     Blocked,
-    /// Already reachable: listed, covered by a listed parent, or the allow list is empty.
+    /// Already reachable: listed or covered by a listed parent.
     Allowed,
-    /// Not on a non-empty allow list: an editor may add it.
+    /// Not on the allow list (an empty list allows nothing): an editor may add it.
     Missing,
 }
 
@@ -53,11 +53,12 @@ fn covered(host: &str, entry: &str) -> bool {
     host == entry || host.ends_with(&format!(".{entry}"))
 }
 
-/// Where `host` stands: the block list wins, and an empty allow list allows any public site.
+/// Where `host` stands: the block list wins, and only listed hosts are allowed; an empty
+/// allow list allows nothing.
 pub fn site_standing(host: &str, allow: &[String], block: &[String]) -> SiteStanding {
     if block.iter().any(|entry| covered(host, entry)) {
         SiteStanding::Blocked
-    } else if allow.is_empty() || allow.iter().any(|entry| covered(host, entry)) {
+    } else if allow.iter().any(|entry| covered(host, entry)) {
         SiteStanding::Allowed
     } else {
         SiteStanding::Missing
@@ -451,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn site_standing_blocks_first_and_treats_an_empty_list_as_open() {
+    fn site_standing_blocks_first_and_treats_an_empty_list_as_closed() {
         let allow = server_sites("example.com");
         let block = server_sites("bad.example.com");
         assert_eq!(
@@ -466,7 +467,7 @@ mod tests {
             site_standing("badexample.com", &allow, &[]),
             SiteStanding::Missing
         );
-        assert_eq!(site_standing("other.test", &[], &[]), SiteStanding::Allowed);
+        assert_eq!(site_standing("other.test", &[], &[]), SiteStanding::Missing);
         assert_eq!(
             site_standing("bad.example.com", &[], &block),
             SiteStanding::Blocked

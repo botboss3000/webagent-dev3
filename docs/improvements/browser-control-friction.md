@@ -5,7 +5,9 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 
 ## 1. The browser guidance never names the app's own address
 
-- **Status:** open
+- **Status:** partly done (task `browser-strict-sites`): every site refusal lists the agent's
+  allowed sites and names `request_site`; knowing an address never makes it openable (item 8).
+  Open: a per-turn line in the agent's context listing its sites (a context-assembly change).
 - **Category:** guidance gap
 - **Symptom:** to check the app, the agent had to guess its URL. `navigate` to
   `http://localhost/` is refused ("Private and internal addresses are not
@@ -66,7 +68,8 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 
 ## 4. Signed-in navigate refuses every form of the app address
 
-- **Status:** partly explained (2026-12-07); guidance still open. Signed in, `navigate`
+- **Status:** done (task `browser-strict-sites`): the signed-in refusal names the working form
+  (full address, `/app` route, no `#`); the `browser_read` skill states it. Signed in, `navigate`
   accepts the full app address with an `/app` route and query, no `#` fragment and no
   `/web/index.html`: `https://<origin>/app?tab=<page>` (agent pages:
   `/app?tab=agents&agent=<id>&agentView=abilities`). A relative URL is refused as signed
@@ -145,7 +148,10 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 
 ## 8. The browser opens addresses nobody allowed or approved (security)
 
-- **Status:** open
+- **Status:** done (task `browser-strict-sites`, user decision 2026-12-10): only the agent's
+  allowed sites open, plus sites approved with `request_site` for this conversation while that
+  tool is on; an empty list opens nothing; the app's own address needs an entry too (no
+  sign-in or test sign-in otherwise). Lists are read on every browser call.
 - **Category:** security
 - **Symptom:** on 2026-12-09 (session `e46ddf96-d48b-483c-aa23-3a243be9f2e3`) the agent read the
   app origin `https://dev.webagent.live/` out of item 1 of this file and passed it straight to

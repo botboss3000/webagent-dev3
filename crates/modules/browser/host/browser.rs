@@ -766,18 +766,43 @@ async fn server_authority(
     args: &Value,
 ) -> Result<Value> {
     use tools::native::NativeHost;
-    if let Some(authority) = persona_authority(host, app, sid, run_id, args).await? {
-        return Ok(authority);
-    }
     let user = host.actor().to_owned();
+    let (_, visibility, state) = host.ability_controls(sid).await?;
+    let settings = &visibility["settings"][rules::SERVER_ABILITY];
+    let list = |key: &str| rules::server_sites(settings[key].as_str().unwrap_or(""));
+    // Only the agent's saved sites open, plus sites approved for this conversation while
+    // `request_site` is still on for it; both are read on every call, so a change applies at
+    // the next browser call. An empty list opens nothing.
+    let mut allow = list("allow_sites");
+    let block = list("block_sites");
+    if host
+        .tool_gate("request_site", &visibility, &state, &json!([]))
+        .1
+    {
+        let store = app.store.for_user(&user).await?;
+        for site in once_sites(&store, sid).await? {
+            if !allow.contains(&site) && allow.len() < rules::SERVER_SITES_MAX {
+                allow.push(site);
+            }
+        }
+    }
+    let origin = webagent_webapp::pages::public_origin();
+    // The app's own address follows the same rule: never signed in unless it is allowed.
+    let app_allowed = rules::server_sites(&origin)
+        .first()
+        .is_some_and(|app_host| {
+            rules::site_standing(app_host, &allow, &block) == rules::SiteStanding::Allowed
+        });
+    if app_allowed {
+        if let Some(authority) = persona_authority(host, app, sid, run_id, args).await? {
+            return Ok(authority);
+        }
+    }
     let account = app
         .store
         .account_by_id(&user)
         .await?
         .ok_or_else(|| anyhow!("Caller unavailable"))?;
-    let (_, visibility, _) = host.ability_controls(sid).await?;
-    let settings = &visibility["settings"][rules::SERVER_ABILITY];
-    let origin = webagent_webapp::pages::public_origin();
     // A script signs in, or out, as its first navigate step would on its own.
     let first_navigate = (args["action"] == "script")
         .then(|| {
@@ -800,7 +825,8 @@ async fn server_authority(
             && signed["generation"] == account["generation"]
             && signed["expires_at"].as_u64().unwrap_or(0) > now() + 5
     });
-    if pages.sign_in_app
+    if app_allowed
+        && pages.sign_in_app
         && (rules::signs_in(args, &origin, &settings[rules::SIGN_IN_SETTING])
             || (!navigating && saved.is_some()))
     {
@@ -817,24 +843,12 @@ async fn server_authority(
         authority["pages"] = pages.authority();
         return Ok(authority);
     }
-    if navigating || !pages.sign_in_app {
+    if navigating || !pages.sign_in_app || !app_allowed {
         if let Some(old) = app.store.get(&signed_key(sid)).await? {
             if let Some(token) = old["cookie"].as_str() {
                 app.store.accounts_repository().logout(token).await?;
             }
             app.store.delete(&signed_key(sid)).await?;
-        }
-    }
-    let list = |key: &str| rules::server_sites(settings[key].as_str().unwrap_or(""));
-    // Sites an editor allowed once for this conversation join a non-empty allow list; an
-    // empty list already allows any public site.
-    let mut allow = list("allow_sites");
-    if !allow.is_empty() {
-        let store = app.store.for_user(&user).await?;
-        for site in once_sites(&store, sid).await? {
-            if !allow.contains(&site) && allow.len() < rules::SERVER_SITES_MAX {
-                allow.push(site);
-            }
         }
     }
     Ok(json!({
@@ -844,7 +858,7 @@ async fn server_authority(
         "generation": account["generation"],
         "expires_at": now() + SERVER_LEASE_SECS,
         "allowed_session_ids": [sid],
-        "sites": {"allow": allow, "block": list("block_sites")},
+        "sites": {"allow": allow, "block": block},
     }))
 }
 
@@ -1230,9 +1244,7 @@ async fn request_site(
     let user = host.actor().to_owned();
     let store = app.store.for_user(&user).await?;
     let mut allow = list("allow_sites");
-    if !allow.is_empty() {
-        allow.extend(once_sites(&store, call.sid).await?);
-    }
+    allow.extend(once_sites(&store, call.sid).await?);
     let reply = |state: &str, message: String| {
         Ok(json!({"status":"success","output":{"site":site,"state":state,"message":message}}))
     };
@@ -1900,7 +1912,10 @@ mod persona_ended_tests {
     fn a_test_sign_in_ends_with_its_run_or_expiry() {
         let persona = json!({"run_id":"r1","expires_at":1000});
         assert_eq!(persona_ended(&persona, "r1", 900), None);
-        assert_eq!(persona_ended(&persona, "r2", 900), Some("belongs to another run"));
+        assert_eq!(
+            persona_ended(&persona, "r2", 900),
+            Some("belongs to another run")
+        );
         assert_eq!(persona_ended(&persona, "r1", 996), Some("has expired"));
     }
 }
