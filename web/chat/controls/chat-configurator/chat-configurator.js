@@ -41,10 +41,16 @@ const TARGETS = [
   {
     id: 'header',
     label: 'Misc controls',
-    elements: (host) => [...host.querySelectorAll('.chat-panel-head [data-chat-control]')]
-      .map((element) => ({ element, id: element.dataset.chatControl })),
+    // The header's controls, and the chips in the band above the composer (chips.surface).
+    elements: (host) => [
+      ...[...host.querySelectorAll('.chat-panel-head [data-chat-control]')].map((element) => ({ element, id: element.dataset.chatControl })),
+      ...[...host.querySelectorAll('.chat-above-pill button')].map((element) => ({ element, id: '' })),
+    ],
     saved: (common, ids) => common?.controls?.[ids.find((id) => common?.controls?.[id]?.surface) || '']?.surface,
-    patch: (spec, ids) => ({ header: { common: { controls: Object.fromEntries(ids.map((id) => [id, { surface: spec }])) } } }),
+    patch: (spec, ids) => ({
+      header: { common: { controls: Object.fromEntries(ids.map((id) => [id, { surface: spec }])) } },
+      chips: { common: { chips: { surface: spec } } },
+    }),
   },
 ];
 

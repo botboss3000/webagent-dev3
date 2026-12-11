@@ -7,9 +7,35 @@ import { mountComposerProgress } from '../core/composer-progress.js';
 import { createChatElements } from '../elements/index.js';
 import { idlePaused } from '../core/idle-pause.js';
 import { isLive } from '../controls/session-dropdown/row.js';
+import { paintSurface } from '../../components/appearance/appearance.js';
+import { agentStylesOf, loadChatConfig } from '../../components/chat-config/chat-config.js';
 
 // Run states as the activity view names them (the old panel's paintActivity mapping).
 const STATE = { completed: 'completed', failed: 'failed', stopped: 'cancelled', waiting_gate: 'finalizing' };
+/* Paints the buttons in the band above the composer (the activity bar and any chip placed there)
+   with chat-footer.json's chips.surface, the mount's resolved value; without one they keep their
+   own look. A chip added later is painted when it arrives. */
+function paintChips(surface, band) {
+  const mount = surface.closest('[data-chat-mount]');
+  const [profile = 'desktop'] = (mount?.dataset.chatMount || '').split('|');
+  const agent = mount?.dataset.chatAgent || 'shared_default';
+  void loadChatConfig('chat-footer.json', { agent, profile }).then((config) => {
+    const spec = config?.chips?.surface;
+    if (!spec || !band.isConnected) return;
+    const paint = (button) => void paintSurface(button, spec, agentStylesOf(config));
+    band.querySelectorAll('button').forEach(paint);
+    new MutationObserver((changes) => {
+      for (const change of changes) {
+        for (const node of change.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.matches('button')) paint(node);
+          node.querySelectorAll('button').forEach(paint);
+        }
+      }
+    }).observe(band, { childList: true, subtree: true });
+  });
+}
+
 // The old footer profile the progress control reads: the activity control centred above the pill.
 const PROFILE = { idle_footer: { above_pill: { rows: [{ center: ['activity'] }] } } };
 
@@ -37,6 +63,7 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
 
   const isAdmin = () => me.is_admin === true;
   const progress = mountComposerProgress({ root, getProfile: () => PROFILE, isAdmin });
+  paintChips(surface, root.querySelector('.chat-above-pill'));
   const elements = createChatElements({
     app: { get currentSessionId() { return sessionId; } },
     isAdmin,

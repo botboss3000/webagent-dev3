@@ -14,7 +14,7 @@ const server = http.createServer(async (req, res) => {
       res.setHeader('content-type', 'text/html');
       res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css">'
         + '<div data-chat-mount="desktop|a" data-chat-agent="a"><header class="chat-panel-head"><button data-chat-control="sidebar">S</button></header>'
-        + '<section data-session="s1"><footer id="composer"><div class="composer-surface" style="padding: 4px"><textarea class="composer-input"></textarea><button class="composer-btn composer-btn-send">Go</button></div></footer></section></div>'
+        + '<section data-session="s1"><div class="chat-above-pill"><button class="chat-activity-bar">A</button></div><footer id="composer"><div class="composer-surface" style="padding: 4px"><textarea class="composer-input"></textarea><button class="composer-btn composer-btn-send">Go</button></div></footer></section></div>'
         + '<main id="host" style="width:300px"></main>');
       return;
     }
@@ -89,6 +89,14 @@ try {
       await settle();
       out.patch = window.patches[0];
       out.saved = host.querySelector('.chat-configurator-status').textContent;
+      box('header').checked = true;
+      box('header').dispatchEvent(new Event('change'));
+      lever('elevation', '3');
+      await settle();
+      out.chipPainted = document.querySelector('.chat-activity-bar').dataset.surface;
+      host.querySelector('.cpp-save').click();
+      await settle();
+      out.misc = window.patches[1]?.patch;
       return out;
     });
     assert.equal(result.label.includes('Chat configurator'), true);
@@ -103,6 +111,9 @@ try {
     assert.deepEqual(Object.keys(result.patch.patch.controls.common.controls).sort(), ['input', 'send']);
     assert.equal(result.patch.patch.header, undefined, 'an unticked target is not saved');
     assert.match(result.saved, /Saved/);
+    assert.ok(result.chipPainted, 'Misc controls paints the chips above the composer');
+    assert.equal(result.misc.chips.common.chips.surface.elevation, 3, 'Misc saves the chips surface');
+    assert.deepEqual(Object.keys(result.misc.header.common.controls), ['sidebar']);
     assert.deepEqual(errors, []);
     await page.close();
   }

@@ -268,6 +268,15 @@ whole-look dropdown. A saved value answers with `warnings` (contrast) and the `e
 the chat repaints by itself: the session stream (section "Live look updates") sends
 `config_updated` within about three seconds.
 
+## Chips above the composer
+
+`chat-footer.json` owns a `chips` component (`components.chips: ["chips"]`): `chips.surface`
+paints every button in the band directly above the composer (`.chat-above-pill`: the activity
+bar and any chip placed there), read from the mount's resolved footer by
+`web/chat/session/progress.js` and applied to chips that arrive later too. With no surface the
+chips keep their own look; an agent sets it in its overlay as
+`{"chips": {"common": {"chips": {"surface": {…}}}}}`.
+
 ## The chat configurator and the control popover panel
 
 `web/components/control-popover-panel/` is the shell a control's popover view is built in: a
@@ -284,7 +293,8 @@ shown only to a caller who can manage the chat's agent (its `GET …/chat-config
 - Checkboxes pick the targets, any combination, at least one: **Composer** (the `composer`
   component's `surface`), **Composer controls** (`controls.controls.<id>.surface` for every
   control this chat shows in the composer) and **Misc controls** (`header.controls.<id>.surface`
-  for the header's controls; above/below-composer chips have no config surface yet).
+  for the header's controls, and `chips.surface` for the buttons in the band above the
+  composer).
 - Every lever move repaints the ticked targets in this chat at once. The draft is held in
   memory only: a reload or **Reset** puts back the saved look.
 - **Save** sends one `PATCH …/chat-config/web` writing the same surface into the `common` layer
