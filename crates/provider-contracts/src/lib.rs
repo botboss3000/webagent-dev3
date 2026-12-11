@@ -14,6 +14,7 @@ pub enum ProviderIdV1 {
     OpenaiSubscription,
     Deepseek,
     OpenaiApi,
+    AnthropicApi,
     Openrouter,
     Abacus,
     Gemini,

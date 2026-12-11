@@ -1,7 +1,7 @@
 {
   "provider": "openai_api",
-  "name": "OpenAI API",
+  "name": "ChatGPT API",
   "base_url": "https://api.openai.com/v1",
-  "validated": false,
+  "validated": true,
   "models": []
 }

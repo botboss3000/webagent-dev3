@@ -213,20 +213,23 @@ impl Provider {
         #[cfg(any(test, feature = "test-support"))]
         let endpoint = self.responses_endpoint.as_deref().unwrap_or(&fixed);
         let read = async {
-            let response = self
-                .client
-                .get(endpoint)
-                .bearer_auth(required(tokens, "api_key")?)
-                .header("Accept", "application/json")
-                .send()
-                .await
-                .map_err(|_| {
-                    typed_failure(
-                        FailureKind::Transient,
-                        false,
-                        "Provider discovery connection failed",
-                    )
-                })?;
+            let response = anthropic_key(
+                self.client
+                    .get(endpoint)
+                    .bearer_auth(required(tokens, "api_key")?),
+                fixed.as_str(),
+                required(tokens, "api_key")?,
+            )
+            .header("Accept", "application/json")
+            .send()
+            .await
+            .map_err(|_| {
+                typed_failure(
+                    FailureKind::Transient,
+                    false,
+                    "Provider discovery connection failed",
+                )
+            })?;
             if !response.status().is_success() {
                 return Err(response_failure(response, &cancel).await);
             }
@@ -297,12 +300,13 @@ impl Provider {
         let endpoint = fixed_endpoint;
         #[cfg(any(test, feature = "test-support"))]
         let endpoint = self.responses_endpoint.as_deref().unwrap_or(fixed_endpoint);
-        let request = self
-            .client
-            .post(endpoint)
-            .bearer_auth(api_key)
-            .header("Accept", "text/event-stream")
-            .json(&body);
+        let request = anthropic_key(
+            self.client.post(endpoint).bearer_auth(api_key),
+            fixed_endpoint,
+            api_key,
+        )
+        .header("Accept", "text/event-stream")
+        .json(&body);
         // Live stall limit (`models-runtime.json`), fixed for this call.
         let streaming = crate::settings::Settings::live().streaming;
         let response = tokio::select! {
@@ -562,6 +566,7 @@ data: [DONE]
         let provider = Provider::for_test(format!("http://{addr}/chat"));
         for id in [
             ProviderId::OpenaiApi,
+            ProviderId::AnthropicApi,
             ProviderId::Openrouter,
             ProviderId::Abacus,
             ProviderId::Gemini,
@@ -676,5 +681,21 @@ data: [DONE]
         let output = c.result().unwrap();
         assert_eq!(output["output"][0]["arguments"], "{}");
         assert_eq!(output["output"][0]["deepseek_reasoning"], "think");
+    }
+}
+
+/// Anthropic's endpoints (including its OpenAI-compatible chat route) read the key from
+/// `x-api-key` with a pinned API version; every other provider uses only the bearer header.
+fn anthropic_key(
+    request: reqwest::RequestBuilder,
+    endpoint: &str,
+    api_key: &str,
+) -> reqwest::RequestBuilder {
+    if endpoint.starts_with("https://api.anthropic.com/") {
+        request
+            .header("x-api-key", api_key)
+            .header("anthropic-version", "2023-06-01")
+    } else {
+        request
     }
 }

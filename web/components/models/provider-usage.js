@@ -8,8 +8,8 @@ import { limitsText } from '../../chat/core/activity.js';
 const NAMES = {
   claude_bridge: 'Claude Code', codex_bridge: 'Codex', opencode_bridge: 'OpenCode', copilot_bridge: 'Copilot',
   gemini_bridge: 'Gemini CLI', grok_bridge: 'Grok', antigravity_bridge: 'Antigravity', muse_bridge: 'Muse',
-  openai_subscription: 'ChatGPT subscription', openai_api: 'OpenAI API', deepseek: 'DeepSeek', openrouter: 'OpenRouter',
-  gemini: 'Gemini API', groq: 'Groq', together: 'Together', mistral: 'Mistral', fireworks: 'Fireworks', xai: 'xAI',
+  openai_subscription: 'ChatGPT subscription', openai_api: 'ChatGPT API', anthropic_api: 'Claude API', deepseek: 'DeepSeek', openrouter: 'OpenRouter',
+  gemini: 'Gemini API', groq: 'Groq', together: 'Together', mistral: 'Mistral', fireworks: 'Fireworks', xai: 'Grok API',
   perplexity: 'Perplexity', deepinfra: 'DeepInfra', local: 'Local models', abacus: 'Abacus', typesafe: 'Typesafe',
 };
 const providerName = (provider) => NAMES[provider] || String(provider || 'Unknown provider');

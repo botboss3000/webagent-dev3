@@ -1,7 +1,0 @@
-{
-  "provider": "together",
-  "name": "Together",
-  "base_url": "https://api.together.xyz/v1",
-  "validated": false,
-  "models": []
-}

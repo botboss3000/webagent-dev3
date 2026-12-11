@@ -122,6 +122,7 @@ mod tests {
             ProviderIdV1::OpenaiSubscription,
             ProviderIdV1::Deepseek,
             ProviderIdV1::OpenaiApi,
+            ProviderIdV1::AnthropicApi,
             ProviderIdV1::Openrouter,
             ProviderIdV1::Abacus,
             ProviderIdV1::Gemini,

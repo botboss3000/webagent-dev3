@@ -1,7 +1,7 @@
 {
   "provider": "gemini",
-  "name": "Gemini",
+  "name": "Gemini API",
   "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-  "validated": false,
+  "validated": true,
   "models": []
 }

@@ -189,6 +189,7 @@ fn lookup(id: &str, provider: ProviderId, models_dev: &Value, openrouter: &Value
     let hint = match provider {
         ProviderId::OpenaiSubscription | ProviderId::OpenaiApi => "openai",
         ProviderId::Gemini => "google",
+        ProviderId::AnthropicApi => "anthropic",
         ProviderId::Deepseek => "deepseek",
         ProviderId::Mistral => "mistral",
         ProviderId::Xai => "xai",

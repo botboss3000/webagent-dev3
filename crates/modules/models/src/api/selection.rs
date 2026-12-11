@@ -110,7 +110,7 @@ pub async fn response<C: RuntimeStorage>(
     Ok(Json(
         json!({"adoptions":adoptions,"catalog":view,"caller_id":caller.user_id,"can_manage":rights["can_manage"],
         "can_create_agent":caller.role != webagent_access::Role::Guest,"agent_owner_id":rights["owner_id"],
-        "available_entries":available,"supported_transports":["typesafe","local","openai_subscription","deepseek","openai_api","openrouter","abacus","gemini","groq","together","mistral","fireworks","xai","perplexity","deepinfra"]}),
+        "available_entries":available,"supported_transports":["typesafe","local","openai_subscription","deepseek","openai_api","anthropic_api","openrouter","abacus","gemini","groq","together","mistral","fireworks","xai","perplexity","deepinfra"]}),
     ))
 }
 pub fn scoped(catalog: &Catalog, caller: &str, agent: &str) -> Catalog {

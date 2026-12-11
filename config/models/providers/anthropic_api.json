@@ -1,0 +1,7 @@
+{
+  "provider": "anthropic_api",
+  "name": "Claude API",
+  "base_url": "https://api.anthropic.com/v1",
+  "validated": true,
+  "models": []
+}

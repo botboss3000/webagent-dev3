@@ -36,6 +36,7 @@ pub fn projection_id(provider: ProviderId) -> webagent_provider_contracts::Provi
         ProviderId::OpenaiSubscription => P::OpenaiSubscription,
         ProviderId::Deepseek => P::Deepseek,
         ProviderId::OpenaiApi => P::OpenaiApi,
+        ProviderId::AnthropicApi => P::AnthropicApi,
         ProviderId::Openrouter => P::Openrouter,
         ProviderId::Abacus => P::Abacus,
         ProviderId::Gemini => P::Gemini,
