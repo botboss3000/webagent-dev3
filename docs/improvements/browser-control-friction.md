@@ -130,7 +130,7 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
 
 ## 7. A new sign-in on an open browser fails to start; pages lost between calls
 
-- **Status:** fix released, unverified (`005695c0`)
+- **Status:** second fix released, unverified (task `browser-restart-wait`); `005695c0` did not fix it (live test 2026-12-10: 3 of 3 restarts failed at `open Chromium session`)
 - **Category:** bug
 - **Symptom:** 2026-12-07, same session: with a browser open, a `test_login` (new cookie)
   followed by `navigate` often failed `browser_startup_failed`; closing the browser first
@@ -148,7 +148,16 @@ first-bubble anchor fix (release job `40d36a47`) at phone and desktop widths.
   15 s`, `open Chromium session`, `app sign-in`). Was: `Fault::Startup` and `Fault::Authentication` carried no cause, so a failure
   cannot be told apart from the result; name the stage (launch, identity check) in the
   result without secrets.
-- **Release lane:** Rust (worker) for the fault detail.
+- **Cause found (task `browser-restart-wait`):** `005695c0` waited on the driver's process
+  group, but chromedriver and Chromium run in the browser session process's group (it calls
+  `setsid`), so the check found no such group and returned at once; the old Chromium was
+  still using the profile when the new one started there. `kill` now waits up to 3 s for
+  every process started with `--user-data-dir=<profile>` (found through `/proc`) to exit,
+  then SIGKILLs them. Waiting and then forcing frees the old browser's memory before the new
+  one starts; a fresh folder per start would leave two browsers running.
+- **Also fixed:** a restart (new account, sites or agent) keeps the chosen `screen_size` and
+  `display_preferences`; they are applied again on the next navigate or capture.
+- **Release lane:** Rust (worker).
 
 ## 8. The browser opens addresses nobody allowed or approved (security)
 

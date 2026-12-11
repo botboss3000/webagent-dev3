@@ -213,6 +213,25 @@ fn is_symlink(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
+/// Live processes started with `--user-data-dir=<profile>` (exited ones have no command
+/// line), found through `/proc`.
+fn profile_users(profile: &Path) -> Vec<i32> {
+    let flag = format!("--user-data-dir={}", profile.display());
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok())
+        .filter(|pid| {
+            std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|line| {
+                line.split(|byte| *byte == 0)
+                    .any(|arg| arg == flag.as_bytes())
+            })
+        })
+        .collect()
+}
+
 /// Writes `value` as a new private JSON file; an existing file is an error.
 fn create_json(path: &Path, value: &Value) -> Result<(), Fault> {
     let mut file = std::fs::OpenOptions::new()
@@ -529,37 +548,34 @@ impl Service {
     /// Invalidates observations and closes the driver, keeping private artifacts.
     async fn kill(state: &mut State) {
         state.observed = false;
-        if let Some(pid) = state.driver.pid() {
-            // SAFETY: getpgid takes a plain integer.
-            if unsafe { libc::getpgid(pid) } == pid {
-                // SAFETY: killpg takes plain integers; the driver leads its own group.
+        state.driver.quit().await;
+        // A restart reuses this profile folder at once. Chromium runs in the session
+        // process's group, not the driver's, so wait for the processes using this profile
+        // to exit (killing them after three seconds) before the new browser starts.
+        let profile = state.directory.join("chrome");
+        let mut users = profile_users(&profile);
+        for _ in 0..30 {
+            if users.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            users = profile_users(&profile);
+        }
+        if !users.is_empty() {
+            for pid in &users {
+                // SAFETY: kill takes plain integers.
                 unsafe {
-                    libc::killpg(pid, libc::SIGTERM);
+                    libc::kill(*pid, libc::SIGKILL);
                 }
             }
-        }
-        let leader = state.driver.pid();
-        state.driver.quit().await;
-        // A restart reuses this profile folder at once: wait for the old browser's process
-        // group to exit (killing it after three seconds) so the new one can start.
-        if let Some(pid) = leader {
-            // SAFETY: killpg with signal 0 only checks that the group still exists.
-            let alive = || unsafe { libc::killpg(pid, 0) } == 0;
-            for _ in 0..30 {
-                if !alive() {
+            for _ in 0..20 {
+                if profile_users(&profile).is_empty() {
                     break;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            }
-            if alive() {
-                // SAFETY: killpg takes plain integers; the driver leads its own group.
-                unsafe {
-                    libc::killpg(pid, libc::SIGKILL);
-                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
         }
         let _ = std::fs::remove_file(state.directory.join("driver.json"));
-        let profile = state.directory.join("chrome");
         if profile.exists() && !is_symlink(&profile) {
             let _ = std::fs::remove_dir_all(&profile);
         }
@@ -648,6 +664,8 @@ impl Service {
     ) -> Result<(), Fault> {
         let sid = trusted.session_id.as_str();
         Self::purge(states).await;
+        // A restart (new account, sites or agent) keeps the chosen screen size and media.
+        let mut display = (None, BTreeMap::new());
         if let Some(state) = states.get_mut(sid) {
             if state.user != trusted.user_id {
                 return Err(Fault::rejected("Browser caller mismatch"));
@@ -663,6 +681,7 @@ impl Service {
                 state.pages = trusted.pages.clone();
                 return Ok(());
             }
+            display = (state.viewport, std::mem::take(&mut state.media));
             Self::drop_locked(states, sid).await;
         }
         if states.len() >= MAX_SESSIONS {
@@ -736,9 +755,9 @@ impl Service {
             observed_selector: String::new(),
             observed_at: Instant::now(),
             observed_missing: false,
-            viewport: None,
+            viewport: display.0,
             keyboard: 0,
-            media: BTreeMap::new(),
+            media: display.1,
             last_action: String::new(),
             last_action_at: None,
             signed_in,
