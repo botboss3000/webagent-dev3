@@ -140,7 +140,7 @@ send button on an accent fill declares its own `auto` — and nothing else repea
 | --- | --- |
 | objects merge | a profile overlay changes only the keys it names |
 | keyed lists merge by `id` | a list whose items all carry a string `id` (commands) merges item by item: an overlay changes the items it names, removes one with `{ "id": …, "removed": true }`, and items the app adds later still appear. The app's files hold no such list today: controls are an object keyed by control id, which merges by key |
-| row lists replace | `rows` are layouts, so an agent overlay that names them replaces them whole; any control id the app had laid out and the new rows lose is appended to the last row's right cell, so a newly added app control is never silently hidden. No component lists `rows` yet, so an agent cannot replace them in v1 |
+| row lists replace | `rows` are layouts, so an agent overlay that names them replaces them whole; any control id the app had laid out and the new rows lose is appended to the last row's right cell, so a newly added app control is never silently hidden. A file whose layer sets `rows_may_drop: true` (the header) keeps the agent's rows exactly, so an agent may leave out any control, down to an empty header. `header` lists `rows`; an agent's rows are checked as at most three rows of `left`, `center` and `right` control-id lists plus an optional row `surface` |
 | other arrays replace | a list with no `id` is replaced whole |
 | `null` | paint nothing for that key — a real value, not "unset". In an agent's stored overlay write it as `{"$none": true}`, because the store's merge patch uses a bare `null` to delete a key |
 | omitted key | inherit from the style, then the component default |

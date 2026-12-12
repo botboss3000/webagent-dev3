@@ -201,8 +201,10 @@ fn merge_layer(base: &Value, overlay: &Value, agent: bool) -> Value {
                 let next = match base.get(key) {
                     Some(inherited) => {
                         let mut next = merge_layer(inherited, value, agent);
-                        // A layout the agent replaced never hides a control the app has.
-                        if agent && key == "rows" {
+                        // A layout the agent replaced never hides a control the app has, unless
+                        // the file lets an agent's rows drop controls (`rows_may_drop`: the header).
+                        let free = base.get("rows_may_drop") == Some(&Value::Bool(true));
+                        if agent && key == "rows" && !free {
                             append_missing(inherited, &mut next);
                         }
                         next
@@ -619,6 +621,10 @@ fn check_component(
                 )?;
                 continue;
             }
+            if key == "rows" {
+                check_rows(context, &format!("{name}.{layer_name}.{key}"), value)?;
+                continue;
+            }
             check_value(
                 context,
                 &format!("{name}.{layer_name}.{key}"),
@@ -980,6 +986,61 @@ fn check_value(
             kind(value)
         ))),
     }
+}
+
+/// A row layout: at most three rows, each with left, center and right cells listing control ids
+/// and an optional surface. An id the app does not have is dropped when resolved, not refused.
+fn check_rows(context: &Context<'_>, path: &str, value: &Value) -> Check<()> {
+    const MAX_ROWS: usize = 3;
+    const MAX_CELL_IDS: usize = 16;
+    let rows = value
+        .as_array()
+        .ok_or_else(|| Invalid::new(format!("{path} must be a list of rows")))?;
+    if rows.len() > MAX_ROWS {
+        return Err(Invalid::new(format!(
+            "{path} has more than {MAX_ROWS} rows"
+        )));
+    }
+    for (index, row) in rows.iter().enumerate() {
+        let at = format!("{path}[{index}]");
+        let row = row
+            .as_object()
+            .ok_or_else(|| Invalid::new(format!("{at} must be an object")))?;
+        for (cell, ids) in row {
+            let cell_at = format!("{at}.{cell}");
+            match cell.as_str() {
+                "left" | "center" | "right" => {
+                    let ids = ids.as_array().ok_or_else(|| {
+                        Invalid::new(format!("{cell_at} must be a list of control ids"))
+                    })?;
+                    if ids.len() > MAX_CELL_IDS {
+                        return Err(Invalid::new(format!("{cell_at} has too many controls")));
+                    }
+                    for id in ids {
+                        let ok = id.as_str().is_some_and(|id| {
+                            !id.is_empty()
+                                && id.len() <= 40
+                                && id.bytes().all(|b| {
+                                    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'
+                                })
+                        });
+                        if !ok {
+                            return Err(Invalid::new(format!("{cell_at} must list control ids")));
+                        }
+                    }
+                }
+                "surface" if is_none(ids) => {}
+                "surface" => {
+                    let surface = ids
+                        .as_object()
+                        .ok_or_else(|| Invalid::new(format!("{cell_at} must be an object")))?;
+                    check_surface(context, &cell_at, surface)?;
+                }
+                _ => return Err(Invalid::new(format!("{cell_at} is not a row setting"))),
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A scalar or nested value that has no base to compare with: bounded and free of CSS hazards.

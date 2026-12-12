@@ -107,6 +107,9 @@ fn valid_overlays_pass() {
         // An unknown control id is dropped when resolved, not refused.
         json!({"controls": {"common": {"controls": {"ghost": {"surface": {"fill": "tint"}}}}}}),
         json!({"header": {"mobile": {"controls": {"sidebar": {"surface": {"fill": "tint_2", "border": "hairline"}}}}}}),
+        json!({"header": {"widget": {"rows": [
+            {"left": ["window-grip"], "center": [], "right": ["session-title", "window-minimize", "window-close"]},
+            {"left": [], "center": [], "right": [], "surface": {"fill": "tint"}}]}}}),
         json!({"frame": {"common": {"surface": {"style": "raised", "fill": "elev", "height_px": 120, "padding_px": 8}}}}),
         json!({"frame": {"desktop": {"surface": {"fill": {"light": "#ffffff", "dark": "elev"}, "radius_px": 16,
             "margin_px": [8, 8, 8, 0], "border_tone": {"light": "#121212", "dark": "#f5f5f5"},
@@ -241,6 +244,18 @@ fn invalid_overlays_are_refused_with_a_reason() {
         (
             json!({"composer": {"common": {"rows": {}}}}),
             "cannot override",
+        ),
+        (
+            json!({"header": {"common": {"rows": [{"left": [{"id": "x"}]}]}}}),
+            "control ids",
+        ),
+        (
+            json!({"header": {"common": {"rows": [{"middle": []}]}}}),
+            "not a row setting",
+        ),
+        (
+            json!({"header": {"common": {"rows": [{}, {}, {}, {}]}}}),
+            "more than 3 rows",
         ),
         (
             json!({"composer": {"common": {"surface": {"background": "red"}}}}),
@@ -415,6 +430,19 @@ fn a_replaced_row_layout_never_hides_a_control_the_app_has() {
     assert_eq!(
         resolved.document["rows"],
         json!([{"left": ["b"], "center": [], "right": ["a", "c"]}])
+    );
+}
+
+#[test]
+fn a_header_layout_may_drop_controls() {
+    let overlay =
+        json!({"header": {"widget": {"rows": [{"left": [], "center": [], "right": []}]}}});
+    let resolved = resolve_file(&real_base(), "chat-header.json", "widget", &overlay)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        resolved.document["rows"],
+        json!([{"left": [], "center": [], "right": []}])
     );
 }
 
