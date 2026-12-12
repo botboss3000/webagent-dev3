@@ -477,6 +477,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/usage/models/undo"),
     read("/api/v3/user/agent-page-favorites"),
     read("/api/v3/user/app-page-favorites"),
+    read("/api/v3/user/agent-sidebar"),
     read("/api/v3/voice/samples/{voice}"),
     none("/api/v3/wiki/articles"),
     read("/api/v3/wiki/articles/{slug}/backlinks"),

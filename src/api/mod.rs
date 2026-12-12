@@ -26,6 +26,8 @@ mod agent_pages;
 mod app_defaults;
 #[path = "../../crates/modules/webapp/host/app_pages.rs"]
 mod app_pages;
+#[path = "../../crates/modules/webapp/host/agent_sidebar.rs"]
+mod agent_sidebar;
 #[path = "../../crates/modules/configuration/host/app_settings.rs"]
 mod app_settings;
 #[cfg(feature = "administrator")]
@@ -507,6 +509,10 @@ pub(super) fn router(app: App) -> Router {
         .route(
             "/user/app-page-favorites",
             get(app_pages::read).put(app_pages::save),
+        )
+        .route(
+            "/user/agent-sidebar",
+            get(agent_sidebar::read).put(agent_sidebar::save),
         )
         .route(
             "/agents/{id}/embed",

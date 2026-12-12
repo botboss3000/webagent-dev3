@@ -48,6 +48,23 @@ pub fn validate_pages(kind: Navigation, pages: &[String]) -> bool {
 fn default_preferences() -> Value {
     json!({"page_ids":["config"],"revision":0,"configured":false})
 }
+/// The caller's sidebar agent order, starred agents and starred-only filter, in their own database.
+const SIDEBAR_KEY: &str = "user_agent_sidebar:v1";
+fn default_sidebar() -> Value {
+    json!({"order":[],"starred":[],"hide_unstarred":false,"revision":0,"configured":false})
+}
+/// Agent id lists are bounded, unique and made of id characters only.
+pub fn validate_agent_ids(ids: &[String]) -> bool {
+    ids.len() <= 512
+        && ids.iter().collect::<std::collections::HashSet<_>>().len() == ids.len()
+        && ids.iter().all(|id| {
+            !id.is_empty()
+                && id.len() <= 128
+                && id
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+        })
+}
 pub struct Repository<'a, C: RecordCodec> {
     pool: &'a SqlitePool,
     codec: &'a C,
@@ -71,12 +88,46 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         pages: &[String],
         expected: u64,
     ) -> Result<Option<Value>> {
-        let key = kind.key();
+        self.put_fenced(kind.key(), default_preferences(), expected, |revision| {
+            json!({"page_ids":pages,"revision":revision,"configured":true})
+        })
+        .await
+    }
+    pub async fn read_sidebar(&self) -> Result<Value> {
+        let blob: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+            .bind(SIDEBAR_KEY)
+            .fetch_optional(self.pool)
+            .await?;
+        blob.map(|bytes| self.codec.unseal(&bytes))
+            .transpose()
+            .map(|v| v.unwrap_or_else(default_sidebar))
+    }
+    /// Saves the sidebar when `expected` is still the stored revision; `None` on a stale save.
+    pub async fn save_sidebar(
+        &self,
+        order: &[String],
+        starred: &[String],
+        hide_unstarred: bool,
+        expected: u64,
+    ) -> Result<Option<Value>> {
+        self.put_fenced(SIDEBAR_KEY, default_sidebar(), expected, |revision| {
+            json!({"order":order,"starred":starred,"hide_unstarred":hide_unstarred,
+                "revision":revision,"configured":true})
+        })
+        .await
+    }
+    async fn put_fenced(
+        &self,
+        key: &str,
+        default: Value,
+        expected: u64,
+        next: impl FnOnce(u64) -> Value,
+    ) -> Result<Option<Value>> {
         let mut tx = self.pool.begin().await?;
         // Reserve the user-plane writer before reading the revision, including across processes.
         sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING")
             .bind(key)
-            .bind(self.codec.encode_user_record(&default_preferences())?)
+            .bind(self.codec.encode_user_record(&default)?)
             .execute(&mut *tx)
             .await?;
         let blob: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
@@ -91,7 +142,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         let revision = expected
             .checked_add(1)
             .ok_or_else(|| anyhow!("Preference revision exhausted"))?;
-        let saved = json!({"page_ids":pages,"revision":revision,"configured":true});
+        let saved = next(revision);
         sqlx::query("UPDATE docs SET value=? WHERE key=?")
             .bind(self.codec.encode_user_record(&saved)?)
             .bind(key)
