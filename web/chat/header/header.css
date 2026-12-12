@@ -92,3 +92,68 @@
 :is(.wa-chat-window, [data-chat-window]) .chat-window-btn {
   display: inline-flex;
 }
+
+/* A header with a band (band.surface) spans the card and keeps its controls clickable over it. */
+.chat-panel-head[data-header-band] {
+  max-width: none;
+  margin-inline: 0;
+  pointer-events: auto;
+}
+
+/* The divider: a zero-height box whose top border is the line (divider.surface), set in by
+   divider.inset_px. */
+.chat-head-divider {
+  height: 0;
+  flex: none;
+}
+
+/* Title type (title.* in chat-header.json) for the agent name and the session title. */
+.chat-agent-name-text,
+.chat-head-grid .chat-session-title-label {
+  font-weight: var(--chat-head-title-weight, 600);
+  font-size: var(--chat-head-title-size, inherit);
+  letter-spacing: var(--chat-head-title-spacing, normal);
+  text-transform: var(--chat-head-title-case, none);
+}
+
+.chat-agent-name {
+  display: inline-flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-inline: var(--space-1);
+  color: var(--fg-1);
+  line-height: 1.2;
+}
+
+.chat-agent-name-text,
+.chat-agent-name-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-agent-name-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--fg-3);
+  font-size: 12px;
+}
+
+.chat-agent-name-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success, #22c55e);
+}
+
+.chat-agent-avatar {
+  display: inline-flex;
+  padding-inline: var(--space-1);
+}
+
+/* title.align center: the name centres in its cell. */
+.chat-panel-head[data-header-align="center"] .chat-agent-name {
+  align-items: center;
+  text-align: center;
+}

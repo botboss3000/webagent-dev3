@@ -22,6 +22,51 @@ const CONTROL_DEFAULT = {
   radius_px: 'pill',
 };
 
+// buttons.style: one look for every header control (chat-header.json).
+const BUTTON_STYLES = {
+  plain: () => ({ style: 'plain', fill: null, border: null, elevation: 0, ink: 'theme' }),
+  chip: () => CONTROL_DEFAULT,
+  outline: (buttons) => ({ style: 'plain', fill: null, border: 'line', elevation: 0, ink: 'theme', radius_px: buttons.radius_px ?? 'pill' }),
+};
+
+const number = (value, min, max) => (typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : null);
+
+/* The header's own look: band (surface and row gap), the divider line under it, and the title
+   type that agent-name and session-title read through custom properties (header.css). */
+function applyHeaderStyle(host, grid, profile, paintSurface) {
+  const band = profile?.band || {};
+  if (band.surface) {
+    host.dataset.headerBand = 'yes';
+    void paintSurface(host, { style: 'plain', ...band.surface });
+  }
+  const gap = number(band.gap_px, 0, 32);
+  if (gap !== null) grid.style.gap = gap + 'px';
+  const divider = profile?.divider || {};
+  if (divider.surface) {
+    const line = document.createElement('div');
+    line.className = 'chat-head-divider';
+    line.setAttribute('aria-hidden', 'true');
+    const inset = number(divider.inset_px, 0, 200) ?? 0;
+    line.style.marginInline = inset + 'px';
+    grid.after(line);
+    // Only the top border draws: the line is a zero-height box.
+    void paintSurface(line, { style: 'plain', fill: null, ...divider.surface }).then(() => {
+      line.style.borderBottom = line.style.borderLeft = line.style.borderRight = 'none';
+      line.style.borderRadius = '0';
+    });
+  }
+  const title = profile?.title || {};
+  const set = (name, value) => (value === null || value === undefined ? host.style.removeProperty(name) : host.style.setProperty(name, value));
+  const weight = number(title.weight, 100, 900);
+  const size = number(title.size_px, 10, 40);
+  const spacing = number(title.letter_spacing_em, -0.1, 0.5);
+  set('--chat-head-title-weight', weight === null ? null : String(Math.round(weight / 100) * 100));
+  set('--chat-head-title-size', size === null ? null : size + 'px');
+  set('--chat-head-title-spacing', spacing === null ? null : spacing + 'em');
+  set('--chat-head-title-case', title.uppercase === true ? 'uppercase' : null);
+  host.dataset.headerAlign = title.align === 'center' ? 'center' : 'start';
+}
+
 const ROWS = 3;
 const CELLS = ['left', 'center', 'right'];
 
@@ -57,6 +102,7 @@ export async function mountChatHeader(host, profileName = 'desktop', agent = '')
       for (const id of spec[cellName] || []) {
         const settings = profile?.controls?.[id] || {};
         const element = await control(id, settings);
+        if (element && ['agent-name', 'agent-avatar'].includes(id)) element.dataset.chatPlain = 'yes';
         if (element) {
           element.dataset.chatControl = id;
           cell.append(element);
@@ -64,23 +110,27 @@ export async function mountChatHeader(host, profileName = 'desktop', agent = '')
       }
       row.append(cell);
     }
-    if (!row.querySelector('button')) continue;
+    if (!row.querySelector('[data-chat-control]')) continue;
     grid.append(row);
     // An optional row surface paints the row as a pill behind its controls; none is transparent.
     if (spec.surface) void paintSurface(row, { ...ROW_DEFAULT, ...spec.surface });
   }
 
+  applyHeaderStyle(host, grid, profile, paintSurface);
   // Size, space and touch target for every control (see control-box.js).
   applyControlBoxes(
     grid,
     profile?.controls || {},
-    [...grid.querySelectorAll('[data-chat-control]')],
+    [...grid.querySelectorAll('[data-chat-control]:not([data-chat-plain])')],
     (id) => grid.querySelector(`[data-chat-control="${id}"]`),
   );
   host.replaceChildren(grid);
-  // Every placed control is painted: its own surface block, else the solid default.
+  // Every placed control is painted: the header's buttons.style when set, else its own surface
+  // block, else the floating default. Name and avatar are text, not buttons: never painted.
+  const shared = BUTTON_STYLES[profile?.buttons?.style]?.(profile.buttons);
   for (const element of grid.querySelectorAll('[data-chat-control]')) {
-    void paintSurface(element, profile?.controls?.[element.dataset.chatControl]?.surface || CONTROL_DEFAULT);
+    if (element.dataset.chatPlain === 'yes') continue;
+    void paintSurface(element, shared || profile?.controls?.[element.dataset.chatControl]?.surface || CONTROL_DEFAULT);
   }
   host.dataset.mounted = 'yes';
   // A header carrying window buttons replaces the corner window's own bar (chat/widget/window.js).

@@ -110,6 +110,15 @@ fn valid_overlays_pass() {
         json!({"header": {"widget": {"rows": [
             {"left": ["window-grip"], "center": [], "right": ["session-title", "window-minimize", "window-close"]},
             {"left": [], "center": [], "right": [], "surface": {"fill": "tint"}}]}}}),
+        json!({"header": {"common": {
+            "band": {"surface": {"fill": {"light": "#ffd6e5", "dark": "#3a1f2b"}, "padding_px": 8}, "gap_px": 4},
+            "divider": {"surface": {"border_width_px": 2, "border_style": "solid",
+                "border_tone": {"light": "#121212", "dark": "#f5f5f5"}}, "inset_px": 12},
+            "title": {"weight": 800, "size_px": 15, "letter_spacing_em": 0.04, "uppercase": true, "align": "center"},
+            "buttons": {"style": "outline", "radius_px": 4},
+            "controls": {"agent-name": {"subtitle": "Replies in minutes", "dot": true},
+                "agent-avatar": {"corners": "rounded", "size_px": 32}},
+            "rows": [{"left": ["agent-avatar"], "center": ["agent-name"], "right": ["window-close"]}]}}}),
         json!({"frame": {"common": {"surface": {"style": "raised", "fill": "elev", "height_px": 120, "padding_px": 8}}}}),
         json!({"frame": {"desktop": {"surface": {"fill": {"light": "#ffffff", "dark": "elev"}, "radius_px": 16,
             "margin_px": [8, 8, 8, 0], "border_tone": {"light": "#121212", "dark": "#f5f5f5"},

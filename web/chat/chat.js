@@ -290,6 +290,8 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   const agentId = mountAgent || 'shared_default';
   const request = transport?.request || api;
   const meta = agentMeta || await agentIdentity(request, agentId);
+  // The header's agent name and avatar controls show the mounted agent.
+  for (const element of host.querySelectorAll('.chat-panel-head [data-chat-control]')) element.showAgent?.(meta);
   // The Chat options button shows this agent's avatar; one mounted later reads it from the host.
   host.chatAgentMeta = meta;
   for (const button of host.querySelectorAll('.composer-btn-chat-options')) button.showAgent?.(meta);

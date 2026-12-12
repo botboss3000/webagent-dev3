@@ -210,7 +210,11 @@
       "components": {
         "header": [
           "controls",
-          "rows"
+          "rows",
+          "band",
+          "divider",
+          "title",
+          "buttons"
         ]
       },
       "controls": "one block per header control (sidebar, session-title, more), each with its own surface",

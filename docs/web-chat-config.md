@@ -507,6 +507,8 @@ cheap and flicker-free.
 
 The window controls `window-grip`, `window-minimize`, `window-close` and `window-dock` (`controls/window/window.js`) put the corner window's buttons in the chat header. Each sends a bubbling `chat:window` event that the window (`chat/widget/window.js`) acts on; a website's embed forwards it to its loader as the `window` event, and the grip moves by screen position so it works from inside the iframe. They show only inside a corner window (`.wa-chat-window`, or an embed document marked `data-chat-window`). When a mounted header places any of them it reports so, and the window hides its own bar.
 
+The header's own look comes from `chat-header.json` keys an agent may override (`header` lists `controls`, `rows`, `band`, `divider`, `title`, `buttons`): `band.surface` paints the whole header and `band.gap_px` spaces its rows; `divider.surface` draws the line under it from its border settings, set in by `divider.inset_px`; `title` sets weight, size, letter spacing, uppercase and alignment of the agent name and session title; `buttons.style` (plain, chip, outline, with `radius_px`) replaces every header control's surface when set. The text controls `agent-name` (with `subtitle` and `dot`) and `agent-avatar` (`corners`, `size_px`) show the mounted agent and are never painted as buttons. Presets (Full, Simple, Branded, Bare) are overlay examples, not keys.
+
 ## Built-in fallbacks
 
 Config absence must never remove a surface.
