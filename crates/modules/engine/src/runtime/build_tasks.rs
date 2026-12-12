@@ -167,6 +167,70 @@ pub fn note_task(record: &mut Value, task_id: &str, summary: Option<&str>, now: 
     }
 }
 
+/// Keep the run's list of broker tasks it edited and has not released, for the turn-end
+/// reminder: a successful file write adds its task; a finish or abandon the broker accepted
+/// removes it (one that names no task acts on current work, so it clears the list).
+pub fn note_draft(run: &mut Value, tool: &str, args: &Value, result: &Value) {
+    let mut drafts: Vec<String> = run["broker_drafts"]
+        .as_array()
+        .map(|list| list.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect())
+        .unwrap_or_default();
+    match tool {
+        "file_edit" | "file_write" => {
+            let output = &result["output"];
+            let Some(id) = output["broker_id"].as_str() else {
+                return;
+            };
+            if result["status"] != "success" || output["status"] != "success" {
+                return;
+            }
+            if !drafts.iter().any(|draft| draft == id) {
+                drafts.push(id.to_owned());
+            }
+        }
+        "build_work" | "v3_build_work" => {
+            if !matches!(args["action"].as_str(), Some("finish" | "abandon"))
+                || !matches!(result["status"].as_str(), Some("success" | "running"))
+            {
+                return;
+            }
+            match args["task_id"]
+                .as_str()
+                .or_else(|| args["broker_id"].as_str())
+                .filter(|id| *id != "new")
+            {
+                Some(id) => drafts.retain(|draft| draft != id),
+                None => drafts.clear(),
+            }
+        }
+        _ => return,
+    }
+    run["broker_drafts"] = json!(drafts);
+}
+
+/// The turn-end reminder, once per run, when broker work edited in this run was not released.
+pub fn draft_nudge(run: &mut Value) -> Option<String> {
+    if run["broker_draft_nudged"] == true {
+        return None;
+    }
+    let drafts: Vec<String> = run["broker_drafts"]
+        .as_array()?
+        .iter()
+        .filter_map(|id| id.as_str().map(str::to_owned))
+        .collect();
+    if drafts.is_empty() {
+        return None;
+    }
+    run["broker_draft_nudged"] = json!(true);
+    Some(format!(
+        "Broker work edited in this run is not released: {}. An unreleased draft is not a \
+         finished change. If the user asked for this change, release it now with build_work \
+         finish (after the check it needs) instead of asking; ask only if they said draft \
+         only. If it waits on claims or a running build, say so in your reply.",
+        drafts.join(", ")
+    ))
+}
+
 /// Store a fresh broker stage snapshot on a job.
 pub fn snapshot(job: &mut Value, progress: &Value, now: u64) {
     if let Some(status) = progress["status"].as_str() {
@@ -434,6 +498,39 @@ mod tests {
         note_task(&mut record, "t", Some("Other"), 6);
         assert_eq!(record["tasks"].as_array().map(Vec::len), Some(1));
         assert_eq!(record["tasks"][0]["name"], "Fix it");
+    }
+
+    #[test]
+    fn an_edited_task_left_unreleased_gets_one_turn_end_reminder() {
+        let mut run = json!({});
+        let edit = json!({"status":"success","output":{"status":"success","broker_id":"t1"}});
+        note_draft(&mut run, "file_edit", &json!({}), &edit);
+        note_draft(&mut run, "file_edit", &json!({}), &edit);
+        let refused = json!({"status":"failed","output":{"broker_id":"t2"}});
+        note_draft(&mut run, "file_write", &json!({}), &refused);
+        assert_eq!(run["broker_drafts"], json!(["t1"]));
+        let nudge = draft_nudge(&mut run).unwrap();
+        assert!(nudge.contains("t1") && nudge.contains("build_work"));
+        assert!(draft_nudge(&mut run).is_none());
+    }
+
+    #[test]
+    fn an_accepted_finish_or_abandon_clears_the_reminder() {
+        let mut run = json!({});
+        let edit = |id: &str| json!({"status":"success","output":{"status":"success","broker_id":id}});
+        note_draft(&mut run, "file_edit", &json!({}), &edit("a"));
+        note_draft(&mut run, "file_edit", &json!({}), &edit("b"));
+        let finish = json!({"action":"finish","broker_id":"a"});
+        note_draft(&mut run, "build_work", &finish, &json!({"status":"rejected"}));
+        assert_eq!(run["broker_drafts"], json!(["a", "b"]));
+        note_draft(&mut run, "build_work", &finish, &json!({"status":"running"}));
+        let abandon = json!({"action":"abandon","task_id":"b"});
+        note_draft(&mut run, "build_work", &abandon, &json!({"status":"success"}));
+        assert!(draft_nudge(&mut run).is_none());
+        note_draft(&mut run, "file_edit", &json!({}), &edit("c"));
+        let current = json!({"action":"finish"});
+        note_draft(&mut run, "v3_build_work", &current, &json!({"status":"success"}));
+        assert!(draft_nudge(&mut run).is_none());
     }
 
     #[test]

@@ -110,6 +110,16 @@ After the last reminder the turn ends. The run status request then names the wor
 a `complete` or `unverified` flag becomes **`incomplete`**: stopped with task steps still
 open and no reason given.
 
+**Unreleased broker work.** The run keeps the broker tasks it wrote to with a successful
+`file_edit` or `file_write` (`broker_drafts` on the run); a `finish` or `abandon` the broker
+accepts removes its task (one naming no task clears the list). When the turn would end with
+any left, the run continues once with a reminder that an unreleased draft is not a finished
+change: release a requested change with `finish` instead of asking, ask only when the user
+said draft only, and say so when it waits on claims or a running build. This one reminder
+comes even when the reply asks the user (`needs_input`), since asking to release a requested
+change is what it targets, and whether Task Progress is on or off (`build_tasks.rs`
+`note_draft` and `draft_nudge`, called from the engine's `run.rs`).
+
 ### On and off
 
 The ability's toggle on the Abilities page is its only on/off switch (on unless saved off).

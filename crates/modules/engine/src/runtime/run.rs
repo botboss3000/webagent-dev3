@@ -1394,6 +1394,13 @@ impl<
         {
             return Ok(true);
         }
+        // Broker work this run edited and did not release gets one reminder, even when the
+        // reply asks the user: asking to release a requested change is the failure it targets.
+        if let Some(nudge) = super::build_tasks::draft_nudge(run) {
+            run["task_nudge"] = json!(nudge);
+            run["closing"] = Value::Null;
+            return Ok(true);
+        }
         let settings =
             webagent_improvement_reports::Settings::from_value(&run["improvement_settings"]);
         // Reports exist only where an administrator's run recorded them; with the ability
@@ -2947,6 +2954,7 @@ impl<
                 if matches!(name.as_str(), "file_edit" | "file_write") {
                     super::recovery::note_queued_edit(&mut run, &name, &args, &pending_id, &value);
                 }
+                super::build_tasks::note_draft(&mut run, &name, &args, &value);
                 if matches!(name.as_str(), "v3_build_work" | "build_work")
                     && value["status"] == "success"
                 {
