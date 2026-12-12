@@ -152,6 +152,11 @@ remains available when you already have the current revision/epoch.
 
 ## Finish and background notices
 
+review starts with `expected_inputs_sha256` and per-file added/removed counts, then a
+diff of at most 80 lines per file and 6000 bytes in all (`diff_truncated`); read a file
+for the rest. finish takes broker_id and that digest only: it refuses `summary`, since
+the begin summary is the release note.
+
 finish freezes the reviewed inputs and starts the release. finish, check and wait
 return at once with a job ID; end your turn without polling. A background notice wakes
 you when the job ends or stalls (no progress for 15 minutes), and its text names the

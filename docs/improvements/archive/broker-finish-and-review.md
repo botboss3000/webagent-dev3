@@ -2,7 +2,8 @@
 
 ## 1. `finish` offers `summary`, then refuses it long and ignores it anyway
 
-- **Status:** open; observed 2026-12-11.
+- **Status:** done (task `bw-review-digest`, 2026-12-11): `finish` refuses `summary`
+  with the working call shape (the hint no longer says it is ignored).
 - **Category:** guidance gap, workflow friction
 - **Symptom:** `finish` with a 260-character `summary` was refused:
   `build_work: argument 'summary' is longer than 200. … finish takes broker_id
@@ -26,7 +27,9 @@
 
 ## 2. `review` returns the whole diff in one 19 KB result
 
-- **Status:** open; observed 2026-12-11.
+- **Status:** done (task `bw-review-digest`, 2026-12-11): `review` leads with
+  `expected_inputs_sha256`, `files` counts and `paths`, then at most 80 diff lines per
+  file and 6000 bytes in all.
 - **Category:** workflow friction, token economy
 - **Symptom:** `review` on a docs-only task returned 19439 bytes, truncated in
   chat, with `expected_inputs_sha256` (which `finish` requires) outside the
@@ -46,4 +49,4 @@
 - **Release lane:** code (broker tool adapter, Rust).
 - **Pitfalls:** do not hide the diff entirely; reviewers still need content.
 
-Back to the [improvements list](README.md).
+Back to the [improvements list](../README.md).

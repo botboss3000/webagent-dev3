@@ -49,12 +49,12 @@ Release lane, Pitfalls.
 | [friction-review-follow-ups](friction-review-follow-ups.md) | Non-admin agents submit friction for admin review (deferred); a call reported "not run" that ran; credential guard false positive (done); reminder shows friction, docs and improvement instructions (done); friction detection as its own process; blocked step records its friction | feature, bug | open |
 | [notice-delivery-stall](notice-delivery-stall.md) | A staged background notice held the account's loop dispatcher in `followup_tick` for minutes and caused a watchdog restart; mitigated, and a write transaction left open on the account database (found on the tester) is now logged and rolled back while its code is traced | bug, availability | open |
 | [request-site-action-argument](request-site-action-argument.md) | `request_site` refuses the `_action` its published schema lists (reproduced 2026-12-11, closing the "not reproduced" note in the archive) | bug, guidance gap | open |
-| [broker-finish-and-review](broker-finish-and-review.md) | `build_work` `finish` advertises `summary` that it then ignores, and `review` returns the whole 19 KB diff with the digest `finish` needs outside the truncated preview | guidance gap, workflow friction | open |
 | [roadmap/improvement-reports](roadmap/improvement-reports.md) | Final Improvement Reports design: server-written intake with sinks (file, admin inbox, GitHub issues), cross-session merging by event key, non-admin users, section-end enforcement, UI | feature | proposed |
 | [roadmap/schema-aware-repeat-normalization](roadmap/schema-aware-repeat-normalization.md) | Repeat-guard identity: schema-free canonicalization (`3`/`3.0`, `null`/omitted, negative zero kept) is in; schema-aware step 2 (declared types, defaults, nullable `null`) is planned | correctness risk, workflow friction | proposed |
 
 ## Archive
 
+- [broker-finish-and-review](archive/broker-finish-and-review.md): `build_work` `finish` refuses `summary` with the working call shape; `review` leads with the digest and per-file counts and bounds its diff, done 2026-12-11.
 - [file-search-budget](archive/file-search-budget.md): a cut-short `file_search` names its budget, the unsearched entries and a `Next:` call, done 2026-12-11.
 - [browser-save-site](archive/browser-save-site.md): save_site and request_site remember options in 8aabd1a; the Allow site answer sent as the user's message in 0554387 (after 7dd338a's notice was replaced); verified live, done 2026-12-11.
 - [tool-refusals-read-as-unknown](archive/tool-refusals-read-as-unknown.md): b0fa652: argument refusals of native tools are reported as rejected with the reason; verified live in test chat 1fa37026, done 2026-12-11.
