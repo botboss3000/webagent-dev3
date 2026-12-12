@@ -54,4 +54,43 @@ Release lane: tool code (file_search in the codebase_admin ability); item 4 is d
 - **Acceptance:** the same call returns `browser_invalid_request` naming the accepted selector syntax; covered by a test.
 - **Lane:** tool code (browser control).
 
+## 7. Broker `proceed` goes stale when the drift list shrinks
+
+- **Status:** open
+- **Category:** broker bug, workflow friction
+- **Symptom:** job `753f6fa4` (task `agent-sidebar-preferences`) was answered `decide proceed` for digest `7376bb…` (3 drifted files: `config/web/chat/chat-header.json`, `docs/web-chat-config.md`, missing `docs/improvements/archive/README.md`). It returned `queued`, then stopped again at `checking_checkout` / `needs_decision` with digest `66b0a4…` (only the README left, after the other task deployed). It never resumed; it had to be cancelled, the task reopened, and a new job (`27e0196a`) released.
+- **Verified cause:** `build-service/host.py` `_sync_job` (near line 5144) recomputes the report before the first effect and requires `job["sync_ack_digest"] == report["digest"]`; `decide` (near line 8630) stores the exact digest. A drift set that only shrinks (a subset of the acknowledged files, no new `affected_by_build` or conflicts) still mismatches.
+- **Proposed fix:** store the acknowledged file set; let `_sync_job` pass when the new drift is a subset of it with no new conflicts. Otherwise make the job's notice say "drift changed; decide again with digest X".
+- **Acceptance:** a broker test where drift shrinks between `decide proceed` and the effect gate continues without a second decision; a grown drift set still pauses.
+- **Lane:** broker (`build-service/`), `tests/test_*.py`.
+
+## 8. `finish` on a task with a paused job silently reattaches
+
+- **Status:** open
+- **Category:** broker/tool feedback
+- **Symptom:** two `finish` calls (one with `sync_decision: proceed` and the current digest) while `753f6fa4` sat in `needs_decision` returned `status: running` for the same job id, but `status` still showed `needs_decision` and `busy: false`.
+- **Assumed (not traced):** finish on a closed task returns the existing job's background call without applying the decision.
+- **Proposed fix:** return `needs_decision` with the report and name `decide` (with the current digest) instead of `running`.
+- **Acceptance:** a test that finish against a paused job never reports `running`.
+
+## 9. `build_work cancel` returns the whole job record
+
+- **Status:** open
+- **Category:** token cost
+- **Evidence:** cancel of `753f6fa4` returned 137 687 bytes.
+- **Proposed fix:** return `job_id`, `disposition`, `affected_job_ids` and the next step (`reopen` with revision/epoch); the record stays on `status detail=`.
+
+## 10. Repeat guard holds a finish after reopen
+
+- **Status:** open
+- **Category:** tool friction
+- **Symptom:** after `cancel` closed the task, `finish` was refused ("reopen first"); after `reopen`, the identical `finish` was held as `possible_duplicate` and needed `_repeat_of`.
+- **Proposed fix:** do not count a call whose result made no change (refused/closed) as a duplicate, or clear the guard for a task after a state-changing call on it.
+
+## 11. Locating code in `build-service/host.py` (692 KB) took 3 paged reads
+
+- **Status:** open
+- **Category:** token cost
+- **Proposed fix:** regex `file_search` results in large files should show the enclosing function range for every hit (some hits had none), so one read suffices.
+
 Back to [index](../index.md).
