@@ -347,7 +347,9 @@ function fitField(host, animate = false) {
   field.style.transition = 'none';
   field.style.height = 'auto';
   const content = Math.max(0, field.scrollHeight - padY);
-  const wantedLines = Math.min(max, Math.max(min, Math.ceil(content / lineHeight - 0.01)));
+  // scrollHeight is a whole number rounded up from a fractional line height (20 for 19.6), so allow
+  // 1px of slack before counting another line; without padding to absorb it, every keystroke grew a line.
+  const wantedLines = Math.min(max, Math.max(min, Math.ceil((content - 1) / lineHeight)));
   const wanted = wantedLines * lineHeight + padY;
   if (animate && previous) {
     field.style.height = `${previous}px`;
