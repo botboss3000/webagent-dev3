@@ -3,6 +3,8 @@
 // long conversation draws only a window of its messages and remembers your place (window), and a
 // drag that starts over the header or composer scrolls the transcript too (gesture forward), and
 // pulling past either end rubber-bands the rows (shared overscroll, config/web/rubber-band.json).
+// A sent message glides up from the composer while the view scrolls to its landing spot
+// (user_turn_anchor.send_animation); the anchor module runs both halves of that flight.
 // The three are the old chat's modules (web/chat/core), given this chat's rows and settings.
 import { mountTranscriptAnchor } from '../core/transcript-anchor.js';
 import { mountTranscriptWindow } from '../core/transcript-window.js';
@@ -25,7 +27,7 @@ export function loadScrollConfig(profile) {
  * messages a new one removed. Returns { anchor, windowing, destroy }.
  */
 export function mountTranscriptScroll({ scroller, inner, header, composer, config, render, paint, replaced }) {
-  const anchor = mountTranscriptAnchor({ scroller, inner, header, getProfile: () => config, userSelector: '.bubble-row-user[data-public-id]' });
+  const anchor = mountTranscriptAnchor({ scroller, inner, header, composer, layer: scroller.closest('.chat-surface'), getProfile: () => config, userSelector: '.bubble-row-user[data-public-id]' });
   const windowing = mountTranscriptWindow({ scroller, inner, getProfile: () => config, render, paint, replaced });
   const stopGestures = config.gesture_forward?.enabled === false ? () => {}
     : forwardFooterGestures({ targets: [header, composer], scroller, markIntent: anchor.intent });

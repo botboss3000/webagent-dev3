@@ -1,0 +1,12 @@
+# file_edit echoes the whole patch back
+
+- **Status:** open
+- **Category:** token cost, workflow friction
+- **Symptom:** A `file_edit` that makes several small replacements in one file returns a very large result: the full unified diff and the patched content echoed back. The preview is cut, so the fields needed for the next call (`workspace_inputs_sha256`, receipt) can fall past the cut.
+- **Evidence:** Session 5f244dd1 (2026-12-12, task `animated-send-landing`): one `file_edit` with 6 replacements to `web/chat/core/transcript-anchor.js` (203 lines) returned `full_output_bytes: 14075`, `context_truncated: true`, preview cut at 8192 bytes. The next write reused the stale digest from before the cut result and failed `stale` (the refusal named the current digest, so recovery was one call). Report r7.
+- **Root cause (assumed):** The success envelope always includes the full diff; truncation keeps the head of the JSON rather than the summary/identity fields. `write_receipt.diff_summary` already computes added/removed/hunks but the full diff is still inlined.
+- **Code locations:** `file_edit` result builder in the broker tool layer (search `diff_truncated`, `diff_summary`, `workspace_inputs_sha256` in the broker tool implementation). Compare with file_search budget handling (`file-search-budget` archive item).
+- **Proposed fix:** Cap the inline diff (e.g. 4 KB per file / 8 KB per result). Always keep `workspace_inputs_sha256`, `request_sha256`, `write_receipt`, and `patch_sha256` outside the truncated region (place them before the diff, or trim only the diff field). When the diff is cut, return `diff_truncated: true`, `diff_summary`, and a `Next:` call that reads the changed range / shows the diff for that one file. Alternative: never inline the diff; return only `diff_summary` plus a fetch hint.
+- **Acceptance:** A 6-replacement edit to a ~200-line file returns under 8 KB with `workspace_inputs_sha256` readable at top level and `diff_summary` accurate; an oversized diff is omitted (not half-printed) and the result names how to fetch it.
+- **Release lane:** Rust tool layer + unit test over a large synthetic diff; update file_edit tool skill/hints if the result shape changes.
+- **Pitfalls:** Keep `diff_truncated` meaning stable. Do not hide the diff so completely that a reviewer cannot confirm what changed — the fetch/Next path must work. Preserve existing small-diff behavior.

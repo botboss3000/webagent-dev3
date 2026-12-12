@@ -3,9 +3,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 // Stand-in elements share safe layout defaults (zero rect, empty style), so a new layout call in the
 // module does not break tests; tests that assert positions override the rects they rely on.
 const element=(own={})=>({getBoundingClientRect:()=>({top:0,bottom:0,left:0,right:0,width:0,height:0}),
-  style:{getPropertyValue:()=>'',setProperty(){},removeProperty(){}},addEventListener(){},removeEventListener(){},...own});
+  style:{getPropertyValue:()=>'',setProperty(){},removeProperty(){}},addEventListener(){},removeEventListener(){},querySelector:()=>null,...own});
 function fixture(profile={},positions=[500,1000]) {
-  const timers=new Map(),frames=new Map();let serial=0,rows=[],calls=[],resized=null;
+  const timers=new Map(),frames=new Map();let serial=0,rows=[],calls=[],resized=null,clock=10,reduced=false;
   const listeners={};
   const scroller=element({scrollTop:0,scrollHeight:2000,clientHeight:400,
     scrollTo({top,behavior}){this.scrollTop=top;if(behavior!=='instant')calls.push(top);},
@@ -13,7 +13,7 @@ function fixture(profile={},positions=[500,1000]) {
   const inner=element({querySelectorAll:()=>rows,style:{getPropertyValue:()=>0,setProperty(){},removeProperty(){}}});
   const row=(id,top)=>element({dataset:{publicId:id},getBoundingClientRect:()=>({top:top-scroller.scrollTop+62})});
   rows=positions.map((top,i)=>row(String(i),top));
-  const context={AbortController,performance:{now:()=>10},matchMedia:()=>({matches:false}),getComputedStyle:()=>new Proxy({},{get:(_,name)=>typeof name==='string'&&!name.startsWith('get')?'0px':()=>'0px'}),
+  const context={AbortController,performance:{now:()=>clock},matchMedia:()=>({matches:reduced}),getComputedStyle:()=>new Proxy({},{get:(_,name)=>typeof name==='string'&&!name.startsWith('get')?'0px':()=>'0px'}),
     ResizeObserver:class{constructor(fn){resized=fn;}observe(){}disconnect(){}},
     setTimeout(fn){const id=++serial;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),
     requestAnimationFrame(fn){const id=++serial;frames.set(id,fn);return id;},cancelAnimationFrame:id=>frames.delete(id),
@@ -21,9 +21,11 @@ function fixture(profile={},positions=[500,1000]) {
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(__dirname+'/transcript-anchor.js','utf8').replace('export function','function'),context);
   const api=context.mountTranscriptAnchor({scroller,inner,header:element(),getProfile:()=>({user_turn_anchor:profile})});
-  const flush=map=>{const tasks=[...map.values()];map.clear();tasks.forEach(fn=>fn());};
+  const flush=map=>{const tasks=[...map.values()];map.clear();tasks.forEach(fn=>fn(clock));};
   function move(top,settle=true){listeners.wheel();scroller.scrollTop=top;listeners.scroll();if(settle)flush(timers);}
-  return {api,move,calls,scroller,inner,resize:targets=>resized(targets.map(target=>({target}))),flushFrames:()=>flush(frames),finish:()=>listeners.scrollend(),reproject:()=>{rows=positions.map((top,i)=>row(String(i),top));}};
+  // Clock and motion stand-ins for the send flight: performance.now and the animation frames both read `clock`.
+  return {api,move,calls,scroller,inner,resize:targets=>resized(targets.map(target=>({target}))),flushFrames:()=>flush(frames),finish:()=>listeners.scrollend(),
+    advance:ms=>{clock+=ms;},setReduced:value=>{reduced=value;},reproject:next=>{rows=(next||positions).map((top,i)=>row(String(i),top));}};
 }
 test('snap once, ignore nearby movement, rearm at 100px in either direction',()=>{
   for(const sign of [-1,1]){
@@ -108,4 +110,41 @@ test('tail space accumulates so a landing beyond the scroll range settles instea
   Object.defineProperty(f.scroller,'scrollTop',{configurable:true,get:()=>top,set:value=>{top=Math.min(max(),Math.max(0,value));}});
   f.api.updateRuns([{status:'running'}]);
   for(let round=0;round<3;round++){f.api.focus();f.flushFrames();assert.equal(f.scroller.scrollTop,1900);assert.equal(values['--v3-anchor-extra'],'438px');}
+});
+
+test('a sent message glides to its landing spot instead of jumping there',()=>{
+  const f=fixture({send_animation:{duration_ms:100,max_glide_px:10000}});
+  f.api.published({role:'user'});
+  assert.equal(f.scroller.scrollTop,0);
+  const seen=[];
+  for(const step of [0,25,25,50]){f.advance(step);f.flushFrames();seen.push(f.scroller.scrollTop);}
+  assert.ok(seen.some(top=>top>0&&top<1000),`expected an intermediate position, saw ${seen}`);
+  assert.equal(f.scroller.scrollTop,1000);
+});
+
+test('a reader far above the landing spot is moved near it first, then sees the last stretch glide',()=>{
+  const f=fixture({send_animation:{duration_ms:100,max_glide_px:100}},[500,1500]);
+  f.api.published({role:'user'});
+  assert.equal(f.scroller.scrollTop,1400);
+  f.advance(50);f.flushFrames();
+  assert.ok(f.scroller.scrollTop>1400&&f.scroller.scrollTop<1500);
+  f.advance(50);f.flushFrames();
+  assert.equal(f.scroller.scrollTop,1500);
+});
+
+test('reduced motion and a disabled send animation keep the single-frame landing',()=>{
+  const reduced=fixture({send_animation:{duration_ms:100}});reduced.setReduced(true);
+  reduced.api.published({role:'user'});reduced.flushFrames();assert.equal(reduced.scroller.scrollTop,1000);
+  const off=fixture({send_animation:{enabled:false}});
+  off.api.published({role:'user'});off.flushFrames();assert.equal(off.scroller.scrollTop,1000);
+});
+
+test('reader input during the flight stops it where the reader left the view',()=>{
+  const f=fixture({send_animation:{duration_ms:100,max_glide_px:10000}});
+  f.api.published({role:'user'});
+  f.advance(50);f.flushFrames();
+  assert.ok(f.scroller.scrollTop>0&&f.scroller.scrollTop<1000);
+  f.move(200,false);
+  f.advance(500);f.flushFrames();
+  assert.equal(f.scroller.scrollTop,200);
 });
