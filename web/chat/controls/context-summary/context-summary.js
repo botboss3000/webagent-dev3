@@ -47,7 +47,7 @@ const LABELS = {
   reserved: 'Reserved for response',
 };
 
-const RECENT = 'Recent history (word for word)';
+const RECENT = 'Recent history';
 
 // The last runs of each session (a page can hold two chats), from its chat:runs events.
 const runsBySession = new Map();
