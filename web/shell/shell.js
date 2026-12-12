@@ -94,6 +94,31 @@ function closeMenu() {
   for (const button of document.querySelectorAll('.sidebar-button')) {
     button.setAttribute('aria-expanded', 'false');
   }
+  // The fitted drawer keeps its place while it slides out, then returns to its own layout.
+  setTimeout(() => { if (!document.body.classList.contains('menu-open')) fitDrawerToCard(null); }, 300);
+}
+
+/* On a phone whose chat card is clipped to rounded corners, the sidebar drawer and its backdrop
+   open inside the card's box and corners, so the drawer reads as part of the card. `card` null
+   clears the fit. */
+function fitDrawerToCard(card) {
+  const rect = card?.getBoundingClientRect();
+  const radius = card ? getComputedStyle(card).borderTopLeftRadius : '';
+  for (const id of ['sidebar', 'sidebar-backdrop']) {
+    const element = document.getElementById(id);
+    if (!element) continue;
+    element.style.top = rect ? `${rect.top}px` : '';
+    element.style.left = rect ? `${rect.left}px` : '';
+    element.style.bottom = rect ? `${window.innerHeight - rect.bottom}px` : '';
+    element.style.right = rect && id === 'sidebar-backdrop' ? `${window.innerWidth - rect.right}px` : '';
+    // The drawer takes the card's left corners; the backdrop all four.
+    element.style.borderRadius = !rect ? '' : id === 'sidebar' ? `${radius} 0 0 ${radius}` : radius;
+  }
+}
+
+function clippedChatCard() {
+  const card = document.querySelector('[data-frame-clip] > .chat-surface');
+  return card?.getClientRects().length ? card : null;
 }
 
 /* ── Data ── */
@@ -527,6 +552,7 @@ async function boot() {
   document.addEventListener('shell:sidebar', () => {
     if (window.matchMedia('(min-width: 901px)').matches) { toggleCollapse(); return; }
     if (document.body.classList.contains('menu-open')) { closeMenu(); return; }
+    fitDrawerToCard(clippedChatCard());
     document.body.classList.add('menu-open');
     document.body.classList.remove('sidebar-collapsed');
     for (const button of document.querySelectorAll('.sidebar-button')) {

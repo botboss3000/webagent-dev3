@@ -241,6 +241,10 @@ function watchTheme() {
     const now = body.classList.contains('light-mode');
     if (now === light) return;
     light = now;
+    for (const host of document.querySelectorAll('[data-frame-surround]')) {
+      const surround = surrounds.get(host);
+      if (surround) paintSurround(host, surround);
+    }
     // Document order paints a surface before the surfaces inside it.
     for (const element of document.querySelectorAll('[data-surface]')) {
       const spec = painted.get(element);
@@ -314,10 +318,19 @@ export async function paintSurface(element, surface, agentStyles) {
    and `clip` cuts the card's content to its corners (on for phones). Before the chat is in
    the mount only the surround paints. */
 export async function paintFrame(host, frame, agentStyles) {
-  const surround = frame?.surround || {};
+  ensureStyles();
+  paintSurround(host, frame?.surround || {});
+  const card = host.querySelector(':scope > .chat-surface');
+  if (card) await paintSurface(card, frame?.surface || { style: 'plain' }, agentStyles);
+}
+
+// Kept per mount so a theme flip repaints a { light, dark } surround with the card.
+const surrounds = new WeakMap();
+
+function paintSurround(host, surround) {
+  surrounds.set(host, surround);
+  host.dataset.frameSurround = '';
   host.style.backgroundColor = colour(surround.background) || '';
   if (surround.clip === true) host.dataset.frameClip = '';
   else delete host.dataset.frameClip;
-  const card = host.querySelector(':scope > .chat-surface');
-  if (card) await paintSurface(card, frame?.surface || { style: 'plain' }, agentStyles);
 }

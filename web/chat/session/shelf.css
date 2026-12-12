@@ -36,9 +36,12 @@
   transform: none;
 }
 
-/* Inside the corner chat's window (openShelf's container): it covers only that window. */
+/* Inside the corner chat's window or the chat card (openShelf's container): it covers only
+   that box, and the box clips it, so its slide and the card's rounded corners frame it. */
 .chat-shelf-backdrop.is-contained,
 .chat-shelf.is-contained { position: absolute; }
+
+:has(> .chat-shelf.is-contained) { overflow: hidden; }
 
 .chat-shelf.is-contained { width: min(360px, 88%); }
 
