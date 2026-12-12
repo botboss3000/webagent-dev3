@@ -80,6 +80,10 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
     // Controls read left to right: handle, agent, new chat, star.
     assert.deepEqual(await row(page, 'alpha').evaluate((node) => [...node.children].map((child) => child.classList[child.classList.length - 1])),
       ['nav-agent-handle', 'nav-item', 'nav-agent-chat', 'nav-agent-star']);
+    // The name keeps most of the row: the controls never squeeze it to a few letters.
+    const nameWidth = await row(page, 'alpha').locator('.nav-label').evaluate((node) => node.getBoundingClientRect().width);
+    const rowWidth = await row(page, 'alpha').evaluate((node) => node.getBoundingClientRect().width);
+    assert.ok(nameWidth >= rowWidth * 0.45, `name ${nameWidth}px of a ${rowWidth}px row`);
 
     // The archived agent sits in its own group, without handle or star.
     assert.equal(await page.locator('#sidebar-nav .nav-group-name', { hasText: 'Archived (1)' }).count(), 1);
@@ -117,6 +121,8 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
     if (viewport.touch && !(await page.evaluate(() => document.body.classList.contains('menu-open')))) {
       await page.click('#sidebar-button');
     }
+    // With a mouse the button shows only while its row is hovered, as a person would point at it.
+    if (!viewport.touch) await row(page, 'gamma').hover();
     await row(page, 'gamma').locator('.nav-agent-chat').click();
     await page.waitForFunction(() => true);
     await expectSessions(page, 1);

@@ -174,9 +174,10 @@ body.sidebar-collapsed #sidebar {
 
 /* An agent row: drag handle, the agent link, a new-chat button and a star on one line. */
 .nav-agent-row {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 0;
 }
 
 .nav-agent-row > .nav-item {
@@ -224,9 +225,33 @@ body.sidebar-collapsed #sidebar {
   outline-offset: -2px;
 }
 
+/* Row controls stay narrow so the agent's name keeps most of the row. */
+.nav-agent-control {
+  width: 24px;
+}
+
 .nav-agent-handle {
+  width: 18px;
   cursor: grab;
   touch-action: none;
+}
+
+/* With a mouse, the new-chat button floats over the name's end and shows on hover or focus;
+   touch screens keep it always visible in the row. */
+@media (hover: hover) {
+  .nav-agent-row > .nav-agent-chat {
+    position: absolute;
+    right: 24px;
+    background: var(--bg-tint);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .nav-agent-row:hover > .nav-agent-chat,
+  .nav-agent-row:focus-within > .nav-agent-chat {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .nav-agent-star[aria-pressed="true"],
