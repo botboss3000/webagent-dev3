@@ -1700,6 +1700,13 @@ class AutomaticBrokerIdentityTests(unittest.TestCase):
         self.begin_new("taken-label","automatic-taken-first")
         with self.assertRaisesRegex(ValueError,"already used"):self.begin_new("taken-label","automatic-taken-second")
 
+    def test_begin_with_other_work_selected_names_broker_id_new(self):
+        self.begin_new("selected-work","automatic-selected-first")
+        count=len(self.broker.work)
+        with self.assertRaisesRegex(ValueError,'begin with broker_id "new"'):
+            self.call("build_work",{"action":"begin","label":"other-work","summary":"Other work","request_id":"automatic-selected-other"})
+        self.assertEqual(len(self.broker.work),count)
+
     def test_branch_defaults_do_not_redirect_other_branches(self):
         self.trusted["broker_scope"]="branch-one";first=self.write_new()
         self.trusted["broker_scope"]="branch-two";second=self.write_new("docs/second.md","automatic-second-write")

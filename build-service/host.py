@@ -7760,7 +7760,8 @@ class Broker:
         replay=name in {"file_edit","file_write"}and receipt and rid in item.get("applies",{})
         if (name in files or args.get("action")=="begin")and item["status"]!="open"and not replay:raise ValueError(failed_release_reopen(self.scheduler.store,item) if self.scheduler.failed_release(item) else "Broker work is closed; use broker_id=new for separate work")
         if args.get("action")=="begin"and item.get("summary")!=(args.get("summary")or"Isolated source work"):
-            raise ValueError("Broker work summary changed; select new work explicitly")
+            raise ValueError("Broker work summary changed: other work is selected. To start separate work, send the same "
+                             "begin with broker_id \"new\"; to continue the selected work, omit begin and edit it")
         state["current"]=target;self.scheduler.write_record(path,state)
         normalized={k:v for k,v in args.items()if k not in {"broker_id","label"}};normalized["task_id"]=target
         if name in {"file_edit","file_write"}and selection=="created"and normalized.get("expected_inputs_sha256")is None:
