@@ -333,8 +333,11 @@ fn turns(items: &[(i64, String, Value)], limit: usize) -> Vec<Value> {
     turns
 }
 
-/// Chat rows read per page, and at most per session, to find the user's messages.
-const CHAT_PAGE: i64 = 200;
+/// Chat rows read per page (the chat store's maximum is 50), and at most per session, to
+/// find the user's messages.
+const CHAT_PAGE: i64 = 50;
+// A larger page is refused by the store (`Invalid chat page bounds`) and fails every read.
+const _: () = assert!(CHAT_PAGE >= 1 && CHAT_PAGE <= 50);
 const MAX_CHAT_ROWS: usize = 5000;
 
 /// Session `target`'s last `limit` interactions with the user's chat messages added: a run's
