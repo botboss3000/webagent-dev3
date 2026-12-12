@@ -34,7 +34,9 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  const save=()=>{try{localStorage.setItem(storageKey,JSON.stringify(geometry))}catch{}};
  // Purpose: Clamp to profile and viewport bounds before applying and persisting geometry.
  // A reader pane widens the window leftward while it is open, when the viewport has room; the saved geometry keeps the chat's own size.
- const layout=()=>{geometry=clampGeometry(geometry,profile);const roomy=geometry.width+extra<=innerWidth-16,shown=extra&&roomy?clampGeometry({...geometry,width:geometry.width+extra,x:geometry.x-extra},profile):geometry;Object.assign(shell.style,{left:shown.x+'px',top:shown.y+'px',width:shown.width+'px',height:shown.height+'px'});save()};
+ // A viewport change (a phone keyboard opening) only fits the drawn window (commit false), so the chosen size returns when the viewport grows back.
+ const layout=(commit=true)=>{const fitted=clampGeometry(geometry,profile);if(commit){geometry=fitted;save()}const roomy=fitted.width+extra<=innerWidth-16,shown=extra&&roomy?clampGeometry({...fitted,width:fitted.width+extra,x:fitted.x-extra},profile):fitted;Object.assign(shell.style,{left:shown.x+'px',top:shown.y+'px',width:shown.width+'px',height:shown.height+'px'})};
+ const fit=()=>layout(false);
  // Purpose: Add an accessible action button to the window bar.
  const button=(label,text,action)=>{const b=document.createElement('button');b.type='button';b.textContent=text;b.title=label;b.setAttribute('aria-label',label);b.addEventListener('click',action);bar.append(b);return b};
  // Window lifecycle API preserves focus and restores the panel at its dock anchor.
@@ -46,7 +48,7 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  setProfile(next){profile=next||{};shell.dataset.resizable=String(profile.window?.resizable!==false);applyWindowStyle(shell,profile);layout()},
  setExtraWidth(px){extra=Math.max(0,Math.min(640,Math.round(Number(px))||0));layout()},
  isOpen(){return mode==='open'},get state(){return mode},
- destroy(){if(disposed)return;disposeFeedback();api.dock();disposed=true;window.removeEventListener('resize',layout);shell.remove();anchor.remove()}};
+ destroy(){if(disposed)return;disposeFeedback();api.dock();disposed=true;window.removeEventListener('resize',fit);shell.remove();anchor.remove()}};
  if(!embedded)button('Dock chat','↗',()=>api.dock());button('Minimize chat','−',()=>api.minimize());button('Close chat','×',()=>api.close());
  // Purpose: Bind pointer move/resize gestures; layout clamps and persists resulting geometry.
  function gesture(el,edge){el.addEventListener('pointerdown',e=>{
@@ -67,7 +69,7 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  for(const edge of ['n','s','e','w','ne','nw','se','sw']){const h=document.createElement('div');h.className='wa-chat-resize wa-chat-resize-'+edge;h.setAttribute('aria-hidden','true');shell.append(h);gesture(h,edge)}
  bar.addEventListener('keydown',e=>{const keys={ArrowLeft:[-10,0],ArrowRight:[10,0],ArrowUp:[0,-10],ArrowDown:[0,10]};if(e.target!==bar||!keys[e.key])return;
  if(e.shiftKey?profile.window?.resizable===false:profile.window?.movable===false)return;e.preventDefault();const [x,y]=keys[e.key];if(e.shiftKey){geometry.width+=x;geometry.height+=y}else{geometry.x+=x;geometry.y+=y}layout()});
- window.addEventListener('resize',layout);api.setProfile(profile);return api;
+ window.addEventListener('resize',fit);api.setProfile(profile);return api;
 }
 // Page triggers (docs/widget-triggers.md), shared by the website loader (embed/loader.js) and the
 // app's own corner chat (shell/site-chat.js).
