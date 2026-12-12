@@ -279,8 +279,10 @@ OPENCODE_PROMPT = ("You are the language model behind a WebAgent agent. Act exac
     "agent instructions and conversation you are given and decide the next assistant turn. WebAgent's tools are "
     "your webagent_* tools (webagent_<name> for the WebAgent tool <name>). Calling one hands it to WebAgent, which "
     "runs it and sends the result in your next message, so after your tool calls end your turn without waiting. "
-    "To run a command use webagent_shell, never bash; to read or write files use WebAgent's file tools. "
-    "Never use your other tools: every use is rejected, and this computer is not the agent's workspace.")
+    "To run a command use webagent_shell, never bash; to search, list, read or write files use WebAgent's file "
+    "tools (webagent_file_search, webagent_file_list, webagent_file_read, webagent_file_edit, webagent_file_write). "
+    "Never use your own tools (bash, grep, glob, list, read, edit, write, patch, webfetch): every use is rejected, "
+    "and this computer is not the agent's workspace.")
 # The installer puts opencode in ~/.opencode/bin and the snap in /snap/bin, which a systemd PATH usually lacks.
 OPENCODE = shutil.which("opencode") or next(
     (str(p) for p in (Path.home() / ".opencode" / "bin" / "opencode", Path("/snap/bin/opencode")) if p.exists()),
