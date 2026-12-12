@@ -3,7 +3,8 @@
 // button that cycled through them. The panel is the shared Popover component (components/popover). It reads and writes through the session's client
 // (surface.chatClient, set by chat/session/session.js) and the open session (data-session).
 // The composer rebuilds its buttons when it switches idle/active, so the label is repainted
-// from a module-level cache and the open panel holds the composer active (data-hold-active).
+// from a module-level cache, one entry per session (a page can hold two chats), and the open
+// panel holds the composer active (data-hold-active).
 
 import { icon } from '../../../components/icon/icon.js';
 import { openPopover } from '../../../components/popover/popover.js';
@@ -12,7 +13,7 @@ import { optionList, optionRow } from '../chat-options/panel.js';
 
 const CSS = new URL('./mode.css', import.meta.url).href;
 
-let cache = { session: '', state: null };
+const cache = new Map(); // session id -> its controls state
 let panel = null;
 
 function surfaceOf(button) {
@@ -24,9 +25,10 @@ function label(state) {
 }
 
 function paint(button) {
+  const state = cache.get(surfaceOf(button)?.dataset.session) || null;
   const text = button.querySelector('.mode-label');
-  if (text) text.textContent = label(cache.state);
-  button.title = cache.state?.execution_modes?.find((mode) => mode.id === cache.state.mode.execution_mode)?.description || 'Choose mode';
+  if (text) text.textContent = label(state);
+  button.title = state?.execution_modes?.find((mode) => mode.id === state.mode.execution_mode)?.description || 'Choose mode';
 }
 
 async function load(button) {
@@ -35,7 +37,7 @@ async function load(button) {
   const session = surface?.dataset.session;
   if (!client || !session) return null;
   const data = await client.controls(session);
-  cache = { session, state: data };
+  cache.set(session, data);
   return data;
 }
 
@@ -140,7 +142,7 @@ export async function panelItem(context) {
         }
         context.invalidate();
         const fresh = await context.state().catch(() => null);
-        if (fresh) cache = { session: context.session, state: fresh };
+        if (fresh) cache.set(context.session, fresh);
         for (const live of document.querySelectorAll('.composer-btn-mode')) paint(live);
         await context.back();
       });
@@ -161,6 +163,6 @@ export function create() {
   button.addEventListener('click', () => void open(button));
   // Fresh buttons (after a composer rebuild) show the cached mode at once; the first one loads it.
   // The button is not in the page yet, so the first load waits a tick to find its chat.
-  if (!cache.state) setTimeout(() => void load(button).then(() => paint(button)).catch(() => {}), 50);
+  setTimeout(() => { if (!cache.has(surfaceOf(button)?.dataset.session)) void load(button).then(() => paint(button)).catch(() => {}); }, 50);
   return button;
 }

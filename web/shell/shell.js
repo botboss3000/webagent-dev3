@@ -641,6 +641,8 @@ async function boot() {
   // signed-out visitor from making any protected roster request.
   const shellConfig = await loadChatShellConfig();
   await mountChatColumn(shellConfig);
+  // The default agent's corner chat, when its widget allows this origin (shell/site-chat.js).
+  void import('./site-chat.js').then(({ mountSiteChat }) => mountSiteChat()).catch((error) => console.warn('site chat:', error));
   // The sidebar's account row shows who is signed in and opens the account section.
   const name = state.me?.display_name || state.me?.user || (state.me?.is_admin ? 'Administrator' : 'Account');
   const nameHost = document.getElementById('account-name');

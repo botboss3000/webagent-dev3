@@ -890,3 +890,9 @@ body.debug-layout #content * {
 body.debug-layout #content *:hover {
   outline-width: 2px;
 }
+
+/* The app's corner chat (shell/site-chat.js) fills the floating widget window. */
+.wa-chat-window-content:has(> .site-chat-panel) { position: relative; }
+.site-chat-panel { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.site-chat-panel > .chat-surface { flex: 1; min-height: 0; }
+.site-chat-panel .chat-panel-head .sidebar-button { display: none; }

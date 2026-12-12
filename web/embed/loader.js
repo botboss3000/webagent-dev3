@@ -66,102 +66,12 @@
   }
  }
  window.addEventListener('resize',()=>{if(grown)setFrameGrown(false)});
- // Page triggers (docs/widget-triggers.md): the newest suggestions show as bubbles by the closed
- // launcher; tapping one opens the chat and sends it. Text only (textContent), never markup.
- let bubbles=null,bubbleItems=[];
- function showBubbles(items){
-  bubbleItems=Array.isArray(items)?items.filter(item=>typeof item?.id==='string'&&typeof item?.text==='string').slice(0,3):[];
-  if(!launcher)return;
-  if(!bubbles){bubbles=document.createElement('div');bubbles.className='wa-suggest-bubbles';launcher.element.append(bubbles)}
-  const note=attention?.note?(()=>{const bubble=document.createElement('div');bubble.className='wa-suggest-bubble wa-attention-bubble';bubble.dataset.flag=attention.flag;
-   const open=document.createElement('button');open.type='button';open.className='wa-suggest-text';open.textContent=attention.note;
-   const session=attention.session;open.addEventListener('click',async()=>{await api.open();if(session)command('selectSession',{sessionId:session}).catch(()=>{})});
-   const dismiss=document.createElement('button');dismiss.type='button';dismiss.className='wa-suggest-dismiss';dismiss.textContent='×';dismiss.setAttribute('aria-label','Dismiss');
-   dismiss.addEventListener('click',()=>{attention=null;paintAttention()});
-   bubble.append(open,dismiss);return bubble})():null;
-  bubbles.replaceChildren(...(note?[note]:[]),...bubbleItems.slice(0,note?2:3).map(item=>{
-   const bubble=document.createElement('div');bubble.className='wa-suggest-bubble';
-   const use=document.createElement('button');use.type='button';use.className='wa-suggest-text';use.textContent=item.text;
-   use.addEventListener('click',async()=>{await api.open();command('useSuggestion',{id:item.id}).catch(error=>notify('error',{message:error.message}))});
-   const dismiss=document.createElement('button');dismiss.type='button';dismiss.className='wa-suggest-dismiss';dismiss.textContent='×';dismiss.setAttribute('aria-label','Dismiss suggestion');
-   dismiss.addEventListener('click',()=>{command('dismissSuggestion',{id:item.id}).catch(()=>{})});
-   bubble.append(use,dismiss);return bubble;
-  }));
-  bubbles.hidden=!bubbleItems.length&&!note;
- }
- // A run that finished while the chat was closed: the launcher takes the run's flag as a ring
- // colour (data-flag) and its note becomes the top bubble; opening the chat clears both.
- let attention=null;
- function showAttention(data){
-  const flag=typeof data?.flag==='string'&&/^[a-z_]{1,32}$/.test(data.flag)?data.flag:'';
-  if(!flag||shell?.isOpen())return;
-  attention={flag,note:typeof data.note==='string'?data.note.slice(0,200):'',session:typeof data.session_id==='string'?data.session_id:''};
-  paintAttention();
- }
- function paintAttention(){
-  if(!launcher)return;
-  if(attention)launcher.element.dataset.flag=attention.flag;else delete launcher.element.dataset.flag;
-  showBubbles(bubbleItems);
- }
- // Elements the site tags: data-wa-trigger="event" fires on click, data-wa-view="event" once per
- // page when at least half of it stays in view for data-wa-view-seconds (default 2). Other
- // data-wa-* attributes are the event's data (data-wa-sku -> sku); the agent owner's rules keep
- // only the fields they declare.
- function tagData(element,skip){const data={};for(const [key,value] of Object.entries(element.dataset)){if(key.startsWith('wa')&&key.length>2&&!skip.includes(key)){const name=key[2].toLowerCase()+key.slice(3);data[name.replace(/[A-Z]/g,c=>'_'+c.toLowerCase())]=value}}return data}
- function onTagClick(event){const element=event.target?.closest?.('[data-wa-trigger]');if(!element||host.contains(element))return;api.trigger(element.dataset.waTrigger,tagData(element,['waTrigger','waView','waViewSeconds'])).catch(()=>{})}
- document.addEventListener('click',onTagClick,true);
- const viewed=new WeakSet(),viewTimers=new WeakMap();
- const viewer='IntersectionObserver' in window?new IntersectionObserver(entries=>{for(const entry of entries){const element=entry.target;
-  if(entry.intersectionRatio>=0.5&&!viewed.has(element)){const seconds=Math.min(600,Math.max(0,Number(element.dataset.waViewSeconds)||2));viewTimers.set(element,setTimeout(()=>{viewed.add(element);viewer.unobserve(element);api.trigger(element.dataset.waView,tagData(element,['waTrigger','waView','waViewSeconds'])).catch(()=>{})},seconds*1000))}
-  else{clearTimeout(viewTimers.get(element))}}},{threshold:[0,0.5]}):null;
- function watchViews(root){if(!viewer)return;for(const element of root.querySelectorAll?.('[data-wa-view]')||[])if(!viewed.has(element))viewer.observe(element)}
- watchViews(document);
- const tagWatcher=new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node.nodeType===1){if(node.matches?.('[data-wa-view]')&&!viewed.has(node))viewer?.observe(node);watchViews(node)}});
- tagWatcher.observe(document.body,{childList:true,subtree:true});
- // Rules that need no site code (a rule's `match`): the loader watches the page and fires the
- // rule's event with what it saw. Data is the element's text, the page path and title, or a
- // data-layer entry's plain fields (and its first ecommerce item's); the rule keeps only the
- // fields it declares.
- const pageData=element=>({text:(element?.innerText||element?.textContent||'').trim().slice(0,500),url:location.pathname+location.search,title:document.title.slice(0,200)});
- const urlMatches=match=>!match.url||(location.pathname+location.search).includes(match.url);
- function elementMatches(element,match){
-  if(!element||host.contains(element))return null;
-  let found=element;
-  if(match.selector){try{found=element.closest(match.selector)}catch{return null}if(!found)return null}
-  if(match.text&&!(found.innerText||found.textContent||'').toLowerCase().includes(match.text.toLowerCase()))return null;
-  return found;
- }
- function plainFields(object){const out={};for(const [key,value] of Object.entries(object||{}))if(['string','number','boolean'].includes(typeof value))out[key]=value;return out}
- function watchRules(rules){
-  const fire=(rule,data)=>api.trigger(rule.event,data).catch(()=>{});
-  const matched=(rules||[]).filter(rule=>rule?.match&&typeof rule.event==='string');
-  if(!matched.length)return;
-  for(const rule of matched)if(rule.match.on==='load'&&urlMatches(rule.match))fire(rule,pageData(document.body));
-  const clicks=matched.filter(rule=>rule.match.on==='click');
-  if(clicks.length)document.addEventListener('click',event=>{for(const rule of clicks){if(!urlMatches(rule.match))continue;const found=elementMatches(event.target,rule.match);if(found)fire(rule,pageData(found))}},true);
-  const views=matched.filter(rule=>rule.match.on==='view'&&rule.match.selector);
-  if(views.length&&'IntersectionObserver' in window){
-   const seen=new WeakMap(),timers=new WeakMap();
-   // Each watched element remembers its rules; a rule fires once per element and page.
-   const observer=new IntersectionObserver(entries=>{for(const entry of entries){
-    const done=seen.get(entry.target)||new Set();seen.set(entry.target,done);clearTimeout(timers.get(entry.target));
-    if(entry.intersectionRatio<0.5)continue;
-    timers.set(entry.target,setTimeout(()=>{for(const rule of entry.target.__waRules||[]){
-     if(done.has(rule.id)||!urlMatches(rule.match)||!elementMatches(entry.target,{text:rule.match.text}))continue;
-     done.add(rule.id);fire(rule,pageData(entry.target))}},Math.min(600,Math.max(0,...(entry.target.__waRules||[]).map(rule=>rule.match.seconds??2)))*1000))}},{threshold:[0,0.5]});
-   const scan=()=>{for(const rule of views){let nodes=[];try{nodes=document.querySelectorAll(rule.match.selector)}catch{continue}for(const node of nodes){if(host.contains(node))continue;node.__waRules=node.__waRules||[];if(!node.__waRules.includes(rule)){node.__waRules.push(rule);observer.observe(node)}}}};
-   scan();new MutationObserver(scan).observe(document.body,{childList:true,subtree:true});
-  }
-  const layer=matched.filter(rule=>rule.match.on==='datalayer');
-  if(layer.length){
-   // Google Tag Manager style: window.dataLayer is an array of objects with an `event` name.
-   const dataLayer=window.dataLayer=Array.isArray(window.dataLayer)?window.dataLayer:[];
-   const look=entry=>{if(!entry||typeof entry!=='object'||typeof entry.event!=='string')return;for(const rule of layer){if(rule.match.datalayer_event!==entry.event||!urlMatches(rule.match))continue;
-    const item=Array.isArray(entry.ecommerce?.items)?entry.ecommerce.items[0]:null;fire(rule,{...plainFields(entry.ecommerce),...plainFields(item),...plainFields(entry)})}};
-   const push=dataLayer.push.bind(dataLayer);
-   dataLayer.push=(...entries)=>{const result=push(...entries);for(const entry of entries)try{look(entry)}catch{}return result};
-  }
- }
+ // Page triggers (docs/widget-triggers.md): the iframe's newest suggestions and a finished run's
+ // note show as bubbles by the closed launcher (window.js createLauncherBubbles); the page's
+ // tagged elements and the owner's no-code rules become trigger events (window.js watchPage).
+ let bubbles=null,page=null,bubbleItems=[],attention=null;
+ function showBubbles(items){bubbleItems=items;bubbles?.setItems(items)}
+ function showAttention(data){if(shell?.isOpen())return;attention=data;bubbles?.setAttention(data)}
  // Purpose: Send a correlated command after readiness; requests time out after 30 seconds and advise reconciling uncertain effects before retry.
  async function command(name,args={}){
   if(destroyed)throw new Error('Widget has been destroyed.');
@@ -177,7 +87,7 @@
  }
  // API methods expose the supported chat commands and UI events; destroy rejects pending work and removes host-owned UI/listeners.
  const api={
-  async open(){await initialized;shell.open();launcher.hide();attention=null;paintAttention();await command('visibility',{visible:true});notify('open',{})},
+  async open(){await initialized;shell.open();launcher.hide();attention=null;bubbles?.clearAttention();await command('visibility',{visible:true});notify('open',{})},
   async minimize(){await initialized;shell.minimize()},
   async close(){await initialized;shell.close()},
   setTheme:theme=>command('setTheme',{theme}),
@@ -197,7 +107,7 @@
    return command('trigger',{event,data:plain});
   },
   on(event,listener){if(typeof listener!=='function')throw new TypeError('Listener must be a function.');if(!listeners.has(event))listeners.set(event,new Set());listeners.get(event).add(listener);return ()=>listeners.get(event)?.delete(listener)},
-  destroy(){destroyed=true;document.removeEventListener('click',onTagClick,true);tagWatcher.disconnect();viewer?.disconnect();rejectReady(new Error('Widget destroyed.'));clearTimeout(timer);window.removeEventListener('message',onMessage);for(const request of requests.values()){clearTimeout(request.timer);request.reject(new Error('Widget destroyed.'))}requests.clear();shell?.destroy();launcher?.destroy();host.remove()}
+  destroy(){destroyed=true;page?.destroy();rejectReady(new Error('Widget destroyed.'));clearTimeout(timer);window.removeEventListener('message',onMessage);for(const request of requests.values()){clearTimeout(request.timer);request.reject(new Error('Widget destroyed.'))}requests.clear();shell?.destroy();launcher?.destroy();host.remove()}
  };
  // Purpose: Load the public embed descriptor, derive the widget profile, and create the iframe shell and launcher.
  const initialized=(async()=>{
@@ -205,7 +115,7 @@
   // 503: the owner's widgets are paused; show the server's polite message.
   if(!response.ok)throw new Error(response.status===503&&(await response.json().catch(()=>({}))).error||'Chat embedding is unavailable for this website.');
   const descriptor=await response.json();
-  const {createFloatingChat,createChatLauncher,createTouchVibration,themedProfile}=await import(origin+'/web/chat/widget/window.js');
+  const {createFloatingChat,createChatLauncher,createLauncherBubbles,createTouchVibration,themedProfile,watchPage}=await import(origin+'/web/chat/widget/window.js');
   if(destroyed)throw new Error('Widget destroyed.');
   // Host chrome uses local user activation and the iframe-loaded central UI configuration.
   const feedback=createTouchVibration(()=>vibrationConfig);
@@ -222,8 +132,13 @@
   iframe.hidden=false;
   launcher=createChatLauncher({profile,feedback,storageKey:'webagent.widget.'+origin+'.'+agent+'.draft',onOpen:()=>api.open(),onPickup:text=>command('setElementContext',{text}),onAction:async type=>{if(type==='close_all'){await api.close();return}await api.open();if(type==='sessions')await command('showSessions');else if(type==='new_session')await api.newSession();else if(type!=='open_all')throw new Error('Unknown launcher action');},onSend:async text=>{await api.open();return command('send',{text})}});
   shadow.append(launcher.element);
-  showBubbles(bubbleItems);
-  watchRules(descriptor.triggers?.rules);
+  bubbles=createLauncherBubbles(launcher,{
+   onUse:async item=>{await api.open();command('useSuggestion',{id:item.id}).catch(error=>notify('error',{message:error.message}))},
+   onDismiss:item=>{command('dismissSuggestion',{id:item.id}).catch(()=>{})},
+   onNote:async session=>{await api.open();if(session)command('selectSession',{sessionId:session}).catch(()=>{})},
+  });
+  bubbles.setItems(bubbleItems);if(attention)bubbles.setAttention(attention);
+  page=watchPage({rules:descriptor.triggers?.rules,exclude:host,onEvent:(event,data)=>{api.trigger(event,data).catch(()=>{})}});
   // The visitor's theme can change while the page is open: pairs resolve again, nothing is refetched.
   onTheme=next=>{light=next==='light';const fresh=themedProfile(resolved,light);shell.setProfile(fresh);launcher.setProfile(fresh)};
   return descriptor;

@@ -255,7 +255,7 @@ document.addEventListener('chat:session-live',()=>paint());
 // Place groups after matching public-message anchors and refresh labels from summary state.
 function paint() {
   if(!enabled || !publicState || !container || session!==app.currentSessionId) return;
-  const progressActive=document.querySelector('.session-live')!==null;
+  const progressActive=!!container.closest('.session-live');
   document.querySelector('#session-dropdown-icon')?.classList.toggle('activity-running',progressActive);
   const rows=new Map([...container.children].map(n=>[n.dataset.publicId,n]));
   const ordered=[...summaries.values()].sort((a,b)=>a.first_seq-b.first_seq);

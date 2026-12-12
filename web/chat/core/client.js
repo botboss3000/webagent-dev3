@@ -1,4 +1,4 @@
-import { createAdministratorNotices } from './administrator-notices.js';
+import { createAdministratorNotices, repositoryNoticeRenderer } from './administrator-notices.js';
 import { readConversation, saveConversation, extendConversation, forgetConversation, mergeDelta } from './conversation-cache.js';
 
 // V3 transport only: cookie/CSRF request policy is supplied by the shell.
@@ -11,10 +11,11 @@ import { readConversation, saveConversation, extendConversation, forgetConversat
  * and continue until a snapshot succeeds or the session closes.
  */
 // Locates the v3 chat transport and sequence-based stream recovery
-// cacheUser names the signed-in user for the conversation cache; '' disables it.
+// cacheUser names the signed-in user for the conversation cache; '' disables it. `surface` is the
+// chat the client serves: its repository notices go to that chat's action panel.
 export function createChatClient({request, note, issues, clearNoticeFrom = () => {}, createStream, EventSourceClass = EventSource,
-  setTimeoutFn = globalThis.setTimeout, clearTimeoutFn = globalThis.clearTimeout, cacheUser = () => ''}) {
-  const administratorNotices = createAdministratorNotices({ request });
+  setTimeoutFn = globalThis.setTimeout, clearTimeoutFn = globalThis.clearTimeout, cacheUser = () => '', surface = null}) {
+  const administratorNotices = createAdministratorNotices({ request, render: repositoryNoticeRenderer(surface || globalThis.document) });
   let source = null, epoch = 0, current = null;
   // How much of the open session's history this tab holds: its lowest loaded seq and the
   // chat's first seq (from the server). Set before the first draw, so the transcript knows at
@@ -32,6 +33,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
   const olderWaiting = (id) => !!loaded && loaded.id === id && loaded.first > 0 && loaded.first > loaded.firstSeq;
   // Reflects connection state in the chat toggle when the shell control exists.
   function setConnecting(connecting) {
+    if (surface?.dataset?.chatSecondary) return;
     const button = document.getElementById('chat-toggle-btn');
     if (!button) return;
     button.classList.toggle('connection-connecting', connecting);

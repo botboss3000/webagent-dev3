@@ -73,7 +73,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const session = chosen;
     // Keep the open session in the address bar in the signed-in browser, as the legacy app did,
   // so a reload restores the same conversation. The embed widget has no address bar of its own.
-  if (window.self === window.top && !surface.dataset.chatPreview) {
+  if (window.self === window.top && !surface.dataset.chatPreview && !surface.dataset.chatSecondary) {
     try {
       const url = new URL(location.href);
       if (session?.id) url.searchParams.set('session_id', session.id);
@@ -96,6 +96,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     createStream: transport.createStream,
     note: (message) => console.warn('chat:', message),
     cacheUser: () => me.user_id || me.user || '',
+    surface,
   });
   let runs = new Map();
   // A chat opened by its tail loads older pages from the server as the reader scrolls up; set
@@ -103,7 +104,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   transcript.setOlder?.({ has: () => client.hasOlder(session.id), load: () => client.older(session.id) });
   // Keeps a phone's screen on (dimmed) while a run works or dictation records, as the old chat did;
   // settings from config/web/chat/screen-wake.json.
-  const awake = mountScreenAwake(surface, { profile: surface.dataset.profile || 'desktop' });
+  // One page keeps one wake controller: a second chat (data-chat-secondary) leaves it to the column.
+  const awake = surface.dataset.chatSecondary ? { select() {}, runs() {}, hold() {}, destroy() {} }
+    : mountScreenAwake(surface, { profile: surface.dataset.profile || 'desktop' });
   awake.select(session.id);
   let panels = null;
   let history = null;

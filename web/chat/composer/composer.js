@@ -38,12 +38,11 @@ const INPUT_DEFAULT = { style: 'plain', fill: null, ink: 'inherit' };
 
 const CELLS = ['left', 'center', 'right'];
 
-// The profile the composer mounted with, reused for state changes: a focus switch must not
-// wait on another config fetch, or the bar lags behind the keyboard.
-let mountedProfile = null;
-
-// What the composer mounted for, so a state change reads the same document without a fetch.
-let mountedFor = { agent: '', profile: 'desktop' };
+// Each composer host keeps what it mounted with (a page can hold two chats: the column and the
+// app's corner chat) in host._composerMount: `for` (agent and profile name), the resolved
+// `profile` reused for state changes (a focus switch must not wait on another config fetch, or
+// the bar lags behind the keyboard) and the mounted `controls`.
+const mountOf = (host) => (host._composerMount ||= { for: { agent: '', profile: 'desktop' }, profile: null, controls: null });
 
 /* The server resolves common, profile and the agent's overlay into one flat document. */
 function loadProfile({ agent, profile }) {
@@ -190,12 +189,10 @@ function placeControls(grid, profile, state, mounted) {
   }
 }
 
-let mountedControls = null;
-
 /* Builds the bar once: the surface, the grid and every control. */
 async function renderComposer(host, profile, state) {
   const mounted = await mountControls(profile);
-  mountedControls = mounted;
+  mountOf(host).controls = mounted;
   const grid = document.createElement('div');
   grid.className = 'composer-grid';
   for (const [id, element] of mounted) {
@@ -209,7 +206,7 @@ async function renderComposer(host, profile, state) {
   applyControlSizes(surface, profile);
   host.replaceChildren(surface);
   await applySurface(surface, profile);
-  mountedProfile = profile;
+  mountOf(host).profile = profile;
   host.dataset.composerState = state;
   fitField(host);
   return { surface, grid };
@@ -262,8 +259,8 @@ function wireComposerState(host) {
 /* Mounts the composer into the region the chat partial provides (#composer). */
 export async function mountComposer(host, profileName = 'desktop', agent = '') {
   if (!host) return null;
-  mountedFor = { agent, profile: profileName };
-  const profile = await loadProfile(mountedFor);
+  mountOf(host).for = { agent, profile: profileName };
+  const profile = await loadProfile(mountOf(host).for);
   // An untouched composer starts idle: one row, the field beside its buttons. A mount whose
   // config carries no idle shape stays active, because idle would render nothing at all.
   const requested = host.dataset.composerState;
@@ -274,7 +271,7 @@ export async function mountComposer(host, profileName = 'desktop', agent = '') {
         ? 'idle'
         : 'active';
   const mounted = await renderComposer(host, profile, state);
-  mountedProfile = profile;
+  mountOf(host).profile = profile;
   host.dataset.composerState = state;
   host.dataset.mounted = 'yes';
   wireComposerState(host);
@@ -296,7 +293,7 @@ function linesOr(value, fallback) {
 function fitField(host, animate = false) {
   const field = host.querySelector('.composer-input');
   if (!field) return;
-  const raw = mountedProfile?.controls?.input || {};
+  const raw = mountOf(host).profile?.controls?.input || {};
   const state = host.dataset.composerState === 'active' ? 'active' : 'idle';
   const limits = raw[state] || {};
   const minLines = linesOr(limits.min_lines, 0);
@@ -428,13 +425,14 @@ function glide(host, before, motion) {
    next frame instead of after a config round trip. */
 export async function setComposerState(host, state, options = {}) {
   if (!host) return null;
-  const profile = mountedProfile || await loadProfile(mountedFor);
+  const mount = mountOf(host);
+  const profile = mount.profile || await loadProfile(mount.for);
   const next = state === 'idle' ? 'idle' : 'active';
   const grid = host.querySelector('.composer-grid');
   const surface = host.querySelector('.composer-surface');
-  if (!grid || !surface || !mountedControls) return renderComposer(host, profile, next);
+  if (!grid || !surface || !mount.controls) return renderComposer(host, profile, next);
   const before = measure(host);
-  placeControls(grid, profile, next, mountedControls);
+  placeControls(grid, profile, next, mount.controls);
   // Written with the layout, so the dataset never claims a state the DOM has not reached.
   host.dataset.composerState = next;
   fitField(host);

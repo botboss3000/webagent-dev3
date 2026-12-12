@@ -37,7 +37,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/web-chat-config.json](web-chat-config.json) | Machine-readable schema of the web chat configuration design | living (surface layer released) | 2026-11-26 |
 | [docs/live-activity.md](live-activity.md) | Live session signal (`isLive`, `.session-live`), shared status words and every chat indicator that shows activity | living | 2026-12-10 |
 | [docs/ui-pages.md](ui-pages.md) | Page/descriptor authoring contract, incl. pages moved to web/ | contract | 2026-11-27 |
-| [docs/widget-triggers.md](widget-triggers.md) | Widget page triggers: events, rules, suggestions | spec | 2026-12-11 |
+| [docs/widget-triggers.md](widget-triggers.md) | Widget page triggers: events, rules, suggestions, the app's corner chat | spec | 2026-12-11 |
 | [docs/chat-widget.md](chat-widget.md) | Website chat widget config, loader, returning visitors and guest caps | spec | 2026-12-11 |
 | [docs/desktop-app.md](desktop-app.md) | Desktop app packaging and bridges | spec | 2026-11-20 |
 | [docs/feedback.md](feedback.md) | In-app feedback relay | spec | 2026-11-23 |

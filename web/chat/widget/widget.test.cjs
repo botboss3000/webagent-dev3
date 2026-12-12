@@ -79,3 +79,17 @@ test('launcher corner configuration dispatches scoped actions and pickup without
  launcher.setProfile({launcher:{corner_buttons:{enabled:false}}});assert.equal(menu.children.length,0);
  launcher.destroy();
 });
+test('launcher bubbles show three suggestions, a finished run note on top, and only valid flags',async()=>{
+ const el=()=>({dataset:{},children:[],hidden:false,attrs:{},append(...c){this.children.push(...c)},replaceChildren(...c){this.children=c},setAttribute(k,v){this.attrs[k]=v},addEventListener(t,f){this['on'+t]=f}});
+ const {createLauncherBubbles}=await moduleAt('window.js',{document:{createElement:el}});
+ const launcher={element:el()};const used=[];
+ const bubbles=createLauncherBubbles(launcher,{onUse:item=>used.push(item.id)});
+ const list=launcher.element.children[0];assert.equal(list.hidden,true);
+ bubbles.setItems([{id:'a',text:'A'},{id:'b',text:'B'},{id:'c',text:'C'},{id:'d',text:'D'},{id:7,text:'bad'}]);
+ assert.equal(list.children.length,3);assert.equal(list.hidden,false);list.children[0].children[0].onclick();assert.deepEqual(used,['a']);
+ bubbles.setAttention({flag:'<b>',note:'x'});assert.equal(launcher.element.dataset.flag,undefined,'a flag outside a-z_ is ignored');
+ bubbles.setAttention({flag:'complete',note:'Done',session_id:'s1'});assert.equal(launcher.element.dataset.flag,'complete');
+ assert.equal(list.children.length,3);assert.equal(list.children[0].children[0].textContent,'Done');assert.equal(list.children[0].className,'wa-suggest-bubble wa-attention-bubble');
+ list.children[0].children[1].onclick();assert.equal(launcher.element.dataset.flag,undefined);assert.equal(list.children.length,3);
+ bubbles.setItems([]);assert.equal(list.hidden,true);
+});

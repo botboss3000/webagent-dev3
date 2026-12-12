@@ -69,6 +69,109 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  if(e.shiftKey?profile.window?.resizable===false:profile.window?.movable===false)return;e.preventDefault();const [x,y]=keys[e.key];if(e.shiftKey){geometry.width+=x;geometry.height+=y}else{geometry.x+=x;geometry.y+=y}layout()});
  window.addEventListener('resize',layout);api.setProfile(profile);return api;
 }
+// Page triggers (docs/widget-triggers.md), shared by the website loader (embed/loader.js) and the
+// app's own corner chat (shell/site-chat.js).
+
+/** Watches the page for trigger events and calls onEvent(event, data) for each. Elements the site
+ * tags: data-wa-trigger="event" fires on click, data-wa-view="event" once per element when at least
+ * half of it stays in view for data-wa-view-seconds (default 2); their other data-wa-* attributes
+ * are the data (data-wa-sku -> sku). The owner's no-code rules (a rule's `match`): click, view,
+ * load (again on every address change, for single-page apps) and data-layer events, with the
+ * element's text, the page path and title, or the entry's plain fields as data. The rules keep
+ * only the fields they declare. Nothing inside `exclude` counts. Returns {destroy}. */
+export function watchPage({rules=[],onEvent,exclude=null}){
+ const fire=(event,data)=>{try{onEvent(event,data)}catch{}};
+ const inside=element=>!!exclude&&exclude.contains(element);
+ const cleanups=[];
+ const tagData=element=>{const data={};for(const [key,value] of Object.entries(element.dataset)){if(key.startsWith('wa')&&key.length>2&&!['waTrigger','waView','waViewSeconds'].includes(key)){const name=key[2].toLowerCase()+key.slice(3);data[name.replace(/[A-Z]/g,c=>'_'+c.toLowerCase())]=value}}return data};
+ const pageData=element=>({text:(element?.innerText||element?.textContent||'').trim().slice(0,500),url:location.pathname+location.search,title:document.title.slice(0,200)});
+ // The page address a rule reads: path, query and hash (hash routers such as our own app keep the page there).
+const here=()=>location.pathname+location.search+location.hash;
+const urlMatches=match=>!match.url||here().includes(match.url);
+ const plainFields=object=>{const out={};for(const [key,value] of Object.entries(object||{}))if(['string','number','boolean'].includes(typeof value))out[key]=value;return out};
+ function elementMatches(element,match){
+  if(!element||inside(element))return null;
+  let found=element;
+  if(match.selector){try{found=element.closest(match.selector)}catch{return null}if(!found)return null}
+  if(match.text&&!(found.innerText||found.textContent||'').toLowerCase().includes(match.text.toLowerCase()))return null;
+  return found;
+ }
+ const matched=(Array.isArray(rules)?rules:[]).filter(rule=>rule?.match&&typeof rule.event==='string');
+ const of=on=>matched.filter(rule=>rule.match.on===on);
+ const clicks=of('click'),views=of('view').filter(rule=>rule.match.selector),loads=of('load'),layer=of('datalayer');
+ const onClick=event=>{
+  const tagged=event.target?.closest?.('[data-wa-trigger]');
+  if(tagged&&!inside(tagged))fire(tagged.dataset.waTrigger,tagData(tagged));
+  for(const rule of clicks){if(!urlMatches(rule.match))continue;const found=elementMatches(event.target,rule.match);if(found)fire(rule.event,pageData(found))}
+ };
+ document.addEventListener('click',onClick,true);cleanups.push(()=>document.removeEventListener('click',onClick,true));
+ // In view: tagged elements and view rules share one observer; each element remembers what it fires.
+ const timers=new WeakMap(),done=new WeakMap();
+ const viewer='IntersectionObserver' in window?new IntersectionObserver(entries=>{for(const entry of entries){const element=entry.target;clearTimeout(timers.get(element));
+  if(entry.intersectionRatio<0.5)continue;
+  const fired=done.get(element)||new Set();done.set(element,fired);
+  const pending=[...(element.dataset.waView&&!fired.has('tag')?[{key:'tag',seconds:Number(element.dataset.waViewSeconds)||2}]:[]),
+   ...(element.__waRules||[]).filter(rule=>!fired.has(rule))].map(item=>item.key?item:{key:item,seconds:item.match.seconds??2});
+  if(!pending.length)continue;
+  timers.set(element,setTimeout(()=>{for(const item of pending){
+   if(item.key==='tag'){fired.add('tag');fire(element.dataset.waView,tagData(element));continue}
+   const rule=item.key;if(!urlMatches(rule.match)||!elementMatches(element,{text:rule.match.text}))continue;fired.add(rule);fire(rule.event,pageData(element))}},
+   Math.min(600,Math.max(0,...pending.map(item=>item.seconds)))*1000))}},{threshold:[0,0.5]}):null;
+ // Load rules fire for the first address and for each new one a single-page app moves to.
+ let shownUrl=null;
+ const checkUrl=()=>{const now=here();if(now===shownUrl)return;shownUrl=now;for(const rule of loads)if(urlMatches(rule.match))fire(rule.event,pageData(document.body))};
+ const scan=()=>{
+  checkUrl();
+  if(!viewer)return;
+  for(const element of document.querySelectorAll('[data-wa-view]'))if(!inside(element))viewer.observe(element);
+  for(const rule of views){let nodes=[];try{nodes=document.querySelectorAll(rule.match.selector)}catch{continue}
+   for(const node of nodes){if(inside(node))continue;node.__waRules=node.__waRules||[];if(!node.__waRules.includes(rule)){node.__waRules.push(rule);viewer.observe(node)}}}
+ };
+ scan();
+ let queued=false;
+ const changes=new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;scan()})});
+ changes.observe(document.body,{childList:true,subtree:true});
+ window.addEventListener('popstate',checkUrl);window.addEventListener('hashchange',checkUrl);
+ cleanups.push(()=>{changes.disconnect();viewer?.disconnect();window.removeEventListener('popstate',checkUrl);window.removeEventListener('hashchange',checkUrl)});
+ if(layer.length){
+  // Google Tag Manager style: window.dataLayer is an array of objects with an `event` name.
+  const dataLayer=window.dataLayer=Array.isArray(window.dataLayer)?window.dataLayer:[];
+  const look=entry=>{if(!entry||typeof entry!=='object'||typeof entry.event!=='string')return;for(const rule of layer){if(rule.match.datalayer_event!==entry.event||!urlMatches(rule.match))continue;
+   const item=Array.isArray(entry.ecommerce?.items)?entry.ecommerce.items[0]:null;fire(rule.event,{...plainFields(entry.ecommerce),...plainFields(item),...plainFields(entry)})}};
+  const push=dataLayer.push;
+  dataLayer.push=(...entries)=>{const result=push.apply(dataLayer,entries);for(const entry of entries)try{look(entry)}catch{}return result};
+  cleanups.push(()=>{dataLayer.push=push});
+ }
+ return {destroy(){for(const cleanup of cleanups.splice(0))cleanup()}};
+}
+
+/** The bubbles by a closed launcher: up to three suggestions ({id, text}), and a finished run's
+ * note on top, with the launcher ringed in its flag's colour (data-flag). Text only, never markup.
+ * onUse(item) and onDismiss(item) answer a suggestion; onNote(sessionId) answers the note. */
+export function createLauncherBubbles(launcher,{onUse=()=>{},onDismiss=()=>{},onNote=()=>{}}={}){
+ const bubbles=document.createElement('div');bubbles.className='wa-suggest-bubbles';bubbles.hidden=true;launcher.element.append(bubbles);
+ let items=[],attention=null;
+ const bubble=(text,onText,onClose,closeLabel,flag)=>{
+  const element=document.createElement('div');element.className='wa-suggest-bubble'+(flag?' wa-attention-bubble':'');if(flag)element.dataset.flag=flag;
+  const use=document.createElement('button');use.type='button';use.className='wa-suggest-text';use.textContent=text;use.addEventListener('click',onText);
+  const dismiss=document.createElement('button');dismiss.type='button';dismiss.className='wa-suggest-dismiss';dismiss.textContent='×';dismiss.setAttribute('aria-label',closeLabel);dismiss.addEventListener('click',onClose);
+  element.append(use,dismiss);return element;
+ };
+ function paint(){
+  if(attention)launcher.element.dataset.flag=attention.flag;else delete launcher.element.dataset.flag;
+  const note=attention?.note?bubble(attention.note,()=>onNote(attention?.session||''),()=>api.clearAttention(),'Dismiss',attention.flag):null;
+  bubbles.replaceChildren(...(note?[note]:[]),...items.slice(0,note?2:3).map(item=>bubble(item.text,()=>onUse(item),()=>onDismiss(item),'Dismiss suggestion')));
+  bubbles.hidden=!bubbles.children.length;
+ }
+ const api={
+  setItems(next){items=Array.isArray(next)?next.filter(item=>typeof item?.id==='string'&&typeof item?.text==='string').slice(0,3):[];paint()},
+  /** A run's flag (a-z and _) and note; anything else is ignored. */
+  setAttention(data){const flag=typeof data?.flag==='string'&&/^[a-z_]{1,32}$/.test(data.flag)?data.flag:'';if(!flag)return;
+   attention={flag,note:typeof data.note==='string'?data.note.slice(0,200):'',session:typeof data.session_id==='string'?data.session_id:''};paint()},
+  clearAttention(){attention=null;paint()},
+ };
+ return api;
+}
 /** Builds the launcher, draft input, and corner actions. Draft text is kept in localStorage until a successful send; callbacks own chat actions, and the feature controller handles pickup, drag, focus, and teardown. The optional synchronous feedback callback covers launcher/corner actions and is disposed by destroy. */
 export function createChatLauncher({profile={},onOpen=()=>{},onSend=async()=>{},onAction=async()=>{throw Error('Unknown launcher action')},onPickup=()=>{},storageKey='webagent.widget.draft',feedback}){
  const element=document.createElement('div');element.className='wa-chat-launcher';

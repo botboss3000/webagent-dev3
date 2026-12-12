@@ -1,12 +1,13 @@
 // Locates administrator repository notices in the chat composer
 import {createChatAction} from './chat-action-panel.js';
 // The poller owns freshness and access; all visible cards come from chat notifications.
-export function repositoryNoticeRenderer(documentObject=globalThis.document) {
+// `root` is the chat (or the document) whose #chat-action-panel shows the notice.
+export function repositoryNoticeRenderer(root=globalThis.document) {
   let region=null;
   return text=>{
-    const parent=documentObject?.getElementById('chat-action-panel');if(!parent)return;
+    const parent=root?.querySelector?.('#chat-action-panel');if(!parent)return;
     if(!region||region.parentNode!==parent){
-      region=createChatAction({title:'Repository status',message:'',documentObject});region.className+=' v3-repository-notice';
+      region=createChatAction({title:'Repository status',message:'',documentObject:root.ownerDocument||root});region.className+=' v3-repository-notice';
       region.setAttribute('role','status');region.setAttribute('aria-live','polite');parent.prepend(region);
     }
     region.querySelector('.chat-action-message').textContent=text;region.hidden=!text;

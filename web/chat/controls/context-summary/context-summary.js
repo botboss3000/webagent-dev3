@@ -49,7 +49,10 @@ const LABELS = {
 
 const RECENT = 'Recent history (word for word)';
 
-let runs = [];
+// The last runs of each session (a page can hold two chats), from its chat:runs events.
+const runsBySession = new Map();
+const runsOf = (session) => runsBySession.get(session || '') || [];
+const sessionOf = (element) => element?.closest?.('[data-session]')?.dataset.session || '';
 let listening = false;
 // Compaction status lines following a fold; each is told of every runs update.
 const followers = new Set();
@@ -59,8 +62,8 @@ function attachStyles() {
 }
 
 /** The newest run's measured context as { fraction, text }, or null when no run measured it. */
-function readingOf() {
-  const run = runs.find((candidate) => candidate?.context_summary?.max_bytes > 0);
+function readingOf(session) {
+  const run = runsOf(session).find((candidate) => candidate?.context_summary?.max_bytes > 0);
   const context = run?.context_summary;
   if (!context) return null;
   // Against the model's ceiling, the most one call may hold.
@@ -73,7 +76,7 @@ function readingOf() {
 }
 
 /** Paints one Chat options button's context ring and its accessible wording. */
-function paint(button, reading = readingOf()) {
+function paint(button, reading = readingOf(sessionOf(button))) {
   const fill = button.querySelector('.context-ring-fill');
   if (!fill) return;
   const fraction = reading?.fraction || 0;
@@ -90,13 +93,14 @@ function listen() {
   if (listening) return;
   listening = true;
   document.addEventListener('chat:runs', (event) => {
-    runs = event.detail?.runs || [];
+    const root = event.target instanceof Element ? event.target : document;
+    const session = sessionOf(root);
+    runsBySession.set(session, event.detail?.runs || []);
     for (const follow of followers) follow();
     // Only this surface's rings are painted; nothing is computed when none is on screen.
-    const root = event.target instanceof Element ? event.target : document;
     const buttons = root.querySelectorAll('.composer-btn-chat-options');
     if (!buttons.length) return;
-    const reading = readingOf();
+    const reading = readingOf(session);
     for (const button of buttons) paint(button, reading);
   });
 }
@@ -285,7 +289,7 @@ async function compactNow(context, action, status, focus = '') {
   context.note('Compacting…');
   status.set('Compacting…');
   // A fold on an idle chat runs as a new run; on a running one, in that run.
-  const before = runs[0]?.id || '';
+  const before = runsOf(session)[0]?.id || '';
   let message = 'Compacting earlier context…';
   let follow = { after: before };
   try {
@@ -339,6 +343,7 @@ function compactStatus(context) {
     let busy = false;
     const tick = async () => {
       if (!line.isConnected || Date.now() - started > FOLLOW_LIMIT_MS) { stop(); return; }
+      const runs = runsOf(context.session);
       if (!id && runs[0]?.id && runs[0].id !== after) id = runs[0].id;
       if (busy || !id || !context.client?.runLogs) return;
       busy = true;

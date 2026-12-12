@@ -93,17 +93,17 @@
 
 /* V2 shared CSS suppresses legacy direct children; this V3-owned adapter
    intentionally mounts here rather than in V2's footer row renderer. */
-#chat-panel #chat-above-pill > .chat-activity-wrapper:not([hidden]) {
+:is(#chat-panel, .site-chat-panel) #chat-above-pill > .chat-activity-wrapper:not([hidden]) {
     display: flex !important; flex-direction: column; width: 100%; box-sizing: border-box;
 }
 /* above_pill.rows owns placement; controls.activity.presentation owns the surface. */
-#chat-panel .chat-activity-wrapper[data-presentation="progress-note"] #chat-activity-bar {
+:is(#chat-panel, .site-chat-panel) .chat-activity-wrapper[data-presentation="progress-note"] #chat-activity-bar {
     background: transparent !important; border: 0 !important; border-radius: 0;
     box-shadow: none !important; backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important; animation: none;
     text-align: center; justify-content: center; padding: 2px 0;
 }
-#chat-panel .chat-activity-wrapper[data-presentation="progress-note"] #chat-activity-bar:hover {
+:is(#chat-panel, .site-chat-panel) .chat-activity-wrapper[data-presentation="progress-note"] #chat-activity-bar:hover {
     background: transparent !important; border: 0 !important;
 }
 .chat-activity-panel {

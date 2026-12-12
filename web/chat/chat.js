@@ -128,7 +128,7 @@ function applyChatTheme(host, theme) {
     }
   }
   host._chatTheme = t;
-  const portal = document.getElementById('app-notifications');
+  const portal = host.dataset.chatSecondary ? null : document.getElementById('app-notifications');
   if (portal) {
     if (hasColour) {
       portal.setAttribute('data-palette', '');
@@ -236,6 +236,11 @@ async function requestedSession(newest = false) {
 }
 
 /**
+ * A second chat on the same page (the app's corner chat, shell/site-chat.js) marks its host
+ * data-chat-secondary: it leaves the address bar, the chat toggle and the app's notification
+ * colours to the column. data-chat-lock-agent keeps it on its own agent: its shelf offers only
+ * that agent's sessions.
+ *
  * `transport` is for a host without the browser's sign-in cookie (the embed widget): its
  * `request`, `createStream`, `me` and `resolveAsset` replace the cookie ones, `onLogin` answers
  * a typed /login, and `connect: false` waits for host.attachChat(row) instead of opening a
@@ -293,7 +298,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     // such as the session request this mount started before it was replaced.
     if (host.dataset.chatMount !== identity) return Promise.resolve();
     // Keep the open session in the address bar, as the legacy app did, so a reload restores it.
-    if (window.self === window.top && !host.dataset.chatPreview) try {
+    if (window.self === window.top && !host.dataset.chatPreview && !host.dataset.chatSecondary) try {
       const url = new URL(location.href);
       if (chosen?.id) url.searchParams.set('session_id', chosen.id);
       else url.searchParams.delete('session_id');
@@ -397,13 +402,13 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
       live = !!active;
       // The one session-activity signal: the stop button, activity glimmer and title spinner follow it.
       host.classList.toggle('session-live', live);
-      document.dispatchEvent(new CustomEvent('chat:session-live', { detail: { live } }));
+      document.dispatchEvent(new CustomEvent('chat:session-live', { detail: { live, host } }));
       if (!live) void fetchRow(row.id);
     }
   }, { signal });
   // The app lists every agent's sessions, so opening another agent's session mounts that agent's
   // chat; a widget stays bound to the agent it was installed for and only has its own rows.
-  const startAgent = transport ? null : async (chosen, item) => {
+  const startAgent = transport || host.dataset.chatLockAgent ? null : async (chosen, item) => {
     if (chosen === agentId) { if (item.id !== host.dataset.session) await attach(item); return; }
     await mountChat(host, mount, chosen, transport, item);
   };
@@ -420,7 +425,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
       trigger: event.target,
       actions: host.shareControls,
       request: transport?.request,
-      agents: transport ? null : () => request('/models/agents'),
+      agents: startAgent ? () => request('/models/agents') : null,
       startAgent,
       agentMeta: meta,
       select: (item) => { void host.openSession(item); },

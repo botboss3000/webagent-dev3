@@ -20,17 +20,21 @@ The site sends an event name and plain data, never prompt text:
   `data-wa-item-name` gives `item_name`.
 
 The loader (`web/embed/loader.js`) forwards events to the widget page over the existing bridge
-(`trigger` command). Events before the widget is ready wait for it.
+(`trigger` command). Events before the widget is ready wait for it. The page watching (tags and the
+rules below) and the launcher bubbles are `watchPage` and `createLauncherBubbles` in
+`web/chat/widget/window.js`, the one widget module websites may import, shared with the app's own
+corner chat (below).
 
 ## Rules that need no site code
 
 A rule may carry a `match`; the loader then watches the page itself and fires the rule's `event`
 (the site adds nothing but the script tag). `match` fields: `on` is `click` or `view` (with a CSS
 `selector` up to 200 characters and/or `text` the element must contain, case-insensitive, up to
-100), `load` (with `url`, text the page path and query must contain), or `datalayer` (with
+100), `load` (with `url`, text the page path, query and hash must contain), or `datalayer` (with
 `datalayer_event`: a `window.dataLayer.push({event: ...})` entry, the Google Tag Manager
 convention many shops already use; existing entries before the widget loaded are not replayed).
-`url` also narrows the other kinds; `view` takes `seconds` (0-600, default 2) of at least half the
+`url` also narrows the other kinds, and `load` fires again whenever a single-page app moves to a new
+address (history navigation or a DOM change or hash change with a new path, query or hash, as hash routers use); `view` takes `seconds` (0-600, default 2) of at least half the
 element in view, once per element and page. The data is `{text, url, title}` of the element or
 page, or the data-layer entry's plain fields with its `ecommerce` object's and first `ecommerce.items`
 entry's (`item_id`, `item_name`, `price`, ...); as always only the rule's declared fields are kept.
@@ -103,5 +107,25 @@ the launcher in the flag's colour (`data-flag`: green complete, yellow needs inp
 orange unverified or incomplete, red failed or error) and shows the note as the top bubble, above
 at most two suggestions. Tapping the bubble opens the chat on that session; opening the chat or
 the bubble's cross clears both.
+
+## In the app
+
+The app itself shows the default agent's widget as a corner chat (`web/shell/site-chat.js`),
+separate from the chat column: the widget's launcher and floating window with the signed-in chat
+mounted in place (no iframe, so it runs as the user, never as a guest). It appears only while
+`shared_default`'s widget allows the app's origin, and takes that agent's widget look and trigger
+rules from its public embed descriptor, so onboarding hints are ordinary trigger rules (for example
+a `click` or `load` rule with `url` `tab=agents`). It is locked to that agent (its session list has
+only that agent's sessions) and remembers its open session in the browser
+(`webagent.site-chat.session`); the column keeps the address bar, the chat toggle and the
+screen-wake control. Suggestions wait by the launcher and a tap sends them from the corner chat;
+auto-run rules send a Page event into its open session once no run is going (with no session yet
+they wait as suggestions). A run that ends while the window is closed rings the launcher as above.
+
+Two chats on one page keep their own state: the composer's mounted profile and controls live on
+its host (`host._composerMount`), the mode label and the context ring keep one entry per session,
+repository notices go to the action panel of the chat whose client read them, and a host marked
+`data-chat-secondary` leaves the address bar, chat toggle, notification colours and screen-wake
+control to the column (`data-chat-lock-agent` keeps it on its agent).
 
 Index: docs/index.md — update this doc's row there whenever you change it.
