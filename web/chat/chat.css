@@ -13,7 +13,9 @@
   height: 100%;
   background: transparent;
   border: none;
-  overflow: hidden;
+  /* clip, not hidden: a hidden box can still be scrolled by focus or a sliding shelf, which
+     shifts the whole card for a frame and snaps it back. */
+  overflow: clip;
 }
 
 /* Head: an overlay across the top, capped and centred, with no border. Pass-through, so the
@@ -134,5 +136,5 @@
 }
 
 [data-frame-clip] > .chat-surface {
-  overflow: hidden;
+  overflow: clip;
 }

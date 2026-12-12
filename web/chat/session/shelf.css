@@ -41,9 +41,14 @@
 .chat-shelf-backdrop.is-contained,
 .chat-shelf.is-contained { position: absolute; }
 
-:has(> .chat-shelf.is-contained) { overflow: hidden; }
+:has(> .chat-shelf.is-contained) { overflow: clip; }
 
 .chat-shelf.is-contained { width: min(360px, 88%); }
+
+/* Kept on its own layer for its whole life: inside a rounded, clipped card a layer dropped as
+   the slide ends is redrawn against the card's corners, which jolts the shelf on phones. */
+.chat-shelf.is-contained { will-change: transform; }
+.chat-shelf-backdrop.is-contained { will-change: opacity; }
 
 @media (prefers-reduced-motion: reduce) {
   .chat-shelf,
