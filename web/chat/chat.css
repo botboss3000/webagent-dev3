@@ -13,6 +13,9 @@
   height: 100%;
   background: transparent;
   border: none;
+  /* The look's font (theme.font.family) is set as --font-sans on the mount; a custom property
+     does not change the font a box inherits, so the card reads it here. */
+  font-family: var(--font-sans, inherit);
   /* clip, not hidden: a hidden box can still be scrolled by focus or a sliding shelf, which
      shifts the whole card for a frame and snaps it back. */
   overflow: clip;
