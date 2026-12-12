@@ -8843,10 +8843,14 @@ class Broker:
                         job = self.jobs[item["job_id"]]
                         self._rebuild_closeout(job)
                         closeout = job["rebuild_closeout"]
-                        return {"task_id": task_id, "status": item["status"], "closeout": closeout,
-                                "message": "Release closeout retried: " + ("committed and claims released." if closeout.get("status") == "complete"
-                                            else "still " + str(closeout.get("status")) + ": " + str(closeout.get("reason", "")))}
-                    if not item or not (item["status"] == "open" or self.scheduler.failed_release(item)
+                        # An administrator's recorded reason drops the claims of a closeout that cannot
+                        # succeed (e.g. pruned release files); the owner's abandon only retries it.
+                        if closeout.get("status") == "complete" or reason is None:
+                            return {"task_id": task_id, "status": item["status"], "closeout": closeout,
+                                    "message": "Release closeout retried: " + ("committed and claims released." if closeout.get("status") == "complete"
+                                                else "still " + str(closeout.get("status")) + ": " + str(closeout.get("reason", "")))}
+                        item["closeout_waived"] = {"administrator": trusted["user_id"], "reason": reason, "closeout": closeout}
+                    elif not item or not (item["status"] == "open" or self.scheduler.failed_release(item)
                                         or self.scheduler.adopted_release(item)):
                         raise ValueError("only an open task, a closed task whose release failed without effects, a closed task"
                                          " whose uncertain release was adopted (reconcile adopt), or a completed release whose"

@@ -226,6 +226,19 @@ class SchedulerBrokerTests(unittest.TestCase):
             self.assertEqual(abandon()["reason"],"first refusal")
             self.assertEqual(abandon()["reason"],"second refusal")
         self.assertEqual(abandon()["status"],"complete")
+    def test_administrator_abandon_with_reason_frees_a_closeout_that_cannot_succeed(self):
+        """Owner abandon only retries a failing closeout; an administrator's recorded reason drops its claims."""
+        self.assertIn("differs",self.closeout("waive-closeout-task",promoted="edited after release\n"))
+        item=next(i for i in self.broker.work.values() if i["task_id"]=="waive-closeout-task")
+        with patch.object(self.broker,"_start_next"):
+            self.assertEqual(self.call("build_work",{"action":"abandon","task_id":"waive-closeout-task"})["closeout"]["status"],"failed")
+            self.assertTrue(self.broker.scheduler.store.get(item["key"])["scopes"])
+            trusted,session=self.admin()
+            result=self.broker.handle({"name":"build_work","workspace":session,"trusted":trusted,"arguments":{
+                "action":"abandon","task_id":"waive-closeout-task","task_key":item["key"],"reason":"release files pruned"}})
+        self.assertEqual(result["status"],"abandoned",result)
+        self.assertEqual(item["closeout_waived"]["reason"],"release files pruned")
+        self.assertEqual(self.broker.scheduler.store.get(item["key"])["scopes"],[])
     def test_closeout_commits_and_frees_a_release_that_deleted_an_untracked_file(self):
         """A released deletion git never tracked neither breaks the commit nor its verification, so the claims are freed."""
         self.closeout("deleted-closeout-task",changed_paths=["v3/README.md","v3/docs/never-tracked.md"])
