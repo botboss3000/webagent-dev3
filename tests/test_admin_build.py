@@ -2735,7 +2735,21 @@ class BuildTests(unittest.TestCase):
         last = self.call("v3_worker_job", {"job_id": job_id, "detail": "tests", "offset": 50})
         self.assertEqual((50, 10, None), (last["offset"], len(last["entries"]), last["next_offset"]))
         phases = self.call("v3_worker_job", {"job_id": job_id, "detail": "phases", "offset": 50})
-        self.assertEqual([f"phase-{i}" for i in range(50, 60)], [row["phase"] for row in phases["entries"]])
+        self.assertEqual([f"phase-{i}" for i in range(50, 60)], [row["phase"] for row in phases["entries"][:-1]])
+        # The list ends with the job's own stage and outcome, and every page leads with the job's status.
+        self.assertEqual((61, True, job["status"], job.get("reason")),
+                         (phases["total"], phases["entries"][-1]["current"], phases["entries"][-1]["outcome"],
+                          phases["entries"][-1]["reason"]))
+        self.assertEqual(job["status"], phases["status"])
+        self.assertEqual(job["status"], first["status"])
+        saved = {key: job[key] for key in ("status", "phase", "reason") if key in job}
+        job.update(status="failed", phase="building_api", reason="Image checkpoint source changed")
+        failed = self.call("v3_worker_job", {"job_id": job_id, "detail": "phases", "offset": 60})
+        self.assertEqual(("failed", "Image checkpoint source changed"), (failed["status"], failed["reason"]))
+        self.assertEqual([{"phase": "building_api", "outcome": "failed", "reason": "Image checkpoint source changed", "current": True}],
+                         failed["entries"])
+        job.pop("reason", None)
+        job.update(saved)
         artifacts = self.call("v3_worker_job", {"job_id": job_id, "detail": "artifacts", "offset": 40})
         self.assertEqual([("engine", "api")], [(row["kind"], row.get("id")) for row in artifacts["entries"]])
         with self.assertRaisesRegex(ValueError, "detail must be one of"):

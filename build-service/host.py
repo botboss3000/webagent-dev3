@@ -5836,7 +5836,9 @@ class Broker:
         elif section == "preparation":
             rows = [{"field": field, "value": value} for field, value in preparation.items() if field != "required_tests"]
         elif section == "phases":
+            # Timings hold only finished stages, so the job's current or failed stage comes last.
             rows = list(job.get("phase_timings") or [])
+            rows.append({"phase": job.get("phase"), "outcome": job.get("status"), "reason": job.get("reason"), "current": True})
         else:
             rows = [{"kind": "plugin", **(row if isinstance(row, dict) else {"artifact": row})}
                     for row in job.get("plugin_artifacts") or []]
@@ -5851,7 +5853,8 @@ class Broker:
                 break
             page.append(row)
         end = start + len(page)
-        return {"job_id": job.get("job_id"), "detail": section, "total": len(rows),
+        return {"job_id": job.get("job_id"), "status": job.get("status"), "reason": job.get("reason"),
+                "failure_line": job.get("failure_line"), "detail": section, "total": len(rows),
                 "offset": start, "next_offset": end if end < len(rows) else None, "entries": page}
 
     def _rust_test_result(self, job):
