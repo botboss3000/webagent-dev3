@@ -3,5 +3,118 @@
   "name": "ChatGPT API",
   "base_url": "https://api.openai.com/v1",
   "validated": true,
-  "models": []
+  "models": [
+    {
+      "id": "gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "input": ["text", "image"],
+      "context": 1050000,
+      "max_output": 128000
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "name": "GPT-6.2 Sol",
+      "input": ["text", "image"],
+      "context": 1050000,
+      "max_output": 128000
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "name": "GPT-6.2 Astra",
+      "input": ["text", "image"],
+      "context": 1050000,
+      "max_output": 128000
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "name": "GPT-6.1 Terra",
+      "input": ["text", "image"],
+      "context": 1050000,
+      "max_output": 128000
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "name": "GPT-6.1 Sol",
+      "input": ["text", "image"],
+      "context": 1050000,
+      "max_output": 128000
+    },
+    {
+      "id": "gpt-6-sol",
+      "name": "GPT-6 Sol",
+      "input": ["text", "image"],
+      "context": 1050000,
+      "max_output": 128000
+    },
+    {
+      "id": "gpt-6-luna",
+      "name": "GPT-6 Luna",
+      "input": ["text", "image"],
+      "context": 1050000,
+      "max_output": 128000
+    },
+    {
+      "id": "gpt-6-astra",
+      "name": "GPT-6 Astra",
+      "input": ["text", "image"],
+      "context": 1050000,
+      "max_output": 128000
+    },
+    {
+      "id": "gpt-5.6-sol",
+      "name": "GPT-5.6 Sol",
+      "input": ["text", "image"],
+      "context": 1050000,
+      "max_output": 128000
+    },
+    {
+      "id": "gpt-5.6-terra",
+      "name": "GPT-5.6 Terra",
+      "input": ["text", "image"],
+      "context": 1050000,
+      "max_output": 128000
+    },
+    {
+      "id": "gpt-5.6-luna",
+      "name": "GPT-5.6 Luna",
+      "input": ["text", "image"],
+      "context": 1050000,
+      "max_output": 128000
+    },
+    {
+      "id": "gpt-5.6",
+      "name": "GPT-5.6",
+      "input": ["text", "image"],
+      "context": 1050000,
+      "max_output": 128000
+    },
+    {
+      "id": "gpt-5.5",
+      "name": "GPT-5.5",
+      "input": ["text", "image"],
+      "context": 1050000,
+      "max_output": 128000
+    },
+    {
+      "id": "gpt-5.4",
+      "name": "GPT-5.4",
+      "input": ["text", "image"],
+      "context": 1050000,
+      "max_output": 128000
+    },
+    {
+      "id": "gpt-5.4-mini",
+      "name": "GPT-5.4 mini",
+      "input": ["text", "image"],
+      "context": 400000,
+      "max_output": 128000
+    },
+    {
+      "id": "gpt-5.2",
+      "name": "GPT-5.2",
+      "input": ["text", "image"],
+      "context": 400000,
+      "max_output": 128000
+    }
+  ]
 }

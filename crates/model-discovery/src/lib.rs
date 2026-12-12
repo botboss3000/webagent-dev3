@@ -35,6 +35,11 @@ fn provider_models(
     rows.iter()
         .filter_map(|row| {
             let id = row["id"].as_str()?;
+            // Gemini may list "models/<id>"; its chat endpoint and provider file use the bare id.
+            let id = match provider {
+                ProviderId::Gemini => id.strip_prefix("models/").unwrap_or(id),
+                _ => id,
+            };
             if !webagent_models::valid_model(id) || !ids.insert(id.to_owned()) {
                 return None;
             }
@@ -305,6 +310,18 @@ mod tests {
             provider_models(ProviderId::Openrouter, &many, &Value::Null, &Value::Null).len(),
             1024
         );
+    }
+    #[test]
+    fn gemini_listing_ids_drop_the_models_prefix() {
+        let rows = [
+            json!({"id":"models/gemini-4-neon"}),
+            json!({"id":"gemini-4-neon"}),
+        ];
+        let gemini = provider_models(ProviderId::Gemini, &rows, &Value::Null, &Value::Null);
+        assert_eq!(gemini.len(), 1);
+        assert_eq!(gemini[0]["id"], "gemini-4-neon");
+        let other = provider_models(ProviderId::Openrouter, &rows, &Value::Null, &Value::Null);
+        assert_eq!(other[0]["id"], "models/gemini-4-neon");
     }
     #[test]
     fn zero_priced_models_are_marked_free() {
