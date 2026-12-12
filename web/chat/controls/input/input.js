@@ -30,7 +30,9 @@ export function create(settings = {}) {
   ];
   const topFade = boundedPx(settings.scroll_top_fade_px, 0, 4);
   const bottomFade = boundedPx(settings.scroll_bottom_fade_px, 0, 4);
-  field.style.padding = padding.map((value) => `${value}px`).join(' ');
+  // A custom property, not inline padding: the composer's surface paint clears inline padding
+  // on every element it paints when the surface block names none, which wiped these insets.
+  field.style.setProperty('--composer-input-padding', padding.map((value) => `${value}px`).join(' '));
   const fontSize = Number(settings.font_size_px);
   if (Number.isFinite(fontSize) && fontSize > 0) field.style.fontSize = `${fontSize}px`;
 

@@ -2,10 +2,12 @@
    surface. Insets and scroll fades come from chat-footer.json. */
 .composer-input {
   flex: 1 1 auto;
-  width: 100%;
+  /* The control box adds --control-space as margin on every side; 100% alone overflowed the bar. */
+  width: calc(100% - 2 * var(--control-space, 0px));
   min-width: 0;
   margin: 0;
   border: none;
+  padding: var(--composer-input-padding, 0);
   background: none;
   color: inherit;
   font-family: inherit;

@@ -476,9 +476,13 @@ for (const viewport of VIEWPORTS) {
               triangle: Boolean(document.querySelector('.composer-btn-send svg path')),
               field: Boolean(document.querySelector('#composer .composer-input')),
               fieldWide: (() => {
-                const input = document.querySelector('#composer .composer-input')?.getBoundingClientRect();
+                const element = document.querySelector('#composer .composer-input');
+                const input = element?.getBoundingClientRect();
                 const box = grid?.getBoundingClientRect();
-                return Boolean(input && box && input.width >= box.width - 1);
+                // The field's margin box spans the row: its control space is part of the row it holds.
+                const style = element && getComputedStyle(element);
+                const margins = style ? parseFloat(style.marginLeft) + parseFloat(style.marginRight) : 0;
+                return Boolean(input && box && input.width + margins >= box.width - 1);
               })(),
               fieldValue: document.querySelector('#composer .composer-input')?.value ?? null,
               fieldClear: (() => {
