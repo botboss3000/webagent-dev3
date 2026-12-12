@@ -70,5 +70,14 @@ conflicted); editing it here would have overwritten the deployed items.
 - **Fix:** let `file_read` take a symbol or `outline` entry and return that block, or point `file_search` matches at the enclosing block's line range.
 - **Release lane:** Rust (worker files) + test.
 
+## 9. python_test failure notice quotes an old failure, not the new one (report r25)
+
+- **Status:** open
+- **Category:** diagnosability, token cost
+- **Symptom:** check jobs `9066f189` and `b9ca2aaf` (task `phases-show-job-outcome`) each had one new failure (`test_status_is_compact_and_detail_pages_long_lists`). The notice and the job `reason` quoted the first traceback in the log instead: an unrelated `release mount input unavailable` error, then `test_queue_preflight_authority_and_started_build_reasons`, both listed under `failing_on_published_too`. `detail: "tests"` returned 0 entries, and `test_filter` is refused for `python_test` ("Test filters apply only to test checks"). Finding the real error took a full `status` read (job log), and one wrong guessed fix was released into the draft and later reverted.
+- **Fix:** build the `reason`/`failure_line` for `python_test` from the traceback blocks of `python_test_result.new_failures` only (match the `ERROR:`/`FAIL: <name>` header), and put pre-existing failures after them; optionally let `python_tests` take a `module.Class.test` id to run one test.
+- **Code:** `build-service/host.py` python test result and reason assembly (search `failing_on_published_too`).
+- **Release lane:** broker (Python) + test with one new and one pre-existing failure in the log.
+
 ---
 Index: [docs/index.md](../index.md)
