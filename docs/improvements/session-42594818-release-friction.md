@@ -31,7 +31,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 4. Answering a paused release gives no end notice
 
-- **Status:** open
+- **Status:** done (job c51df470: `awaits_broker_job` in `crates/modules/engine/src/runtime/recovery.rs` follows `decide` replies)
 - **Category:** workflow friction
 - **Symptom:** `finish` for `5497bd78` paused (`needs_decision`) and its background call ended; `decide` returned `queued` with no background call, so the job's later failure sent no notice. The user saw it failed on the Builds page first.
 - **Fix:** `decide` returns a background call (or re-arms the job's notice) like `finish`.
@@ -39,7 +39,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 5. Stage list hides the failed step
 
-- **Status:** open
+- **Status:** done (install 34c2d954, job 425d72ee: `detail_page` in `build-service/host.py`)
 - **Category:** diagnosability
 - **Symptom:** `status` `detail: "phases"` for `5497bd78` listed 17 `completed` stages; the job had failed at `building_api` ("Image checkpoint source changed"), which never appears there.
 - **Fix:** add the terminal phase with its outcome and reason as the last entry, and lead every `detail` page with the job's `status` and `reason`.
@@ -47,7 +47,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 6. Job status too large to show its result; checkpoint lost while paused
 
-- **Status:** open
+- **Status:** partly done: detail pages lead with `status`, `reason`, `failure_line` (job 425d72ee). Open: the full `status` reply size and the image checkpoint lost while paused.
 - **Category:** token cost, workflow friction
 - **Symptom:** full `status` for `5497bd78` was 131 KB, cut by the preview before `status`/`reason`; only the task-level status showed the failure. The job built images, then waited for a decision while other releases changed source, so the image checkpoint no longer matched.
 - **Fix:** put `status`, `reason` and `failure_line` first and move bulky sections behind `detail`; ask the sync decision before building, or rebuild the checkpoint instead of failing.
