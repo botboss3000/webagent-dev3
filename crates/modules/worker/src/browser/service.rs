@@ -1465,9 +1465,10 @@ impl Service {
             )));
         }
         if !state.fresh(&current) {
-            return Err(Fault::rejected(
-                "Read the current page (a region containing the target) before each input action",
-            ));
+            return Err(Fault::rejected(format!(
+                "Read the current page (a region containing the target) before each input action. \
+                 Next: browser_read {{\"action\":\"read\",\"selector\":\"{selector}\"}}, then repeat this input"
+            )));
         }
         let target = wd::execute(
             state.driver(),
