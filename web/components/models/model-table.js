@@ -1,7 +1,8 @@
 'use strict';
 
 import { makeRowsReorderable } from './ordering.js';
-import { tipBadge } from '../tooltip/tooltip.js';
+import { tipBadge, tipAnchor } from '../tooltip/tooltip.js';
+import { modelAccounts, overLimit, providerTipHtml } from './provider-details.js';
 import { copyText } from './clipboard.js';
 import { icon } from './icons.js';
 import { advanceDeleteBtn, resetDeleteBtn } from './delete-control.js';
@@ -388,6 +389,10 @@ export function mountModelTable(host, opts = {}) {
   // lookups). This is the ONE place a row resolves its identity.
   const isCatalogRow = (p) => p?.catalog_origin === 'platform';
   const catalogProviderName = () => S.presets?.webagent_catalog?.name || 'WebAgent Catalog';
+  // PROVIDER-DETAILS: a catalog model's provider accounts and usage belong to the app administrator,
+  // so only the Model Catalog page itself shows them (tooltip and Over limit flag).
+  const showsProviderDetails = (p) => catalogOnly || !isCatalogRow(p);
+  const accountsOf = (p) => modelAccounts(p, S.bridgeClients || []);
   // Level 1 — the model name. A catalog row shows the catalog's alias; a BYO row
   // shows its real model id. A blank catalog alias shows the neutral label below
   // rather than ever revealing the real upstream model.
@@ -653,6 +658,15 @@ export function mountModelTable(host, opts = {}) {
     if (typeof adapter.bridgeClients !== 'function') return;
     try { S.bridgeClients = (await adapter.bridgeClients()).clients || []; } catch { S.bridgeClients = null; }
     renderBridgeClients();
+    paintOverLimit();
+  }
+  // PROVIDER-DETAILS: the Over limit flag of every own row, from the limits its computers last reported.
+  function paintOverLimit() {
+    for (const wrap of saved.querySelectorAll('.ac-saved-injected[data-mt-uid]')) {
+      const p = S.providers.find(x => String(x._uid) === wrap.dataset.mtUid);
+      const flag = wrap.querySelector('.ac-saved-over');
+      if (flag) flag.hidden = !(p && showsProviderDetails(p) && overLimit(accountsOf(p)));
+    }
   }
   table.insertBefore(bridgeClientRow, keyRow);
 
@@ -978,7 +992,7 @@ export function mountModelTable(host, opts = {}) {
   const bridgeComputers = typeof adapter.pairBridge === 'function' && typeof adapter.bridgeClients === 'function'
     ? mountBridgeComputers(root.insertBefore(document.createElement('div'), root.firstChild), {
       clients: () => adapter.bridgeClients(), pair: () => adapter.pairBridge(), revoke: id => adapter.revokeBridgeClient(id),
-    }, { presets: () => S.presets, onChange: clients => { S.bridgeClients = clients; renderBridgeClients(); } })
+    }, { presets: () => S.presets, onChange: clients => { S.bridgeClients = clients; renderBridgeClients(); paintOverLimit(); } })
     : null;
   if (!bridgeComputers) loadBridgeClients();
 
@@ -2154,7 +2168,7 @@ export function mountModelTable(host, opts = {}) {
     // credentials are app-managed and a BYO key belongs to its own credential
     // control, so this panel only names models.
     const identityHtml = metaLine('Model name:', metaValue(modelNameOf(p)))
-      + metaLine('Provider:', metaValue(provName))
+      + metaLine('Provider:', metaValue(provName, showsProviderDetails(p) ? ' ac-model-provider' : ''))
       + (subscriptionAuth ? metaLine('Credentials:', metaValue(
         p.credential_email || (p.credential_configured ? 'Email unavailable' : 'Not connected'))) : '');
     // One continuous list — model name → provider → specs → usage/cost →
@@ -2184,6 +2198,15 @@ export function mountModelTable(host, opts = {}) {
     const hasModelSpec = !!(ctx || out || price);
     body.innerHTML = automaticRouting + `<div class="ac-model-meta-list">${identityHtml + specHtml + usageHtml + capsHtml + aliasLineHtml + defaultLineHtml}</div>` + desc
       + (hasModelSpec ? '' : '<div class="ac-hint" style="margin:8px 0 0;">No token or cost data available for this model.</div>');
+
+    // PROVIDER-DETAILS: the provider name opens its accounts' details (computer, route, limits,
+    // the other models on them). Built when opened, so limits reported after this render show.
+    if (showsProviderDetails(p)) {
+      const provValue = body.querySelector('.ac-model-provider');
+      provValue.setAttribute('aria-label', 'Provider details: ' + provName);
+      tipAnchor(provValue, () => ({ html: providerTipHtml(provName, accountsOf(p), key => S.providers
+        .filter(o => o !== p && showsProviderDetails(o) && accountsOf(o).some(a => a.key === key)).map(rowDisplayName)) }));
+    }
 
     // MODEL-ALIASES: an agent model's ordered backups. A call that fails on this model moves
     // down the list, under the agent's backup policy, to each alias able to do that call.
@@ -2612,6 +2635,15 @@ export function mountModelTable(host, opts = {}) {
       flagsCell.appendChild(flag);
     });
     if (flagsCell.childElementCount) label.querySelector('.ac-saved-model-name').appendChild(flagsCell);
+    // PROVIDER-DETAILS: shown while every account the model runs on reports it is over its limit.
+    if (!readOnly && showsProviderDetails(p)) {
+      const overFlag = document.createElement('span');
+      overFlag.className = 'ac-saved-over';
+      overFlag.textContent = 'Over limit';
+      overFlag.title = 'The provider reports this model\'s account is over its usage limit. Open the row and its provider for details.';
+      overFlag.hidden = !overLimit(accountsOf(p));
+      label.querySelector('.ac-saved-model-name').appendChild(overFlag);
+    }
     // The model's context limit (its hard cap for compaction), filled once its catalog info loads.
     const ctxCell = document.createElement('span');
     ctxCell.className = 'ac-saved-ctx';

@@ -89,7 +89,8 @@ function _hide() {
 }
 
 function _show(anchor, pinned) {
-  const tip = anchor._tip;
+  // A function tip is built when the bubble opens, so it shows data loaded after the anchor.
+  const tip = typeof anchor._tip === 'function' ? anchor._tip() : anchor._tip;
   if (!tip) return;
   const pop = _ensurePop();
   if (typeof tip === 'object') {
@@ -124,7 +125,7 @@ function _show(anchor, pinned) {
   _anchor = anchor;
   _pinned = pinned || _pinned;
   // Light up the badge when pinned by a click, so the click visibly "lands".
-  document.querySelectorAll('.ac-field-tip.is-open').forEach(el => { if (el !== anchor) el.classList.remove('is-open'); });
+  document.querySelectorAll('.ac-field-tip.is-open, .ac-tip-anchor.is-open').forEach(el => { if (el !== anchor) el.classList.remove('is-open'); });
   anchor.classList.toggle('is-open', _pinned);
   const margin = 8;
   const r = anchor.getBoundingClientRect();
@@ -157,11 +158,17 @@ export function tipBadge(tip) {
   const b = document.createElement('span');
   b.className = 'ac-field-tip';
   b.textContent = '?';
+  b.setAttribute('aria-label', typeof tip === 'object' ? 'Setup help' : ('Help: ' + tip));
+  return tipAnchor(b, tip);
+}
+
+// Make an existing element (a clickable value, a name) open the shared bubble the same way the
+// badge does. `tip` may also be a function returning a tip, called each time the bubble opens.
+export function tipAnchor(b, tip) {
+  b.classList.add('ac-tip-anchor');
   b._tip = tip;
   b.tabIndex = 0;
   b.setAttribute('role', 'button');
-  const aria = typeof tip === 'object' ? 'Setup help' : ('Help: ' + tip);
-  b.setAttribute('aria-label', aria);
   // preventDefault + stopPropagation so a badge inside a <label> doesn't toggle
   // the control, and so the outside-click dismiss doesn't fight us.
   b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); _toggle(b); });
