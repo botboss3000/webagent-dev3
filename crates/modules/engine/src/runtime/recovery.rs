@@ -1417,7 +1417,7 @@ Stages: {}.",
 }
 
 /// Whether a broker reply leaves the call waiting on its job: an accepted finish, or a
-/// check or `wait` whose job is still queued or running. The run then waits like it does
+/// check, `wait` or `decide` whose job is still queued or running. The run then waits like it does
 /// for a finish, instead of the model polling the job.
 pub(crate) fn awaits_broker_job(action: &Value, output: &Value) -> bool {
     match action.as_str() {
@@ -1431,7 +1431,7 @@ pub(crate) fn awaits_broker_job(action: &Value, output: &Value) -> bool {
                 )
         }
         Some("wait") if output["status"] == "waiting_claims" => true,
-        Some("check" | "wait") => {
+        Some("check" | "wait" | "decide") => {
             output["job_id"].is_string()
                 && matches!(output["status"].as_str(), Some("queued" | "running"))
         }
@@ -1876,6 +1876,20 @@ mod tests {
         assert!(!awaits_broker_job(
             &json!("status"),
             &json!({"status":"queued","job_id":"j"})
+        ));
+        // A paused release answered with decide proceed resumes as a queued job to follow.
+        let decide = json!("decide");
+        assert!(awaits_broker_job(
+            &decide,
+            &json!({"status":"queued","job_id":"j"})
+        ));
+        assert!(!awaits_broker_job(
+            &decide,
+            &json!({"status":"cancelled","job_id":"j"})
+        ));
+        assert!(!awaits_broker_job(
+            &decide,
+            &json!({"status":"needs_synchronization"})
         ));
     }
 
