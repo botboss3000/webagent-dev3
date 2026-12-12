@@ -7,7 +7,7 @@ into code yet (all root causes are assumed).
 
 ## 1. file_search: broad regex returns 33 KB, cut short (reports r1, r2)
 
-- **Status:** open
+- **Status:** done (`e4f60b71`)
 - **Category:** workflow friction, token cost
 - **Symptom:** `file_search` query `chat-header|tap-highlight|focus-visible`, path `web`, glob `*.css` returned 33319 bytes, truncated, mostly admin pages unrelated to chat.
 - **Evidence:** result `full_output_bytes: 33319`, `context_truncated: true`.
@@ -20,7 +20,7 @@ into code yet (all root causes are assumed).
 
 ## 2. browser_input: read-before-input rule not in the skill (report r3)
 
-- **Status:** open
+- **Status:** done (`0b126ede`)
 - **Category:** guidance gap
 - **Symptom:** `browser_input` click on `.chat-panel-head` refused: "Read the current page (a region containing the target) before each input action". A prior `navigate`, `screenshot` and `measure` did not count.
 - **Proposed fix:** state the rule in the browser_input skill and name the working call in the refusal (`browser_read` `action: "read"` with the same `selector`).
@@ -53,7 +53,7 @@ into code yet (all root causes are assumed).
 
 ## 6. docs/improvements/README.md over the read budget (report r7)
 
-- **Status:** open
+- **Status:** done (`1e1b43e7`)
 - **Category:** token cost
 - **Symptom:** reading the README (template + topics + archive list) returned 10846 bytes for 80 lines.
 - **Proposed fix:** move the Archive list to `archive/README.md` so the template and open topics stay small.
@@ -81,7 +81,7 @@ into code yet (all root causes are assumed).
 
 ## 12. finish `sync_decision: "synchronize"` can never succeed alone
 
-- **Status:** open
+- **Status:** done (`a447de4a`: both `synchronize` replies now name the next step)
 - **Category:** workflow friction
 - **Symptom:** two `finish` calls with `synchronize` on a drifted `docs/improvements/README.md` both returned `needs_synchronization` with the same digest.
 - **Code:** `build-service/host.py` ~L8621-8625 returns `needs_synchronization` for every `synchronize` decision.

@@ -55,7 +55,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 7. Synchronize can never restore checkout drift below a live-file pattern
 
-- **Status:** open
+- **Status:** done (job `a447de4a`, broker install `9c1ba572`): adopt and reconcile copy every non-conflicting file to the checkout and return `unpromoted_paths` for a manual merge; both `synchronize` replies say it copies nothing and name the next step. `synchronize` itself still copies nothing, by design.
 - **Category:** workflow friction
 - **Symptom:** `docs/improvements/archive/README.md` existed only in the deployed release (jobs `140025c6`, `3b471c10` ended uncertain at `promoting_checkout`). Every later release paused for a sync decision; `synchronize` always returned `needs_synchronization`, and the file is not a live file (`live-files.json` covers `docs/*.md`, `docs/*/*.md`, not `docs/*/*/*.md`), so it could not be written in place. A footer edit to it ended with a promotion conflict because the checkout lacked the file. Fixed only by deleting the file (job `27a0da0d`). Reconciling also dropped unpromoted spec items (tool-friction 7-15, release-friction 7-8), which had to be restored by hand.
 - **Code:** `build-service/host.py` ~L8621-8625 (`synchronize` returns `needs_synchronization` without copying); `rebuild_checkout` (~L6045-6145) releases the checkout over the deployed release and would delete the file instead.
