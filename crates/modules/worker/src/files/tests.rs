@@ -825,6 +825,23 @@ fn folder_search_skips_large_and_binary_files_without_stopping() {
 }
 
 #[test]
+fn search_stays_inside_the_context_preview_and_says_it_is_incomplete() {
+    let fixture = fixture();
+    // 120 matches of about 130 bytes: under the 200-match cap but well over the 8 KB preview.
+    let line = format!("needle {}\n", "x".repeat(120));
+    std::fs::create_dir_all(&fixture.workspace).expect("workspace");
+    std::fs::write(fixture.workspace.join("wide.txt"), line.repeat(120)).expect("file");
+    let found = fixture.call(
+        "file_search",
+        json!({"path":fixture.workspace.to_string_lossy(),"query":"needle"}),
+    );
+    let text = found["output"].as_str().expect("text");
+    assert!(text.contains("Search incomplete"), "{found}");
+    assert!(text.contains("Next:"), "{found}");
+    assert!(text.len() <= 8192, "{} bytes: {found}", text.len());
+}
+
+#[test]
 fn cut_short_search_names_the_rest_and_the_next_call() {
     let fixture = fixture();
     for folder in ["a", "b", "c"] {
@@ -839,20 +856,16 @@ fn cut_short_search_names_the_rest_and_the_next_call() {
     let text = found["output"].as_str().expect("text");
     let root = fixture.workspace.to_string_lossy();
     assert_eq!(found["truncated"], true, "{found}");
+    // The byte cap (inside the context preview) stops it before the 200-match cap.
     assert!(
-        text.contains(&format!(
-            "output budget (200 matches or the byte cap) in {root}/b/notes.md line 51"
-        )),
+        text.contains("Search incomplete: stopped at its output budget (200 matches or the byte cap) in "),
         "{found}"
     );
     assert!(
-        text.contains(&format!("Not searched or only partly: {root}/b, {root}/c.")),
+        text.contains("Not searched or only partly: ") && text.contains(&format!("{root}/c")),
         "{found}"
     );
-    assert!(
-        text.ends_with(&format!("search path \"{root}/c\" next.")),
-        "{found}"
-    );
+    assert!(text.ends_with(" next.") || text.ends_with("file_glob."), "{found}");
     // A clipped long line is marked on that line and is not a cut-short search.
     let long = format!("needle {}\n", "z".repeat(5000));
     std::fs::write(fixture.workspace.join("long.txt"), long).expect("long");

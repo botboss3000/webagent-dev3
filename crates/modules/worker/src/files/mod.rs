@@ -1334,12 +1334,17 @@ fn search_limits(sent: Option<&Value>, path: &Path) -> Outcome<(usize, usize)> {
     match (
         number("search_output_bytes", 32768),
         number("search_line_bytes", 2048),
+        number("tool_result_preview_bytes", 8192),
     ) {
-        (Some(output), Some(line))
+        (Some(output), Some(line), Some(preview))
             if (4096..=262_144).contains(&output)
                 && (128..=8192).contains(&line)
-                && line <= output =>
+                && line <= output
+                && preview > 0 =>
         {
+            // Stay inside the context preview (with room for the cut-short note and JSON
+            // escaping), so a big search says it is incomplete instead of being cut silently.
+            let output = output.min(preview * 3 / 4).max(line);
             Ok((output as usize, line as usize))
         }
         _ => Err(rejected("invalid context search limits")),
