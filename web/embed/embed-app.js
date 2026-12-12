@@ -23,6 +23,10 @@ const ACTIVE = ['queued', 'running', 'waiting_approval', 'waiting_gate', 'waitin
 
 // Versioned events go only to the origin the embed URL names.
 const emit = (event, data = {}) => parent.postMessage({ namespace, version, type: 'event', channel, event, data }, hostOrigin);
+// The chat sits in the website's corner window: the header's window buttons show (header.css) and
+// their chat:window events go to the website's loader, which moves, minimizes or closes it.
+document.documentElement.dataset.chatWindow = 'yes';
+root.addEventListener('chat:window', (event) => emit('window', event.detail || {}));
 const note = (text) => { document.getElementById('notice').textContent = text || ''; };
 const guard = (fn) => async (event) => { event?.preventDefault?.(); try { await fn(event); } catch (error) { note(error.message); } };
 

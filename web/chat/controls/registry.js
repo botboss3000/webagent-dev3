@@ -16,6 +16,10 @@ const CONTROLS = {
   sidebar: () => import('./sidebar/sidebar.js'),
   'session-title': () => import('./session-title/session-title.js'),
   details: () => import('./details/details.js'),
+  'window-grip': () => import('./window/window.js').then((m) => ({ create: () => m.createWindowControl('grip') })),
+  'window-minimize': () => import('./window/window.js').then((m) => ({ create: () => m.createWindowControl('minimize') })),
+  'window-close': () => import('./window/window.js').then((m) => ({ create: () => m.createWindowControl('close') })),
+  'window-dock': () => import('./window/window.js').then((m) => ({ create: () => m.createWindowControl('dock') })),
 };
 
 /** Loads a control module by id, or null when the id is unknown or the module fails to load. */

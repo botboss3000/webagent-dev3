@@ -82,3 +82,13 @@
     min-width: 44px;
   }
 }
+
+/* Window buttons (controls/window) act only on a corner window: the app's own (.wa-chat-window)
+   or a website's, whose embed marks its document (data-chat-window). Elsewhere they drop out. */
+.chat-window-btn {
+  display: none;
+}
+
+:is(.wa-chat-window, [data-chat-window]) .chat-window-btn {
+  display: inline-flex;
+}

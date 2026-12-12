@@ -54,6 +54,17 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  setExtraWidth(px){extra=Math.max(0,Math.min(640,Math.round(Number(px))||0));fit()},
  isOpen(){return mode==='open'},get state(){return mode},
  destroy(){if(disposed)return;disposeFeedback();api.dock();disposed=true;window.removeEventListener('resize',fit);globalThis.visualViewport?.removeEventListener('resize',fit);globalThis.visualViewport?.removeEventListener('scroll',fit);shell.remove();anchor.remove()}};
+ // The chat header's window buttons (chat/controls/window) arrive as chat:window events, from the
+ // panel here or forwarded by a website's loader; a header that has them hides this bar.
+ let moveStart=null;
+ api.handle=(detail={})=>{const action=detail.action;
+  if(action==='controls'){bar.hidden=detail.present===true;shell.dataset.headerControls=String(detail.present===true);fit();return}
+  if(action==='minimize')api.minimize();else if(action==='close')api.close();else if(action==='dock'&&!embedded)api.dock();
+  else if(action==='move'&&profile.window?.movable!==false){
+   if(detail.phase==='start')moveStart={...geometry};
+   else if(detail.phase==='move'&&moveStart){const dx=Number(detail.dx)||0,dy=Number(detail.dy)||0;geometry={...moveStart,x:moveStart.x+dx,y:moveStart.y+dy};layout()}
+   else moveStart=null}};
+ content.addEventListener('chat:window',e=>{e.stopPropagation();api.handle(e.detail)});
  if(!embedded)button('Dock chat','↗',()=>api.dock());button('Minimize chat','−',()=>api.minimize());button('Close chat','×',()=>api.close());
  // Purpose: Bind pointer move/resize gestures; layout clamps and persists resulting geometry.
  function gesture(el,edge){el.addEventListener('pointerdown',e=>{

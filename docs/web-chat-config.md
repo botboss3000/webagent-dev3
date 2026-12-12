@@ -505,6 +505,8 @@ cheap and flicker-free.
 
 `web/chat/controls/registry.js` is the only id → module map: `createControl(id, settings)` loads the control's module and returns its element (or nothing when the config switches it off or the id is unknown), and `loadControl(id)` returns the module itself for callers that need something other than `create`, such as a panel row (`panelItem`). The composer and the header both resolve their config ids through it, so a control is written once and a surface can place it by id in its config.
 
+The window controls `window-grip`, `window-minimize`, `window-close` and `window-dock` (`controls/window/window.js`) put the corner window's buttons in the chat header. Each sends a bubbling `chat:window` event that the window (`chat/widget/window.js`) acts on; a website's embed forwards it to its loader as the `window` event, and the grip moves by screen position so it works from inside the iframe. They show only inside a corner window (`.wa-chat-window`, or an embed document marked `data-chat-window`). When a mounted header places any of them it reports so, and the window hides its own bar.
+
 ## Built-in fallbacks
 
 Config absence must never remove a surface.
