@@ -67,7 +67,7 @@ Both the progress bar and the activity group read `PHASE`; add or reword a statu
 ### Stop button wiring
 
 The button is built by `controls/stop/stop.js`, placed in the composer's right zone by
-`web/chat/composer/composer.js` (layouts `idle` and `active`, from
+`web/chat/composer/composer.js` (stages `idle`, `compact` and `primary`, from
 `config/web/chat/chat-footer.json`), disabled without `can_control` by
 `web/chat/session/access.js` `apply()`, and handled by the `.composer-btn-stop` click in
 `web/chat/session/session.js` (`onClick`, near line 322), which calls `stop()`. Its

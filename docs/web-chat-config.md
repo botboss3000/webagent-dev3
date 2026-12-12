@@ -203,7 +203,7 @@ Agent owners need not be administrators, so every value is untrusted input:
   or `rgb()`/`rgba()`/`hsl()`/`hsla()` with numeric arguments only. Anything else — `url(…)`,
   `var(…)`, `;`, `{`, `}`, comments, other functions — is rejected, so a value can never add
   CSS or load an outside resource. `ink` also accepts `inherit`, `auto` and `theme`;
-- numbers are range-checked: `fill_alpha` 0–1, `elevation` a whole number 0–4, composer `padding_top_px`, `padding_right_px`, `padding_bottom_px`, and `padding_left_px` 0–64, composer `scroll_top_fade_px` / `scroll_bottom_fade_px` 0–4, and composer line sizing `font_size_px` 0–64, `line_height_px` 0–200, `min_lines`/`max_lines` 0–20 (per `idle`/`active`; 0 means unconfigured and resolves to the usable default),
+- numbers are range-checked: `fill_alpha` 0–1, `elevation` a whole number 0–4, composer `padding_top_px`, `padding_right_px`, `padding_bottom_px`, and `padding_left_px` 0–64, composer `scroll_top_fade_px` / `scroll_bottom_fade_px` 0–4, and composer line sizing `font_size_px` 0–64, `line_height_px` 0–200, `min_lines`/`max_lines` 0–20 (per stage `idle`/`compact`/`primary`; 0 means unconfigured and resolves to the usable default),
   `backdrop.blur_px` 0–64, `backdrop.saturate` 0–4, `radius_px` 0–64 or `pill`, `padding_px`
   0–64, `height_px` 0–200, `bevel_px` 0–16, `margin_px` 0–64 (one number or four), `border_width_px`
   0–16, and `border_style` one of solid, dashed, dotted, double; `shadows` at most 4 entries with x/y/spread −64–64 and blur 0–128; `outline` width 0–16 and offset −32–32;

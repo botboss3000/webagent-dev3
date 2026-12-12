@@ -440,7 +440,7 @@ for (const viewport of VIEWPORTS) {
           // Focusing the field promotes it to active, and focus survives the rebuild.
           await page.click('#composer .composer-input');
           await page.waitForFunction(
-            () => document.querySelector('#composer')?.dataset.composerState === 'active',
+            () => document.querySelector('#composer')?.dataset.composerState === 'primary',
           );
           assert.equal(
             await page.evaluate(() => document.activeElement?.id),

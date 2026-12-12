@@ -9,10 +9,10 @@ import { applyControlBoxes, boxHeight } from '../../components/control-box/contr
 import { createControl } from '../controls/registry.js';
 
 // The layout used when chat-footer.json cannot be read, so the composer never disappears:
-// the field beside its buttons when idle, the field above them when active.
+// the field beside its buttons when idle, the field above them in the primary layout.
 const BUILT_IN = {
   idle: { rows: { '1': { left: ['chat-options'], center: ['input'], right: ['stop', 'mic', 'send'] } } },
-  active: {
+  primary: {
     rows: {
       '1': { left: [], center: ['input'], right: [] },
       '2': { left: ['chat-options'], center: [], right: ['stop', 'mic', 'send'] },
@@ -44,10 +44,21 @@ const CELLS = ['left', 'center', 'right'];
 // the bar lags behind the keyboard) and the mounted `controls`.
 const mountOf = (host) => (host._composerMount ||= { for: { agent: '', profile: 'desktop' }, profile: null, controls: null });
 
-/* The server resolves common, profile and the agent's overlay into one flat document. */
-function loadProfile({ agent, profile }) {
-  return loadChatConfig('chat-footer.json', { agent, profile, fallback: BUILT_IN });
+/* The server resolves common, profile and the agent's overlay into one flat document. An older
+   document names the primary layout `active`; it is read as `primary`. */
+async function loadProfile({ agent, profile }) {
+  const doc = await loadChatConfig('chat-footer.json', { agent, profile, fallback: BUILT_IN });
+  if (doc && !doc.primary && doc.active) doc.primary = doc.active;
+  const input = doc?.controls?.input;
+  if (input && !input.primary && input.active) input.primary = input.active;
+  return doc;
 }
+
+// Composer stages (chat-footer.json): primary is required; idle and compact are optional and each
+// falls back to primary's layout when the config does not give it rows.
+const STAGES = ['idle', 'compact', 'primary'];
+const stageOf = (state) => (STAGES.includes(state) ? state : 'primary');
+const layoutOf = (profile, state) => (profile?.[state]?.rows ? state : 'primary');
 
 /* The surface painter: the agent's own style recipes lie over the shared ones. */
 const paintSurface = (element, surface, profile) => paintWithStyles(element, surface, agentStylesOf(profile));
@@ -104,7 +115,7 @@ async function applySurface(surface, profile) {
   const height = spec.height_px ?? Math.max(tallest, stacked);
   surface.style.setProperty('--composer-height', `${height}px`);
   // The radius follows one row of controls, not the stacked height: a two-row composer keeps
-  // the same pill ends as a one-row one, so the shape does not change between idle and active.
+  // the same pill ends as a one-row one, so the shape does not change between stages.
   // Half the tallest button, not the field: the field grows with its text and must not reshape the bar.
   const buttons = [...surface.querySelectorAll('.composer-btn')].reduce((max, el) => Math.max(max, boxHeight(el)), 0);
   surface.style.setProperty('--composer-radius', `${spec.radius_px ?? buttons / 2}px`);
@@ -135,7 +146,7 @@ function rowSpecs(rows) {
    phone's keyboard all survive a state change, and the move can be animated. */
 async function mountControls(profile) {
   const ids = [];
-  for (const state of ['idle', 'active']) {
+  for (const state of STAGES) {
     for (const row of rowSpecs(profile?.[state]?.rows)) {
       for (const cell of CELLS) for (const id of row[cell] || []) if (!ids.includes(id)) ids.push(id);
     }
@@ -153,7 +164,7 @@ async function mountControls(profile) {
    left, right controls from the right, and the centre control spans whatever is between. A row
    with no mounted control is left out and takes no space. */
 function planState(profile, state, mounted) {
-  const rows = rowSpecs(profile?.[state]?.rows)
+  const rows = rowSpecs(profile?.[layoutOf(profile, state)]?.rows)
     .map((row) => Object.fromEntries(CELLS.map((cell) => [cell, (row[cell] || []).filter((id) => mounted.has(id))])))
     .filter((row) => CELLS.some((cell) => row[cell].length));
   const maxLeft = Math.max(0, ...rows.map((row) => row.left.length));
@@ -212,29 +223,65 @@ async function renderComposer(host, profile, state) {
   return { surface, grid };
 }
 
-/* Switches the composer between idle and active: the same controls move to their new places. */
+/* Switches the composer between its stages: the same controls move to their new places. */
 export async function applyComposerState(host, state, options = {}) {
   if (!host) return null;
-  const next = state === 'idle' ? 'idle' : 'active';
+  const next = stageOf(state);
   if (host.dataset.composerState === next) return null;
   return setComposerState(host, next, options);
 }
 
-/* Idle while the field is empty and unfocused; active once it holds text, owns focus or has
-   the mode panel open. */
+// Text measuring for the compact stage: one canvas, the field's own font.
+let ruler = null;
+function textWidth(field, text) {
+  ruler ||= document.createElement('canvas').getContext('2d');
+  const style = getComputedStyle(field);
+  ruler.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  return ruler.measureText(text).width;
+}
+function contentWidth(field) {
+  const style = getComputedStyle(field);
+  return field.clientWidth - parseFloat(style.paddingLeft || 0) - parseFloat(style.paddingRight || 0);
+}
+
+// The primary layout comes back to compact only with this much room left on the one line, so the
+// bar does not flip between the two at the edge of the field.
+const COMPACT_MARGIN_PX = 8;
+
+/* The stage for the field's current use. Idle while it is empty and unfocused. Once engaged
+   (text, focus, the mode panel holding it open or a phone keyboard up): compact while the text
+   fits on one line of the compact field, primary once it needs a second line. With no compact
+   layout there is nothing to measure: an engaged composer is primary, as before. */
+function stageFor(host, field) {
+  const engaged = host.matches(':focus-within') || host.hasAttribute('data-hold-active') || document.body.classList.contains('kb-open') || field.value.trim() !== '';
+  if (!engaged) return 'idle';
+  const mount = mountOf(host);
+  if (!mount.profile?.compact?.rows) return 'primary';
+  const text = field.value;
+  if (text.includes('\n')) return 'primary';
+  const current = host.dataset.composerState;
+  // The compact field's width is read while it is on screen (compact, or idle just before).
+  if (current !== 'primary' && field.clientWidth > 0) mount.compactWidth = contentWidth(field);
+  const room = mount.compactWidth;
+  if (!room) return 'compact';
+  const width = textWidth(field, text);
+  if (current === 'primary') return width <= room - COMPACT_MARGIN_PX ? 'compact' : 'primary';
+  return width > room ? 'primary' : 'compact';
+}
+
+/* Follows the field's use: idle, compact or primary (see stageFor). */
 function wireComposerState(host) {
   const sync = () => {
     const field = host.querySelector('.composer-input');
     if (!field) return;
-    const engaged = host.matches(':focus-within') || host.hasAttribute('data-hold-active') || document.body.classList.contains('kb-open') || field.value.trim() !== '';
-    void applyComposerState(host, engaged ? 'active' : 'idle');
+    void applyComposerState(host, stageFor(host, field));
   };
   host.addEventListener('focusin', sync);
   host.addEventListener('focusout', () => setTimeout(sync, 0));
   host.addEventListener('input', sync);
   host.addEventListener('input', () => fitField(host, true));
   // Touching anything in the bar but the field keeps the field focused, so the composer stays
-  // active and the phone's keyboard stays up. A press on a button still clicks; only the focus
+  // engaged and the phone's keyboard stays up. A press on a button still clicks; only the focus
   // change is cancelled. A tap on the bar itself (no control) focuses the field. Touch browsers
   // fire mousedown only after the finger lifts, so pointerdown is cancelled too (that suppresses
   // the compatibility mousedown and its focus change, never the click). Send blurs the field
@@ -252,7 +299,7 @@ function wireComposerState(host) {
   // The mode panel (controls/mode) holds the composer open and tells it when it lets go.
   new MutationObserver(sync).observe(host, { attributes: true, attributeFilter: ['data-hold-active'] });
   // An open phone keyboard (body.kb-open, set by shell/viewport.js) means the field is being used,
-  // whatever focus does during its animation, so the composer stays in its active shape.
+  // whatever focus does during its animation, so the composer stays engaged.
   new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }
 
@@ -261,15 +308,9 @@ export async function mountComposer(host, profileName = 'desktop', agent = '') {
   if (!host) return null;
   mountOf(host).for = { agent, profile: profileName };
   const profile = await loadProfile(mountOf(host).for);
-  // An untouched composer starts idle: one row, the field beside its buttons. A mount whose
-  // config carries no idle shape stays active, because idle would render nothing at all.
+  // An untouched composer starts idle (shown with primary's layout when the config has no idle).
   const requested = host.dataset.composerState;
-  const state =
-    requested === 'active' || requested === 'idle'
-      ? requested
-      : profile?.idle?.rows
-        ? 'idle'
-        : 'active';
+  const state = STAGES.includes(requested) ? requested : 'idle';
   const mounted = await renderComposer(host, profile, state);
   mountOf(host).profile = profile;
   host.dataset.composerState = state;
@@ -286,7 +327,8 @@ function linesOr(value, fallback) {
 }
 
 /* Sizes the field from controls.input in chat-footer.json by number of lines, not fixed pixels.
-   min_lines/max_lines define how many lines of text the field holds per state (idle/active).
+   min_lines/max_lines define how many lines of text the field holds per stage (idle, compact,
+   primary; a stage without its own limits uses primary's).
    Padding is added on top of that line area (border-box total height = lines*lineHeight + padY),
    so padding never clips text. When line sizing is not configured, the browser's own textarea
    sizing is used (no inline min/max/height forced). */
@@ -294,8 +336,7 @@ function fitField(host, animate = false) {
   const field = host.querySelector('.composer-input');
   if (!field) return;
   const raw = mountOf(host).profile?.controls?.input || {};
-  const state = host.dataset.composerState === 'active' ? 'active' : 'idle';
-  const limits = raw[state] || {};
+  const limits = raw[stageOf(host.dataset.composerState)] || raw.primary || {};
   const minLines = linesOr(limits.min_lines, 0);
   const maxLines = linesOr(limits.max_lines, 0);
 
@@ -424,14 +465,14 @@ function glide(host, before, motion) {
   bar?.play();
 }
 
-/* Switches between the active and idle geometry from the same config, moving the one set of
+/* Switches between the stages' geometry from the same config, moving the one set of
    controls and gliding them there. The mount's profile is reused so the change starts on the
    next frame instead of after a config round trip. */
 export async function setComposerState(host, state, options = {}) {
   if (!host) return null;
   const mount = mountOf(host);
   const profile = mount.profile || await loadProfile(mount.for);
-  const next = state === 'idle' ? 'idle' : 'active';
+  const next = stageOf(state);
   const grid = host.querySelector('.composer-grid');
   const surface = host.querySelector('.composer-surface');
   if (!grid || !surface || !mount.controls) return renderComposer(host, profile, next);

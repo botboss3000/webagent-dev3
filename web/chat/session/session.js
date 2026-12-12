@@ -355,12 +355,12 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const draft = readDraft(session.id);
   if (draft && draftField()) {
     draftField().value = draft;
-    // A mounted composer takes its active shape before the text shows, so a restored draft does
+    // A mounted composer takes its primary shape before the text shows, so a restored draft does
     // not relayout after first paint. A bare field with no mounted composer keeps the browser's
     // own sizing and is left as it is.
     if (composer.querySelector('.composer-grid')) {
       const { applyComposerState } = await import('../composer/composer.js');
-      await applyComposerState(composer, 'active', { animate: false });
+      await applyComposerState(composer, 'primary', { animate: false });
     }
     draftField().dispatchEvent(new Event('input', { bubbles: true }));
   }
