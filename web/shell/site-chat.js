@@ -12,27 +12,48 @@ import { isLightTheme, themed } from '../components/chat-config/chat-config.js';
 import { createSuggestionStore } from '../embed/triggers.js';
 import { PAGE_EVENT } from '../chat/messages/row-kinds.js';
 
-const AGENT = 'shared_default';
-const SESSION_KEY = 'webagent.site-chat.session';
+const DEFAULT_AGENT = 'shared_default';
+// The open widget of each agent, so the sidebar reuses one instead of stacking a second.
+const widgets = new Map();
 const WINDOW_CSS = new URL('../chat/widget/window.css', import.meta.url).href;
 // Run states that still hold the chat (as the website widget counts them, embed/embed-app.js).
 const ACTIVE = ['queued', 'running', 'waiting_approval', 'waiting_gate', 'waiting_external'];
 
-const remembered = () => { try { return localStorage.getItem(SESSION_KEY) || ''; } catch { return ''; } };
-const remember = (id) => { try { if (id) localStorage.setItem(SESSION_KEY, id); else localStorage.removeItem(SESSION_KEY); } catch { /* not kept */ } };
+/** Opens `agent`'s own corner widget on `session` (a new chat from the sidebar), mounting it with a
+    top-right close button when it is not open yet. */
+export async function openAgentWidget(agent, session) {
+  const open = widgets.get(agent) || await mountSiteChat(agent, { closable: true });
+  if (!open) throw Error('This agent\'s chat widget is not available');
+  await open.open(session);
+}
 
-/** Mounts the corner chat when the default agent's widget allows this origin; quietly does nothing otherwise. */
-export async function mountSiteChat() {
+/** Mounts `agent`'s corner chat when its widget allows this origin (the app's own site always is);
+    quietly does nothing otherwise. A closable widget has an × in its launcher's top-right corner. */
+export async function mountSiteChat(agent = DEFAULT_AGENT, { closable = false } = {}) {
+  const AGENT = agent;
+  // The default agent keeps its original keys; other agents' widgets keep theirs apart.
+  const keyed = (name) => `webagent.site-chat.${name}` + (agent === DEFAULT_AGENT ? '' : `:${agent}`);
+  const SESSION_KEY = keyed('session');
+  const remembered = () => { try { return localStorage.getItem(SESSION_KEY) || ''; } catch { return ''; } };
+  const remember = (id) => { try { if (id) localStorage.setItem(SESSION_KEY, id); else localStorage.removeItem(SESSION_KEY); } catch { /* not kept */ } };
   let descriptor;
   try {
-    const response = await fetch(`/api/v3/embed/${AGENT}/descriptor?origin=${encodeURIComponent(location.origin)}`, { credentials: 'omit' });
-    if (!response.ok) return;
+    const response = await fetch(`/api/v3/embed/${encodeURIComponent(AGENT)}/descriptor?origin=${encodeURIComponent(location.origin)}`, { credentials: 'omit' });
+    if (!response.ok) return null;
     descriptor = await response.json();
-  } catch { return; }
+  } catch { return null; }
+  if (widgets.has(agent)) return widgets.get(agent);
   const { createFloatingChat, createChatLauncher, createLauncherBubbles, themedProfile, watchPage } = await import('../chat/widget/window.js');
   if (!document.querySelector(`link[href="${WINDOW_CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: WINDOW_CSS }));
   const light = () => document.body.classList.contains('light-mode');
-  const profileFor = () => themedProfile(descriptor.widget || {}, light());
+  const withClose = (profile) => {
+    if (!closable) return profile;
+    const launcher = profile.launcher || {};
+    const corners = { ...(launcher.corner_buttons || {}), enabled: true,
+      top_right: { type: 'close_all', icon: 'x', tooltip: 'Close this widget', enabled: true } };
+    return { ...profile, launcher: { ...launcher, corner_buttons: corners } };
+  };
+  const profileFor = () => withClose(themedProfile(descriptor.widget || {}, light()));
   const panel = Object.assign(document.createElement('div'), { className: 'site-chat-panel' });
   panel.dataset.chatSecondary = 'true';
   panel.dataset.chatLockAgent = 'true';
@@ -82,24 +103,37 @@ export async function mountSiteChat() {
     bubbles.clearAttention();
     await ensureChat();
   };
+  // On desktop a sidebar widget first opens at the bottom right of the main content, clear of the sidebar.
+  if (closable && !matchMedia('(max-width: 800px)').matches) {
+    try {
+      const main = document.querySelector('#main-panel')?.getBoundingClientRect();
+      if (main?.width && !localStorage.getItem(keyed('geometry'))) {
+        localStorage.setItem(keyed('geometry'), JSON.stringify({ x: main.right - 440 - 20, y: main.bottom - 620 - 20 }));
+      }
+    } catch { /* default corner */ }
+  }
   const shell = createFloatingChat({
-    panel, profile: profileFor(), embedded: true, storageKey: 'webagent.site-chat.geometry',
+    panel, profile: profileFor(), embedded: true, storageKey: keyed('geometry'),
     onMinimize: () => { open = false; launcher.show('minimized'); },
     onClose: () => { open = false; launcher.show('closed'); },
   });
   const launcher = createChatLauncher({
-    profile: profileFor(), storageKey: 'webagent.site-chat.draft',
+    profile: profileFor(), storageKey: keyed('draft'),
     onOpen: () => void show(),
     onAction: async (type) => {
+      if (type === 'close_all' && closable) { remove(); return; }
       if (type === 'close_all') { shell.close(); return; }
       await show();
       if (type === 'sessions') panel.querySelector('.chat-panel-head')?.dispatchEvent(new CustomEvent('chat:session-shelf', { bubbles: true }));
     },
     onSend: async (text) => { await show(); await send(text); },
   });
+  // Each further widget's launcher sits to the left of the ones already open.
+  launcher.element.style.marginRight = `${widgets.size * 72}px`;
+  launcher.element.dataset.agent = agent;
   document.body.append(launcher.element);
-  new MutationObserver(() => { const next = profileFor(); shell.setProfile(next); launcher.setProfile(next); applyWindowLook(); })
-    .observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  const themeWatch = new MutationObserver(() => { const next = profileFor(); shell.setProfile(next); launcher.setProfile(next); applyWindowLook(); });
+  themeWatch.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
   /** Types `text` into the corner chat and sends it, as the user would. */
   async function send(text) {
@@ -173,4 +207,26 @@ export async function mountSiteChat() {
   });
   launcher.show('closed');
   paint();
+
+  // Removes this widget's launcher, window and chat; the sidebar can open it again.
+  function remove() {
+    themeWatch.disconnect();
+    launcher.destroy();
+    shell.destroy();
+    panel.remove();
+    widgets.delete(agent);
+  }
+  const handle = {
+    remove,
+    /** Shows the window, on `session` when given (a new chat). */
+    async open(session) {
+      if (session?.id) {
+        remember(session.id);
+        if (mounted) { await mounted; await panel.openSession?.(session); }
+      }
+      await show();
+    },
+  };
+  widgets.set(agent, handle);
+  return handle;
 }

@@ -506,6 +506,13 @@ body.chat-route .content-body {
     background: rgba(0, 0, 0, 0.45);
   }
 
+  /* The open sidebar drawer, or the app chat's session shelf, covers every agent widget. */
+  body.menu-open > .wa-chat-window,
+  body.menu-open > .wa-chat-launcher,
+  body:has(#chat-panel .chat-session-title[aria-expanded="true"]) > .wa-chat-window,
+  body:has(#chat-panel .chat-session-title[aria-expanded="true"]) > .wa-chat-launcher {
+    visibility: hidden;
+  }
   body:not(.menu-open) #sidebar-backdrop {
     display: none;
   }

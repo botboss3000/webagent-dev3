@@ -91,19 +91,16 @@ async function save() {
   }
 }
 
-// Start a new chat with one agent and open it where the Sessions page opens chats.
+// Start a new chat with one agent and open it in that agent's own floating widget.
 async function newChatWith(agentId) {
+  // On a phone the sidebar slides away so the agent's widget opens as the full chat.
+  if (document.body.classList.contains('menu-open')) document.getElementById('sidebar-button')?.click();
   try {
     const created = await api('/sessions', 'POST', { agent_id: agentId, client_request_id: crypto.randomUUID() });
     const session = created.session || created;
     if (!session?.id) return;
-    const panel = document.getElementById('chat-panel');
-    if (window.matchMedia('(max-width: 800px)').matches || typeof panel?.openSession !== 'function') {
-      window.__webagentOpenSession = session.id;
-      window.location.hash = '#/chat';
-      return;
-    }
-    await panel.openSession(session);
+    const { openAgentWidget } = await import('./site-chat.js');
+    await openAgentWidget(agentId, { ...session, agent_id: session.agent_id || agentId });
   } catch (error) {
     console.warn('sidebar: the new chat could not start', error);
   }

@@ -37,6 +37,10 @@ const server = createServer(async (request, response) => {
     sessions.push(next);
     return json(200, { id: 'new-' + next.agent_id, agent_id: next.agent_id, title: 'New chat' });
   }
+  if (/^\/api\/v3\/embed\/[^/]+\/descriptor$/.test(url.pathname)) {
+    const id = url.pathname.split('/')[4];
+    return json(200, { agent: { id, name: id }, config: {}, triggers: { revision: 0, routing: 'open_chat', rules: [] }, widget: {}, web_chat: {} });
+  }
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/config/')) return json(404, { error: 'not found' });
   try {
     const file = path.resolve(WEB, '..', '.' + url.pathname);
@@ -158,6 +162,20 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
     await page.waitForFunction(() => true);
     await expectSessions(page, 1);
     assert.equal(sessions[0].agent_id, 'gamma');
+
+    // Each agent's chat opens in its own widget; a second agent adds a second launcher.
+    await page.waitForSelector('.wa-chat-launcher[data-agent="gamma"]', { state: 'attached' });
+    // On a phone the sidebar slides away so the widget opens as the full chat.
+    if (viewport.touch) assert.equal(await page.evaluate(() => document.body.classList.contains('menu-open')), false);
+    // The first widget's open window may cover part of the sidebar, so press the button directly.
+    await row(page, 'alpha').locator('.nav-agent-chat').evaluate((button) => button.click());
+    await expectSessions(page, 2);
+    await page.waitForSelector('.wa-chat-launcher[data-agent="alpha"]', { state: 'attached' });
+    assert.equal(await page.locator('.wa-chat-launcher[data-agent="gamma"]').count(), 1);
+    // The × in a sidebar widget's top-right corner removes that widget only.
+    await page.locator('.wa-chat-launcher[data-agent="gamma"] .wa-launcher-corner.tr').evaluate((button) => button.click());
+    await page.waitForSelector('.wa-chat-launcher[data-agent="gamma"]', { state: 'detached' });
+    assert.equal(await page.locator('.wa-chat-launcher[data-agent="alpha"]').count(), 1);
 
     assert.deepEqual(errors, []);
     await context.close();

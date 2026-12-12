@@ -401,11 +401,18 @@ async fn settings(app: &App, id: &str) -> std::result::Result<Value, ApiError> {
         .await?
         .unwrap_or_else(|| json!({"revision":0,"config":{"enabled":false,"guest_access":false,"allowed_origins":[]}})))
 }
+/// Whether `origin` is the app's own site, which every agent's widget serves without listing it.
+fn is_app_origin(origin: &str, public: &str) -> bool {
+    !origin.is_empty() && origin == public.trim_end_matches('/')
+}
 async fn allowed(app: &App, id: &str, origin: &str) -> std::result::Result<Value, ApiError> {
     if !origin_valid(origin) {
         return Err(denied());
     }
     let value = settings(app, id).await?;
+    if is_app_origin(origin, &webagent_webapp::pages::public_origin()) {
+        return Ok(value);
+    }
     if value["config"]["enabled"] != true
         || !value["config"]["allowed_origins"]
             .as_array()
@@ -1431,6 +1438,17 @@ pub(crate) async fn bearer(app: &App, request: &mut Request) -> std::result::Res
 mod tests {
     use super::*;
     use crate::api::router;
+
+    #[test]
+    fn only_the_apps_own_origin_skips_the_widget_allow_list() {
+        let public = "https://dev.webagent.live";
+        assert!(is_app_origin("https://dev.webagent.live", public));
+        assert!(is_app_origin("https://dev.webagent.live", "https://dev.webagent.live/"));
+        assert!(!is_app_origin("https://evil.example", public));
+        assert!(!is_app_origin("https://dev.webagent.live.evil.example", public));
+        assert!(!is_app_origin("http://dev.webagent.live", public));
+        assert!(!is_app_origin("", ""));
+    }
     /// The headers a browser sends from the widget page: its own origin, first party.
     pub(super) fn widget_page() -> HeaderMap {
         let mut headers = HeaderMap::new();
