@@ -3,82 +3,432 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>WebAgent — your own team of AI agents</title>
-<meta name="theme-color" content="#000000">
+<title>WebAgent — a front desk for your website</title>
+<meta name="theme-color" content="#e6f2ff">
 <link rel="icon" href="/web/favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="/web/manifest.webmanifest">
 <link rel="stylesheet" href="/web/vendor/fonts/fonts.css">
-<link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css">
 <link rel="stylesheet" href="/web/landing/landing.css">
 </head>
-<body class="landing">
-<!-- Public landing page served at /; the app lives at /app. Plain HTML and CSS so
-     crawlers read every section. Only advertise features that are ready in v3. -->
-<div class="landing-bg" aria-hidden="true"></div>
+<body>
+<!-- Public landing page served at /; the app lives at /app. Demo chats and the
+     early-access form are scripted previews and send nothing. -->
 
-<header class="landing-topbar">
-  <a class="landing-brand" href="/"><span class="landing-mark" aria-hidden="true">W</span><span>web<b>Agent</b></span></a>
-  <nav class="landing-nav" aria-label="Primary">
-    <a href="#features">Features</a>
-    <a href="#how-it-works">How it works</a>
-    <a class="btn" href="/app">Sign in</a>
-  </nav>
+<header class="nav band">
+  <div class="wrap">
+    <a class="logo" href="#" data-top aria-label="WebAgent, back to the top">WebAgent</a>
+    <nav aria-label="Main">
+      <a href="#demos">Demos</a>
+      <a href="#safety">Safety</a>
+      <a href="#pricing">Pricing</a>
+      <a href="#faq">FAQ</a>
+      <a href="#start" class="cta"><span class="d">Get early access</span><span class="m">Join</span></a>
+    </nav>
+  </div>
 </header>
+<div class="rail" id="rail" role="group" aria-label="Page scroll rail"><span class="tr" aria-hidden="true"></span><span class="fl" aria-hidden="true"></span><button type="button" class="th" role="slider" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Page position. Arrow keys jump between sections"></button><span class="tp" aria-hidden="true"></span></div>
 
-<main>
-  <section class="hero">
-    <span class="eyebrow">Your AI workspace, shaped around you</span>
-    <h1>Turn an idea into an agent that can <em>do the work.</em></h1>
-    <p>WebAgent gives you a private, tool-using AI agent and a live interface for its work. Describe what you need, choose what it can do, and refine it as you go.</p>
-    <div class="actions">
-      <a class="btn btn-primary btn-lg" href="/app">Open WebAgent <span aria-hidden="true">→</span></a>
-      <a class="btn btn-lg" href="#how-it-works">See how it works</a>
+<section class="hero band">
+  <div class="rings" aria-hidden="true"></div>
+  <div class="wrap">
+    <div>
+      <h1>A front desk for your website that can <em>actually</em> get things done.</h1>
+      <p class="lede">WebAgent is a chat agent for your site and your team. It books, sells, looks things up and answers questions with the tools you choose, and the permissions you set for every visitor, member and staff member.</p>
+      <div class="acts">
+        <a class="btn" href="#demos">Spin through the demos</a>
+        <a class="btn ghost" href="#start">Get early access</a>
+      </div>
     </div>
-  </section>
-
-  <section class="features" id="features" aria-labelledby="features-title">
-    <div class="section-head">
-      <span class="kicker">Product tour</span>
-      <h2 id="features-title">One workspace for agents that can act.</h2>
-      <p>WebAgent brings conversation, tools and automation into one system you control.</p>
+    <div class="pic" aria-label="A small business website with the WebAgent chat open, rescheduling a delivery">
+      <div class="win">
+        <div class="bar"><i></i><i></i><i></i><span class="url">petal-lane-flowers</span></div>
+        <div class="site">
+          <div class="hd"><b>Petal Lane Flowers</b><span><i></i><i></i><i></i></span></div>
+          <div class="ph"></div>
+          <div class="tx"><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+      </div>
+      <div class="wid">
+        <div class="h"><i></i>Petal Lane</div>
+        <div class="b">
+          <div class="u">Can I move Thursday's delivery to Friday?</div>
+          <div class="t"><svg class="i" viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg>orders.reschedule</div>
+          <div class="a">Done. Your bouquet now arrives Friday morning.</div>
+        </div>
+        <div class="c">Type a message</div>
+      </div>
+      <div class="chip c4"><span class="dot" style="background:#2fa36b"></span><b>Visitors</b> browse, ask, book</div>
+      <div class="chip c1"><span class="dot" style="background:#2f5bff"></span><b>Members</b> orders, changes</div>
+      <div class="chip c2"><span class="dot" style="background:#7a3b52"></span><b>Staff</b> customer records, stock</div>
+      <div class="chip c3"><span class="dot" style="background:#e39a00"></span><b>Refund over $50</b> waits for a manager</div>
     </div>
-    <article class="feature">
-      <div><span class="kicker">01 / Conversational agents</span><h3>Chat with agents that actually do the work</h3><p>Agents search the web, work with your files, create and read images, and complete multi-step tasks while every tool call stays visible.</p></div>
-      <img src="/web/landing/img/chat.webp" alt="WebAgent chat with visible tool calls" width="1600" height="1000" loading="lazy">
-    </article>
-    <article class="feature is-right">
-      <div><span class="kicker">02 / Automations</span><h3>Set it once. It runs itself.</h3><p>Schedule tasks, react to events and have results delivered back to your conversations.</p></div>
-      <img src="/web/landing/img/automations.webp" alt="WebAgent automations list" width="1600" height="1000" loading="lazy">
-    </article>
-  </section>
+  </div>
+  <a class="hint" href="#demos">
+    <svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15.5" fill="none" stroke="#2f5bff" stroke-opacity=".35" stroke-width="1.5"/><path d="M11 15l6 6 6-6" fill="none" stroke="#2f5bff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    Scroll to turn the wheel
+  </a>
+</section>
 
-  <section class="how" id="how-it-works" aria-labelledby="how-title">
-    <div class="section-head">
-      <span class="kicker">How it works</span>
-      <h2 id="how-title">From idea to working agent in three steps.</h2>
+<section class="intro band">
+  <div class="wrap">
+    <h2>One harness. Every business gets its own.</h2>
+    <div>
+      <p>Each stop on the wheel is a different small business: its widget styled to match, its own tools around it, and a chat that shows itself off when you land. Switch who you're signed in as to see what changes, or tap in anytime to take over.</p>
+      <small>Sample businesses and conversations. Replies are scripted for this preview.</small>
     </div>
-    <ol class="steps">
-      <li><span class="kicker">01</span><h3>Describe what you need</h3><p>Tell WebAgent in plain language what the agent should do: a research assistant, a dashboard, a recurring report.</p></li>
-      <li><span class="kicker">02</span><h3>Choose its abilities</h3><p>Turn on the tools it can use, from web access and files to a live browser and automations.</p></li>
-      <li><span class="kicker">03</span><h3>Refine it in chat</h3><p>Work with the agent, review its instructions and adjust its workspace as the work evolves.</p></li>
-    </ol>
-  </section>
+  </div>
+</section>
 
-  <section class="cta-band" aria-labelledby="cta-title">
-    <h2 id="cta-title">Ready to make WebAgent yours?</h2>
-    <p>Open the app and start with the default agent. You can create more agents any time.</p>
-    <a class="btn btn-primary btn-lg" href="/app">Open WebAgent <span aria-hidden="true">→</span></a>
-  </section>
-</main>
+<section class="wheel" id="demos" aria-label="Business demos">
+  <div class="stage" id="stage">
 
-<footer class="landing-footer">
-  <a class="landing-brand" href="/"><span class="landing-mark" aria-hidden="true">W</span><span>web<b>Agent</b></span></a>
-  <nav aria-label="Footer">
-    <a href="#features">Features</a>
-    <a href="#how-it-works">How it works</a>
-    <a href="/app">Open WebAgent</a>
-  </nav>
-  <small>© 2026 WebAgent</small>
+    <!-- musician -->
+    <section class="slide s-music" data-name="Musician" aria-label="Musician demo: Juniper Hale">
+      <svg class="staff" viewBox="0 0 1200 800" preserveAspectRatio="none" aria-hidden="true"><g fill="none" stroke="#27235f" stroke-width="1.2"><path d="M-20 120 C 300 60, 700 220, 1220 100"/><path d="M-20 138 C 300 78, 700 238, 1220 118"/><path d="M-20 156 C 300 96, 700 256, 1220 136"/><path d="M-20 174 C 300 114, 700 274, 1220 154"/><path d="M-20 192 C 300 132, 700 292, 1220 172"/><path d="M-20 650 C 400 760, 800 560, 1220 690"/><path d="M-20 668 C 400 778, 800 578, 1220 708"/><path d="M-20 686 C 400 796, 800 596, 1220 726"/><path d="M-20 704 C 400 814, 800 614, 1220 744"/><path d="M-20 722 C 400 832, 800 632, 1220 762"/></g><g fill="#27235f"><ellipse cx="180" cy="128" rx="9" ry="7"/><ellipse cx="260" cy="110" rx="9" ry="7"/><ellipse cx="1000" cy="148" rx="9" ry="7"/><ellipse cx="300" cy="712" rx="9" ry="7"/></g></svg>
+      <div class="sl">
+        <div class="top">
+          <div class="idt"><span class="mk">jh</span><div><b>Juniper Hale</b><small>Cellist and teacher</small></div></div>
+          <div class="tr"><span class="tag">Widget on her website</span><div class="who"><span>Try it as</span><div class="seg" role="group" aria-label="Try the chat as"></div></div></div>
+        </div>
+        <div class="chat" data-bot="music">
+          <div class="ch-h"><span class="av">jh</span><div><b>Juniper's assistant</b><small></small></div></div>
+          <div class="log" aria-live="polite"></div>
+          <div class="chips"></div>
+          <form class="comp"><input id="in-music" aria-label="Message Juniper's assistant" placeholder="Ask about lessons or shows" autocomplete="off"><button aria-label="Send"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button></form>
+        </div>
+        <div class="sides">
+          <div class="l">
+            <div class="card">
+              <h3><i data-i="cal"></i>Book a lesson</h3>
+              <div class="slots">
+                <button type="button" data-say="Book Tue 4:00 pm">Tue<span>4:00 pm</span></button>
+                <button type="button" data-say="Book Thu 5:30 pm">Thu<span>5:30 pm</span></button>
+                <button type="button" data-say="Book Sat 10:00 am">Sat<span>10:00 am</span></button>
+              </div>
+            </div>
+            <div class="card">
+              <h3><i data-i="mic"></i>Interviews and press</h3>
+              <p>Requests are collected, then wait for Juniper's own yes. Nothing gets booked on her behalf.</p>
+              <button type="button" class="try" data-say="Request an interview">Send a request<i data-i="arrow"></i></button>
+            </div>
+            <div class="card">
+              <h3><i data-i="note"></i>Upcoming shows</h3>
+              <ul><li>Sat, Jan 9 · Riverside Hall</li><li>Sun, Jan 24 · The Greenhouse</li></ul>
+              <button type="button" class="try" data-say="When is the next show?">Ask about shows<i data-i="arrow"></i></button>
+            </div>
+          </div>
+          <div class="r">
+            <div class="card note" data-for="student" data-lab="Students">
+              <h3><i data-i="note"></i>Lesson notes</h3>
+              <p>"Keep the wrist loose on the string crossings in bar 12."</p>
+              <button type="button" class="try" data-say="See my lesson notes">Open my notes<i data-i="arrow"></i></button>
+            </div>
+            <div class="card" data-for="student" data-lab="Students">
+              <h3><i data-i="chart"></i>Practice log</h3>
+              <div class="plog" id="plog"></div>
+              <div><span>Mon</span><span>Today</span></div>
+              <button type="button" class="try" data-say="Log 30 minutes today">Log 30 minutes<i data-i="arrow"></i></button>
+            </div>
+            <div class="card" data-for="student" data-lab="Students">
+              <h3><i data-i="clock"></i>Reschedule</h3>
+              <p>Students move their own lessons, up to 24 hours ahead.</p>
+              <button type="button" class="try" data-say="Move Thursday's lesson">Move a lesson<i data-i="arrow"></i></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- restaurant -->
+    <section class="slide s-resto" data-name="Restaurant" aria-label="Restaurant demo: Basil and Ember">
+      <div class="sl">
+        <div class="top">
+          <div class="idt"><span class="mk">B&amp;E</span><div><b>Basil &amp; Ember</b><small>Wood-fired kitchen</small></div></div>
+          <div class="tr"><span class="tag"><i></i>Open tonight, 5 to 10 pm</span><div class="who"><span>Try it as</span><div class="seg" role="group" aria-label="Try the chat as"></div></div></div>
+        </div>
+        <div class="chat" data-bot="resto">
+          <div class="ch-h"><b>Ask the host</b><small></small></div>
+          <div class="log" aria-live="polite"></div>
+          <div class="chips"></div>
+          <form class="comp"><input id="in-resto" aria-label="Message the host" placeholder="Table for two at 8?" autocomplete="off"><button aria-label="Send">Send</button></form>
+        </div>
+        <div class="sides">
+          <div class="l">
+            <div class="card menu">
+              <h3>Tonight</h3>
+              <ul id="menu"></ul>
+            </div>
+            <div class="card staff-t"><h3><i data-i="bag"></i>Guests can</h3><p>Book a table, ask about allergens, and order pickup. Parties of six or more wait for the manager's yes.</p><button type="button" class="try" data-say="Table for 4 at 7:30">Book a table<i data-i="arrow"></i></button></div>
+          </div>
+          <div class="r">
+            <div class="card floor" data-for="staff" data-lab="Staff">
+              <h3><i data-i="user"></i>Front of house</h3>
+              <div class="tables" id="tables"></div>
+              <div class="key"><span class="k1">Seated</span><span class="k2">Booked</span><span>Free</span></div>
+            </div>
+            <div class="card staff-t" data-for="staff" data-lab="Staff"><h3><i data-i="user"></i>Staff can also</h3><ul><li>Mark a dish sold out</li><li>Move or cancel a booking</li><li>Text the next party on the waitlist</li></ul><button type="button" class="try" data-say="Mark the burrata sold out">Mark the burrata sold out<i data-i="arrow"></i></button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- vet -->
+    <section class="slide s-vet" data-name="Vet clinic" aria-label="Veterinary clinic demo: Fernhill Animal Clinic">
+      <div class="sl">
+        <div class="top">
+          <div class="idt"><span class="mk"><svg class="i" viewBox="0 0 24 24"><circle cx="7" cy="9" r="2"/><circle cx="12" cy="6.5" r="2"/><circle cx="17" cy="9" r="2"/><path d="M8 17c0-3 2-5 4-5s4 2 4 5c0 1.7-1.5 2.5-4 2.5S8 18.7 8 17z"/></svg></span><div><b>Fernhill Animal Clinic</b><small>Dogs, cats and small pets</small></div></div>
+          <div class="tr"><div class="who"><span>Try it as</span><div class="seg" role="group" aria-label="Try the chat as"></div></div></div>
+        </div>
+        <div class="chat" data-bot="vet">
+          <div class="ch-h"><span class="av"><svg class="i" viewBox="0 0 24 24"><circle cx="7" cy="9" r="2"/><circle cx="12" cy="6.5" r="2"/><circle cx="17" cy="9" r="2"/><path d="M8 17c0-3 2-5 4-5s4 2 4 5c0 1.7-1.5 2.5-4 2.5S8 18.7 8 17z"/></svg></span><div><b>Fernhill front desk</b><small></small></div></div>
+          <div class="log" aria-live="polite"></div>
+          <div class="chips"></div>
+          <form class="comp"><button type="button" class="ph" aria-label="Add a photo"><svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="6" width="17" height="13" rx="3"/><circle cx="12" cy="12.5" r="3.2"/><path d="M9 6l1.5-2h3L15 6"/></svg>Photo</button><input id="in-vet" aria-label="Message the clinic" placeholder="Ask the clinic" autocomplete="off"><button class="go" aria-label="Send"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button></form>
+        </div>
+        <div class="sides">
+          <div class="l">
+            <div class="card"><h3><i data-i="shield"></i><span id="vet-can">What a visitor can do</span></h3><ul class="perm" id="vet-perm"></ul></div>
+          </div>
+          <div class="r" id="vet-side"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- tutoring -->
+    <section class="slide s-tutor" data-name="Tutoring" aria-label="Tutoring demo: Brightwater Tutoring">
+      <div class="dots" aria-hidden="true"></div>
+      <div class="sl">
+        <div class="top">
+          <div class="idt"><span class="mk">B</span><div><b>Brightwater Tutoring</b><small>Math, reading and test prep, grades 3 to 12</small></div></div>
+          <div class="tr"><span class="tag">For parents, students and tutors</span><div class="who"><span>Try it as</span><div class="seg" role="group" aria-label="Try the chat as"></div></div></div>
+        </div>
+        <div class="chat" data-bot="tutor">
+          <div class="ch-h"><span class="av">B</span><div><b>Brightwater helper</b><small></small></div></div>
+          <div class="log" aria-live="polite"></div>
+          <div class="chips"></div>
+          <form class="comp"><input id="in-tutor" aria-label="Message the Brightwater helper" placeholder="Ask about sessions" autocomplete="off"><button aria-label="Send"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button></form>
+        </div>
+        <div class="sides">
+          <div class="l">
+            <div class="card"><h3><i data-i="cal"></i>Free assessment</h3><p>Thirty minutes on video. A tutor finds the gaps, then we match your child with the right person.</p><button type="button" class="try" data-say="Book a free assessment">Book one<i data-i="arrow"></i></button></div>
+            <div class="card"><h3><i data-i="book"></i>Subjects</h3><div class="pills"><span>Math</span><span>Reading</span><span>Writing</span><span>Chemistry</span><span>SAT and ACT</span></div><button type="button" class="try" data-say="How much is it?">Ask about prices<i data-i="arrow"></i></button></div>
+          </div>
+          <div class="r">
+            <div class="card" data-for="student tutor" data-lab="Students"><h3><i data-i="spark"></i>Homework helper</h3><div class="eq">2/3 + 1/4 = ?</div><p>Hints only, as set by each student's tutor. It never just hands over the answer.</p><button type="button" class="try" data-say="Help with 2/3 + 1/4">Get a hint<i data-i="arrow"></i></button></div>
+            <div class="card" data-for="student tutor" data-lab="Students"><h3><i data-i="chart"></i>Progress</h3><div class="bars" id="tbars"></div></div>
+            <div class="card" data-for="tutor" data-lab="Tutors"><h3><i data-i="user"></i>Tutor tools</h3><ul><li>Post a session recap</li><li>Move a session</li><li>Notes to parents wait for your review</li></ul><button type="button" class="try" data-say="Post today's recap">Post a recap<i data-i="arrow"></i></button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- shop -->
+    <section class="slide s-shop" data-name="Local shop" aria-label="Local shop demo: Halftone Paper Co.">
+      <div class="sl">
+        <div class="top">
+          <div class="idt"><span class="mk">HP</span><div><b>Halftone Paper Co.</b><small>Stationery shop and web store</small></div></div>
+          <div class="tr"><span class="tag"><i></i>Live stock, shop and online</span><div class="who"><span>Try it as</span><div class="seg" role="group" aria-label="Try the chat as"></div></div></div>
+        </div>
+        <div class="chat" data-bot="shop">
+          <div class="ch-h"><span class="av">HP</span><div><b>Halftone help</b><small></small></div></div>
+          <div class="log" aria-live="polite"></div>
+          <div class="chips"></div>
+          <form class="comp"><input id="in-shop" aria-label="Message Halftone help" placeholder="Is it in stock?" autocomplete="off"><button aria-label="Send"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button></form>
+        </div>
+        <div class="sides">
+          <div class="l">
+            <div class="card"><h3><i data-i="box"></i>Live inventory</h3><div class="inv" id="inv"></div><button type="button" class="try" data-say="Do you have the sage notebook?">Ask about the notebook<i data-i="arrow"></i></button></div>
+          </div>
+          <div class="r">
+            <div class="card" data-for="staff" data-lab="Staff"><h3><i data-i="user"></i>Back office</h3><ul class="feed" id="feed"></ul><button type="button" class="try" data-say="Approve the refund">Approve the refund<i data-i="arrow"></i></button></div>
+            <div class="card"><h3><i data-i="chart"></i>Sold online today</h3><div class="bigq" id="sold">31</div><p>Every sale updates the counts the agent sees, so it never promises what's gone.</p></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- salon -->
+    <section class="slide s-salon" data-name="Hair salon" aria-label="Hair salon demo: Marlow Hair Studio, with live style controls">
+      <svg class="waves" viewBox="0 0 1200 800" preserveAspectRatio="none" aria-hidden="true"><g fill="none" stroke="#13302a" stroke-width="1.3" stroke-opacity=".16"><path d="M-20 660 C 180 520, 360 760, 600 610 S 1000 430, 1220 560"/><path d="M-20 680 C 180 540, 360 780, 600 630 S 1000 450, 1220 580"/><path d="M-20 700 C 180 560, 360 800, 600 650 S 1000 470, 1220 600"/><path d="M-20 720 C 180 580, 360 820, 600 670 S 1000 490, 1220 620"/><path d="M-20 90 C 240 200, 420 -10, 700 110 S 1060 190, 1220 60"/><path d="M-20 110 C 240 220, 420 10, 700 130 S 1060 210, 1220 80"/><path d="M-20 130 C 240 240, 420 30, 700 150 S 1060 230, 1220 100"/></g></svg>
+      <div class="sl">
+        <div class="top">
+          <div class="idt"><span class="mk">M</span><div><b>Marlow Hair Studio</b><small>Cuts, color and curls</small></div></div>
+          <div class="tr"><span class="tag"><i></i>Restyle this widget live</span><div class="who"><span>Try it as</span><div class="seg" role="group" aria-label="Try the chat as"></div></div></div>
+        </div>
+        <div class="chat" data-bot="salon" data-shape="soft" data-comp="pill" data-size="regular" data-w="light">
+          <div class="ch-h"><span class="av">M</span><div><b>Marlow front desk</b><small></small></div></div>
+          <div class="log" aria-live="polite"></div>
+          <div class="chips"></div>
+          <form class="comp"><input id="in-salon" aria-label="Message the Marlow front desk" placeholder="Ask about a cut or color" autocomplete="off"><button aria-label="Send"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg><span>Send</span></button></form>
+        </div>
+        <div class="sides">
+          <div class="l">
+            <div class="card ctl"><h3><i data-i="spark"></i>Try a look</h3><div class="presets" id="presets"></div></div>
+            <div class="card ctl"><h3><i data-i="palette"></i>Color and type</h3>
+              <div class="cr"><span>Accent</span><div class="sws" id="sws"></div></div>
+              <div class="cr"><span>Font</span><div class="og" data-k="font"></div></div>
+            </div>
+          </div>
+          <div class="r">
+            <div class="card ctl"><h3><i data-i="sliders"></i>Shape and size</h3>
+              <div class="cr"><span>Bubbles</span><div class="og" data-k="shape"></div></div>
+              <div class="cr"><span>Message box</span><div class="og" data-k="comp"></div></div>
+              <div class="cr"><span>Text size</span><div class="og" data-k="size"></div></div>
+              <div class="cr"><span>Widget</span><div class="og" data-k="w"></div></div>
+            </div>
+            <div class="card" data-for="client" data-lab="Clients"><h3><i data-i="cut"></i>Your usual</h3><p>Cut and gloss with Priya, every 8 weeks. Last visit Oct 24.</p><button type="button" class="try" data-say="Rebook my usual">Rebook it<i data-i="arrow"></i></button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- admin -->
+    <section class="slide s-admin" data-name="Admin" aria-label="Admin demo: what a manager configures">
+      <div class="grid" aria-hidden="true"></div>
+      <div class="sl">
+        <div class="top">
+          <div class="idt"><span class="mk"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/></svg></span><div><b>Manager console</b><small>Change a switch, then try the preview</small></div></div>
+          <div class="tr"><div class="who"><span>Preview as</span><div class="seg" role="group" aria-label="Preview the chat as"></div></div></div>
+        </div>
+        <div class="chat" data-bot="admin">
+          <div class="ch-h"><span class="av"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/></svg></span><div><b>Live preview</b><small></small></div></div>
+          <div class="log" aria-live="polite"></div>
+          <div class="chips"></div>
+          <form class="comp"><input id="in-admin" aria-label="Message the preview agent" placeholder="Try a request" autocomplete="off"><button aria-label="Send"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button></form>
+        </div>
+        <div class="sides">
+          <div class="l">
+            <div class="card"><h3><i data-i="user"></i>Who gets which tools</h3>
+              <table class="mx"><thead><tr><th>Tool</th><th>Visitor</th><th>Member</th><th>Staff</th></tr></thead><tbody id="mx"></tbody></table>
+            </div>
+          </div>
+          <div class="r">
+            <div class="card"><h3><i data-i="shield"></i>Approval gates</h3>
+              <label class="gate" for="g-refund"><span>Refunds wait for a manager</span><input class="tg" type="checkbox" id="g-refund" checked></label>
+              <label class="gate" for="g-book"><span>Bookings confirm on their own</span><input class="tg" type="checkbox" id="g-book" checked></label>
+              <label class="gate" for="g-mask"><span>Hide phone numbers in chat</span><input class="tg" type="checkbox" id="g-mask" checked></label>
+            </div>
+            <div class="card"><h3><i data-i="clock"></i>Activity log</h3><div class="audit" id="audit"></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="dial" id="dial" aria-label="Jump to a demo"></div>
+  </div>
+</section>
+
+<section class="safe band" id="safety">
+  <div class="wrap">
+    <div class="sf-hd">
+      <h2>Helpful by default. <em>Careful</em> by design.</h2>
+      <p>Every request goes through the same checks: who is asking, which tools their role allows, and whether the step needs a person's yes. Pick a request to watch it go through.</p>
+    </div>
+    <div class="sf">
+      <div class="sf-q" role="tablist" aria-label="Example requests" id="sf-q"></div>
+      <div class="sf-flow" role="tabpanel" id="sf-flow" aria-live="polite"></div>
+    </div>
+    <ul class="pl">
+      <li><span class="ic"><i data-i="lock"></i></span><b>Least access first</b><span>Visitors start with a few safe tools. You decide who gets more.</span></li>
+      <li><span class="ic"><i data-i="clock"></i></span><b>A yes before money moves</b><span>Refunds, orders and anything over your limit wait for approval.</span></li>
+      <li><span class="ic"><i data-i="user"></i></span><b>Private details stay hidden</b><span>Phone numbers and addresses can be masked in chat.</span></li>
+      <li><span class="ic"><i data-i="chart"></i></span><b>Every action logged</b><span>See who asked, which tool ran, and what happened.</span></li>
+      <li><span class="ic"><i data-i="shield"></i></span><b>Messages aren't commands</b><span>Text typed into the chat can't change the rules you set.</span></li>
+    </ul>
+  </div>
+</section>
+
+
+
+<section class="steps band" id="setup">
+  <div class="wrap">
+    <h2>Your tools, your rules, your look.</h2>
+    <div class="row">
+      <div class="st"><div class="ic"><i data-i="box"></i></div><h3>Connect what you use</h3><p>Bookings, a web store, a CRM, a schedule. The agent works inside the browser-based software you already run.</p></div>
+      <div class="st"><div class="ic"><i data-i="shield"></i></div><h3>Decide who gets what</h3><p>Visitors get a few safe tools. Members, students and staff sign in for more. Anything sensitive can wait for a manager's yes.</p></div>
+      <div class="st"><div class="ic"><i data-i="bag"></i></div><h3>Make it yours</h3><p>Colors, fonts, bubbles, the message box, the size. Match your website, then drop the widget in.</p><a class="more" href="#demos" data-go="5">Try it on the salon demo</a></div>
+    </div>
+  </div>
+</section>
+
+<section class="price band" id="pricing">
+  <div class="wrap">
+    <div class="pr-hd">
+      <h2>Plans that grow with you.</h2>
+      <div class="bill" role="group" aria-label="Billing period"><button type="button" data-b="m" aria-pressed="true">Monthly</button><button type="button" data-b="y" aria-pressed="false">Yearly <em>2 months free</em></button></div>
+    </div>
+    <p class="ex">Example prices for this preview. Final pricing isn't set yet.</p>
+    <div class="est">
+      <label for="conv">About how many chats a month?</label>
+      <input type="range" id="conv" min="0" max="4" step="1" value="1">
+      <output id="conv-o" for="conv">1,000 chats</output>
+      <span id="conv-r">Business fits best</span>
+    </div>
+    <div class="plans">
+      <article class="plan">
+        <span class="fitb">Fits your chats</span>
+        <h3>Starter</h3>
+        <p class="for">One website, with visitor questions and bookings.</p>
+        <div class="amt"><b data-m="29" data-y="24">$29</b><span>/ month</span></div>
+        <p class="bl">Billed monthly</p>
+        <ul><li><i data-i="check"></i>500 chats a month</li><li><i data-i="check"></i>Visitor tools: questions, hours, bookings</li><li><i data-i="check"></i>Styled to match your site</li><li><i data-i="check"></i>Activity log</li></ul>
+        <a class="btn ghost" href="#start">Join early access</a>
+      </article>
+      <article class="plan pop">
+        <span class="fitb">Fits your chats</span>
+        <h3>Business <span class="popb">Most popular</span></h3>
+        <p class="for">Sign-in roles, approvals, and your own software.</p>
+        <div class="amt"><b data-m="79" data-y="66">$79</b><span>/ month</span></div>
+        <p class="bl">Billed monthly</p>
+        <ul><li><i data-i="check"></i>3,000 chats a month</li><li><i data-i="check"></i>Roles for members, students or staff</li><li><i data-i="check"></i>Approval gates for refunds and messages</li><li><i data-i="check"></i>Works inside your booking, store or CRM</li><li><i data-i="check"></i>Everything in Starter</li></ul>
+        <a class="btn" href="#start">Join early access</a>
+      </article>
+      <article class="plan">
+        <span class="fitb">Fits your chats</span>
+        <h3>Team</h3>
+        <p class="for">Several locations, deeper staff tools, more control.</p>
+        <div class="amt"><b data-m="199" data-y="166">$199</b><span>/ month</span></div>
+        <p class="bl">Billed monthly</p>
+        <ul><li><i data-i="check"></i>10,000 chats a month</li><li><i data-i="check"></i>Several locations or brands</li><li><i data-i="check"></i>Custom roles and limits</li><li><i data-i="check"></i>Help setting it up</li><li><i data-i="check"></i>Everything in Business</li></ul>
+        <a class="btn ghost" href="#start">Join early access</a>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="faq band" id="faq">
+  <div class="wrap">
+    <div class="fq-hd">
+      <h2>Questions, answered.</h2>
+      <p>Still curious? Ask the chat on any of the demos above, or join early access and ask us.</p>
+    </div>
+    <div class="qa">
+      <details open><summary>Do I need to know how to code?<i aria-hidden="true"></i></summary><p>No. You pick the tools, decide who gets them, and style the widget from a settings page. Putting it on your site is one line you paste in, or we can do it with you.</p></details>
+      <details><summary>Which software does it work with?<i aria-hidden="true"></i></summary><p>The browser-based tools small businesses already run: booking calendars, web stores, customer lists and schedules. The agent only gets the actions you switch on.</p></details>
+      <details><summary>What can visitors do without signing in?<i aria-hidden="true"></i></summary><p>Only what you allow for visitors, usually answering questions, sharing hours and booking. Members, students or staff sign in to get more, and each role sees only its own tools.</p></details>
+      <details><summary>Can it spend money or send messages for me?<i aria-hidden="true"></i></summary><p>Only if you let it. Anything you mark, like refunds over a limit or messages to customers, waits for a person on your team to approve it first.</p></details>
+      <details><summary>What happens when it doesn't know an answer?<i aria-hidden="true"></i></summary><p>It says so instead of guessing, and offers to pass the question to your team so a person can follow up.</p></details>
+      <details><summary>Who can see my customers' details?<i aria-hidden="true"></i></summary><p>Only the roles you choose. Phone numbers and addresses can stay hidden in chat, and every lookup shows up in the activity log.</p></details>
+      <details><summary>Can it match my website?<i aria-hidden="true"></i></summary><p>Yes. Colors, fonts, bubble shapes, the message box and the size are all yours to set. <a href="#demos" data-go="5">Try it on the salon demo.</a></p></details>
+    </div>
+  </div>
+</section>
+
+
+
+<section class="joinb band" id="start"><div class="wrap">
+  <div class="join">
+    <div><h2>Put an agent on your front desk.</h2><p>We're opening WebAgent to a small group of businesses first.</p></div>
+    <form id="join"><input id="join-email" type="email" required placeholder="you@yourbusiness" aria-label="Your email"><button class="btn" type="submit">Get early access</button><p class="ok" id="join-ok" hidden>Thanks! This is a preview page, so nothing was sent yet.</p></form>
+  </div>
+</div></section>
+
+<footer class="foot band">
+  <div class="wrap fr">
+    <nav aria-label="Account"><a href="/app">Sign in</a><a href="/app" class="cta">Proceed to app</a></nav>
+  </div>
 </footer>
+
+<script src="/web/landing/landing.js"></script>
 </body>
 </html>
