@@ -63,8 +63,9 @@ export function mountTranscriptAnchor({scroller,inner,header,composer,layer,getP
     scroller.scrollTop=run.from+(destination-run.from)*eased;
     if(run.overlay){
       const box=run.layer.getBoundingClientRect(),end=run.slot.getBoundingClientRect();
-      const at=(from,to)=>from+(to-from)*eased;
-      run.ghost.style.transform=`translate(${at(run.startRect.left,end.left)-box.left}px,${at(run.startRect.top,end.top)-box.top}px)`;
+      const y=run.startRect.top+(end.top-run.startRect.top)*eased;
+      // Keep the bubble's final horizontal position and size; only lift it up from the composer.
+      run.ghost.style.transform=`translate(${end.left-box.left}px,${y-box.top}px)`;
       run.ghost.style.width=`${end.width}px`;
     }else if(run.bubble)run.bubble.style.opacity=String(eased);
     if(progress>=1){finishFlight(row);return;}
