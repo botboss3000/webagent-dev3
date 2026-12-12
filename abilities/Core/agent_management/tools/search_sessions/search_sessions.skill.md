@@ -6,6 +6,7 @@
 - Words match by stem and common irregular forms (garden finds gardening, ran finds run); add related words to the same query (feline cat kitten) since any word counts.
 - Nearby matches merge into one excerpt.
 - Each result names its session and turn; open more with read_session from/to around that turn.
+- `session_id` limits the search to one session in scope; `role` (`user` or `agent`) to messages by that side, for example `role: "user"` to find what the user asked.
 
 Searches the user and agent messages of the sessions in scope (the same sessions
 list_sessions shows; not this conversation, which search_this_session covers).

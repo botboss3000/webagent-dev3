@@ -27,7 +27,19 @@ pub(super) async fn run(host: &dyn NativeHost, sid: &str, q: &Args) -> Result<Va
     if let Some(limit) = q.limit {
         limits.total = limit.clamp(1, limits.total);
     }
-    let (sessions, owned) = reachable(host, sid).await?;
+    // Optional filters: who wrote the message, and one session the caller can already reach.
+    let wanted = match q.role.as_deref() {
+        None => None,
+        Some(role @ ("user" | "agent")) => Some(role),
+        Some(_) => return Err(anyhow!("role must be user or agent")),
+    };
+    let (mut sessions, owned) = reachable(host, sid).await?;
+    if let Some(only) = q.session_id.as_deref() {
+        sessions.retain(|session| session["session_id"].as_str() == Some(only));
+        if sessions.is_empty() {
+            return Err(anyhow!("session_id is not a session in scope"));
+        }
+    }
     let mut texts: Vec<(usize, usize, &'static str, String)> = Vec::new();
     let mut scanned = 0usize;
     let mut searched = 0usize;
@@ -48,6 +60,9 @@ pub(super) async fn run(host: &dyn NativeHost, sid: &str, q: &Args) -> Result<Va
                 Some("agent") => "agent",
                 _ => continue,
             };
+            if wanted.is_some_and(|wanted| wanted != role) {
+                continue;
+            }
             if let (Some(number), Some(text)) = (turn["turn"].as_u64(), turn["text"].as_str()) {
                 texts.push((index, number as usize, role, text.to_owned()));
             }

@@ -78,6 +78,7 @@ struct Args {
     cursor: Option<usize>,
     limit: Option<usize>,
     query: Option<String>,
+    role: Option<String>,
     prompt: Option<String>,
     purpose: Option<String>,
     name: Option<String>,

@@ -55,6 +55,40 @@ fn turns_pair_tool_results_and_clip_items() {
 }
 
 #[test]
+fn messages_view_keeps_only_user_and_agent_turns_with_their_numbers() {
+    let items = vec![
+        (
+            1,
+            "r".into(),
+            json!({"type":"message","role":"user","content":"what did I ask"}),
+        ),
+        (
+            2,
+            "r".into(),
+            json!({"type":"function_call","call_id":"c","name":"file_read","arguments":"{}"}),
+        ),
+        (
+            3,
+            "r".into(),
+            json!({"type":"function_call_output","call_id":"c","output":"done"}),
+        ),
+        (
+            4,
+            "r".into(),
+            json!({"type":"message","role":"assistant","content":[{"text":"answer"}]}),
+        ),
+    ];
+    let all = turns(&items, 4000);
+    let args: Args = serde_json::from_value(json!({})).unwrap();
+    let (messages, first, to) = read_session::window(&all, &args, true).unwrap();
+    let numbers: Vec<_> = messages.iter().map(|t| t["turn"].clone()).collect();
+    assert_eq!(numbers, vec![json!(1), json!(3)]);
+    assert_eq!((first, to), (1, 3));
+    let (every, _, _) = read_session::window(&all, &args, false).unwrap();
+    assert_eq!(every.len(), 3);
+}
+
+#[test]
 fn relation_names_spawns_and_started_sessions() {
     assert_eq!(
         relation("p", &json!({"parent_session_id":"p"})),

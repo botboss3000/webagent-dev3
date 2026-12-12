@@ -22,6 +22,17 @@
         "type": "integer",
         "minimum": 1,
         "maximum": 20
+      },
+      "session_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "role": {
+        "type": "string",
+        "enum": [
+          "user",
+          "agent"
+        ]
       }
     },
     "required": [
