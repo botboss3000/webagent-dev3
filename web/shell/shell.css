@@ -541,6 +541,12 @@ body.chat-hidden #chat-divider {
   body.chat-route {
     background-color: #000000;
   }
+
+  /* Clip to the card's rounded corners so header buttons and scrolled messages never cover
+     them; the page fills the screen, so nothing inside is meant to draw beyond it. */
+  body.chat-route .chat-page {
+    overflow: hidden;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
