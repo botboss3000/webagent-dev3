@@ -43,15 +43,18 @@ an outline even with no `border` (0 draws none); `border_style` is solid (defaul
 dotted or double. `margin_px` (one number or four, top/right/bottom/left) is the gap to the
 element's container; the shared resolver sets it and clears only a margin it set.
 
-**The chat panel as a card.** The app's `chat-shell.json` gives the `desktop` and `mobile`
-profiles a frame surface with a white fill in light mode (`elev` in dark mode, since the chat's
-colours are made for a dark page there) and 16 px corners. The desktop column is inset
-`[8, 8, 8, 0]` from the window (the divider is its left gap) with a hairline outline; the phone
-chat page is full width with no inset, so only its rounded corners show what is behind it: black
-(`body.chat-route` in `web/shell/shell.css`), the installed app's system-bar colour
-(`theme_color` in `web/manifest.webmanifest`), in both themes. The
-widget profile keeps the plain frame: the widget window draws its own edge. An agent changes
-these on the Chat configurator's frame rows (radius, margin, border, colour, width, style).
+**The chat panel as a card.** `chat-shell.json`'s frame has two blocks. `surface` paints the
+card, which is the mount's `.chat-surface` (fill, corners, outline, `margin_px`), so desktop, phone
+and widget share one geometry. `surround` paints the mount round the card: `background` is what
+shows past the card's margin and corners, and `clip` cuts the card's content to its corners
+(`paintFrame` in `web/components/appearance/appearance.js`; CSS in `web/chat/chat.css`). The app's
+values: desktop has a white (light) or `elev` (dark) card with 16 px corners, a hairline outline,
+`margin_px` `[8, 8, 8, 0]` (the divider is its left gap) and the page as its surround; the phone
+card is full width with 16 px corners, a black surround (the installed app's system bars,
+`theme_color` in `web/manifest.webmanifest`) and `clip: true`; the widget keeps the plain frame
+and no surround, so the widget window shows through. Agents override any of these per layout
+(Chat configurator frame rows; overlay keys `frame.<layer>.surface.*` and
+`frame.<layer>.surround.background` / `.clip`).
 
 ## Colour is the component's, a style is structure
 

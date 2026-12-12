@@ -1467,6 +1467,62 @@
       "bounds": "validator"
     },
     {
+      "id": "web.frame.surround.background",
+      "description": "What shows round the chat panel card, past its margin and rounded corners: black system bars on a phone, the app page on a desktop, nothing in a widget.",
+      "type": "colour",
+      "pointer": "/components/frame/{layer}/surround/background",
+      "overlay_pointer": "/frame/{layer}/surround/background",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "black behind the chat corners",
+        "colour around the chat card"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "frame"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.frame.surround.clip",
+      "description": "Cut the chat's content to the card's rounded corners. On for phones.",
+      "type": "boolean",
+      "pointer": "/components/frame/{layer}/surround/clip",
+      "overlay_pointer": "/frame/{layer}/surround/clip",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "clip the chat to its corners",
+        "stop messages covering the rounded corners"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "frame"
+      ],
+      "bounds": "validator"
+    },
+    {
       "id": "web.widget.window_width",
       "description": "Width of the embedded website chat window in pixels.",
       "type": "integer",

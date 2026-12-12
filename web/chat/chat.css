@@ -124,3 +124,15 @@
 .v3-subagent-files img{width:112px;height:80px;object-fit:cover;object-position:top;border:1px solid var(--border);border-radius:var(--r-sm,8px);background:var(--bg-2,#111);cursor:zoom-in}
 @media (max-width:520px){.v3-subagent-files img{width:calc(50% - 3px);height:auto;aspect-ratio:4/3}}
 .v3-subagent-link{display:inline-block;margin:0 8px 6px;font-size:13px}
+
+/* The card inside a chat mount (chat-shell.json frame): with a margin it sizes from the mount
+   instead of its own 100% height, and a mount that clips (data-frame-clip, phones) cuts the
+   card's content to its rounded corners. */
+.chat-surface[data-surface-margin] {
+  height: auto;
+  align-self: stretch;
+}
+
+[data-frame-clip] > .chat-surface {
+  overflow: hidden;
+}

@@ -283,3 +283,18 @@ export async function paintSurface(element, surface, agentStyles) {
   const styles = { ...(await loadSharedStyles()), ...(agentStyles || {}) };
   return applySurface(element, resolveSurface(surface, styles));
 }
+
+/* Paints a chat mount's frame (chat-shell.json `surface` and `surround`). The card is the
+   mount's .chat-surface: it takes the surface (fill, corners, outline, margin), so every
+   layout shares one geometry. The mount itself is the surround: its background is what shows
+   round the card (black system bars on a phone, the app page on a desktop, none in a widget),
+   and `clip` cuts the card's content to its corners (on for phones). Before the chat is in
+   the mount only the surround paints. */
+export async function paintFrame(host, frame, agentStyles) {
+  const surround = frame?.surround || {};
+  host.style.backgroundColor = colour(surround.background) || '';
+  if (surround.clip === true) host.dataset.frameClip = '';
+  else delete host.dataset.frameClip;
+  const card = host.querySelector(':scope > .chat-surface');
+  if (card) await paintSurface(card, frame?.surface || { style: 'plain' }, agentStyles);
+}

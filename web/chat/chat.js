@@ -11,7 +11,7 @@ import { cachedFirstPage, refreshFirstPage } from './session/shelf-pages.js';
 import { api } from '../shell/api.js';
 import { isLive, setFlagCatalog } from './controls/session-dropdown/row.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../components/session-menu/session-menu.js';
-import { paintSurface } from '../components/appearance/appearance.js';
+import { paintFrame } from '../components/appearance/appearance.js';
 import { AGENT_FILES, SHARED_FILES, agentStylesOf, isLightTheme, loadChatConfig, refreshChatConfig } from '../components/chat-config/chat-config.js';
 import { lookAction } from './core/look-update.js';
 
@@ -266,10 +266,10 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   host.dataset.profile = profile;
   host.dataset.chatMount = identity;
   host.dataset.chatAgent = mountAgent;
-  // The frame paints from the shell's surface block (the agent's own look included); width caps
+  // The frame paints from the shell's surface and surround blocks (the agent's own look included); width caps
   // per profile (chat-shell.json widths): transcript column, header and composer.
   const config = await loadChatConfig('chat-shell.json', { agent: configAgent, profile });
-  await paintSurface(host, config.surface || { style: 'plain' }, agentStylesOf(config));
+  await paintFrame(host, config, agentStylesOf(config));
   applyChatTheme(host, config.theme);
   applyChatLook(host, config.appearance);
   if (!host._chatThemeObserver) {

@@ -111,6 +111,8 @@ fn valid_overlays_pass() {
         json!({"frame": {"desktop": {"surface": {"fill": {"light": "#ffffff", "dark": "elev"}, "radius_px": 16,
             "margin_px": [8, 8, 8, 0], "border_tone": {"light": "#121212", "dark": "#f5f5f5"},
             "border_width_px": 2, "border_style": "dashed"}}}}),
+        json!({"frame": {"mobile": {"surround": {"background": {"light": "#000000", "dark": "#101010"}, "clip": false}},
+            "widget": {"surround": {"background": "tint"}}}}),
         json!({"widget.window": {"common": {"window": {"background": {"light": "#fff", "dark": "#101828"},
             "radius": 16, "theme": "dark", "width": 480}}}}),
         json!({"widget.launcher": {"common": {"launcher": {"accent": "accent", "mode": "pill", "label": "Ask us",

@@ -766,8 +766,8 @@ async function mountChatColumn(config) {
   }
   const narrow = window.matchMedia('(max-width: 800px)').matches;
   // The panel frame paints from the same surface block as every other configured element.
-  const { paintSurface } = await import('../components/appearance/appearance.js');
-  await paintSurface(host, profile.surface || { style: 'plain' });
+  const { paintFrame } = await import('../components/appearance/appearance.js');
+  await paintFrame(host, profile);
   const { mountChat } = await import('../chat/chat.js');
   const agent = state.agents.find((entry) => entry.id === 'shared_default') || state.agents[0] || null;
   await mountChat(host, 'desktop', '', null, null,
