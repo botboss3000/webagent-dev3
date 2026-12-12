@@ -209,11 +209,12 @@
     "config/web/chat/chat-header.json": {
       "components": {
         "header": [
-          "controls"
+          "controls",
+          "rows"
         ]
       },
       "controls": "one block per header control (sidebar, session-title, more), each with its own surface",
-      "layout_not_overridable": "rows"
+      "rows": "the three rows of left, center and right cells; an agent's rows replace the base rows for that layer"
     },
     "config/web/chat/chat-shell.json": {
       "components": {
