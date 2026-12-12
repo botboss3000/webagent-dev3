@@ -107,7 +107,9 @@ fn context_layout(report: &Value) -> Value {
                 let kind = part["kind"].as_str().filter(|kind| KINDS.contains(kind))?;
                 let bytes = part["bytes"].as_u64()?;
                 let tail = part["tail"].as_bool().unwrap_or(false);
-                Some(json!({"kind":kind,"bytes":bytes,"tail":tail}))
+                // A summary block's count of fold blocks it stands for (B1-15 after a merge).
+                let blocks = part["blocks"].as_u64().unwrap_or(0);
+                Some(json!({"kind":kind,"bytes":bytes,"tail":tail,"blocks":blocks}))
             })
             .take(512)
             .collect()

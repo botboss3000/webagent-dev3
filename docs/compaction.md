@@ -16,7 +16,7 @@ compaction keeps everything before its newest rows byte-identical.
 | Tool definitions | Schemas of every tool the agent may use | Only a direct change (a major reorder); see **What the tool definitions depend on** in [context-assembly.md](context-assembly.md#placement-and-cache-behavior) |
 | Instructions | Base and prompt slots, skills not in the history, skill menu, Main Notes guidance and snapshot, task list snapshot | A merge or major reorder; a changed live source |
 | Skill rows S1, S2, ... | The `load_skill` exchanges a fold kept, just ahead of its block | Written once by their fold; unchanged until a merge or major reorder |
-| Summary blocks B1, B2, ... | One summary per fold | A merge rewrites the oldest ones into one |
+| Summary blocks B1, B2, ... | One summary per fold; a merged block is labelled by the range it replaces (B1-15, then B16) | A merge rewrites the oldest ones into one |
 | Trailing group K | One group after the newest block: the latest `set_execution_mode` result, one combined Main Notes change, one combined task list change | Each fold: its range starts with the previous K; the new block goes where K was and a recombined K follows it |
 | Verbatim tail | Recent turns word for word | Grows each call; a fold summarizes its older part |
 
@@ -24,7 +24,7 @@ Events that reshape the request:
 
 - **Fold**: summarizes history after the newest block (K included) into a new block,
   with that range's skills ahead of it and a new K after it.
-- **Merge**: once the blocks pass `merge_tokens`, the oldest blocks and their rows become
+- **Merge**: once the blocks pass the merge threshold, the oldest blocks and their rows become
   one block; their skills and notes go into the instructions.
 - **Major reorder**: after the cache is lost or the tool definitions change, every
   retained row moves into the instructions; summarizes only if over the trigger.
@@ -74,7 +74,7 @@ fold and resends (`context_limit_foldable`); if the compacted request still cann
 stops with a clear error.
 
 **Verbatim tail: a minimum every fold keeps.** `Config::tail()` is `tail_percent` of the
-ceiling (default 30%), held between `tail_floor_tokens` (default 8,000) and the cap
+ceiling (default 15%), held between `tail_floor_tokens` (default 8,000) and the cap
 `tail_tokens` (default 40,000). Every fold — `/compact`, Compact now with a note, the agent's
 task fold, fold by tasks, background summaries and the ceiling fold — cuts at the latest
 safe boundary (a user turn or a finished tool exchange) that keeps at least that much, so
@@ -95,7 +95,7 @@ Model page shows them as warnings while drafting:
 
 **Units: tokens on the Model page.** Every size an agent sets is in tokens: trigger,
 ceiling, output reservation, verbatim tail (percent of the ceiling, floor and cap),
-summary allowance, merge threshold, minimum fold, and four sizes stored in bytes at `SETTING_BYTES_PER_TOKEN` = 4
+summary allowance, merge threshold (percent of the ceiling and cap), minimum fold, and four sizes stored in bytes at `SETTING_BYTES_PER_TOKEN` = 4
 (`max_summary_tokens`, `summary_reserve_tokens`, `max_source_tokens`,
 `tool_result_preview_tokens`). Drafts with old `*_bytes` keys drop them. The app-wide
 `config/context/context-compaction.json` and its admin descriptors still use bytes for
@@ -113,7 +113,8 @@ message naming it.
 and `history_layout` (each block, the skill rows ahead of it, K after the newest, and the
 tail). `context_controls` holds the call's `trigger_tokens`, `tail_tokens` (the resolved tail),
 `tail_cap_tokens`, `tail_percent`, `tail_floor_tokens`,
-`ceiling_tokens` (fold point), `merge_tokens`, `min_fold_tokens`, `summary_tokens`,
+`ceiling_tokens` (fold point), `merge_tokens` (the resolved merge threshold), `merge_cap_tokens`,
+`merge_percent`, `min_fold_tokens`, `summary_tokens`,
 `summarizer`, `output_reserve_tokens`, `bytes_per_token`, and `context_tokens` (the model
 ceiling, else provider window, else 1,048,576), which the context ring and summary panel
 use as denominator. Only `GET /sessions/{id}/usage` returns the layout
@@ -228,8 +229,9 @@ request changes only from the old K onward, and the history holds one row per ki
 instead of one per fold. Skills rarely change, so they stay with their block.
 
 **Merge.** When an automatic compaction is due, the planner first checks for a merge: at
-least three blocks whose summaries together pass `merge_tokens` (default 50k), and a merge
-source within the summary source limit. The cut falls just after the third-newest block,
+least three blocks whose summaries together pass `Config::merge_threshold()` —
+`merge_percent` of the ceiling (default 15%), at most the cap `merge_tokens` (default
+50k) — and a merge source within the summary source limit. The cut falls just after the third-newest block,
 so the newest two keep their rows. Everything before the cut is summarized into one block
 (leaving out skill text, notes changes and mode results). The merged rows leave the
 history, so:
@@ -238,6 +240,11 @@ history, so:
   rebuilds the Main Notes and task list snapshots, keyed by `notes_basis`;
 - if they held the only `set_execution_mode` result, the server adds a fresh one at the
   end of the history.
+- the merged block starts, after its prefix, with `(Merges N summary blocks.)`, where N
+  adds up the fold blocks it replaces (an earlier merged block counts its own N; a
+  whole-session summary also counts its new history as one). `history_layout` reports N
+  as `blocks` on the block's segment, and the context panel labels it B1-N and numbers
+  the next block BN+1.
 
 **Skills through their tool results.** A loaded skill first reaches the model as its
 `load_skill` result (status `loaded`, with `text`). While that result is in the history,

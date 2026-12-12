@@ -104,7 +104,7 @@
     },
     {
       "id": "context.compaction.merge_tokens",
-      "description": "Total size, in tokens, of summary blocks above which the oldest blocks are merged into one checkpoint, keeping the newest two.",
+      "description": "Cap, in tokens, on the merge threshold: summary blocks together above 15% of the model's ceiling (or the agent's merge percentage), at most this, merge their oldest blocks into one, keeping the newest two.",
       "type": "integer",
       "pointer": "/merge_tokens",
       "layers": [

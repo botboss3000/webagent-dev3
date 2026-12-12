@@ -56,9 +56,14 @@ pub struct Config {
     /// ceiling. Absent or below the trigger means the trigger is the ceiling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ceiling_tokens: Option<usize>,
-    /// Summary blocks larger than this together merge their oldest blocks into one.
+    /// The merge threshold's cap; with the percentage below it sets
+    /// [`Config::merge_threshold`].
     #[serde(default = "default_merge_tokens")]
     pub merge_tokens: usize,
+    /// Summary blocks larger together than this percentage of the ceiling (at most
+    /// `merge_tokens`) merge their oldest blocks into one.
+    #[serde(default = "default_merge_percent")]
+    pub merge_percent: usize,
     /// A requested fold (the agent's task fold or `/compact`) that would summarize less
     /// than this is refused: it would save little and cost a model call.
     #[serde(default = "default_min_fold_tokens")]
@@ -100,9 +105,13 @@ pub enum Summarizer {
 fn default_merge_tokens() -> usize {
     50_000
 }
-/// Older policies keep 30% of the ceiling verbatim, within the floor and the cap.
+/// Older policies merge blocks past 15% of the ceiling, within the cap.
+fn default_merge_percent() -> usize {
+    15
+}
+/// Older policies keep 15% of the ceiling verbatim, within the floor and the cap.
 fn default_tail_percent() -> usize {
-    30
+    15
 }
 /// Older policies keep at least 8k tokens verbatim.
 fn default_tail_floor_tokens() -> usize {
@@ -172,6 +181,7 @@ impl Config {
                 .ceiling_tokens
                 .is_some_and(|tokens| tokens > 10_000_000)
             || !(1..=1_000_000).contains(&self.merge_tokens)
+            || !(1..=90).contains(&self.merge_percent)
             || !(1..=1_000_000).contains(&self.min_fold_tokens)
             || !(1..=90).contains(&self.tail_percent)
             || !(1..=1_000_000).contains(&self.tail_floor_tokens)
@@ -205,6 +215,11 @@ impl Config {
             self.tail_floor_tokens.min(self.tail_tokens),
             self.tail_tokens,
         )
+    }
+    /// Summary blocks together larger than this merge: `merge_percent` of the ceiling, at
+    /// most `merge_tokens`.
+    pub fn merge_threshold(&self) -> usize {
+        (self.ceiling() * self.merge_percent / 100).clamp(1, self.merge_tokens)
     }
     /// The same policy folding only at the ceiling; the main call assembles with it while
     /// a background summary runs from the trigger.
@@ -523,6 +538,21 @@ fn is_summary(item: &Value, config: &Config) -> bool {
         })
 }
 
+/// Start of the line a merged block carries after its prefix: "(Merges 15 summary blocks.)".
+const MERGED_MARKER: &str = "(Merges ";
+const MERGED_MARKER_END: &str = " summary blocks.)\n";
+
+/// How many fold blocks summary block `item` stands for: the count its merge recorded, else 1.
+pub fn covered_blocks(item: &Value, config: &Config) -> usize {
+    let text = item["content"].as_str().unwrap_or("");
+    text.strip_prefix(config.summary_prefix.as_str())
+        .and_then(|rest| rest.strip_prefix(MERGED_MARKER))
+        .and_then(|rest| rest.split_once(MERGED_MARKER_END))
+        .and_then(|(count, _)| count.parse().ok())
+        .filter(|&count| count > 1)
+        .unwrap_or(1)
+}
+
 /// Tool calls a fold keeps instead of summarizing: loaded skills (ahead of its new block),
 /// and Main Notes and task list changes and the execution mode (after it).
 fn is_retained_call(item: &Value) -> bool {
@@ -578,6 +608,13 @@ pub struct Segment {
     pub kind: String,
     pub bytes: usize,
     pub tail: bool,
+    /// For a summary block, the fold blocks it stands for (more than one after a merge).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub blocks: usize,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 /// Lay out `input` as segments: each summary block on its own, and the rows a fold kept ahead
@@ -602,7 +639,8 @@ pub fn history_layout(input: &[Value], sizes: &[usize], config: &Config) -> Vec<
         } else {
             ""
         };
-        let kind = if index < leading && is_summary(item, config) {
+        let summary = index < leading && is_summary(item, config);
+        let kind = if summary {
             "summary"
         } else {
             match name {
@@ -624,6 +662,11 @@ pub fn history_layout(input: &[Value], sizes: &[usize], config: &Config) -> Vec<
                 kind: kind.into(),
                 bytes,
                 tail,
+                blocks: if summary {
+                    covered_blocks(item, config)
+                } else {
+                    0
+                },
             }),
         }
     }
@@ -1187,13 +1230,13 @@ fn plan_measured(
         return Ok(None);
     }
     // Earlier summaries stay as separate blocks ahead of new history. Once together they
-    // outgrow `merge_tokens`, the oldest fold into one block first; the newest two stay.
+    // outgrow the merge threshold, the oldest fold into one block first; the newest two stay.
     let block_indices = summary_blocks(input, config);
     if let (false, [.., third_last, _, _]) = (force, block_indices.as_slice()) {
         // The newest two blocks and the rows kept ahead of them stay.
         let drop_until = third_last + 1;
         let block_bytes = block_indices.iter().map(|&i| sizes[i]).sum::<usize>();
-        if block_bytes > config.token_bytes(config.merge_tokens)
+        if block_bytes > config.token_bytes(config.merge_threshold())
             && config.summary_source(&input[..drop_until])?.len() <= config.max_source_bytes
         {
             let source = input[..drop_until].to_vec();
@@ -1419,10 +1462,23 @@ pub fn apply_summary(input: &[Value], plan: &Plan, summary: &str) -> Result<Vec<
     // Main Notes, task list) after it, then the rest of the tail verbatim for the loop to
     // save; a merge leaves skills and notes to the prompt.
     result.extend_from_slice(&input[..plan.first]);
-    let block = if plan.whole {
-        json!({"role":"user","content":format!("{prefix}{summary}\n\n{RECALL_POINTER}")})
+    // A block that replaces earlier blocks records how many fold blocks it stands for, so
+    // the context panel can label it B1-15 and number the next block B16.
+    let covered = input[plan.first..plan.drop_until]
+        .iter()
+        .filter(|item| is_summary(item, &plan.config))
+        .map(|item| covered_blocks(item, &plan.config))
+        .sum::<usize>()
+        + usize::from(plan.kind == PlanKind::Fold || plan.whole);
+    let marker = if covered > 1 {
+        format!("{MERGED_MARKER}{covered}{MERGED_MARKER_END}")
     } else {
-        json!({"role":"user","content":format!("{prefix}{summary}")})
+        String::new()
+    };
+    let block = if plan.whole {
+        json!({"role":"user","content":format!("{prefix}{marker}{summary}\n\n{RECALL_POINTER}")})
+    } else {
+        json!({"role":"user","content":format!("{prefix}{marker}{summary}")})
     };
     match plan.kind {
         PlanKind::Fold => {
@@ -2247,6 +2303,56 @@ mod tests {
         assert_eq!(&merged[1..], &input[1..]);
     }
 
+    /// A merged block records how many fold blocks it stands for, and a later merge adds
+    /// them up, so the panel can label it B1-15 and the next block B16.
+    #[test]
+    fn merged_blocks_count_the_blocks_they_replace() {
+        let mut config = requested_config();
+        config.merge_tokens = 1;
+        let block = |text: &str| {
+            turn(&format!(
+                "{}{text} {}",
+                config.summary_prefix,
+                "x".repeat(400)
+            ))
+        };
+        let mut input = vec![block("one"), block("two"), block("three"), block("four")];
+        input.push(turn("now"));
+        let plan = super::plan_rolling(&input, 400, &config).unwrap().unwrap();
+        assert_eq!((plan.kind, plan.drop_until), (super::PlanKind::Merge, 2));
+        let merged = super::apply_summary(&input, &plan, "one and two").unwrap();
+        assert_eq!(super::covered_blocks(&merged[0], &config), 2);
+        assert_eq!(super::covered_blocks(&merged[1], &config), 1);
+        // The next merge covers the merged block (2) and block three.
+        let mut more = merged.clone();
+        more.insert(3, block("five"));
+        let plan = super::plan_rolling(&more, 400, &config).unwrap().unwrap();
+        let again = super::apply_summary(&more, &plan, "one to three").unwrap();
+        assert!(again[0]["content"].as_str().unwrap().starts_with(&format!(
+            "{}(Merges 3 summary blocks.)\n",
+            config.summary_prefix
+        )));
+        let sizes = vec![10; again.len()];
+        let counts: Vec<_> = super::history_layout(&again, &sizes, &config)
+            .iter()
+            .map(|segment| segment.blocks)
+            .collect();
+        assert_eq!(counts, [3, 1, 1, 0]);
+    }
+
+    /// The merge threshold is a share of the ceiling, capped by `merge_tokens`.
+    #[test]
+    fn merge_threshold_is_a_share_of_the_ceiling_under_the_cap() {
+        let mut config = requested_config();
+        config.trigger_tokens = 100_000;
+        config.ceiling_tokens = Some(200_000);
+        config.merge_percent = 15;
+        config.merge_tokens = 50_000;
+        assert_eq!(config.merge_threshold(), 30_000);
+        config.ceiling_tokens = Some(800_000);
+        assert_eq!(config.merge_threshold(), 50_000);
+    }
+
     /// `/compact` keeps at least the configured tail verbatim, rounded up to a whole turn,
     /// and folds what lies before it.
     #[test]
@@ -2278,12 +2384,12 @@ mod tests {
         config.tail_tokens = 40_000;
         config.tail_floor_tokens = 8_000;
         config.trigger_tokens = 100_000;
-        assert_eq!(config.tail(), 30_000);
+        assert_eq!(config.tail(), 15_000);
         config.ceiling_tokens = Some(400_000);
         assert_eq!(config.tail(), 40_000);
-        config.trigger_tokens = 48_000;
+        config.trigger_tokens = 80_000;
         config.ceiling_tokens = None;
-        assert_eq!(config.tail(), 14_400);
+        assert_eq!(config.tail(), 12_000);
         config.tail_percent = 5;
         assert_eq!(config.tail(), 8_000);
     }

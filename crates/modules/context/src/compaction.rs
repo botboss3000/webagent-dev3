@@ -33,9 +33,11 @@ pub struct AgentThresholds {
     pub max_summary_bytes: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_reserve_bytes: Option<usize>,
-    /// Absent keeps the app's block-merge and requested-fold thresholds.
+    /// Absent keeps the app's block-merge cap, merge percentage and requested-fold threshold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_tokens: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_percent: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_fold_tokens: Option<usize>,
     /// Absent keeps the app's tool-result preview size.
@@ -99,6 +101,7 @@ impl AgentThresholds {
             max_summary_bytes: None,
             summary_reserve_bytes: None,
             merge_tokens: None,
+            merge_percent: None,
             min_fold_tokens: None,
             tool_result_preview_bytes: None,
             keep_alive: None,
@@ -122,6 +125,7 @@ impl AgentThresholds {
             max_summary_tokens: tokens(self.max_summary_bytes),
             summary_reserve_tokens: tokens(self.summary_reserve_bytes),
             merge_tokens: self.merge_tokens,
+            merge_percent: self.merge_percent,
             min_fold_tokens: self.min_fold_tokens,
             max_source_tokens: tokens(self.max_source_bytes),
             tool_result_preview_tokens: tokens(self.tool_result_preview_bytes),
@@ -142,6 +146,7 @@ impl AgentThresholds {
         self.max_summary_bytes = bytes(settings.max_summary_tokens);
         self.summary_reserve_bytes = bytes(settings.summary_reserve_tokens);
         self.merge_tokens = settings.merge_tokens;
+        self.merge_percent = settings.merge_percent;
         self.min_fold_tokens = settings.min_fold_tokens;
         self.max_source_bytes = bytes(settings.max_source_tokens);
         self.tool_result_preview_bytes = bytes(settings.tool_result_preview_tokens);
@@ -183,6 +188,9 @@ impl AgentThresholds {
         }
         if let Some(tokens) = self.merge_tokens {
             effective.merge_tokens = tokens;
+        }
+        if let Some(percent) = self.merge_percent {
+            effective.merge_percent = percent;
         }
         if let Some(tokens) = self.min_fold_tokens {
             effective.min_fold_tokens = tokens;

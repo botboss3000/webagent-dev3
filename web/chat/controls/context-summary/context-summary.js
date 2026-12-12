@@ -156,7 +156,12 @@ function segmentsOf(layout, run) {
   for (const part of scaled(layout.history, (layout.history_bytes || 0) - perStep)) {
     const folded = !part.tail;
     let label = LABELS[part.kind] || part.kind;
-    if (part.kind === 'summary') label = `${label} B${++block}`;
+    // A merged block stands for several fold blocks: B1-15, and the next one is B16.
+    if (part.kind === 'summary') {
+      const first = block + 1;
+      block += Math.max(1, part.blocks || 1);
+      label = `${label} B${first}${block > first ? `-${block}` : ''}`;
+    }
     else if (folded) label = `Kept: ${label.toLowerCase()}`;
     out.push({ kind: part.kind, label, tokens: tokens(part.bytes), folded, group: folded ? 'Compacted history' : RECENT });
   }
@@ -254,7 +259,11 @@ function render(top, content, data) {
   const list = document.createElement('div');
   list.className = 'context-legend';
   let group = '';
-  const heading = (text) => list.append(Object.assign(document.createElement('div'), { className: 'context-legend-group', textContent: text }));
+  // Each heading carries its section's total, like "Ahead of the history: 17,473".
+  const totals = new Map();
+  for (const segment of segments) totals.set(segment.group, (totals.get(segment.group) || 0) + segment.tokens);
+  const heading = (text, total) => list.append(Object.assign(document.createElement('div'),
+    { className: 'context-legend-group', textContent: `${text}: ${Math.round(total).toLocaleString()}` }));
   const row = (kind, label, value, folded, tail) => {
     const line = document.createElement('div');
     line.className = 'context-legend-row';
@@ -266,11 +275,11 @@ function render(top, content, data) {
     list.append(line);
   };
   for (const segment of segments) {
-    if (segment.group !== group) heading(group = segment.group);
+    if (segment.group !== group) heading(group = segment.group, totals.get(segment.group));
     row(segment.kind, segment.label, segment.tokens, segment.folded, segment.tail);
   }
   if (reserved) {
-    heading('Not yet used');
+    heading('Not yet used', reserved);
     row('reserved', LABELS.reserved, reserved);
   }
   content.append(list);
@@ -423,7 +432,9 @@ function compactionFacts(data) {
   } else add('Verbatim tail', controls.tail_tokens);
   add('Minimum fold', controls.min_fold_tokens);
   add('Summary block size', controls.summary_tokens, (value) => `up to ${tokens(value)}`);
-  add('Blocks merge past', controls.merge_tokens, (value) => `${tokens(value)} together (3+ blocks)`);
+  if (controls.merge_percent > 0 && controls.merge_cap_tokens > 0) {
+    settings.push(['Blocks merge past', `${controls.merge_percent}% of ceiling, at most ${Math.round(controls.merge_cap_tokens).toLocaleString()} → ${tokens(controls.merge_tokens || 0)} together (3+ blocks)`]);
+  } else add('Blocks merge past', controls.merge_tokens, (value) => `${tokens(value)} together (3+ blocks)`);
   if (controls.merge_tokens > 0) settings.push(['After a merge', '3 blocks: the older ones merged into 1, the newest 2 kept']);
   if (controls.summarizer) settings.push(['Summaries written by', controls.summarizer === 'self' ? 'the chat’s own model' : 'the System model']);
   add('Reserved for response', controls.output_reserve_tokens);

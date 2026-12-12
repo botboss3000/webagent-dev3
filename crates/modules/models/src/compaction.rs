@@ -127,9 +127,12 @@ pub struct AgentCompaction {
     pub max_summary_tokens: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_reserve_tokens: Option<usize>,
-    /// Merge threshold.
+    /// Merge threshold cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_tokens: Option<usize>,
+    /// Merge threshold as a percentage of each model's ceiling, at most the cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_percent: Option<usize>,
     /// Minimum fold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_fold_tokens: Option<usize>,
@@ -172,6 +175,7 @@ impl Default for AgentCompaction {
             max_summary_tokens: None,
             summary_reserve_tokens: None,
             merge_tokens: None,
+            merge_percent: None,
             min_fold_tokens: None,
             max_source_tokens: None,
             tool_result_preview_tokens: None,
@@ -212,6 +216,7 @@ impl AgentCompaction {
                 1..=65_536 / SETTING_BYTES_PER_TOKEN,
             )
             || !within(self.merge_tokens, 0..=MAX_TOKENS)
+            || !within(self.merge_percent, 1..=90)
             || !within(self.min_fold_tokens, 0..=MAX_TOKENS)
             || !within(
                 self.max_source_tokens,
