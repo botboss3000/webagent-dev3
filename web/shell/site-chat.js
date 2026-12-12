@@ -8,6 +8,7 @@
 // it restores.
 
 import { api } from './api.js';
+import { isLightTheme, themed } from '../components/chat-config/chat-config.js';
 import { createSuggestionStore } from '../embed/triggers.js';
 import { PAGE_EVENT } from '../chat/messages/row-kinds.js';
 
@@ -36,6 +37,26 @@ export async function mountSiteChat() {
   panel.dataset.chatSecondary = 'true';
   panel.dataset.chatLockAgent = 'true';
   document.body.append(panel);
+  // chat-widget.json window.theme forces light or dark on the window and the chat inside it (null
+  // follows the page); window.background recolours its base, as the website widget does
+  // (embed/embed-app.js). Applied to the panel, and to the window around it once it exists.
+  const TONES = { page: '--bg-0', elev: '--bg-elev', tint: '--bg-tint', tint_2: '--bg-tint-2', tint_strong: '--bg-tint-strong', accent: '--accent', accent_soft: '--accent-soft', danger: '--danger' };
+  const windowStyle = descriptor.widget?.window || {};
+  const applyWindowLook = () => {
+    const forced = ['light', 'dark'].includes(windowStyle.theme) ? windowStyle.theme : null;
+    for (const element of new Set([panel, panel.closest('.wa-chat-window')].filter(Boolean))) {
+      if (forced) element.dataset.themeMode = forced; else delete element.dataset.themeMode;
+      const chosen = themed(windowStyle.background, isLightTheme(element));
+      const background = typeof chosen === 'string' ? chosen.trim() : '';
+      // A tone is read as its colour first: --bg-0 naming a token computed from --bg-0 would be a cycle.
+      element.style.removeProperty('--bg-0');
+      const value = TONES[background] ? getComputedStyle(element).getPropertyValue(TONES[background]).trim()
+        : (background && CSS.supports('color', background) ? background : '');
+      if (value) { element.dataset.palette = ''; element.style.setProperty('--bg-0', value); }
+      else delete element.dataset.palette;
+    }
+  };
+  applyWindowLook();
 
   let mounted = null;
   // The chat itself mounts the first time the window opens: a closed launcher costs no stream.
@@ -57,6 +78,7 @@ export async function mountSiteChat() {
   let open = false;
   const show = async () => {
     shell.open(); launcher.hide(); open = true;
+    applyWindowLook();
     bubbles.clearAttention();
     await ensureChat();
   };
@@ -76,7 +98,7 @@ export async function mountSiteChat() {
     onSend: async (text) => { await show(); await send(text); },
   });
   document.body.append(launcher.element);
-  new MutationObserver(() => { const next = profileFor(); shell.setProfile(next); launcher.setProfile(next); })
+  new MutationObserver(() => { const next = profileFor(); shell.setProfile(next); launcher.setProfile(next); applyWindowLook(); })
     .observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
   /** Types `text` into the corner chat and sends it, as the user would. */

@@ -1,6 +1,7 @@
 // Resolves a component's surface block against the shared styles and writes it onto the element.
 // One schema for every painted element. A key set to null paints nothing; an omitted key
 // inherits the named style, then the component default. See docs/web-chat-config.json.
+import { isLightTheme } from '../chat-config/chat-config.js';
 
 // Shared style recipes for every surface in web/ (flat, raised, floating, glass, ...).
 const CONFIG = '/config/web/styles.json';
@@ -57,16 +58,16 @@ function isLiteral(value) {
   return typeof value === 'string' && (/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value) || /^(rgb|hsl)a?\(/i.test(value));
 }
 
-// A { light, dark } pair follows the active theme; a single value is used as written.
-function themeValue(value) {
+// A { light, dark } pair follows the theme at `element` (else the page); a single value is used as written.
+function themeValue(value, element) {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
-    return document.body.classList.contains('light-mode') ? value.light : value.dark;
+    return isLightTheme(element) ? value.light : value.dark;
   }
   return value;
 }
 
-function colour(value) {
-  const resolved = themeValue(value);
+function colour(value, element = null) {
+  const resolved = themeValue(value, element);
   if (resolved === null || resolved === undefined) return null;
   if (isLiteral(resolved)) return resolved;
   const token = TONES[resolved];
@@ -181,7 +182,7 @@ function inkValue(spec, element, fillPainted) {
     return autoInk(element);
   }
   if (ink === 'theme') return PAGE_INK;
-  return colour(ink);
+  return colour(ink, element);
 }
 
 // The paint rule is written once, synchronously, so a surface is never measured before it paints.
@@ -235,7 +236,7 @@ export function applySurface(element, spec) {
     if (value === null || value === undefined) element.style.removeProperty(name);
     else element.style.setProperty(name, value);
   };
-  const fill = colour(spec.fill);
+  const fill = colour(spec.fill, element);
   const alpha = typeof spec.fill_alpha === 'number' ? ` ${Math.round(spec.fill_alpha * 100)}%, transparent)` : '';
   const paint = fill ? (alpha ? `color-mix(in srgb, ${fill}${alpha}` : fill) : null;
   // Paint is always written, "none" included: custom properties inherit, so an unset value would

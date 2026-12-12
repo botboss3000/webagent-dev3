@@ -10,58 +10,9 @@
    all of them (a custom property otherwise inherits the value already computed above). */
 
 :root {
-  /* Base colours — dark theme */
-  --bg-0: #0d0d0d;
-  --fg-1: #ffffff;
-  --brand: #ffffff;
-
-  /* Mix strengths (oklab). Raised surfaces lift toward white; tints and borders move
-     toward the text colour; muted text moves toward the page. */
-  --palette-lift: 8%;
-  --palette-tint: 15%;
-  --palette-border: 19%;
-  --palette-muted: 34%;
-  --palette-brand-strong: 9%;
-  --palette-accent-soft: 8%;
-  --palette-accent-mid: 19%;
-  --palette-accent-line: 33%;
-
-  /* Fixed status hues */
-  --success: #22c55e;
-  --success-rgb: 34, 197, 94;
-  --warning: #eab308;
-  --warning-rgb: 234, 179, 8;
-  --danger: #ef4444;
-  --danger-rgb: 239, 68, 68;
-  --success-soft: rgba(var(--success-rgb), 0.19);
-  --success-mid: rgba(var(--success-rgb), 0.4);
-  --warning-soft: rgba(var(--warning-rgb), 0.19);
-  --danger-soft: rgba(var(--danger-rgb), 0.08);
-  --danger-mid: rgba(var(--danger-rgb), 0.25);
-
-  /* Shadow ink, and the light-catching edge of glass and raised surfaces */
-  --shadow-rgb: 0, 0, 0;
-  --highlight: rgba(255, 255, 255, 0.09);
-  --bevel-light: rgba(255, 255, 255, 0.16);
-  --bevel-shade: rgba(0, 0, 0, 0.5);
   --border-width: 1px;
-
   /* Depth knob: every neutral shadow alpha is multiplied by --shadow-strength */
   --shadow-strength: 1;
-  /* Elevation: an all-round ambient halo, a downward drop and a tight contact edge.
-     Four role levels; --shadow-strength still rescales all of them. */
-  --elevation-1-ambient: 0 0 24px 0 rgba(var(--shadow-rgb), calc(0.14 * var(--shadow-strength)));
-  --elevation-1-drop: 0 12px 28px -12px rgba(var(--shadow-rgb), calc(0.3 * var(--shadow-strength)));
-  --elevation-1-contact: 0 1px 2px rgba(var(--shadow-rgb), calc(0.25 * var(--shadow-strength)));
-  --elevation-2-ambient: 0 0 28px 0 rgba(var(--shadow-rgb), calc(0.18 * var(--shadow-strength)));
-  --elevation-2-drop: 0 16px 36px -14px rgba(var(--shadow-rgb), calc(0.34 * var(--shadow-strength)));
-  --elevation-2-contact: 0 2px 4px rgba(var(--shadow-rgb), calc(0.3 * var(--shadow-strength)));
-  --elevation-3-ambient: 0 0 36px 0 rgba(var(--shadow-rgb), calc(0.22 * var(--shadow-strength)));
-  --elevation-3-drop: 0 22px 48px -18px rgba(var(--shadow-rgb), calc(0.38 * var(--shadow-strength)));
-  --elevation-3-contact: 0 4px 10px -2px rgba(var(--shadow-rgb), calc(0.35 * var(--shadow-strength)));
-  --elevation-4-ambient: 0 0 48px 0 rgba(var(--shadow-rgb), calc(0.26 * var(--shadow-strength)));
-  --elevation-4-drop: 0 30px 64px -22px rgba(var(--shadow-rgb), calc(0.42 * var(--shadow-strength)));
-  --elevation-4-contact: 0 8px 24px -6px rgba(var(--shadow-rgb), calc(0.4 * var(--shadow-strength)));
 
   /* Spacing scale: every gap and page inset in web/ comes from here. */
   --space-1: 4px;
@@ -103,7 +54,64 @@
 }
 
 
-body.light-mode {
+/* Dark theme colours: the page default, and any element forced dark (data-theme-mode, the
+   corner chat's window.theme). */
+:root,
+[data-theme-mode="dark"] {
+  /* Base colours — dark theme */
+  --bg-0: #0d0d0d;
+  --fg-1: #ffffff;
+  --brand: #ffffff;
+
+  /* Mix strengths (oklab). Raised surfaces lift toward white; tints and borders move
+     toward the text colour; muted text moves toward the page. */
+  --palette-lift: 8%;
+  --palette-tint: 15%;
+  --palette-border: 19%;
+  --palette-muted: 34%;
+  --palette-brand-strong: 9%;
+  --palette-accent-soft: 8%;
+  --palette-accent-mid: 19%;
+  --palette-accent-line: 33%;
+
+  /* Fixed status hues */
+  --success: #22c55e;
+  --success-rgb: 34, 197, 94;
+  --warning: #eab308;
+  --warning-rgb: 234, 179, 8;
+  --danger: #ef4444;
+  --danger-rgb: 239, 68, 68;
+  --success-soft: rgba(var(--success-rgb), 0.19);
+  --success-mid: rgba(var(--success-rgb), 0.4);
+  --warning-soft: rgba(var(--warning-rgb), 0.19);
+  --danger-soft: rgba(var(--danger-rgb), 0.08);
+  --danger-mid: rgba(var(--danger-rgb), 0.25);
+
+  /* Shadow ink, and the light-catching edge of glass and raised surfaces */
+  --shadow-rgb: 0, 0, 0;
+  --highlight: rgba(255, 255, 255, 0.09);
+  --bevel-light: rgba(255, 255, 255, 0.16);
+  --bevel-shade: rgba(0, 0, 0, 0.5);
+
+  /* Elevation: an all-round ambient halo, a downward drop and a tight contact edge.
+     Four role levels; --shadow-strength still rescales all of them. */
+  --elevation-1-ambient: 0 0 24px 0 rgba(var(--shadow-rgb), calc(0.14 * var(--shadow-strength)));
+  --elevation-1-drop: 0 12px 28px -12px rgba(var(--shadow-rgb), calc(0.3 * var(--shadow-strength)));
+  --elevation-1-contact: 0 1px 2px rgba(var(--shadow-rgb), calc(0.25 * var(--shadow-strength)));
+  --elevation-2-ambient: 0 0 28px 0 rgba(var(--shadow-rgb), calc(0.18 * var(--shadow-strength)));
+  --elevation-2-drop: 0 16px 36px -14px rgba(var(--shadow-rgb), calc(0.34 * var(--shadow-strength)));
+  --elevation-2-contact: 0 2px 4px rgba(var(--shadow-rgb), calc(0.3 * var(--shadow-strength)));
+  --elevation-3-ambient: 0 0 36px 0 rgba(var(--shadow-rgb), calc(0.22 * var(--shadow-strength)));
+  --elevation-3-drop: 0 22px 48px -18px rgba(var(--shadow-rgb), calc(0.38 * var(--shadow-strength)));
+  --elevation-3-contact: 0 4px 10px -2px rgba(var(--shadow-rgb), calc(0.35 * var(--shadow-strength)));
+  --elevation-4-ambient: 0 0 48px 0 rgba(var(--shadow-rgb), calc(0.26 * var(--shadow-strength)));
+  --elevation-4-drop: 0 30px 64px -22px rgba(var(--shadow-rgb), calc(0.42 * var(--shadow-strength)));
+  --elevation-4-contact: 0 8px 24px -6px rgba(var(--shadow-rgb), calc(0.4 * var(--shadow-strength)));
+}
+
+/* Light theme colours: the page in light mode, and any element forced light. */
+body.light-mode,
+[data-theme-mode="light"] {
   /* Base colours — light theme */
   --bg-0: #f5f5f5;
   --fg-1: #000000;
@@ -153,7 +161,8 @@ body.light-mode {
    and every [data-palette] scope, so each recomputes from its own base colours. */
 :root,
 body,
-[data-palette] {
+[data-palette],
+[data-theme-mode] {
   --bg-elev: color-mix(in oklab, var(--bg-0), white var(--palette-lift));
   --bg-tint: color-mix(in oklab, var(--bg-0), var(--fg-1) var(--palette-tint));
   --border: color-mix(in oklab, var(--bg-0), var(--fg-1) var(--palette-border));

@@ -12,7 +12,7 @@ import { api } from '../shell/api.js';
 import { isLive, setFlagCatalog } from './controls/session-dropdown/row.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../components/session-menu/session-menu.js';
 import { paintSurface } from '../components/appearance/appearance.js';
-import { AGENT_FILES, SHARED_FILES, agentStylesOf, loadChatConfig, refreshChatConfig } from '../components/chat-config/chat-config.js';
+import { AGENT_FILES, SHARED_FILES, agentStylesOf, isLightTheme, loadChatConfig, refreshChatConfig } from '../components/chat-config/chat-config.js';
 import { lookAction } from './core/look-update.js';
 
 const FONT_STACKS = {
@@ -55,7 +55,7 @@ function applyChatTheme(host, theme) {
   // remove previous
   const props = ['--bg-0','--fg-1','--brand','--palette-lift','--palette-tint','--palette-border','--palette-muted','--font-sans','--font-mono','--font-scale'];
   // determine dark mode
-  const dark = !document.body.classList.contains('light-mode');
+  const dark = !isLightTheme(host);
   const colour = t.colour;
   let bg0 = null;
   let isTone = false;

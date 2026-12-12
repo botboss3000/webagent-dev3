@@ -141,5 +141,10 @@ export function themed(value, light) {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, themed(item, light)]));
 }
 
-/** Whether the page is in its light theme (the shell puts `light-mode` on the body). */
-export const isLightTheme = () => typeof document !== 'undefined' && document.body?.classList.contains('light-mode') === true;
+/** Whether `element` (else the page) is in its light theme: a data-theme-mode ancestor (the corner
+ *  chat's window.theme) wins over the page's own theme (the shell puts `light-mode` on the body). */
+export const isLightTheme = (element = null) => {
+  const forced = element?.closest?.('[data-theme-mode]')?.dataset.themeMode;
+  if (forced) return forced === 'light';
+  return typeof document !== 'undefined' && document.body?.classList.contains('light-mode') === true;
+};

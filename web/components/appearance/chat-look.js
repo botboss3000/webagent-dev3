@@ -10,6 +10,8 @@
 // Panels opened outside the chat (popovers, dialogs, chip popups appended to <body>) take the
 // look of the chat the person was interacting with: see adoptPortal below.
 
+import { isLightTheme } from '../chat-config/chat-config.js';
+
 const TONES = {
   page: '--bg-0', elev: '--bg-elev', tint: '--bg-tint', tint_2: '--bg-tint-2',
   tint_strong: '--bg-tint-strong', accent: '--accent', accent_soft: '--accent-soft', danger: '--danger',
@@ -97,7 +99,7 @@ let sequence = 0;
 /** Writes the appearance onto `host` (a mounted chat). `appearance` may be null: clears it. */
 export function applyChatLook(host, appearance) {
   if (!host) return;
-  const dark = !document.body.classList.contains('light-mode');
+  const dark = !isLightTheme(host);
   host.dataset.apLook ||= `c${++sequence}`;
   const scope = `[data-ap-look="${host.dataset.apLook}"]`;
   host._chatLook = appearance || null;
