@@ -3077,6 +3077,12 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 self.command([*git, "add", "--", *paths], timeout=60)
                 if self.command([*git, "diff", "--cached", "--name-only", "--", *paths], timeout=30).strip():
                     self.command([*git, "commit", "-q", "-m", message, "--", *paths], timeout=120)
+                else:
+                    # Nothing new to commit (a retried closeout): name the commit that last committed these paths,
+                    # not whatever another writer has made HEAD since.
+                    last = self.command([*git, "log", "-1", "--format=%H", "--", *paths], timeout=30).strip()
+                    if last:
+                        return last
             return self.command([*git, "rev-parse", "HEAD"], timeout=30).strip()
 
     def verify_ui(self, changed=()):

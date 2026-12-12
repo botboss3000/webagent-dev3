@@ -102,7 +102,7 @@ class SchedulerBrokerTests(unittest.TestCase):
             "inputs_sha256":self.broker.scheduler_digest(blob),"operation":"plugin_deploy","rust_tests":{"status":"not_required"}}
         self.broker.jobs[job_id]=job;item.update(status="closed",job_id=job_id);self.broker._save_work()
         return job,commit
-    def closeout(self,label,healthy=True,promoted="rebuilt\n",**extra):
+    def closeout(self,label,healthy=True,promoted="rebuilt\n",base=None,**extra):
         """Close a completed fixture release through the broker's own commit-and-release path."""
         item=self.begin(label);self.write(item,"README.md","rebuilt\n")
         tree=Path(item["workspace_path"]).parent;blob=self.broker.scheduler_task_snapshot(tree)
@@ -115,12 +115,14 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.runner.source=live;self.runner.blob=blob
         job_id=str(uuid.uuid4());folder=self.broker.state/job_id;folder.mkdir()
         (folder/"candidate.tar").write_bytes(blob);(folder/"task.tar").write_bytes(blob)
+        if base is not None:(folder/"base.tar").write_bytes(base)
         job={"job_id":job_id,"task_id":item["task_id"],"user_id":item["user_id"],"workspace":item["workspace"],"status":"completed",
              "synchronization":{"status":"synchronized"},"changed_paths":["v3/README.md"],"inputs_sha256":self.broker.scheduler_digest(blob),
              "operation":"plugin_deploy","rust_tests":{"status":"not_required"},"release_mode":"dev","access_fingerprint":"f"*64,**extra}
         self.broker.jobs[job_id]=job;item.update(status="closed",job_id=job_id);self.broker._save_work()
+        runner=type("R",(),{"command":lambda self,argv,timeout=0,**k:subprocess.run(argv,stdout=subprocess.PIPE,check=True).stdout.decode()})()
         def commit(paths,message):
-            git("add","--",*paths);git("commit","-qm",message,"--",*paths);return git("rev-parse","HEAD")
+            with patch.dict(fixtures.host.CONFIG,{"checkout_root":str(live)}):return fixtures.host.Runner.commit_release(runner,paths,message)
         self.runner.commit_release=commit
         with patch.object(self.broker,"_start_next"):self.broker._rebuild_closeout(job)
         if not healthy or promoted!="rebuilt\n":
@@ -214,6 +216,25 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.assertEqual(result["closeout"]["status"],"complete",result)
         self.assertEqual(item["status"],"closed")
         self.assertEqual(self.broker.scheduler.store.get(item["key"])["scopes"],[])
+    def test_closeout_commits_and_frees_a_release_that_deleted_an_untracked_file(self):
+        """A released deletion git never tracked neither breaks the commit nor its verification, so the claims are freed."""
+        held=self.begin("deleted-closeout-base");self.write(held,"docs/never-tracked.md","old\n")
+        base=self.broker.scheduler_task_snapshot(Path(held["workspace_path"]).parent)
+        self.closeout("deleted-closeout-task",base=base,changed_paths=["v3/README.md","v3/docs/never-tracked.md"])
+    def test_commit_release_retry_names_the_commit_that_holds_the_released_paths(self):
+        """With nothing new to commit, a retried closeout names the commit that committed its paths, not a later HEAD."""
+        live=self.root/"repo-retry";live.mkdir()
+        def git(*args):return subprocess.run(["git","-C",str(live),*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True).stdout.decode().strip()
+        git("init","-q");git("config","user.email","fixture@example.invalid");git("config","user.name","Fixture")
+        for name in ("a.txt","b.txt"):(live/name).write_text("one\n")
+        git("add","a.txt","b.txt");git("commit","-qm","base")
+        runner=type("R",(),{"command":lambda self,argv,timeout=0,**k:subprocess.run(argv,stdout=subprocess.PIPE,check=True).stdout.decode()})()
+        (live/"a.txt").write_text("released\n")
+        with patch.dict(fixtures.host.CONFIG,{"checkout_root":str(live)}):
+            first=fixtures.host.Runner.commit_release(runner,["a.txt"],"Release fixture")
+            (live/"b.txt").write_text("other writer\n");git("commit","-qam","other writer")
+            self.assertNotEqual(first,git("rev-parse","HEAD"))
+            self.assertEqual(fixtures.host.Runner.commit_release(runner,["a.txt"],"Release fixture"),first)
     def test_commit_release_skips_a_released_deletion_git_never_tracked(self):
         live=self.root/"repo-deleted";live.mkdir()
         def git(*args):return subprocess.run(["git","-C",str(live),*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True).stdout.decode().strip()
