@@ -98,10 +98,22 @@ const HIGHLIGHTS = {
   inner: 'inset 0 0 0 1px var(--highlight)',
 };
 
+// A surface's own shadow list: hard offsets, soft drops and thin rings, drawn in order.
+function shadowList(shadows) {
+  const num = (value) => (typeof value === 'number' ? value : 0);
+  return shadows.slice(0, 4).map((shadow) => {
+    const paint = colour(shadow?.colour);
+    if (!paint) return null;
+    return `${shadow.inset === true ? 'inset ' : ''}${num(shadow.x_px)}px ${num(shadow.y_px)}px ${Math.max(0, num(shadow.blur_px))}px ${num(shadow.spread_px)}px ${paint}`;
+  }).filter(Boolean);
+}
+
 function shadowValue(spec) {
   const level = spec.elevation;
   const parts = [];
-  if (Number.isInteger(level) && level > 0 && level <= 4) {
+  // An own shadow list replaces the elevation preset; highlight and bevel still add to it.
+  if (Array.isArray(spec.shadows)) parts.push(...shadowList(spec.shadows));
+  else if (Number.isInteger(level) && level > 0 && level <= 4) {
     parts.push(`var(--elevation-${level}-ambient), var(--elevation-${level}-drop), var(--elevation-${level}-contact)`);
   }
   if (HIGHLIGHTS[spec.highlight]) parts.push(HIGHLIGHTS[spec.highlight]);
@@ -263,6 +275,17 @@ export function applySurface(element, spec) {
   element.style.borderRadius = radiusValue(spec) || '';
   element.style.padding = typeof spec.padding_px === 'number' ? `${spec.padding_px}px` : '';
   element.style.height = typeof spec.height_px === 'number' ? `${spec.height_px}px` : '';
+  // A second line apart from the border; a negative offset draws it inside the surface.
+  const outline = spec.outline && typeof spec.outline === 'object' ? spec.outline : null;
+  const outlinePaint = outline ? colour(outline.colour) : null;
+  if (outline && outlinePaint && outline.width_px !== 0) {
+    const width = typeof outline.width_px === 'number' ? `${outline.width_px}px` : 'var(--border-width)';
+    element.style.outline = `${width} ${BORDER_STYLES.has(outline.style) ? outline.style : 'solid'} ${outlinePaint}`;
+    element.style.outlineOffset = `${typeof outline.offset_px === 'number' ? outline.offset_px : 0}px`;
+  } else {
+    element.style.outline = '';
+    element.style.outlineOffset = '';
+  }
   // The gap to the element's container, so a frame shows the page around it as a card. Cleared
   // only when this resolver set it, so the composer's own margin handling is left alone.
   const margin = marginValue(spec.margin_px);

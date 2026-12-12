@@ -33,9 +33,20 @@ configured surface.
   "margin_px": null,
   "border_tone": null,
   "border_width_px": null,
-  "border_style": null
+  "border_style": null,
+  "shadows": null,
+  "outline": null
 }
 ```
+
+`shadows` is the surface's own shadow list (at most 4, drawn in order), each
+`{x_px, y_px, blur_px, spread_px, colour, inset}`: a hard offset ("sticker") is blur 0, a soft drop
+has a large blur and a negative spread, a thin ring is offset 0, blur 0, spread 1–2. When set it
+replaces `elevation`; `highlight` and `bevel_px` still add to it. `outline` is a second line apart
+from the border, `{width_px, style, offset_px, colour}`; a negative `offset_px` draws it inside the
+surface (the restaurant demo's inset frame). Widths may be fractional (1.5). Ranges: offsets and
+spread −64–64, blur 0–128, outline width 0–16 and offset −32–32. Shadows draw outside the card, so a
+card with a large or offset shadow needs a `margin_px` that leaves room for it.
 
 `border` picks the weight token (line, hairline, strong); `border_tone` is a tone word (muted,
 accent, danger, success) or a colour; `border_width_px` (0–16) sets an exact thickness and draws
@@ -195,7 +206,7 @@ Agent owners need not be administrators, so every value is untrusted input:
 - numbers are range-checked: `fill_alpha` 0–1, `elevation` a whole number 0–4, composer `padding_top_px`, `padding_right_px`, `padding_bottom_px`, and `padding_left_px` 0–64, composer `scroll_top_fade_px` / `scroll_bottom_fade_px` 0–4, and composer line sizing `font_size_px` 0–64, `line_height_px` 0–200, `min_lines`/`max_lines` 0–20 (per `idle`/`active`; 0 means unconfigured and resolves to the usable default),
   `backdrop.blur_px` 0–64, `backdrop.saturate` 0–4, `radius_px` 0–64 or `pill`, `padding_px`
   0–64, `height_px` 0–200, `bevel_px` 0–16, `margin_px` 0–64 (one number or four), `border_width_px`
-  0–16, and `border_style` one of solid, dashed, dotted, double;
+  0–16, and `border_style` one of solid, dashed, dotted, double; `shadows` at most 4 entries with x/y/spread −64–64 and blur 0–128; `outline` width 0–16 and offset −32–32;
 - unknown style, tone, component, layer and surface key names are rejected, and so is a key
   outside the component's list;
 - every other leaf must have the same JSON type as the app's value (where the app's value is

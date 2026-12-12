@@ -1467,6 +1467,128 @@
       "bounds": "validator"
     },
     {
+      "id": "web.frame.outline.width_px",
+      "description": "Thickness of a second line round the chat panel card, apart from its border.",
+      "type": "number",
+      "pointer": "/components/frame/{layer}/surface/outline/width_px",
+      "overlay_pointer": "/frame/{layer}/surface/outline/width_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "inner line round the chat",
+        "double frame line"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "frame"
+      ],
+      "min": 0,
+      "max": 16,
+      "unit": "px",
+      "bounds": "validator"
+    },
+    {
+      "id": "web.frame.outline.offset_px",
+      "description": "Where that second line sits: negative draws it inside the card's edge, positive outside.",
+      "type": "number",
+      "pointer": "/components/frame/{layer}/surface/outline/offset_px",
+      "overlay_pointer": "/frame/{layer}/surface/outline/offset_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "inner outline 8 pixels in",
+        "outline outside the chat card"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "frame"
+      ],
+      "min": -32,
+      "max": 32,
+      "unit": "px",
+      "bounds": "validator"
+    },
+    {
+      "id": "web.frame.outline.style",
+      "description": "How the second line is drawn: solid, dashed, dotted or double.",
+      "type": "enum",
+      "pointer": "/components/frame/{layer}/surface/outline/style",
+      "overlay_pointer": "/frame/{layer}/surface/outline/style",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "dashed inner line on the chat"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "frame"
+      ],
+      "enum": [
+        "solid",
+        "dashed",
+        "dotted",
+        "double"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.frame.outline.colour",
+      "description": "Colour of the second line round the chat panel card.",
+      "type": "colour",
+      "pointer": "/components/frame/{layer}/surface/outline/colour",
+      "overlay_pointer": "/frame/{layer}/surface/outline/colour",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "dark green inner line"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "frame"
+      ],
+      "bounds": "validator"
+    },
+    {
       "id": "web.frame.surround.background",
       "description": "What shows round the chat panel card, past its margin and rounded corners: black system bars on a phone, the app page on a desktop, nothing in a widget.",
       "type": "colour",

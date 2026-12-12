@@ -111,6 +111,13 @@ fn valid_overlays_pass() {
         json!({"frame": {"desktop": {"surface": {"fill": {"light": "#ffffff", "dark": "elev"}, "radius_px": 16,
             "margin_px": [8, 8, 8, 0], "border_tone": {"light": "#121212", "dark": "#f5f5f5"},
             "border_width_px": 2, "border_style": "dashed"}}}}),
+        json!({"frame": {"desktop": {"surface": {"border_width_px": 1.5, "shadows": [
+                {"x_px": 10, "y_px": 12, "blur_px": 0, "spread_px": 0,
+                    "colour": {"light": "#27235f", "dark": "#000000"}},
+                {"x_px": 0, "y_px": 30, "blur_px": 60, "spread_px": -30, "inset": false,
+                    "colour": {"light": "rgba(30, 58, 42, 0.5)", "dark": "rgba(0, 0, 0, 0.6)"}}],
+            "outline": {"width_px": 1.5, "style": "solid", "offset_px": -8,
+                "colour": {"light": "#1e3a2a", "dark": "#cfe3d6"}}}}}}),
         json!({"frame": {"mobile": {"surround": {"background": {"light": "#000000", "dark": "#101010"}, "clip": false}},
             "widget": {"surround": {"background": "tint"}}}}),
         json!({"widget.window": {"common": {"window": {"background": {"light": "#fff", "dark": "#101828"},
@@ -149,6 +156,19 @@ fn invalid_overlays_are_refused_with_a_reason() {
             "';'",
         ),
         (fill(json!({"light": "#fff}", "dark": "tint"})), "brace"),
+        (surface("shadows", json!([{"x_px": 1}])), "needs a colour"),
+        (
+            surface("shadows", json!([{"x_px": 99, "colour": "accent"}])),
+            "x_px must be a number from -64 to 64",
+        ),
+        (
+            surface("shadows", json!([{"colour": "accent", "glow": 1}])),
+            "not a shadow setting",
+        ),
+        (
+            surface("outline", json!({"offset_px": -40})),
+            "offset_px must be a number from -32 to 32",
+        ),
         (
             surface("border_style", json!("groove")),
             "must be one of solid, dashed, dotted, double",

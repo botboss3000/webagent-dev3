@@ -31,7 +31,9 @@ const BORDERS: [&str; 3] = ["line", "hairline", "strong"];
 const BORDER_TONES: [&str; 4] = ["muted", "accent", "danger", "success"];
 const BORDER_STYLES: [&str; 4] = ["solid", "dashed", "dotted", "double"];
 const HIGHLIGHTS: [&str; 2] = ["top", "inner"];
-const SURFACE_KEYS: [&str; 16] = [
+/// Most shadows one surface may stack (a hard offset, a soft drop and a ring, plus one spare).
+const MAX_SHADOWS: usize = 4;
+const SURFACE_KEYS: [&str; 18] = [
     "style",
     "fill",
     "fill_alpha",
@@ -48,6 +50,8 @@ const SURFACE_KEYS: [&str; 16] = [
     "padding_px",
     "height_px",
     "margin_px",
+    "shadows",
+    "outline",
 ];
 /// Non-surface keys whose value is a colour and gets the exact colour grammar.
 const COLOUR_LEAVES: [&str; 2] = ["background", "accent"];
@@ -1151,6 +1155,8 @@ fn check_surface(context: &Context<'_>, path: &str, surface: &Map<String, Value>
                     number_between(&at, value, 0.0, 64.0)?;
                 }
             },
+            "shadows" => check_shadows(&at, value)?,
+            "outline" => check_outline(&at, value)?,
             "backdrop" => {
                 let backdrop = value
                     .as_object()
@@ -1172,6 +1178,71 @@ fn check_surface(context: &Context<'_>, path: &str, surface: &Map<String, Value>
                 }
             }
             _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// A surface's own shadow list: each entry an offset, blur, spread, colour and optional inset.
+fn check_shadows(path: &str, value: &Value) -> Check<()> {
+    let items = value
+        .as_array()
+        .ok_or_else(|| Invalid::new(format!("{path} must be a list of shadows")))?;
+    if items.len() > MAX_SHADOWS {
+        return Err(Invalid::new(format!(
+            "{path} has more than {MAX_SHADOWS} shadows"
+        )));
+    }
+    for (index, item) in items.iter().enumerate() {
+        let at = format!("{path}[{index}]");
+        let shadow = item
+            .as_object()
+            .ok_or_else(|| Invalid::new(format!("{at} must be an object")))?;
+        for (key, field) in shadow {
+            let here = format!("{at}.{key}");
+            match key.as_str() {
+                "x_px" | "y_px" | "spread_px" => {
+                    number_between(&here, field, -64.0, 64.0)?;
+                }
+                "blur_px" => {
+                    number_between(&here, field, 0.0, 128.0)?;
+                }
+                "colour" => check_colour(&here, field, false)?,
+                "inset" => {
+                    if !field.is_boolean() {
+                        return Err(Invalid::new(format!("{here} must be true or false")));
+                    }
+                }
+                _ => return Err(Invalid::new(format!("{here} is not a shadow setting"))),
+            }
+        }
+        if !shadow.contains_key("colour") {
+            return Err(Invalid::new(format!("{at} needs a colour")));
+        }
+    }
+    Ok(())
+}
+
+/// A line drawn apart from the border; a negative offset draws it inside the surface.
+fn check_outline(path: &str, value: &Value) -> Check<()> {
+    if is_none(value) {
+        return Ok(());
+    }
+    let outline = value
+        .as_object()
+        .ok_or_else(|| Invalid::new(format!("{path} must be an object")))?;
+    for (key, field) in outline {
+        let here = format!("{path}.{key}");
+        match key.as_str() {
+            "width_px" => {
+                number_between(&here, field, 0.0, 16.0)?;
+            }
+            "offset_px" => {
+                number_between(&here, field, -32.0, 32.0)?;
+            }
+            "style" => word_of(&here, field, &BORDER_STYLES)?,
+            "colour" => check_colour(&here, field, false)?,
+            _ => return Err(Invalid::new(format!("{here} is not an outline setting"))),
         }
     }
     Ok(())
