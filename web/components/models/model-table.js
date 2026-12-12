@@ -2182,7 +2182,7 @@ export function mountModelTable(host, opts = {}) {
     // The "no data" hint keys off the model's own published figures, not off the
     // price line: a BYO row always renders that line so its owner can set an estimate.
     const hasModelSpec = !!(ctx || out || price);
-    body.innerHTML = automaticRouting + bridgeSharing + `<div class="ac-model-meta-list">${identityHtml + specHtml + usageHtml + capsHtml + aliasLineHtml + defaultLineHtml}</div>` + desc
+    body.innerHTML = automaticRouting + `<div class="ac-model-meta-list">${identityHtml + specHtml + usageHtml + capsHtml + aliasLineHtml + defaultLineHtml}</div>` + desc
       + (hasModelSpec ? '' : '<div class="ac-hint" style="margin:8px 0 0;">No token or cost data available for this model.</div>');
 
     // MODEL-ALIASES: an agent model's ordered backups. A call that fails on this model moves
