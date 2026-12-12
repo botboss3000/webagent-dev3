@@ -2161,6 +2161,16 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         self.assertEqual(self.broker.scheduler.store.get(opened["key"])["scopes"],[])
         live,_=self.failed("abandon-live",status="running")
         with self.assertRaisesRegex(ValueError,"abandoned"):self.call("build_work",{"action":"abandon","task_id":"abandon-live"})
+    def test_closed_task_with_adopted_uncertain_release_can_be_abandoned(self):
+        item,before=self.failed("adopted-conflict",status="uncertain",effects_started=True)
+        self.assertTrue(before["scopes"])
+        with self.assertRaisesRegex(ValueError,"may be abandoned"):
+            self.call("build_work",{"action":"abandon","task_id":"adopted-conflict"})
+        self.broker.jobs[item["job_id"]]["operator_adopted_at"]=self.broker.scheduler.store.clock()
+        result=self.call("build_work",{"action":"abandon","task_id":"adopted-conflict"})
+        self.assertEqual(result["status"],"abandoned")
+        after=self.broker.scheduler.store.get(item["key"])
+        self.assertEqual((after["state"],after["scopes"]),("abandoned",[]))
     def test_administrator_abandons_another_callers_task(self):
         item,before=self.failed("foreign-failed")
         args={"action":"abandon","task_id":item["task_id"],"task_key":item["key"],"reason":"Clear a stuck task"}

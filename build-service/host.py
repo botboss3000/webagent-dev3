@@ -8824,8 +8824,10 @@ class Broker:
                     return {"task_id": task_id, "status": "open", "suspended": True,
                             "released_scopes": len(before["scopes"]), "cleared_requests": len(before["requested"])}
                 if action == "abandon":
-                    if not item or not (item["status"] == "open" or self.scheduler.failed_release(item)):
-                        raise ValueError("only an open task, or a closed task whose release failed without effects, may be abandoned")
+                    if not item or not (item["status"] == "open" or self.scheduler.failed_release(item)
+                                        or self.scheduler.adopted_release(item)):
+                        raise ValueError("only an open task, a closed task whose release failed without effects, or a closed task"
+                                         " whose uncertain release was adopted (reconcile adopt) may be abandoned")
                     settled = self.scheduler.settled(item)
                     live = [j for j in self.scheduler.task_jobs(item) if j.get("status") not in {"failed","cancelled","stale","completed"} and not scheduler_module.unstarted_interruption(j)]
                     effects = [j for j in self.scheduler.task_jobs(item) if scheduler_module.live_effect(j)]

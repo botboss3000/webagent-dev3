@@ -26,8 +26,10 @@ def never_started(job):
                or not(job.get("phase")in(None,"admitted")or str(job.get("phase")).startswith("queued")))
 def live_effect(job):
     """Whether a job may have changed something live that nobody reconciled: effects began and it did not
-    complete, unless an operator confirmed it never went live (not-installed checks the served files)."""
-    return bool(job.get("effects_started"))and job.get("status")!="completed"and not job.get("operator_not_installed_at")
+    complete, unless an operator confirmed it never went live (not-installed checks the served files) or
+    adopted the served release as the queue base (adopt; a checkout promotion conflict may remain)."""
+    return(bool(job.get("effects_started"))and job.get("status")!="completed"and not job.get("operator_not_installed_at")
+           and not job.get("operator_adopted_at"))
 def unstarted_interruption(job):
     """An interrupted job that changed nothing live: a restart marks a job uncertain once its deployment
     effects begin, so an interrupted non-deploy job without effects stopped before deployment (or before
@@ -116,11 +118,18 @@ class Scheduler:
         return [j for j in self.broker.jobs.values()if j.get("ownership_id")==item["key"]or(j.get("task_id")==item["task_id"]and j.get("user_id")==item.get("user_id")and j.get("workspace")==item.get("workspace"))]
     def settled(self,item):
         """No job of the task can still run, and none left an unreconciled deployment effect."""
-        return all((j.get("status")in {"failed","cancelled","stale","completed"}or unstarted_interruption(j))and not live_effect(j)for j in self.task_jobs(item))
+        return all((j.get("status")in {"failed","cancelled","stale","completed"}or unstarted_interruption(j)or j.get("operator_adopted_at"))
+                   and not live_effect(j)for j in self.task_jobs(item))
     def failed_release(self,item):
         """A closed task whose latest release failed before any deployment effect; it may reopen for a fix."""
         job=self.broker.jobs.get(item.get("job_id"))or{}
         return item.get("mode")=="isolated"and item.get("status")=="closed"and(job.get("status")in {"failed","cancelled","stale"}or unstarted_interruption(job))and self.settled(item)
+    def adopted_release(self,item):
+        """A closed task whose latest release an operator adopted while its checkout promotion conflicted; it may be
+        abandoned to free its claims (the served release stays as it is)."""
+        job=self.broker.jobs.get(item.get("job_id"))or{}
+        return(item.get("mode")=="isolated"and item.get("status")=="closed"and job.get("status")!="completed"
+               and bool(job.get("operator_adopted_at"))and self.settled(item))
     def settle(self):
         """Closed tasks never keep queued requests. A failed release keeps its claims for the grace window so
         its owner can reopen, fix and resubmit; once that ends or the heartbeat lapses, every claim drops.
