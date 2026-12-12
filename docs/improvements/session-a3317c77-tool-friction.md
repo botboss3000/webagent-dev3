@@ -36,4 +36,22 @@ Release lane: tool code (file_search in the codebase_admin ability); item 4 is d
 - **Evidence:** `file_read` limit 80 returned 10753 bytes (over 8192).
 - **Proposed fix:** move the Archive list to `archive/README.md`.
 
+## 5. `file_edit` edits[N] mismatch gives no index base or near match
+
+- **Status:** open
+- **Category:** tool refusal hint
+- **Symptom:** a multi-pair `file_edit` was refused with "edits[3].old_text must match exactly once but matched 0 times; no edit was applied. Reread the file and copy old_text exactly, including whitespace". It did not say whether the index is 0- or 1-based or show the closest line, so an escaping difference had to be found by rereading.
+- **Proposed fix:** state the index base (or quote the pair's first line) and show the nearest near-match line with its line number.
+- **Acceptance:** a test refusal names the pair unambiguously and includes a near-match line.
+- **Lane:** tool code (codebase_admin file_edit).
+
+## 6. `browser_input` click fails with a bare backend error
+
+- **Status:** open
+- **Category:** tool refusal hint
+- **Symptom:** `browser_input` click with selector `text=Archive or leave` returned "Private browser backend failed (InvalidElementStateException); credentials were not returned", with no word on which selector syntaxes are accepted.
+- **Proposed fix:** map InvalidElementStateException (and unsupported selector prefixes) to a refusal naming accepted syntax (CSS) and a working next call, e.g. `browser_read` `read` to get area selectors.
+- **Acceptance:** the same call returns `browser_invalid_request` naming the accepted selector syntax; covered by a test.
+- **Lane:** tool code (browser control).
+
 Back to [index](../index.md).
