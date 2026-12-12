@@ -14,8 +14,6 @@
   background: transparent;
   border: none;
   overflow: hidden;
-  /* No Android Chrome tap flash anywhere in the chat, e.g. touching the pass-through header. */
-  -webkit-tap-highlight-color: transparent;
 }
 
 /* Head: an overlay across the top, capped and centred, with no border. Pass-through, so the

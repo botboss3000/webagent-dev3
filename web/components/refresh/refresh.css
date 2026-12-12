@@ -8,6 +8,7 @@ body {
   overscroll-behavior-y: none;
 }
 
+/* The pull indicator shows only the spinner: no backdrop or gradient behind it. */
 #ptr-indicator {
   position: fixed;
   inset: 0 0 auto;
@@ -19,7 +20,6 @@ body {
   overflow: hidden;
   pointer-events: none;
   padding-bottom: 6px;
-  background: linear-gradient(180deg, var(--bg-elev), transparent);
 }
 
 #ptr-indicator[hidden] {
