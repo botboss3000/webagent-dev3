@@ -596,7 +596,11 @@ pub(super) async fn descriptor(
     {
         return Err(denied());
     }
-    widget_serves(&app, &id).await?;
+    // Inside the app itself every agent's widget opens, whatever the owner's plan; other sites
+    // stay paused while the owner's widgets are.
+    if !is_app_origin(origin, &webagent_webapp::pages::public_origin()) {
+        widget_serves(&app, &id).await?;
+    }
     let agent: Option<(String, String)> =
         sqlx::query_as("SELECT name,avatar_color FROM agents WHERE id=?")
             .bind(&id)
