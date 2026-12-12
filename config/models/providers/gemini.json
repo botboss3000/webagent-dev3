@@ -9,56 +9,72 @@
       "name": "Gemini 4 Neon",
       "input": ["text", "image"],
       "context": 1048576,
-      "max_output": 65536
+      "max_output": 65536,
+      "efforts": ["low", "medium", "high", "xhigh"],
+      "default_effort": "high"
     },
     {
       "id": "gemini-4-hydrogen",
       "name": "Gemini 4 Hydrogen",
       "input": ["text", "image"],
       "context": 1048576,
-      "max_output": 65536
+      "max_output": 65536,
+      "efforts": ["low", "medium", "high", "xhigh"],
+      "default_effort": "high"
     },
     {
       "id": "gemini-4-carbon",
       "name": "Gemini 4 Carbon",
       "input": ["text", "image"],
       "context": 1048576,
-      "max_output": 32768
+      "max_output": 32768,
+      "efforts": ["low", "medium", "high"],
+      "default_effort": "medium"
     },
     {
       "id": "gemini-3.8-flash",
       "name": "Gemini 3.8 Flash",
       "input": ["text", "image"],
       "context": 1048576,
-      "max_output": 65536
+      "max_output": 65536,
+      "efforts": ["low", "medium", "high"],
+      "default_effort": "medium"
     },
     {
       "id": "gemini-3.6-flash",
       "name": "Gemini 3.6 Flash",
       "input": ["text", "image"],
       "context": 1048576,
-      "max_output": 65536
+      "max_output": 65536,
+      "efforts": ["minimal", "low", "medium", "high"],
+      "default_effort": "medium"
     },
     {
       "id": "gemini-3.5-flash-lite",
       "name": "Gemini 3.5 Flash Lite",
       "input": ["text", "image"],
       "context": 1048576,
-      "max_output": 65536
+      "max_output": 65536,
+      "efforts": ["minimal", "low", "medium", "high"],
+      "default_effort": "minimal"
     },
     {
       "id": "gemini-3.1-pro-preview",
       "name": "Gemini 3.1 Pro Preview",
       "input": ["text", "image"],
       "context": 1048576,
-      "max_output": 65536
+      "max_output": 65536,
+      "efforts": ["low", "medium", "high"],
+      "default_effort": "high"
     },
     {
       "id": "gemini-2.5-flash-lite",
       "name": "Gemini 2.5 Flash-Lite",
       "input": ["text", "image"],
       "context": 1048576,
-      "max_output": 65536
+      "max_output": 65536,
+      "efforts": ["none", "low", "medium", "high"],
+      "default_effort": "none"
     },
     {
       "id": "gemini-pro-latest",
