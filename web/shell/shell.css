@@ -534,6 +534,15 @@ body.chat-hidden #chat-divider {
   }
 }
 
+/* The phone chat page is a card with rounded corners; behind it is the installed app's
+   system-bar colour (manifest.webmanifest theme_color), so the card reads as set into the
+   phone's black bars rather than the app's page colour. */
+@media (max-width: 800px) {
+  body.chat-route {
+    background-color: #000000;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   #chat-divider::before,
   #chat-divider::after {

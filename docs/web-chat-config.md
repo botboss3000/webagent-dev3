@@ -47,7 +47,9 @@ element's container; the shared resolver sets it and clears only a margin it set
 profiles a frame surface with a white fill in light mode (`elev` in dark mode, since the chat's
 colours are made for a dark page there) and 16 px corners. The desktop column is inset
 `[8, 8, 8, 0]` from the window (the divider is its left gap) with a hairline outline; the phone
-chat page is full width with no inset, so only its rounded corners show the page behind it. The
+chat page is full width with no inset, so only its rounded corners show what is behind it: black
+(`body.chat-route` in `web/shell/shell.css`), the installed app's system-bar colour
+(`theme_color` in `web/manifest.webmanifest`), in both themes. The
 widget profile keeps the plain frame: the widget window draws its own edge. An agent changes
 these on the Chat configurator's frame rows (radius, margin, border, colour, width, style).
 
