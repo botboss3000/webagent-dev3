@@ -1,4 +1,5 @@
 //! Role-free platform publication metadata. Credentials deliberately cannot occur in snapshots.
+use crate::compaction::{ModelCompaction, ModelSummarizer, ModelWindow};
 use crate::model_selection::Transport;
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,58 @@ pub struct Entry {
     /// of the entry's provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bridge_route: Option<String>,
+    /// Context limits for every agent that adds this model (owner decision 2026-12-12): the
+    /// ceiling becomes the model's own limit there, which an agent may only lower, and the
+    /// other values fill the agent's blanks (see `ModelWindow::with_catalog`). Who summarizes
+    /// stays each agent's choice, so `summarizer` is always the default here.
+    #[serde(default, skip_serializing_if = "ModelCompaction::is_blank")]
+    pub compaction: ModelCompaction,
+    /// Reasoning effort on an agent that sets none for this model; None = the provider's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
+impl Entry {
+    /// Why this entry's limits or effort do not fit its model in the live provider file, for
+    /// a draft save: the ceiling within the model's own limit, the trigger at or below the
+    /// fold point, and an effort the model offers. `app_output_tokens` is the app file's output
+    /// reservation, which a blank catalog value falls back to.
+    pub fn limits_problem(&self, app_output_tokens: Option<usize>) -> Option<String> {
+        let provider = self.transport.provider_id();
+        let model = &self.upstream_model;
+        let name = &self.display_name;
+        if let Some(effort) = &self.effort {
+            if crate::providers::supported(provider, model, Some(effort)).is_none() {
+                return Some(format!("{name} does not offer the effort {effort}"));
+            }
+        }
+        if self.compaction.is_blank() {
+            return None;
+        }
+        let context = crate::providers::context(provider, model);
+        if let (Some(ceiling), Some(context)) = (self.compaction.ceiling_tokens, context) {
+            if ceiling > context {
+                return Some(format!(
+                    "{name}'s ceiling must stay within the model's own limit ({context} tokens)"
+                ));
+            }
+        }
+        let window = ModelWindow {
+            name: name.clone(),
+            context_tokens: context,
+            max_output_tokens: crate::providers::max_output(provider, model),
+            catalog: None,
+        }
+        .with_catalog(Some(&self.compaction));
+        let limits = crate::compaction::limits(None, &window, app_output_tokens, None)?;
+        (limits.trigger_tokens > limits.fold_tokens).then(|| {
+            format!(
+                "{name}'s summary trigger must stay at or below 98% of its ceiling less its output \
+                 reservation ({} tokens)",
+                limits.fold_tokens
+            )
+        })
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,6 +109,9 @@ impl Roster {
                     || (e.transport == Transport::Local
                         && e.capabilities != BTreeSet::from(["decision".to_owned()]))
                     || e.capabilities.iter().any(|c|!matches!(c.as_str(),"text"|"decision"|"vision"|"image"|"voice"|"video"))
+                    || e.compaction.validate().is_err()
+                    || e.compaction.summarizer != ModelSummarizer::default()
+                    || e.effort.as_deref().is_some_and(|effort| !valid_effort(effort))
                 {
                     bail!("Invalid platform model metadata");
                 }
@@ -110,6 +166,14 @@ impl Roster {
     }
 }
 pub use crate::valid_model;
+/// An effort level's name, as provider files spell them (low, high, xhigh, ...).
+fn valid_effort(effort: &str) -> bool {
+    !effort.is_empty()
+        && effort.len() <= 32
+        && effort
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
 /// A paired client's id, as pairing mints it (a hyphenated UUID).
 fn valid_client(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
@@ -157,6 +221,8 @@ mod tests {
                 capabilities: BTreeSet::from(["decision".into()]),
                 bridge_client: None,
                 bridge_route: None,
+                compaction: Default::default(),
+                effort: None,
             },
         );
         roster.validate().unwrap();
@@ -174,6 +240,8 @@ mod tests {
             capabilities: capabilities.iter().map(|c| (*c).to_owned()).collect(),
             bridge_client: None,
             bridge_route: None,
+            compaction: Default::default(),
+            effort: None,
         };
         roster.draft.insert("laya".into(), entry(&["decision"]));
         roster.validate().unwrap();
@@ -194,6 +262,8 @@ mod tests {
             capabilities: BTreeSet::from(["text".into()]),
             bridge_client: bridge_client.map(str::to_owned),
             bridge_route: None,
+            compaction: Default::default(),
+            effort: None,
         };
         roster.draft.insert(
             "beam".into(),
@@ -215,6 +285,44 @@ mod tests {
         assert!(valid_model("organization/model-name"));
         assert!(!valid_model("model\n"));
         assert!(serde_json::from_value::<Entry>(serde_json::json!({"id":"x","display_name":"X","upstream_model":"m","transport":"deepseek","capabilities":["text"],"api_key":"secret"})).is_err());
+    }
+    #[test]
+    fn catalog_limits_fit_the_model_and_leave_summarizing_to_agents() {
+        let mut entry = Entry {
+            id: "flash".into(),
+            display_name: "Flash".into(),
+            upstream_model: "deepseek-flash".into(),
+            transport: Transport::Deepseek,
+            capabilities: BTreeSet::from(["text".into()]),
+            bridge_client: None,
+            bridge_route: None,
+            compaction: ModelCompaction {
+                ceiling_tokens: Some(400_000),
+                trigger_tokens: Some(200_000),
+                ..Default::default()
+            },
+            effort: Some("high".into()),
+        };
+        assert_eq!(entry.limits_problem(None), None);
+        let mut roster = roster();
+        roster.draft.insert("flash".into(), entry.clone());
+        roster.validate().unwrap();
+        // The ceiling stays within the provider's window, the trigger below the fold point.
+        entry.compaction.ceiling_tokens = Some(2_000_000);
+        assert!(entry.limits_problem(None).unwrap().contains("own limit"));
+        entry.compaction.ceiling_tokens = Some(210_000);
+        assert!(entry
+            .limits_problem(None)
+            .unwrap()
+            .contains("summary trigger"));
+        entry.compaction.ceiling_tokens = None;
+        entry.effort = Some("xhigh".into());
+        assert!(entry.limits_problem(None).unwrap().contains("effort"));
+        // Who summarizes is each agent's own choice.
+        entry.effort = None;
+        entry.compaction.summarizer = ModelSummarizer::Compaction;
+        roster.draft.insert("flash".into(), entry);
+        assert!(roster.validate().is_err());
     }
 }
 

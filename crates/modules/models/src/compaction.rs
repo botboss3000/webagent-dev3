@@ -282,6 +282,40 @@ pub struct ModelWindow {
     pub context_tokens: Option<usize>,
     /// The provider file's output maximum, if it publishes one.
     pub max_output_tokens: Option<usize>,
+    /// The Model Catalog's limits for an adopted catalog model (see [`ModelWindow::with_catalog`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<ModelCompaction>,
+}
+
+impl ModelWindow {
+    /// Apply the Model Catalog's limits for an adopted catalog model (owner decision
+    /// 2026-12-12): the catalog's ceiling becomes the model's own limit, so an agent row may
+    /// only lower it, and its other values fill the blanks of the agent's row ([`Self::row`]).
+    pub fn with_catalog(mut self, catalog: Option<&ModelCompaction>) -> Self {
+        let Some(catalog) = catalog.filter(|catalog| !catalog.is_blank()) else {
+            return self;
+        };
+        if let Some(ceiling) = catalog.ceiling_tokens {
+            self.context_tokens = Some(self.context_tokens.map_or(ceiling, |own| own.min(ceiling)));
+        }
+        self.catalog = Some(catalog.clone());
+        self
+    }
+
+    /// An agent's row with the Model Catalog's values in its blanks. A trigger is relative to
+    /// the ceiling, so a row that sets its own ceiling keeps its own trigger or the default.
+    /// Who summarizes stays the agent's own choice.
+    pub fn row(&self, row: Option<&ModelCompaction>) -> ModelCompaction {
+        let mut row = row.cloned().unwrap_or_default();
+        if let Some(catalog) = &self.catalog {
+            if row.ceiling_tokens.is_none() {
+                row.trigger_tokens = row.trigger_tokens.or(catalog.trigger_tokens);
+            }
+            row.output_tokens = row.output_tokens.or(catalog.output_tokens);
+            row.cache_timeout_minutes = row.cache_timeout_minutes.or(catalog.cache_timeout_minutes);
+        }
+        row
+    }
 }
 
 /// The app file's values for the settings a draft may leave blank.
@@ -311,15 +345,16 @@ pub struct Limits {
 /// A model's effective limits. The ceiling is the row's, else the context window; the output
 /// allowance is capped by the model's published maximum and by the ceiling less 16,384
 /// tokens; a blank trigger is `trigger_percent` (the agent's setting, else
-/// [`DEFAULT_TRIGGER_PERCENT`]) of the ceiling less the output allowance. `None` when the
-/// window is unknown and the row leaves the ceiling blank.
+/// [`DEFAULT_TRIGGER_PERCENT`]) of the ceiling less the output allowance. The window's Model
+/// Catalog limits fill the row's blanks first. `None` when the window is unknown and the row
+/// leaves the ceiling blank.
 pub fn limits(
     row: Option<&ModelCompaction>,
     window: &ModelWindow,
     app_output_tokens: Option<usize>,
     trigger_percent: Option<usize>,
 ) -> Option<Limits> {
-    let row = row.cloned().unwrap_or_default();
+    let row = window.row(row);
     let ceiling = row.ceiling_tokens.or(window.context_tokens)?;
     let output = row
         .output_tokens
@@ -572,6 +607,7 @@ mod tests {
             name: name.into(),
             context_tokens: context,
             max_output_tokens: None,
+            catalog: None,
         }
     }
 
@@ -693,6 +729,52 @@ mod tests {
                 .unwrap()
                 .ceiling_tokens,
             150_000
+        );
+    }
+
+    #[test]
+    fn catalog_ceiling_caps_the_window_and_its_values_fill_blanks() {
+        let catalog = ModelCompaction {
+            ceiling_tokens: Some(200_000),
+            output_tokens: Some(20_000),
+            trigger_tokens: Some(100_000),
+            cache_timeout_minutes: Some(15),
+            ..Default::default()
+        };
+        let big = window("Big", Some(1_000_000)).with_catalog(Some(&catalog));
+        assert_eq!(big.context_tokens, Some(200_000));
+        let blank = limits(None, &big, Some(64_000), None).unwrap();
+        assert_eq!(
+            (
+                blank.ceiling_tokens,
+                blank.output_tokens,
+                blank.trigger_tokens
+            ),
+            (200_000, 20_000, 100_000)
+        );
+        assert_eq!(big.row(None).cache_timeout_minutes, Some(15));
+        // The agent's own values win; its own ceiling takes the default trigger for it.
+        let lower = ModelCompaction {
+            ceiling_tokens: Some(150_000),
+            ..Default::default()
+        };
+        let own = limits(Some(&lower), &big, None, None).unwrap();
+        assert_eq!(
+            (own.ceiling_tokens, own.output_tokens, own.trigger_tokens),
+            (150_000, 20_000, 78_000)
+        );
+        // A catalog ceiling never raises a smaller window, and fills an unknown one.
+        let small = window("Small", Some(100_000)).with_catalog(Some(&catalog));
+        assert_eq!(small.context_tokens, Some(100_000));
+        let unknown = window("Unknown", None).with_catalog(Some(&catalog));
+        assert_eq!(unknown.context_tokens, Some(200_000));
+        // Blank catalog limits change nothing.
+        let plain = window("Plain", Some(100_000));
+        assert_eq!(
+            plain
+                .clone()
+                .with_catalog(Some(&ModelCompaction::default())),
+            plain
         );
     }
 

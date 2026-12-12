@@ -332,6 +332,8 @@ async fn a_platform_catalog_change_moves_the_vector_and_a_rotation_changes_the_g
         capabilities: BTreeSet::from(["text".into()]),
         bridge_client: None,
         bridge_route: None,
+        compaction: Default::default(),
+        effort: None,
     };
     let entries = BTreeMap::from([("model".to_owned(), entry)]);
     app.store

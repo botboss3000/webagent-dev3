@@ -4007,7 +4007,21 @@ impl<
                         selection.provider,
                         &selection.model,
                     ),
-                };
+                    catalog: None,
+                }
+                // An adopted catalog model: the Model Catalog's limits as the plan pinned them
+                // from the published catalog.
+                .with_catalog(
+                    serde_json::from_value::<webagent_models::compaction::ModelCompaction>(
+                        run["selection_plan"]["candidates"][candidate_index]["platform"]["entry"]
+                            ["compaction"]
+                            .clone(),
+                    )
+                    .ok()
+                    .as_ref(),
+                );
+                // The agent's row with the catalog's values in its blanks (the cache timeout).
+                let row = window.row(Some(&row));
                 // The agent's summary trigger percentage applies to a blank row trigger.
                 let trigger_percent = thresholds
                     .as_ref()

@@ -596,6 +596,8 @@ mod tests {
             capabilities: BTreeSet::from(["decision".into()]),
             bridge_client: None,
             bridge_route: None,
+            compaction: Default::default(),
+            effort: None,
         };
         let publish = |entries: BTreeMap<String, Entry>, expected: u64| {
             let app = app.clone();

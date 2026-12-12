@@ -94,6 +94,8 @@ mod credential_tests {
             capabilities: BTreeSet::from(["text".into()]),
             bridge_client: None,
             bridge_route: None,
+            compaction: Default::default(),
+            effort: None,
         };
         store
             .mutate_platform_roster(

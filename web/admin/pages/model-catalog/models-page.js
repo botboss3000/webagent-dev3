@@ -5,6 +5,7 @@ import { usageFetch, usageQuery } from '../../../components/models/v3-adapter.js
 import { showNotification } from '../../../chat/core/chat-action-panel.js';
 import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
 import { _markDrafted } from '../../../components/models/dom-utils.js';
+import { createRowCompaction } from '../../../pages/agent/model/compaction.js';
 const MISSING='NEED BACKEND CONTRACT';
 const unavailable=async()=>new Response(JSON.stringify({error:MISSING}),{status:501,headers:{'Content-Type':'application/json'}});
 
@@ -33,26 +34,33 @@ export async function mountAppModels(host) {
   if(!live())return()=>{};
   host.replaceChildren(template.content.querySelector('template').content.cloneNode(true));
   host.classList.add('v3-reference-models');host.querySelector('#settings-page-models').hidden=false;
-  for(const href of ['/web/components/models/reference.css','/web/components/models/pending.css','/web/components/save-shelf/save-shelf.css','/web/admin/pages/model-catalog/models.css']) {
+  for(const href of ['/web/components/models/reference.css','/web/components/models/pending.css','/web/components/save-shelf/save-shelf.css','/web/components/config-text/config-text.css','/web/pages/agent/model/model.css','/web/admin/pages/model-catalog/models.css']) {
     const link=document.createElement('link');link.rel='stylesheet';link.href=href;host.prepend(link);
   }
   const q=selector=>host.querySelector(selector);
   const status=q('#ac-model-scope-status');
   const path='/admin/models/catalog';
+  // Each model's limits as the server works them out (window, output maximum, defaults), by entry id.
+  let limitViews={};
+  const rowCompaction=createRowCompaction({view:()=>({models:limitViews})},{catalog:true});
   function error(e) {if(live()&&e.name!=='AbortError')status.textContent=e.message;}
   const bridge=row=>String(row.provider||'').endsWith('_bridge');
   function rows(entries) {return Object.values(entries).map(e=>({entry_id:e.id,provider:e.transport,model:e.upstream_model,display_name:e.display_name,
-    api_key:'',decision_capable:e.capabilities.includes('decision'),text_capable:e.capabilities.includes('text'),vision_capable:e.capabilities.includes('vision'),image_capable:e.capabilities.includes('image'),voice_capable:e.capabilities.includes('voice'),video_capable:e.capabilities.includes('video'),bridge_clients:e.bridge_client?[e.bridge_client]:[],bridge_route:e.bridge_route||'',catalog_origin:'platform'}));}
+    api_key:'',decision_capable:e.capabilities.includes('decision'),text_capable:e.capabilities.includes('text'),vision_capable:e.capabilities.includes('vision'),image_capable:e.capabilities.includes('image'),voice_capable:e.capabilities.includes('voice'),video_capable:e.capabilities.includes('video'),bridge_clients:e.bridge_client?[e.bridge_client]:[],bridge_route:e.bridge_route||'',catalog_origin:'platform',
+    compaction:e.compaction||null,default_effort:e.effort||''}));}
   // The catalog entries the server stores, one per row.
   const entries=list=>Object.fromEntries(list.map(row=>[row.entry_id,{id:row.entry_id,display_name:row.display_name||row.model,upstream_model:row.model,transport:row.provider,
     capabilities:[...(row.decision_capable?['decision']:[]),...(row.text_capable?['text']:[]),...(row.vision_capable?['vision']:[]),...(row.image_capable?['image']:[]),...(row.voice_capable?['voice']:[]),...(row.video_capable?['video']:[])],
-    ...(bridge(row)?{bridge_client:row.bridge_clients?.[0],...(row.bridge_route?{bridge_route:row.bridge_route}:{})}:{})}]));
+    ...(bridge(row)?{bridge_client:row.bridge_clients?.[0],...(row.bridge_route?{bridge_route:row.bridge_route}:{})}:{}),
+    // Context limits and effort every agent that adds the model starts from; its ceiling is the agents' limit.
+    ...(row.compaction&&Object.keys(row.compaction).length?{compaction:row.compaction}:{}),...(row.default_effort?{effort:row.default_effort}:{})}]));
   function setRoster(data) {
     roster=data.roster||{revision:0,draft:{},published_revision:null};
     published=(roster.history||[]).find(h=>h.revision===roster.published_revision)?.entries||{};
     // Published models whose new key waits for Save (ids only; keys never reach the page).
     pendingKeys=data.pending_keys||[];
     staged=rows(roster.draft);
+    limitViews=data.models||{};rowCompaction.refresh();
   }
   // Drops a published model's pending key; the published key stays.
   async function dropKey(id) {
@@ -66,8 +74,10 @@ export async function mountAppModels(host) {
   let queue=Promise.resolve();
   const queued=work=>{const result=queue.then(work,work);queue=result.catch(()=>{});return result;};
   async function putDraft(next,keyRows=[]) {
-    const saved=(await request(path,'PUT',{expected_revision:roster.revision,entries:next})).roster;
+    const response=await request(path,'PUT',{expected_revision:roster.revision,entries:next});
+    const saved=response.roster;
     roster={...roster,...saved,draft:saved.draft||next};
+    limitViews=response.models||limitViews;rowCompaction.refresh();
     for(const row of keyRows){
       const key=await request(path+'/entries/'+encodeURIComponent(row.entry_id)+'/credential','PUT',{expected_revision:roster.revision,api_key:row.api_key});
       roster.revision=key.revision;row.api_key='';
@@ -75,7 +85,7 @@ export async function mountAppModels(host) {
     if(keyRows.length)pendingKeys=(await request(path)).pending_keys||[];
     staged=rows(roster.draft);paint();
   }
-  const FIELD_NAMES={display_name:'name',upstream_model:'model ID',transport:'provider',capabilities:'capabilities',bridge_client:'computer',bridge_route:'route'};
+  const FIELD_NAMES={display_name:'name',upstream_model:'model ID',transport:'provider',capabilities:'capabilities',bridge_client:'computer',bridge_route:'route',compaction:'context limits',effort:'default effort'};
   const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
   const label=e=>e.display_name||e.upstream_model;
   /** Each change from the published catalog, with an undo that writes the draft without it. */
@@ -100,12 +110,14 @@ export async function mountAppModels(host) {
     const ids=new Set([...Object.keys(now).filter(id=>!same(now[id],before[id])),...pendingKeys]);
     for(const wrap of host.querySelectorAll('#ac-model-host [data-entry-id]'))_markDrafted(wrap.querySelector(':scope > .ac-saved-row'),ids.has(wrap.dataset.entryId),{fit:false});
   }
+  let providerFiles=null;
   const adapter={
     loadConfig:async()=>({provider:'deepseek',roster:structuredClone(staged),role_assignments:{}}),
     // Provider files on the server name the platform providers; the subscription is per-account only.
     loadPresets:async()=>{
       const {providers:files}=await request('/models/providers');
-      providers=Object.fromEntries(files.filter(f=>f.provider!=='openai_subscription').map(f=>[f.provider,{name:f.name,base_url:f.base_url,validated:f.validated}]));
+      providers=Object.fromEntries(files.filter(f=>f.provider!=='openai_subscription').map(f=>[f.provider,{name:f.name,base_url:f.base_url,validated:f.validated,
+        efforts:f.efforts||[],default_effort:f.default_effort||'',models:f.models||[]}]));
       return providers;
     },
     saveRoster:async({providers:next})=>{
@@ -123,7 +135,15 @@ export async function mountAppModels(host) {
     fetchModels:async({provider,api_key})=>provider==='local'
       ?{models:(await request(path+'/local-models')).models.map(m=>({id:m.id,name:m.name+(m.up?'':' (not answering)'),decision_capable:m.capabilities.includes('decision'),text_capable:m.capabilities.includes('text')}))}
       :request('/models/discovery','POST',{provider,api_key}),
-    fetchModelInfo:async()=>({}),fetchModelUsage:async args=>request('/admin/usage/models/totals?'+usageQuery(args)).catch(()=>null),
+    // Context, output maximum and token estimate come from the live provider file row, as on an
+    // agent's Model page.
+    fetchModelInfo:async(model,provider)=>{
+      providerFiles||=request('/models/providers').then(r=>r.providers).catch(error=>{providerFiles=null;throw error;});
+      const m=(await providerFiles).find(f=>f.provider===provider)?.models?.find(row=>row.id===model);
+      return m?{...(m.context?{context:m.context}:{}),...(m.max_output?{max_output:m.max_output}:{}),
+        ...(m.characters_per_token?{characters_per_token:m.characters_per_token}:{})}:{};
+    },
+    fetchModelUsage:async args=>request('/admin/usage/models/totals?'+usageQuery(args)).catch(()=>null),
     saveDefaultEntryId:async()=>{throw Error('Defaults belong to user accounts, not app publication');},
     subscriptionRequest:unavailable,
     // The catalog's own paired computers: never a user's own computers.
@@ -152,7 +172,8 @@ export async function mountAppModels(host) {
     if(!live()||generation!==loadGeneration)return;
     setRoster(data);status.textContent='';
     table=mountModelTable(q('#ac-model-host'),{adapter,draftSaves:true,catalogOnly:true,inlineCatalogAdd:true,manualModelEntry:true,usageScope:'global',fetchFn:unavailable,
-      onRoster:r=>analytics?.setModelLabels(r),onModelFocus:m=>analytics?.setModelFocus(m),advancedExtra:body=>body.append(extras)});
+      onRoster:r=>analytics?.setModelLabels(r),onModelFocus:m=>analytics?.setModelFocus(m),advancedExtra:body=>body.append(extras),
+      rowDetailExtra:(body,row,save)=>rowCompaction.mount(body,row,save)});
     markPending();paint();
   }
   // Save publishes the draft; Reset writes the published catalog back as the draft.

@@ -1,6 +1,8 @@
 //! Models endpoint policy and mutations. Root supplies authenticated identity and route extraction.
 use super::{Api, ApiError};
-use crate::platform_catalog::{Entry, Mutation};
+use crate::compaction::{self, ModelWindow};
+use crate::platform_catalog::{Entry, Mutation, Roster};
+use crate::providers;
 use crate::{runtime::Runtime, storage::RuntimeStorage};
 use axum::Json;
 use serde::Deserialize;
@@ -56,6 +58,30 @@ pub async fn mutate<C: RuntimeStorage>(
             probe
                 .validate()
                 .map_err(|_| super::bad("Invalid catalog metadata"))?;
+            // Limits and effort must fit each model they change for.
+            let output = app_output_tokens();
+            for entry in entries.values() {
+                let old = current
+                    .as_ref()
+                    .and_then(|roster| roster.draft.get(&entry.id));
+                let unchanged = old.is_some_and(|old| {
+                    (
+                        &old.compaction,
+                        &old.effort,
+                        &old.upstream_model,
+                        &old.transport,
+                    ) == (
+                        &entry.compaction,
+                        &entry.effort,
+                        &entry.upstream_model,
+                        &entry.transport,
+                    )
+                });
+                if let Some(problem) = (!unchanged).then(|| entry.limits_problem(output)).flatten()
+                {
+                    return Err(super::bad(&problem));
+                }
+            }
         }
         Mutation::Publish { rollback } => {
             let mut probe = current
@@ -74,14 +100,59 @@ pub async fn mutate<C: RuntimeStorage>(
             identity["_user_id"].as_str().unwrap_or(""),
         )
         .await?;
-    Ok(Json(json!({"roster":roster})))
+    let models = draft_limits(Some(&roster));
+    Ok(Json(json!({"roster":roster,"models":models})))
 }
 /// Reads the app catalog; before its first save it is an empty, unpublished draft.
 pub async fn read<C: RuntimeStorage>(app: &Runtime<'_, C>, identity: Value) -> Api {
     super::administrator(&app, &identity).await?;
     let roster = app.store.platform_roster().await?;
     let pending_keys = app.store.platform_pending_keys().await?;
-    Ok(Json(json!({"roster":roster,"pending_keys":pending_keys})))
+    let models = draft_limits(roster.as_ref());
+    Ok(Json(
+        json!({"roster":roster,"pending_keys":pending_keys,"models":models}),
+    ))
+}
+/// The app file's output reservation, which a blank catalog or agent value falls back to.
+fn app_output_tokens() -> Option<usize> {
+    crate::model_draft::app_defaults()
+        .ok()
+        .and_then(|defaults| defaults.output_tokens)
+}
+/// Each draft text model's limits for the catalog page, by entry id: the provider's window, output
+/// maximum and cache timeout, and the limits an agent gets from the entry before it sets any
+/// of its own.
+fn draft_limits(roster: Option<&Roster>) -> Value {
+    let output = app_output_tokens();
+    let mut models = serde_json::Map::new();
+    let text = |entry: &&Entry| entry.capabilities.contains("text");
+    for entry in roster
+        .into_iter()
+        .flat_map(|roster| roster.draft.values())
+        .filter(text)
+    {
+        let provider = entry.transport.provider_id();
+        let model = &entry.upstream_model;
+        let window = ModelWindow {
+            name: entry.display_name.clone(),
+            context_tokens: providers::context(provider, model),
+            max_output_tokens: providers::max_output(provider, model),
+            catalog: None,
+        };
+        let limits = compaction::limits(
+            None,
+            &window.clone().with_catalog(Some(&entry.compaction)),
+            output,
+            None,
+        );
+        models.insert(
+            entry.id.clone(),
+            json!({"context_tokens":window.context_tokens,
+                "max_output_tokens":window.max_output_tokens,"limits":limits,
+                "provider_cache_timeout_minutes":providers::cache_timeout_minutes(provider, model)}),
+        );
+    }
+    Value::Object(models)
 }
 /// The models the host's local models relay serves, with whether each answers, for the
 /// catalog's add form. Their addresses and keys stay on the host.

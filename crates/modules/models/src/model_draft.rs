@@ -4,6 +4,7 @@ use crate::compaction::{
     limits, AgentCompaction, AppDefaults, Limits, ModelCompaction, ModelDraft, ModelWindow,
 };
 use crate::model_selection::{AgentModels, Catalog, ModelRole, RoleAssignment};
+use crate::platform_catalog::{Entry, Snapshot};
 use crate::storage::{Repository, RuntimeStorage};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
@@ -27,9 +28,14 @@ fn draft_key(agent: &str) -> String {
 const LIVE_COMPACTION: &str = "config/context/context-compaction.json";
 
 /// The roster's text models as the publish checks see them: display name, context window and
-/// output maximum from the live provider files. `catalog` must hold the roster's entries
-/// (offered models included); a model without text capability is left out.
-pub fn windows(catalog: &Catalog, roster: &AgentModels) -> BTreeMap<String, ModelWindow> {
+/// output maximum from the live provider files, with the published Model Catalog's limits for
+/// an adopted catalog model (`published`, see [`catalog_source`]). `catalog` must hold the
+/// roster's entries (offered models included); a model without text capability is left out.
+pub fn windows(
+    catalog: &Catalog,
+    roster: &AgentModels,
+    published: Option<&Snapshot>,
+) -> BTreeMap<String, ModelWindow> {
     let mut windows = BTreeMap::new();
     for id in &roster.entry_ids {
         let Some(entry) = catalog
@@ -49,10 +55,23 @@ pub fn windows(catalog: &Catalog, roster: &AgentModels) -> BTreeMap<String, Mode
                 name: entry.display_name.clone(),
                 context_tokens: crate::providers::context(provider, &entry.upstream_model),
                 max_output_tokens: crate::providers::max_output(provider, &entry.upstream_model),
-            },
+                catalog: None,
+            }
+            .with_catalog(catalog_source(catalog, id, published).map(|source| &source.compaction)),
         );
     }
     windows
+}
+
+/// The published Model Catalog entry behind `id` when it is an adopted catalog model the
+/// catalog still publishes. Read live: an account keeps the entry as it was when adopted.
+pub fn catalog_source<'a>(
+    catalog: &Catalog,
+    id: &str,
+    published: Option<&'a Snapshot>,
+) -> Option<&'a Entry> {
+    let pin = catalog.platform_sources.get(id)?;
+    published?.entries.get(&pin.entry.id)
 }
 
 /// `catalog` with the draft's entry details applied (entries it does not hold are skipped),
@@ -101,7 +120,7 @@ fn set_row(roster: &mut AgentModels, entry: &str, row: ModelCompaction) {
 
 /// The live app file's verbatim tail, summary allowance and output allowance (the values a
 /// draft may leave blank).
-fn app_defaults() -> Result<AppDefaults> {
+pub(crate) fn app_defaults() -> Result<AppDefaults> {
     let file = webagent_configuration::live::json(LIVE_COMPACTION, 64 * 1024, |_| Ok(()))?;
     let tokens = |name: &str| {
         file.get(name)
@@ -240,6 +259,8 @@ impl<C: RuntimeStorage> Repository<'_, C> {
             .tail_tokens
             .unwrap_or(defaults.tail_tokens)
             .saturating_add(settings.summary_tokens.unwrap_or(defaults.summary_tokens));
+        // Read before the write lock: the catalog's limits for an adopted catalog model.
+        let platform = self.platform_roster().await?;
         let owner = self.agent_owner_id(agent).await?;
         let locked = self
             .lock_partition(&owner, Some([agent.to_owned()].into()))
@@ -252,7 +273,11 @@ impl<C: RuntimeStorage> Repository<'_, C> {
             bail!("The agent's models changed; review the setting again");
         }
         let previous = roster.revision;
-        let windows = windows(&catalog, &roster);
+        let windows = windows(
+            &catalog,
+            &roster,
+            platform.as_ref().and_then(|r| r.published()),
+        );
         let Some(window) = windows.get(entry).cloned() else {
             bail!("The model is not a text model of this agent");
         };

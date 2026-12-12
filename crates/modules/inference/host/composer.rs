@@ -210,9 +210,14 @@ async fn model_row(
     let roster = catalog.agent_models.get(&agent).ok_or_else(unsupported)?;
     let entry = running_model(roster, identity_doc["default_execution_mode"].as_str())
         .ok_or_else(unsupported)?;
-    let window = webagent_models::model_draft::windows(&catalog, roster)
-        .remove(&entry)
-        .ok_or_else(unsupported)?;
+    let published = app.store.models_repository().platform_roster().await?;
+    let window = webagent_models::model_draft::windows(
+        &catalog,
+        roster,
+        published.as_ref().and_then(|roster| roster.published()),
+    )
+    .remove(&entry)
+    .ok_or_else(unsupported)?;
     let output =
         crate::context_compaction::Config::read(&app.compaction_config_path)?.output_tokens;
     let row = roster.compaction.get(&entry).cloned().unwrap_or_default();
@@ -1138,6 +1143,7 @@ mod tests {
             name: "Text".into(),
             context_tokens: Some(200_000),
             max_output_tokens: Some(16_000),
+            catalog: None,
         };
         let row = ModelCompaction::default();
         // A blank row shows the default for the window: 60% of 184,000 usable tokens.

@@ -397,7 +397,8 @@ export function mountModelTable(host, opts = {}) {
   // shows its real model id. A blank catalog alias shows the neutral label below
   // rather than ever revealing the real upstream model.
   const catalogModelName = (p) => String(p?.catalog_name ?? p?.display_name ?? '').trim() || 'WebAgent Catalog model';
-  const modelNameOf = (p) => (isCatalogRow(p) ? catalogModelName(p) : (String(p?.model || '').trim() || '—'));
+  // The Model Catalog page itself shows its own rows' real model ids.
+  const modelNameOf = (p) => (isCatalogRow(p) && !catalogOnly ? catalogModelName(p) : (String(p?.model || '').trim() || '—'));
   // Level 2 — the user's own display name, blank when they have set none. A
   // catalog row's rehydration retains the catalog name when the caller set no
   // display name, so a value equal to the model name is not one. BYO rows store
@@ -2081,8 +2082,7 @@ export function mountModelTable(host, opts = {}) {
 
     const ctx = (typeof meta.context === 'number') ? fmtContext(meta.context).replace(' ctx', '') : '';
     const out = (typeof meta.max_output === 'number') ? fmtContext(meta.max_output).replace(' ctx', '') : '';
-    // The admin credit-rate editor further down still states the catalog's own USD
-    // figure, so `price` stays the raw meta price and is never an override.
+    // `price` is the raw meta price, never an override.
     const price = fmtPrice(meta.cost_input, meta.cost_output);
     // ── MODEL-PRICE-EDIT ────────────────────────────────────────────────────
     // The price is a REFERENCE figure, and who owns it decides its unit and whether
@@ -2310,56 +2310,6 @@ export function mountModelTable(host, opts = {}) {
       });
     }
 
-    if (usageScope === 'global') {
-      const findBaseline = (kind) => S.providers.find(row => {
-        const name = `${row.display_name || ''} ${row.label || ''} ${row.model || ''}`.toLowerCase();
-        return name.includes('deepseek') && name.includes(kind);
-      });
-      const baselineRates = async (kind) => {
-        const row = findBaseline(kind);
-        if (!row) return { input: Number(meta.cost_input || 0) * 1000, output: Number(meta.cost_output || 0) * 1000 };
-        const key = `${row.provider || ''}|${row.model || ''}`;
-        const info = metaCache[key] || await fetchModelInfo(row.model, row.provider);
-        metaCache[key] = info;
-        return { input: Number(info.cost_input || 0) * 1000, output: Number(info.cost_output || 0) * 1000 };
-      };
-      const schedule = p.credit_schedule || (p.high_effort_capable ? 'pro' : 'flash');
-      const defaults = await baselineRates(schedule === 'custom' ? 'flash' : schedule);
-      if (p.credit_input_per_million == null) p.credit_input_per_million = defaults.input;
-      if (p.credit_output_per_million == null) p.credit_output_per_million = defaults.output;
-      p.credit_schedule = schedule;
-      const creditBox = document.createElement('div'); creditBox.className = 'model-credit-editor';
-      creditBox.innerHTML = `<strong>House credits</strong><div class="ac-hint">Admin USD reference: ${esc(price || 'pricing unavailable')}</div>`;
-      const select = document.createElement('select'); select.className = 'ac-input';
-      [['flash','DeepSeek Flash equivalent'],['pro','DeepSeek Pro equivalent'],['custom','Custom']].forEach(([value, label]) => {
-        const option = document.createElement('option'); option.value = value; option.textContent = label; option.selected = value === schedule; select.appendChild(option);
-      });
-      const rates = document.createElement('div'); rates.className = 'model-credit-rates';
-      const inputRate = document.createElement('input'); inputRate.type = 'number'; inputRate.min = '0'; inputRate.step = '0.000001'; inputRate.className = 'ac-input';
-      const outputRate = inputRate.cloneNode();
-      const paintRates = () => { inputRate.value = String(p.credit_input_per_million || 0); outputRate.value = String(p.credit_output_per_million || 0); };
-      paintRates();
-      rates.append('Input ◇ / 1M ', inputRate, ' Output ◇ / 1M ', outputRate);
-      const stage = async () => { await saveRoster(); };
-      select.addEventListener('change', async () => {
-        p.credit_schedule = select.value;
-        if (select.value !== 'custom') {
-          const next = await baselineRates(select.value);
-          p.credit_input_per_million = next.input; p.credit_output_per_million = next.output; paintRates();
-        }
-        inputRate.disabled = outputRate.disabled = select.value !== 'custom'; await stage();
-      });
-      const updateCustom = () => {
-        p.credit_schedule = 'custom'; select.value = 'custom';
-        p.credit_input_per_million = Math.max(0, Number(inputRate.value) || 0);
-        p.credit_output_per_million = Math.max(0, Number(outputRate.value) || 0);
-        stage();
-      };
-      inputRate.addEventListener('change', updateCustom); outputRate.addEventListener('change', updateCustom);
-      inputRate.disabled = outputRate.disabled = schedule !== 'custom';
-      creditBox.append(select, rates); body.appendChild(creditBox);
-    }
-
     if (typeof adapter.canDeleteConnectionKey === 'function' && adapter.canDeleteConnectionKey(p)) {
       const credentialRow = document.createElement('div'); credentialRow.className = 'model-credential-row';
       const credentialState = document.createElement('span');
@@ -2460,7 +2410,8 @@ export function mountModelTable(host, opts = {}) {
       effortKey.className = 'ac-model-meta-k'; effortKey.textContent = 'Default effort:';
       const effortWrap = document.createElement('div');
       effortWrap.className = 'chat-model-list-panel ac-model-effort';
-      const effortControl = createEffortSlider({ defaultName: 'Provider default', onCommit: async (level) => {
+      // A Model Catalog model's default is the catalog's effort when it sets one.
+      const effortControl = createEffortSlider({ defaultName: p.catalog_effort ? 'Catalog default' : 'Provider default', onCommit: async (level) => {
         const previous = p.default_effort;
         if (level) p.default_effort = level; else delete p.default_effort;
         _markSaving(effortLine);
@@ -2471,7 +2422,7 @@ export function mountModelTable(host, opts = {}) {
           throw error;
         }
       } });
-      effortControl.set({ levels: savedEfforts.levels, value: p.default_effort || null, defaultEffort: savedEfforts.providerDefault });
+      effortControl.set({ levels: savedEfforts.levels, value: p.default_effort || null, defaultEffort: p.catalog_effort || savedEfforts.providerDefault });
       effortWrap.appendChild(effortControl.element);
       effortWrap.addEventListener('click', (event) => event.stopPropagation());
       effortLine.append(effortKey, effortWrap);
@@ -3224,6 +3175,11 @@ export function mountModelTable(host, opts = {}) {
         connection_id: p.connection_id || '',
         catalog_source_id: p.catalog_source_id || '',
         aliases: Array.isArray(p.aliases) ? p.aliases.map(String) : [],
+        // The row's own default effort and compaction limits: a save writes every row's back,
+        // so dropping them here would clear them on the next unrelated save.
+        default_effort: p.default_effort || '',
+        compaction: p.compaction && typeof p.compaction === 'object' ? { ...p.compaction } : null,
+        catalog_effort: p.catalog_effort || '',
         bridge_clients: Array.isArray(p.bridge_clients) ? p.bridge_clients.map(String) : [],
         bridge_route: p.bridge_route || '',
         display_name: p.display_name || '',

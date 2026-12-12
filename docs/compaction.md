@@ -58,6 +58,20 @@ run's policy: context-contracts `Config.trigger_tokens` is the trigger, its
 in context-contracts and `context_controls.ceiling_tokens`, "ceiling" means the fold point;
 on the Model page and in `Limits` it means the model's total limit.
 
+**Model Catalog limits.** A catalog entry may set `compaction` (ceiling, output
+reservation, trigger, cache timeout) and `effort` for every agent that adds the model
+(`platform_catalog::Entry`, edited per row on the admin Model Catalog page). The catalog's
+ceiling becomes that model's own limit on each agent: `ModelWindow::with_catalog` caps the
+window with it, so an agent's ceiling may only be lower and Publish refuses a higher one.
+Its other values fill the blanks of the agent's row (`ModelWindow::row`), except that a row
+setting its own ceiling keeps its own trigger or the 60% default, since a trigger is
+relative to its ceiling. Who summarizes stays each agent's choice: a catalog entry always
+leaves `summarizer` at its default. Agents read the published catalog live
+(`model_draft::catalog_source`, matched on the adopted entry's catalog id), and a run reads
+the values the plan pinned at admission. A draft save refuses a catalog ceiling above the
+provider window, a trigger above its fold point, or an effort the model does not offer
+(`Entry::limits_problem`).
+
 **Output allowance per call.** The provider counts requested output against the same
 window, so `output_allowance_within` (`crates/modules/engine/src/runtime/run.rs`) sends
 `max_tokens = min(desired allowance, published maximum, ceiling − prompt − 8,192)`, never
@@ -344,8 +358,9 @@ compaction stays the fallback.
 ## Cache timeout and measurement
 
 **Cache timeout.** `cache_timeout_minutes` per model or provider in
-`config/models/providers/<provider>.json` (60 when absent), overridable per agent and model
-(Models page → row → Compaction → Cache timeout). Provider files are read live. The
+`config/models/providers/<provider>.json` (60 when absent), overridable for a catalog model
+on the Model Catalog page and per agent and model (Models page → row → Context → Cache
+timeout); the agent's value wins. Provider files are read live. The
 OpenCode bridge file sets 15 minutes, with per-model values from measured lifetimes
 (qwen3.8-flash 5, glm-5.3 10, deepseek-v4.1-flash 20, deepseek-v4.1-flash-free and
 beam-free 60); Claude bridge models use 60 (Claude Code writes 1-hour cache entries).

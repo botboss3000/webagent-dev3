@@ -131,6 +131,8 @@ mod tests {
             capabilities: std::collections::BTreeSet::from(["text".into()]),
             bridge_client: None,
             bridge_route: None,
+            compaction: Default::default(),
+            effort: None,
         };
         let entries = BTreeMap::from([("model".into(), entry.clone())]);
         let _ = mutate(&app, &admin, 0, Mutation::Draft { entries })

@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use webagent_models::compaction::{self, AppDefaults, EntryDetails, ModelDraft};
 use webagent_models::model_draft::{self, StoredDraft};
+use webagent_models::platform_catalog::Snapshot;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +43,8 @@ struct Live {
     /// settings.
     draft: ModelDraft,
     defaults: crate::context_compaction::Config,
+    /// The published Model Catalog, for the limits and effort of adopted catalog models.
+    published: Option<Snapshot>,
 }
 
 impl Live {
@@ -72,6 +75,12 @@ async fn load_live(app: &App, identity: &Value, agent: &str) -> Result<Live, Api
             revision: 0,
         });
     let defaults = crate::context_compaction::Config::read(&app.compaction_config_path)?;
+    let published = app
+        .store
+        .models_repository()
+        .platform_roster()
+        .await?
+        .and_then(|roster| roster.published().cloned());
     let store = app.store.for_agent(agent).await?;
     let compaction = crate::context_compaction::agent_thresholds(&store, agent)
         .await?
@@ -86,6 +95,7 @@ async fn load_live(app: &App, identity: &Value, agent: &str) -> Result<Live, Api
             pending_keys: BTreeMap::new(),
         },
         defaults,
+        published,
     })
 }
 
@@ -123,7 +133,7 @@ async fn problems(
     draft: &ModelDraft,
 ) -> Result<Vec<compaction::Problem>, ApiError> {
     let catalog = model_draft::with_details(&live.view, draft);
-    let windows = model_draft::windows(&catalog, &draft.roster);
+    let windows = model_draft::windows(&catalog, &draft.roster, live.published.as_ref());
     let fixed = fixed_tokens(app, identity, agent).await?;
     Ok(compaction::publish_problems(
         draft,
@@ -146,7 +156,7 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
         None => (live.draft.clone(), 0, live.revision()),
     };
     let catalog = model_draft::with_details(&live.view, &draft);
-    let windows = model_draft::windows(&catalog, &draft.roster);
+    let windows = model_draft::windows(&catalog, &draft.roster, live.published.as_ref());
     let fixed = fixed_tokens(app, identity, agent).await?;
     let defaults = app_defaults(&live.defaults);
     let problems = compaction::publish_problems(&draft, &windows, &defaults, fixed);
@@ -173,11 +183,15 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
                     &entry.upstream_model,
                 )
             });
+        // An adopted catalog model's limits and effort, as the Model Catalog sets them.
+        let catalog_effort = model_draft::catalog_source(&catalog, id, live.published.as_ref())
+            .and_then(|source| source.effort.clone());
         models.insert(
             id.clone(),
             json!({"name":window.name,"context_tokens":window.context_tokens,
                 "max_output_tokens":window.max_output_tokens,"limits":limits,
-                "provider_cache_timeout_minutes":provider_cache}),
+                "provider_cache_timeout_minutes":provider_cache,"catalog":window.catalog,
+                "catalog_effort":catalog_effort}),
         );
     }
     let mut normalized = draft.clone();

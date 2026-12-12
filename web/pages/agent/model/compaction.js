@@ -155,8 +155,10 @@ export function mountCompactionCard(host, draft, {canManage}) {
 }
 
 /** Per-row limits as config text: an underlined value is editable; a blank one is the
- * default the server computes for this model. */
-export function createRowCompaction(draft) {
+ * default the server computes for this model. On an agent, a Model Catalog model's blanks
+ * show the catalog's values, and its ceiling is the most the agent may set. `catalog`: the
+ * Model Catalog page itself, whose limits every agent that adds the model starts from. */
+export function createRowCompaction(draft, {catalog = false} = {}) {
   const open = new Set();
   // Appends the Context section to an opened row's details (text models only), in place of
   // the row's own Context and Max output lines.
@@ -173,6 +175,8 @@ export function createRowCompaction(draft) {
     const stats = createConfigText(section, {label: 'Context for this model'});
     const current = (key) => row.compaction?.[key];
     const limits = () => model()?.limits;
+    // The Model Catalog's value an agent row falls back to (none on the catalog page itself).
+    const fromCatalog = (key) => model()?.catalog?.[key];
     const store = async (key, next) => {
       const before = row.compaction;
       const rest = {...(row.compaction || {})};
@@ -181,35 +185,41 @@ export function createRowCompaction(draft) {
       try { await save(); } catch (error) { row.compaction = before; throw error; }
       stats.refresh();
     };
-    // A number line: the row's value, else the default; blank saves the default back.
-    const numberLine = (key, label, tip, max, fallback, unit = '') => stats.add({label, tip,
+    // A number line: the row's value, else the default (the catalog's, when it sets one);
+    // blank saves the default back.
+    const numberLine = (key, label, tip, max, fallback, unit = '', inherited = () => fromCatalog(key) != null) => stats.add({label, tip,
       value: () => {
         const own = current(key), def = fallback();
         if (own != null) return tokens(own) + unit;
-        return def == null ? 'Required' : tokens(def) + unit + ' (default)';
+        // The catalog page leaves a value to each agent when the model's window is unknown.
+        return def == null ? (catalog ? 'Not set' : 'Required') : tokens(def) + unit + (inherited() ? ' (catalog)' : ' (default)');
       },
       edit: {kind: 'number', current: () => current(key),
-        placeholder: () => (fallback() == null ? '' : tokens(fallback()) + ' (default)'),
+        placeholder: () => (fallback() == null ? '' : tokens(fallback()) + (inherited() ? ' (catalog)' : ' (default)')),
         onSave: (n) => {
           if (n !== undefined && (!Number.isSafeInteger(n) || n < 1 || n > max)) throw Error('Enter a whole number from 1 to ' + tokens(max) + ', or leave it blank for the default.');
           return store(key, n);
         }}});
-    stats.add({label: 'Model limit', tip: 'The context window the provider publishes for this model: request and reply together.',
+    stats.add({label: 'Model limit', tip: 'The context window the provider publishes for this model: request and reply together.'
+      + (catalog ? '' : ' For a Model Catalog model, the catalog\u2019s ceiling when it sets a lower one.'),
       value: () => (model()?.context_tokens ? tokens(model().context_tokens) : 'Unknown')});
     numberLine('output_tokens', 'Output reservation',
       'Room kept for the reply inside the ceiling; each call asks the provider for at most this much. '
       + (model()?.max_output_tokens ? 'The model allows up to ' + tokens(model().max_output_tokens) + '.' : ''),
       MAX_TOKENS, () => limits()?.output_tokens ?? draft.view()?.defaults?.output_tokens ?? 64000);
-    numberLine('ceiling_tokens', 'Token ceiling',
-      'The most one call may ever hold, request and reply together. It replaces the model limit: the run stops to fold at 98% of the ceiling less the output reservation, so a call never passes it.',
-      MAX_CEILING, () => limits()?.ceiling_tokens ?? model()?.context_tokens ?? null);
+    numberLine('ceiling_tokens', 'Token ceiling', catalog
+      ? 'The most one call may hold on any agent, request and reply together. It becomes this model\u2019s limit on every agent, which an agent may only lower.'
+      : 'The most one call may ever hold, request and reply together. It replaces the model limit: the run stops to fold at 98% of the ceiling less the output reservation, so a call never passes it.',
+      MAX_CEILING, () => limits()?.ceiling_tokens ?? model()?.context_tokens ?? null, '', () => false);
     numberLine('trigger_tokens', 'Summary trigger',
-      'Request size at which older history is summarized in the background while the run keeps working.',
-      MAX_TOKENS, () => limits()?.trigger_tokens ?? null);
+      'Request size at which older history is summarized in the background while the run keeps working.'
+      + (catalog ? '' : ' A catalog model\u2019s trigger applies only while this row keeps the catalog\u2019s ceiling.'),
+      MAX_TOKENS, () => limits()?.trigger_tokens ?? null, '', () => fromCatalog('trigger_tokens') != null && current('ceiling_tokens') == null);
     numberLine('cache_timeout_minutes', 'Cache timeout',
       'How long the provider keeps this model’s prompt cache. Blank uses the provider’s own value.',
-      MAX_CACHE_MINUTES, () => model()?.provider_cache_timeout_minutes || 60, ' min');
-    stats.add({label: 'When the cache is warm',
+      MAX_CACHE_MINUTES, () => fromCatalog('cache_timeout_minutes') || model()?.provider_cache_timeout_minutes || 60, ' min');
+    // Who summarizes stays each agent's own choice, so the catalog page leaves it out.
+    if (!catalog) stats.add({label: 'When the cache is warm',
       tip: 'Same model: this model summarizes its own chat while its cache is warm, reusing the cached request. Otherwise the Compaction model writes the summary.',
       value: () => (current('summarizer') === 'compaction' ? 'Compaction model' : 'Same model'),
       edit: {kind: 'select', options: [['self_within_cache', 'Same model'], ['compaction', 'Compaction model']],

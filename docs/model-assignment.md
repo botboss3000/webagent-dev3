@@ -18,7 +18,7 @@ published as one draft:
 | `roles` | Appointment per role: `{entry_id}`. |
 | `mode_models` | Model per execution mode (ask, plan, auto, custom). |
 | `aliases` | Ordered backups per entry: roster entries only, at most 7 (8 candidates with the entry), no duplicates, never itself (`validate_aliases`). |
-| `efforts` | Default reasoning effort per entry. |
+| `efforts` | Default reasoning effort per entry. A Model Catalog model without one uses the catalog's `effort`, filled in when the plan is pinned (`pin_model_plan`). |
 | `compaction` | Per-entry limits and summarizer (`ModelCompaction`; see [compaction.md](compaction.md#model-limits-the-ceiling-replaces-the-window)). |
 
 Roles (`ModelRole`) and the capability each needs:

@@ -90,12 +90,16 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       base_url:c.transport==='deepseek'?'https://api.deepseek.com':'codex://chatgpt',api_key:'',
       ...catalogCapabilityFlags(e.capabilities,c.transport),
       default_effort:roster()?.efforts?.[e.id]||'',
+      // The Model Catalog's effort for a catalog model, used when this agent sets none.
+      catalog_effort:draftView?.models?.[e.id]?.catalog_effort||'',
       aliases:roster()?.aliases?.[e.id]||[],
       compaction:roster()?.compaction?.[e.id]||null,
       bridge_clients:e.bridge_clients||[],bridge_route:e.bridge_route||'',
       credential_configured:!!statuses.get(c.id)?.connected,
       credential_email:c.owner_id===data.caller_id ? (statuses.get(c.id)?.account_email||'') : '',
-      catalog_origin:catalog.platform_sources?.[e.id]?'platform':'byo'};
+      catalog_origin:catalog.platform_sources?.[e.id]?'platform':'byo',
+      // A catalog model's name in the Model Catalog, shown as its Model name.
+      catalog_name:catalog.platform_sources?.[e.id]?(catalog.platform_sources[e.id].entry?.display_name||e.display_name):''};
   });
   async function save({providers,role_assignments={}}){
     if(destroyed)throw Error('Models page closed');

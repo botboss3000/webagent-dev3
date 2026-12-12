@@ -283,6 +283,10 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
                     return Err(anyhow!("Published model lacks role capability"));
                 }
                 candidate.upstream_model = pin.entry.upstream_model.clone();
+                // The Model Catalog's effort when the agent sets none for this model.
+                if candidate.default_effort.is_none() {
+                    candidate.default_effort = pin.entry.effort.clone();
+                }
                 candidate.platform = Some(pin);
             } else if !match session {
                 Some(session) => {
