@@ -127,5 +127,23 @@ Release lane: tool code (file_search in the codebase_admin ability); item 4 is d
 - **Symptom:** ui_test check `5e962fe4` completed, but its notice cut the test list off; `status detail=tests` with `test_filter` `agent_sidebar` and `sidebar` both returned `total: 0`, so it could not be confirmed that `web/shell/agent-sidebar.browser.test.mjs` and `agent-sidebar-state.test.mjs` ran. (Same gap as release 1's check `608a8267`.)
 - **Proposed fix:** record per-file ui_test results under `detail=tests` (file, pass/fail, duration), and list the requested `ui_tests` first in the notice instead of cutting them off.
 - **Acceptance:** a ui_test check naming two files returns both under `detail=tests`.
+- **Recurred:** checks `d8f48e00` (task `agent-sidebar-edit-mode`) and `4ca82212` (task `agent-sidebar-filter-align`) passed with `ui_tests` naming `web/shell/agent-sidebar.browser.test.mjs`, but each notice showed only the alphabetical tail of the file list ("…n/shelf.browser.test.mjs, …"), which never included that file.
+
+## 16. `file_read` with `broker_id: "new"` is refused although the schema says `new` applies to reads
+
+- **Status:** open (report r23)
+- **Category:** tool feedback, guidance gap
+- **Symptom:** `file_read({"path":"web/shell/shell.css","broker_id":"new","offset":95,"limit":42})` with no open broker work returned `error_kind: broker_rejected`, "No current broker work; start with action=begin, a label and a summary", next: "This path is app source, which needs broker work…". The file_edit/file_write `broker_id` descriptions say "new applies only to reads", and file_list says "new creates independent isolated work in this operation". Workaround: omit `broker_id` to read published source.
+- **Proposed fix:** either (a) treat `broker_id: "new"` on a read as a published-source read, or (b) drop the `new` wording from the read tools' descriptions and make the refusal say "omit broker_id to read published source".
+- **Verified:** the refusal text. **Assumed:** where the `new` selector is resolved for reads (not traced).
+- **Acceptance:** a file-tool dispatch test where `file_read` with `broker_id:"new"` and no open work either succeeds or returns a hint naming the working call.
+
+## 17. File-tool guidance offers `root: "sandbox"` to an agent that cannot use it
+
+- **Status:** open (report r24)
+- **Category:** guidance gap
+- **Symptom:** following the file_write/file_edit guidance ("`root: \"sandbox\"` works in this conversation's sandbox folder"), `file_write({"root":"sandbox","path":"improvement-drafts/session-a3317c77-pending.md","mode":"create",…})` was denied: "root sandbox uses the Sandbox ability's sandbox_file tool, which this agent cannot use now". The draft specs then had nowhere to go without a broker task.
+- **Proposed fix:** omit the sandbox paragraph (and the `root` enum value) from the file tools' skill and schema when the agent is not allowed `sandbox_file`, or state it is unavailable for this agent.
+- **Acceptance:** for an agent without `sandbox_file`, the loaded file_write skill text does not offer `root: "sandbox"`.
 
 Back to [index](../index.md).
