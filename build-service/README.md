@@ -1164,6 +1164,17 @@ call, drops every claim and queued request (ownership `abandoned`). It reports
 `released_scopes` and `cleared_requests`. A task with a live job is refused or,
 for an open task's running check, cleaned up by housekeeping once that job ends.
 
+A completed release whose closeout (commit, then free the claims) failed keeps
+its claims. `abandon` on it reruns the closeout first; each run sends
+`release_claims` with a fresh request id (a per-job `closeout_runs` counter), so
+a retry after a broker fix re-verifies instead of replaying the stored refusal.
+If the closeout still fails, the owner's `abandon` only reports the reason. An
+administrator's `abandon` with a `reason` then drops the claims anyway and
+records `closeout_waived` (administrator, reason, last closeout result) on the
+task; use it only when the closeout cannot succeed, for example when the
+release's artifact folder was pruned, and name the commit that holds the
+released files in the reason.
+
 Blockers in conflict errors, `reservations` rows and `takeover_preview` carry
 `session`: the owning session's name from `session=<name>` in the task summary
 provenance (for example `[origin=claude; session=Broker updates]`), or null.

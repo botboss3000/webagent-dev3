@@ -218,4 +218,47 @@ unless they recur:
   tool in the Host Admin ability; the background notice delivery for host requests.
 - **Release lane:** engine (Host Admin tool) plus broker helper (`tests/test_*.py`).
 
+## 9. A failed release closeout held 16 claims for hours (session 3a2ceb73)
+
+- **Status:** 9a-9d done (broker releases below, each installed with `broker_install`
+  first); 9e owned by the user/operator (said 2026-12-12 "I'll take care of the pruning
+  issue"); 9f open. The stuck task was freed by an administrator `abandon` with a reason
+  (operator broker `9b72489`, job `2fd980ee`), recorded as `closeout_waived`.
+- **Category:** bug, build reliability
+- **Story:** release `6b74a7f6` of task `docs-improvements-checkout-sync` deployed, and the
+  docs were committed in `98f70b73`, but its closeout failed: the commit named
+  `docs/improvements/session-review-reading.md`, which the release deleted (moved to
+  `archive/`) and git never tracked. The task closed with all 16 claims
+  `releasable: false`, and `widget-roadmap` queued behind it on
+  `docs/improvements/README.md` and `docs/index.md`.
+- **a. Commit pathspec for a deleted untracked file.** `commit_release` (`host.py`) passed
+  the path to git. Fixed in `61ec2ed6`: paths neither tracked nor present are dropped.
+- **b. Verification refused the released deletion.** `verified()` (`scheduler.py`) raised
+  "Release path absent from selected commit". Fixed in `35081ce3` (accept a deletion the
+  base held and git never tracked; a retry with nothing to commit verifies the last commit
+  that touched the released paths) and `d38c470f` (any deletion git never tracked).
+- **c. Every retry replayed the first refusal.** `_rebuild_closeout` sent `release_claims`
+  with the fixed `request_id` `rebuild-close-<job_id>`; `Scheduler.handle` (~800) found the
+  rejected journal record with the same digest and re-raised its stored error, so `verified()`
+  never ran again and fixes b were never exercised. Found by an operator session. Fixed in
+  `bc71db58`: a per-job `closeout_runs` counter makes each run's request id fresh.
+  Lesson: three fixes were built on guesses before anyone checked that the retry reached
+  the changed code.
+- **d. The refusal named no path or rule.** Fixed in `72444f9b`: each refusal names the
+  path, the commit and the rule.
+- **e. Release artifacts pruned while the closeout was still failing.** With c fixed, the
+  closeout failed `[Errno 2]` on `build-jobs/6b74a7f6-…/candidate.tar`; `preflight` on the
+  task fails the same way on `base.tar`. No retry can succeed without those bytes. Fix:
+  artifact pruning skips a job whose task's closeout failed or still holds claims.
+- **f. Answered automatic notes come back.** Each time this session resolved
+  `widget-roadmap`'s automatic queued note on its board (`56fa2331c5e7`, `9e826cb449e5`,
+  `a82e598ef966`, `d5aca39af05e`, `7c8132b4be10`, `78a8369f291e`, `ad04c9378dd2`,
+  `15f8cd6e367e`, `f7bc7c6584d3`), the broker posted a new copy and woke the chat. Fix:
+  post the automatic note once per blocker and claim set; a resolve suppresses it until
+  that set changes.
+- **Acceptance:** broker tests: a closeout retry after a fix reruns verification (done,
+  `test_abandon_reruns_a_closeout_the_scheduler_refused_instead_of_replaying_it`); pruning
+  keeps a closeout-failed job's artifacts; a resolved automatic note is not re-posted.
+- **Release lane:** broker (`build-service/`), `python_test`, `broker_install`, then `finish`.
+
 Back to the [improvement specs](README.md).

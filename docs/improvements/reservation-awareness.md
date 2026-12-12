@@ -43,7 +43,11 @@ reservation system to notify each other that that file is being used elsewhere".
 
 ## 2. Closed and adopted tasks keep their claims
 
-- **Status:** open
+- **Status:** partly done: release `4a933ec5` lets `abandon` free the claims of a closed task
+  whose adopted release kept a checkout conflict; a completed release whose closeout failed
+  can be freed by an administrator `abandon` with a reason (operator broker `9b72489`, see
+  [session-4eb24b9d-tool-friction](session-4eb24b9d-tool-friction.md) item 9). Open: the
+  adopt reply naming `abandon`, and the refusal saying the blocker is the caller's own task.
 - **Category:** workflow friction
 - **Symptom:** after `reconcile adopt` of releases `b85fda06` and `f688d14d`, tasks
   `session-review-specs-current` and `bridge-prompts-follow-through-spec` stayed `owned`
@@ -91,6 +95,12 @@ reservation system to notify each other that that file is being used elsewhere".
   blockers. `build_work reservations` then showed no task holding the file and nothing
   requested by that task. Fix: a read never queues a claim; a queued hint appears only with
   the blockers it names.
+- **g. A freed blocker cannot tell its waiter.** When `docs-improvements-checkout-sync`
+  finally released its 16 claims (2026-12-12), the note promised to `widget-roadmap` was
+  refused: "Task widget-roadmap has finished …; its board takes no new notes". That task
+  had already ended, so its session never learned the files were free. Fix: a note to a
+  finished task goes to its session as a notice (or the refusal names the session to
+  message); the claim release itself notifies every task or session that queued on it.
 - Repeats already specced: refused calls held as duplicates (tool-friction 5b); a notice
   saying "task stays open" for a closed task (tool-friction 5a).
 - **Acceptance:** broker tests for a, b and c.

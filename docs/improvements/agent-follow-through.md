@@ -95,7 +95,10 @@ an assumed one, and handing the problem to the user.
   was unavailable. The tool was on; the next call with the full name worked. So in a
   Claude bridge run at least one cause is a wrong tool name, not a missing tool, which
   fix 1 below covers: the unknown-tool result must be checked against the tool list
-  before it is reported.
+  before it is reported. Seen a third time the same day with `host_admin`: the bare name
+  was refused and the full `mcp__harness__host_admin` call worked. A possible extra fix:
+  the bridge maps a bare WebAgent tool name to its prefixed form, or its refusal names
+  the prefixed tool.
 - **Root cause:** the base skill says "Never report being blocked by Ask mode without having
   made the call", but only for Ask mode; nothing forbids claiming any tool is missing
   without trying it. Unknown: whether that run's tool list really lacked `build_work`. The
