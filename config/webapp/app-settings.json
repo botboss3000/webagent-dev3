@@ -15,5 +15,14 @@
     "enabled": true,
     "per_account_per_hour": 5,
     "per_installation_per_day": 50
+  },
+  "search": {
+    "_instructions": "Text search engines and link previews show for the public pages: landing for /, app for /app. Plain text, 1-300 characters; a missing description leaves that page without one. The API rereads this file on every page load, so an edit applies at once, with no release.",
+    "landing": {
+      "description": "WebAgent is a chat agent for your website and your team: it books, sells and answers questions with the tools and permissions you set."
+    },
+    "app": {
+      "description": "WebAgent is a self-hostable AI agent harness: chat with capable agents, give them tools and automations, and build visual pages — all in one app."
+    }
   }
 }

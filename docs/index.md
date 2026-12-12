@@ -41,6 +41,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/chat-widget.md](chat-widget.md) | Website chat widget config, loader, returning visitors and guest caps | spec | 2026-12-11 |
 | [docs/desktop-app.md](desktop-app.md) | Desktop app packaging and bridges | spec | 2026-11-20 |
 | [docs/feedback.md](feedback.md) | In-app feedback relay | spec | 2026-11-23 |
+| [docs/public-pages.md](public-pages.md) | Landing page files and fonts, search and link-preview tags, the `search` descriptions in the app settings | living | 2026-12-12 |
 | [docs/drop-in-abilities.md](drop-in-abilities.md) | Plugin/ability package contract, publication lane | contract | 2026-11-23 |
 | [docs/ability-migration.md](ability-migration.md) | v2→v3 ability migration inventory | inventory | 2026-11-29 |
 | [docs/engine-modularization.md](engine-modularization.md) | Engine interfaces, boot/background-service extraction ledger | ledger | 2026-11-20 |

@@ -173,10 +173,6 @@ pub fn discover(web: &Path, administrator: bool) -> Result<Value, String> {
     Ok(json!({"main":pages}))
 }
 
-const SEO_DESCRIPTION: &str =
-    "WebAgent is a self-hostable AI agent harness: chat with capable agents, \
-give them tools and automations, and build visual pages \u{2014} all in one app.";
-
 /// Absolute origin for canonical/Open Graph URLs; never taken from the request Host header.
 pub fn public_origin() -> String {
     std::env::var("V3_PUBLIC_ORIGIN")
@@ -193,30 +189,33 @@ fn escape(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// Search and social-preview tags for the app shell. Scrapers reject relative image/page URLs.
-pub fn seo_head(origin: &str) -> String {
+/// Search and social-preview tags for a public page. `description` is that page's sentence and
+/// `site_description` the landing page's, used for the site-wide structured data; either may be
+/// absent (`search` in the app settings), which leaves its tags out. Scrapers reject relative
+/// image/page URLs.
+pub fn seo_head(origin: &str, description: Option<&str>, site_description: Option<&str>) -> String {
     let home = format!("{origin}/");
-    let structured = json!([
-        {"@context": "https://schema.org", "@type": "Organization", "name": "WebAgent", "url": home,
-         "logo": format!("{origin}/web/app-icon.svg"), "description": SEO_DESCRIPTION,
-         "sameAs": ["https://github.com/botboss3000/webagent"]},
-        {"@context": "https://schema.org", "@type": "WebSite", "name": "WebAgent", "url": home}
-    ])
-    .to_string()
-    .replace("</", "<\\/");
-    let (home, image, description) = (
-        escape(&home),
-        escape(&format!("{origin}/web/og-card.png")),
-        escape(SEO_DESCRIPTION),
-    );
+    let mut organization = json!({"@context": "https://schema.org", "@type": "Organization",
+        "name": "WebAgent", "url": home, "logo": format!("{origin}/web/app-icon.svg"),
+        "sameAs": ["https://github.com/botboss3000/webagent"]});
+    if let Some(site_description) = site_description {
+        organization["description"] = json!(site_description);
+    }
+    let website = json!({"@context": "https://schema.org", "@type": "WebSite", "name": "WebAgent",
+        "url": home});
+    let structured = json!([organization, website])
+        .to_string()
+        .replace("</", "<\\/");
+    let (home, image) = (escape(&home), escape(&format!("{origin}/web/og-card.png")));
+    let tag = |template: &str| {
+        description.map_or_else(String::new, |d| template.replace("{}", &escape(d)) + "\n")
+    };
     format!(
-        r#"<meta name="description" content="{description}">
-<link rel="canonical" href="{home}">
+        r#"{}<link rel="canonical" href="{home}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="WebAgent">
 <meta property="og:title" content="WebAgent">
-<meta property="og:description" content="{description}">
-<meta property="og:url" content="{home}">
+{}<meta property="og:url" content="{home}">
 <meta property="og:image" content="{image}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -224,10 +223,27 @@ pub fn seo_head(origin: &str) -> String {
 <meta property="og:locale" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="WebAgent">
-<meta name="twitter:description" content="{description}">
-<meta name="twitter:image" content="{image}">
-<script type="application/ld+json">{structured}</script>"#
+{}<meta name="twitter:image" content="{image}">
+<script type="application/ld+json">{structured}</script>"#,
+        tag(r#"<meta name="description" content="{}">"#),
+        tag(r#"<meta property="og:description" content="{}">"#),
+        tag(r#"<meta name="twitter:description" content="{}">"#),
     )
+}
+
+/// `page`'s search description and the landing page's, read from the live app settings on
+/// every request so an edit applies at the next page load. An unreadable or invalid file
+/// leaves them out rather than failing the page.
+fn search_descriptions(page: &str) -> (Option<String>, Option<String>) {
+    let settings =
+        crate::configuration::app_settings(Path::new(crate::configuration::LIVE_SETTINGS))
+            .unwrap_or_default();
+    let read = |page| {
+        crate::configuration::search_description(&settings, page)
+            .ok()
+            .flatten()
+    };
+    (read(page), read("landing"))
 }
 
 pub fn robots(origin: &str) -> String {
@@ -242,18 +258,23 @@ pub fn sitemap(origin: &str) -> String {
 }
 
 /// Serves the landing page (`/`) or app shell (`/app`) with the shared tags; both
-/// canonicalize to `/` so search engines index the landing page.
-async fn app_shell(index: PathBuf) -> Response {
+/// canonicalize to `/` so search engines index the landing page. `page` names its search
+/// description in the app settings (`landing` or `app`).
+async fn app_shell(index: PathBuf, page: &'static str) -> Response {
     match tokio::fs::read_to_string(index).await {
-        Ok(html) => (
-            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-            html.replacen(
-                "</title>",
-                &format!("</title>\n{}", seo_head(&public_origin())),
-                1,
-            ),
-        )
-            .into_response(),
+        Ok(html) => {
+            let (description, site_description) = search_descriptions(page);
+            let head = seo_head(
+                &public_origin(),
+                description.as_deref(),
+                site_description.as_deref(),
+            );
+            (
+                [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                html.replacen("</title>", &format!("</title>\n{head}"), 1),
+            )
+                .into_response()
+        }
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -262,8 +283,8 @@ pub fn routes<S: Clone + Send + Sync + 'static>(web: &Path) -> Router<S> {
     // `/app`, the landing page at `/` and the setup page are all files in `web/`.
     let (index, landing) = (web.join("index.html"), web.join("landing/landing.html"));
     Router::new()
-        .route("/app", get(move || app_shell(index.clone())))
-        .route("/", get(move || app_shell(landing.clone())))
+        .route("/app", get(move || app_shell(index.clone(), "app")))
+        .route("/", get(move || app_shell(landing.clone(), "landing")))
         .route(
             "/robots.txt",
             get(|| async {
@@ -568,15 +589,27 @@ mod tests {
 
     #[tokio::test]
     async fn app_shell_carries_absolute_seo_tags_and_crawler_files() {
-        let head = seo_head("https://example.test");
+        let head = seo_head(
+            "https://example.test",
+            Some("Books & <sells>"),
+            Some("Site"),
+        );
         for tag in [
             r#"<link rel="canonical" href="https://example.test/">"#,
             r#"<meta property="og:image" content="https://example.test/web/og-card.png">"#,
             r#"<meta name="twitter:card" content="summary_large_image">"#,
             r#""@type":"WebSite""#,
+            r#"<meta name="description" content="Books &amp; &lt;sells&gt;">"#,
+            r#"<meta property="og:description" content="Books &amp; &lt;sells&gt;">"#,
+            r#"<meta name="twitter:description" content="Books &amp; &lt;sells&gt;">"#,
+            r#""description":"Site""#,
         ] {
             assert!(head.contains(tag), "{tag}");
         }
+        // A page without a description in the settings gets no description tags at all.
+        let bare = seo_head("https://example.test", None, None);
+        assert!(!bare.contains("description"), "{bare}");
+        assert!(bare.contains(r#"<link rel="canonical" href="https://example.test/">"#));
         assert!(
             robots("https://example.test").contains("Sitemap: https://example.test/sitemap.xml")
         );
@@ -622,9 +655,10 @@ mod tests {
                 .unwrap();
             let body = String::from_utf8(body.to_vec()).unwrap();
             if uri == "/" || uri == "/app" {
-                assert!(
-                    body.starts_with("<head><title>WebAgent</title>\n<meta name=\"description\"")
-                );
+                // The description tags come from the live settings file, so only the
+                // tags every page carries are asserted here.
+                assert!(body.starts_with("<head><title>WebAgent</title>\n<"));
+                assert!(body.contains(r#"<link rel="canonical" href=""#));
             }
             match uri {
                 "/" => assert!(body.ends_with("</script></head><body>landing</body>")),

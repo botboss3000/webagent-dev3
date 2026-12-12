@@ -81,6 +81,46 @@
       "min": 1,
       "max": 10000,
       "bounds": "validator"
+    },
+    {
+      "id": "app_ui.search.landing.description",
+      "description": "Sentence search engines and link previews show for the public landing page at /.",
+      "type": "string",
+      "pointer": "/search/landing/description",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "change the landing page description",
+        "what Google shows for the home page",
+        "make the link preview text shorter"
+      ],
+      "areas": [
+        "search",
+        "link previews"
+      ],
+      "max_length": 300,
+      "bounds": "validator"
+    },
+    {
+      "id": "app_ui.search.app.description",
+      "description": "Sentence search engines and link previews show for the app page at /app.",
+      "type": "string",
+      "pointer": "/search/app/description",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "change the app page description",
+        "search result text for the app",
+        "link preview text for /app"
+      ],
+      "areas": [
+        "search",
+        "link previews"
+      ],
+      "max_length": 300,
+      "bounds": "validator"
     }
   ],
   "excluded": {

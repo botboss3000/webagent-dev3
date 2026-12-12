@@ -1,7 +1,6 @@
 /* Public landing page at / (markup in landing.html, behavior in landing.js). The demos
- * are scripted previews; nothing on this page calls the app API. Fonts the app does not
- * self-host (Instrument Serif, Fraunces, DM Serif Display, DM Sans, Nunito, Space Grotesk,
- * Lexend) fall back to the stacks given with each family. */
+ * are scripted previews; nothing on this page calls the app API. Display fonts come from
+ * web/vendor/fonts/display.css, Inter and JetBrains Mono from the app's fonts.css. */
 :root{color-scheme:light;--bg:#fff;--ink:#121a33;--soft:#5a6380;--brand:#2f5bff;--sky:#e6f2ff;--line:rgba(18,26,51,.1)}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:20px}

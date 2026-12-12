@@ -23,9 +23,43 @@ pub fn pull_refresh_start_zone(settings: &Value) -> Result<f64> {
     }
 }
 
+/// Public pages with a search description in `search.<page>.description`.
+pub const SEARCH_PAGES: [&str; 2] = ["landing", "app"];
+
+/// The text search engines and link previews show for `page` (`search.<page>.description`).
+/// Missing means none; when present it must be text of 1 to 300 characters.
+pub fn search_description(settings: &Value, page: &str) -> Result<Option<String>> {
+    let Some(search) = settings.get("search") else {
+        return Ok(None);
+    };
+    if !search.is_object() {
+        return Err(anyhow!("Invalid search settings"));
+    }
+    let Some(entry) = search.get(page) else {
+        return Ok(None);
+    };
+    if !entry.is_object() {
+        return Err(anyhow!("Invalid search settings for {page}"));
+    }
+    match entry.get("description") {
+        None => Ok(None),
+        Some(value) => value
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty() && text.chars().count() <= 300)
+            .map(|text| Some(text.to_owned()))
+            .ok_or_else(|| {
+                anyhow!("search.{page}.description must be text of 1 to 300 characters")
+            }),
+    }
+}
+
 pub fn validate_app_settings(settings: &Value) -> Result<()> {
     pull_refresh_start_zone(settings)?;
     crate::feedback::settings(settings)?;
+    for page in SEARCH_PAGES {
+        search_description(settings, page)?;
+    }
     if let Some(dev) = settings.get("development") {
         if !dev.is_object() || dev.get("live_ui_editing").is_some_and(|v| !v.is_boolean()) {
             return Err(anyhow!("Invalid development settings"));
@@ -87,6 +121,28 @@ mod tests {
         ] {
             assert!(pull_refresh_start_zone(&settings).is_err());
             assert!(validate_app_settings(&settings).is_err());
+        }
+    }
+    #[test]
+    fn search_descriptions_are_optional_trimmed_text_of_at_most_300_characters() {
+        let settings = json!({"search":{"landing":{"description":"  Books tables. "},"app":{}}});
+        assert_eq!(
+            search_description(&settings, "landing").unwrap().as_deref(),
+            Some("Books tables.")
+        );
+        assert_eq!(search_description(&settings, "app").unwrap(), None);
+        assert_eq!(search_description(&json!({}), "landing").unwrap(), None);
+        assert!(validate_app_settings(&settings).is_ok());
+        let long = "x".repeat(301);
+        for settings in [
+            json!({"search":[]}),
+            json!({"search":{"app":"text"}}),
+            json!({"search":{"landing":{"description":""}}}),
+            json!({"search":{"landing":{"description":"   "}}}),
+            json!({"search":{"landing":{"description":7}}}),
+            json!({"search":{"app":{"description":long}}}),
+        ] {
+            assert!(validate_app_settings(&settings).is_err(), "{settings}");
         }
     }
     #[test]
