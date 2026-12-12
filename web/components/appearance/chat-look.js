@@ -11,19 +11,13 @@
 // look of the chat the person was interacting with: see adoptPortal below.
 
 import { isLightTheme } from '../chat-config/chat-config.js';
+import { fontStack } from './fonts.js';
 
 const TONES = {
   page: '--bg-0', elev: '--bg-elev', tint: '--bg-tint', tint_2: '--bg-tint-2',
   tint_strong: '--bg-tint-strong', accent: '--accent', accent_soft: '--accent-soft', danger: '--danger',
 };
 
-const FONT_STACKS = {
-  system: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
-  inter: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-  serif: "Georgia, 'Times New Roman', Times, serif",
-  rounded: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
-  mono: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
-};
 
 const DEFAULT_BORDER_SHIFT = 0.08;
 
@@ -112,7 +106,7 @@ export function applyChatLook(host, appearance) {
   const shape = isObject(theme.shape) ? theme.shape : {};
 
   set('--accent', colour(theme.accent, dark));
-  if (FONT_STACKS[theme.font?.family]) set('--font-sans', FONT_STACKS[theme.font.family]);
+  if (fontStack(theme.font?.family)) set('--font-sans', fontStack(theme.font.family));
 
   // misc: every panel, popover, frame and transcript card.
   const misc = isObject(look.misc) ? look.misc : {};
@@ -174,7 +168,7 @@ export function applyChatLook(host, appearance) {
     if (own.border === 'none') rule(selector, 'border-color: transparent !important;');
     const size = num(group.font?.size_px);
     if (size !== null) rule(selector, `font-size: ${size}px;`);
-    if (FONT_STACKS[group.font?.family]) rule(selector, `font-family: ${FONT_STACKS[group.font.family]};`);
+    if (fontStack(group.font?.family)) rule(selector, `font-family: ${fontStack(group.font.family)};`);
   }
   const themeSize = num(theme.font?.size_px);
   if (themeSize !== null) rules.unshift(`${scope} { font-size: ${themeSize}px; }`);

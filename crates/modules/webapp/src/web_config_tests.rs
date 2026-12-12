@@ -114,7 +114,7 @@ fn valid_overlays_pass() {
             "band": {"surface": {"fill": {"light": "#ffd6e5", "dark": "#3a1f2b"}, "padding_px": 8}, "gap_px": 4},
             "divider": {"surface": {"border_width_px": 2, "border_style": "solid",
                 "border_tone": {"light": "#121212", "dark": "#f5f5f5"}}, "inset_px": 12},
-            "title": {"weight": 800, "size_px": 15, "letter_spacing_em": 0.04, "uppercase": true, "align": "center"},
+            "title": {"font": "space-grotesk", "weight": 800, "size_px": 15, "letter_spacing_em": 0.04, "uppercase": true, "align": "center"},
             "buttons": {"style": "outline", "radius_px": 4},
             "controls": {"agent-name": {"subtitle": "Replies in minutes", "dot": true},
                 "agent-avatar": {"corners": "rounded", "size_px": 32}},
@@ -754,7 +754,7 @@ fn appearance_overlay_accepts_grouped_settings() {
     let overlay = json!({"appearance": {"common": {"appearance": {
         "theme": {"base": {"light": "#f4f4f5", "dark": "#1e1f22"}, "accent": "accent",
             "border_shift": 0.08, "shape": {"radius_px": 14, "elevation": 2, "blur_px": 10,
-            "inner_scale": 0.6}, "font": {"family": "inter", "size_px": 15},
+            "inner_scale": 0.6}, "font": {"family": "fraunces", "size_px": 15},
             "states": {"hover": {"shift": 0.04}, "active": {"accent_mix": 0.2}}},
         "composer": {"tone": {"shift": 0.06}, "shape": {"radius_px": null}},
         "composer_controls": {"send": {"color": "accent", "ink": "auto"}},

@@ -56,7 +56,20 @@ const SURFACE_KEYS: [&str; 18] = [
 /// Non-surface keys whose value is a colour and gets the exact colour grammar.
 const COLOUR_LEAVES: [&str; 2] = ["background", "accent"];
 /// Font keys the chat theme may name; must match `config/web/fonts.json`.
-const FONT_KEYS: [&str; 5] = ["system", "inter", "serif", "rounded", "mono"];
+const FONT_KEYS: [&str; 12] = [
+    "system",
+    "inter",
+    "serif",
+    "rounded",
+    "mono",
+    "fraunces",
+    "dm-serif-display",
+    "instrument-serif",
+    "dm-sans",
+    "lexend",
+    "nunito",
+    "space-grotesk",
+];
 const MAX_STRING_CHARS: usize = 200;
 const MAX_STYLES: usize = 16;
 const MAX_ARRAY_ITEMS: usize = 64;

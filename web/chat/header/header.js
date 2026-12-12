@@ -8,6 +8,7 @@ import { paintSurface as paintWithStyles } from '../../components/appearance/app
 import { agentStylesOf, loadChatConfig } from '../../components/chat-config/chat-config.js';
 import { applyControlBoxes } from '../../components/control-box/control-box.js';
 import { createControl } from '../controls/registry.js';
+import { fontStack } from '../../components/appearance/fonts.js';
 
 // What a header control without its own surface block looks like: the shared floating tinted
 // glass treatment, with the theme's text colour.
@@ -22,11 +23,12 @@ const CONTROL_DEFAULT = {
   radius_px: 'pill',
 };
 
-// buttons.style: one look for every header control (chat-header.json).
+// buttons.style: one look for every header control (chat-header.json). Plain and outline take
+// the header's ink, so they read on a coloured band (band.surface.ink).
 const BUTTON_STYLES = {
-  plain: () => ({ style: 'plain', fill: null, border: null, elevation: 0, ink: 'theme' }),
+  plain: () => ({ style: 'plain', fill: null, border: null, elevation: 0, ink: 'inherit' }),
   chip: () => CONTROL_DEFAULT,
-  outline: (buttons) => ({ style: 'plain', fill: null, border: 'line', elevation: 0, ink: 'theme', radius_px: buttons.radius_px ?? 'pill' }),
+  outline: (buttons) => ({ style: 'plain', fill: null, border: 'line', elevation: 0, ink: 'inherit', radius_px: buttons.radius_px ?? 'pill' }),
 };
 
 const number = (value, min, max) => (typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : null);
@@ -65,6 +67,7 @@ function applyHeaderStyle(host, grid, profile, paintSurface) {
   set('--chat-head-title-size', size === null ? null : size + 'px');
   set('--chat-head-title-spacing', spacing === null ? null : spacing + 'em');
   set('--chat-head-title-case', title.uppercase === true ? 'uppercase' : null);
+  set('--chat-head-title-font', fontStack(title.font));
   host.dataset.headerAlign = title.align === 'center' ? 'center' : 'start';
 }
 

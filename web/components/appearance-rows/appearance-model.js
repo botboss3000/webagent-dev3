@@ -16,6 +16,8 @@
 // "Use app value" deletes the key (merge patch null). `null` is never stored: the server
 // refuses it, and null in `inherited` means the app itself paints nothing.
 
+import { FONT_KEYS } from '../appearance/fonts.js';
+
 export const NONE_KEY = '$none';
 export const LAYERS = [['common', 'Common'], ['desktop', 'Desktop'], ['mobile', 'Mobile'], ['widget', 'Widget']];
 
@@ -91,7 +93,7 @@ export function specFor(path, inherited, own) {
   if (parent === 'theme' && (key === 'colour' || key === 'ink' || key === 'brand')) return {kind: 'colour', words: []};
   if (parent === 'theme' && key === 'scale') return num(0.8, 1.4, 0.1);
   if (parent === 'strength') return num(0, 60, 1, '%');
-  if (parent === 'font' && (key === 'family' || key === 'mono')) return pick('system', 'inter', 'serif', 'rounded', 'mono');
+  if (parent === 'font' && (key === 'family' || key === 'mono')) return pick(...FONT_KEYS);
   if (WORD_KEYS[key]) return WORD_KEYS[key];
   const sample = inherited ?? (isNone(own) ? undefined : own);
   if (typeof sample === 'boolean') return {kind: 'toggle'};

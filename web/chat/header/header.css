@@ -110,6 +110,7 @@
 /* Title type (title.* in chat-header.json) for the agent name and the session title. */
 .chat-agent-name-text,
 .chat-head-grid .chat-session-title-label {
+  font-family: var(--chat-head-title-font, inherit);
   font-weight: var(--chat-head-title-weight, 600);
   font-size: var(--chat-head-title-size, inherit);
   letter-spacing: var(--chat-head-title-spacing, normal);
@@ -121,7 +122,8 @@
   flex-direction: column;
   min-width: 0;
   padding-inline: var(--space-1);
-  color: var(--fg-1);
+  /* The header's ink: a coloured band (band.surface.ink) recolours the name. */
+  color: inherit;
   line-height: 1.2;
 }
 
@@ -136,7 +138,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: var(--fg-3);
+  opacity: 0.75;
   font-size: 12px;
 }
 

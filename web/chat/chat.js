@@ -14,14 +14,8 @@ import { bindSessionMenu, mutateSession, renameInline } from '../components/sess
 import { paintFrame } from '../components/appearance/appearance.js';
 import { AGENT_FILES, SHARED_FILES, agentStylesOf, isLightTheme, loadChatConfig, refreshChatConfig } from '../components/chat-config/chat-config.js';
 import { lookAction } from './core/look-update.js';
+import { fontStack } from '../components/appearance/fonts.js';
 
-const FONT_STACKS = {
-  system: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
-  inter: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-  serif: "Georgia, 'Times New Roman', Times, serif",
-  rounded: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
-  mono: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
-};
 const TONES = { page:'--bg-0', elev:'--bg-elev', tint:'--bg-tint', tint_2:'--bg-tint-2', tint_strong:'--bg-tint-strong', accent:'--accent', accent_soft:'--accent-soft', danger:'--danger' };
 
 function luminanceOfHex(hex) {
@@ -140,9 +134,9 @@ function applyChatTheme(host, theme) {
   }
   // font
   const f = t.font || {};
-  if (f.family && FONT_STACKS[f.family]) host.style.setProperty('--font-sans', FONT_STACKS[f.family]);
+  if (f.family && fontStack(f.family)) host.style.setProperty('--font-sans', fontStack(f.family));
   else host.style.removeProperty('--font-sans');
-  if (f.mono && FONT_STACKS[f.mono]) host.style.setProperty('--font-mono', FONT_STACKS[f.mono]);
+  if (f.mono && fontStack(f.mono)) host.style.setProperty('--font-mono', fontStack(f.mono));
   else host.style.removeProperty('--font-mono');
   if (typeof f.scale === 'number') host.style.setProperty('--font-scale', String(f.scale));
   else host.style.removeProperty('--font-scale');

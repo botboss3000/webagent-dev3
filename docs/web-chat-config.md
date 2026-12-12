@@ -343,7 +343,7 @@ Each group takes `tone.shift` (−0.3–0.3), `color`, `ink`, `shape` and `font`
   stylesheets read the `--ap-misc-*` values with today's value as fallback.
 - **Validation** (`check_appearance` in `crates/modules/webapp/src/web_config.rs`): unknown groups and
   keys are refused, numbers are range-checked, colours use the exact colour grammar (a single literal
-  needs a `{light, dark}` pair), fonts come from the font list.
+  needs a `{light, dark}` pair), fonts come from the font list. The font list (`config/web/fonts.json`, stacks in `web/components/appearance/fonts.js`, server `FONT_KEYS`) has system, inter, serif, rounded and mono plus the landing page faces fraunces, dm-serif-display, instrument-serif, dm-sans, lexend, nunito and space-grotesk; a chat links `web/vendor/fonts/display.css` the first time its look names one of those.
 
 Settings rows: `web.appearance.*` in `config/web/chat-ui.settings.json` (base, accent, border
 shift, panel radius/elevation/blur/alpha, inner scale, font, font size, hover shift, active accent,
@@ -507,7 +507,7 @@ cheap and flicker-free.
 
 The window controls `window-grip`, `window-minimize`, `window-close` and `window-dock` (`controls/window/window.js`) put the corner window's buttons in the chat header. Each sends a bubbling `chat:window` event that the window (`chat/widget/window.js`) acts on; a website's embed forwards it to its loader as the `window` event, and the grip moves by screen position so it works from inside the iframe. They show only inside a corner window (`.wa-chat-window`, or an embed document marked `data-chat-window`). When a mounted header places any of them it reports so, and the window hides its own bar.
 
-The header's own look comes from `chat-header.json` keys an agent may override (`header` lists `controls`, `rows`, `band`, `divider`, `title`, `buttons`): `band.surface` paints the whole header and `band.gap_px` spaces its rows; `divider.surface` draws the line under it from its border settings, set in by `divider.inset_px`; `title` sets weight, size, letter spacing, uppercase and alignment of the agent name and session title; `buttons.style` (plain, chip, outline, with `radius_px`) replaces every header control's surface when set. The text controls `agent-name` (with `subtitle` and `dot`) and `agent-avatar` (`corners`, `size_px`) show the mounted agent and are never painted as buttons. `session-shelf` is a compact three-line button that opens the session shelf, for headers without the session title. Presets (Full, Simple, Branded, Bare) are overlay examples, not keys.
+The header's own look comes from `chat-header.json` keys an agent may override (`header` lists `controls`, `rows`, `band`, `divider`, `title`, `buttons`): `band.surface` paints the whole header and `band.gap_px` spaces its rows; `divider.surface` draws the line under it from its border settings, set in by `divider.inset_px`; `title` sets font (a font-list key), weight, size, letter spacing, uppercase and alignment of the agent name and session title; `buttons.style` (plain, chip, outline, with `radius_px`) replaces every header control's surface when set. The text controls `agent-name` (with `subtitle` and `dot`) and `agent-avatar` (`corners`, `size_px`) show the mounted agent and are never painted as buttons. `session-shelf` is a compact three-line button that opens the session shelf, for headers without the session title. Presets (Full, Simple, Branded, Bare) are overlay examples, not keys.
 
 ## Built-in fallbacks
 
