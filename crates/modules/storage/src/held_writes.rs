@@ -6,9 +6,14 @@
 //! connection returned to its pool while still inside a transaction (no code can end it any
 //! more) is logged and closed, which rolls the transaction back. Statement texts are the SQL
 //! with `?` placeholders as the code wrote it, never bound values.
+//!
+//! With `diagnostics.held_transaction_backtraces` on (storage-settings.json, off by default),
+//! each connection also keeps the backtrace of the code that last took it from its pool, and
+//! both log lines name that code (`taken_by`). Capturing costs a backtrace per pool acquire.
+use std::backtrace::Backtrace;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Once, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -22,6 +27,21 @@ const CHECK_EVERY: Duration = Duration::from_secs(30);
 const KEPT: usize = 8;
 /// Bytes kept of each statement's text.
 const TEXT_LIMIT: usize = 200;
+/// Application frames kept of a `taken_by` backtrace.
+const FRAME_LIMIT: usize = 24;
+
+/// Whether connections keep the backtrace of the code that took them (read once at start).
+static BACKTRACES: AtomicBool = AtomicBool::new(false);
+
+/// Turn the `taken_by` backtraces on or off; pools opened afterwards follow it.
+pub fn set_backtraces(on: bool) {
+    BACKTRACES.store(on, Ordering::Relaxed);
+}
+
+/// Whether connections keep the backtrace of the code that took them.
+pub fn backtraces() -> bool {
+    BACKTRACES.load(Ordering::Relaxed)
+}
 
 type TraceCallback = unsafe extern "C" fn(c_uint, *mut c_void, *mut c_void, *mut c_void) -> c_int;
 
@@ -45,6 +65,8 @@ struct Watch {
     reported: AtomicU64,
     /// Statements the open transaction ran, counted and kept (see [`KEPT`]).
     statements: Mutex<(u64, Vec<String>)>,
+    /// Where the connection was last taken from its pool, while [`backtraces`] is on.
+    taken_by: Mutex<Option<Arc<Backtrace>>>,
 }
 
 /// One transaction open at least the limit, as [`held`] reports it.
@@ -54,6 +76,9 @@ pub struct Held {
     pub open_ms: u64,
     pub statements: u64,
     pub kept: Vec<String>,
+    /// The application frames of the code that took the connection, innermost first; empty
+    /// while [`backtraces`] is off.
+    pub taken_by: String,
 }
 
 /// The watches of this process's open connections, by SQLite handle address.
@@ -109,13 +134,61 @@ impl Watch {
             return None;
         }
         let (statements, kept) = lock(&self.statements).clone();
+        let taken_by = lock(&self.taken_by).clone();
         Some(Held {
             database: self.database.clone(),
             open_ms: now.saturating_sub(since),
             statements,
             kept,
+            taken_by: taken_by.map_or_else(String::new, |trace| frames(&trace.to_string())),
         })
     }
+}
+
+/// Bytes kept of each frame's function name (v0 symbols spell out every generic argument).
+const NAME_LIMIT: usize = 160;
+
+/// The application frames of a printed backtrace (`webagent_*` functions outside this watch),
+/// innermost first, joined by ` <- `; one async function's nested closures count once. Release
+/// binaries keep their symbol table (`strip = "none"`); a build without one prints no names.
+fn frames(text: &str) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let Some((number, mut name)) = line.trim_start().split_once(": ") else {
+            continue;
+        };
+        if !number.bytes().all(|byte| byte.is_ascii_digit()) || !name.contains("webagent") {
+            continue;
+        }
+        // A legacy symbol's hash suffix (`::h` and 16 hex digits) differs per build.
+        if let Some((head, hash)) = name.rsplit_once("::h") {
+            if hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                name = head;
+            }
+        }
+        // Closures: `::{{closure}}` (legacy) or `::{closure#0}` (v0).
+        while let Some(head) = name
+            .strip_suffix("::{{closure}}")
+            .or_else(|| name.rsplit_once("::{closure#").map(|(head, _)| head))
+        {
+            name = head;
+        }
+        if name.ends_with("held_writes::note_taken") || name.ends_with("held_writes::attach") {
+            continue;
+        }
+        let mut end = name.len().min(NAME_LIMIT);
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        let name = &name[..end];
+        if names.last() != Some(&name) {
+            names.push(name);
+        }
+        if names.len() == FRAME_LIMIT {
+            break;
+        }
+    }
+    names.join(" <- ")
 }
 
 unsafe extern "C" fn on_trace(
@@ -154,7 +227,7 @@ pub(crate) async fn attach(connection: &mut sqlx::SqliteConnection, database: &s
                 for held in held(HELD_LIMIT) {
                     tracing::error!(database = %held.database, open_ms = held.open_ms,
                         statements = held.statements, kept = %held.kept.join(" | "),
-                        "Database transaction held open too long");
+                        taken_by = %held.taken_by, "Database transaction held open too long");
                 }
             });
         if let Err(error) = started {
@@ -174,6 +247,8 @@ pub(crate) async fn attach(connection: &mut sqlx::SqliteConnection, database: &s
         since: AtomicU64::new(0),
         reported: AtomicU64::new(0),
         statements: Mutex::default(),
+        // A pool opens a connection inside the acquire of the code that needs it.
+        taken_by: Mutex::new(backtraces().then(|| Arc::new(Backtrace::force_capture()))),
     });
     let context = Arc::into_raw(Arc::clone(&watch))
         .cast_mut()
@@ -210,20 +285,33 @@ pub(crate) async fn may_keep(connection: &mut sqlx::SqliteConnection) -> sqlx::R
     }
     let watch = lock(&WATCHES).get(&(db as usize)).cloned();
     let held = watch.and_then(|watch| watch.held(Duration::ZERO, now_ms()));
-    let (database, open_ms, statements, kept) = held.map_or_else(
-        || (String::new(), 0, 0, String::new()),
+    let (database, open_ms, statements, kept, taken_by) = held.map_or_else(
+        || (String::new(), 0, 0, String::new(), String::new()),
         |held| {
             (
                 held.database,
                 held.open_ms,
                 held.statements,
                 held.kept.join(" | "),
+                held.taken_by,
             )
         },
     );
-    tracing::error!(%database, open_ms, statements, %kept,
+    tracing::error!(%database, open_ms, statements, %kept, %taken_by,
         "Database connection returned to its pool inside a transaction; closing it to roll back");
     Ok(false)
+}
+
+/// The pool's `before_acquire` hook while [`backtraces`] is on: keep where `connection` is
+/// being taken (this runs in the taking code's task). Always keeps the connection.
+pub(crate) async fn note_taken(connection: &mut sqlx::SqliteConnection) -> sqlx::Result<bool> {
+    let trace = Arc::new(Backtrace::force_capture());
+    let mut handle = connection.lock_handle().await?;
+    let db = handle.as_raw_handle().as_ptr() as usize;
+    if let Some(watch) = lock(&WATCHES).get(&db) {
+        *lock(&watch.taken_by) = Some(trace);
+    }
+    Ok(true)
 }
 
 /// The transactions of this process open at least `limit`, each reported once.
@@ -350,5 +438,47 @@ mod tests {
         );
         tx.commit().await.unwrap();
         assert!(mine(held(Duration::ZERO)).is_none());
+    }
+
+    /// The backtrace `database`'s one connection keeps.
+    fn kept_trace(database: &str) -> Option<Arc<Backtrace>> {
+        let watches: Vec<Arc<Watch>> = lock(&WATCHES).values().cloned().collect();
+        let watch = watches
+            .into_iter()
+            .find(|watch| watch.database == database)?;
+        let trace = lock(&watch.taken_by).clone();
+        trace
+    }
+
+    #[tokio::test]
+    async fn with_backtraces_on_each_take_keeps_a_new_backtrace() {
+        // Process-wide: pools other tests open meanwhile only gain the capture hook.
+        set_backtraces(true);
+        let root = tempfile::tempdir().unwrap();
+        let (pool, database) = pool(&root, "traced").await;
+        settled(&pool).await;
+        let opened = kept_trace(&database).expect("opening the connection keeps a backtrace");
+        let tx = pool.begin().await.unwrap();
+        let taken = kept_trace(&database).expect("taking it keeps one");
+        assert!(!Arc::ptr_eq(&opened, &taken), "the take replaced it");
+        tx.rollback().await.unwrap();
+    }
+
+    #[test]
+    fn frames_keep_application_functions_once_in_both_symbol_forms() {
+        let text = "   0: std::backtrace::Backtrace::force_capture
+             at /rustc/library/std/src/backtrace.rs:312:9
+   1: webagent_storage::held_writes::note_taken::{closure#0}
+   2: <webagent_engine::repository::Repository<webagent_v3::store::Store>>::save_run_inner::{closure#0}::{closure#0}
+   3: <webagent_engine::repository::Repository<webagent_v3::store::Store>>::save_run_inner::{closure#0}
+   4: tokio::runtime::task::harness::poll
+   5: webagent_chat::session::require_active_session::{{closure}}::h0123456789abcdef
+   6: webagent_v3::agent_loop::run::{{closure}}";
+        assert_eq!(
+            frames(text),
+            "<webagent_engine::repository::Repository<webagent_v3::store::Store>>::save_run_inner \
+             <- webagent_chat::session::require_active_session <- webagent_v3::agent_loop::run"
+        );
+        assert_eq!(frames("   0: <unknown>\n   1: start_thread"), "");
     }
 }

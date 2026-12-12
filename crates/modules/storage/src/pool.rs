@@ -155,7 +155,12 @@ pub async fn connect_pool(path: &Path, events: bool, runs: bool) -> Result<Sqlit
         .display()
         .to_string()
         .into();
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+    let mut pool = sqlx::sqlite::SqlitePoolOptions::new();
+    if crate::held_writes::backtraces() {
+        pool = pool
+            .before_acquire(|connection, _| Box::pin(crate::held_writes::note_taken(connection)));
+    }
+    let pool = pool
         .after_connect(move |connection, _| {
             let database = Arc::clone(&database);
             Box::pin(async move {

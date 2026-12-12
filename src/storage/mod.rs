@@ -173,6 +173,10 @@ impl Store {
         webagent_storage::pool::set_connect_wait_ms(webagent_storage::settings::connect_wait_ms(
             &settings,
         )?);
+        // HELD-WRITE-WATCH: before the first pool opens, which installs the capture hook.
+        webagent_storage::held_writes::set_backtraces(
+            webagent_storage::settings::held_transaction_backtraces(&settings)?,
+        );
         // DICTIONARY-BOUND: bytes of loaded compression dictionaries this process keeps.
         webagent_storage::dictionary::set_budget(webagent_storage::settings::dictionary_budget(
             &settings,

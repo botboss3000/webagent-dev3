@@ -86,6 +86,16 @@ only on a fault, at error level:
   `BEGIN` on a pooled connection) is closed instead of reused, which rolls the transaction back
   and frees the database's write lock; same fields.
 
+Both lines also carry `taken_by`, empty unless `diagnostics.held_transaction_backtraces` is true
+in `config/storage/storage-settings.json` (off by default; read at process start). When it is on,
+each connection keeps a backtrace of the code that last took it from its pool (or opened it), and
+`taken_by` lists that backtrace's `webagent_*` functions, innermost first, joined by ` <- `.
+That names the function that began the transaction even when `kept` matches many call sites (for
+example `UPDATE docs SET key=key WHERE key=?`, which most writers run first). It costs one
+backtrace capture per pool acquire, so turn it on only while tracing a held transaction. Release
+binaries keep their symbol table (`strip = "none"` in `Cargo.toml`); without it the names are
+missing.
+
 Unlike `diagnostics.held_write_warn_ms` above, which logs a write transaction after it ends,
 these catch a transaction that never ends (docs/improvements/notice-delivery-stall.md).
 

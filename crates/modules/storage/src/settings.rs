@@ -70,12 +70,13 @@ fn check_values(value: &Value) -> Result<()> {
     deleted_session_retention_days(value)?;
     kept_record_limit(value)?;
     dictionary_budget(value)?;
+    held_transaction_backtraces(value)?;
     Ok(())
 }
 
 /// STORAGE-SETTINGS-SAVE: the sections of the settings file and the keys this module reads in
 /// each. Extend it together with the reader of a new key.
-const KNOWN_KEYS: [(&str, &[&str]); 6] = [
+const KNOWN_KEYS: [(&str, &[&str]); 7] = [
     ("dictionaries", &["_instructions", "budget_bytes"]),
     ("admin_database_encryption", &["_instructions", "enabled"]),
     (
@@ -96,6 +97,10 @@ const KNOWN_KEYS: [(&str, &[&str]); 6] = [
     (
         "kept_copies",
         &["_instructions", "budget_bytes", "record_limit_bytes"],
+    ),
+    (
+        "diagnostics",
+        &["_instructions", "held_transaction_backtraces"],
     ),
 ];
 
@@ -147,6 +152,17 @@ pub fn dictionary_budget(settings: &Value) -> Result<usize> {
         .ok_or_else(|| {
             anyhow!("storage-settings.json dictionaries.budget_bytes must be a whole number from 1048576 to 1073741824")
         })
+}
+
+/// HELD-WRITE-WATCH: whether connections keep the backtrace of the code that took them
+/// (`diagnostics.held_transaction_backtraces`, see [`crate::held_writes`]); absence is off.
+pub fn held_transaction_backtraces(settings: &Value) -> Result<bool> {
+    match settings.pointer("/diagnostics/held_transaction_backtraces") {
+        None => Ok(false),
+        Some(value) => value.as_bool().ok_or_else(|| {
+            anyhow!("storage-settings.json diagnostics.held_transaction_backtraces must be true or false")
+        }),
+    }
 }
 
 pub fn kept_budget(settings: &Value) -> Result<usize> {

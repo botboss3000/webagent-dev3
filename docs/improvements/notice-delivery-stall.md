@@ -82,9 +82,23 @@
   back (`Database connection returned to its pool inside a transaction`). See
   `docs/logging.md`, "Held database transactions". The next occurrence either clears itself or
   names the statements, and so the code.
-- **Next:** reproduce the first start of a new release on a copy of the tester's data (install
-  an older release on the copy, then the current one) with the watch live; fix the code its log
-  names.
+- **Reproduced (12-12 01:38 UTC):** the tester's data was rebuilt on release `313945a4`
+  (11-30) with 300 seeded accounts, kept as a copy (`*.replay-313945a4` beside the tester data),
+  then release `a685a63` (the watch) was started on it. That first start logged 249 thread-limit
+  errors (`os error 11`: account recovery, queue drains, the usage writer). 30 s later the seed's
+  admin check chat completed, and 140 ms after its reply a transaction on
+  `user_data/admin/admin.db` began and never ended. The watch logged it after 87 s:
+  `statements=2`, `kept=BEGIN | UPDATE docs SET key=key WHERE key=?`. Loop process 0 held the
+  write lock; all its SQLite worker threads and tokio threads were idle, so the code that owned
+  the transaction was parked between its first `UPDATE` and its next statement, never woken and
+  never dropped. API writes for the account failed with "database is locked" again. A plain
+  restart on the same data followed by the same admin chat did not reproduce it: the first start
+  with thread-limit errors is the trigger. More than 20 call sites run that `UPDATE` first, and
+  every one of them runs more SQL right after it, so the statements alone do not name the code.
+- **Locate (task `held-write-backtrace`):** with `diagnostics.held_transaction_backtraces` on in
+  `config/storage/storage-settings.json`, each connection keeps the backtrace of the code that
+  took it from its pool, and the held-transaction line names it (`taken_by`, see
+  `docs/logging.md`). Next: replay the copy with it on and fix the code it names.
 - **Possible follow-ups if a stall recurs without a held transaction:**
   1. Deliver notices outside the dispatcher's exclusive hold of the process-wide gate
      (`crates/gate`, taken in `crates/modules/engine/src/runtime/scheduler.rs` around
