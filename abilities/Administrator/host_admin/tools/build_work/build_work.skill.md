@@ -264,7 +264,11 @@ a drifted checkout stops blocking your own release instead of being overwritten 
 
 Abandon a settled orphaned/blocked task by task_id (and reason as admin) to free its
 claims in one call; do not use task_key guessing. Never abandon a task with active or
-unreconciled live-effect jobs. Artifact pruning is automatic: never run cleanup or Docker
+unreconciled live-effect jobs. For a completed release whose closeout (commit, then free
+the claims) failed, `abandon` retries that closeout. When the retry still fails for a
+reason no retry can fix (for example its release files were pruned) and the released
+bytes are already committed, an administrator's `abandon` with `task_id`, `task_key` and
+a `reason` naming that commit frees the claims; the reason is recorded on the task. Artifact pruning is automatic: never run cleanup or Docker
 prune. Broker reminders about retained work never justify resubmitting a finish.
 
 ## Production releases
