@@ -48,7 +48,8 @@ function applyHeaderStyle(host, grid, profile, paintSurface) {
     line.setAttribute('aria-hidden', 'true');
     const inset = number(divider.inset_px, 0, 200) ?? 0;
     line.style.marginInline = inset + 'px';
-    grid.after(line);
+    // Placed once the grid is in the host (mountChatHeader replaces the host's children).
+    queueMicrotask(() => grid.after(line));
     // Only the top border draws: the line is a zero-height box.
     void paintSurface(line, { style: 'plain', fill: null, ...divider.surface }).then(() => {
       line.style.borderBottom = line.style.borderLeft = line.style.borderRight = 'none';

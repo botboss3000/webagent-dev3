@@ -17,6 +17,7 @@ const CONTROLS = {
   'session-title': () => import('./session-title/session-title.js'),
   details: () => import('./details/details.js'),
   'agent-name': () => import('./agent-name/agent-name.js'),
+  'session-shelf': () => import('./session-shelf/session-shelf.js'),
   'agent-avatar': () => import('./agent-avatar/agent-avatar.js'),
   'window-grip': () => import('./window/window.js').then((m) => ({ create: () => m.createWindowControl('grip') })),
   'window-minimize': () => import('./window/window.js').then((m) => ({ create: () => m.createWindowControl('minimize') })),
