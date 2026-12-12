@@ -2156,9 +2156,10 @@ export function mountModelTable(host, opts = {}) {
     const desc = meta.description ? `<div class="ac-model-meta-desc" style="margin-top:8px;">${esc(meta.description)}</div>` : '';
     // Provider and true model identifiers are visible only in the owning row's
     // expanded details. Inherited rows return above before either is rendered.
-    // MODEL-CATALOG-IDENTITY: catalog rows are branded as the WebAgent Catalog and
-    // never disclose the real upstream provider.
-    const provName = isCatalogRow(p) ? catalogProviderName() : (S.presets[p.provider]?.name || p.provider || 'custom');
+    // MODEL-CATALOG-IDENTITY: catalog rows are branded as the WebAgent Catalog and never
+    // disclose the real upstream provider, except on the Model Catalog page that manages them.
+    const provName = isCatalogRow(p) && !showsProviderDetails(p) ? catalogProviderName()
+      : (S.presets[p.provider]?.name || p.provider || 'custom');
     const automaticRouting = p.routing_mode === 'openrouter_free'
       ? '<div class="ac-hint" style="margin:8px 0 0;"><strong>Automatically routed:</strong> OpenRouter selects a currently available free model for each request. This slot is not pinned to a static model.</div>'
       : '';
