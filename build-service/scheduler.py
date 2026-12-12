@@ -92,6 +92,7 @@ class Scheduler:
         self.mode=policy.get("mode","observe")
         self.orphan_after=policy.get("orphan_after_seconds",300)
         self.failure_grace=policy.get("failure_grace_seconds",1800)
+        self.closeout_grace=policy.get("closeout_grace_seconds",604800)
         self.registry_retention=policy.get("registry_retention_seconds",604800)
         self.registry_keep=policy.get("registry_keep_finished",200)
         self.registry_high_water=policy.get("registry_high_water",800)
@@ -139,7 +140,8 @@ class Scheduler:
     def settle(self):
         """Closed tasks never keep queued requests. A failed release keeps its claims for the grace window so
         its owner can reopen, fix and resubmit; once that ends or the heartbeat lapses, every claim drops.
-        Abandoned tasks keep nothing. Claims of a completed release wait for its commit and release_claims.
+        Abandoned tasks keep nothing. Claims of a completed release wait for its commit and release_claims,
+        or expire closeout_grace after a failed closeout.
         Any other orphan keeps its claims until its owner or an administrator takes it over or abandons it;
         only a claim row with no work record (nothing can resume it) is freed."""
         rows={r["id"]:r for r in self.store.list()if r["scopes"]or r["requested"]}
@@ -155,6 +157,16 @@ class Scheduler:
                 job=self.broker.jobs[item["job_id"]]
                 if value["state"]=="orphaned"or self.store.clock()-job.get("finished_at",job.get("created_at",0))>self.failure_grace:
                     self.store.retire(item["key"],"Failed release "+job["job_id"][:8]+" was not reopened within the grace window")
+            elif self.closeout_failed(item):
+                # A failed closeout may be retried (abandon) for closeout_grace; after that its claims expire
+                # with the reason recorded, so a stale hold never blocks other work indefinitely.
+                job=self.broker.jobs[item["job_id"]]
+                if self.store.clock()-job.get("finished_at",job.get("created_at",0))>self.closeout_grace:
+                    reason=("Closeout of release "+job["job_id"][:8]+" failed for over "+str(self.closeout_grace//86400)
+                            +" days; claims freed automatically")
+                    item["closeout_waived"]={"by":"broker","reason":reason,"closeout":job.get("rebuild_closeout")}
+                    self.broker._save_work()
+                    self.store.retire(item["key"],reason)
         # An orphan with no work record can never resume, so its claims go at once.
         items={i.get("key")for i in self.broker.work.values()}
         for key,value in rows.items():

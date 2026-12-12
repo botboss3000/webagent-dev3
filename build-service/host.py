@@ -6175,7 +6175,11 @@ class Broker:
             # Nothing is committed for a release that is unhealthy or whose checkout no longer holds its bytes.
             if not self.runner.release_healthy():
                 raise ValueError("Deployment not healthy; release left uncommitted")
-            files = self.scheduler_entries((self.state / job["job_id"] / "candidate.tar").read_bytes())
+            candidate = self.state / job["job_id"] / "candidate.tar"
+            if not candidate.exists():
+                raise ValueError("Release files were pruned, so the closeout cannot verify them; an administrator abandon"
+                                 " with a reason naming the commit that holds them frees the claims")
+            files = self.scheduler_entries(candidate.read_bytes())
             # Every real runner has the checkout; only checkout-free test runners lack it.
             for archive in job.get("changed_paths", []) if getattr(self.runner, "source", None) else ():
                 if not archive.startswith("v3/"):

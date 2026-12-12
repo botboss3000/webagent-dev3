@@ -1,5 +1,5 @@
 """Broker boundary regressions for ownership, retries, publication and corrections."""
-import hashlib,json,os,subprocess,tempfile,time,unittest,uuid
+import hashlib,importlib.util,json,os,subprocess,tempfile,time,unittest,uuid
 from pathlib import Path
 from unittest.mock import patch
 import test_admin_build as fixtures
@@ -239,6 +239,23 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.assertEqual(result["status"],"abandoned",result)
         self.assertEqual(item["closeout_waived"]["reason"],"release files pruned")
         self.assertEqual(self.broker.scheduler.store.get(item["key"])["scopes"],[])
+    def test_failed_closeout_claims_expire_after_the_closeout_grace(self):
+        """A failed closeout keeps its claims for retries, then the clean-up pass frees them with the reason recorded."""
+        self.assertIn("differs",self.closeout("expire-closeout-task",promoted="edited after release\n"))
+        item=next(i for i in self.broker.work.values() if i["task_id"]=="expire-closeout-task")
+        scheduler=self.broker.scheduler;store=scheduler.store
+        self.broker.jobs[item["job_id"]]["finished_at"]=store.clock()
+        scheduler.settle();self.assertTrue(store.get(item["key"])["scopes"])
+        with patch.object(store,"clock",return_value=store.clock()+scheduler.closeout_grace+1):scheduler.settle()
+        self.assertEqual(store.get(item["key"])["scopes"],[])
+        self.assertEqual(item["closeout_waived"]["by"],"broker");self.assertIn("freed automatically",item["closeout_waived"]["reason"])
+    def test_closeout_of_pruned_release_files_names_the_way_out(self):
+        self.assertIn("differs",self.closeout("pruned-closeout-task",promoted="edited after release\n"))
+        item=next(i for i in self.broker.work.values() if i["task_id"]=="pruned-closeout-task")
+        (Path(self.broker.state)/item["job_id"]/"candidate.tar").unlink()
+        with patch.object(self.broker,"_start_next"):
+            reason=self.call("build_work",{"action":"abandon","task_id":"pruned-closeout-task"})["closeout"]["reason"]
+        self.assertIn("pruned",reason);self.assertIn("administrator abandon",reason)
     def test_closeout_commits_and_frees_a_release_that_deleted_an_untracked_file(self):
         """A released deletion git never tracked neither breaks the commit nor its verification, so the claims are freed."""
         self.closeout("deleted-closeout-task",changed_paths=["v3/README.md","v3/docs/never-tracked.md"])
@@ -909,6 +926,28 @@ class SchedulerBrokerTests(unittest.TestCase):
         with store.transaction()as db:db.execute("UPDATE tasks SET state='owned',requested='[]' WHERE id=?",(fix["key"],))
         self.assertEqual(self.broker.wait_cycles(mine["key"]),[])
 
+SPEC=importlib.util.spec_from_file_location("artifact_prune",Path(__file__).parents[1]/"build-service/artifact_prune.py")
+prune=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(prune)
+class CloseoutHoldTests(unittest.TestCase):
+    """The artifact pruner keeps a release's files while its failed closeout can still be retried."""
+    def plan(self,now,task=None,job=None):
+        """A completed isolated release finished at t=0 whose files are older than the age grace."""
+        with tempfile.TemporaryDirectory()as root:
+            root=Path(root);jid="0845a771-30b4-4e94-9149-ec723040144f";key="a"*64
+            for path in (root/jid,root/"coordination/trees"/key):path.mkdir(parents=True)
+            jobs={jid:{"job_id":jid,"status":"completed","isolated":True,"finished_at":0,**(job or {})},
+                  "b"*8:{"job_id":"b"*8,"status":"completed","isolated":True,"finished_at":now},"c"*8:{"job_id":"c"*8,"status":"completed","isolated":True,"finished_at":now}}
+            items={key:{"task_id":"docs","status":"closed","job_id":jid,"finished_at":0,**(task or {})}}
+            with patch.object(prune.pathlib.Path,"stat",return_value=type("S",(),{"st_mtime":0})()):
+                return {p.name for p in prune.plan(root,items,jobs,[],now,grace=86400)},prune.closeout_holds(items,jobs,now,86400)
+    def test_a_pending_closeout_keeps_its_release_files_until_the_grace_ends(self):
+        kept,held=self.plan(7300)
+        self.assertEqual(kept,set());self.assertEqual(list(held.values()),["docs"])
+        removed,held=self.plan(86401)
+        self.assertEqual(removed,{"0845a771-30b4-4e94-9149-ec723040144f","a"*64});self.assertEqual(held,{})
+    def test_released_waived_or_abandoned_closeouts_are_not_held(self):
+        for task,job in [({}, {"write_claim_release":{"commit":"d"*40}}),({"closeout_waived":{"by":"broker"}},{}),({"status":"abandoned"},{})]:
+            self.assertEqual(self.plan(7300,task,job)[1],{},(task,job))
 if __name__=="__main__":unittest.main()
 
 class DependencyPreparationAccessTests(unittest.TestCase):

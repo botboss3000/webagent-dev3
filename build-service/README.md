@@ -1103,6 +1103,18 @@ verified compiler artifacts. When the window ends without a reopen, or the
 heartbeat lapses and the task orphans, housekeeping drops every claim and queued
 request (the task returns to `waiting`; a later reopen reacquires on apply).
 
+A completed release whose closeout (commit the released files, then
+`release_claims` with that commit) failed keeps its claims so `abandon` can
+retry the closeout; each retry sends a new request ID, so it checks again
+instead of replaying the first refusal. An administrator's `abandon` with a
+`reason` frees the claims when the retry still fails (for example the release
+files were pruned and the bytes are already committed); the reason is recorded
+as `closeout_waived` on the task. After `scheduler.closeout_grace_seconds`
+(default 604800, 7 days; range 1–30 days) housekeeping frees the claims itself
+and records `closeout_waived` with `by: broker`. Until then the artifact pruner
+keeps that release's job folder and task tree (its report lists them under
+`held_for_closeout`), so a retry still has `candidate.tar` and `base.tar`.
+
 A same-path source conflict (live source changed a path this task changes, so
 neither side can be merged without overwriting the other) is reported as a
 decision object, not a bare error and not a doomed release. `finish` and

@@ -11,6 +11,20 @@ SAFE_PHASES = {"checking_source","checking_runtime_mounts","verifying_dependency
     "preparing_plugins","compiling_plugins","building_api","building_loop","preparing_runtime_base_api",
     "preparing_runtime_base_loop","preparing_runtime_base_voice","checking_candidate_images","frontend_tests"}
 STALL_WARN = 6*3600
+CONFIG = pathlib.Path("/etc/webagent/development/build-service.json")
+def closeout_grace():
+    """The broker's scheduler.closeout_grace_seconds: how long a failed closeout may still be retried."""
+    try:return int(load(CONFIG)["scheduler"].get("closeout_grace_seconds",604800))
+    except (OSError,ValueError,KeyError,TypeError):return 604800
+def closeout_holds(items, jobs, now, grace):
+    """Job ids whose release completed but whose claims were never released with a commit (closeout pending),
+    for at most grace: a retry needs the job's candidate.tar and base.tar and the task's tree."""
+    held={}
+    for t in items.values():
+        j=jobs.get(t.get("job_id"),{})
+        if (t.get("status")=="closed" and j.get("status")=="completed" and j.get("isolated") and not j.get("write_claim_release")
+                and not t.get("closeout_waived") and now-j.get("finished_at",0)<grace):held[j["job_id"]]=t.get("task_id")
+    return held
 def load(path):
     return json.loads(path.read_text())
 def fingerprint(root, jobs):
@@ -46,7 +60,7 @@ def status(root, reason):
     new={"checked_at":now,"last_ran_at":now if ok else old.get("last_ran_at"),"deferred_since":None if ok else since,"reason":reason}
     if not ok and now-since>=STALL_WARN:print("warning: pruning deferred for %.1f h: %s"%((now-since)/3600,reason))
     tmp=path.with_suffix(".new");tmp.write_text(json.dumps(new)+"\n");os.replace(tmp,path)
-def plan(root, items, jobs, mounts, now):
+def plan(root, items, jobs, mounts, now, grace=604800):
     protected = [pathlib.Path(m).resolve() for m in mounts]
     def blocked(path):
         p=path.resolve()
@@ -57,9 +71,10 @@ def plan(root, items, jobs, mounts, now):
         j=jobs.get(t.get("job_id"), {})
         return t.get("job_id") != PIN and (t.get("status")=="abandoned" or
             t.get("status")=="closed" and j.get("status") in DONE)
+    held=closeout_holds(items,jobs,now,grace)
     out=[]
     for key,t in items.items():
-        if not re.fullmatch(r"[0-9a-f]{64}",key) or not terminal(t): continue
+        if not re.fullmatch(r"[0-9a-f]{64}",key) or not terminal(t) or t.get("job_id") in held: continue
         finished = t.get("finished_at", jobs.get(t.get("job_id"), {}).get("finished_at", 0))
         if now - finished < AGE: continue
         for path in [root/"coordination/trees"/key,root/"checks"/key]:
@@ -71,7 +86,7 @@ def plan(root, items, jobs, mounts, now):
     recent={j["job_id"] for j in completed[:2]}
     for key,j in jobs.items():
         path=root/key
-        if key==PIN or key in recent or j.get("status") not in DONE or now-j.get("finished_at",0)<AGE:continue
+        if key==PIN or key in recent or key in held or j.get("status") not in DONE or now-j.get("finished_at",0)<AGE:continue
         if old(path) and not blocked(path):out.append(path)
     # Preserve current UI selection and two newest immutable asset releases.
     assets=root/"ui-assets/releases"
@@ -97,18 +112,20 @@ def main():
         current=ROOT/"ui-assets/current"
         if current.exists():mounts.append(str(current.resolve()))
         # Broad /live-checkout mount is intentionally not a blanket artifact pin.
-        candidates=plan(ROOT,items,jobs,mounts,time.time())
+        grace=closeout_grace();candidates=plan(ROOT,items,jobs,mounts,time.time(),grace)
         total=0;removed=[]
         for path in candidates:
             size=int(subprocess.check_output(["du","-sk",str(path)],text=True).split()[0])*1024
             if args.apply:
                 if before!=fingerprint(ROOT,jobs) or build_busy(ROOT):print("deferred: job records or build phase changed; cleanup stopped");break
                 # Task records change during builds, so re-plan instead of fingerprinting items.json.
-                if path not in plan(ROOT,load(ROOT/"coordination/items.json"),jobs,mounts,time.time()):continue
+                if path not in plan(ROOT,load(ROOT/"coordination/items.json"),jobs,mounts,time.time(),grace):continue
                 shutil.rmtree(path)
             total+=size;removed.append({"path":str(path),"bytes":size})
-        report={"applied":args.apply,"count":len(removed),"GiB":round(total/1024**3,3),"artifacts":removed,"preserved_job":PIN}
+        report={"applied":args.apply,"count":len(removed),"GiB":round(total/1024**3,3),"artifacts":removed,"preserved_job":PIN,
+                "held_for_closeout":[{"job_id":k,"task_id":v} for k,v in closeout_holds(items,jobs,time.time(),grace).items()]}
         print(json.dumps({k:v for k,v in report.items() if k!="artifacts"}))
+        if report["held_for_closeout"]:print("held for a pending closeout: "+", ".join(h["task_id"] or h["job_id"][:8] for h in report["held_for_closeout"]))
         if args.apply:status(ROOT,None)
         if args.apply and removed:
             folder=ROOT/"operator-pruning";folder.mkdir(exist_ok=True)
