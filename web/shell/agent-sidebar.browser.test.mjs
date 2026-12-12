@@ -95,6 +95,15 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
     assert.equal(await page.locator('#sidebar-nav .nav-agent-filter').getAttribute('aria-pressed'), 'true');
     assert.deepEqual(await names(page), ['Gamma', 'Alpha', 'Beta']);
     assert.equal(puts.length, 0);
+    // The filter sits in the rightmost icon column: over the stars while editing, the chat buttons otherwise.
+    const column = () => page.evaluate(() => {
+      const filter = document.querySelector('#nav-group-agent-management .nav-agent-filter').getBoundingClientRect();
+      const last = document.querySelector('#nav-group-agent-management .nav-agent-row').lastElementChild;
+      const icon = last.getBoundingClientRect();
+      return [filter.left, filter.right, icon.left, icon.right];
+    });
+    const editingColumn = await column();
+    assert.ok(Math.abs(editingColumn[0] - editingColumn[2]) <= 1 && Math.abs(editingColumn[1] - editingColumn[3]) <= 1, `editing: filter vs star ${editingColumn}`);
     assert.equal(await row(page, 'alpha').locator('.nav-agent-star').getAttribute('aria-pressed'), 'false');
     assert.equal(await row(page, 'beta').locator('.nav-agent-star').getAttribute('aria-pressed'), 'true');
     // Controls read left to right: handle, agent, new chat, star.
@@ -125,6 +134,8 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
     await page.locator('#sidebar-nav .nav-agent-filter').click();
     assert.deepEqual(await names(page), ['Gamma', 'Alpha']);
     assert.equal(await page.locator('#nav-group-agent-management .nav-agent-handle, #nav-group-agent-management .nav-agent-star').count(), 0);
+    const normalColumn = await column();
+    assert.ok(Math.abs(normalColumn[0] - normalColumn[2]) <= 1 && Math.abs(normalColumn[1] - normalColumn[3]) <= 1, `normal: filter vs chat ${normalColumn}`);
     await page.locator('#sidebar-nav .nav-agent-filter').click();
     assert.deepEqual(await names(page), ['Gamma', 'Alpha', 'Beta']);
     assert.equal(puts.length, 2);

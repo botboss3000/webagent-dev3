@@ -267,13 +267,16 @@ body.sidebar-collapsed #sidebar {
   fill: currentColor;
 }
 
-/* The filter button sits at the right end of the heading line, centred on its text. */
+/* The filter button sits in the rows' rightmost icon column (chat, or star while editing),
+   centred on the heading text. */
 .nav-group-title:has(> .nav-group-action) {
   display: flex;
   align-items: center;
+  padding-right: 0;
 }
 
 .nav-group-title > .nav-group-action {
+  width: 24px;
   margin-left: auto;
 }
 
