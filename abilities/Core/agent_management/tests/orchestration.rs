@@ -89,6 +89,38 @@ fn messages_view_keeps_only_user_and_agent_turns_with_their_numbers() {
 }
 
 #[test]
+fn user_chat_messages_open_the_run_they_started() {
+    let items = vec![
+        (
+            1,
+            "r1".into(),
+            json!({"type":"function_call","call_id":"c","name":"file_read","arguments":"{}"}),
+        ),
+        (
+            2,
+            "r1".into(),
+            json!({"type":"message","role":"assistant","content":"read it"}),
+        ),
+        (
+            3,
+            "r2".into(),
+            json!({"type":"message","role":"user","content":"already recorded"}),
+        ),
+    ];
+    let rows = vec![
+        json!({"seq":1,"role":"user","run_id":"r1","content":"remove the warnings"}),
+        json!({"seq":2,"role":"assistant","run_id":"r1","content":"read it"}),
+        json!({"seq":3,"role":"excluded","run_id":"r1","content":null}),
+        json!({"seq":4,"role":"user","run_id":"r2","content":"already recorded"}),
+    ];
+    let all = turns(&with_user_messages(items, &rows), 4000);
+    let kinds: Vec<_> = all.iter().map(|t| t["kind"].clone()).collect();
+    assert_eq!(kinds, vec![json!("user"), json!("tool"), json!("agent"), json!("user")]);
+    assert_eq!(all[0]["text"], "remove the warnings");
+    assert_eq!(all[3]["text"], "already recorded");
+}
+
+#[test]
 fn relation_names_spawns_and_started_sessions() {
     assert_eq!(
         relation("p", &json!({"parent_session_id":"p"})),

@@ -1,5 +1,5 @@
 //! search_sessions: ranked message excerpts across reachable sessions.
-use super::{reachable, settings, turns, Args};
+use super::{reachable, session_items, settings, turns, Args};
 use crate::{text_search, NativeHost};
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -48,10 +48,7 @@ pub(super) async fn run(host: &dyn NativeHost, sid: &str, q: &Args) -> Result<Va
             break;
         }
         let target = session["session_id"].as_str().unwrap_or("");
-        let items = host
-            .store()
-            .session_interactions(target, (MAX_SEARCH_ITEMS - scanned) as i64)
-            .await?;
+        let items = session_items(host, target, (MAX_SEARCH_ITEMS - scanned) as i64).await?;
         scanned += items.len();
         searched += 1;
         for turn in turns(&items, usize::MAX) {

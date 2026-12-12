@@ -1,5 +1,5 @@
 //! read_session: a bounded range of a reachable session's turns.
-use super::{in_scope, relation, run_status, turns, Args};
+use super::{in_scope, relation, run_status, session_items, turns, Args};
 use crate::NativeHost;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -24,7 +24,7 @@ pub(super) async fn run(host: &dyn NativeHost, sid: &str, target: &str, q: &Args
         Some("messages") => (FULL_CHARS, true),
         Some(_) => return Err(anyhow!("detail must be brief, full or messages")),
     };
-    let items = host.store().session_interactions(target, MAX_ITEMS).await?;
+    let items = session_items(host, target, MAX_ITEMS).await?;
     let all = turns(&items, limit);
     let total = all.len();
     let (selected, first, to) = window(&all, q, messages_only)?;

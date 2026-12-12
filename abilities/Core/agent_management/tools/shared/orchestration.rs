@@ -1,7 +1,7 @@
 //! Agent Management's session and sub agent tools over owner-private conversations and
 //! normal owning API admission. Starting and messaging sessions stay in session
 //! messaging, which calls [`in_scope`], [`allow_delegation`] and [`spawn_limits`] here.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{Call, NativeHost};
 use anyhow::{anyhow, Result};
@@ -331,6 +331,74 @@ fn turns(items: &[(i64, String, Value)], limit: usize) -> Vec<Value> {
         }
     }
     turns
+}
+
+/// Chat rows read per page, and at most per session, to find the user's messages.
+const CHAT_PAGE: i64 = 200;
+const MAX_CHAT_ROWS: usize = 5000;
+
+/// Session `target`'s last `limit` interactions with the user's chat messages added: a run's
+/// interactions record the model's output but not the message that started the run.
+async fn session_items(
+    host: &dyn NativeHost,
+    target: &str,
+    limit: i64,
+) -> Result<Vec<(i64, String, Value)>> {
+    let items = host.store().session_interactions(target, limit).await?;
+    let mut rows = Vec::new();
+    let mut after = 0;
+    while rows.len() < MAX_CHAT_ROWS {
+        let page = host
+            .model_chat_page(host.store(), target, after, CHAT_PAGE)
+            .await?;
+        let Some(messages) = page["messages"].as_array() else {
+            break;
+        };
+        for row in messages {
+            match row["seq"].as_i64() {
+                Some(seq) if seq > after => after = seq,
+                _ => return Err(anyhow!("Chat cursor order conflict")),
+            }
+            rows.push(row.clone());
+        }
+        if messages.is_empty() || page["has_more"] != true {
+            break;
+        }
+    }
+    Ok(with_user_messages(items, &rows))
+}
+
+/// Put each user chat message in `rows` before the first interaction of the run it started,
+/// unless that run already records a user message.
+fn with_user_messages(
+    items: Vec<(i64, String, Value)>,
+    rows: &[Value],
+) -> Vec<(i64, String, Value)> {
+    let mut asked: HashMap<&str, Vec<&Value>> = HashMap::new();
+    for row in rows.iter().filter(|row| row["role"] == "user") {
+        if let Some(run) = row["run_id"].as_str() {
+            asked.entry(run).or_default().push(row);
+        }
+    }
+    let recorded: HashSet<String> = items
+        .iter()
+        .filter(|(_, _, item)| item["type"] == "message" && item["role"] == "user")
+        .map(|(_, run, _)| run.clone())
+        .collect();
+    let mut out = Vec::with_capacity(items.len() + asked.len());
+    for (seq, run, item) in items {
+        if !recorded.contains(&run) {
+            for row in asked.remove(run.as_str()).unwrap_or_default() {
+                out.push((
+                    seq,
+                    run.clone(),
+                    json!({"type":"message","role":"user","content":row["content"]}),
+                ));
+            }
+        }
+        out.push((seq, run, item));
+    }
+    out
 }
 
 /// Run tool `name` with `args` at `call`'s position.
