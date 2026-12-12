@@ -742,12 +742,14 @@ def make_source_parents(root, path):
         parent.chmod(0o2775)
 
 
-def promote_checkout(root, before_blob, after_blob, changed, validate, standalone=False, base_blob=None):
+def promote_checkout(root, before_blob, after_blob, changed, validate, standalone=False, base_blob=None, skipped=None):
     """Copy a healthy release's changed files into the shared source checkout.
 
     A live file is checked against the task's `base_blob` bytes when given: the
     released copy is stale by design, and an in-place edit since the task began
-    must stop promotion instead of being overwritten."""
+    must stop promotion instead of being overwritten. When `skipped` is a list,
+    a file changed in the checkout is left untouched and its name appended there
+    while the other files are still copied; otherwise any such file stops it all."""
     before, after = entries(before_blob, validate), entries(after_blob, validate)
     base = entries(base_blob, validate) if base_blob is not None else None
     patterns = live_patterns(after)
@@ -777,7 +779,10 @@ def promote_checkout(root, before_blob, after_blob, changed, validate, standalon
         before_body = source[name][1] if name in source else None
         after_body = after[name][1] if name in after else None
         if current_body not in (before_body, after_body):
-            raise ValueError("checkout changed during release: " + name)
+            if skipped is None:
+                raise ValueError("checkout changed during release: " + name)
+            skipped.append(name)
+            continue
         if current != target:
             actions.append((path, target))
     for path, target in actions:

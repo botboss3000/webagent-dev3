@@ -2244,11 +2244,11 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         context_digest(blob)
         return blob
 
-    def promote_checkout(self, before, after, changed, base=None):
-        count = release.promote_checkout(self.source, before, after, changed, context_digest, standalone=True, base_blob=base)
+    def promote_checkout(self, before, after, changed, base=None, skipped=None):
+        count = release.promote_checkout(self.source, before, after, changed, context_digest, standalone=True, base_blob=base, skipped=skipped)
         job = getattr(self.job_context, "job", None) or {}
         try:
-            journal_authorship("release", [(p.removeprefix("v3/"), None, False) for p in changed],
+            journal_authorship("release", [(p.removeprefix("v3/"), None, False) for p in changed if p not in (skipped or ())],
                                {"job_id": job.get("job_id"), "task_id": job.get("task_id")})
         except OSError:
             print("Authorship journal unavailable for a promotion", flush=True)
@@ -6288,13 +6288,15 @@ class Broker:
         try:
             self.runner.promote_checkout(admitted,candidate,job.get("changed_paths",()))
         except ValueError as error:
+            unpromoted=self._promote_clean_files(admitted,candidate,job.get("changed_paths",()))
             job["operator_adopted_at"]=time.time()
+            job["unpromoted_paths"]=unpromoted
             job["reason"]=("healthy deployed images accepted as queue base; checkout promotion conflict remains: "
-                           +scrub(str(error),self.runner.secrets))
+                           +scrub(str(error),self.runner.secrets)+"; merge these by hand: "+", ".join(unpromoted[:20]))
             self._save(job)
             self._start_next()
             return {"job_id":job["job_id"],"status":job["status"],"operator_adopted":True,
-                    "checkout_promotion":"conflicted","reason":job["reason"]}
+                    "checkout_promotion":"conflicted","unpromoted_paths":unpromoted,"reason":job["reason"]}
         after=context_digest(release.snapshot(Path(job["release_root"]),CONTEXT,context_digest))[0]
         if after!=job["inputs_sha256"]:
             raise ValueError("Frozen release root changed; reconciliation incomplete")
@@ -6388,6 +6390,15 @@ class Broker:
             return self._mark_not_installed(job["job_id"])
         return self._adopt_verified_release(job)
 
+    def _promote_clean_files(self, before, candidate, changed, base=None):
+        """After a promotion conflict, copy the files that still match and return the ones left for a manual merge."""
+        skipped = []
+        try:
+            self.runner.promote_checkout(before, candidate, changed, base, skipped=skipped)
+        except ValueError:
+            return sorted(changed)
+        return skipped
+
     def _adopt_verified_release(self, job):
         """Promote the exact source of a release that is already serving, or adopt it as the queue base."""
         if (job.get("operation") == "build_deploy" and job.get("phase") in ADOPTABLE_PHASES
@@ -6404,13 +6415,16 @@ class Broker:
         try:
             self.runner.promote_checkout(before, candidate, job.get("changed_paths", ()), self._task_base(job))
         except ValueError as error:
+            unpromoted = self._promote_clean_files(before, candidate, job.get("changed_paths", ()), self._task_base(job))
             job["operator_adopted_at"] = time.time()
+            job["unpromoted_paths"] = unpromoted
             job["reason"] = ("session reconciled: healthy deployed release accepted as queue base; "
-                             "checkout promotion conflict remains: " + scrub(str(error), self.runner.secrets))
+                             "checkout promotion conflict remains: " + scrub(str(error), self.runner.secrets)
+                             + "; merge these by hand: " + ", ".join(unpromoted[:20]))
             self._save(job)
             self._start_next()
             return {"job_id": job["job_id"], "status": job["status"], "operator_adopted": True,
-                    "checkout_promotion": "conflicted", "reason": job["reason"]}
+                    "checkout_promotion": "conflicted", "unpromoted_paths": unpromoted, "reason": job["reason"]}
         if not self.runner.checkout_matches(candidate, job.get("changed_paths", ())):
             raise ValueError("Activated release effects need reconciliation")
         job.update(status="completed", phase="finished", finished_at=time.time(),
@@ -8622,7 +8636,9 @@ class Broker:
                         # The drift is committed source that should ship: it is not this
                         # task's candidate, so resolving the checkout comes first. Say so
                         # instead of sealing a release that could never be accepted.
-                        return {"task_id": task_id, "status": "needs_synchronization", "synchronization": report}
+                        return {"task_id": task_id, "status": "needs_synchronization", "synchronization": report,
+                                "next": ("synchronize copies nothing: merge the drifted files into this task's draft and "
+                                         "finish again, or finish with sync_decision proceed to release over the drift")}
                     if decision == "cancel":
                         job.update(status="cancelled", phase="finished", reason="Cancelled before deployment", finished_at=time.time())
                     elif decision == "proceed":
@@ -8973,7 +8989,9 @@ class Broker:
                         if decision is None:
                             return {"task_id": task_id, "status": "needs_decision", "synchronization": report, "next": "Send finish again with sync_decision (synchronize, proceed or cancel) and expected_sync_digest from this report; decide answers only a paused job."}
                         if decision == "synchronize":
-                            return {"task_id": task_id, "status": "needs_synchronization", "synchronization": report}
+                            return {"task_id": task_id, "status": "needs_synchronization", "synchronization": report,
+                                    "next": ("synchronize copies nothing: merge the drifted files into this task's draft and "
+                                             "finish again, or finish with sync_decision proceed to release over the drift")}
                     package_cap=executor_module.package_cap(args.get("package_memory_cap"))
                     if package_cap is not None and (trusted.get("local_caller")is not True or not self.resources.enabled):raise PermissionError("Enforced package cap requires local operator")
                     cap=executor_module.compiler_cap(args.get("compiler_memory_cap"),CONFIG.get("scheduler",{}))

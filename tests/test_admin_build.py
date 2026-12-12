@@ -1211,6 +1211,25 @@ class BuildTests(unittest.TestCase):
             promote(root, before, after, ["v3/README.md"], host.context_digest)
         self.assertEqual("unrelated edit", path.read_text())
 
+    def test_checkout_promotion_can_copy_clean_files_and_name_conflicts(self):
+        """One file edited in the checkout no longer stops the other files of an adopted release."""
+        root = self.state / "checkout"
+        clean, edited = root / "v3/docs/spec.md", root / "v3/README.md"
+        clean.parent.mkdir(parents=True)
+        clean.write_text("before")
+        edited.write_text("other session")
+        before = context(extra={"v3/docs/spec.md": "before", "v3/README.md": "before"})
+        after = context(extra={"v3/docs/spec.md": "after", "v3/README.md": "after"})
+        changed = ["v3/README.md", "v3/docs/spec.md"]
+        with self.assertRaisesRegex(ValueError, "checkout changed during release: v3/README.md"):
+            host.release.promote_checkout(root, before, after, changed, host.context_digest)
+        self.assertEqual("before", clean.read_text())
+        skipped = []
+        self.assertEqual(1, host.release.promote_checkout(root, before, after, changed, host.context_digest, skipped=skipped))
+        self.assertEqual(["v3/README.md"], skipped)
+        self.assertEqual("after", clean.read_text())
+        self.assertEqual("other session", edited.read_text())
+
     def test_standalone_checkout_promotion_preserves_conflicts(self):
         root = self.state / "standalone"
         root.mkdir()
@@ -2199,7 +2218,7 @@ class BuildTests(unittest.TestCase):
         source.write_text("adopt")
         digest = self.call("v3_build_work", {"action": "status",
             "task_id": "adopt-release"})["own"][0]["workspace_inputs_sha256"]
-        def conflict(*_args):
+        def conflict(*_args, **_kwargs):
             raise ValueError("checkout changed during release")
         self.runner.promote_checkout = conflict
         receipt = self.call("v3_build_work", {"action": "finish",
