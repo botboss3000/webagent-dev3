@@ -35,9 +35,12 @@ Events that reshape the request:
 
 Each roster model's row on the Model page has a **token ceiling**: the most one call to
 that model may hold, request and reply together. A blank ceiling is the model's own window
-from its provider file (`config/models/providers/*.json` `context`, discovered for API
-providers, entered by hand for bridges). Nothing in a call, prompt plus allowed reply,
-passes it, and Publish refuses a ceiling above the model's own window.
+from its provider file (`config/models/providers/*.json` `context`, with `max_output` as
+the output maximum), entered by hand for API providers and bridges alike: a provider's
+model listing never fills it. A model its file does not list has no known window, so the
+Model pages show no limits for it and its runs use the app's default summary trigger with
+no fold point or output cap. Nothing in a call, prompt plus allowed reply, passes the
+ceiling, and Publish refuses a ceiling above the model's own window.
 `limits` in `crates/modules/models/src/compaction.rs` derives, in tokens:
 
 | Value | Rule |
