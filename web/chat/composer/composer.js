@@ -343,7 +343,9 @@ function fitField(host, animate = false) {
   field.style.minHeight = `${minHeight}px`;
   field.style.maxHeight = `${maxHeight}px`;
 
-  const previous = field.offsetHeight;
+  // The exact height: offsetHeight rounds (32 for 31.6), and replaying that rounded height made every
+  // keystroke glide the field, and the bar's top edge, from 32 back to 31.6.
+  const previous = field.getBoundingClientRect().height;
   field.style.transition = 'none';
   field.style.height = 'auto';
   const content = Math.max(0, field.scrollHeight - padY);
@@ -351,7 +353,7 @@ function fitField(host, animate = false) {
   // 1px of slack before counting another line; without padding to absorb it, every keystroke grew a line.
   const wantedLines = Math.min(max, Math.max(min, Math.ceil((content - 1) / lineHeight)));
   const wanted = wantedLines * lineHeight + padY;
-  if (animate && previous) {
+  if (animate && previous && Math.abs(previous - wanted) > 0.5) {
     field.style.height = `${previous}px`;
     void field.offsetHeight;
   }
