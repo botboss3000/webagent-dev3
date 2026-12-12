@@ -44,6 +44,7 @@ context, capability and assets services in the loop container) do not use `traci
 | `webagent_notifications` | warn | Mail outbox, notification relay and retention problems | keep |
 | `webagent_abilities`, `webagent_extensions`, `webagent_files`, `webagent_manager`, `webagent_models`, `webagent_system`, `webagent_system_host`, `webagent_webapp`, `webagent_host_core` | warn | Each module's own deferred or failed work | keep |
 | `feedback` | info | One line per feedback attempt (user id, kind, outcome) | keep |
+| `webagent_storage` | error (not listed) | Database transactions held open too long (below) | keep |
 
 The `warn` level is quiet while the app is healthy: those lines describe failures and deferrals.
 For a production release set the three development rows to `warn`; nothing else needs changing.
@@ -69,6 +70,24 @@ restart. They only log, and never change what the loop does.
 The per-pass timing line (`Loop dispatch pass`, with `total_ms` and `steps`) is controlled only
 by its target's level in `config/system/logging.json`. When that target is below info, no clock
 is read.
+
+## Held database transactions
+
+`crates/modules/storage/src/held_writes.rs` watches every connection of the application, account
+and agent databases (`pool::connect_pool`) through SQLite's statement trace. Always on; it logs
+only on a fault, at error level:
+
+- `Database transaction held open too long`: checked every 30 s in each process; a transaction
+  open 60 s or more is logged once with `database` (its last three path parts), `open_ms`,
+  `statements` (how many it ran) and `kept` (the first four and the latest four, SQL text with
+  `?` placeholders, never bound values). Use `kept` to find the code that opened it.
+- `Database connection returned to its pool inside a transaction; closing it to roll back`: a
+  connection whose transaction no code can end any more (for example one begun with a raw
+  `BEGIN` on a pooled connection) is closed instead of reused, which rolls the transaction back
+  and frees the database's write lock; same fields.
+
+Unlike `diagnostics.held_write_warn_ms` above, which logs a write transaction after it ends,
+these catch a transaction that never ends (docs/improvements/notice-delivery-stall.md).
 
 ## Watchdog and supervisor lines
 

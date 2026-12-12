@@ -146,7 +146,24 @@ pub async fn connect_pool(path: &Path, events: bool, runs: bool) -> Result<Sqlit
     } else {
         SHARED_IDLE_SECONDS
     });
+    // Held-transaction watch (`held_writes`): logs name the database by its last three path
+    // parts (for example `user_data/<id>/<id>.db`).
+    let parts: Vec<_> = path.iter().collect();
+    let database: Arc<str> = parts[parts.len().saturating_sub(3)..]
+        .iter()
+        .collect::<std::path::PathBuf>()
+        .display()
+        .to_string()
+        .into();
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .after_connect(move |connection, _| {
+            let database = Arc::clone(&database);
+            Box::pin(async move {
+                crate::held_writes::attach(connection, &database).await;
+                Ok(())
+            })
+        })
+        .after_release(|connection, _| Box::pin(crate::held_writes::may_keep(connection)))
         // IDLE-POOL-BOUND: release idle connections without closing pools that
         // active Store clones still use. Each connection holds an OS thread, and scans visit
         // every account every 30 s, so user and agent connections must close within 5 s: at

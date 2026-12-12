@@ -13,6 +13,7 @@ pub mod codec;
 pub mod compression;
 pub mod dictionary;
 pub mod docs;
+pub mod held_writes;
 pub mod migration;
 pub mod pool;
 pub mod recovery;

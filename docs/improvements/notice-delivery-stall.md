@@ -2,10 +2,12 @@
 
 ## 1. A staged notice held `followup_tick` for minutes
 
-- **Status:** guard done (task `notice-delivery-bound`): `deliver_notices` gives each
-  conversation 10 s (`NOTICE_DELIVERY_LIMIT`); a delivery that takes longer is dropped for that
-  pass (its transaction rolls back), the notices stay staged and a warning names the session,
-  so one notice can no longer hold the account's dispatcher. Root cause still open.
+- **Status:** mitigated, root cause not yet named. Guard (task `notice-delivery-bound`):
+  `deliver_notices` gives each conversation 10 s (`NOTICE_DELIVERY_LIMIT`); a delivery that
+  takes longer is dropped for that pass (its transaction rolls back), the notices stay staged
+  and a warning names the session. Fix-and-locate (task `held-write-watch`, section 2): a
+  database transaction left open is now logged with its statements, and one no code can end is
+  rolled back. Approval cards are no longer cancelled by settings changes (1c89355, 053f21e).
 - **Category:** bug, availability
 - **Symptom:** release `7dd338a` (task `site-answer-wakes`) staged a `request_site` notice in
   the chat owner's store (`background_notice:{sid}:site:{request_id}`, source `tool`, the same
@@ -44,13 +46,52 @@
   incident: delivered normally. Neither logged a slow step or a deferral. Remaining
   differences from the incident: the record was written by the API process, not the engine;
   it had no `call_id`/`run_id`/`hint`; and it went to the chat that had itself just called
-  `request_site`. The sidekick tester could not be used (its storage reports "not a
-  database" since before this test); its Load Test agent had also lost its model and was
-  restored.
-- **Next:** reproduce on the sidekick tester with a hand-staged notice of the same shape on an
-  idle chat, with a per-await timing trace in `deliver_notices`; add a bound so one notice can
-  never hold the dispatcher (time-box delivery per pass and defer).
+  `request_site`. The sidekick tester looked unusable; section 2 shows it was itself holding
+  the same kind of lock.
 - **Workaround in place:** the Allow site answer no longer stages a notice; it is sent as the
   user's message (task `site-answer-message`).
+
+## 2. A write transaction left open on the admin database (sidekick tester, 2026-12-11)
+
+- **Finding:** the tester's "not a database" errors were the catch-all wording for errors that
+  are *not* database errors (`crates/host-core/src/error.rs`), not damage: all 809 database
+  files passed `quick_check`. The real fault: from about 18:14 UTC loop process 0 held SQLite's
+  write lock (`WAL_WRITE_LOCK`, from `/proc/locks`) on `user_data/admin/admin.db` for over four
+  hours with every thread idle, so every other write to the account failed with "database is
+  locked" (new chats returned 500, the API's notification relay acknowledgement failed every
+  6 s). It began on the first start of a newly installed release (`d193aee`), which also ran the
+  one-time model-record move (the Load Test agent lost its model) and hit thread-limit errors
+  (`os error 11`) while opening 800 account databases. Two chats' background `file_list`
+  calls at 18:13 and 18:14 never got their result notices and were the first writes to notice
+  the lock. Restarting the loop released it.
+- **How this explains section 1:** a delivery that must write to an account database waits on
+  such a lock (`followup_submit`'s write transaction), and before the 10 s guard the dispatcher
+  waited with it.
+- **Ruled out:** a cancelled `BEGIN` or `COMMIT` (sqlx 0.8.6 rolls back an unacknowledged
+  `BEGIN` and ignores the rollback after an unacknowledged `COMMIT`), a half-read row stream (the
+  code has no `fetch` streams), the one-time chat-table rebuild (every tester account already
+  has it), file damage.
+- **Not reproduced:** 12 attempts on the tester after the restart (the two-chat recipe, six more
+  pairs, four under a 90-task loop limit forcing thread-limit errors), with SQL statement logging
+  (`TESTER_RUST_LOG`, `work/tester-app/tester.py` on the T480). The first-start conditions are
+  the remaining difference.
+- **Fix-and-locate (task `held-write-watch`):** `crates/modules/storage/src/held_writes.rs`
+  watches every pool connection through SQLite's statement trace. A transaction open 60 s or
+  more is logged once (`Database transaction held open too long`) with its database and the SQL
+  it ran; a connection returned to its pool still inside a transaction is closed, rolling it
+  back (`Database connection returned to its pool inside a transaction`). See
+  `docs/logging.md`, "Held database transactions". The next occurrence either clears itself or
+  names the statements, and so the code.
+- **Next:** reproduce the first start of a new release on a copy of the tester's data (install
+  an older release on the copy, then the current one) with the watch live; fix the code its log
+  names.
+- **Possible follow-ups if a stall recurs without a held transaction:**
+  1. Deliver notices outside the dispatcher's exclusive hold of the process-wide gate
+     (`crates/gate`, taken in `crates/modules/engine/src/runtime/scheduler.rs` around
+     `followup_tick`): a background task taking the gate's shared mode and the account's stripe,
+     as a typed message does (`message_admission.rs`). Today one slow delivery holds every
+     account for up to 10 s per pass. It does not help when the wait is a database lock.
+  2. A time limit on `followup_submit`'s `context_gate` wait and write transaction, so the wait
+     ends at the step that holds it rather than at the whole delivery.
 
 Back to the [improvements list](README.md).
