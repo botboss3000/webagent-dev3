@@ -7,6 +7,7 @@ import { renderVoiceOutput } from './voice.js';
 import { renderManager } from './manager.js';
 import { renderToolOutputPolicy } from './tool-output-policy.js';
 import { renderAppearance } from './appearance.js';
+import { renderLifecycle } from './lifecycle.js';
 import { createConfigList, createLongTextRow, createSelectRow, createTextRow } from '../../../components/config-rows/config-rows.js';
 import { agentColor, agentInitial } from '../../../components/agent-avatar/agent-avatar.js';
 
@@ -29,6 +30,7 @@ const ICONS = {
   'final-response': '<circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/>',
   'voice-output': '<path d="M11 5 6.5 9H3v6h3.5L11 19z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>',
   'chat-configurator': '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>',
+  'archive-delete': '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/>',
 };
 
 const HINTS = {
@@ -41,6 +43,7 @@ const HINTS = {
   'chat-modes': 'Default mode and the instructions each mode adds.',
   'review-incoming-messages': 'Screen visitors’ messages before the agent answers.',
   'final-response': 'Promote all messages, completion flag and statement.',
+  'archive-delete': 'Archive or leave this agent; unarchive or permanently delete it once archived.',
   'voice-output': 'Choose the voice that reads replies aloud, and dictation cleanup.',
   'chat-configurator': 'How this agent\u2019s chats look and behave, with a sample chat and widget to try changes on.',
 };
@@ -232,6 +235,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   renderVoiceOutput(stage, agent, persist);
   renderAppearance(stage, request, {agentId, canManage: agent.can_manage});
 
+  await renderLifecycle(stage, request, {agentId});
   register.present();
   // `identitySection=<id>` in the address opens that page directly (the Models page links Chat modes).
   const section = new URLSearchParams(location.search).get('identitySection');

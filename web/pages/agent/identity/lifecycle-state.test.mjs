@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {lifecycleActions, deleteConfirmed} from './lifecycle-state.js';
+
+test('owner of an active agent can archive; a member can leave', () => {
+  assert.deepEqual(lifecycleActions('a1', {status: 'active', is_owner: true}), {archived: false, actions: ['archive']});
+  assert.deepEqual(lifecycleActions('a1', {status: 'active', is_owner: false}), {archived: false, actions: ['leave']});
+});
+
+test('owner of an archived agent can unarchive or delete; others get nothing', () => {
+  assert.deepEqual(lifecycleActions('a1', {status: 'archived', is_owner: true}), {archived: true, actions: ['unarchive', 'delete']});
+  assert.deepEqual(lifecycleActions('a1', {status: 'archived_disabled', is_owner: true}).actions, ['unarchive', 'delete']);
+  assert.deepEqual(lifecycleActions('a1', {status: 'archived', is_owner: false}).actions, []);
+});
+
+test('the default agent and an unknown agent offer no actions', () => {
+  assert.deepEqual(lifecycleActions('shared_default', {status: 'active', is_owner: true}).actions, []);
+  assert.deepEqual(lifecycleActions('a1', null).actions, []);
+});
+
+test('delete needs the exact agent name', () => {
+  assert.equal(deleteConfirmed('Support Bot', 'Support Bot'), true);
+  assert.equal(deleteConfirmed('  Support Bot ', 'Support Bot'), true);
+  assert.equal(deleteConfirmed('support bot', 'Support Bot'), false);
+  assert.equal(deleteConfirmed('', ''), false);
+});
