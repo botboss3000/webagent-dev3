@@ -215,6 +215,17 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.assertEqual(result["closeout"]["status"],"complete",result)
         self.assertEqual(item["status"],"closed")
         self.assertEqual(self.broker.scheduler.store.get(item["key"])["scopes"],[])
+    def test_abandon_reruns_a_closeout_the_scheduler_refused_instead_of_replaying_it(self):
+        """Each closeout retry sends a new request id, so abandon checks again rather than replaying the first refusal."""
+        self.assertIn("differs",self.closeout("replay-closeout-task",promoted="edited after release\n"))
+        (self.root/"live"/"README.md").write_text("rebuilt\n")
+        def abandon():
+            with patch.object(self.broker,"_start_next"):
+                return self.call("build_work",{"action":"abandon","task_id":"replay-closeout-task"})["closeout"]
+        with patch.object(self.broker.scheduler,"verified",side_effect=[ValueError("first refusal"),ValueError("second refusal")]):
+            self.assertEqual(abandon()["reason"],"first refusal")
+            self.assertEqual(abandon()["reason"],"second refusal")
+        self.assertEqual(abandon()["status"],"complete")
     def test_closeout_commits_and_frees_a_release_that_deleted_an_untracked_file(self):
         """A released deletion git never tracked neither breaks the commit nor its verification, so the claims are freed."""
         self.closeout("deleted-closeout-task",changed_paths=["v3/README.md","v3/docs/never-tracked.md"])

@@ -6190,6 +6190,9 @@ class Broker:
             local = job["user_id"] in scheduler_module.LOCAL_OPERATORS
             trusted = {"user_id": job["user_id"], "session_id": job["workspace"], "lease_until": time.time() + (600 if local else 30),
                        "access_fingerprint": job["access_fingerprint"], **({"local_caller": True} if local else {})}
+            # Each closeout run sends new request ids: the scheduler replays a stored refusal for a reused id
+            # instead of checking again.
+            run = job["closeout_runs"] = job.get("closeout_runs", 0) + 1
             # A live heartbeat can move the revision between the read and the release; reread and retry.
             for attempt in range(5):
                 row = next(r for r in self.scheduler.store.list() if r["id"] == item["key"])
@@ -6197,7 +6200,7 @@ class Broker:
                     result = self.handle({"id": str(uuid.uuid4()), "name": "build_work", "workspace": job["workspace"], "trusted": trusted,
                                           "arguments": {"action": "release_claims", "task_id": item["task_id"], "scopes": row["scopes"],
                                                         "reason": "Release " + job["job_id"][:8] + " committed as " + commit[:7],
-                                                        "request_id": "rebuild-close-" + job["job_id"] + ("-" + str(attempt) if attempt else ""),
+                                                        "request_id": "rebuild-close-" + job["job_id"] + "-r" + str(run) + ("-" + str(attempt) if attempt else ""),
                                                         "expected_revision": row["revision"], "expected_epoch": row["epoch"], "commit": commit}})
                 except ValueError as error:
                     if "Stale ownership revision" not in str(error) or attempt == 4:
