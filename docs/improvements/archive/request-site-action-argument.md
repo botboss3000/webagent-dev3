@@ -2,8 +2,13 @@
 
 ## 1. `_action` is offered to `request_site` and then rejected
 
-- **Status:** open; reproduced 2026-12-11 in a real chat (this closes the
-  "not reproduced" note in `archive/agent-tool-gaps.md` item 1).
+- **Status:** done (task `site-action-arg`, 2026-12-11). Root cause: `request_site` and
+  `save_site` are `critical: true`, so the native schema builder (`normalize_native_schemas`
+  via the host `actions::supported`, which counts critical and repeat-protected tools) adds
+  `_action`, while the argument check (run loop and `dispatch`) validated against the bare
+  `tool.json` schema before the ledger strips it. Both checks now pass the arguments through
+  `arguments::for_schema`, which sets `_action` aside for critical and repeat-protected
+  tools only; a `live_assets` test asserts every published `_action` passes the check.
 - **Category:** bug, guidance gap
 - **Symptom:** the tool list the agent sees gives `request_site` a `_action`
   property (stable intended-action ID), and a call that sends it is refused:
@@ -52,4 +57,4 @@
   arguments must still be refused. Keep `test_owner_purchase` working, since
   it is the one tool that already accepts `_action`.
 
-Back to the [improvements list](README.md).
+Back to the [improvements list](../README.md).

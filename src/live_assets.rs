@@ -235,5 +235,23 @@ pub(crate) mod native_schema_file_tests {
             .find(|s| s["name"] == "prompt_slot_write")
             .unwrap();
         assert!(guarded["parameters"]["properties"]["_action"].is_null());
+        // A published `_action` must pass the tool's own argument check, which sets it aside
+        // only for critical and repeat-protected tools.
+        for schema in &schemas {
+            let name = schema["name"].as_str().unwrap_or_default();
+            let Some(definition) = webagent_abilities::tool_definitions::get(name) else {
+                continue;
+            };
+            if schema["parameters"]["properties"]["_action"].is_null() {
+                continue;
+            }
+            let protected = definition.critical || definition.duplicate_protection.is_some();
+            let args = serde_json::json!({"_action":{"id":"agree-1"}});
+            let checked = webagent_engine::tools::arguments::for_schema(protected, &args);
+            assert!(
+                checked.get("_action").is_none(),
+                "{name} publishes _action that its argument check refuses"
+            );
+        }
     }
 }

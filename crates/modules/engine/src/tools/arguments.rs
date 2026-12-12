@@ -66,6 +66,21 @@ pub fn check_hinted(
 /// field that exists but that the chosen `action` does not take.
 const TOOL_ARGUMENT_FAILURES: [&str; 3] = ["unsupported", "missing_argument", "invalid_arguments"];
 
+/// The arguments a tool's own schema checks. Critical and repeat-protected tools are
+/// published with the action ledger's `_action` metadata, which the ledger validates and
+/// strips, so it is set aside here; any other unknown argument is still refused.
+#[must_use]
+pub fn for_schema(ledger_protected: bool, args: &Value) -> std::borrow::Cow<'_, Value> {
+    match args.as_object() {
+        Some(object) if ledger_protected && object.contains_key("_action") => {
+            let mut object = object.clone();
+            object.remove("_action");
+            std::borrow::Cow::Owned(Value::Object(object))
+        }
+        _ => std::borrow::Cow::Borrowed(args),
+    }
+}
+
 /// Adds the tool's text for the call's `action` to a `failed` result whose kind says the
 /// tool refused the call's arguments. Schema rejections (`rejected`) already carry it from
 /// [`check_hinted`], so they are left alone.
@@ -808,5 +823,14 @@ mod tests {
                     .to_owned()
             )
         );
+    }
+    #[test]
+    fn protected_tools_set_aside_action_metadata_only() {
+        let schema = json!({"type":"object","properties":{"site":{"type":"string"}},"additionalProperties":false});
+        let args = json!({"site":"a.test","_action":{"id":"x"}});
+        assert!(check("t", &schema, &for_schema(true, &args), None).is_ok());
+        assert!(check("t", &schema, &for_schema(false, &args), None).is_err());
+        let extra = json!({"site":"a.test","other":1});
+        assert!(check("t", &schema, &for_schema(true, &extra), None).is_err());
     }
 }

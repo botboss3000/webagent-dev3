@@ -2531,7 +2531,10 @@ impl<
                 if let Err(message) = tools::arguments::check_hinted(
                     &name,
                     &definition.parameters,
-                    &args,
+                    &tools::arguments::for_schema(
+                        definition.critical || definition.duplicate_protection.is_some(),
+                        &args,
+                    ),
                     definition.usage_hint.as_deref(),
                     &definition.hints,
                 ) {
