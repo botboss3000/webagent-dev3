@@ -102,7 +102,7 @@ class SchedulerBrokerTests(unittest.TestCase):
             "inputs_sha256":self.broker.scheduler_digest(blob),"operation":"plugin_deploy","rust_tests":{"status":"not_required"}}
         self.broker.jobs[job_id]=job;item.update(status="closed",job_id=job_id);self.broker._save_work()
         return job,commit
-    def closeout(self,label,healthy=True,promoted="rebuilt\n",base=None,**extra):
+    def closeout(self,label,healthy=True,promoted="rebuilt\n",**extra):
         """Close a completed fixture release through the broker's own commit-and-release path."""
         item=self.begin(label);self.write(item,"README.md","rebuilt\n")
         tree=Path(item["workspace_path"]).parent;blob=self.broker.scheduler_task_snapshot(tree)
@@ -115,7 +115,6 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.runner.source=live;self.runner.blob=blob
         job_id=str(uuid.uuid4());folder=self.broker.state/job_id;folder.mkdir()
         (folder/"candidate.tar").write_bytes(blob);(folder/"task.tar").write_bytes(blob)
-        if base is not None:(folder/"base.tar").write_bytes(base)
         job={"job_id":job_id,"task_id":item["task_id"],"user_id":item["user_id"],"workspace":item["workspace"],"status":"completed",
              "synchronization":{"status":"synchronized"},"changed_paths":["v3/README.md"],"inputs_sha256":self.broker.scheduler_digest(blob),
              "operation":"plugin_deploy","rust_tests":{"status":"not_required"},"release_mode":"dev","access_fingerprint":"f"*64,**extra}
@@ -218,9 +217,7 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.assertEqual(self.broker.scheduler.store.get(item["key"])["scopes"],[])
     def test_closeout_commits_and_frees_a_release_that_deleted_an_untracked_file(self):
         """A released deletion git never tracked neither breaks the commit nor its verification, so the claims are freed."""
-        held=self.begin("deleted-closeout-base");self.write(held,"docs/never-tracked.md","old\n")
-        base=self.broker.scheduler_task_snapshot(Path(held["workspace_path"]).parent)
-        self.closeout("deleted-closeout-task",base=base,changed_paths=["v3/README.md","v3/docs/never-tracked.md"])
+        self.closeout("deleted-closeout-task",changed_paths=["v3/README.md","v3/docs/never-tracked.md"])
     def test_commit_release_retry_names_the_commit_that_holds_the_released_paths(self):
         """With nothing new to commit, a retried closeout names the commit that committed its paths, not a later HEAD."""
         live=self.root/"repo-retry";live.mkdir()
@@ -571,9 +568,11 @@ class SchedulerBrokerTests(unittest.TestCase):
         git("commit","-qam","live save 76");other=git("rev-parse","HEAD")
         merge=git("commit-tree","HEAD^{tree}","-p",stale,"-p",other,"-m","merge");git("reset","-q","--soft",merge)
         with self.assertRaisesRegex(ValueError,"Release path absent"):accept(merge)
+        (live/"docs/gone.md").write_text("gone\n");git("add","docs/gone.md");git("commit","-qm","add gone")
+        git("rm","-q","docs/gone.md");git("commit","-qm","another writer removes gone")
         (live/"README.md").write_text("other\n");git("commit","-qam","unrelated")
         (live/"README.md").write_text("published\n");git("commit","-qam","release");commit=git("rev-parse","HEAD")
-        # Refused: a released deletion still must be committed.
+        # Refused: a released deletion of a path git tracked must be committed by this release.
         job["changed_paths"]=["v3/README.md","v3/docs/live.json","v3/docs/gone.md"]
         with self.assertRaisesRegex(ValueError,"Release path absent"):accept(commit)
         # Allowed: parent == commit == release for the live file; the commit commits the rest.

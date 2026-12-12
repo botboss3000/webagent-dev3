@@ -539,10 +539,9 @@ class Scheduler:
             result=subprocess.run(["git","-C",str(source),"show",commit+":"+relative],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10)
             if(result.stdout if result.returncode==0 else None)!=data:raise ValueError("Commit bytes differ from release")
             if relative not in committed and data is None:
-                # A released deletion of a file the release's base held but git never tracked has nothing to commit
-                # (the checkout never had it); any other uncommitted deletion is still refused.
-                if base_files is None:base_files=self.broker.scheduler_entries((Path(self.broker.state)/job["job_id"]/"base.tar").read_bytes())
-                if base_files.get(archive)is None or git("log","-1","--format=%H",commit,"--",relative).strip():raise ValueError("Release path absent from selected commit")
+                # A released deletion of a file git never tracked has nothing to commit (the checkout lacks it, checked
+                # above); an uncommitted deletion of a path git ever tracked is still refused.
+                if git("log","-1","--format=%H",commit,"--",relative).strip():raise ValueError("Release path absent from selected commit")
             elif relative not in committed:
                 # A content-identical released path (e.g. a mode-only rewrite) has nothing to commit.
                 if base_files is None:base_files=self.broker.scheduler_entries((Path(self.broker.state)/job["job_id"]/"base.tar").read_bytes())
