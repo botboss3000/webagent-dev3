@@ -4008,10 +4008,17 @@ impl<
                         &selection.model,
                     ),
                 };
+                // The agent's summary trigger percentage applies to a blank row trigger.
+                let trigger_percent = thresholds
+                    .as_ref()
+                    .ok()
+                    .and_then(Option::as_ref)
+                    .and_then(|settings| settings.trigger_percent);
                 let limits = webagent_models::compaction::limits(
                     Some(&row),
                     &window,
                     defaults.output_tokens,
+                    trigger_percent,
                 );
                 let applied = thresholds.and_then(|settings| {
                     settings

@@ -25,7 +25,7 @@
       "max": 1000000,
       "agent_pointer": "/model_row/trigger_tokens",
       "bounds": "validator (relation) + proposed",
-      "notes": "Must exceed tail_tokens + summary_tokens. On an agent: the row of the model its chats run on (its default execution mode's model, else its Text model) on the agent's Model page. Blank there is 60% of that model's context window less its output allowance; the app value applies only to models without a known window."
+      "notes": "Must exceed tail_tokens + summary_tokens. On an agent: the row of the model its chats run on (its default execution mode's model, else its Text model) on the agent's Model page. Blank there is the agent's Summary trigger percentage (Context compaction card, default 60%) of that model's ceiling less its output allowance; the app value applies only to models without a known window."
     },
     {
       "id": "context.compaction.tail_tokens",
@@ -74,7 +74,7 @@
       "max": 1000000,
       "agent_pointer": "/model_row/ceiling_tokens",
       "bounds": "validator + proposed",
-      "notes": "Below trigger_tokens or absent means the trigger; the model's context limit caps it. On an agent: the row of the model its chats run on (its default execution mode's model, else its Text model) on the agent's Model page. Blank there is 85% of that model's context window less its output allowance; the app value applies only to models without a known window."
+      "notes": "Below trigger_tokens or absent means the trigger; the model's context limit caps it. On an agent: the row of the model its chats run on (its default execution mode's model, else its Text model) on the agent's Model page. Blank there is that model's context window; the run stops to fold at 98% of the ceiling less its output allowance. The app value applies only to models without a known window."
     },
     {
       "id": "context.compaction.output_tokens",

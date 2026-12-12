@@ -158,14 +158,18 @@ fn row_value(
     field: &str,
     window: &webagent_models::compaction::ModelWindow,
     output: Option<usize>,
+    trigger_percent: Option<usize>,
 ) -> Value {
-    webagent_models::compaction::limits(Some(row), window, output).map_or(Value::Null, |limits| {
-        json!(match field {
-            "trigger_tokens" => limits.trigger_tokens,
-            "ceiling_tokens" => limits.ceiling_tokens,
-            _ => limits.output_tokens,
-        })
-    })
+    webagent_models::compaction::limits(Some(row), window, output, trigger_percent).map_or(
+        Value::Null,
+        |limits| {
+            json!(match field {
+                "trigger_tokens" => limits.trigger_tokens,
+                "ceiling_tokens" => limits.ceiling_tokens,
+                _ => limits.output_tokens,
+            })
+        },
+    )
 }
 
 /// `row` with `field` set to `value` tokens, or blank (its default) for `None`.
@@ -212,15 +216,19 @@ async fn model_row(
     let output =
         crate::context_compaction::Config::read(&app.compaction_config_path)?.output_tokens;
     let row = roster.compaction.get(&entry).cloned().unwrap_or_default();
+    // The agent's summary trigger percentage sets a blank row trigger.
+    let percent = identity_doc["compaction_thresholds"]["trigger_percent"]
+        .as_u64()
+        .map(|percent| percent as usize);
     let blank = with_row_value(row.clone(), field, None)?;
     let overridden = blank != row;
     Ok(Current {
-        value: row_value(&row, field, &window, output),
+        value: row_value(&row, field, &window, output, percent),
         document: Value::Null,
         revision: json!({"roster_revision": roster.revision, "entry_id": entry}),
         target: MODEL_ROW.into(),
         source: Some(if overridden { "agent" } else { "app" }),
-        inherited: overridden.then(|| row_value(&blank, field, &window, output)),
+        inherited: overridden.then(|| row_value(&blank, field, &window, output, percent)),
     })
 }
 /// The store owner of an agent's web chat appearance.
@@ -1134,17 +1142,17 @@ mod tests {
         let row = ModelCompaction::default();
         // A blank row shows the default for the window: 60% of 184,000 usable tokens.
         assert_eq!(
-            row_value(&row, "trigger_tokens", &window, None),
+            row_value(&row, "trigger_tokens", &window, None, None),
             json!(110_400)
         );
         let set = with_row_value(row.clone(), "output_tokens", Some(&json!(8_000))).unwrap();
         assert_eq!(
-            row_value(&set, "output_tokens", &window, None),
+            row_value(&set, "output_tokens", &window, None, None),
             json!(8_000)
         );
         let set = with_row_value(set, "trigger_tokens", Some(&json!(90_000))).unwrap();
         assert_eq!(
-            row_value(&set, "trigger_tokens", &window, None),
+            row_value(&set, "trigger_tokens", &window, None, None),
             json!(90_000)
         );
         assert_eq!(

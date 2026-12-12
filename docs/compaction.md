@@ -46,7 +46,7 @@ passes it, and Publish refuses a ceiling above the model's own window.
 | `output_tokens` (output reservation) | Row's value, else the app file's `output_tokens`, else 64,000; capped by the model's published `max_output` and by the ceiling less 16,384 (never below 1,024). |
 | `input_tokens` | Ceiling less the output reservation: the largest request. |
 | `fold_tokens` (fold point) | 98% (`FOLD_PERCENT`) of `input_tokens`: where the run stops and folds before calling. |
-| `trigger_tokens` | Row's trigger, else 60% (`DEFAULT_TRIGGER_PERCENT`) of `input_tokens`: where a background summary starts while the run keeps working. |
+| `trigger_tokens` | Row's trigger, else the agent's `trigger_percent` (Model page, Context compaction card: Summary trigger, 10–95) of `input_tokens`, else 60% (`DEFAULT_TRIGGER_PERCENT`): where a background summary starts while the run keeps working. |
 
 Bounds: trigger, ceiling and output at most 10,000,000 tokens (`MAX_TOKENS`); cache
 timeout at most 1,440 minutes. Raising a trigger past the fold point raises the ceiling

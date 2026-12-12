@@ -109,6 +109,10 @@ impl KeepAlive {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentCompaction {
+    /// Summary trigger for rows with a blank trigger, as a percentage of each model's room for
+    /// input; blank is [`DEFAULT_TRIGGER_PERCENT`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_percent: Option<usize>,
     /// Verbatim tail cap: the most newest history a fold keeps word for word.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail_tokens: Option<usize>,
@@ -168,6 +172,7 @@ fn fold_when_cache_lost() -> bool {
 impl Default for AgentCompaction {
     fn default() -> Self {
         Self {
+            trigger_percent: None,
             tail_tokens: None,
             tail_percent: None,
             tail_floor_tokens: None,
@@ -203,7 +208,8 @@ impl AgentCompaction {
         let within = |value: Option<usize>, range: std::ops::RangeInclusive<usize>| {
             value.is_none_or(|value| range.contains(&value))
         };
-        if !within(self.tail_tokens, 1..=MAX_TOKENS)
+        if !within(self.trigger_percent, 10..=95)
+            || !within(self.tail_tokens, 1..=MAX_TOKENS)
             || !within(self.tail_percent, 1..=90)
             || !within(self.tail_floor_tokens, 1..=MAX_TOKENS)
             || !within(self.summary_tokens, 1..=MAX_TOKENS)
@@ -304,12 +310,14 @@ pub struct Limits {
 
 /// A model's effective limits. The ceiling is the row's, else the context window; the output
 /// allowance is capped by the model's published maximum and by the ceiling less 16,384
-/// tokens; a blank trigger is 60% of the ceiling less the output allowance. `None` when the
+/// tokens; a blank trigger is `trigger_percent` (the agent's setting, else
+/// [`DEFAULT_TRIGGER_PERCENT`]) of the ceiling less the output allowance. `None` when the
 /// window is unknown and the row leaves the ceiling blank.
 pub fn limits(
     row: Option<&ModelCompaction>,
     window: &ModelWindow,
     app_output_tokens: Option<usize>,
+    trigger_percent: Option<usize>,
 ) -> Option<Limits> {
     let row = row.cloned().unwrap_or_default();
     let ceiling = row.ceiling_tokens.or(window.context_tokens)?;
@@ -323,7 +331,7 @@ pub fn limits(
     Some(Limits {
         trigger_tokens: row
             .trigger_tokens
-            .unwrap_or(input / 100 * DEFAULT_TRIGGER_PERCENT),
+            .unwrap_or(input / 100 * trigger_percent.unwrap_or(DEFAULT_TRIGGER_PERCENT)),
         ceiling_tokens: ceiling,
         output_tokens: output,
         input_tokens: input,
@@ -386,7 +394,12 @@ fn roster_limits<'a>(
 ) -> impl Iterator<Item = (&'a str, &'a ModelWindow, Option<Limits>)> {
     draft.roster.entry_ids.iter().filter_map(move |id| {
         let window = windows.get(id)?;
-        let limits = limits(draft.roster.compaction.get(id), window, app_output_tokens);
+        let limits = limits(
+            draft.roster.compaction.get(id),
+            window,
+            app_output_tokens,
+            draft.compaction.trigger_percent,
+        );
         Some((id.as_str(), window, limits))
     })
 }
@@ -611,11 +624,18 @@ mod tests {
     #[test]
     fn blank_limits_are_shares_of_the_window_less_the_capped_output() {
         let big = window("Big", Some(1_000_000));
-        let limits = limits(None, &big, Some(64_000)).unwrap();
+        let limits = limits(None, &big, Some(64_000), None).unwrap();
         assert_eq!(limits.output_tokens, 64_000);
         assert_eq!(limits.ceiling_tokens, 1_000_000);
         assert_eq!(limits.input_tokens, 936_000);
         assert_eq!(limits.trigger_tokens, 561_600);
+        // The agent's trigger percentage replaces the 60% default for blank triggers.
+        assert_eq!(
+            super::limits(None, &big, Some(64_000), Some(90))
+                .unwrap()
+                .trigger_tokens,
+            842_400
+        );
         assert_eq!(limits.fold_tokens, 917_280);
         // A lower ceiling stands in for the window: output and trigger fit inside it.
         let row = ModelCompaction {
@@ -623,7 +643,7 @@ mod tests {
             output_tokens: Some(32_000),
             ..Default::default()
         };
-        let capped = super::limits(Some(&row), &big, None).unwrap();
+        let capped = super::limits(Some(&row), &big, None, None).unwrap();
         assert_eq!(
             (
                 capped.ceiling_tokens,
@@ -639,14 +659,16 @@ mod tests {
             ..big.clone()
         };
         assert_eq!(
-            super::limits(None, &capped, Some(64_000))
+            super::limits(None, &capped, Some(64_000), None)
                 .unwrap()
                 .output_tokens,
             32_000
         );
         let tiny = window("Tiny", Some(20_000));
         assert_eq!(
-            super::limits(None, &tiny, None).unwrap().output_tokens,
+            super::limits(None, &tiny, None, None)
+                .unwrap()
+                .output_tokens,
             3_616
         );
         // Row values win; an unknown window needs a ceiling.
@@ -655,19 +677,19 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            super::limits(Some(&row), &big, None)
+            super::limits(Some(&row), &big, None, None)
                 .unwrap()
                 .trigger_tokens,
             100_000
         );
         let unknown = window("Unknown", None);
-        assert!(super::limits(Some(&row), &unknown, None).is_none());
+        assert!(super::limits(Some(&row), &unknown, None, None).is_none());
         let both = ModelCompaction {
             ceiling_tokens: Some(150_000),
             ..row
         };
         assert_eq!(
-            super::limits(Some(&both), &unknown, None)
+            super::limits(Some(&both), &unknown, None, None)
                 .unwrap()
                 .ceiling_tokens,
             150_000

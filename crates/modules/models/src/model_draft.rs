@@ -257,10 +257,11 @@ impl<C: RuntimeStorage> Repository<'_, C> {
             bail!("The model is not a text model of this agent");
         };
         let mut row = roster.compaction.get(entry).cloned().unwrap_or_default();
-        let before = limits(Some(&row), &window, output);
+        let percent = settings.trigger_percent;
+        let before = limits(Some(&row), &window, output, percent);
         change(&mut row, before.as_ref());
         row.validate()?;
-        if let Some(changed) = limits(Some(&row), &window, output) {
+        if let Some(changed) = limits(Some(&row), &window, output, percent) {
             if changed.trigger_tokens <= floor
                 || changed.trigger_tokens > changed.fold_tokens
                 || window
@@ -327,7 +328,12 @@ impl<C: RuntimeStorage> Repository<'_, C> {
                 .get(entry)
                 .cloned()
                 .unwrap_or_default();
-            let before = limits(Some(&row), window, output);
+            let before = limits(
+                Some(&row),
+                window,
+                output,
+                stored.draft.compaction.trigger_percent,
+            );
             change(&mut row, before.as_ref());
             row.validate()?;
             set_row(&mut stored.draft.roster, entry, row);

@@ -27,6 +27,7 @@ function card(title, hint) {
 
 // Agent-wide number settings: key, title, hint, min, max.
 const FIELDS = [
+  ['trigger_percent', 'Summary trigger', 'Share of each model’s room for input (its ceiling less the output reservation), in percent, at which a background summary starts while the agent keeps working. Applies to models whose own Summary trigger is blank. The run stops to fold at 98%, so a higher share means fewer summaries but less time for one to finish before a pause.', 10, 95],
   ['tail_percent', 'Verbatim tail', 'Share of each model’s ceiling, in percent, kept word for word after every fold, held between the floor and the cap below. A fold rounds it up to whole turns.', 1, 90],
   ['tail_floor_tokens', 'Verbatim tail floor', 'Least recent history, in tokens, every fold keeps word for word.', 1, MAX_TOKENS],
   ['tail_tokens', 'Verbatim tail cap', 'Most recent history, in tokens, the verbatim tail reserves.', 1, MAX_TOKENS],

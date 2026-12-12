@@ -14,6 +14,10 @@ use webagent_models::model_selection::Retired;
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentThresholds {
+    /// Summary trigger for models whose row leaves it blank, as a percentage of their room
+    /// for input; absent is the models module's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_percent: Option<usize>,
     /// The verbatim tail's cap; with the percentage and floor below it sets
     /// [`Config::tail`].
     pub tail_tokens: usize,
@@ -93,6 +97,7 @@ impl AgentThresholds {
     /// The app file's settings with no agent override.
     pub fn from_defaults(defaults: &Config) -> Self {
         Self {
+            trigger_percent: None,
             tail_tokens: defaults.tail_tokens,
             tail_percent: None,
             tail_floor_tokens: None,
@@ -118,6 +123,7 @@ impl AgentThresholds {
     /// The agent-wide part the Model page's Context compaction card edits.
     pub fn agent_wide(&self) -> AgentCompaction {
         AgentCompaction {
+            trigger_percent: self.trigger_percent,
             tail_tokens: Some(self.tail_tokens),
             tail_percent: self.tail_percent,
             tail_floor_tokens: self.tail_floor_tokens,
@@ -139,6 +145,7 @@ impl AgentThresholds {
     /// Replace the agent-wide settings with published Model page settings (a blank verbatim
     /// tail is the app file's).
     pub fn set_agent_wide(&mut self, settings: &AgentCompaction, defaults: &Config) {
+        self.trigger_percent = settings.trigger_percent;
         self.tail_tokens = settings.tail_tokens.unwrap_or(defaults.tail_tokens);
         self.tail_percent = settings.tail_percent;
         self.tail_floor_tokens = settings.tail_floor_tokens;
