@@ -543,7 +543,7 @@ class SchedulerBrokerTests(unittest.TestCase):
         # A later commit that commits no released path is not this release's commit.
         git("commit","--allow-empty","-qm","unrelated later commit");commit=git("rev-parse","HEAD")
         job["changed_paths"]=["v3/README.md","v3/docs/keep.md"]
-        with self.assertRaisesRegex(ValueError,"Release path absent"):
+        with self.assertRaisesRegex(ValueError,r"Release path absent from selected commit: [0-9a-f]{12} commits none of the released paths"):
             self.action(item["task_id"],"acceptance",job_id=job["job_id"],commit=commit,acceptance=[{"check":"fixture","passed":True}])
         (live/"README.md").write_text("other\n");git("commit","-qam","unrelated");(live/"README.md").write_text("published\n");git("commit","-qam","release")
         result,_=self.action(item["task_id"],"acceptance",job_id=job["job_id"],commit=git("rev-parse","HEAD"),acceptance=[{"check":"fixture","passed":True}])
@@ -567,14 +567,14 @@ class SchedulerBrokerTests(unittest.TestCase):
         # Refused: a merge lists no paths, and its first parent held other bytes for the live file.
         git("commit","-qam","live save 76");other=git("rev-parse","HEAD")
         merge=git("commit-tree","HEAD^{tree}","-p",stale,"-p",other,"-m","merge");git("reset","-q","--soft",merge)
-        with self.assertRaisesRegex(ValueError,"Release path absent"):accept(merge)
+        with self.assertRaisesRegex(ValueError,r"Release path absent from selected commit: docs/live\.json \(not in "):accept(merge)
         (live/"docs/gone.md").write_text("gone\n");git("add","docs/gone.md");git("commit","-qm","add gone")
         git("rm","-q","docs/gone.md");git("commit","-qm","another writer removes gone")
         (live/"README.md").write_text("other\n");git("commit","-qam","unrelated")
         (live/"README.md").write_text("published\n");git("commit","-qam","release");commit=git("rev-parse","HEAD")
         # Refused: a released deletion of a path git tracked must be committed by this release.
         job["changed_paths"]=["v3/README.md","v3/docs/live.json","v3/docs/gone.md"]
-        with self.assertRaisesRegex(ValueError,"Release path absent"):accept(commit)
+        with self.assertRaisesRegex(ValueError,r"Release path absent from selected commit: docs/gone\.md \(released deletion of a path git tracked"):accept(commit)
         # Allowed: parent == commit == release for the live file; the commit commits the rest.
         job["changed_paths"]=["v3/README.md","v3/docs/live.json"]
         self.assertEqual(accept(commit)["state"],"validating")

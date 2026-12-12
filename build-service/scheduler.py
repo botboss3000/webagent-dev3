@@ -541,7 +541,7 @@ class Scheduler:
             if relative not in committed and data is None:
                 # A released deletion of a file git never tracked has nothing to commit (the checkout lacks it, checked
                 # above); an uncommitted deletion of a path git ever tracked is still refused.
-                if git("log","-1","--format=%H",commit,"--",relative).strip():raise ValueError("Release path absent from selected commit")
+                if git("log","-1","--format=%H",commit,"--",relative).strip():raise ValueError("Release path absent from selected commit: "+relative+" (released deletion of a path git tracked, not committed in "+commit[:12]+")")
             elif relative not in committed:
                 # A content-identical released path (e.g. a mode-only rewrite) has nothing to commit.
                 if base_files is None:base_files=self.broker.scheduler_entries((Path(self.broker.state)/job["job_id"]/"base.tar").read_bytes())
@@ -550,11 +550,11 @@ class Scheduler:
                 if data is None or prior is None or prior[1]!=data or (prior[0]^expected[0])&0o100:
                     # A live config/** save the live committer committed before this commit: the commit
                     # holds the released bytes (checked above) and its parent already held them too.
-                    if data is None or not inherited(relative,data,expected[0]):raise ValueError("Release path absent from selected commit")
+                    if data is None or not inherited(relative,data,expected[0]):raise ValueError("Release path absent from selected commit: "+relative+" (not in "+commit[:12]+" and its parent lacks the released bytes)")
                     earlier=True
             promoted[relative]=None if data is None else hashlib.sha256(data).hexdigest()
         # Still bound to this release: an earlier writer's paths count only when the commit commits a released path.
-        if earlier and not committed.intersection(promoted):raise ValueError("Release path absent from selected commit")
+        if earlier and not committed.intersection(promoted):raise ValueError("Release path absent from selected commit: "+commit[:12]+" commits none of the released paths (all were committed earlier by another writer)")
         acceptance=args.get("acceptance")
         if not isinstance(acceptance,list)or not 1<=len(acceptance)<=32 or any(not isinstance(a,dict)or set(a)!={"check","passed"}or not isinstance(a["check"],str)or not 1<=len(a["check"])<=200 or a["passed"]is not True for a in acceptance):
             raise ValueError("Bounded explicit acceptance results required")
