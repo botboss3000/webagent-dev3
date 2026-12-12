@@ -59,5 +59,66 @@ into code yet (all root causes are assumed).
 - **Proposed fix:** move the Archive list to `archive/README.md` so the template and open topics stay small.
 - **Release lane:** live-file (docs).
 
+## Status update (2026-12-12)
+
+- Item 1 done (job `e4f60b71`: `search_limits` caps output inside `tool_result_preview_bytes`).
+- Item 2 done (job `0b126ede`: the refusal names `browser_read` `action:"read"` with the same selector).
+- Items 3 and 4: agent error; the browser skills already document the call shapes and batching.
+- Item 6 done (job `1e1b43e7`: archive list removed from the improvements README, now 4.2 KB).
+- Items 7-15 were live in job `140025c6` but never promoted to the checkout and were lost when the checkout and release were reconciled. Items 7, 11 and 12-15 are restored below; items 8-10 could not be recovered (reports r8-r10: empty searches for refusal text in the wrong folder, recorded as agent error).
+
+## 7. Guidance: never release an unreproduced cause
+
+- **Status:** done (codebase_admin skill, Evidence section)
+
+## 11. file_write result over the preview hides the new digest (reports r11, r12)
+
+- **Status:** open
+- **Category:** token cost
+- **Symptom:** a whole-file `file_write` result (with its diff) exceeded the tool-result preview, so `workspace_inputs_sha256` was cut off and the next edit needed a `build_work status` call to get it.
+- **Fix:** put `workspace_inputs_sha256` first in the write result and bound the diff.
+- **Release lane:** Rust (worker write result) + test.
+
+## 12. finish `sync_decision: "synchronize"` can never succeed alone
+
+- **Status:** open
+- **Category:** workflow friction
+- **Symptom:** two `finish` calls with `synchronize` on a drifted `docs/improvements/README.md` both returned `needs_synchronization` with the same digest.
+- **Code:** `build-service/host.py` ~L8621-8625 returns `needs_synchronization` for every `synchronize` decision.
+- **Fix:** say in that result what synchronizing needs (merge the live file into the draft, then `finish` without a decision, or `proceed`).
+- **Release lane:** broker (Python) + `tests/test_*.py`.
+
+## 13. Partly applied release: blocker and reconcile choices unclear (reports r14, r15)
+
+- **Status:** open
+- **Category:** workflow friction
+- **Symptom:** release `8dd7d859` ended uncertain (checkout changed during promotion); the next release `dd52c8b3` built fully and failed at publish with "Reconcile uncertain publication first", naming no job. `reconcile` `mark_not_installed` was then refused ("release assets are active; adopt it instead"); `adopt` worked but left `checkout_promotion: conflicted`, and the closed task kept its claims until abandoned.
+- **Fix:** name the blocking job and the working `reconcile` call in the publish refusal; offer only the choices that can work; check reconcile before the slow build, not after.
+- **Release lane:** broker (Python) + test.
+
+## 14. Draft file_search refuses regex (report r16)
+
+- **Status:** open
+- **Category:** guidance gap
+- **Symptom:** `file_search` with `broker_id` and `regex: true` refused: "A private-draft file_search accepts limit, path, query". Published search takes regex and treats `|` as alternation.
+- **Fix:** accept regex in draft search, or state the limit in the file_search skill.
+- **Release lane:** broker or live-file skill.
+
+## 15. Queued patch refusal needs a reread (report r17)
+
+- **Status:** open
+- **Category:** token cost
+- **Symptom:** a queued `file_edit` was refused twice after the task was refreshed to new source ("changed upstream in or next to the patched lines"); the refreshed file already held the change, found only by rereading it.
+- **Fix:** say in the refusal when the refreshed file already contains the patch's new text.
+- **Release lane:** broker (Python) + test.
+
+## 16. An abandoned task's preserved draft cannot be read (report r23)
+
+- **Status:** open
+- **Category:** workflow friction
+- **Symptom:** `abandon` of `friction-docs-redo` returned `draft_preserved: true`, but `file_read` with that `broker_id` was refused "Broker work is closed; use broker_id=new for separate work", so lost spec text had to be searched for in compacted history.
+- **Fix:** allow read-only `file_read`/`file_search` on a closed or abandoned task's preserved draft.
+- **Release lane:** broker (Python) + test.
+
 ---
 Index: [docs/index.md](../index.md)

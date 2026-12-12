@@ -53,5 +53,22 @@ conflicted); editing it here would have overwritten the deployed items.
 - **Fix:** put `status`, `reason` and `failure_line` first and move bulky sections behind `detail`; ask the sync decision before building, or rebuild the checkpoint instead of failing.
 - **Release lane:** broker (Python) + test.
 
+## 7. Synchronize can never restore checkout drift below a live-file pattern
+
+- **Status:** open
+- **Category:** workflow friction
+- **Symptom:** `docs/improvements/archive/README.md` existed only in the deployed release (jobs `140025c6`, `3b471c10` ended uncertain at `promoting_checkout`). Every later release paused for a sync decision; `synchronize` always returned `needs_synchronization`, and the file is not a live file (`live-files.json` covers `docs/*.md`, `docs/*/*.md`, not `docs/*/*/*.md`), so it could not be written in place. A footer edit to it ended with a promotion conflict because the checkout lacked the file. Fixed only by deleting the file (job `27a0da0d`). Reconciling also dropped unpromoted spec items (tool-friction 7-15, release-friction 7-8), which had to be restored by hand.
+- **Code:** `build-service/host.py` ~L8621-8625 (`synchronize` returns `needs_synchronization` without copying); `rebuild_checkout` (~L6045-6145) releases the checkout over the deployed release and would delete the file instead.
+- **Fix:** make `synchronize` copy deployed-only files into the checkout (or into the draft) before release; when a promotion is `conflicted`, list the files left unpromoted so they are not silently lost.
+- **Release lane:** broker (Python) + `tests/test_*.py`.
+
+## 8. file_read pages huge files to reach one function (report r21)
+
+- **Status:** open
+- **Category:** token cost
+- **Symptom:** reading the `synchronize` branch of `build-service/host.py` (over 8000 lines) took three or more `file_read` pages.
+- **Fix:** let `file_read` take a symbol or `outline` entry and return that block, or point `file_search` matches at the enclosing block's line range.
+- **Release lane:** Rust (worker files) + test.
+
 ---
 Index: [docs/index.md](../index.md)
