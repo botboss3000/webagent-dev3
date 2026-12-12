@@ -141,4 +141,15 @@ Applied at the next model call (`chat/host/api/chat_controls.rs`):
 - every re-pin resets its failover cursor; a run admitted before Compaction had its own
   plan pins one at its next call.
 
+## Claude API wire format
+
+The Claude API provider (`anthropic_api`) calls Anthropic's native Messages endpoint
+(`models/src/transport/anthropic.rs`), not its OpenAI-compatible route, which ignores effort
+and caching. Each call sends adaptive thinking, the chosen effort as `output_config.effort`
+(levels from `config/models/providers/anthropic_api.json`, default `medium`), a cache
+breakpoint on the system prompt (caching the tool list and instructions) and automatic
+caching of the history, so each step reads the previous one's prefix from cache. Cache reads
+and writes are reported as `cached_tokens` / `cache_write_tokens`. Thinking blocks are not
+replayed into later calls.
+
 Index: docs/index.md — update this doc's row there whenever you change it.

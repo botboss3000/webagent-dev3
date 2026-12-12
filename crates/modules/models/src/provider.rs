@@ -97,7 +97,8 @@ impl ProviderId {
             | Self::Local => None,
             Self::Deepseek => Some("https://api.deepseek.com/chat/completions"),
             Self::OpenaiApi => Some("https://api.openai.com/v1/chat/completions"),
-            // Anthropic's OpenAI-compatible endpoint; the transport adds its `x-api-key` header.
+            // Marks Claude API as key-based; calls go to the native Messages endpoint
+            // (`transport::anthropic`), which carries effort and prompt caching.
             Self::AnthropicApi => Some("https://api.anthropic.com/v1/chat/completions"),
             Self::Openrouter => Some("https://openrouter.ai/api/v1/chat/completions"),
             Self::Abacus => Some("https://routellm.abacus.ai/v1/chat/completions"),

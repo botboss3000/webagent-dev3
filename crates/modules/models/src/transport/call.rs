@@ -63,6 +63,8 @@ enum PreparedRequest<'a> {
         body: Value,
         endpoint: &'static str,
     },
+    /// Claude API through the native Messages endpoint.
+    Anthropic(Value),
     Bridge {
         body: Value,
         session: &'a str,
@@ -78,6 +80,7 @@ enum ReadyTransport<'a> {
         endpoint: &'static str,
         api_key: &'a str,
     },
+    Anthropic(Value, &'a str),
     Bridge {
         body: Value,
         session: &'a str,
@@ -339,6 +342,26 @@ impl<'a> CallDraft<'a> {
                     fork: self.bridge_fork,
                 }
             }
+            webagent_provider_contracts::MaterializedV1::ChatCompletions { messages, tools }
+                if self.selection.provider == ProviderId::AnthropicApi =>
+            {
+                PreparedRequest::Anthropic(
+                    super::anthropic::messages_body(
+                        &self.selection.model,
+                        messages,
+                        tools,
+                        self.output_cap.or_else(|| output_cap(self.selection)),
+                        self.reasoning_effort,
+                    )
+                    .map_err(|_| {
+                        typed_failure(
+                            crate::model_selection::FailureKind::MalformedRequest,
+                            false,
+                            "Invalid Provider request",
+                        )
+                    })?,
+                )
+            }
             webagent_provider_contracts::MaterializedV1::ChatCompletions { messages, tools } => {
                 let endpoint = self
                     .selection
@@ -431,6 +454,9 @@ impl<'a> ValidatedCall<'a> {
                 endpoint,
                 api_key: required(tokens, "api_key")?,
             },
+            PreparedRequest::Anthropic(body) => {
+                ReadyTransport::Anthropic(body, required(tokens, "api_key")?)
+            }
             PreparedRequest::Bridge {
                 body,
                 session,
@@ -484,6 +510,10 @@ impl Provider {
                 api_key,
             } => {
                 self.send_compatible(body, endpoint, api_key, start, delta, cancel)
+                    .await
+            }
+            ReadyTransport::Anthropic(body, api_key) => {
+                self.send_messages(body, api_key, start, delta, cancel)
                     .await
             }
             ReadyTransport::Bridge {

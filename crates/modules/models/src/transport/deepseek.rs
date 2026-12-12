@@ -566,7 +566,7 @@ data: [DONE]
         let provider = Provider::for_test(format!("http://{addr}/chat"));
         for id in [
             ProviderId::OpenaiApi,
-            ProviderId::AnthropicApi,
+            // Claude API uses the native Messages transport (`anthropic.rs` tests).
             ProviderId::Openrouter,
             ProviderId::Abacus,
             ProviderId::Gemini,
