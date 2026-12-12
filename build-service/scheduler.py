@@ -130,6 +130,12 @@ class Scheduler:
         job=self.broker.jobs.get(item.get("job_id"))or{}
         return(item.get("mode")=="isolated"and item.get("status")=="closed"and job.get("status")!="completed"
                and bool(job.get("operator_adopted_at"))and self.settled(item))
+    def closeout_failed(self,item):
+        """A closed task whose latest release completed but whose commit-and-release closeout failed, so it still
+        holds its claims; abandon retries that closeout."""
+        job=self.broker.jobs.get(item.get("job_id"))or{}
+        return(item.get("mode")=="isolated"and item.get("status")=="closed"and job.get("status")=="completed"
+               and(job.get("rebuild_closeout")or{}).get("status")=="failed"and self.settled(item))
     def settle(self):
         """Closed tasks never keep queued requests. A failed release keeps its claims for the grace window so
         its owner can reopen, fix and resubmit; once that ends or the heartbeat lapses, every claim drops.

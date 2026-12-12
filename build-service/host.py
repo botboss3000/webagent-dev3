@@ -3070,6 +3070,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
             git = ["git", "-C", root]
             if self.command([*git, "diff", "--cached", "--name-only"], timeout=30).strip():
                 raise ValueError("Checkout has staged changes from another writer; rebuild commit skipped")
+            # A released deletion of a file git never tracked has nothing to commit, and git refuses its pathspec.
+            tracked = set(self.command([*git, "ls-files", "--", *paths], timeout=30).splitlines()) if paths else set()
+            paths = [p for p in paths if p in tracked or os.path.lexists(os.path.join(root, p))]
             if paths:
                 self.command([*git, "add", "--", *paths], timeout=60)
                 if self.command([*git, "diff", "--cached", "--name-only", "--", *paths], timeout=30).strip():
@@ -8825,10 +8828,20 @@ class Broker:
                     return {"task_id": task_id, "status": "open", "suspended": True,
                             "released_scopes": len(before["scopes"]), "cleared_requests": len(before["requested"])}
                 if action == "abandon":
+                    # A completed release whose commit-and-release closeout failed keeps its claims; abandon retries that
+                    # closeout (commit, then free the claims) instead of dropping the released task.
+                    if item and self.scheduler.closeout_failed(item):
+                        job = self.jobs[item["job_id"]]
+                        self._rebuild_closeout(job)
+                        closeout = job["rebuild_closeout"]
+                        return {"task_id": task_id, "status": item["status"], "closeout": closeout,
+                                "message": "Release closeout retried: " + ("committed and claims released." if closeout.get("status") == "complete"
+                                            else "still " + str(closeout.get("status")) + ": " + str(closeout.get("reason", "")))}
                     if not item or not (item["status"] == "open" or self.scheduler.failed_release(item)
                                         or self.scheduler.adopted_release(item)):
-                        raise ValueError("only an open task, a closed task whose release failed without effects, or a closed task"
-                                         " whose uncertain release was adopted (reconcile adopt) may be abandoned")
+                        raise ValueError("only an open task, a closed task whose release failed without effects, a closed task"
+                                         " whose uncertain release was adopted (reconcile adopt), or a completed release whose"
+                                         " closeout failed (abandon retries the closeout) may be abandoned")
                     settled = self.scheduler.settled(item)
                     live = [j for j in self.scheduler.task_jobs(item) if j.get("status") not in {"failed","cancelled","stale","completed"} and not scheduler_module.unstarted_interruption(j)]
                     effects = [j for j in self.scheduler.task_jobs(item) if scheduler_module.live_effect(j)]

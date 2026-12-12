@@ -203,6 +203,29 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.assertIn("not healthy",self.closeout("unhealthy-closeout-task",healthy=False))
     def test_changed_checkout_is_not_committed(self):
         self.assertIn("differs",self.closeout("drifted-closeout-task",promoted="edited after release\n"))
+    def test_abandon_retries_a_failed_closeout_and_frees_the_claims(self):
+        """A completed release whose closeout failed keeps its claims until abandon retries the commit and release."""
+        self.assertIn("differs",self.closeout("retry-closeout-task",promoted="edited after release\n"))
+        item=next(i for i in self.broker.work.values() if i["task_id"]=="retry-closeout-task")
+        self.assertTrue(self.broker.scheduler.store.get(item["key"])["scopes"])
+        (self.root/"live"/"README.md").write_text("rebuilt\n")
+        with patch.object(self.broker,"_start_next"):
+            result=self.call("build_work",{"action":"abandon","task_id":"retry-closeout-task"})
+        self.assertEqual(result["closeout"]["status"],"complete",result)
+        self.assertEqual(item["status"],"closed")
+        self.assertEqual(self.broker.scheduler.store.get(item["key"])["scopes"],[])
+    def test_commit_release_skips_a_released_deletion_git_never_tracked(self):
+        live=self.root/"repo-deleted";live.mkdir()
+        def git(*args):return subprocess.run(["git","-C",str(live),*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True).stdout.decode().strip()
+        git("init","-q");git("config","user.email","fixture@example.invalid");git("config","user.name","Fixture")
+        for name in ("a.txt","gone.txt"):(live/name).write_text("one\n")
+        git("add","a.txt","gone.txt");git("commit","-qm","base")
+        (live/"a.txt").write_text("released\n");(live/"gone.txt").unlink()
+        runner=type("R",(),{"command":lambda self,argv,timeout=0,**k:subprocess.run(argv,stdout=subprocess.PIPE,check=True).stdout.decode()})()
+        with patch.dict(fixtures.host.CONFIG,{"checkout_root":str(live)}):
+            head=fixtures.host.Runner.commit_release(runner,["a.txt","gone.txt","never-tracked.md"],"Rebuild fixture")
+        self.assertEqual(head,git("rev-parse","HEAD"));self.assertEqual(git("show","HEAD:a.txt"),"released")
+        self.assertEqual(git("ls-files","gone.txt"),"");self.assertEqual(git("status","--short"),"")
     def test_every_callers_release_closes_itself(self):
         job={"status":"completed","operation":"build_deploy","user_id":"admin"}
         self.assertTrue(self.broker._closes_itself(job))
