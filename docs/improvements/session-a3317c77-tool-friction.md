@@ -102,4 +102,30 @@ Release lane: tool code (file_search in the codebase_admin ability); item 4 is d
 - **Acceptance:** the core loads under 8 KB; each moved section is reachable by `list_skills` query (for example "option list", "haptics").
 - **Lane:** live guidance (skill files), no build.
 
+## 13. A job resumed by `decide` sends no completion notice
+
+- **Status:** open
+- **Category:** broker/tool feedback
+- **Symptom:** release job `5f0ca924` (task `agent-sidebar-ui`) was started by `finish` (background call `bg_db5ae628…`), paused at `checking_checkout` / `needs_decision`, and a background notice reported the pause. `build_work decide proceed` (digest `3ce9d7…`) returned `queued`. The job then completed and promoted, but no completion notice reached the session; it was found only by `build_work status` after the user asked. Release 2 (job `753f6fa4`) also went silent after a `decide`.
+- **Assumed (not traced):** the session's notice comes from the background call `finish` opened, which ended at the pause; `decide` restarts the job without opening or reattaching a watched call.
+- **Proposed fix:** `decide` that resumes a job returns a background `call_id` (or reattaches the job to one), so its completion, failure or next pause is delivered like any `finish`.
+- **Acceptance:** a broker/tool test pauses a job for drift, answers `decide proceed`, and asserts exactly one terminal notice reaches the session.
+- **Lane:** broker (`build-service/`) and the `build_work` tool; `tests/test_*.py`.
+
+## 14. A paused job's drift report is stale when read
+
+- **Status:** open
+- **Category:** broker/tool feedback
+- **Symptom:** `build_work status` for paused job `5f0ca924` showed one drifted file (digest `f6fc4f…`, the missing `docs/improvements/archive/README.md`). `decide proceed` with that digest was refused "Synchronization decision is stale" and returned three files (digest `3ce9d7…`, adding `config/web/chat/chat-header.json` and `docs/web-chat-config.md`).
+- **Proposed fix:** `status` on a paused job recomputes the drift report (as `decide` does), or marks the stored one with when it was taken and says it may be stale.
+- **Acceptance:** a test changes the checkout after a pause and asserts `status` returns the digest `decide` accepts.
+
+## 15. `status detail=tests` is empty for `ui_test` checks
+
+- **Status:** open
+- **Category:** tool feedback
+- **Symptom:** ui_test check `5e962fe4` completed, but its notice cut the test list off; `status detail=tests` with `test_filter` `agent_sidebar` and `sidebar` both returned `total: 0`, so it could not be confirmed that `web/shell/agent-sidebar.browser.test.mjs` and `agent-sidebar-state.test.mjs` ran. (Same gap as release 1's check `608a8267`.)
+- **Proposed fix:** record per-file ui_test results under `detail=tests` (file, pass/fail, duration), and list the requested `ui_tests` first in the notice instead of cutting them off.
+- **Acceptance:** a ui_test check naming two files returns both under `detail=tests`.
+
 Back to [index](../index.md).
