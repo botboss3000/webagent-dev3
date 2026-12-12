@@ -1,7 +1,7 @@
 # Task marked complete when work is only a draft
 
 ## Status
-open
+done (d322772a)
 
 ## Category
 workflow friction, correctness risk
@@ -45,3 +45,6 @@ Guidance/prompt change (ability markdown) first; optional runtime guard/reminder
 - Do not force release when user explicitly asked for draft-only.
 - Preserve “never deploy for a task whose edits are not complete”.
 - Avoid blocking genuine read-only/question tasks.
+
+## Completion notes
+Released 2026-12-11 in commit d322772a (broker job cb3cec53): codebase_admin and task_progress skills say an edit request authorises release unless draft-only, and an unreleased draft keeps its step `in_progress`. Optional runtime guard not built. Archived 2026-12-11.

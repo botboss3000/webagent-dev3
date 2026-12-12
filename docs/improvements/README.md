@@ -39,9 +39,6 @@ Release lane, Pitfalls.
 | --- | --- | --- | --- |
 | [deferred-features](deferred-features.md) | Per-tool `tool.json` publish hints; unused web module finder | feature | deferred |
 | [config-port-roadmap](config-port-roadmap.md) | Which legacy `ui/` settings in `config/` the `web/` code reads: `app-settings.json` audited (chat width moved, full height removed, pull-to-refresh wired, feedback verified, `live_ui_editing` to review); other files not yet audited | migration tracking | open |
-| [chat-mode-approval-prompt](chat-mode-approval-prompt.md) | In Ask mode, attempt requested edit/write calls so the approval prompt is shown instead of stopping early | workflow friction, guidance gap | open |
-| [interrupted-tool-call-resume](interrupted-tool-call-resume.md) | Tool calls interrupted as not_run by a user message should be resumed/re-issued unless user cancels or redirects | workflow friction, guidance gap | open |
-| [draft-is-not-completion](draft-is-not-completion.md) | Draft/unreleased broker edits marked done; repeated edit requests authorize release, draft is not completion | workflow friction, correctness risk | open |
 | [shell-edge-swipe-test](shell-edge-swipe-test.md) | Phone edge-swipe shell browser test fails alone and in the suite while the feature works on device; published probe cannot run an unchanged test | failing test | open |
 | [context-panel-follow-ups](context-panel-follow-ups.md) | Header total and aria-label disagree with the used-only bar; scroll fades and chevrons untested; note composer and Compact now moved to shared components with no panel test, shelf swipe unconfirmed on a phone | bug, accessibility, test coverage, verification gap | open (2 of 3 done, 3 partly) |
 | [session-context-rings](session-context-rings.md) | Session rows show activity only, not each session's context usage; design projects two integers into `run_index` at run settle and adds an optional client paint cache | feature, performance, data design | open (design only) |
@@ -53,6 +50,9 @@ Release lane, Pitfalls.
 
 ## Archive
 
+- [draft-is-not-completion](archive/draft-is-not-completion.md): codebase_admin and task_progress skills say an edit request authorises release unless draft-only, and an unreleased draft keeps its step `in_progress`, done 2026-12-11 (d322772a).
+- [chat-mode-approval-prompt](archive/chat-mode-approval-prompt.md): the base skill says Ask mode never stops requested work: make the call and let its approval card ask, done 2026-12-11 (d322772a).
+- [interrupted-tool-call-resume](archive/interrupted-tool-call-resume.md): the base skill tells the agent a `not_run` interruption is not a stop and to re-issue the call (fresh request ID/digest; read state first for uncertain writes); the runtime's `not_run` text says the same, done 2026-12-11 (d322772a).
 - [request-site-action-argument](archive/request-site-action-argument.md): protected tools accept the `_action` their published schema offers; the argument check leaves it to the action ledger, done 2026-12-11.
 - [broker-finish-and-review](archive/broker-finish-and-review.md): `build_work` `finish` refuses `summary` with the working call shape; `review` leads with the digest and per-file counts and bounds its diff, done 2026-12-11.
 - [file-search-budget](archive/file-search-budget.md): a cut-short `file_search` names its budget, the unsearched entries and a `Next:` call, done 2026-12-11.

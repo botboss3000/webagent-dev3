@@ -1,7 +1,7 @@
 # Continue after user-message-interrupted tool calls
 
 ## Status
-open
+done (d322772a)
 
 ## Category
 workflow friction, guidance gap
@@ -43,3 +43,6 @@ Guidance/prompt change first (live guidance/config); runtime queue/replay behavi
 - Avoid retrying calls the user explicitly canceled or superseded.
 - Do not replay stale writes without refreshing digests/request IDs.
 - Preserve approval/denial decisions; a denied call must not be retried as if approved.
+
+## Completion notes
+Released 2026-12-11 in commit d322772a (broker job cb3cec53): the base skill tells the agent a `not_run` interruption is not a stop and to re-issue the call (fresh request ID/digest; read state first for uncertain writes); the runtime's `not_run` text says the same. Item 3 (runtime replay of interrupted calls) not built: resumed calls go through the normal approval gates, which item 4 needs, only when the agent re-issues them. Archived 2026-12-11.

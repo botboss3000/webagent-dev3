@@ -1,7 +1,7 @@
 # Ask mode should attempt edits and rely on approval prompts
 
 ## Status
-open
+done (d322772a)
 
 ## Category
 workflow friction, guidance gap
@@ -43,3 +43,6 @@ Guidance/prompt change: live/plugin-doc or config guidance lane as applicable. I
 - Do not encourage repeated retries after an explicit denial.
 - Keep destructive/build actions gated; “attempt so prompt appears” applies only to user-requested actions.
 - Avoid duplicate prompts by using stable request IDs and not reissuing identical denied calls.
+
+## Completion notes
+Released 2026-12-11 in commit d322772a (broker job cb3cec53): the base skill says Ask mode never stops requested work: make the call and let its approval card ask. No runtime change needed. Archived 2026-12-11.
