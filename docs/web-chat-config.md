@@ -29,9 +29,27 @@ configured surface.
   "backdrop": { "blur_px": null, "saturate": null },
   "radius_px": null,
   "padding_px": null,
-  "height_px": null
+  "height_px": null,
+  "margin_px": null,
+  "border_tone": null,
+  "border_width_px": null,
+  "border_style": null
 }
 ```
+
+`border` picks the weight token (line, hairline, strong); `border_tone` is a tone word (muted,
+accent, danger, success) or a colour; `border_width_px` (0–16) sets an exact thickness and draws
+an outline even with no `border` (0 draws none); `border_style` is solid (default), dashed,
+dotted or double. `margin_px` (one number or four, top/right/bottom/left) is the gap to the
+element's container; the shared resolver sets it and clears only a margin it set.
+
+**The chat panel as a card.** The app's `chat-shell.json` gives the `desktop` and `mobile`
+profiles a frame surface with a white fill in light mode (`elev` in dark mode, since the chat's
+colours are made for a dark page there) and 16 px corners. The desktop column is inset
+`[8, 8, 8, 0]` from the window (the divider is its left gap) with a hairline outline; the phone
+chat page is full width with no inset, so only its rounded corners show the page behind it. The
+widget profile keeps the plain frame: the widget window draws its own edge. An agent changes
+these on the Chat configurator's frame rows (radius, margin, border, colour, width, style).
 
 ## Colour is the component's, a style is structure
 
@@ -171,7 +189,8 @@ Agent owners need not be administrators, so every value is untrusted input:
   CSS or load an outside resource. `ink` also accepts `inherit`, `auto` and `theme`;
 - numbers are range-checked: `fill_alpha` 0–1, `elevation` a whole number 0–4, composer `padding_top_px`, `padding_right_px`, `padding_bottom_px`, and `padding_left_px` 0–64, composer `scroll_top_fade_px` / `scroll_bottom_fade_px` 0–4, and composer line sizing `font_size_px` 0–64, `line_height_px` 0–200, `min_lines`/`max_lines` 0–20 (per `idle`/`active`; 0 means unconfigured and resolves to the usable default),
   `backdrop.blur_px` 0–64, `backdrop.saturate` 0–4, `radius_px` 0–64 or `pill`, `padding_px`
-  0–64, `height_px` 0–200, `bevel_px` 0–16, `margin_px` 0–64;
+  0–64, `height_px` 0–200, `bevel_px` 0–16, `margin_px` 0–64 (one number or four), `border_width_px`
+  0–16, and `border_style` one of solid, dashed, dotted, double;
 - unknown style, tone, component, layer and surface key names are rejected, and so is a key
   outside the component's list;
 - every other leaf must have the same JSON type as the app's value (where the app's value is

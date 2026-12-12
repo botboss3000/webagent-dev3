@@ -108,6 +108,9 @@ fn valid_overlays_pass() {
         json!({"controls": {"common": {"controls": {"ghost": {"surface": {"fill": "tint"}}}}}}),
         json!({"header": {"mobile": {"controls": {"sidebar": {"surface": {"fill": "tint_2", "border": "hairline"}}}}}}),
         json!({"frame": {"common": {"surface": {"style": "raised", "fill": "elev", "height_px": 120, "padding_px": 8}}}}),
+        json!({"frame": {"desktop": {"surface": {"fill": {"light": "#ffffff", "dark": "elev"}, "radius_px": 16,
+            "margin_px": [8, 8, 8, 0], "border_tone": {"light": "#121212", "dark": "#f5f5f5"},
+            "border_width_px": 2, "border_style": "dashed"}}}}),
         json!({"widget.window": {"common": {"window": {"background": {"light": "#fff", "dark": "#101828"},
             "radius": 16, "theme": "dark", "width": 480}}}}),
         json!({"widget.launcher": {"common": {"launcher": {"accent": "accent", "mode": "pill", "label": "Ask us",
@@ -144,6 +147,14 @@ fn invalid_overlays_are_refused_with_a_reason() {
             "';'",
         ),
         (fill(json!({"light": "#fff}", "dark": "tint"})), "brace"),
+        (
+            surface("border_style", json!("groove")),
+            "must be one of solid, dashed, dotted, double",
+        ),
+        (
+            surface("border_width_px", json!(17)),
+            "border_width_px must be a number from 0 to 16",
+        ),
         (
             fill(json!({"light": "#fff /* x */", "dark": "tint"})),
             "comment",

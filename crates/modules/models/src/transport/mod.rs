@@ -1346,7 +1346,7 @@ mod core_effort_tests {
                 .is_err()
         );
         assert!(
-            validate_reasoning_effort(ProviderId::OpenaiApi, "gpt-6-luna", Some("high")).is_err()
+            validate_reasoning_effort(ProviderId::OpenaiApi, "gpt-6.2-sol", Some("none")).is_err()
         );
         assert!(validate_reasoning_effort(ProviderId::Deepseek, "deepseek-flash", None).is_ok());
     }

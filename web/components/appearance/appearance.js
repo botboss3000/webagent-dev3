@@ -74,11 +74,22 @@ function colour(value, element = null) {
   return token ? `var(${token})` : null;
 }
 
+const BORDER_STYLES = new Set(['solid', 'dashed', 'dotted', 'double']);
+
+// A border needs a weight (border) or a width; border_tone is a tone word or a colour, and
+// border_style draws it solid, dashed, dotted or double. A width of 0 draws none.
 function borderValue(spec) {
   const token = BORDERS[spec.border];
-  if (!token) return null;
-  const tone = BORDER_TONES[spec.border_tone];
-  return `var(--border-width) solid var(${tone || token})`;
+  const width = typeof spec.border_width_px === 'number' ? spec.border_width_px : null;
+  if (width === 0 || (!token && width === null)) return null;
+  const tone = BORDER_TONES[spec.border_tone] ? `var(${BORDER_TONES[spec.border_tone]})` : colour(spec.border_tone);
+  const style = BORDER_STYLES.has(spec.border_style) ? spec.border_style : 'solid';
+  return `${width === null ? 'var(--border-width)' : `${width}px`} ${style} ${tone || `var(${token || '--border'})`}`;
+}
+
+function marginValue(value) {
+  if (Array.isArray(value)) return value.map((side) => `${side}px`).join(' ');
+  return typeof value === 'number' ? `${value}px` : null;
 }
 
 // The light-catching edge of a glass or raised surface: a line along the top, or all round.
@@ -252,6 +263,16 @@ export function applySurface(element, spec) {
   element.style.borderRadius = radiusValue(spec) || '';
   element.style.padding = typeof spec.padding_px === 'number' ? `${spec.padding_px}px` : '';
   element.style.height = typeof spec.height_px === 'number' ? `${spec.height_px}px` : '';
+  // The gap to the element's container, so a frame shows the page around it as a card. Cleared
+  // only when this resolver set it, so the composer's own margin handling is left alone.
+  const margin = marginValue(spec.margin_px);
+  if (margin) {
+    element.style.margin = margin;
+    element.dataset.surfaceMargin = '';
+  } else if ('surfaceMargin' in element.dataset) {
+    element.style.margin = '';
+    delete element.dataset.surfaceMargin;
+  }
   return element;
 }
 

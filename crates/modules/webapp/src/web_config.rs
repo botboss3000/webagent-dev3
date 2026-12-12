@@ -29,13 +29,16 @@ const TONES: [&str; 8] = webagent_configuration::catalog::COLOUR_TONES;
 const INK_WORDS: [&str; 3] = ["inherit", "auto", "theme"];
 const BORDERS: [&str; 3] = ["line", "hairline", "strong"];
 const BORDER_TONES: [&str; 4] = ["muted", "accent", "danger", "success"];
+const BORDER_STYLES: [&str; 4] = ["solid", "dashed", "dotted", "double"];
 const HIGHLIGHTS: [&str; 2] = ["top", "inner"];
-const SURFACE_KEYS: [&str; 14] = [
+const SURFACE_KEYS: [&str; 16] = [
     "style",
     "fill",
     "fill_alpha",
     "border",
     "border_tone",
+    "border_width_px",
+    "border_style",
     "elevation",
     "highlight",
     "bevel_px",
@@ -1119,6 +1122,10 @@ fn check_surface(context: &Context<'_>, path: &str, surface: &Map<String, Value>
                 }
             }
             "border" => word_of(&at, value, &BORDERS)?,
+            "border_style" => word_of(&at, value, &BORDER_STYLES)?,
+            "border_width_px" => {
+                number_between(&at, value, 0.0, 16.0)?;
+            }
             "highlight" => word_of(&at, value, &HIGHLIGHTS)?,
             "bevel_px" => {
                 number_between(&at, value, 0.0, 16.0)?;

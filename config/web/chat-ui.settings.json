@@ -1277,6 +1277,196 @@
       "enum_from": "styles"
     },
     {
+      "id": "web.frame.radius_px",
+      "description": "Corner rounding of the chat panel card in pixels.",
+      "type": "integer",
+      "pointer": "/components/frame/{layer}/surface/radius_px",
+      "overlay_pointer": "/frame/{layer}/surface/radius_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "round the chat panel corners",
+        "square chat panel",
+        "chat card radius 20"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "frame"
+      ],
+      "min": 0,
+      "max": 64,
+      "unit": "px",
+      "bounds": "validator"
+    },
+    {
+      "id": "web.frame.margin_px",
+      "description": "Gap in pixels between the chat panel card and the window, so the page shows round it.",
+      "type": "integer",
+      "pointer": "/components/frame/{layer}/surface/margin_px",
+      "overlay_pointer": "/frame/{layer}/surface/margin_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "space around the chat panel",
+        "chat panel touches the edges",
+        "inset the chat 12"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "frame"
+      ],
+      "min": 0,
+      "max": 64,
+      "unit": "px",
+      "bounds": "validator"
+    },
+    {
+      "id": "web.frame.border",
+      "description": "Outline of the chat panel card: a normal line, a hairline or a strong border.",
+      "type": "enum",
+      "pointer": "/components/frame/{layer}/surface/border",
+      "overlay_pointer": "/frame/{layer}/surface/border",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "border round the chat panel",
+        "hairline round the chat"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "frame"
+      ],
+      "enum": [
+        "line",
+        "hairline",
+        "strong"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.frame.border_tone",
+      "description": "Colour of the chat panel's outline.",
+      "type": "colour",
+      "pointer": "/components/frame/{layer}/surface/border_tone",
+      "overlay_pointer": "/frame/{layer}/surface/border_tone",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "black border on the chat",
+        "accent coloured chat outline"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "frame"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "web.frame.border_width_px",
+      "description": "Thickness of the chat panel's outline in pixels; 0 draws none.",
+      "type": "integer",
+      "pointer": "/components/frame/{layer}/surface/border_width_px",
+      "overlay_pointer": "/frame/{layer}/surface/border_width_px",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "thick chat border",
+        "2 pixel outline on the chat"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "frame"
+      ],
+      "min": 0,
+      "max": 16,
+      "unit": "px",
+      "bounds": "validator"
+    },
+    {
+      "id": "web.frame.border_style",
+      "description": "How the chat panel's outline is drawn: solid, dashed, dotted or double.",
+      "type": "enum",
+      "pointer": "/components/frame/{layer}/surface/border_style",
+      "overlay_pointer": "/frame/{layer}/surface/border_style",
+      "layers": [
+        "agent"
+      ],
+      "parameters": {
+        "layer": [
+          "common",
+          "desktop",
+          "mobile",
+          "widget"
+        ]
+      },
+      "examples": [
+        "dashed border round the chat",
+        "dotted chat outline"
+      ],
+      "areas": [
+        "chat",
+        "appearance",
+        "frame"
+      ],
+      "enum": [
+        "solid",
+        "dashed",
+        "dotted",
+        "double"
+      ],
+      "bounds": "validator"
+    },
+    {
       "id": "web.widget.window_width",
       "description": "Width of the embedded website chat window in pixels.",
       "type": "integer",
