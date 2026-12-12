@@ -203,7 +203,7 @@ function groupChoices() {
 /* A group with `open` set is collapsible: its title is a button that shows or hides the items,
    starting from `open` until the viewer chooses (remembered in this browser). A group holding
    the current page opens. The icon rail shows every item whatever the choice. An item may be a
-   prebuilt `node`; `action` is a button beside the title; `key` names the remembered choice. */
+   prebuilt `node`; `action` is a button at the end of a fixed group's title; `key` names the remembered choice. */
 function navGroup(title, items, { open, action, key = title } = {}) {
   const group = document.createElement('div');
   group.className = 'nav-group';
@@ -211,6 +211,9 @@ function navGroup(title, items, { open, action, key = title } = {}) {
     const heading = document.createElement('div');
     heading.className = 'nav-group-title';
     heading.textContent = title;
+    group.id = 'nav-group-' + title.toLowerCase().replace(/[^a-z]+/g, '-');
+    // The action sits inside the title line, so it centres on the heading text.
+    if (action) heading.append(action);
     group.append(heading);
     for (const item of items) group.append(item.node || navItem(item));
     return group;
@@ -237,8 +240,7 @@ function navGroup(title, items, { open, action, key = title } = {}) {
     set(value);
     try { localStorage.setItem(GROUPS_KEY, JSON.stringify({ ...groupChoices(), [key]: value })); } catch { /* not remembered */ }
   });
-  if (action) group.classList.add('has-action');
-  group.append(heading, ...(action ? [action] : []), list);
+  group.append(heading, list);
   return group;
 }
 
@@ -288,7 +290,7 @@ function renderNav() {
   const rows = agentRows(state.agents, link);
   const agentItems = rows.active.map(asItem);
   agentItems.push({ iconName: 'plus', label: 'New agent', href: '#/agents/new' });
-  host.append(navGroup('Agent Management', agentItems, { open: true, action: filterButton() }));
+  host.append(navGroup('Agent Management', agentItems, { action: filterButton() }));
   if (rows.archived.length) {
     host.append(navGroup(`Archived (${rows.archived.length})`, rows.archived.map(asItem), { open: false, key: 'Archived agents' }));
   }

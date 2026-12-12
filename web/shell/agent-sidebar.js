@@ -1,5 +1,5 @@
-// The sidebar's agent rows: drag handle, agent link, new-chat button and star, the
-// starred-only filter and the archived agents. Choices are saved per user.
+// The sidebar's agent rows: the agent link and a new-chat button, plus a drag handle and star
+// while editing, and the archived agents. Order and stars are saved per user.
 import { api } from './api.js';
 import { icon } from '../components/icon/icon.js';
 import { arrange, visibleIds, moveBy, moveTo, toggleStar } from './agent-sidebar-state.js';
@@ -7,6 +7,10 @@ import { arrange, visibleIds, moveBy, moveTo, toggleStar } from './agent-sidebar
 let sidebar = { order: [], starred: [], hide_unstarred: false, revision: 0, loaded: false };
 let archived = [];
 let saving = Promise.resolve();
+// Editing shows every agent with its handle and star; otherwise only starred agents show.
+let editing = false;
+
+const shownIds = () => visibleIds({ ...sidebar, hide_unstarred: !editing });
 
 // Read the saved order, stars and filter and the caller's archived agents; either may fail.
 export async function loadAgentSidebar(agents, colorOf) {
@@ -37,19 +41,24 @@ function control(className, iconName, label) {
   return button;
 }
 
-// The agent rows in sidebar order (hiding unstarred ones while filtered), then the archived rows.
+// The agent rows in sidebar order (only starred ones unless editing), then the archived rows.
 export function agentRows(agents, link) {
   const byId = new Map(agents.map((agent) => [agent.id, agent]));
-  const active = visibleIds(sidebar).map((id) => byId.get(id)).filter(Boolean).map((agent) => {
+  const active = shownIds().map((id) => byId.get(id)).filter(Boolean).map((agent) => {
     const row = document.createElement('div');
-    row.className = 'nav-agent-row';
+    row.className = editing ? 'nav-agent-row is-editing' : 'nav-agent-row';
     row.dataset.agentId = agent.id;
+    const chat = control('nav-agent-chat', 'message', `New chat with ${agent.name}`);
+    if (!editing) {
+      row.append(link(agent), chat);
+      return row;
+    }
     const starred = sidebar.starred.includes(agent.id);
     const handle = control('nav-agent-handle', 'menu', `Reorder ${agent.name}`);
     handle.title = 'Drag, or press the up and down arrow keys, to reorder';
     const star = control('nav-agent-star', 'star', starred ? `Unstar ${agent.name}` : `Star ${agent.name}`);
     star.setAttribute('aria-pressed', String(starred));
-    row.append(handle, link(agent), control('nav-agent-chat', 'message', `New chat with ${agent.name}`), star);
+    row.append(handle, link(agent), chat, star);
     return row;
   });
   const old = archived.map((agent) => {
@@ -62,12 +71,11 @@ export function agentRows(agents, link) {
   return { active, archived: old };
 }
 
-// The button beside the Agent Management heading that shows all agents or only starred ones.
+// The button beside the Agent Management heading that turns editing (all agents, handles and stars) on or off.
 export function filterButton() {
-  const on = sidebar.hide_unstarred;
-  const button = control('nav-agent-filter', 'filter', on ? 'Show all agents' : 'Show starred agents only');
+  const button = control('nav-agent-filter', 'filter', editing ? 'Done editing agents' : 'Edit agents: show all, reorder and star');
   button.classList.replace('nav-agent-control', 'nav-group-action');
-  button.setAttribute('aria-pressed', String(on));
+  button.setAttribute('aria-pressed', String(editing));
   return button;
 }
 
@@ -117,7 +125,9 @@ export function wireAgentSidebar(host, { redraw, reload }) {
     if (!button) return;
     event.stopPropagation();
     if (button.classList.contains('nav-agent-filter')) {
-      update({ hide_unstarred: !sidebar.hide_unstarred }, '.nav-agent-filter');
+      editing = !editing;
+      redraw();
+      host.querySelector('.nav-agent-filter')?.focus();
       return;
     }
     const id = button.closest('.nav-agent-row')?.dataset.agentId;
@@ -130,7 +140,7 @@ export function wireAgentSidebar(host, { redraw, reload }) {
     if (!handle || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
     event.preventDefault();
     const id = handle.closest('.nav-agent-row').dataset.agentId;
-    const order = moveBy(sidebar.order, visibleIds(sidebar), id, event.key === 'ArrowUp' ? -1 : 1);
+    const order = moveBy(sidebar.order, shownIds(), id, event.key === 'ArrowUp' ? -1 : 1);
     if (order.join() !== sidebar.order.join()) update({ order }, rowFocus(id, 'nav-agent-handle'));
   });
   let dragged = null;

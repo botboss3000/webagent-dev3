@@ -241,10 +241,14 @@ body.sidebar-collapsed #sidebar {
 @media (hover: hover) {
   .nav-agent-row > .nav-agent-chat {
     position: absolute;
-    right: 24px;
+    right: 0;
     background: var(--bg-tint);
     opacity: 0;
     pointer-events: none;
+  }
+
+  .nav-agent-row.is-editing > .nav-agent-chat {
+    right: 24px;
   }
 
   .nav-agent-row:hover > .nav-agent-chat,
@@ -263,19 +267,14 @@ body.sidebar-collapsed #sidebar {
   fill: currentColor;
 }
 
-/* The filter button sits at the right end of the group's title row. */
-.nav-group.has-action {
-  position: relative;
+/* The filter button sits at the right end of the heading line, centred on its text. */
+.nav-group-title:has(> .nav-group-action) {
+  display: flex;
+  align-items: center;
 }
 
-.nav-group.has-action > .nav-group-action {
-  position: absolute;
-  top: 0;
-  right: 0;
-}
-
-.nav-group.has-action > .nav-group-title {
-  padding-right: 32px;
+.nav-group-title > .nav-group-action {
+  margin-left: auto;
 }
 
 /* The icon rail shows only the agent itself. */

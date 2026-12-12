@@ -73,8 +73,28 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
       await page.waitForFunction(() => document.body.classList.contains('menu-open') && document.querySelector('#sidebar').getBoundingClientRect().x === 0);
     }
 
-    // Saved order first; Beta, unknown to the saved order, joins the bottom starred.
+    // The heading has no collapse chevron, and the filter button sits centred on its line.
+    assert.equal(await page.locator('#nav-group-agent-management .nav-group-toggle').count(), 0);
+    const centres = await page.evaluate(() => {
+      const title = document.querySelector('#nav-group-agent-management > .nav-group-title');
+      const text = document.createRange();
+      text.selectNodeContents(title.firstChild);
+      return [text.getBoundingClientRect(), title.querySelector('.nav-agent-filter').getBoundingClientRect()]
+        .map((box) => box.top + box.height / 2);
+    });
+    assert.ok(Math.abs(centres[0] - centres[1]) <= 2, `heading centre ${centres[0]}, filter centre ${centres[1]}`);
+
+    // Normally only starred agents show, with no handle or star.
+    assert.deepEqual(await names(page), ['Gamma', 'Beta']);
+    assert.deepEqual(await row(page, 'gamma').evaluate((node) => [...node.children].map((child) => child.classList[child.classList.length - 1])),
+      ['nav-item', 'nav-agent-chat']);
+
+    // The filter button turns editing on: every agent, in saved order, with handle and star.
+    // Beta, unknown to the saved order, joins the bottom starred. Toggling saves nothing.
+    await page.locator('#sidebar-nav .nav-agent-filter').click();
+    assert.equal(await page.locator('#sidebar-nav .nav-agent-filter').getAttribute('aria-pressed'), 'true');
     assert.deepEqual(await names(page), ['Gamma', 'Alpha', 'Beta']);
+    assert.equal(puts.length, 0);
     assert.equal(await row(page, 'alpha').locator('.nav-agent-star').getAttribute('aria-pressed'), 'false');
     assert.equal(await row(page, 'beta').locator('.nav-agent-star').getAttribute('aria-pressed'), 'true');
     // Controls read left to right: handle, agent, new chat, star.
@@ -98,24 +118,24 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
     assert.deepEqual(puts[0], { order: ['gamma', 'alpha', 'beta'], starred: ['gamma', 'alpha', 'beta'], hide_unstarred: false, expected_revision: 4, csrf: 'fixture' });
     assert.equal(await page.evaluate(() => location.hash), before);
 
-    // Unstar Beta, then the filter hides it without reordering anything.
+    // Unstar Beta; leaving editing hides it and the controls, without reordering anything.
     await row(page, 'beta').locator('.nav-agent-star').click();
+    await expectPuts(page, 2);
+    assert.equal(puts[1].expected_revision, 5);
     await page.locator('#sidebar-nav .nav-agent-filter').click();
-    await expectPuts(page, 3);
     assert.deepEqual(await names(page), ['Gamma', 'Alpha']);
-    assert.equal(puts[2].hide_unstarred, true);
-    assert.equal(puts[2].expected_revision, 6);
+    assert.equal(await page.locator('#nav-group-agent-management .nav-agent-handle, #nav-group-agent-management .nav-agent-star').count(), 0);
     await page.locator('#sidebar-nav .nav-agent-filter').click();
-    await expectPuts(page, 4);
     assert.deepEqual(await names(page), ['Gamma', 'Alpha', 'Beta']);
+    assert.equal(puts.length, 2);
 
     // The handle moves a row with the arrow keys and keeps focus.
     await row(page, 'beta').locator('.nav-agent-handle').focus();
     await page.keyboard.press('ArrowUp');
-    await expectPuts(page, 5);
+    await expectPuts(page, 3);
     assert.deepEqual(await names(page), ['Gamma', 'Beta', 'Alpha']);
     assert.equal(await page.evaluate(() => document.activeElement?.closest('.nav-agent-row')?.dataset.agentId), 'beta');
-    assert.deepEqual(puts[4].order, ['gamma', 'beta', 'alpha']);
+    assert.deepEqual(puts[2].order, ['gamma', 'beta', 'alpha']);
 
     // The chat button starts a new session with that agent.
     if (viewport.touch && !(await page.evaluate(() => document.body.classList.contains('menu-open')))) {
@@ -141,6 +161,7 @@ test('a stale save reloads the saved sidebar', async () => {
   page.setDefaultTimeout(8000);
   await page.goto(`http://127.0.0.1:${server.address().port}/web/index.html#/sessions`);
   await page.waitForSelector('#sidebar-nav .nav-agent-row');
+  await page.locator('#sidebar-nav .nav-agent-filter').click();
   // Another tab saves first.
   saved = { order: ['gamma', 'beta', 'alpha'], starred: ['gamma'], hide_unstarred: false, revision: 2, configured: true };
   await row(page, 'alpha').locator('.nav-agent-star').click();
