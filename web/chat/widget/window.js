@@ -34,7 +34,9 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  const save=()=>{try{localStorage.setItem(storageKey,JSON.stringify(geometry))}catch{}};
  // Purpose: Clamp to profile and viewport bounds before applying and persisting geometry.
  // A reader pane widens the window leftward while it is open, when the viewport has room; the saved geometry keeps the chat's own size.
- // A viewport change (a phone keyboard opening) only fits the drawn window (commit false), so the chosen size returns when the viewport grows back.
+ // Only the person's own moves and resizes commit a size; a viewport change (a phone keyboard
+ // opening, or the shell reapplying the profile as it does) only fits the drawn window, so the
+ // chosen size returns when the viewport grows back.
  const layout=(commit=true)=>{const fitted=clampGeometry(geometry,profile);if(commit){geometry=fitted;save()}const roomy=fitted.width+extra<=innerWidth-16,shown=extra&&roomy?clampGeometry({...fitted,width:fitted.width+extra,x:fitted.x-extra},profile):fitted;Object.assign(shell.style,{left:shown.x+'px',top:shown.y+'px',width:shown.width+'px',height:shown.height+'px'})};
  const fit=()=>layout(false);
  // Purpose: Add an accessible action button to the window bar.
@@ -45,8 +47,8 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  minimize(){shell.hidden=true;mode='minimized';onMinimize();savedFocus?.focus?.({preventScroll:true})},
  close(){shell.hidden=true;mode='closed';onClose();savedFocus?.focus?.({preventScroll:true})},
  dock(){anchor.parentNode?.insertBefore(panel,anchor.nextSibling);shell.hidden=true;mode='docked';onDock()},
- setProfile(next){profile=next||{};shell.dataset.resizable=String(profile.window?.resizable!==false);applyWindowStyle(shell,profile);layout()},
- setExtraWidth(px){extra=Math.max(0,Math.min(640,Math.round(Number(px))||0));layout()},
+ setProfile(next){profile=next||{};shell.dataset.resizable=String(profile.window?.resizable!==false);applyWindowStyle(shell,profile);fit()},
+ setExtraWidth(px){extra=Math.max(0,Math.min(640,Math.round(Number(px))||0));fit()},
  isOpen(){return mode==='open'},get state(){return mode},
  destroy(){if(disposed)return;disposeFeedback();api.dock();disposed=true;window.removeEventListener('resize',fit);shell.remove();anchor.remove()}};
  if(!embedded)button('Dock chat','↗',()=>api.dock());button('Minimize chat','−',()=>api.minimize());button('Close chat','×',()=>api.close());
