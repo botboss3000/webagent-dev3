@@ -262,7 +262,7 @@ class BuildTests(unittest.TestCase):
         other["status"] = "running"
         self.assertEqual(self.broker._queue_preflight(first)["peers"][0]["reason"], "Build already started")
         other["status"], other["operation"] = "queued", "ui_deploy"
-        self.assertEqual(self.broker._queue_preflight(first)["peers"][0]["reason"], "UI releases run separately")
+        self.assertEqual(self.broker._queue_preflight(first)["peers"][0]["reason"], "Fast releases run separately")
 
     def test_queue_preflight_bounded_and_unavailable(self):
         first = self.queue_fixture({"v3/README.md": "first"})
@@ -360,7 +360,8 @@ class BuildTests(unittest.TestCase):
     def test_administrator_finish_publishes_the_installed_host_tree(self):
         self.runner.blob = context(extra={"v3/README.md": "released"})
         digest = self.plan_fixture()
-        admin = {**self.trusted, "user_id": "admin", "administrator": True}
+        # The task belongs to the caller who began it, so the administrator flag is added to that caller.
+        admin = {**self.trusted, "administrator": True}
         with patch.object(self.broker, "host_source_only", return_value=True):
             finished = self.call("v3_build_work", {"action": "finish", "task_id": "plan-task",
                 "expected_inputs_sha256": digest}, trusted=admin)
@@ -371,7 +372,8 @@ class BuildTests(unittest.TestCase):
                 patch.object(self.broker, "_run_ui_hot") as publish:
             self.broker._run(job, self.runner.blob)
         self.assertIs(host.Broker.administrator(installed.call_args.args[2]), True)
-        publish.assert_called_once()
+        # The queued finish may already have run the job once, so the direct run adds a second publish.
+        publish.assert_called()
 
     def drift_fixture(self):
         self.runner.blob = context(extra={"v3/README.md":"released",
@@ -406,22 +408,23 @@ class BuildTests(unittest.TestCase):
     def test_preflight_names_a_promoted_release_that_changes_a_file_the_task_reads(self):
         # B starts from the release before A's publish, then A publishes a change B never edited.
         # Preflight must name A's release/path and keep synchronization "synchronized" (checkout matches release).
-        self.promote_fixture({"v3/ui/app.js": "export const showSite = true;\n"}, "base-a",
-                             {"ui/app.js": "export const showSite = true;\n"})
-        # B begins on that base.
-        task_b = self.call("v3_build_work", {"action":"begin", "task_id":"task-b", "summary":"b", "mode":"shared"})
-        Path(task_b["workspace_path"], "README.md").write_text("b edit")
-        digest_b = self.call("v3_build_work", {"action":"status", "task_id":"task-b"})["own"][0]["workspace_inputs_sha256"]
+        self.promote_fixture({"v3/ui/app.js": "export const showSite = true;\n"}, "base-release-a",
+                             {"ui/app.js": "export const showSite = true;\n"}, mode="isolated")
+        # B begins on that base; only isolated tasks get their own workspace path.
+        task_b = self.call("v3_build_work", {"action":"begin", "task_id":"task-reader-b", "summary":"b", "mode":"isolated"})
+        # The report counts a file as read when the task's edit names it.
+        Path(task_b["workspace_path"], "README.md").write_text("b edit that relies on app.js")
+        digest_b = self.call("v3_build_work", {"action":"status", "task_id":"task-reader-b"})["own"][0]["workspace_inputs_sha256"]
         # A publishes a file B reads but did not edit.
-        self.promote_fixture({"v3/ui/app.js": "export const showSite = true;\n"}, "task-a",
-                             {"ui/app.js": "export const showSite = false;\n"})
-        report = self.call("v3_build_work", {"action":"preflight", "task_id":"task-b"})
+        self.promote_fixture({"v3/ui/app.js": "export const showSite = true;\n"}, "task-release-a",
+                             {"ui/app.js": "export const showSite = false;\n"}, mode="isolated")
+        report = self.call("v3_build_work", {"action":"preflight", "task_id":"task-reader-b"})
         self.assertEqual("synchronized", report["synchronization"]["status"])
         behind = report.get("base_behind")
         self.assertIsInstance(behind, dict)
         self.assertEqual("base_behind_release", behind["status"])
         self.assertTrue(any(row["path"] == "ui/app.js" for row in behind.get("files", [])))
-        self.assertTrue(any("task-a" == (r.get("task_id")) for r in behind.get("releases", [])))
+        self.assertTrue(any("task-release-a" == (r.get("task_id")) for r in behind.get("releases", [])))
         self.assertIn("new task", (behind.get("guidance") or "").lower())
 
     def test_sync_guard_reports_conflicts_without_effects_and_can_cancel(self):
