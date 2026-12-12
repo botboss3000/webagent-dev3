@@ -172,6 +172,93 @@ body.sidebar-collapsed #sidebar {
   flex: 0 0 auto;
 }
 
+/* An agent row: drag handle, the agent link, a new-chat button and a star on one line. */
+.nav-agent-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.nav-agent-row > .nav-item {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.nav-agent-row .nav-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-agent-row.is-dragging {
+  opacity: 0.5;
+}
+
+/* The small icon buttons in an agent row and beside the Agent Management heading. */
+.nav-agent-control,
+.nav-group-action {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--fg-3);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.nav-agent-control:hover,
+.nav-group-action:hover {
+  background: var(--bg-tint);
+  color: var(--fg-1);
+}
+
+.nav-agent-control:focus-visible,
+.nav-group-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.nav-agent-handle {
+  cursor: grab;
+  touch-action: none;
+}
+
+.nav-agent-star[aria-pressed="true"],
+.nav-group-action[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.nav-agent-star[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+/* The filter button sits at the right end of the group's title row. */
+.nav-group.has-action {
+  position: relative;
+}
+
+.nav-group.has-action > .nav-group-action {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.nav-group.has-action > .nav-group-title {
+  padding-right: 32px;
+}
+
+/* The icon rail shows only the agent itself. */
+body.sidebar-collapsed .nav-agent-control,
+body.sidebar-collapsed .nav-group-action {
+  display: none;
+}
+
 .nav-label {
   flex: 1 1 auto;
   min-width: 0;

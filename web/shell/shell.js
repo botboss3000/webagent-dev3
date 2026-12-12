@@ -6,6 +6,7 @@
 // ported back one at a time, so nothing mounts into #page-body by itself.
 
 import { icon } from '../components/icon/icon.js';
+import { loadAgentSidebar, syncAgentSidebar, agentRows, filterButton, wireAgentSidebar } from './agent-sidebar.js';
 import { agentColor, agentInitial } from '../components/agent-avatar/agent-avatar.js';
 import { installPullToRefresh, wireRefreshButton } from '../components/refresh/refresh.js';
 import { answerBack, consumeBack, installEscapeClose, pushBackHandler } from './history-back.js';
@@ -201,8 +202,9 @@ function groupChoices() {
 
 /* A group with `open` set is collapsible: its title is a button that shows or hides the items,
    starting from `open` until the viewer chooses (remembered in this browser). A group holding
-   the current page opens. The icon rail shows every item whatever the choice. */
-function navGroup(title, items, { open } = {}) {
+   the current page opens. The icon rail shows every item whatever the choice. An item may be a
+   prebuilt `node`; `action` is a button beside the title; `key` names the remembered choice. */
+function navGroup(title, items, { open, action, key = title } = {}) {
   const group = document.createElement('div');
   group.className = 'nav-group';
   if (open === undefined) {
@@ -210,13 +212,13 @@ function navGroup(title, items, { open } = {}) {
     heading.className = 'nav-group-title';
     heading.textContent = title;
     group.append(heading);
-    for (const item of items) group.append(navItem(item));
+    for (const item of items) group.append(item.node || navItem(item));
     return group;
   }
   const list = document.createElement('div');
   list.className = 'nav-group-items';
   list.id = 'nav-group-' + title.toLowerCase().replace(/[^a-z]+/g, '-');
-  for (const item of items) list.append(navItem(item));
+  for (const item of items) list.append(item.node || navItem(item));
   const heading = document.createElement('button');
   heading.type = 'button';
   heading.className = 'nav-group-title nav-group-toggle';
@@ -224,7 +226,7 @@ function navGroup(title, items, { open } = {}) {
   heading.innerHTML = `<span class="nav-group-name"></span>${icon('chevron', 12)}`;
   heading.querySelector('.nav-group-name').textContent = title;
   const current = items.some((item) => item.href === location.hash || location.hash.startsWith(item.href + '/'));
-  const choice = groupChoices()[title];
+  const choice = groupChoices()[key];
   const set = (value) => {
     group.classList.toggle('is-closed', !value);
     heading.setAttribute('aria-expanded', String(value));
@@ -233,9 +235,10 @@ function navGroup(title, items, { open } = {}) {
   heading.addEventListener('click', () => {
     const value = group.classList.contains('is-closed');
     set(value);
-    try { localStorage.setItem(GROUPS_KEY, JSON.stringify({ ...groupChoices(), [title]: value })); } catch { /* not remembered */ }
+    try { localStorage.setItem(GROUPS_KEY, JSON.stringify({ ...groupChoices(), [key]: value })); } catch { /* not remembered */ }
   });
-  group.append(heading, list);
+  if (action) group.classList.add('has-action');
+  group.append(heading, ...(action ? [action] : []), list);
   return group;
 }
 
@@ -274,15 +277,21 @@ function renderNav() {
     ]),
   );
 
-  const agentItems = state.agents.map((agent) => ({
-    iconName: 'bot',
+  syncAgentSidebar(state.agents);
+  const link = (agent) => navItem({
     avatar: agentInitial(agent.name),
     avatarColor: agent.avatarColor,
     label: agent.name,
     href: `#/agents/${encodeURIComponent(agent.id)}`,
-  }));
+  });
+  const asItem = (node) => ({ node, href: node.querySelector('.nav-item').dataset.href });
+  const rows = agentRows(state.agents, link);
+  const agentItems = rows.active.map(asItem);
   agentItems.push({ iconName: 'plus', label: 'New agent', href: '#/agents/new' });
-  host.append(navGroup('Agent Management', agentItems, { open: true }));
+  host.append(navGroup('Agent Management', agentItems, { open: true, action: filterButton() }));
+  if (rows.archived.length) {
+    host.append(navGroup(`Archived (${rows.archived.length})`, rows.archived.map(asItem), { open: false, key: 'Archived agents' }));
+  }
 
   host.append(navGroup('Wiki', [{ iconName: 'book', label: 'Wiki', href: '#/wiki' }]));
 
@@ -601,7 +610,11 @@ async function boot() {
     }
   });
 
-  document.getElementById('sidebar-nav')?.addEventListener('click', (event) => {
+  const sidebarNav = document.getElementById('sidebar-nav');
+  if (sidebarNav) {
+    wireAgentSidebar(sidebarNav, { redraw: renderNav, reload: () => loadAgentSidebar(state.agents, agentColor) });
+  }
+  sidebarNav?.addEventListener('click', (event) => {
     const item = event.target.closest('.nav-item');
     if (!item) return;
     // With the phone sidebar open, the link replaces the sidebar's back entry, so one back
@@ -663,6 +676,7 @@ async function boot() {
   state.me = await loadMe();
   installLayoutDebug(state.me?.user);
   state.agents = await loadAgents();
+  await loadAgentSidebar(state.agents, agentColor);
   // The chat column is part of the signed-in frame: mounting it here, after the gate, keeps a
   // signed-out visitor from making any protected roster request.
   const shellConfig = await loadChatShellConfig();

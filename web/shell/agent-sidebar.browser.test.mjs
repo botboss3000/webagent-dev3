@@ -1,0 +1,155 @@
+// The sidebar's agent rows: star, starred-only filter, keyboard reorder, new chat and the
+// archived group, each saved to /api/v3/user/agent-sidebar with the revision it read.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml' };
+const ACTIVE = [{ id: 'alpha', name: 'Alpha', status: 'active' }, { id: 'beta', name: 'Beta', status: 'active' }, { id: 'gamma', name: 'Gamma', status: 'active' }];
+const ARCHIVED = [{ id: 'old', name: 'Old One', status: 'archived' }];
+
+let saved;
+let puts;
+let sessions;
+const server = createServer(async (request, response) => {
+  const url = new URL(request.url, 'http://127.0.0.1');
+  const json = (status, body) => { response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); response.end(JSON.stringify(body)); };
+  const body = async () => { let text = ''; for await (const chunk of request) text += chunk; return JSON.parse(text || '{}'); };
+  if (url.pathname === '/api/v3/auth/setup-status') return json(200, { initialized: true });
+  if (url.pathname === '/api/v3/auth/me') return json(200, { is_admin: false, user_id: 'fixture', csrf_token: 'fixture' });
+  if (url.pathname === '/api/v3/models/agents') return json(200, { agents: url.searchParams.get('archived') === 'true' ? [...ACTIVE, ...ARCHIVED] : ACTIVE });
+  if (url.pathname === '/api/v3/user/agent-sidebar' && request.method === 'GET') return json(200, saved);
+  if (url.pathname === '/api/v3/user/agent-sidebar' && request.method === 'PUT') {
+    const next = await body();
+    puts.push({ ...next, csrf: request.headers['x-csrf-token'] });
+    if (next.expected_revision !== saved.revision) return json(409, { error: 'Agent sidebar changed; reload before saving' });
+    saved = { order: next.order, starred: next.starred, hide_unstarred: next.hide_unstarred, revision: saved.revision + 1, configured: true };
+    return json(200, saved);
+  }
+  if (url.pathname === '/api/v3/sessions' && request.method === 'POST') {
+    const next = await body();
+    sessions.push(next);
+    return json(200, { id: 'new-' + next.agent_id, agent_id: next.agent_id, title: 'New chat' });
+  }
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/config/')) return json(404, { error: 'not found' });
+  try {
+    const file = path.resolve(WEB, '..', '.' + url.pathname);
+    if (!file.startsWith(WEB + path.sep)) throw Error('outside');
+    response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
+    response.end(await readFile(file));
+  } catch {
+    response.writeHead(404);
+    response.end('missing');
+  }
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
+test.after(async () => { await browser.close(); await new Promise((resolve) => server.close(resolve)); });
+
+const names = (page) => page.$$eval('#nav-group-agent-management .nav-agent-row .nav-label', (nodes) => nodes.map((node) => node.textContent));
+const row = (page, id) => page.locator(`#sidebar-nav .nav-agent-row[data-agent-id="${id}"]`);
+
+for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: false }, { name: 'phone', width: 390, height: 844, touch: true }]) {
+  test(`agent rows star, filter, reorder and start chats (${viewport.name})`, async () => {
+    saved = { order: ['gamma', 'alpha'], starred: ['gamma'], hide_unstarred: false, revision: 4, configured: true };
+    puts = [];
+    sessions = [];
+    const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, hasTouch: viewport.touch, isMobile: viewport.touch });
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto(`http://127.0.0.1:${server.address().port}/web/index.html#/sessions`);
+    await page.waitForFunction(() => !document.body.classList.contains('is-booting'));
+    await page.waitForSelector('#sidebar-nav .nav-agent-row', { state: 'attached' });
+    if (viewport.touch) {
+      await page.click('#sidebar-button');
+      await page.waitForFunction(() => document.body.classList.contains('menu-open') && document.querySelector('#sidebar').getBoundingClientRect().x === 0);
+    }
+
+    // Saved order first; Beta, unknown to the saved order, joins the bottom starred.
+    assert.deepEqual(await names(page), ['Gamma', 'Alpha', 'Beta']);
+    assert.equal(await row(page, 'alpha').locator('.nav-agent-star').getAttribute('aria-pressed'), 'false');
+    assert.equal(await row(page, 'beta').locator('.nav-agent-star').getAttribute('aria-pressed'), 'true');
+    // Controls read left to right: handle, agent, new chat, star.
+    assert.deepEqual(await row(page, 'alpha').evaluate((node) => [...node.children].map((child) => child.classList[child.classList.length - 1])),
+      ['nav-agent-handle', 'nav-item', 'nav-agent-chat', 'nav-agent-star']);
+
+    // The archived agent sits in its own group, without handle or star.
+    assert.equal(await page.locator('#sidebar-nav .nav-group-name', { hasText: 'Archived (1)' }).count(), 1);
+    assert.equal(await row(page, 'old').locator('.nav-agent-control').count(), 0);
+
+    // Starring saves with the revision read, and a star click never navigates.
+    const before = await page.evaluate(() => location.hash);
+    await row(page, 'alpha').locator('.nav-agent-star').click();
+    await page.waitForFunction(() => document.querySelector('.nav-agent-row[data-agent-id="alpha"] .nav-agent-star').getAttribute('aria-pressed') === 'true');
+    await page.waitForFunction(() => window.fetch && true);
+    await expectPuts(page, 1);
+    assert.deepEqual(puts[0], { order: ['gamma', 'alpha', 'beta'], starred: ['gamma', 'alpha', 'beta'], hide_unstarred: false, expected_revision: 4, csrf: 'fixture' });
+    assert.equal(await page.evaluate(() => location.hash), before);
+
+    // Unstar Beta, then the filter hides it without reordering anything.
+    await row(page, 'beta').locator('.nav-agent-star').click();
+    await page.locator('#sidebar-nav .nav-agent-filter').click();
+    await expectPuts(page, 3);
+    assert.deepEqual(await names(page), ['Gamma', 'Alpha']);
+    assert.equal(puts[2].hide_unstarred, true);
+    assert.equal(puts[2].expected_revision, 6);
+    await page.locator('#sidebar-nav .nav-agent-filter').click();
+    await expectPuts(page, 4);
+    assert.deepEqual(await names(page), ['Gamma', 'Alpha', 'Beta']);
+
+    // The handle moves a row with the arrow keys and keeps focus.
+    await row(page, 'beta').locator('.nav-agent-handle').focus();
+    await page.keyboard.press('ArrowUp');
+    await expectPuts(page, 5);
+    assert.deepEqual(await names(page), ['Gamma', 'Beta', 'Alpha']);
+    assert.equal(await page.evaluate(() => document.activeElement?.closest('.nav-agent-row')?.dataset.agentId), 'beta');
+    assert.deepEqual(puts[4].order, ['gamma', 'beta', 'alpha']);
+
+    // The chat button starts a new session with that agent.
+    if (viewport.touch && !(await page.evaluate(() => document.body.classList.contains('menu-open')))) {
+      await page.click('#sidebar-button');
+    }
+    await row(page, 'gamma').locator('.nav-agent-chat').click();
+    await page.waitForFunction(() => true);
+    await expectSessions(page, 1);
+    assert.equal(sessions[0].agent_id, 'gamma');
+
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+}
+
+test('a stale save reloads the saved sidebar', async () => {
+  saved = { order: ['alpha', 'beta', 'gamma'], starred: ['alpha', 'beta', 'gamma'], hide_unstarred: false, revision: 1, configured: true };
+  puts = [];
+  sessions = [];
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(8000);
+  await page.goto(`http://127.0.0.1:${server.address().port}/web/index.html#/sessions`);
+  await page.waitForSelector('#sidebar-nav .nav-agent-row');
+  // Another tab saves first.
+  saved = { order: ['gamma', 'beta', 'alpha'], starred: ['gamma'], hide_unstarred: false, revision: 2, configured: true };
+  await row(page, 'alpha').locator('.nav-agent-star').click();
+  await expectPuts(page, 1);
+  await page.waitForFunction(() => [...document.querySelectorAll('#nav-group-agent-management .nav-agent-row .nav-label')].map((node) => node.textContent).join() === 'Gamma,Beta,Alpha');
+  assert.equal(await row(page, 'beta').locator('.nav-agent-star').getAttribute('aria-pressed'), 'false');
+  await page.close();
+});
+
+async function expectPuts(page, count) {
+  for (let tries = 0; tries < 80 && puts.length < count; tries += 1) await page.waitForTimeout(50);
+  assert.equal(puts.length, count, `expected ${count} sidebar saves`);
+}
+
+async function expectSessions(page, count) {
+  for (let tries = 0; tries < 80 && sessions.length < count; tries += 1) await page.waitForTimeout(50);
+  assert.equal(sessions.length, count, `expected ${count} new sessions`);
+}
