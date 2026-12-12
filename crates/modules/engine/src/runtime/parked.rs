@@ -80,7 +80,8 @@ impl<
                     call["call_id"].clone(),
                     json!({"status":"not_run","output":
                     "Requested but not run: the user sent a message while an earlier call in \
-                     this step waited for approval. Issue it again if it still applies."}),
+                     this step waited for approval. Unless the message stops or redirects \
+                     this work, issue it again in your next step."}),
                 ));
             }
         }

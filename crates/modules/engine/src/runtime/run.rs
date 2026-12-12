@@ -2172,7 +2172,8 @@ impl<
             for call in calls.iter().skip(idx) {
                 let result = json!({"status":"not_run","output":
                     "Requested but not run: the user sent a message before this call started. \
-                     Read the message, then issue the call again if it still applies."});
+                     Read the message; unless it stops or redirects this work, issue the \
+                     call again in your next step."});
                 run["pending"] = json!({"call_id":call["call_id"],"name":call["name"]});
                 Self::append_tool(&mut run, &result)?;
                 app.store
