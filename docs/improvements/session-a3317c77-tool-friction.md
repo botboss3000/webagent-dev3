@@ -93,4 +93,13 @@ Release lane: tool code (file_search in the codebase_admin ability); item 4 is d
 - **Category:** token cost
 - **Proposed fix:** regex `file_search` results in large files should show the enclosing function range for every hit (some hits had none), so one read suffices.
 
+## 12. `ui_design` skill loads as one 30 KB result
+
+- **Status:** open
+- **Category:** token cost, guidance
+- **Evidence:** `load_skill` `codebase_admin/selectable/ui_design` returned 30 727 bytes (31 643 with envelope; report r18) for a sidebar change that needed only the mobile/desktop, theming-token, live-update and browser-fixture rules.
+- **Proposed fix:** keep `ui_design` as a short core (one layout for phone and desktop, theme tokens, browser fixture, patch-don't-rebuild) and move the long sections (option lists and config pages, edge fades and scroll corners, haptics and tap highlight, borders and connected menus) into their own selectable skills listed from the core.
+- **Acceptance:** the core loads under 8 KB; each moved section is reachable by `list_skills` query (for example "option list", "haptics").
+- **Lane:** live guidance (skill files), no build.
+
 Back to [index](../index.md).
