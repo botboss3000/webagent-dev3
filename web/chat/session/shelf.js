@@ -113,9 +113,10 @@ export function slideAway(shelf, backdrop, after) {
  * starts on All agent sessions, its heading filters by agent, and New session lists the account's
  * agents; `startAgent(agentId, item)` opens the chosen one's session on that agent's surface.
  * Without it (the embed widget), the shelf lists `agentId`'s sessions and a session starts for
- * that agent directly.
+ * that agent directly. `container` (the corner chat's window panel) holds the shelf inside that
+ * window instead of over the whole page.
  */
-export function openShelf({ agentId, current, select, trigger, actions, request = api, agents = null, startAgent = null, agentMeta = null }) {
+export function openShelf({ agentId, current, select, trigger, actions, request = api, agents = null, startAgent = null, agentMeta = null, container = null }) {
   if (open) return;
   addShelfStyles();
   const supportsFilter = typeof agents === 'function';
@@ -142,6 +143,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   backdrop.className = 'chat-shelf-backdrop';
   const shelf = document.createElement('aside');
   shelf.className = 'chat-shelf';
+  if (container) { shelf.classList.add('is-contained'); backdrop.classList.add('is-contained'); }
   shelf.setAttribute('role', 'dialog');
   shelf.setAttribute('aria-label', supportsFilter ? 'All agent sessions' : 'Sessions');
 
@@ -189,7 +191,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   actionRow.className = 'chat-shelf-actions';
   if (actions) { actionRow.append(actions); shelf.append(actionRow); }
   shelf.append(list);
-  document.body.append(backdrop, shelf);
+  (container || document.body).append(backdrop, shelf);
   // A forced layout gives the closed position a frame to slide from; requestAnimationFrame
   // is not used because a hidden tab never runs it.
   shelf.getBoundingClientRect();

@@ -36,6 +36,12 @@
   transform: none;
 }
 
+/* Inside the corner chat's window (openShelf's container): it covers only that window. */
+.chat-shelf-backdrop.is-contained,
+.chat-shelf.is-contained { position: absolute; }
+
+.chat-shelf.is-contained { width: min(360px, 88%); }
+
 @media (prefers-reduced-motion: reduce) {
   .chat-shelf,
   .chat-shelf-backdrop { transition: none; }

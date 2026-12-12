@@ -428,6 +428,8 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
       agents: startAgent ? () => request('/models/agents') : null,
       startAgent,
       agentMeta: meta,
+      // The corner chat's window keeps its shelf inside the window, not over the page.
+      container: host.dataset.chatLockAgent ? host : null,
       select: (item) => { void host.openSession(item); },
     }));
   }, { signal });
