@@ -113,11 +113,38 @@ pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionL
         }
     }
     let mut list = allowed;
+    // The directory also names every session the caller owns. Those live in the caller's own
+    // records, so the plain session facts show which can still be listed; the rest (archived,
+    // deleted, silent, or gone) are skipped without opening each one. Rows other owners shared
+    // are checked in full.
+    let wanted_status = if archived { "archived" } else { "active" };
+    let own_listable: Option<std::collections::HashMap<String, bool>> =
+        app.store.session_facts().await.map(|facts| {
+            facts
+                .into_iter()
+                .map(|s| {
+                    let listable = s.status.as_deref() == Some(wanted_status)
+                        && !s.has(webagent_storage::revisions::FLAG_MODULE_SILENT);
+                    (s.id, listable)
+                })
+                .collect()
+        });
+    let mut listed: std::collections::HashSet<String> = list
+        .iter()
+        .filter_map(|row| row["id"].as_str().map(str::to_owned))
+        .collect();
     for entry in app.store.shared_sessions_for(actor).await? {
         let Some(sid) = entry["session_id"].as_str() else {
             continue;
         };
-        if list.iter().any(|row| row["id"] == sid) {
+        if listed.contains(sid) {
+            continue;
+        }
+        if entry["owner_id"] == actor
+            && own_listable
+                .as_ref()
+                .is_some_and(|own| !own.get(sid).copied().unwrap_or(false))
+        {
             continue;
         }
         let Ok(scoped) = crate::shared_chat::scope(app.clone(), sid).await else {
@@ -140,6 +167,7 @@ pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionL
         }
         summary["shared"] = json!(true);
         summary["owner_id"] = entry["owner_id"].clone();
+        listed.insert(sid.to_owned());
         list.push(summary);
     }
     list.sort_by(|a, b| {
@@ -1210,12 +1238,13 @@ mod session_list_page_tests {
     async fn session_list_pages_in_main_chat_pin_activity_order() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let mut ids = Vec::new();
-        for active in [100, 300, 200] {
+        // A saved record never lowers its activity time, so the order is checked by the
+        // rows' own times; the pin is what this test sets.
+        for pinned in [true, false, false] {
             let sid = crate::runtime_tests::conversation(&app).await;
             crate::runtime_tests::queued(&app, &sid).await;
             let mut doc = app.store.get(&key("session", &sid)).await.unwrap().unwrap();
-            doc["last_active_at"] = json!(active);
-            doc["pinned"] = json!(active == 100);
+            doc["pinned"] = json!(pinned);
             app.store.put(&key("session", &sid), &doc).await.unwrap();
             ids.push(sid);
         }
@@ -1241,18 +1270,23 @@ mod session_list_page_tests {
         let whole = page(None, None, None).await.unwrap().0;
         assert!(whole["next_offset"].is_null());
         let all = ids_of(&whole);
-        // The fixture's Main Chat leads, then the pin, then the newest activity.
-        let main_chats = whole["sessions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .take_while(|s| s["main_chat"] == true)
-            .count();
-        assert!(whole["sessions"].as_array().unwrap()[main_chats..]
-            .iter()
-            .all(|s| s["main_chat"] != true));
+        // Main Chat, then pins, then the newest activity, then the id.
+        let rank = |s: &Value| {
+            (
+                s["main_chat"] != true,
+                s["pinned"] != true,
+                -s["last_active_at"].as_i64().unwrap_or(0),
+                s["id"].as_str().unwrap_or("").to_owned(),
+            )
+        };
+        let rows = whole["sessions"].as_array().unwrap();
+        assert!(rows.windows(2).all(|pair| rank(&pair[0]) <= rank(&pair[1])));
         let mine: Vec<&String> = all.iter().filter(|id| ids.contains(id)).collect();
-        assert_eq!(mine, [&ids[0], &ids[1], &ids[2]]);
+        assert_eq!(mine.len(), 3);
+        assert_eq!(
+            mine[0], &ids[0],
+            "the pinned session leads the caller's sessions"
+        );
         assert!(whole["sessions"]
             .as_array()
             .unwrap()

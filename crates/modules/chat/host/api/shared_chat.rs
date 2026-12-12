@@ -1062,4 +1062,55 @@ mod tests {
             true
         );
     }
+    // The session list skips the caller's own archived sessions named in the shared directory
+    // without opening them, lists each session once, and still lists one another owner shared.
+    #[tokio::test]
+    async fn session_list_keeps_shared_rows_and_skips_own_hidden_ones() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let alice = active_user(&app, "list-alice").await;
+        let shared = crate::runtime_tests::conversation(&app).await;
+        crate::runtime_tests::queued(&app, &shared).await;
+        let archived = crate::runtime_tests::conversation(&app).await;
+        crate::runtime_tests::queued(&app, &archived).await;
+        let mut doc = app
+            .store
+            .get(&format!("session:{archived}"))
+            .await
+            .unwrap()
+            .unwrap();
+        doc["status"] = json!("archived");
+        app.store
+            .put(&format!("session:{archived}"), &doc)
+            .await
+            .unwrap();
+        app.store.shared_join(&shared, &alice).await.unwrap();
+        let router = crate::router(app.clone());
+        let list = |cookie: String, status: &'static str| {
+            let router = router.clone();
+            async move {
+                let url = format!("/api/v3/sessions?status={status}");
+                let response = router
+                    .oneshot(request("GET", &url, &cookie, Value::Null))
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                body(response).await["sessions"].as_array().unwrap().clone()
+            }
+        };
+        let count = |rows: &[Value], sid: &str| rows.iter().filter(|s| s["id"] == sid).count();
+        let admin = cookie(&app, "admin").await;
+        let active = list(admin.clone(), "active").await;
+        assert_eq!(count(&active, &shared), 1);
+        assert_eq!(count(&active, &archived), 0);
+        let archived_rows = list(admin, "archived").await;
+        assert_eq!(count(&archived_rows, &archived), 1);
+        assert_eq!(count(&archived_rows, &shared), 0);
+        let for_alice = list(cookie(&app, &alice).await, "active").await;
+        let row = for_alice
+            .iter()
+            .find(|s| s["id"] == shared.as_str())
+            .unwrap();
+        assert_eq!(row["shared"], true);
+        assert_eq!(row["owner_id"], "admin");
+    }
 }
