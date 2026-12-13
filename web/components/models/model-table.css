@@ -27,7 +27,9 @@
   margin-top: 0;
   height: 216px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  /* No containment: a wheel or swipe scrolls the list to its end, then carries on to the page,
+     and an empty or short list never holds the page still. */
+  overscroll-behavior: auto;
   scrollbar-gutter: stable;
   background: transparent;
   border: 0;
