@@ -1370,7 +1370,11 @@ def queued_patch_fit(source, patch, paths, before, after):
             try:
                 source_git(source, ["apply", "--check", "--whitespace=error", "-"], text.encode())
             except ValueError:
-                reasons[path] = "changed upstream in or next to the patched lines"
+                try:
+                    source_git(source, ["apply", "--check", "--reverse", "-"], text.encode())
+                    reasons[path] = "the refreshed file already contains this patch's change; drop this edit"
+                except ValueError:
+                    reasons[path] = "changed upstream in or next to the patched lines"
     if not reasons:
         try:
             source_git(source, ["apply", "--check", "--unidiff-zero", "--whitespace=error", "-"], patch.encode())
@@ -5238,6 +5242,18 @@ class Broker:
     def _has_unresolved_release(self, current=None):
         return bool(self._unresolved_releases(current))
 
+    # The publish refusal while an uncertain release holds the queue: names it and the reconcile calls that can work.
+    def _unresolved_release_error(self, current=None):
+        jobs = self._unresolved_releases(current)
+        if not jobs:
+            return None
+        job = jobs[0]
+        choices = "reconcile=adopt if its release is serving"
+        if job.get("operation") in HOT_OPERATIONS:
+            choices += ", or reconcile=mark_not_installed if its UI assets never went live"
+        return ValueError("Reconcile uncertain publication first: release job %s ended uncertain; call build_work "
+                          "action=reconcile job_id=%s with %s" % (job["job_id"], job["job_id"], choices))
+
     def _unresolved_releases(self, current=None):
         """Uncertain releases that hold the whole queue until reconciled (adopted, marked not installed or retried)."""
         completed = [job.get("finished_at", 0) for job in self.jobs.values()
@@ -7864,7 +7880,8 @@ class Broker:
             self.handle({**request,"name":"v3_build_work","arguments":{"action":"begin","task_id":target,"summary":summary,"mode":"isolated"}})
             item=self.work[key];item["broker_managed"]=True;self._save_work()
         replay=name in {"file_edit","file_write"}and receipt and rid in item.get("applies",{})
-        if (name in files or args.get("action")=="begin")and item["status"]!="open"and not replay:raise ValueError(failed_release_reopen(self.scheduler.store,item) if self.scheduler.failed_release(item) else "Broker work is closed; use broker_id=new for separate work")
+        # A closed task's preserved draft stays readable; only writes and begin need open work.
+        if (name in {"file_edit","file_write"} or args.get("action")=="begin")and item["status"]!="open"and not replay:raise ValueError(failed_release_reopen(self.scheduler.store,item) if self.scheduler.failed_release(item) else "Broker work is closed; use broker_id=new for separate work")
         if args.get("action")=="begin"and item.get("summary")!=(args.get("summary")or"Isolated source work"):
             raise ValueError("Broker work summary changed: other work is selected. To start separate work, send the same "
                              "begin with broker_id \"new\"; to continue the selected work, omit begin and edit it")

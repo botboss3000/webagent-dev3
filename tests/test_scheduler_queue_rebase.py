@@ -147,6 +147,16 @@ class QueueRebaseTests(unittest.TestCase):
             {"docs/shared.md":[0o775,digest]},{"docs/shared.md":[0o700,digest]})
         self.assertEqual((changed,reasons),([],{}))
 
+    def test_a_patch_already_in_the_refreshed_file_says_so(self):
+        source=Path(self.root/"fit-done");(source/"docs").mkdir(parents=True)
+        done=edited(SHARED,30,"waiter");(source/"docs/shared.md").write_text(done)
+        text=diff("docs/shared.md",SHARED,done)
+        sha=lambda s:fixtures.host.hashlib.sha256(s.encode()).hexdigest()
+        changed,reasons=fixtures.host.queued_patch_fit(source,text,["docs/shared.md"],
+            {"docs/shared.md":[0o644,sha(SHARED)]},{"docs/shared.md":[0o644,sha(done)]})
+        self.assertEqual(changed,["docs/shared.md"])
+        self.assertIn("already contains this patch's change",reasons["docs/shared.md"])
+
     def test_prepared_path_is_rebased_too(self):
         self.prepare();first=self.begin("rb-first-p");waiter=self.begin("rb-waiter-p")
         self.write(first,"docs/fresh.md","first\n");self.write(first,"README.md","released\n")

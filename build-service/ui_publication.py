@@ -153,7 +153,8 @@ class UIPublication:
             if job.get("operation")!="host_service_deploy":self.await_tested_peer(job)
             with self.capture(job):
                 with self.broker.lock:self.broker._batch_lease(job)
-                if self.broker._has_unresolved_release(job["job_id"]):raise ValueError("Reconcile uncertain publication first")
+                error=self.broker._unresolved_release_error(job["job_id"])
+                if error:raise error
                 live=self.broker._current_release_blob();base=self.validate(live)[0]
                 revision=self.broker.runner.current_asset_id();runtime=self.runtime()
             blob=self.broker._rebase_after_ui(job,blob,tested_runtime=tested_runtime,live_blob=live)
@@ -218,7 +219,8 @@ class UIPublication:
                     closing=guard;guard=None;held=False
                     self.release_locks(closing);continue
                 with self.broker.lock:self.broker._batch_lease(job)
-                if self.broker._has_unresolved_release(job["job_id"]):raise ValueError("Reconcile uncertain publication first")
+                error=self.broker._unresolved_release_error(job["job_id"])
+                if error:raise error
                 if not self.broker._sync_job(job,live,blob,job.get("changed_paths",())):
                     closing=guard;guard=None;held=False
                     self.release_locks(closing);return None

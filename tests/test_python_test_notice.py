@@ -78,6 +78,19 @@ class QueueBusyTests(unittest.TestCase):
         self.assertIn("job-main-1, job-ui-2", text)
         self.assertIn("action=wait", text)
 
+    def test_uncertain_publication_refusal_names_the_job_and_working_choices(self):
+        def broker(operation):
+            job = {"job_id": "job-u-1", "operation": operation}
+            return types.SimpleNamespace(_unresolved_releases=lambda current=None: [job])
+        text = str(SERVICE._unresolved_release_error(broker("build_deploy")))
+        self.assertIn("job-u-1", text)
+        self.assertIn("reconcile=adopt", text)
+        self.assertNotIn("mark_not_installed", text)
+        hot = next(iter(SERVICE.__init__.__globals__["HOT_OPERATIONS"]))
+        self.assertIn("mark_not_installed", str(SERVICE._unresolved_release_error(broker(hot))))
+        empty = types.SimpleNamespace(_unresolved_releases=lambda current=None: [])
+        self.assertIsNone(SERVICE._unresolved_release_error(empty))
+
 
 if __name__ == "__main__":
     unittest.main()
