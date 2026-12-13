@@ -146,7 +146,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 18. `build_work note` demands an explicit broker_id it says is "yours" (report r30)
 
-- **Status:** open
+- **Status:** done (install b6d2399c, job 0c761530): `note`, `notes` and `note_remove` default to the current work in `broker_arguments` (`build-service/host.py`); the posted note already carries the sender's session
 - **Category:** workflow friction
 - **Symptom:** a `note` call with `target_task_id` and `reason` was refused with "Bounded task ID required. note takes broker_id (yours), target_task_id (the blocking task) and reason"; a retry that still omitted `broker_id` waited for approval and failed the same way, so two calls were spent on one note.
 - **Fix:** default `broker_id` to the current work item for `note` (as `file_edit` and others do), or make the refusal say "send broker_id: <current task id>".
@@ -154,7 +154,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 19. A refused `reopen` spends its request_id, then the retry fails as stale (report r31)
 
-- **Status:** open
+- **Status:** done (install b6d2399c, job 0c761530): `release_refused_request` in `build-service/host.py` gives back the request_id of any broker call refused without changing tasks or jobs; a call that took effect keeps it spent
 - **Category:** workflow friction
 - **Symptom:** `reopen` with an unexpected `reason` argument was refused ("unexpected: reason; current expected_revision 5, expected_epoch 1"); the corrected retry with the same `request_id` returned "Broker request ID reused with changed operation; a refused or stale request ID is spent, so send the corrected call with a new request_id". The first refusal did not say the id was spent.
 - **Fix:** do not spend a `request_id` when the call is refused for an unsupported argument, or say so in that first refusal.
@@ -162,7 +162,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 20. `task_list_write` step statuses differ from the plan checklist's `pending` (report r32)
 
-- **Status:** open
+- **Status:** done (job 7f1ffb64): `task_list_write` accepts `pending` as a step status meaning open (`Status` alias in `crates/modules/chat/src/task_list.rs` and the tool enum)
 - **Category:** workflow friction, guidance gap
 - **Symptom:** a `task_list_write` with `"status":"pending"` (the value `set_execution_mode`'s plan checklist accepts) was refused: argument `steps[1].status` must be one of "open", "in_progress", "blocked", "done", "cancelled".
 - **Fix:** use one step-status enum for both, or name both in the refusal and in the `task_list_write` skill.
