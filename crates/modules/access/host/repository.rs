@@ -661,7 +661,6 @@ mod tests {
                     id: "team".into(),
                     revision: 0,
                     model_policy: None,
-                    allowed_models: vec!["gpt-6-luna".into()],
                     max_sessions: 4,
                     max_active_runs: 1,
                     daily_turns: None,

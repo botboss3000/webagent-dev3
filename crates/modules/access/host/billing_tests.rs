@@ -15,7 +15,6 @@ async fn add_plus(app: &App) {
             Tier {
                 id: "plus".into(),
                 revision: 0,
-                allowed_models: vec!["*".into()],
                 model_policy: None,
                 max_sessions: 100,
                 max_active_runs: 9,

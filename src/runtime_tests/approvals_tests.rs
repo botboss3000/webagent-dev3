@@ -798,7 +798,7 @@ async fn phase3_http_tier_tools_and_agent_disable_reject_stale_approval() {
             "PUT",
             "/api/v3/admin/access/tiers/free",
             json!({"expected_revision":1,"tier":{"id":"free","revision":1,
-            "allowed_models":[granted_model],"max_sessions":10,"max_active_runs":2}}),
+            "max_sessions":10,"max_active_runs":2}}),
         ))
         .await
         .unwrap();

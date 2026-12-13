@@ -1935,27 +1935,18 @@
       "revision": 31,
       "tiers": {
         "ability_tier_28666f10386c": {
-          "allowed_models": [
-            "*"
-          ],
           "id": "ability_tier_28666f10386c",
           "max_active_runs": 2,
           "max_sessions": 10,
           "revision": 2
         },
         "ability_tier_fc06947be560": {
-          "allowed_models": [
-            "*"
-          ],
           "id": "ability_tier_fc06947be560",
           "max_active_runs": 2,
           "max_sessions": 10,
           "revision": 2
         },
         "automation_acceptance_20261012": {
-          "allowed_models": [
-            "*"
-          ],
           "id": "automation_acceptance_20261012",
           "max_active_runs": 200,
           "max_sessions": 10000,
@@ -1963,16 +1954,12 @@
           "revision": 1
         },
         "free": {
-          "allowed_models": [],
           "id": "free",
           "max_active_runs": 2,
           "max_sessions": 10,
           "revision": 1
         },
         "code_index_accept_20261009": {
-          "allowed_models": [
-            "*"
-          ],
           "id": "code_index_accept_20261009",
           "max_active_runs": 200,
           "max_sessions": 10000,
@@ -1980,27 +1967,18 @@
           "revision": 1
         },
         "core_api_63f7c38b1686": {
-          "allowed_models": [
-            "*"
-          ],
           "id": "core_api_63f7c38b1686",
           "max_active_runs": 2,
           "max_sessions": 10,
           "revision": 1
         },
         "core_api_e12c46dfbc1f": {
-          "allowed_models": [
-            "*"
-          ],
           "id": "core_api_e12c46dfbc1f",
           "max_active_runs": 2,
           "max_sessions": 50,
           "revision": 7
         },
         "decision_probe_4f76367add": {
-          "allowed_models": [
-            "*"
-          ],
           "id": "decision_probe_4f76367add",
           "max_active_runs": 1,
           "max_sessions": 2,
@@ -2008,9 +1986,6 @@
           "revision": 2
         },
         "decision_probe_b9e2314301": {
-          "allowed_models": [
-            "*"
-          ],
           "id": "decision_probe_b9e2314301",
           "max_active_runs": 1,
           "max_sessions": 2,
@@ -2018,9 +1993,6 @@
           "revision": 2
         },
         "administrator": {
-          "allowed_models": [
-            "*"
-          ],
           "id": "administrator",
           "max_active_runs": 200,
           "max_sessions": 10000,
@@ -2028,9 +2000,6 @@
           "revision": 9
         },
         "optimization_acceptance_20261011": {
-          "allowed_models": [
-            "*"
-          ],
           "id": "optimization_acceptance_20261011",
           "max_active_runs": 4,
           "max_sessions": 20,
@@ -2038,9 +2007,6 @@
           "revision": 3
         },
         "shared_provider_41d53f013c22": {
-          "allowed_models": [
-            "gpt-6-luna"
-          ],
           "id": "shared_provider_41d53f013c22",
           "max_active_runs": 2,
           "max_sessions": 10,

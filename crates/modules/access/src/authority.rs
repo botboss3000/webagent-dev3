@@ -168,7 +168,7 @@ impl LiveAccess {
     /// Whether a run on this agent may use `model` through a connection `model_owner` owns.
     /// The agent's owner pays, so the owner's tier decides for every caller: the owner's own
     /// connected models need only the tier's own-model permission, any other (catalog) model
-    /// must be in the tier's allowed models.
+    /// only the owner's "catalog models allowed" switch: tiers do not limit catalog models.
     pub fn model_allowed(&self, model: &str, model_owner: &str) -> bool {
         self.admitted() && self.owner_tier_allows_model(model, model_owner)
     }
@@ -196,7 +196,8 @@ impl LiveAccess {
                 tier.allows_own_models()
             } else {
                 // A catalog model also needs the owner's "catalog models allowed" switch.
-                self.owner_catalog_models && tier.allows_model(model)
+                let _ = model;
+                self.owner_catalog_models
             }
         })
     }

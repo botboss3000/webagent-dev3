@@ -16,7 +16,6 @@ pub(crate) async fn add_tier(app: &App, id: &str) {
             Tier {
                 id: id.into(),
                 revision: 0,
-                allowed_models: vec!["*".into()],
                 model_policy: None,
                 max_sessions: 100,
                 max_active_runs: 25,
@@ -435,17 +434,6 @@ async fn an_agent_browser_of_a_plus_account_stays_read_only() {
     assert_eq!(browser("PUT", uri).await, StatusCode::FORBIDDEN);
 }
 
-/// Free allows only `model-one` of the fixture catalog (both entries the administrator's).
-async fn free_allows_model_one(app: &App) {
-    let mut free = app.store.entitlement_tier("free").await.unwrap().unwrap();
-    let expected = free.revision;
-    free.allowed_models = vec!["model-one".into()];
-    app.store
-        .save_entitlement_tier(free, expected)
-        .await
-        .unwrap();
-}
-
 /// The agent's Models page as `token` sees it.
 async fn models_page(app: &App, token: &str, agent: &str) -> (StatusCode, Value) {
     call(
@@ -482,11 +470,10 @@ async fn choose_model(
 }
 
 #[tokio::test]
-async fn the_owners_tier_decides_which_models_run_on_its_agent_for_every_caller() {
+async fn every_tier_runs_every_catalog_model_on_its_agents_for_every_caller() {
     let (_root, app) = fixture().await;
     crate::runtime_tests::selection_fixture(&app).await;
     add_tier(&app, "plus").await;
-    free_allows_model_one(&app).await;
     let plus_owner = member(&app, "plus-owner", "plus").await;
     let free_owner = member(&app, "free-owner", "free").await;
     let plus_agent = owned_agent(&app, &plus_owner).await;
@@ -506,20 +493,20 @@ async fn the_owners_tier_decides_which_models_run_on_its_agent_for_every_caller(
         .await
         .unwrap();
     assert!(live.model_allowed("model-two", "admin"));
-    // A Plus caller on a Free owner's agent gets only what Free allows from the catalog ...
+    // A Plus caller on a Free owner's agent also gets every catalog model: tiers list none ...
     let live = app
         .store
         .live_access(&plus_caller, &free_agent)
         .await
         .unwrap();
     assert!(live.model_allowed("model-one", "admin"));
-    assert!(!live.model_allowed("model-two", "admin"));
-    // ... and any model the owner connected itself, but not someone else's.
+    assert!(live.model_allowed("model-two", "admin"));
+    // ... and any model the owner connected itself. Another account's models are refused
+    // where an agent's models are chosen (see the next test), not by tier.
     assert!(live.model_allowed("any-own-model", &free_owner));
-    assert!(!live.model_allowed("any-own-model", &plus_caller));
 
-    // A downgrade from the administrator's sign-in stops the catalog model for every caller
-    // at the next check; an upgrade brings it back. The owner's epoch moves each time.
+    // A downgrade from the administrator's sign-in moves the owner's epoch but keeps every
+    // catalog model; an upgrade keeps them too.
     let admin = sign_in_as(&app, "admin").await;
     let before = epoch(&app, &plus_owner).await;
     assert_eq!(
@@ -532,7 +519,7 @@ async fn the_owners_tier_decides_which_models_run_on_its_agent_for_every_caller(
         .live_access(&free_caller, &plus_agent)
         .await
         .unwrap();
-    assert!(!live.model_allowed("model-two", "admin"));
+    assert!(live.model_allowed("model-two", "admin"));
     assert!(live.model_allowed("model-one", "admin"));
     assert_eq!(
         put_tier(&app, &admin, &plus_owner, "plus", None).await,
@@ -553,7 +540,6 @@ async fn an_owner_cannot_choose_another_accounts_models_and_nobody_else_can_edit
     let (_root, app) = fixture().await;
     crate::runtime_tests::selection_fixture(&app).await;
     add_tier(&app, "plus").await;
-    free_allows_model_one(&app).await;
     let plus_owner = member(&app, "plus-owner", "plus").await;
     let free_owner = member(&app, "free-owner", "free").await;
     let plus_agent = owned_agent(&app, &plus_owner).await;

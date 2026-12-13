@@ -1940,7 +1940,6 @@ mod tests {
                 crate::access::Tier {
                     id: "plus".into(),
                     revision: 0,
-                    allowed_models: vec!["*".into()],
                     model_policy: None,
                     max_sessions: 100,
                     max_active_runs: 25,
@@ -2629,7 +2628,6 @@ mod tests {
                 crate::access::Tier {
                     id: "plus".into(),
                     revision: 0,
-                    allowed_models: vec!["*".into()],
                     model_policy: None,
                     max_sessions: 100,
                     max_active_runs: 25,

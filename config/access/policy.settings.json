@@ -985,7 +985,6 @@
     "/pages/**": "Which account levels may open each app page; a security setting changed only on its access page or by a reviewed source edit.",
     "/revision": "Internal revision counter.",
     "/tier_order": "Account level order; changed with the account levels themselves.",
-    "/tiers/*/allowed_models/**": "Ability, tool and model grants act as ceilings (Q8); handled in a later step.",
     "/tiers/*/id": "Internal tier identity.",
     "/tiers/*/model_policy/**": "Ability, tool and model grants act as ceilings (Q8); handled in a later step.",
     "/tiers/*/revision": "Internal tier identity.",

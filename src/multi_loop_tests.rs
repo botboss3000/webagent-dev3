@@ -416,14 +416,6 @@ fn checkout_with_ceiling(root: &FsPath, ceiling: usize, reserved: u32) -> PathBu
     let path = code.join("config/access/policy.json");
     let mut policy: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     policy["run_limits"]["reserved_admin_runs"] = json!(reserved);
-    // Every tier may use the server-scripted test model (as `tools/capacity-test.py` allows).
-    if let Some(tiers) = policy["tiers"].as_object_mut() {
-        for tier in tiers.values_mut() {
-            if let Some(models) = tier["allowed_models"].as_array_mut() {
-                models.push(json!("loadtest-echo"));
-            }
-        }
-    }
     std::fs::write(&path, serde_json::to_vec_pretty(&policy).unwrap()).unwrap();
     code
 }

@@ -125,7 +125,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                 let entry = catalog
                     .entries
                     .get(id)
-                    .filter(|e| e.owner_id == user && tier.allows_byo_model(&e.upstream_model))
+                    .filter(|e| e.owner_id == user && tier.allows_own_models())
                     .ok_or_else(|| anyhow::anyhow!("BYO source unavailable"))?;
                 let connection = catalog
                     .connections
@@ -175,10 +175,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             }
         }
         let catalog = self.model_catalog_of(user).await?;
-        let can_byo = tier
-            .model_policy
-            .as_ref()
-            .map_or(!tier.allowed_models.is_empty(), |p| p.allow_byo);
+        let can_byo = tier.allows_own_models();
         let mut byo = Vec::new();
         if can_byo {
             for entry in catalog.entries.values().filter(|e| e.owner_id == user) {
@@ -187,10 +184,8 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                     .get(&entry.connection_id)
                     .filter(|c| c.owner_id == user && !c.revoked)
                 {
-                    if tier.allows_byo_model(&entry.upstream_model) {
-                        byo.push(json!({"id":byo_id(&entry.id),"origin":"byo","display_name":entry.display_name,
-                            "upstream_model":entry.upstream_model,"transport":connection.transport,"capabilities":entry.capabilities}));
-                    }
+                    byo.push(json!({"id":byo_id(&entry.id),"origin":"byo","display_name":entry.display_name,
+                        "upstream_model":entry.upstream_model,"transport":connection.transport,"capabilities":entry.capabilities}));
                 }
             }
         }

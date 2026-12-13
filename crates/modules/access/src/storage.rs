@@ -229,7 +229,7 @@ mod integration_tests {
             };
             let repo = f.repo();
             repo.init_access_policy(None).unwrap();
-            let basic = json!({"id":"free","revision":1,"allowed_models":["*"],"max_sessions":10,"max_active_runs":10});
+            let basic = json!({"id":"free","revision":1,"max_sessions":10,"max_active_runs":10});
             let mut operator = basic.clone();
             operator["id"] = json!("administrator");
             repo.write_access_policy(&json!({"schema_version":1,"registration":"open","revision":1,"tiers":{"free":basic,"administrator":operator},"extension":{"preserve":true}})).unwrap();

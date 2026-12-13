@@ -2286,7 +2286,6 @@ mod tests {
         let mut policy = store.read_access_policy().unwrap();
         let mut plus_tier = policy["tiers"]["free"].clone();
         plus_tier["id"] = json!("plus");
-        plus_tier["allowed_models"] = json!(["*"]);
         plus_tier["max_active_runs"] = json!(9);
         plus_tier["owner_limits"] = plus;
         policy["tiers"]["plus"] = plus_tier;

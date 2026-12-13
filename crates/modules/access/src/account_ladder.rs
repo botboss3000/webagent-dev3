@@ -112,15 +112,6 @@ pub fn effective(policy: &Value, id: &str) -> Result<Tier> {
     for upper in &ids[..index] {
         let tier: Tier = serde_json::from_value(policy["tiers"][upper].clone())?;
         tier.validate()?;
-        if !tier.allowed_models.iter().any(|m| m == "*") {
-            if result.allowed_models.iter().any(|m| m == "*") {
-                result.allowed_models = tier.allowed_models.clone();
-            } else {
-                result
-                    .allowed_models
-                    .retain(|m| tier.allowed_models.contains(m));
-            }
-        }
         result.max_sessions = result.max_sessions.min(tier.max_sessions);
         result.max_active_runs = result.max_active_runs.min(tier.max_active_runs);
         // An upper level's daily limit caps every level below it (absent: no limit).
@@ -146,7 +137,7 @@ mod tests {
     use serde_json::json;
     #[test]
     fn byo_limits_of_an_upper_account_level_cap_lower_levels() {
-        let parent = json!({"id":"administrator","revision":1,"allowed_models":["*"],"max_sessions":8,"max_active_runs":2,
+        let parent = json!({"id":"administrator","revision":1,"max_sessions":8,"max_active_runs":2,
             "model_policy":{"allow_byo":false,"max_byo_entries":2}});
         let mut child = parent.clone();
         child["id"] = json!("free");
@@ -162,7 +153,7 @@ mod tests {
     }
     #[test]
     fn a_tier_inherits_the_grants_of_every_tier_ranked_below_it() {
-        let tier = |id: &str| json!({"id":id,"revision":1,"allowed_models":["*"],"max_sessions":8,"max_active_runs":2});
+        let tier = |id: &str| json!({"id":id,"revision":1,"max_sessions":8,"max_active_runs":2});
         let mut policy = json!({"tiers":{"administrator":tier("administrator"),"plus":tier("plus"),
             "free":tier("free"),"anonymous":tier("anonymous")},
             "tier_order":["administrator","plus","free","anonymous"]});
@@ -183,7 +174,7 @@ mod tests {
         policy["tier_order"] = json!(["free", "administrator", "plus", "anonymous"]);
         assert!(inherited(&policy, "plus").is_empty());
     }
-    /// The shipped policy ranks Plus between Administrator and Free, with every catalog model.
+    /// The shipped policy ranks Plus between Administrator and Free.
     #[test]
     fn the_shipped_policy_ranks_plus_above_free() {
         let path = concat!(
@@ -198,7 +189,6 @@ mod tests {
         );
         assert_eq!(policy["tier_names"]["plus"], "Plus");
         let plus = effective(&policy, "plus").unwrap();
-        assert!(plus.allows_model("any-catalog-model"));
         // Provisional values that fit the server's 10 runs at once (spec 8.2).
         assert_eq!(plus.max_active_runs, 9);
         assert_eq!(plus.owner_limits.runs_at_once, Some(9));
@@ -208,7 +198,7 @@ mod tests {
     }
     #[test]
     fn paid_grants_are_only_tiers_between_free_and_administrator() {
-        let tier = |id: &str| json!({"id":id,"revision":1,"allowed_models":["*"],"max_sessions":8,"max_active_runs":2});
+        let tier = |id: &str| json!({"id":id,"revision":1,"max_sessions":8,"max_active_runs":2});
         let policy = json!({"tiers":{"administrator":tier("administrator"),"plus":tier("plus"),
             "free":tier("free"),"anonymous":tier("anonymous")},
             "tier_order":["administrator","plus","free","anonymous"]});
@@ -225,7 +215,7 @@ mod tests {
     }
     #[test]
     fn only_a_tier_between_free_and_administrator_ends_and_only_later() {
-        let tier = |id: &str| json!({"id":id,"revision":1,"allowed_models":["*"],"max_sessions":8,"max_active_runs":2});
+        let tier = |id: &str| json!({"id":id,"revision":1,"max_sessions":8,"max_active_runs":2});
         let policy = json!({"tiers":{"administrator":tier("administrator"),"plus":tier("plus"),
             "free":tier("free"),"anonymous":tier("anonymous")},
             "tier_order":["administrator","plus","free","anonymous"]});
@@ -246,16 +236,14 @@ mod tests {
         }
     }
     #[test]
-    fn upper_account_ceiling_limits_models_and_quotas() {
-        let tier = json!({"id":"administrator","revision":1,"allowed_models":["model_a"],"max_sessions":8,"max_active_runs":2});
+    fn upper_account_ceiling_limits_quotas() {
+        let tier = json!({"id":"administrator","revision":1,"max_sessions":8,"max_active_runs":2});
         let mut base = tier.clone();
         base["id"] = json!("free");
-        base["allowed_models"] = json!(["*"]);
         base["max_sessions"] = json!(100);
         let policy = json!({"tiers":{"administrator":tier,"free":base},"tier_order":["administrator","free"]});
         let resolved = effective(&policy, "free").unwrap();
         assert_eq!(resolved.max_sessions, 8);
-        assert_eq!(resolved.allowed_models, vec!["model_a"]);
         let mut invalid = policy;
         invalid["tier_order"] = json!(["free", "administrator"]);
         assert!(effective(&invalid, "free").is_err());

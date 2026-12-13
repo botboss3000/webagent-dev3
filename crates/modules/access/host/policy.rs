@@ -301,7 +301,7 @@ mod tests {
         assert!(active.model_allowed("gpt-6-luna", "admin"));
         assert_ne!(pending.revision, active.revision);
         let mut tier = store.entitlement_tier("free").await.unwrap().unwrap();
-        tier.allowed_models.push("gpt-6-luna".into());
+        tier.max_sessions += 1;
         store.save_entitlement_tier(tier, 1).await.unwrap();
         let granted = store.live_access(id, "shared_default").await.unwrap();
         assert!(granted.model_allowed("gpt-6-luna", "admin"));

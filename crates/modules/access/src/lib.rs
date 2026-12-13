@@ -172,7 +172,6 @@ pub fn tool_tier_allowed(name: &str, owner_tiers: &[String]) -> bool {
 pub struct Tier {
     pub id: String,
     pub revision: u64,
-    pub allowed_models: Vec<String>,
     #[serde(default)]
     pub model_policy: Option<ModelPolicy>,
     pub max_sessions: u32,
@@ -317,7 +316,6 @@ impl Tier {
         }
         if !valid_id(&self.id)
             || self.revision == 0
-            || self.allowed_models.len() > 64
             || self.max_sessions > 10_000
             || self.max_active_runs > 200
             || self
@@ -327,21 +325,7 @@ impl Tier {
         {
             bail!("Invalid entitlement tier");
         }
-        if self
-            .allowed_models
-            .iter()
-            .any(|model| model != "*" && !valid_model(model))
-        {
-            bail!("Invalid entitlement grant");
-        }
         Ok(())
-    }
-    /// Legacy/BYO lane only. Platform access must use stable published identity.
-    pub fn allows_byo_model(&self, model: &str) -> bool {
-        self.model_policy
-            .as_ref()
-            .is_none_or(|policy| policy.allow_byo)
-            && self.allows_model(model)
     }
     /// Whether an owner on this tier may run models through connections they added themselves
     /// (no limit on which; the number of entries keeps `max_byo_entries`' hard cap).
@@ -358,11 +342,6 @@ impl Tier {
         self.model_policy
             .as_ref()
             .is_none_or(|policy| policy.allow_byo && next <= policy.max_byo_entries as usize)
-    }
-    pub fn allows_model(&self, model: &str) -> bool {
-        self.allowed_models
-            .iter()
-            .any(|item| item == "*" || item == model)
     }
 }
 fn valid_model(value: &str) -> bool {
@@ -760,19 +739,18 @@ mod tests {
             id: "free".into(),
             revision: 1,
             model_policy: None,
-            allowed_models: vec!["*".into()],
             max_sessions: 10,
             max_active_runs: 2,
             daily_turns: None,
             owner_limits: Default::default(),
         };
-        assert!(tier.allows_byo_model("deepseek-chat"));
+        assert!(tier.allows_own_models());
         assert!(tier.allows_byo_growth(0, 1));
         tier.model_policy = Some(ModelPolicy {
             allow_byo: false,
             max_byo_entries: 0,
         });
-        assert!(!tier.allows_byo_model("deepseek-chat"));
+        assert!(!tier.allows_own_models());
         assert!(!tier.allows_byo_growth(0, 1));
         assert!(tier.allows_byo_growth(3, 3));
         assert!(tier.allows_byo_growth(3, 2));
@@ -782,9 +760,6 @@ mod tests {
         assert!(tier.allows_byo_growth(1, 2));
         assert!(!tier.allows_byo_growth(2, 3));
         assert!(!tier.allows_byo_growth(3, 4));
-        tier.allowed_models = vec!["deepseek-chat".into()];
-        assert!(!tier.allows_byo_model("other"));
-        assert!(tier.allows_byo_model("deepseek-chat"));
     }
     #[test]
     fn tier_is_explicit_and_bounded() {
@@ -792,14 +767,16 @@ mod tests {
             id: "free".into(),
             revision: 1,
             model_policy: None,
-            allowed_models: vec!["gpt-6-luna".into()],
             max_sessions: 10,
             max_active_runs: 2,
             daily_turns: None,
             owner_limits: Default::default(),
         };
         tier.validate().unwrap();
-        assert!(!tier.allows_model("other"));
+        // Tiers no longer list models: every tier may use every catalog model.
+        let mut listed = serde_json::to_value(&tier).unwrap();
+        listed["allowed_models"] = json!(["gpt-6-luna"]);
+        assert!(serde_json::from_value::<Tier>(listed).is_err());
         tier.max_active_runs = 201;
         assert!(tier.validate().is_err());
         tier.max_active_runs = 2;
@@ -814,7 +791,7 @@ mod tests {
     }
     #[test]
     fn tiers_hold_no_tool_or_ability_grants() {
-        let tier = json!({"id":"free","revision":1,"allowed_models":["*"],
+        let tier = json!({"id":"free","revision":1,
             "tools":{"*":"auto"},"max_sessions":10,"max_active_runs":2});
         assert!(serde_json::from_value::<Tier>(tier).is_err());
         // Without installed manifests no ability is granted and tools add no limit.
