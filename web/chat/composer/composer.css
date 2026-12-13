@@ -236,3 +236,24 @@
 .composer-zone-row[data-wrap="scroll"] { overflow-x: auto; scrollbar-width: none; pointer-events: auto; }
 .composer-zone-row[data-align="center"] { justify-content: center; }
 .composer-zone-row[data-align="end"] { justify-content: flex-end; }
+
+/* A button showing a word instead of its icon (controls.<id>.content "text"): as wide as the word. */
+.composer-btn.composer-btn-text {
+  width: auto;
+  padding: 0 14px;
+  font-weight: 600;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+/* The line above the bar (chat-footer.json divider): a zero-height box whose top border draws. */
+.composer-divider {
+  height: 0;
+  flex: none;
+}
+
+/* field_style underline: a line under the field in the text colour. */
+.composer-input[data-field-style="underline"] {
+  border-bottom: 1.5px solid currentColor;
+  border-radius: 0;
+}

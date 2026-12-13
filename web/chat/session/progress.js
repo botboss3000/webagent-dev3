@@ -9,6 +9,7 @@ import { idlePaused } from '../core/idle-pause.js';
 import { isLive } from '../controls/session-dropdown/row.js';
 import { paintSurface } from '../../components/appearance/appearance.js';
 import { agentStylesOf, loadChatConfig } from '../../components/chat-config/chat-config.js';
+import { fontStack } from '../../components/appearance/fonts.js';
 
 // Run states as the activity view names them (the old panel's paintActivity mapping).
 const STATE = { completed: 'completed', failed: 'failed', stopped: 'cancelled', waiting_gate: 'finalizing' };
@@ -21,8 +22,15 @@ function paintChips(surface, band) {
   const agent = mount?.dataset.chatAgent || 'shared_default';
   void loadChatConfig('chat-footer.json', { agent, profile }).then((config) => {
     const spec = config?.chips?.surface;
-    if (!spec || !band.isConnected) return;
-    const paint = (button) => void paintSurface(button, spec, agentStylesOf(config));
+    const font = fontStack(config?.chips?.font);
+    const weight = Number(config?.chips?.weight);
+    if ((!spec && !font && !weight) || !band.isConnected) return;
+    // chips.font and chips.weight set the chips' type; chips.surface their paint.
+    const paint = (button) => {
+      if (spec) void paintSurface(button, spec, agentStylesOf(config));
+      if (font) button.style.fontFamily = font;
+      if (weight >= 100 && weight <= 900) button.style.fontWeight = String(Math.round(weight / 100) * 100);
+    };
     band.querySelectorAll('button').forEach(paint);
     new MutationObserver((changes) => {
       for (const change of changes) {

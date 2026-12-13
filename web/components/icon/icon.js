@@ -56,6 +56,10 @@ const PATHS = {
   // and the lucide microphone.
   square: '<rect x="5" y="5" width="14" height="14" rx="3"/>',
   send: '<path d="M7 5.7v12.6a1.2 1.2 0 0 0 1.8 1l10.3-6.3a1.2 1.2 0 0 0 0-2L8.8 4.7A1.2 1.2 0 0 0 7 5.7z"/>',
+  // Optional composer glyphs (chat-footer.json controls.send.icon / controls.stop.icon): the demos'
+  // paper plane for send, an outlined octagon for stop.
+  plane: '<path d="M4 12l16-8-6 16-2.5-6.5z"/>',
+  octagon: '<path d="M8.3 3h7.4L21 8.3v7.4L15.7 21H8.3L3 15.7V8.3z"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>',
 };
 

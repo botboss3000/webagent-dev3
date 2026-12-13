@@ -7,6 +7,7 @@ import { paintSurface as paintWithStyles } from '../../components/appearance/app
 import { agentStylesOf, loadChatConfig } from '../../components/chat-config/chat-config.js';
 import { applyControlBoxes, boxHeight } from '../../components/control-box/control-box.js';
 import { createControl } from '../controls/registry.js';
+import { fontStack } from '../../components/appearance/fonts.js';
 
 // The layout used when chat-footer.json cannot be read, so the composer never disappears:
 // the field beside its buttons when idle, the field above them in the primary layout.
@@ -100,10 +101,30 @@ function zoneIds(zones) {
 const paintSurface = (element, surface, profile) => paintWithStyles(element, surface, agentStylesOf(profile));
 
 /* Mounts one control with the settings config gives it. A control switched off in config
-   is not rendered, so a slot can be retired without editing the rows. */
+   is not rendered, so a slot can be retired without editing the rows. A button whose settings
+   say content "text" shows that word instead of its icon (up to 24 characters). */
 async function control(id, settings = {}) {
-  return createControl(id, settings);
+  const element = await createControl(id, settings);
+  const word = typeof settings.text === 'string' ? settings.text.trim().slice(0, 24) : '';
+  if (element && settings.content === 'text' && word && element.matches('button')) {
+    element.textContent = word;
+    element.classList.add('composer-btn-text');
+  }
+  return element;
 }
+
+// buttons.style (chat-footer.json): one look for every footer button without its own surface.
+const BUTTON_STYLES = {
+  plain: () => ({ style: 'plain', fill: null, border: null, elevation: 0, ink: 'inherit' }),
+  chip: () => CONTROL_DEFAULT,
+  outline: (buttons) => ({ style: 'plain', fill: null, border: 'line', elevation: 0, ink: 'inherit', radius_px: buttons.radius_px ?? 'pill' }),
+  solid: (buttons) => ({ style: 'flat', fill: 'accent', ink: 'auto', elevation: 0, radius_px: buttons.radius_px ?? 'pill' }),
+};
+
+// Bar shapes (chat-footer.json bar_shape): pill is the coded default. box rounds to radius_px (14 by
+// default); docked sits flush to the card with square corners; line drops the box entirely.
+const SHAPES = ['pill', 'box', 'docked', 'line'];
+const LINE_BAR = { style: 'plain', fill: null, backdrop: null, highlight: null, border: null, elevation: 0 };
 
 /* The value for this device: the coarse key on a finger, the plain key otherwise. A missing
    coarse value falls back to the token, never to the configured fine number, so a phone can
@@ -140,7 +161,15 @@ function pxBox(value) {
    an absent radius is half the height, and absent padding means no padding at all. */
 async function applySurface(surface, profile) {
   // A config that names no surface gets the coded default: transparent, theme text colour.
-  const spec = { ...BAR_DEFAULT, ...(profile?.surface || {}) };
+  const shape = SHAPES.includes(profile?.bar_shape) ? profile.bar_shape : 'pill';
+  const own = profile?.surface || {};
+  const spec = { ...BAR_DEFAULT, ...own, ...(shape === 'line' ? LINE_BAR : {}) };
+  if (shape === 'docked' || shape === 'line') {
+    spec.radius_px = own.radius_px ?? 0;
+    spec.margin_px = own.margin_px ?? 0;
+  }
+  if (shape === 'box') spec.radius_px = own.radius_px ?? 14;
+  surface.dataset.shape = shape;
   const controls = [...surface.querySelectorAll('.composer-btn, .composer-input')];
   // A control's height counts the space around it, so the bar colour shows around each one.
   const tallest = controls.reduce((max, el) => Math.max(max, boxHeight(el)), 0);
@@ -162,12 +191,44 @@ async function applySurface(surface, profile) {
   void paintSurface(surface, spec, profile);
   // Every rendered control is painted: its own surface block, else the transparent default.
   // The zones' controls too: they are painted like the bar's.
+  // A control's own surface wins, then buttons.style, then the coded default.
+  const shared = BUTTON_STYLES[profile?.buttons?.style]?.(profile.buttons);
   for (const painted of (surface.closest('.composer-zones') || surface).querySelectorAll('.composer-btn, .composer-input')) {
     const id = painted.classList.contains('composer-input')
       ? 'input'
-      : [...painted.classList].find((name) => name.startsWith('composer-btn-'))?.slice('composer-btn-'.length);
-    void paintSurface(painted, profile?.controls?.[id]?.surface || (id === 'input' ? INPUT_DEFAULT : CONTROL_DEFAULT), profile);
+      : painted.dataset.composerControl || [...painted.classList].find((name) => name.startsWith('composer-btn-'))?.slice('composer-btn-'.length);
+    void paintSurface(painted, profile?.controls?.[id]?.surface || (id === 'input' ? INPUT_DEFAULT : shared || CONTROL_DEFAULT), profile);
   }
+  applyField(surface, profile);
+  applyDivider(surface, profile);
+}
+
+/* The field's own settings: field_style underline draws a line under it, font sets its face. */
+function applyField(surface, profile) {
+  const field = surface.querySelector('.composer-input');
+  if (!field) return;
+  const input = profile?.controls?.input || {};
+  field.dataset.fieldStyle = ['plain', 'filled', 'underline'].includes(input.field_style) ? input.field_style : 'plain';
+  field.style.fontFamily = fontStack(input.font) || '';
+}
+
+/* The line above the bar (divider.surface: border_width_px, border_style, border_tone), set in
+   by divider.inset_px; one zero-height box between the rows above and the bar. */
+function applyDivider(surface, profile) {
+  const frame = surface.closest('.composer-zones');
+  if (!frame) return;
+  frame.querySelector(':scope > .composer-divider')?.remove();
+  const divider = profile?.divider;
+  if (!divider?.surface) return;
+  const line = Object.assign(document.createElement('div'), { className: 'composer-divider' });
+  line.setAttribute('aria-hidden', 'true');
+  const inset = typeof divider.inset_px === 'number' ? Math.max(0, Math.min(200, divider.inset_px)) : 0;
+  line.style.marginInline = `${inset}px`;
+  frame.querySelector(':scope > .composer-zones-middle')?.before(line);
+  void paintSurface(line, { style: 'plain', fill: null, ...divider.surface }, profile).then(() => {
+    line.style.borderBottom = line.style.borderLeft = line.style.borderRight = 'none';
+    line.style.borderRadius = '0';
+  });
 }
 
 /* Rows are keyed by number, so a profile can override one row and inherit the rest. */
