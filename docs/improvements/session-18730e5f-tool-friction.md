@@ -66,4 +66,70 @@ Status: proposed · Found: 2026-12-13 session 18730e5f
   `tool_call_id` + `query` call returning that excerpt and its offset; a query with no match returns
   none rather than the whole result.
 
+## 5. `file_read` advertises 2000 lines but refuses more than 200
+
+- **Lane:** Rust, `file_read` (`crates/modules/abilities/host/base`), schema and argument validation.
+- **Symptom:** `file_read` with `limit: 2000` — the maximum the tool schema advertises — was
+  refused: "file_read: argument 'limit' must be at most 200. At most 200 lines per call: read 200,
+  then continue with offset set to the result's next_offset." The call was valid against the
+  schema the model reads.
+- **Cost:** one refused call (r24) and an immediate re-read.
+- **Proposed fix:** make the two agree: either advertise `maximum: 200` in the schema, or accept
+  up to 2000 and page internally. Keep the existing refusal text for out-of-range values.
+- **Acceptance:** a call with the schema's advertised maximum is accepted; a call above the real
+  cap is refused naming the cap the schema also shows.
+
+## 6. A `file_search` that matches nothing returns an empty string
+
+- **Lane:** Rust, `file_search` empty-result text.
+- **Symptom:** three `file_search` calls (looking for `model-one` / `model-two` under
+  `/code/config`) returned `"output": ""`. Nothing distinguished "no match in these paths" from a
+  mistyped path, so the next call had to guess a different root.
+- **Cost:** three wasted searches (r23), then a broad search over all of `/code` to find the
+  symbols.
+- **Proposed fix:** an empty result states the paths searched and the match count (0), and when a
+  near-identical identifier exists in the tree, lists the nearest few identifiers with their paths,
+  as the folder-not-found refusal already does.
+- **Acceptance:** an empty search names the searched paths and 0 matches; a mistyped identifier
+  that is one character from a real one lists that identifier and its path.
+
+## 7. Repeating an identical `file_read` range is flagged, not answered
+
+- **Lane:** Rust, `file_read` read path and the friction reporter
+  (`crates/modules/improvement_reports/src/lib.rs`).
+- **Symptom:** re-reading a range already read in the same session (for example after a long
+  result pushed it out of the visible window) is recorded as "file_read: same range reread" (r25).
+  The read is legitimate, and the caller must settle a report for it.
+- **Cost:** one friction report per repeated range and the calls to draft and settle it.
+- **Proposed fix:** keep recent reads for a short window and answer an exact repeat from that
+  cache, marking the result "unchanged since the read at <call>", so a repeat costs no new bytes
+  and raises no report.
+- **Acceptance:** reading the same path and range twice returns the second answer from the cache
+  and records no friction report; a changed file returns fresh bytes.
+
+## 8. `file_edit` refuses a missing `path` without restating the call shape
+
+- **Lane:** Rust, `file_edit` argument validation (`crates/modules/administration/host/src/tools.rs`).
+- **Symptom:** a `file_edit` call that passed `edits`, `old_text`/`new_text`, `request_id` and the
+  digest but forgot `path` was refused with only "file_edit: missing required argument 'path'".
+  The schema lists `path`, but with a dozen sibling fields it is easy to drop.
+- **Cost:** one refused call (r26) and a repeat.
+- **Proposed fix:** the refusal names the minimal working call: the required `path`, plus which of
+  `old_text`/`new_text` or `edits` is present, so the retry is mechanical.
+- **Acceptance:** a call missing `path` is refused with a `next` or example naming `path` and the
+  field the caller already supplied.
+
+## 9. `improvement_write` refuses a note that names the item
+
+- **Lane:** Rust, `improvement_write` settle validation.
+- **Symptom:** settling a report with `note: "docs/improvements/<topic>.md item 6"` — the file path
+  plus the item — was refused four times: "settle \"proposed\" needs note = the spec's path under
+  docs/improvements/". The note I passed did start with that path, and adding the item made the
+  note more useful for a reader.
+- **Cost:** four refused calls (r27) that repeated a spec write already done.
+- **Proposed fix:** accept a path with a trailing item reference (`… .md item 6`, `… .md#6`,
+  `… .md:6`), or state in the refusal that the note must be the bare path.
+- **Acceptance:** settling with a path plus an item reference succeeds and keeps the note; a note
+  with no path under docs/improvements/ is still refused.
+
 Back to the [index](../index.md).
