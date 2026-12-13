@@ -139,7 +139,8 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     // and focus; changed rows are redrawn and rows no longer in the window removed.
     const same = Boolean(session) && host.dataset.transcriptSession === session;
     const focused = same ? document.activeElement : null;
-    if (!same) { scroll.anchor.reset(); list.replaceChildren(); }
+    // Write the old session's pending saved place while its rows are still drawn.
+    if (!same) { scroll.windowing.flush(); scroll.anchor.reset(); list.replaceChildren(); }
     else list.querySelectorAll(':scope > .chat-transcript-status').forEach((node) => node.remove());
     const before = [...list.children].filter((node) => node.dataset.publicId);
     host.dataset.transcriptSession = session || '';
@@ -176,7 +177,7 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
   };
   host.updateRuns = (runs) => scroll.anchor.updateRuns(runs);
   /* The composer is sending: the next user row to arrive is that message and flies in; others land at once. */
-  host.armSend = () => scroll.anchor.armSend();
+  host.armSend = () => { scroll.windowing.forget(); scroll.anchor.armSend(); };
   host.hasEarlier = () => scroll.windowing.hasEarlier();
   /* Older messages of a chat opened by its tail: has() whether the server holds more, load() the next page. */
   host.setOlder = ({ has, load }) => scroll.windowing.setOlder({ has, load: async () => ((await load()) || []).filter(shown) });

@@ -3,18 +3,23 @@
 /** Keeps the transcript DOM to a bounded slice of the session's messages. render(item) draws one row; paint() runs once after a batch. */
 export function mountTranscriptWindow({scroller,inner,getProfile,render,paint,replaced=()=>[],storage=globalThis.localStorage}) {
   const abort=new AbortController();
-  let id=null,all=[],start=0,end=0,busy=false,saveTimer=0,landing=null,landTimers=[];
+  let id=null,all=[],start=0,end=0,busy=false,saveTimer=0,landing=null,landTimers=[],landOffset=0,readerAt=-Infinity,openedAt=0;
   // Older messages that wait on the server (a chat opened by its tail): has() whether any do,
   // load() the next page (oldest first). Without it the window holds the whole history.
   let older={has:()=>false,load:async()=>[]},loadingOlder=false;
   // Rows that arrive (for example from a queue refresh) before open() are merged into its window.
   let early=new Map();
+  // How long after the reader's own wheel, touch, pointer or key input a scroll counts as theirs and moves the saved place.
+  const READER_SCROLL_MS=2000;
+  // At most this many older pages are fetched to reach a saved place; past that the chat stays at the end.
+  const REACH_PAGES=50;
   /** Reads the live profile; a missing or disabled section renders every message as before. */
   const config=()=>{const value=getProfile()?.transcript_window||{};const n=(key,fallback)=>Number.isInteger(value[key])&&value[key]>0?value[key]:fallback;
     return {enabled:value.enabled!==false,above:n('messages_above',30),below:n('messages_below',20),step:n('load_more_step',20),threshold:n('load_threshold_px',600),remember:value.remember_position!==false};};
   const key=()=>'webagent.chat.position.'+id;
-  function readSaved(){try{const seq=Number(storage?.getItem(key()));return Number.isFinite(seq)&&seq>0?seq:0;}catch{return 0;}}
-  function writeSaved(seq){try{if(seq)storage?.setItem(key(),String(seq));else storage?.removeItem(key());}catch{/* Position memory is optional. */}}
+  /** Reads the saved place: the first visible message's seq and how many pixels of it were scrolled past ("seq" or "seq:offset"). */
+  function readSaved(){try{const [seq,offset]=String(storage?.getItem(key())??'').split(':').map(Number);return Number.isFinite(seq)&&seq>0?{seq,offset:Number.isFinite(offset)&&offset>0?offset:0}:null;}catch{return null;}}
+  function writeSaved(place){try{if(place)storage?.setItem(key(),place.offset?place.seq+':'+place.offset:String(place.seq));else storage?.removeItem(key());}catch{/* Position memory is optional. */}}
   const rowFor=item=>[...inner.children].find(row=>row.dataset.publicId===item.id);
   /** Draws all[from,to) without per-row activity repaints, then repaints once. */
   function draw(from,to){for(let i=from;i<to;i++)render(all[i]);paint();}
@@ -25,19 +30,43 @@ export function mountTranscriptWindow({scroller,inner,getProfile,render,paint,re
     change();if(ref?.isConnected)scroller.scrollTop+=ref.getBoundingClientRect().top-before;}
   /** Stops re-landing a restored position once the reader moves. */
   function stopLanding(){landing=null;landTimers.forEach(clearTimeout);landTimers=[];}
+  /** Lands a restored row at the top, scrolled past by its saved offset, and re-lands it while late layout (images, activity groups) settles, until the reader scrolls. */
+  function land(row){stopLanding();landing=row;const go=()=>{if(landing===row&&row.isConnected){row.scrollIntoView({block:'start'});if(landOffset)scroller.scrollTop+=landOffset;}};go();landTimers=[100,300,700,1200].map(ms=>setTimeout(go,ms));landTimers.push(setTimeout(stopLanding,1300));}
   /** Opens a session: draws the window around the saved position, or the newest messages. Returns the row to land on, if any. */
   function open(sessionId,messages){
     const merged=new Map([...early.values(),...messages].map(item=>[item.id,item]));early=new Map();
-    id=sessionId;all=[...merged.values()].sort((a,b)=>a.seq-b.seq);const c=config();
+    id=sessionId;all=[...merged.values()].sort((a,b)=>a.seq-b.seq);const c=config();openedAt=Date.now();
     if(!c.enabled){start=0;end=all.length;draw(start,end);return null;}
-    // A saved place older than the loaded part opens at the end, as if it were there.
-    const below=older.has()&&all.length&&readSaved()<all[0].seq;
-    const saved=c.remember&&!below?readSaved():0,index=saved?all.findIndex(item=>item.seq>=saved):-1;
+    const place=c.remember?readSaved():null;
+    // A saved place older than the loaded part opens at the end, then older pages load until it is reached.
+    const below=Boolean(place)&&older.has()&&all.length>0&&place.seq<all[0].seq;
+    const index=place&&!below?all.findIndex(item=>item.seq>=place.seq):-1;
+    landOffset=index>=0?place.offset:0;
     if(index>=0){start=Math.max(0,index-c.above);end=Math.min(all.length,index+c.below+1);}
     else{end=all.length;start=Math.max(0,end-c.above);}
     draw(start,end);
+    if(below)void reach(place,sessionId);
     // A saved place lands even near the end; otherwise the reopened chat follows the tail and the place is lost.
     return index>=0?rowFor(all[index])||null:null;
+  }
+  /** Loads older pages until the saved place is in memory, then redraws the window around it and lands there; stops if the reader moves or the session changes. */
+  async function reach(place,session){
+    if(loadingOlder)return;loadingOlder=true;
+    const moved=()=>id!==session||readerAt>openedAt;
+    try{
+      for(let pages=0;pages<REACH_PAGES&&older.has()&&all.length&&place.seq<all[0].seq;pages++){
+        const rows=await older.load();if(moved())return;
+        if(!rows?.length)break;
+        const known=new Set(all.map(item=>item.id));
+        const added=rows.filter(item=>!known.has(item.id)&&item.seq<all[0].seq).sort((a,b)=>a.seq-b.seq);
+        all=[...added,...all];start+=added.length;end+=added.length;
+      }
+      if(moved()||place.seq<all[0]?.seq&&older.has())return;
+      const index=all.findIndex(item=>item.seq>=place.seq);if(index<0)return;
+      const c=config();drop(start,end);start=Math.max(0,index-c.above);end=Math.min(all.length,index+c.below+1);draw(start,end);
+      landOffset=place.offset;const row=rowFor(all[index]);if(row)land(row);
+    }catch{/* The chat stays at the end; scrolling up still loads older pages. */}
+    finally{loadingOlder=false;}
   }
   /** Drops the messages past the window's size from the bottom of the drawn rows, after rows were added at the top. */
   function trimBelow(c){const to=start+c.above+c.below+2*c.step;if(end>to){drop(to,end);end=to;paint();}}
@@ -102,25 +131,35 @@ export function mountTranscriptWindow({scroller,inner,getProfile,render,paint,re
       }
     }finally{busy=false;}
   }
-  /** Saves the first visible message, or clears the position when the reader is at the latest message. */
+  /** Saves the first visible message and how far into it the reader is, or clears the position at the latest message. */
   function save(){
+    saveTimer=0;
     if(!id||landing||!config().remember)return;
     const atTail=end===all.length&&scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<=config().threshold/4;
-    if(atTail){writeSaved(0);return;}
+    if(atTail){writeSaved(null);return;}
     const top=scroller.getBoundingClientRect().top;
     const row=[...inner.querySelectorAll('[data-public-id][data-seq]')].find(node=>node.getBoundingClientRect().bottom>top);
-    writeSaved(row?Number(row.dataset.seq):0);
+    // No drawn row (the transcript is being replaced) keeps the place saved before.
+    if(row)writeSaved({seq:Number(row.dataset.seq),offset:Math.max(0,Math.round(top-row.getBoundingClientRect().top))});
   }
-  for(const type of ['wheel','touchstart','pointerdown','keydown'])scroller.addEventListener(type,stopLanding,{passive:true,signal:abort.signal});
-  scroller.addEventListener('scroll',()=>{update();clearTimeout(saveTimer);saveTimer=setTimeout(save,250);},{passive:true,signal:abort.signal});
-  return {open,accept,update,
+  /** Writes a pending save now, before the rows go (a session switch) or the page is hidden. */
+  function flush(){if(!saveTimer)return;clearTimeout(saveTimer);save();}
+  const reader=()=>{readerAt=Date.now();stopLanding();};
+  for(const type of ['wheel','touchstart','touchmove','pointerdown','keydown'])scroller.addEventListener(type,reader,{passive:true,signal:abort.signal});
+  scroller.addEventListener('scroll',()=>{update();
+    // Only the reader's own scrolling (and its glide while a save is pending) moves the saved place; the chat's automatic scrolls do not.
+    if(!saveTimer&&Date.now()-readerAt>READER_SCROLL_MS)return;
+    clearTimeout(saveTimer);saveTimer=setTimeout(save,250);},{passive:true,signal:abort.signal});
+  globalThis.addEventListener?.('pagehide',flush,{signal:abort.signal});
+  globalThis.document?.addEventListener?.('visibilitychange',()=>{if(globalThis.document.visibilityState==='hidden')flush();},{signal:abort.signal});
+  return {open,accept,update,land,flush,
     /** Whether older messages exist above the drawn window, in memory or on the server. */
     hasEarlier:()=>start>0||older.has(),
     /** Where older messages come from when the history is only partly loaded (see `older`). */
     setOlder(source){older=source&&typeof source.has==='function'&&typeof source.load==='function'?source:{has:()=>false,load:async()=>[]};},
-    /** Lands a restored row at the top and re-lands it while late layout (images, activity groups) settles, until the reader scrolls. */
-    land(row){stopLanding();landing=row;const go=()=>{if(landing===row&&row.isConnected)row.scrollIntoView({block:'start'});};go();landTimers=[100,300,700,1200].map(ms=>setTimeout(go,ms));landTimers.push(setTimeout(stopLanding,1300));},
+    /** The reader sent a message and moves to the end: drops the saved place so the session reopens at the latest message. */
+    forget(){clearTimeout(saveTimer);saveTimer=0;if(id)writeSaved(null);},
     /** Forgets the session; the next open starts a fresh window. */
-    reset(){stopLanding();id=null;all=[];early=new Map();start=end=0;clearTimeout(saveTimer);},
+    reset(){flush();stopLanding();id=null;all=[];early=new Map();start=end=0;clearTimeout(saveTimer);saveTimer=0;},
     destroy(){stopLanding();clearTimeout(saveTimer);abort.abort();}};
 }

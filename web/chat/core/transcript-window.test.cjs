@@ -6,14 +6,14 @@ function fixture(profile={},saved=new Map()) {
   const inner={get children(){return rows;},querySelectorAll:()=>rows};
   const scroller={scrollTop:0,clientHeight:400,get scrollHeight(){return rows.length*100;},getBoundingClientRect:()=>({top:0}),
     addEventListener(name,fn){listeners[name]=fn;}};
-  const row=item=>{const node={dataset:{publicId:item.id,seq:String(item.seq)},remove(){rows.splice(rows.indexOf(node),1);},get isConnected(){return rows.includes(node);},getBoundingClientRect:()=>({top:rows.indexOf(node)*100-scroller.scrollTop,bottom:rows.indexOf(node)*100+100-scroller.scrollTop})};return node;};
+  const row=item=>{const node={dataset:{publicId:item.id,seq:String(item.seq)},remove(){rows.splice(rows.indexOf(node),1);},scrollIntoView(){scroller.scrollTop=rows.indexOf(node)*100;},get isConnected(){return rows.includes(node);},getBoundingClientRect:()=>({top:rows.indexOf(node)*100-scroller.scrollTop,bottom:rows.indexOf(node)*100+100-scroller.scrollTop})};return node;};
   const render=item=>{if(rows.some(node=>node.dataset.publicId===item.id))return;const at=rows.findIndex(node=>Number(node.dataset.seq)>item.seq);rows.splice(at<0?rows.length:at,0,row(item));};
   let paints=0;const storage={getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)};
   const context={AbortController,setTimeout:fn=>{listeners.timer=fn;return 1;},clearTimeout(){},Number,Math,String};
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(__dirname+'/transcript-window.js','utf8').replace('export function','function'),context);
   const api=context.mountTranscriptWindow({scroller,inner,getProfile:()=>({transcript_window:{messages_above:3,messages_below:2,load_more_step:2,load_threshold_px:150,...profile}}),render,paint:()=>paints++,storage});
-  return {api,rows,scroller,saved,scroll:top=>{scroller.scrollTop=top;listeners.scroll();},flushSave:()=>listeners.timer(),paints:()=>paints,seqs:()=>rows.map(node=>Number(node.dataset.seq))};
+  return {api,rows,scroller,saved,scroll:top=>{scroller.scrollTop=top;listeners.scroll();},reader:()=>listeners.wheel(),flushSave:()=>listeners.timer?.(),paints:()=>paints,seqs:()=>rows.map(node=>Number(node.dataset.seq))};
 }
 const history=n=>Array.from({length:n},(_,i)=>msg(i+1));
 test('opens on the newest messages and repaints activity once',()=>{
@@ -45,8 +45,23 @@ test('live messages render at the tail but wait while the reader is in older his
   const g=fixture({},new Map([['webagent.chat.position.s','3']]));g.api.open('s',history(20));assert.equal(g.api.accept(msg(21)),false);assert.equal(g.api.accept(msg(4)),true);
 });
 test('saves the first visible message and clears it at the latest message',()=>{
-  const f=fixture({load_threshold_px:10},new Map([['webagent.chat.position.s','10']]));f.api.open('s',history(20));f.scroll(150);f.flushSave();assert.equal(f.saved.get('webagent.chat.position.s'),'8');
-  const g=fixture({load_threshold_px:10});g.api.open('s',history(10));g.scroll(g.scroller.scrollHeight-400);g.flushSave();assert.equal(g.saved.has('webagent.chat.position.s'),false);
+  const f=fixture({load_threshold_px:10},new Map([['webagent.chat.position.s','10']]));f.api.open('s',history(20));f.reader();f.scroll(150);f.flushSave();assert.equal(f.saved.get('webagent.chat.position.s'),'8:50','the message and how far into it');
+  const g=fixture({load_threshold_px:10});g.api.open('s',history(10));g.reader();g.scroll(g.scroller.scrollHeight-400);g.flushSave();assert.equal(g.saved.has('webagent.chat.position.s'),false);
+});
+test('restores the spot inside a long message, not just its top',()=>{
+  const f=fixture({},new Map([['webagent.chat.position.s','10:60']]));const row=f.api.open('s',history(20));
+  f.api.land(row);assert.equal(f.scroller.scrollTop,360);
+});
+test('the chat\'s own scrolls do not move the saved place',()=>{
+  const f=fixture({load_threshold_px:10},new Map([['webagent.chat.position.s','10']]));f.api.open('s',history(20));f.scroll(150);f.flushSave();
+  assert.equal(f.saved.get('webagent.chat.position.s'),'10');
+});
+test('switching sessions writes a pending save at once',()=>{
+  const f=fixture({load_threshold_px:10},new Map([['webagent.chat.position.s','10']]));f.api.open('s',history(20));f.reader();f.scroll(150);
+  f.api.flush();assert.equal(f.saved.get('webagent.chat.position.s'),'8:50');
+});
+test('sending a message forgets the saved place',()=>{
+  const f=fixture({},new Map([['webagent.chat.position.s','10']]));f.api.open('s',history(20));f.api.forget();assert.equal(f.saved.has('webagent.chat.position.s'),false);
 });
 test('rows that arrive before open wait for the window instead of drawing everything',()=>{
   const f=fixture();for(const item of history(12))assert.equal(f.api.accept(item),false);assert.equal(f.rows.length,0);
@@ -76,6 +91,12 @@ test('a saved place older than the loaded part opens at the end; one inside it i
   assert.equal(f.saved.get('webagent.chat.position.s'),'5','the saved place is kept until the reader scrolls');
   const g=fixture({},new Map([['webagent.chat.position.s','35']]));g.api.setOlder(server(31).source);
   assert.equal(g.api.open('s',tail).dataset.seq,'35');
+});
+test('a saved place older than the loaded part loads older pages until it is reached and lands there',async()=>{
+  const tail=Array.from({length:10},(_,i)=>msg(31+i)),{source,calls}=server(31);
+  const f=fixture({},new Map([['webagent.chat.position.s','5']]));f.api.setOlder(source);
+  f.api.open('s',tail);for(let i=0;i<6;i++)await tick();
+  assert.equal(calls.n,3);assert.deepEqual(f.seqs(),[2,3,4,5,6,7]);assert.equal(f.scroller.scrollTop,300);
 });
 test('with the window off, the top of the history loads the next page and draws it all',async()=>{
   const f=fixture({enabled:false}),{source,calls}=server(21);f.api.setOlder(source);
