@@ -101,6 +101,19 @@ reservation system to notify each other that that file is being used elsewhere".
   had already ended, so its session never learned the files were free. Fix: a note to a
   finished task goes to its session as a notice (or the refusal names the session to
   message); the claim release itself notifies every task or session that queued on it.
+- **h. Every release re-asks about the same unrelated drift.** On 2026-12-12 (session
+  `5f244dd1`), each `finish` of task `animated-send-landing` stopped with `needs_decision`
+  for one file, `docs/improvements/archive/README.md` (`kind: missing`,
+  `affected_by_build: false`, `promotion_conflict: false`). After `proceed`, the release job
+  `4d32fe7d` stopped again with a fresh digest, so the same `proceed` was sent twice
+  (`789aadc6…`, then `fb384778…`). Fix: when every drifted file is unaffected by the build
+  and has no promotion conflict, proceed without asking (report the drift in the result),
+  and keep a `proceed` valid until the drift set changes.
+- **i. An orphaned task's claims block docs edits.** The same session's edit `send-anim-imp-1`
+  to `docs/improvements/session-42594818-tool-friction.md` was queued behind task
+  `friction-docs-redo`, an orphaned task (no live owner session), so it could not be applied
+  and the spec was written to a new file instead. Fix: release an orphaned task's claims
+  (or let a waiter take over) after a timeout, and name the orphan state in the refusal.
 - Repeats already specced: refused calls held as duplicates (tool-friction 5b); a notice
   saying "task stays open" for a closed task (tool-friction 5a).
 - **Acceptance:** broker tests for a, b and c.
