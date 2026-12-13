@@ -859,6 +859,15 @@ body.page-full-bleed .content-body {
   color: var(--fg-3);
 }
 
+/* The note above the sidebar sign-in form's toggle: signing in leaves this browser's guest chats behind. */
+.account-sign-in-warning {
+  padding: 0 var(--nav-pad-x) var(--space-1);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--fg-3);
+}
+
 .account-theme {
   display: flex;
   gap: 2px;

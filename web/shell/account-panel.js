@@ -89,7 +89,8 @@ function feedbackForm(onDone) {
   return { form, reset, focus: () => body.focus() };
 }
 
-/* The sidebar footer's sign-in and create-account form for a signed-out visitor; a finished sign-in reloads. */
+/* The sidebar footer's sign-in and create-account form for a signed-out visitor; a finished sign-in
+   reloads, and a sign-in first warns that this browser's guest chats stay on the guest account. */
 function sidebarSignIn() {
   const box = element('div', 'account-sign-in');
   const title = element('span', 'account-panel-label', 'Sign in');
@@ -125,6 +126,20 @@ function sidebarSignIn() {
   });
   // At the daily guest cap (chat/session/session.js) the form switches to Create account.
   window.addEventListener('v3-guest-cap', () => { if (!register) toggle.click(); });
+  // A sign-in keeps this browser's guest chats on the guest account, so the first Save only warns
+  // (never asking the server whether the username exists) and a second Save signs in.
+  const warning = element('div', 'account-sign-in-warning',
+    'Your guest chats stay on this guest account and will not open after you sign in. Press Sign in again to continue.');
+  warning.hidden = true;
+  box.insertBefore(warning, toggle);
+  let warned = false;
+  box.addEventListener('click', (event) => {
+    if (register || warned || !event.target.closest('.cfr-form-bar .ac-btn-primary')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    warned = true;
+    warning.hidden = false;
+  }, true);
 
   async function submit(values) {
     {

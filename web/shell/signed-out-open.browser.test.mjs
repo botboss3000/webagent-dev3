@@ -76,9 +76,14 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     await inputs.nth(0).fill('someone');
     await inputs.nth(1).fill('wrong-password');
     assert.equal(await inputs.nth(1).getAttribute('type'), 'password');
+    // A sign-in warns first that this browser's guest chats stay behind; nothing is sent yet.
+    assert.equal(apiCalls.includes('POST /api/v3/auth/login'), false, 'typing sends nothing');
+    await form.locator('.cfr-form-bar .ac-btn-primary').click();
+    await form.getByText('Your guest chats stay on this guest account').waitFor();
+    assert.equal(apiCalls.includes('POST /api/v3/auth/login'), false, 'the first click only warns');
     await form.locator('.cfr-form-bar .ac-btn-primary').click();
     await form.getByText('Incorrect username or password').waitFor();
-    assert.equal(apiCalls.includes('POST /api/v3/auth/login'), true, 'the panel form signs in');
+    assert.equal(apiCalls.includes('POST /api/v3/auth/login'), true, 'the second click signs in');
     assert.equal(await page.locator('#app-restricted-overlay').count(), 0, 'signing in never opens the full-page screen');
     if (viewport.name === 'phone') { await page.close(); return; }
     const field = page.locator('#chat-panel .composer-input').first();
