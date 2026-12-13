@@ -3,37 +3,64 @@
 import { advanceDeleteBtn, resetDeleteBtn } from './delete-control.js';
 
 /**
- * Model catalog analytics — a standalone panel mounted before the shared model
- * table. The chart is deliberately independent of model-table.js because the
- * admin catalog needs a cross-model comparison rather than one row's history.
+ * Model usage chart: a standalone panel the Models pages mount beside the shared
+ * model table. The chart is deliberately independent of model-table.js because
+ * the admin catalog needs a cross-model comparison rather than one row's history.
+ *
+ * USAGE-CHART-LAYOUT: one header and one list. The header carries the range total
+ * (or the focused day's total) and the range control; the list under the plot is
+ * both the legend and the per-series figures, so nothing floats over the bars.
  */
 
-const COLORS = ['#2f80ed', '#9b51e0', '#00b894', '#f2c94c', '#ec4899', '#06b6d4', '#84cc16', '#6366f1'];
 const DRAG_THRESHOLD = 6;
-// Plural / singular nouns per grouping, shared by the legend's accessible name
-// and the empty-state sentence so the two can never drift apart.
+// The theme's categorical chart hues (--chart-1 … --chart-6, checked for colour
+// blindness in both themes). A chart shows at most this many named series; the
+// rest share one grey "Other" series, so a colour never repeats.
+const PALETTE_SIZE = 6;
+const OTHER = '__other__';
+const OTHER_COLOR = 'var(--fg-4)';
+// Below this width the chart takes its phone shape: a shorter plot and a list
+// that shows its first rows until opened.
+const PHONE_WIDTH = 560;
+const PHONE_ROWS = 4;
+const DAY_MS = 86_400_000;
+const MAX_CUSTOM_DAYS = 3660;
+// Plural / singular nouns per grouping, shared by the list's accessible name and
+// the empty-state sentence so the two can never drift apart.
 const GROUP_NOUNS = { models: 'Models', sessions: 'Sessions', agents: 'Agents' };
 const GROUP_NOUN = { models: 'model', sessions: 'session', agents: 'agent' };
 
 function formatTokens(value) {
   const n = Number(value || 0);
   if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(n >= 10_000_000_000 ? 0 : 1).replace(/\.0$/, '')}B`;
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 10_000 ? 0 : 1)}K`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1).replace(/\.0$/, '')}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 10_000 ? 0 : 1).replace(/\.0$/, '')}K`;
   return String(Math.round(n));
 }
 
 function formatCost(value) {
   const n = Number(value || 0);
-  return n >= 1 ? `$${n.toFixed(2)}` : `$${n.toFixed(4)}`;
+  if (n === 0) return '$0';
+  if (n < 0.01) return `$${n.toFixed(4)}`;
+  return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-function niceCeiling(value) {
+// Scale labels must fit a narrow gutter: $1.2K, $50, $2.5, $0.05.
+function formatAxisCost(value) {
+  const n = Number(value || 0);
+  if (n >= 1000) return `$${formatTokens(n)}`;
+  if (n >= 1) return `$${Number(n.toFixed(1))}`;
+  return `$${Number(n.toPrecision(2))}`;
+}
+
+// A step of 1, 2, 2.5 or 5 × 10ⁿ that splits `value` into about `parts` pieces,
+// so the scale lines land on round numbers.
+function niceStep(value, parts = 3) {
   if (!(value > 0)) return 1;
-  const exponent = Math.floor(Math.log10(value));
-  const unit = 10 ** exponent;
-  const fraction = value / unit;
-  const nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10;
+  const raw = value / parts;
+  const unit = 10 ** Math.floor(Math.log10(raw));
+  const fraction = raw / unit;
+  const nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 2.5 ? 2.5 : fraction <= 5 ? 5 : 10;
   return nice * unit;
 }
 
@@ -42,30 +69,53 @@ function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+function isoDay(ms) { return new Date(ms).toISOString().slice(0, 10); }
+function dayMs(iso) { return Date.parse(`${iso}T00:00:00Z`); }
+function shortDay(iso, weekday = false) {
+  const ms = dayMs(iso);
+  if (!Number.isFinite(ms)) return String(iso || '');
+  return new Date(ms).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', ...(weekday ? { weekday: 'short' } : {}) });
+}
+function rangeText(from, to) {
+  if (from === to) return shortDay(from);
+  const a = shortDay(from), b = shortDay(to);
+  // "Dec 7 – 13" when both ends share a month, else "Nov 28 – Dec 4".
+  return from.slice(0, 7) === to.slice(0, 7) ? `${a} – ${b.split(' ')[1]}` : `${a} – ${b}`;
+}
+function hash(text) {
+  let h = 0;
+  for (const ch of String(text)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return h;
+}
+
 let analyticsInstanceCount = 0;
 
-export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', agentId = '', description = '', nestedAgentStacks = false, modelsOnly = false, onHistoryCleared = null }) {
+export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', agentId = '', description = '', modelsOnly = false, onHistoryCleared = null }) {
   if (!host || host.dataset.modelAnalyticsMounted === '1') return null;
   host.dataset.modelAnalyticsMounted = '1';
   const instanceId = ++analyticsInstanceCount;
-  const scaleInputId = `ac-model-analytics-y-max-${instanceId}`;
+  const idBase = `ac-model-analytics-${instanceId}`;
   let payload = null;
   let metric = 'tokens';
   let interval = 'day';
   let loadVersion = 0;
-  // 'stacked' (the default) renders one bar per day whose segments are the
-  // series, so the bar height is the day's total across series. 'grouped' keeps
-  // the previous side-by-side bars, one per series.
+  // 'stacked' draws one bar per bucket whose segments are the series; 'lines'
+  // draws one line per series, which stays readable when the series cross.
   let layout = 'stacked';
-  // models | sessions | agents — what the daily totals are broken down by. The
-  // chart menu exposes this as the "Group by" choice.
+  // models | sessions | agents — what the totals are broken down by.
   let groupBy = 'models';
-  // 0 is the explicit "all available history" sentinel. Fixed values remain
-  // user-selected trailing calendar windows.
-  let dateRange = 0;
+  // USAGE-CHART-RANGE: the per-day view always spans whole calendar days, padded
+  // with empty days, so a new agent with two days of use still sees a full week.
+  // 'week' (the default) is the last 7 days, 'month' the last 28, and 'custom' is
+  // customRange {from, to} as YYYY-MM-DD (UTC).
+  let rangeMode = 'week';
+  let customRange = null;
   let visibleModels = null;
   let selectedBuckets = null;
   let geometry = null;
+  let view = null;
+  let focusedBucket = -1;
+  let listOpen = false;
   // Active x-axis band drag: {x0, width} in band-local pixels, or null.
   let rangeDrag = null;
   // Live pointers over the plot, keyed by pointerId, plus the state of an
@@ -74,21 +124,34 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
   let pinch = null;
   let suppressPopoverUntil = 0;
   // MODEL-LEGEND-ALIAS: model id → display name, supplied by the sibling model
-  // table after each roster load. Empty until that table reports in, and empty for
-  // any model the roster does not cover; both fall back to the raw id below.
+  // table after each roster load, in roster order. Empty until that table reports
+  // in, and empty for any model the roster does not cover; both fall back to the id.
   let modelLabels = new Map();
+  // USAGE-CHART-COLOURS: a series keeps the colour it was first given for as long
+  // as the chart lives, so a model is the same colour per day, per hour and after
+  // a range change. Only a clash among the series on screen moves one.
+  const colorMemory = new Map();
 
   host.innerHTML = `
-    <section class="card ac-model-analytics" aria-label="Model usage chart">
+    <section class="card ac-model-analytics" aria-label="Usage chart">
       <header class="ac-model-analytics-head">
-        <div class="ac-model-analytics-controls" aria-label="Chart controls"><button type="button" class="ac-model-analytics-reset-range" data-model-analytics-reset-range aria-label="Reset selected range" title="Reset selected range" hidden><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 7.25A5.7 5.7 0 1 1 11.9 3.2"></path><path d="M12 1.75v3.1H8.9"></path></svg></button><button type="button" class="ac-model-analytics-more" data-chart-popover="more" aria-label="More chart options" aria-haspopup="true" title="More chart options"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="3.2" r="1.45"></circle><circle cx="8" cy="8" r="1.45"></circle><circle cx="8" cy="12.8" r="1.45"></circle></svg></button></div>
+        <div class="ac-model-analytics-sum" data-model-analytics-sum><b></b><span></span></div>
+        <div class="ac-model-analytics-controls" aria-label="Chart controls">
+          <div class="ac-model-analytics-toggle ac-model-analytics-range" role="radiogroup" aria-label="Date range"><button type="button" class="ac-btn ac-btn-sm active" role="radio" aria-checked="true" data-model-analytics-range="week">Week</button><button type="button" class="ac-btn ac-btn-sm" role="radio" aria-checked="false" data-model-analytics-range="month">4 weeks</button><button type="button" class="ac-btn ac-btn-sm" role="radio" aria-checked="false" data-model-analytics-range="custom" data-chart-popover="range" aria-haspopup="true">Custom</button></div>
+          <button type="button" class="ac-model-analytics-reset-range" data-model-analytics-reset-range aria-label="Show the whole range again" title="Show the whole range again" hidden><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 7.25A5.7 5.7 0 1 1 11.9 3.2"></path><path d="M12 1.75v3.1H8.9"></path></svg></button>
+          <button type="button" class="ac-model-analytics-more" data-chart-popover="more" aria-label="More chart options" aria-haspopup="true" title="More chart options"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="3.2" r="1.45"></circle><circle cx="8" cy="8" r="1.45"></circle><circle cx="8" cy="12.8" r="1.45"></circle></svg></button>
+        </div>
       </header>
 
-      <div class="ac-model-analytics-popover" id="${scaleInputId}-range" popover="auto"><label>Date range <select class="ac-input ac-input-sm" data-model-analytics-range><option value="0" selected>All available history</option><option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label></div>
-      <div class="ac-model-analytics-popover" id="${scaleInputId}-models" popover="auto"><div data-model-analytics-models></div></div>
-      <div class="ac-model-analytics-popover" id="${scaleInputId}-more" popover="auto">
+      <div class="ac-model-analytics-popover" id="${idBase}-range" popover="auto">
+        <span class="ac-model-analytics-menu-label">Custom range (UTC)</span>
+        <div class="ac-model-analytics-dates"><label>From <input type="date" class="ac-input ac-input-sm" data-model-analytics-from></label><label>To <input type="date" class="ac-input ac-input-sm" data-model-analytics-to></label></div>
+        <div class="ac-model-analytics-popover-actions"><button type="button" class="ac-btn ac-btn-sm" data-model-analytics-all>All history</button><button type="button" class="ac-btn ac-btn-sm ac-btn-primary" data-model-analytics-apply>Show</button></div>
+      </div>
+      <div class="ac-model-analytics-popover" id="${idBase}-models" popover="auto"><span class="ac-model-analytics-menu-label" data-model-analytics-picker-title>Show</span><div data-model-analytics-models></div></div>
+      <div class="ac-model-analytics-popover" id="${idBase}-more" popover="auto">
         <div class="ac-model-analytics-menu-group">
-          <label>Time interval <select class="ac-input ac-input-sm" data-model-analytics-interval aria-label="Time interval"><option value="minute">Per minute</option><option value="hour">Per hour</option><option value="day" selected>Per day · history</option></select></label>
+          <label>Time interval <select class="ac-input ac-input-sm" data-model-analytics-interval aria-label="Time interval"><option value="minute">Per minute · past hour</option><option value="hour">Per hour · past 2 days</option><option value="day" selected>Per day</option></select></label>
           <span class="ac-model-analytics-menu-label">Times shown in UTC</span>
         </div>
         <hr class="ac-model-analytics-sep">
@@ -98,7 +161,8 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
         </div>
         <hr class="ac-model-analytics-sep">
         <div class="ac-model-analytics-menu-group">
-          <label class="ac-model-analytics-check"><input type="checkbox" data-model-analytics-stacked checked><span>Stacked</span></label>
+          <span class="ac-model-analytics-menu-label">Chart</span>
+          <div class="ac-model-analytics-toggle" role="radiogroup" aria-label="Chart"><button type="button" class="ac-btn ac-btn-sm active" role="radio" aria-checked="true" data-model-analytics-layout="stacked">Stacked bars</button><button type="button" class="ac-btn ac-btn-sm" role="radio" aria-checked="false" data-model-analytics-layout="lines">Lines</button></div>
         </div>
         <hr class="ac-model-analytics-sep">
         <div class="ac-model-analytics-menu-group">
@@ -116,13 +180,27 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     group.previousElementSibling.remove();
     group.remove();
   }
+  if (description) host.querySelector('.ac-model-analytics').setAttribute('aria-description', description);
   const chart = host.querySelector('.ac-model-analytics-chart');
+  const sum = host.querySelector('[data-model-analytics-sum]');
+  const rangeToggle = host.querySelector('.ac-model-analytics-range');
+  const rangeButtons = [...rangeToggle.querySelectorAll('[data-model-analytics-range]')];
   const metricButtons = [...host.querySelectorAll('[data-model-analytics-metric]')];
+  const layoutButtons = [...host.querySelectorAll('[data-model-analytics-layout]')];
   const groupButtons = [...host.querySelectorAll('[data-model-analytics-group]')];
-  const stackedCheckbox = host.querySelector('[data-model-analytics-stacked]');
+  const fromInput = host.querySelector('[data-model-analytics-from]');
+  const toInput = host.querySelector('[data-model-analytics-to]');
   // The reset-range control lives in the header beside the chart menu; only its
   // visibility changes between renders so it never shifts position.
   const resetButton = host.querySelector('[data-model-analytics-reset-range]');
+
+  function setRadio(buttons, selected) {
+    buttons.forEach(item => {
+      const on = item === selected;
+      item.classList.toggle('active', on);
+      item.setAttribute('aria-checked', String(on));
+    });
+  }
 
   function circleXIcon() {
     return '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.1"></circle><path d="m5.7 5.7 4.6 4.6m0-4.6-4.6 4.6"></path></svg>';
@@ -145,25 +223,13 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     });
   }
 
-  // The eight-colour palette is the original look and is kept whenever the series
-  // list is small enough not to repeat. Past that it would hand eight series the
-  // same colour, so sessions and large agent lists get a generated golden-angle
-  // hue ramp instead — every series ends up with its own colour.
-  function seriesColor(index, total) {
-    if (total <= COLORS.length) return COLORS[index % COLORS.length];
-    return `hsl(${Math.round((index * 137.508) % 360)}, 68%, ${index % 2 ? 44 : 56}%)`;
-  }
-
   // The API supplies display labels for the opaque session/agent ids. Titles are
-  // not always resolvable — a subagent or background run keeps its session row in
-  // another store — and a raw 36-character uuid makes the tooltip unreadable, so
-  // an unresolved id is shortened to a recognisable prefix instead.
+  // not always resolvable, and a raw 36-character uuid is unreadable, so an
+  // unresolved id is shortened to a recognisable prefix instead.
   function seriesLabel(series) {
+    if (series === OTHER) return view?.otherLabel || 'Other';
     // MODEL-LEGEND-ALIAS: under the Models grouping a series is a model id, and the
-    // model table mounted alongside this chart already knows the name to show for
-    // that row — the roster's display name. That name wins. A model whose roster row
-    // carries no display name, or one that is on no roster at all (retired rows,
-    // background-task models), keeps the raw id exactly as before.
+    // model table mounted alongside this chart already knows its display name.
     if (groupBy === 'models') {
       const alias = modelLabels.get(series);
       if (alias) return String(alias);
@@ -175,47 +241,44 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     return raw.length > 16 ? `${raw.slice(0, 8)}…` : raw;
   }
 
-  function nestedMeta(series) {
-    return payload?.series_meta?.[series] || {};
+  function colorOf(series) {
+    if (series === OTHER) return OTHER_COLOR;
+    const slot = colorMemory.get(`${groupBy}|${series}`);
+    return `var(--chart-${(slot ?? 0) + 1})`;
   }
 
-  function activeNestedAgents(series, days, key) {
-    const groups = new Map();
-    series.forEach(item => {
-      const meta = nestedMeta(item);
-      const agentId = String(meta.agent_id || '');
-      if (!agentId) return;
-      const used = days.some(day => Number(day?.models?.[item]?.[key]) > 0);
-      if (!used) return;
-      if (!groups.has(agentId)) groups.set(agentId, { id: agentId, label: String(meta.agent_label || seriesLabel(item)), series: [] });
-      groups.get(agentId).series.push(item);
+  // Give each shown series a palette slot: the slot it had before, else the one
+  // its roster position (or its name) prefers, else the first free one.
+  function assignColors(shown) {
+    const taken = new Set();
+    const roster = [...modelLabels.keys()];
+    shown.forEach(series => {
+      const key = `${groupBy}|${series}`;
+      let slot = colorMemory.get(key);
+      if (slot == null || taken.has(slot)) {
+        const rosterIndex = groupBy === 'models' ? roster.indexOf(series) : -1;
+        const preferred = (rosterIndex >= 0 ? rosterIndex : hash(series)) % PALETTE_SIZE;
+        slot = preferred;
+        for (let i = 0; i < PALETTE_SIZE && taken.has(slot); i += 1) slot = (preferred + i + 1) % PALETTE_SIZE;
+      }
+      taken.add(slot);
+      colorMemory.set(key, slot);
     });
-    return [...groups.values()];
   }
 
-  // Catmull-Rom through the ACTUAL bar-top values, emitted as cubic Beziers. This
-  // interpolates rather than approximates, so the curve passes exactly through the
-  // top of every bar while still bending between them instead of drawing straight
-  // segments. Each tangent is set by the neighbouring points, which is what gives
-  // the line its curvature; a run of equal values stays gently straight, as it
-  // should, since there is nothing there to curve around.
+  // Catmull-Rom through the actual values, emitted as cubic Beziers, so the curve
+  // passes exactly through every point while bending between them.
   function smoothPath(points) {
     if (points.length < 2) return '';
     let path = `M ${points[0][0].toFixed(1)} ${points[0][1].toFixed(1)}`;
-    for (let i = 0; i < points.length - 1; i += 1) {
-      const p0 = points[i - 1] || points[i];
-      const p1 = points[i];
-      const p2 = points[i + 1];
-      const p3 = points[i + 2] || p2;
-      const c1x = p1[0] + (p2[0] - p0[0]) / 6, c1y = p1[1] + (p2[1] - p0[1]) / 6;
-      const c2x = p2[0] - (p3[0] - p1[0]) / 6, c2y = p2[1] - (p3[1] - p1[1]) / 6;
-      path += ` C${c1x.toFixed(1)} ${c1y.toFixed(1)} ${c2x.toFixed(1)} ${c2y.toFixed(1)} ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
-    }
+    curveSegments(points).forEach(s => {
+      path += ` C${s.c1x.toFixed(1)} ${s.c1y.toFixed(1)} ${s.c2x.toFixed(1)} ${s.c2y.toFixed(1)} ${s.x1.toFixed(1)} ${s.y1.toFixed(1)}`;
+    });
     return path;
   }
 
-  // The same Catmull-Rom tangents smoothPath emits, kept as numbers so the curve can
-  // be evaluated at any x rather than only at the knots sitting under each bar.
+  // The same tangents smoothPath emits, kept as numbers so the curve can be
+  // evaluated at any x rather than only at the knots.
   function curveSegments(points) {
     const segments = [];
     for (let i = 0; i < points.length - 1; i += 1) {
@@ -238,8 +301,6 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;
   }
 
-  // x climbs monotonically along a segment, so bisecting t finds the point whose x
-  // matches, and the y there is the curve's height at that x.
   function segmentYAt(segment, x) {
     let lo = 0;
     let hi = 1;
@@ -251,10 +312,8 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     return cubicAt(segment.y0, segment.c1y, segment.c2y, segment.y1, t);
   }
 
-  // Where a vertical line at x meets the uppermost curve, in viewBox units, plus which
-  // line it landed on — the node and its charge take that line's own colour. x is
-  // clamped into each curve's own span so the node waits at the end of the line
-  // instead of vanishing once the pointer passes the first or last bar.
+  // Where a vertical line at x meets the uppermost curve, plus which line it landed
+  // on — the node and its charge take that line's own colour.
   function curveTopAt(lines, x) {
     let top = null;
     lines.forEach((line, lineIndex) => {
@@ -268,8 +327,8 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     return top;
   }
 
-  // How far along the DRAWN path a given x sits. The charge streak is placed by arc
-  // length, and arc length only matches the knot distances at the knots themselves.
+  // How far along the DRAWN path a given x sits; the charge streak is placed by
+  // arc length.
   function lengthAtX(path, x) {
     const total = path.getTotalLength();
     let lo = 0;
@@ -281,241 +340,264 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     return { at: (lo + hi) / 2, total };
   }
 
-  function activeDays() {
+  // USAGE-CHART-RANGE: the per-day window as consecutive calendar days, ending
+  // today (UTC) or on the last day the server reported, whichever is later. Days
+  // with no usage are filled in empty, so the bars keep one width.
+  function dayWindow() {
     const available = Array.isArray(payload?.days) ? payload.days : [];
-    const base = interval !== 'day' || dateRange === 0 ? available : available.slice(-dateRange);
+    const byDate = new Map(available.map(day => [String(day?.date || '').slice(0, 10), day]));
+    const today = isoDay(Date.now());
+    const last = available.length ? String(available[available.length - 1]?.date || '').slice(0, 10) : '';
+    const end = last > today ? last : today;
+    let from;
+    let to = end;
+    if (rangeMode === 'custom' && customRange) ({ from, to } = customRange);
+    else from = isoDay(dayMs(end) - ((rangeMode === 'month' ? 28 : 7) - 1) * DAY_MS);
+    const days = [];
+    for (let ms = dayMs(from), stop = dayMs(to); ms <= stop && days.length < MAX_CUSTOM_DAYS; ms += DAY_MS) {
+      const date = isoDay(ms);
+      days.push(byDate.get(date) || { date, models: {} });
+    }
+    return { days, from, to };
+  }
+
+  function firstUsedDay() {
+    const available = Array.isArray(payload?.days) ? payload.days : [];
+    const used = available.find(day => Object.values(day?.models || {}).some(v => Number(v?.usage_tokens) > 0 || Number(v?.cost_usd) > 0));
+    return used ? String(used.date).slice(0, 10) : '';
+  }
+
+  function activeDays() {
+    const base = interval === 'day' ? dayWindow().days : (Array.isArray(payload?.days) ? payload.days : []);
     if (!selectedBuckets) return { base, days: base };
     const [from, to] = selectedBuckets;
     return { base, days: base.slice(from, to + 1) };
   }
 
-  // Sessions regularly number in the hundreds, so listing every one would bury the
-  // panel. That view shows the day's five busiest and says so; the Total row still
-  // covers every session so it keeps matching the drawn bar height.
-  const TOP_SESSIONS = 5;
-
-  // TIP-PINNED-PANEL: the info panel no longer trails the pointer. It is pinned to a
-  // corner of the plot and shows TWO states. With nothing focused it summarises the
-  // whole visible range: every visible series ranked by its total over the range, plus
-  // a grand total. The instant the pointer focuses a day the same panel swaps to that
-  // day's breakdown. Anchoring it to a corner is what keeps it clear of the bars and
-  // the dashed trend entirely — a panel this tall can never reliably dodge a curve
-  // that fills most of the plot, so it simply stops trying to and parks instead.
-  function summaryHtml(series, days, key, formatter, layout) {
-    const totals = series.map((item, index) => ({
-      item,
-      index,
-      value: days.reduce((sum, day) => sum + (Number(day?.models?.[item]?.[key]) || 0), 0),
-    }));
-    const ranked = groupBy === 'sessions' ? [...totals].sort((a, b) => b.value - a.value) : totals;
-    const shown = groupBy === 'sessions' ? ranked.slice(0, TOP_SESSIONS) : ranked;
-    const rows = shown.map(({ item, index, value }) =>
-      `<div class="ac-model-analytics-tip-row"><i style="background:${seriesColor(index, series.length)}"></i><span>${esc(seriesLabel(item))}</span><b>${esc(formatter(value))}</b></div>`
-    ).join('');
-    const note = groupBy === 'sessions' && ranked.length > TOP_SESSIONS
-      ? `<div class="ac-model-analytics-tip-note">Top ${TOP_SESSIONS} of ${ranked.length} sessions</div>`
-      : '';
-    const grand = totals.reduce((sum, entry) => sum + entry.value, 0);
-    const total = layout === 'stacked'
-      ? `<div class="ac-model-analytics-tip-row ac-model-analytics-tip-total"><span>Total</span><b>${esc(formatter(grand))}</b></div>`
-      : '';
-    // The unfocused summary deliberately omits a date range so the pinned panel
-    // stays compact. A focused marker continues to show its individual date.
-    return `${rows}${note}${total}`;
+  function valueOf(day, series, key) {
+    if (series === OTHER) return view.rest.reduce((sum, item) => sum + (Number(day?.models?.[item]?.[key]) || 0), 0);
+    return Number(day?.models?.[series]?.[key]) || 0;
   }
 
-  // The focused state: one day's breakdown, which is what the pointer is asking about.
-  function tooltipHtml(day, series, key, formatter) {
-    const ranked = groupBy === 'sessions'
-      ? [...series].sort((a, b) => (Number(day?.models?.[b]?.[key]) || 0) - (Number(day?.models?.[a]?.[key]) || 0))
-      : series;
-    const shown = groupBy === 'sessions' ? ranked.slice(0, TOP_SESSIONS) : ranked;
-    // Colours stay keyed to the series' position in the full list so a row's dot
-    // still matches its segment in the bar.
-    const rows = shown.map(item => {
-      const value = Number(day?.models?.[item]?.[key]) || 0;
-      const index = series.indexOf(item);
-      return `<div class="ac-model-analytics-tip-row"><i style="background:${seriesColor(index, series.length)}"></i><span>${esc(seriesLabel(item))}</span><b>${esc(formatter(value))}</b></div>`;
-    }).join('');
-    const note = groupBy === 'sessions' && ranked.length > TOP_SESSIONS
-      ? `<div class="ac-model-analytics-tip-note">Top ${TOP_SESSIONS} of ${ranked.length} sessions</div>`
-      : '';
-    // A stacked bar's height is the day's total, so name that total explicitly.
-    const total = layout === 'stacked'
-      ? `<div class="ac-model-analytics-tip-row ac-model-analytics-tip-total"><span>Total</span><b>${esc(formatter(series.reduce((sum, item) => sum + (Number(day?.models?.[item]?.[key]) || 0), 0)))}</b></div>`
-      : '';
-    return `<div class="ac-model-analytics-tip-date">${esc(String(day?.date || '').replace('T', ' ') + (interval === 'day' ? '' : ' UTC'))}</div>${rows}${note}${total}`;
+  // USAGE-CHART-TOP: rank the visible series by their total over the whole range
+  // (not the zoomed slice, so zooming never reshuffles the list), keep the busiest
+  // that the palette can colour, and fold the rest into one grey "Other".
+  function buildView(base, key) {
+    const allSeries = Array.isArray(payload?.models) ? payload.models : [];
+    const candidates = allSeries.filter(item => !visibleModels || visibleModels.has(item));
+    const ranked = candidates
+      .map(item => ({ item, total: base.reduce((sum, day) => sum + (Number(day?.models?.[item]?.[key]) || 0), 0) }))
+      .filter(entry => entry.total > 0)
+      .sort((a, b) => b.total - a.total)
+      .map(entry => entry.item);
+    const named = ranked.length > PALETTE_SIZE ? ranked.slice(0, PALETTE_SIZE) : ranked;
+    const rest = ranked.slice(named.length);
+    assignColors(named);
+    const noun = rest.length === 1 ? GROUP_NOUN[groupBy] : `${GROUP_NOUN[groupBy]}s`;
+    return { named, rest, series: rest.length ? [...named, OTHER] : named, otherLabel: `${rest.length} other ${noun}` };
+  }
+
+  function bucketLabel(day, long = false) {
+    const date = String(day?.date || '');
+    if (interval === 'day') return shortDay(date.slice(0, 10), long);
+    const time = date.slice(11, 16);
+    return long ? `${shortDay(date.slice(0, 10))}, ${time} UTC` : time;
+  }
+
+  function windowLabel(days) {
+    if (!days.length) return '';
+    if (interval !== 'day') {
+      const span = interval === 'minute' ? 'Past hour, per minute' : 'Past 2 days, per hour';
+      return selectedBuckets ? `${bucketLabel(days[0], true)} – ${bucketLabel(days[days.length - 1])} UTC` : `${span} (UTC)`;
+    }
+    return rangeText(String(days[0].date).slice(0, 10), String(days[days.length - 1].date).slice(0, 10));
+  }
+
+  // The header figure: the range total at rest, or the focused bucket's total. The
+  // chosen metric leads; the other metric and the dates follow in small type.
+  function paintSum(days, label) {
+    const allSeries = view ? [...view.named, ...view.rest] : [];
+    const total = key => days.reduce((sum, day) => sum + allSeries.reduce((s, item) => s + (Number(day?.models?.[item]?.[key]) || 0), 0), 0);
+    const tokens = formatTokens(total('usage_tokens'));
+    const cost = formatCost(total('cost_usd'));
+    const [lead, other] = metric === 'cost' ? [cost, `${tokens} tokens`] : [`${tokens} tokens`, cost];
+    sum.querySelector('b').textContent = lead;
+    sum.querySelector('span').textContent = `${other} · ${label}`;
+  }
+
+  function paintList(days) {
+    const list = chart.querySelector('.ac-model-analytics-list');
+    if (!list || !view) return;
+    list.querySelectorAll('[data-model-series]').forEach(row => {
+      const series = row.dataset.modelSeries;
+      const value = days.reduce((total, day) => total + valueOf(day, series, geometry.key), 0);
+      const cell = row.querySelector('b');
+      cell.textContent = value > 0 ? geometry.formatter(value) : '–';
+      row.classList.toggle('is-zero', value <= 0);
+    });
+  }
+
+  function showRange() {
+    focusedBucket = -1;
+    if (!geometry) return;
+    paintSum(geometry.days, windowLabel(geometry.days));
+    paintList(geometry.days);
+    chart.querySelector('.ac-model-analytics-list')?.classList.remove('is-focused');
+  }
+
+  function showBucket(bucket) {
+    if (!geometry || bucket === focusedBucket) return;
+    focusedBucket = bucket;
+    const day = geometry.days[bucket];
+    paintSum([day], bucketLabel(day, true));
+    paintList([day]);
+    chart.querySelector('.ac-model-analytics-list')?.classList.add('is-focused');
+  }
+
+  function chartWidth() {
+    const width = Math.round(chart.getBoundingClientRect().width || host.getBoundingClientRect().width || 0);
+    return width > 0 ? Math.max(260, width) : 640;
+  }
+
+  // A bar's segments meet with no gap; only the top of the whole stack is rounded.
+  function barPath(x, y, w, h, r) {
+    const rr = Math.max(0, Math.min(r, w / 2, h));
+    return `M${x.toFixed(2)} ${(y + h).toFixed(2)}V${(y + rr).toFixed(2)}Q${x.toFixed(2)} ${y.toFixed(2)} ${(x + rr).toFixed(2)} ${y.toFixed(2)}H${(x + w - rr).toFixed(2)}Q${(x + w).toFixed(2)} ${y.toFixed(2)} ${(x + w).toFixed(2)} ${(y + rr).toFixed(2)}V${(y + h).toFixed(2)}Z`;
   }
 
   function render() {
     const { base, days } = activeDays();
-    // payload.models is the API's GENERIC series container: model names under the
-    // Models grouping, session ids under Sessions, agent ids under Agents.
-    const allSeries = Array.isArray(payload?.models) ? payload.models : [];
-    const series = allSeries.filter(item => !visibleModels || visibleModels.has(item));
     const key = metric === 'cost' ? 'cost_usd' : 'usage_tokens';
     const formatter = metric === 'cost' ? formatCost : formatTokens;
-    // NESTED-AGENT-STACKS: My Agents keeps the familiar model stack, but gives
-    // each active agent its own sibling stack in a day's band. A roster-only
-    // agent never enters nestedAgents, so it cannot reserve an empty slot.
-    const nested = nestedAgentStacks && payload?.group_by === 'agent_models' && groupBy === 'models' && layout === 'stacked';
-    const nestedAgents = nested ? activeNestedAgents(series, days, key) : [];
-    // In stacked mode a bar's height is that day's TOTAL across series, so the
-    // automatic ceiling must be the largest daily total — sizing it from the
-    // largest single series makes every stack taller than the plot and clips the
-    // topmost segment away entirely. Nested stacks are independently scaled bars.
-    const observed = nested
-      ? Math.max(0, ...days.flatMap(day => nestedAgents.map(agent => agent.series.reduce((sum, item) => sum + (Number(day?.models?.[item]?.[key]) || 0), 0))))
-      : layout === 'stacked'
-        ? Math.max(0, ...days.map(day => series.reduce((sum, item) => sum + (Number(day?.models?.[item]?.[key]) || 0), 0)))
-        : Math.max(0, ...days.flatMap(day => series.map(item => Number(day?.models?.[item]?.[key]) || 0)));
-    // The y axis is gone, so there is no manual maximum any more: the ceiling is
-    // always the rounded automatic fit for whatever window is on screen.
-    const ceiling = niceCeiling(observed);
+    const axisFormatter = metric === 'cost' ? formatAxisCost : formatTokens;
+    view = buildView(base, key);
+    const series = view.series;
+    const lines = layout === 'lines';
+    rangeToggle.hidden = interval !== 'day';
+    if (resetButton) resetButton.hidden = !selectedBuckets;
+    const daily = days.map(day => series.map(item => valueOf(day, item, key)));
+    const observed = lines
+      ? Math.max(0, ...daily.flat())
+      : Math.max(0, ...daily.map(values => values.reduce((a, b) => a + b, 0)));
     if (!series.length || !days.length || observed <= 0) {
       geometry = null;
-      if (resetButton) resetButton.hidden = !selectedBuckets;
-      chart.innerHTML = `<p class="ac-model-analytics-empty">No recorded ${GROUP_NOUN[groupBy]} usage in the selected range.</p>`;
+      paintSum(days, windowLabel(days));
+      chart.innerHTML = `<p class="ac-model-analytics-empty">No ${GROUP_NOUN[groupBy]} usage ${interval === 'day' ? `between ${esc(windowLabel(days))}` : 'in this window'}.${interval === 'day' && rangeMode !== 'custom' ? ' Choose Custom to look further back.' : ''}</p>`;
       return;
     }
 
-    // No y axis at all: no scale labels and no horizontal gridlines. The left
-    // margin collapses to a small gutter now that nothing is labelled there.
-    const W = 880, H = 310, L = 14, R = 20, T = 18, B = 48;
+    // USAGE-CHART-SIZE: the drawing is laid out at the chart's real pixel width, so
+    // text and bars keep their size on a phone instead of shrinking with a scaled
+    // view box. A narrow chart also gets a shorter plot.
+    const W = chartWidth();
+    const phone = W < PHONE_WIDTH;
+    const H = phone ? 210 : 260;
+    // The left gutter holds the scale labels, so bars never cover them.
+    const L = phone ? 32 : 40, R = 2, T = 10, B = 24;
     const plotW = W - L - R, plotH = H - T - B;
-    const xStep = plotW / days.length;
-    const groupW = Math.min(xStep * 0.78, 32);
-    const stacked = layout === 'stacked';
-    const gap = Math.min(2, groupW / Math.max(series.length * 4, 1));
-    const barW = Math.max(1, (groupW - gap * Math.max(series.length - 1, 0)) / series.length);
-    const bars = nested ? days.map((day, dayIndex) => {
-      const dayW = xStep * 0.82;
-      const agentGap = Math.min(3, dayW / Math.max(nestedAgents.length * 5, 1));
-      const agentW = Math.max(1, (dayW - agentGap * Math.max(nestedAgents.length - 1, 0)) / nestedAgents.length);
-      const dayX = L + dayIndex * xStep + (xStep - dayW) / 2;
-      return nestedAgents.map((agent, agentIndex) => {
-        let used = 0;
-        const x = dayX + agentIndex * (agentW + agentGap);
-        const segments = agent.series.map(item => {
-          const value = Number(day?.models?.[item]?.[key]) || 0;
-          const height = value > 0 ? Math.min(value / ceiling * plotH, plotH - used) : 0;
-          const y = T + plotH - used - height;
-          used += height;
-          const seriesIndex = series.indexOf(item);
-          return height > 0 ? `<rect class="ac-model-analytics-bar" data-model-series="${esc(item)}" fill="${seriesColor(seriesIndex, series.length)}" x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${agentW.toFixed(2)}" height="${height.toFixed(2)}" rx="1.5"><title>${esc(agent.label)} · ${esc(nestedMeta(item).model || seriesLabel(item))} · ${esc(String(day.date || ''))}: ${esc(formatter(value))}</title></rect>` : '';
-        }).join('');
-        return `<g class="ac-model-analytics-agent-bar-group" data-agent-id="${esc(agent.id)}" data-agent-label="${esc(agent.label)}" data-date="${esc(String(day.date || ''))}">${segments}</g>`;
-      }).join('');
-    }).join('') : days.map((day, dayIndex) => {
-      const groupX = L + dayIndex * xStep + (xStep - groupW) / 2;
-      const segments = [];
-      if (stacked) {
-        let used = 0;
-        series.forEach((item, seriesIndex) => {
-          const value = Number(day?.models?.[item]?.[key]) || 0;
-          const height = value > 0 ? Math.min(value / ceiling * plotH, plotH - used) : 0;
-          if (height > 0) segments.push({ item, seriesIndex, value, height, x: groupX, width: groupW, y: T + plotH - used - height });
-          used += height;
-        });
-      } else {
-        series.forEach((item, seriesIndex) => {
-          const value = Number(day?.models?.[item]?.[key]) || 0;
-          const height = value > 0 ? Math.max(1, Math.min(plotH, value / ceiling * plotH)) : 0;
-          if (height > 0) segments.push({ item, seriesIndex, value, height, x: groupX + seriesIndex * (barW + gap), width: barW, y: T + plotH - height });
-        });
-      }
-      return segments.map(({ item, seriesIndex, value, height, x, width, y }) =>
-        `<rect class="ac-model-analytics-bar" fill="${seriesColor(seriesIndex, series.length)}" x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${width.toFixed(2)}" height="${height.toFixed(2)}" rx="1.5"><title>${esc(seriesLabel(item))} · ${esc(String(day.date || ''))}: ${esc(formatter(value))}</title></rect>`
-      ).join('');
-    }).join('');
-    // The curve is threaded through the TOP of every bar: one curve over the daily
-    // totals when the bars are stacked, or one curve per series when they sit side
-    // by side, since then every bar has its own top to pass through.
-    const trendValues = nested
-      ? nestedAgents.map(agent => days.map(day => agent.series.reduce((sum, item) => sum + (Number(day?.models?.[item]?.[key]) || 0), 0)))
-      : stacked
-        ? [days.map(day => series.reduce((sum, item) => sum + (Number(day?.models?.[item]?.[key]) || 0), 0))]
-        : series.map(item => days.map(day => Number(day?.models?.[item]?.[key]) || 0));
-    const trendStrokes = nested
-      ? nestedAgents.map((agent, index) => seriesColor(index, nestedAgents.length))
-      : stacked ? ['var(--accent)'] : series.map((item, index) => seriesColor(index, series.length));
-    // The knots behind each drawn curve are kept as numbers as well, so the glowing
-    // node can be placed on the curve at ANY x, not only at the bucket centres. Each
-    // line also keeps its own stroke, so the node and its charge can take that colour
-    // instead of a fixed accent.
+    const n = days.length;
+    const xStep = plotW / n;
+    const barW = Math.max(1.5, Math.min(xStep * (n > 40 ? 0.8 : 0.64), 44));
+    const step = niceStep(observed);
+    const top = Math.ceil(observed / step) * step;
+    const y = value => T + plotH - Math.max(0, Math.min(plotH, value / top * plotH));
+    const centre = index => L + index * xStep + xStep / 2;
+
+    // USAGE-CHART-SCALE: a few faint lines on round values, labelled at the left
+    // edge, so a tall day can be read without hovering.
+    const grid = [];
+    for (let value = step; value <= top + step / 1000; value += step) {
+      const gy = y(value).toFixed(1);
+      grid.push(`<line class="ac-model-analytics-grid" x1="${L}" x2="${W - R}" y1="${gy}" y2="${gy}"></line><text class="ac-model-analytics-grid-label" x="${L - 6}" y="${gy}" text-anchor="end" dominant-baseline="middle">${esc(axisFormatter(value))}</text>`);
+    }
+    const baseline = `<line class="ac-model-analytics-baseline" x1="${L}" x2="${W - R}" y1="${T + plotH}" y2="${T + plotH}"></line><text class="ac-model-analytics-grid-label" x="${L - 6}" y="${T + plotH}" text-anchor="end" dominant-baseline="middle">0</text>`;
+
+    let marks = '';
     const trendLines = [];
     const trendPaths = [];
-    if (days.length >= 3) {
-      trendValues.forEach((values, lineIndex) => {
-        const points = values.map((value, index) => {
-          const centre = nested
-            ? (() => { const dayW = xStep * 0.82; const agentGap = Math.min(3, dayW / Math.max(nestedAgents.length * 5, 1)); const agentW = Math.max(1, (dayW - agentGap * Math.max(nestedAgents.length - 1, 0)) / nestedAgents.length); return L + index * xStep + (xStep - dayW) / 2 + lineIndex * (agentW + agentGap) + agentW / 2; })()
-            : stacked
-              ? L + index * xStep + xStep / 2
-              : L + index * xStep + (xStep - groupW) / 2 + lineIndex * (barW + gap) + barW / 2;
-          return [centre, T + plotH - Math.max(0, Math.min(plotH, value / ceiling * plotH))];
-        });
-        const stroke = trendStrokes[lineIndex] || 'var(--accent)';
-        trendLines.push({ segments: curveSegments(points), stroke });
-        trendPaths.push(`<path class="ac-model-analytics-trend" clip-path="url(#${scaleInputId}-plot-clip)" d="${smoothPath(points)}" stroke="${stroke}"></path>`);
+    if (lines) {
+      // One line per series, drawn back to front so the busiest sits on top.
+      [...series].reverse().forEach(item => {
+        const index = series.indexOf(item);
+        const points = days.map((_, dayIndex) => [centre(dayIndex), y(daily[dayIndex][index])]);
+        const color = colorOf(item);
+        const dots = n <= 31 ? points.map(([px, py]) => `<circle class="ac-model-analytics-dot" data-model-series="${esc(item)}" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${phone ? 2.2 : 2.6}" style="fill:${color}"></circle>`).join('') : '';
+        marks += points.length > 1
+          ? `<path class="ac-model-analytics-line" data-model-series="${esc(item)}" clip-path="url(#${idBase}-plot-clip)" d="${smoothPath(points)}" style="stroke:${color}"></path>${dots}`
+          : dots || `<circle class="ac-model-analytics-dot" data-model-series="${esc(item)}" cx="${points[0][0].toFixed(1)}" cy="${points[0][1].toFixed(1)}" r="3" style="fill:${color}"></circle>`;
       });
+      series.forEach((item, index) => {
+        if (n < 2) return;
+        const points = days.map((_, dayIndex) => [centre(dayIndex), y(daily[dayIndex][index])]);
+        trendLines.push({ segments: curveSegments(points), stroke: colorOf(item), index });
+      });
+    } else {
+      marks = days.map((day, dayIndex) => {
+        const x = centre(dayIndex) - barW / 2;
+        let used = 0;
+        const parts = [];
+        series.forEach((item, index) => {
+          const value = daily[dayIndex][index];
+          if (!(value > 0)) return;
+          const y0 = y(used + value);
+          const height = y(used) - y0;
+          used += value;
+          parts.push({ item, value, y0, height });
+        });
+        return parts.map((part, partIndex) => {
+          const isTop = partIndex === parts.length - 1;
+          const shape = isTop
+            ? `<path class="ac-model-analytics-bar" data-model-series="${esc(part.item)}" d="${barPath(x, part.y0, barW, part.height, Math.min(4, barW / 3))}" style="fill:${colorOf(part.item)}">`
+            : `<rect class="ac-model-analytics-bar" data-model-series="${esc(part.item)}" x="${x.toFixed(2)}" y="${part.y0.toFixed(2)}" width="${barW.toFixed(2)}" height="${part.height.toFixed(2)}" style="fill:${colorOf(part.item)}">`;
+          return `${shape}<title>${esc(seriesLabel(part.item))} · ${esc(bucketLabel(day, true))}: ${esc(formatter(part.value))}</title></${isTop ? 'path' : 'rect'}>`;
+        }).join('');
+      }).join('');
+      // An invisible curve over the bar tops: the glowing hover node rides it.
+      if (n >= 3) {
+        const points = daily.map((values, dayIndex) => [centre(dayIndex), y(values.reduce((a, b) => a + b, 0))]);
+        trendLines.push({ segments: curveSegments(points), stroke: 'var(--accent)', index: 0 });
+        trendPaths.push(`<path class="ac-model-analytics-trend" clip-path="url(#${idBase}-plot-clip)" d="${smoothPath(points)}"></path>`);
+      }
     }
-    // The charge is TWO shared strokes rather than a lit copy of every line: it only
-    // ever rides the one line the node is on, so its geometry is copied in from that
-    // line instead. Both sit after the curves so the streak draws over them.
-    const charge = trendPaths.length
-      ? `<path class="ac-model-analytics-charge-glow" clip-path="url(#${scaleInputId}-plot-clip)"></path><path class="ac-model-analytics-charge" clip-path="url(#${scaleInputId}-plot-clip)"></path>`
+    const charge = trendLines.length
+      ? `<path class="ac-model-analytics-charge-glow" clip-path="url(#${idBase}-plot-clip)"></path><path class="ac-model-analytics-charge" clip-path="url(#${idBase}-plot-clip)"></path>`
       : '';
-    const trend = `${trendPaths.join('')}${charge}`;
-    // The date labels are no longer their own click target: the axis band below
-    // the plot owns both the range popover (click) and range selection (drag).
-    const labels = days.map((day, index) => (index % Math.max(1, Math.ceil(days.length / 8)) === 0 || index === days.length - 1)
-      ? `<text class="ac-model-analytics-axis" x="${(L + index * xStep + xStep / 2).toFixed(1)}" y="${H - 15}" text-anchor="middle">${esc(interval === 'day' ? String(day.date || '').slice(5).replace('-', '/') : String(day.date || '').slice(11, 16))}</text>` : '').join('');
-    // Hundreds of sessions cannot be read as legend entries, so Sessions mode
-    // states how many series it is charting instead. Models and agents keep the
-    // legend, which is also the anchor for the per-series visibility picker.
-    const legend = groupBy === 'sessions'
-      ? `<div class="ac-model-analytics-legend ac-model-analytics-legend-count" aria-label="Sessions in chart">${series.length} Session${series.length === 1 ? '' : 's'}</div>`
-      : `<div class="ac-model-analytics-legend" aria-label="${esc(GROUP_NOUNS[groupBy])} in chart">${series.map((item, index) => `<button type="button" class="ac-model-analytics-legend-item" data-chart-popover="models"><i style="background:${seriesColor(index, series.length)}"></i>${esc(seriesLabel(item))}</button>`).join('')}</div>`;
-    const title = metric === 'cost' ? 'Cost (USD)' : 'Tokens';
-    // The reset control is a persistent header button, so render only flips its
-    // visibility instead of rebuilding it inside the plot.
-    if (resetButton) resetButton.hidden = !selectedBuckets;
-    chart.innerHTML = `<div class="ac-model-analytics-plot"><svg class="ac-model-analytics-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)} per ${interval} ${stacked ? `stacked by ${groupBy}` : `grouped by ${groupBy}`} over ${days.length} ${interval} buckets (UTC), up to ${esc(formatter(ceiling))}"><defs><clipPath id="${scaleInputId}-plot-clip"><rect x="${L}" y="${T}" width="${plotW}" height="${plotH}"></rect></clipPath></defs>${bars}${trend}${labels}</svg><div class="ac-model-analytics-tip"></div><div class="ac-model-analytics-hover-layer" aria-hidden="true" style="left:${(L / W * 100).toFixed(3)}%;right:${(R / W * 100).toFixed(3)}%;top:${(T / H * 100).toFixed(3)}%;bottom:${(B / H * 100).toFixed(3)}%"><div class="ac-model-analytics-cross" hidden></div><div class="ac-model-analytics-node" hidden></div><div class="ac-model-analytics-tip" hidden></div><div class="ac-model-analytics-zoombox" hidden></div></div><div class="ac-model-analytics-axis-band" data-chart-popover="range" role="presentation" title="Drag across the dates to zoom; click for range options; pinch the graph to zoom both axes" style="left:${(L / W * 100).toFixed(3)}%;right:${(R / W * 100).toFixed(3)}%;top:${((T + plotH) / H * 100).toFixed(3)}%;bottom:0"></div></div>${legend}`;
-    geometry = { L, R, T, B, W, H, plotW, plotH, n: days.length, days, base, series, key, formatter, trendLines };
-    // TIP-PINNED-PANEL: the panel starts on the RANGE summary and swaps to a day's
-    // breakdown only while the pointer is focused on one. Re-rendering (zoom, metric,
-    // grouping, range) therefore always lands back on the summary.
-    showSummary();
-  }
-
-  // Fill the pinned panel with the range-level summary — every visible series ranked
-  // by its total across the days currently on screen.
-  function showSummary() {
-    const tip = chart.querySelector('.ac-model-analytics-tip');
-    if (!tip || !geometry) return;
-    tip.innerHTML = summaryHtml(geometry.series, geometry.days, geometry.key, geometry.formatter, layout);
+    // Date labels keep at least ~52px between them, whatever the width.
+    const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(plotW / (interval === 'day' ? 52 : 44)))));
+    const labels = days.map((day, index) => {
+      if (index % every !== 0) return '';
+      const anchor = 'middle';
+      const lx = centre(index);
+      return `<text class="ac-model-analytics-axis" x="${lx.toFixed(1)}" y="${H - 6}" text-anchor="${anchor}">${esc(bucketLabel(day))}</text>`;
+    }).join('');
+    const title = metric === 'cost' ? 'Cost' : 'Tokens';
+    const rows = series.map((item, index) => `<button type="button" class="ac-model-analytics-row" data-chart-popover="models" data-model-series="${esc(item)}"${index >= PHONE_ROWS ? ' data-extra' : ''} title="Choose what the chart shows"><i style="background:${colorOf(item)}"></i><span>${esc(seriesLabel(item))}</span><b></b></button>`).join('');
+    const extra = series.length - PHONE_ROWS;
+    const more = extra > 0 ? `<button type="button" class="ac-model-analytics-list-more" data-model-analytics-list-more aria-expanded="${listOpen}">${listOpen ? 'Show fewer' : `+${extra} more`}</button>` : '';
+    chart.innerHTML = `<div class="ac-model-analytics-plot"><svg class="ac-model-analytics-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)} per ${interval}, ${layout === 'lines' ? 'one line' : 'stacked'} per ${GROUP_NOUN[groupBy]}, ${esc(windowLabel(days))}, up to ${esc(formatter(top))}"><defs><clipPath id="${idBase}-plot-clip"><rect x="${L}" y="${T - 4}" width="${plotW}" height="${plotH + 4}"></rect></clipPath></defs>${grid.join('')}${baseline}${marks}${trendPaths.join('')}${charge}${labels}</svg><div class="ac-model-analytics-hover-layer" aria-hidden="true" style="left:${(L / W * 100).toFixed(3)}%;right:${(R / W * 100).toFixed(3)}%;top:${(T / H * 100).toFixed(3)}%;bottom:${(B / H * 100).toFixed(3)}%"><div class="ac-model-analytics-cross" hidden></div><div class="ac-model-analytics-node" hidden></div><div class="ac-model-analytics-zoombox" hidden></div></div><div class="ac-model-analytics-axis-band" data-chart-popover="${interval === 'day' ? 'range' : ''}" role="presentation" title="Drag across the dates to zoom in; pinch the graph to zoom" style="left:${(L / W * 100).toFixed(3)}%;right:${(R / W * 100).toFixed(3)}%;top:${((T + plotH) / H * 100).toFixed(3)}%;bottom:0"></div></div><div class="ac-model-analytics-list${listOpen ? ' is-open' : ''}" aria-label="${esc(GROUP_NOUNS[groupBy])} in chart">${rows}${more}</div>`;
+    geometry = { L, R, T, B, W, H, plotW, plotH, n, days, base, series, key, formatter, trendLines };
+    focusedBucket = -1;
+    showRange();
   }
 
   // MODEL-LEGEND-ALIAS: rebuilt on every payload load AND whenever the roster's
-  // display names arrive, so a roster that resolves after the chart still re-labels
-  // the picker in place instead of leaving the raw ids behind.
+  // display names arrive, so a late roster re-labels the picker in place.
   function renderModelPicker() {
     const picker = host.querySelector('[data-model-analytics-models]');
     if (!picker) return;
-    // A picker row per session would be unusable, so Sessions mode relies on the
-    // "N Sessions" summary instead. Clearing one series' history is a MODEL
-    // action (the DELETE route takes a model name), so it stays models-only.
-    picker.innerHTML = groupBy === 'sessions' ? '' : (payload?.models || []).map(item => `<div class="ac-model-analytics-model-row"><label><input type="checkbox" value="${esc(item)}" ${!visibleModels || visibleModels.has(item) ? 'checked' : ''}><span>${esc(seriesLabel(item))}</span></label>${groupBy === 'models' ? `<button type="button" class="ac-model-analytics-history-clear" data-model-history-clear="${esc(item)}"></button>` : ''}</div>`).join('');
+    const title = host.querySelector('[data-model-analytics-picker-title]');
+    if (title) title.textContent = `Show these ${GROUP_NOUNS[groupBy].toLowerCase()}`;
+    // Clearing one series' history is a MODEL action (the DELETE route takes a model
+    // name), so it stays models-only.
+    picker.innerHTML = (payload?.models || []).map(item => `<div class="ac-model-analytics-model-row"><label><input type="checkbox" value="${esc(item)}" ${!visibleModels || visibleModels.has(item) ? 'checked' : ''}><span>${esc(seriesLabel(item))}</span></label>${groupBy === 'models' ? `<button type="button" class="ac-model-analytics-history-clear" data-model-history-clear="${esc(item)}"></button>` : ''}</div>`).join('');
     picker.querySelectorAll('[data-model-history-clear]').forEach(button => resetHistoryClearBtn(button, button.dataset.modelHistoryClear || 'model'));
   }
 
   async function reload() {
     const version = ++loadVersion;
-    chart.innerHTML = '<p class="ac-model-analytics-empty">Loading usage…</p>';
+    if (!payload) chart.innerHTML = '<p class="ac-model-analytics-empty">Loading usage…</p>';
     try {
-      const analyticsGroupBy = nestedAgentStacks && groupBy === 'models' ? 'agent_models' : groupBy;
-      const params = new URLSearchParams({ days: String(dateRange), scope, interval, group_by: analyticsGroupBy });
+      const params = new URLSearchParams({ days: '0', scope, interval, group_by: groupBy });
       if (agentId) params.set('agent_id', agentId);
       const response = await fetchFn(apiPath(`/admin/settings/model-usage-analytics?${params.toString()}`));
       const data = response.ok ? await response.json() : null;
@@ -536,9 +618,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
   function hideHover() {
     chart.querySelector('.ac-model-analytics-cross')?.setAttribute('hidden', '');
     chart.querySelector('.ac-model-analytics-node')?.setAttribute('hidden', '');
-    // TIP-PINNED-PANEL: the panel is permanent, so losing the pointer only returns it
-    // to the range summary — it is never hidden.
-    showSummary();
+    showRange();
     chargeOff();
   }
 
@@ -549,13 +629,6 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     });
   }
 
-  // The stats panel belongs to the gesture; the locator does not. Releasing the
-  // touch drops the day readout but leaves the vertical line where it was put, and
-  // the panel falls back to the range summary (TIP-PINNED-PANEL).
-  function hideTip() {
-    showSummary();
-  }
-
   function dismissHoverOnOutsidePointer(event) {
     const plot = chart.querySelector('.ac-model-analytics-plot');
     if (!plot?.contains(event.target)) hideHover();
@@ -563,6 +636,16 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
   }
 
   document.addEventListener('pointerdown', dismissHoverOnOutsidePointer, true);
+
+  // USAGE-CHART-SIZE: a width change redraws the chart at its new pixel size.
+  let resizeFrame = 0;
+  const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+    cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(() => {
+      if (geometry && Math.abs(chartWidth() - geometry.W) > 1) render();
+    });
+  }) : null;
+  resizeObserver?.observe(chart);
 
   function chartPoint(event) {
     const layer = event.target.closest('.ac-model-analytics-hover-layer');
@@ -573,28 +656,22 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     return { layer, rect, x, y, slot: rect.width / geometry.n };
   }
 
-  // Range selection is deliberately confined to the x-axis band beneath the plot.
-  // Inside the plot a press-drag simply tracks the momentary locator, so a swipe
-  // across the graph can never reshape the axis by accident.
+  // Range selection is confined to the x-axis band beneath the plot. Inside the
+  // plot a press-drag simply tracks the locator, so a swipe across the graph can
+  // never reshape the axis by accident.
   chart.addEventListener('pointerleave', event => {
     if (event.target.closest('.ac-model-analytics-hover-layer')) {
-      // Only the readout goes: the locator stays put once a touch lifts.
-      hideTip();
+      showRange();
       const zbox = chart.querySelector('.ac-model-analytics-zoombox');
       if (zbox) zbox.hidden = true;
     }
-    // A pointer that leaves without a pointerup must not linger in the pinch set,
-    // or the chart would keep thinking a second finger is still down.
     activePointers.delete(event.pointerId);
     if (pinch && activePointers.size < 2) pinch = null;
   });
 
   // ── Pinch to zoom ──────────────────────────────────────────────────────────
-  // A pinch rewrites the VISIBLE WINDOW instead of scaling the drawing. A CSS or
-  // SVG transform would only magnify the same picture; narrowing the window
-  // genuinely shrinks the x range, and because the y ceiling is recomputed from
-  // the days actually on screen, the y range re-fits at the same moment. That is
-  // what makes a pinch zoom into real detail on BOTH axes.
+  // A pinch rewrites the VISIBLE WINDOW instead of scaling the drawing, and the
+  // scale re-fits the days on screen, so a pinch zooms into real detail.
   const MIN_PINCH_BUCKETS = 2;
 
   function pinchMetrics() {
@@ -605,8 +682,6 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     };
   }
 
-  // Apply an x-window of `span` base buckets, anchored so the bucket under the
-  // gesture midpoint stays put, then drop any manual maximum so y auto-fits.
   function applyZoom(span, anchorIndex, fraction) {
     const total = geometry?.base?.length || 0;
     if (total < MIN_PINCH_BUCKETS) return false;
@@ -614,18 +689,16 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     const from = Math.max(0, Math.min(total - nextSpan, Math.round(anchorIndex - fraction * nextSpan)));
     const next = nextSpan >= total ? null : [from, from + nextSpan - 1];
     if (selectedBuckets && next && next[0] === selectedBuckets[0] && next[1] === selectedBuckets[1]) return false;
+    if (!selectedBuckets && !next) return false;
     selectedBuckets = next;
-    // The ceiling is re-derived from the visible days on every render, so the y
-    // range re-fits the zoomed window with no extra work needed here.
     render();
     return true;
   }
 
   function beginPinch() {
-    // A pinch supersedes any single-pointer gesture already running.
     rangeDrag = null;
     pinch = null;
-    hideTip();
+    showRange();
     const zbox = chart.querySelector('.ac-model-analytics-zoombox');
     if (zbox) zbox.hidden = true;
     const layer = chart.querySelector('.ac-model-analytics-hover-layer');
@@ -634,23 +707,16 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     const { distance, midX } = pinchMetrics();
     const [from, to] = selectedBuckets || [0, geometry.base.length - 1];
     const fraction = Math.max(0, Math.min(1, (midX - rect.left) / Math.max(1, rect.width)));
-    pinch = {
-      distance,
-      fraction,
-      span: to - from + 1,
-      anchorIndex: from + fraction * (to - from + 1),
-    };
+    pinch = { distance, fraction, span: to - from + 1, anchorIndex: from + fraction * (to - from + 1) };
   }
 
   function updatePinch() {
     if (!pinch || !geometry) return;
-    // Fingers moving apart means zooming in, so the window span shrinks.
     applyZoom(pinch.span / (pinchMetrics().distance / pinch.distance), pinch.anchorIndex, pinch.fraction);
   }
 
   function endPointer(event) {
     activePointers.delete(event.pointerId);
-    // Lifting one finger ends the pinch; the window it produced stays.
     if (pinch && activePointers.size < 2) pinch = null;
   }
 
@@ -659,8 +725,6 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     const inPlot = event.target.closest('.ac-model-analytics-hover-layer, .ac-model-analytics-axis-band');
     if (inPlot && geometry) {
       activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      // The second finger turns the gesture into a pinch and cancels whatever the
-      // first one had begun.
       if (activePointers.size === 2) { beginPinch(); return; }
     }
     const band = event.target.closest('.ac-model-analytics-axis-band');
@@ -678,8 +742,6 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     if (activePointers.has(event.pointerId)) activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pinch) { updatePinch(); return; }
     if (rangeDrag) {
-      // The band and the hover layer share the same horizontal extent, so the
-      // zoombox takes band-local coordinates directly.
       const band = event.target.closest('.ac-model-analytics-axis-band');
       const zbox = chart.querySelector('.ac-model-analytics-zoombox');
       if (band && zbox) {
@@ -696,15 +758,10 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     const point = chartPoint(event);
     if (!point || !geometry) return;
     const cross = chart.querySelector('.ac-model-analytics-cross');
-    const tip = chart.querySelector('.ac-model-analytics-tip');
     const bucket = Math.max(0, Math.min(geometry.n - 1, Math.floor(point.x / point.slot)));
-    // The locator follows the pointer continuously. Snapping it to the bar centres made
-    // the whole overlay advance in visible steps, and anything riding it stepped too.
+    // The locator follows the pointer continuously rather than snapping to buckets.
     const nx = Math.max(0, Math.min(point.rect.width, point.x));
     if (cross) { cross.style.left = `${nx}px`; cross.style.height = `${point.rect.height}px`; cross.hidden = false; }
-    // The node sits where that same x meets the curve itself, so it glides between the
-    // bars instead of hopping bucket to bucket. ViewBox geometry is converted into the
-    // layer's own pixel box, which covers exactly the plot area.
     const node = chart.querySelector('.ac-model-analytics-node');
     const glowEl = chart.querySelector('.ac-model-analytics-charge-glow');
     const coreEl = chart.querySelector('.ac-model-analytics-charge');
@@ -714,11 +771,11 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
       const line = geometry.trendLines[picked.lineIndex];
       node.style.left = `${nx.toFixed(2)}px`;
       node.style.top = `${((picked.y - geometry.T) / geometry.plotH * point.rect.height).toFixed(2)}px`;
-      // The node wears the colour of the line it is riding, so the two read as one thing.
       node.style.setProperty('--node-color', line.stroke);
       node.hidden = false;
-      // The charge is that same line lit up, parked at the node's own distance along it.
-      const drawn = chart.querySelectorAll('.ac-model-analytics-trend')[picked.lineIndex];
+      const drawn = layout === 'lines'
+        ? chart.querySelector(`.ac-model-analytics-line[data-model-series="${CSS.escape(geometry.series[line.index])}"]`)
+        : chart.querySelector('.ac-model-analytics-trend');
       if (drawn && glowEl && coreEl) {
         const streak = 80;
         const { at, total } = lengthAtX(drawn, vbX);
@@ -735,19 +792,10 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
       if (node) node.hidden = true;
       chargeOff();
     }
-    if (tip) {
-      // TIP-PINNED-PANEL: the panel is parked in the plot's corner by CSS, so the only
-      // thing a focus does is swap its CONTENT to this day's breakdown. Nothing here
-      // touches left/top, which is what makes the panel perfectly stable: it never
-      // moves, never covers the curve as it chases the pointer, and needs no geometry
-      // to decide where to sit.
-      tip.innerHTML = tooltipHtml(geometry.days[bucket], geometry.series, geometry.key, geometry.formatter);
-    }
+    showBucket(bucket);
   });
-  // Desktop pinch has two routes: Chrome, Edge and Firefox report a trackpad pinch
-  // as ctrl+wheel, while Safari reports its own gesture events. Both resolve to the
-  // same step — scale the visible window about the point under the fingers. Plain
-  // wheel is deliberately left alone so the page still scrolls normally.
+  // Desktop pinch: Chrome, Edge and Firefox report a trackpad pinch as ctrl+wheel,
+  // Safari as gesture events. Both scale the visible window about the pointer.
   let pendingSpan = null;
   let pendingSpanAt = 0;
 
@@ -758,10 +806,8 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     const [from, to] = selectedBuckets || [0, total - 1];
     const span = to - from + 1;
     const fraction = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-    // A trackpad emits a long run of very small deltas. Deriving each one from the
-    // already-rounded window let a half-percent nudge round straight back to the same
-    // bucket count, so the pinch appeared to do nothing at all. The pending span is
-    // therefore carried as a float across the gesture and only rounded when applied.
+    // The pending span is carried as a float across a gesture, so a run of tiny
+    // trackpad deltas adds up instead of rounding back to the same window.
     const now = performance.now();
     if (pendingSpan == null || now - pendingSpanAt > 250) pendingSpan = span;
     pendingSpanAt = now;
@@ -774,13 +820,10 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     const layer = event.target.closest('.ac-model-analytics-hover-layer');
     if (!layer) return;
     event.preventDefault();
-    // deltaMode 1 reports lines and 2 reports pages; unscaled, the same gesture would
-    // crawl on those platforms.
     const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * 100 : event.deltaY;
     zoomAt(Math.exp(Math.max(-.4, Math.min(.4, delta * .0025))), event.clientX, layer);
   }, { passive: false });
 
-  // Safari's trackpad pinch never reaches the page as a wheel event.
   let gestureScale = 1;
   chart.addEventListener('gesturestart', event => {
     if (!geometry) return;
@@ -793,14 +836,14 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     event.preventDefault();
     const layer = chart.querySelector('.ac-model-analytics-hover-layer');
     const scale = Number(event.scale) || 1;
-    // Fingers apart means zooming in, which is a smaller window.
     zoomAt(gestureScale / scale, event.clientX, layer);
     gestureScale = scale;
   });
   chart.addEventListener('pointerup', event => {
     endPointer(event);
-    // Lifting the finger ends the readout but leaves the locator in place.
-    hideTip();
+    // A touch that lifts keeps the locator and the day it picked until the next
+    // touch elsewhere; a mouse leaving the plot hands the range back.
+    if (event.pointerType === 'mouse' && !event.target.closest('.ac-model-analytics-hover-layer')) showRange();
     const drag = rangeDrag;
     rangeDrag = null;
     const zbox = chart.querySelector('.ac-model-analytics-zoombox');
@@ -810,26 +853,42 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     if (!band) return;
     const rect = band.getBoundingClientRect();
     const x = event.clientX - rect.left;
-    // Short of the threshold this was a click, not a swipe: leave the range alone
-    // so the band's own click handler can open the date-range popover.
+    // Short of the threshold this was a click: the band's click opens the range menu.
     if (Math.abs(x - drag.x0) < DRAG_THRESHOLD) return;
     const slot = rect.width / geometry.n;
     const from = Math.max(0, Math.min(geometry.n - 1, Math.floor(Math.min(drag.x0, x) / slot)));
     const to = Math.max(0, Math.min(geometry.n - 1, Math.floor(Math.max(drag.x0, x) / slot)));
     if (to <= from) return;
-    const baseStart = geometry.base.findIndex(day => day === geometry.days[0]);
+    const baseStart = selectedBuckets ? selectedBuckets[0] : 0;
     selectedBuckets = [baseStart + from, baseStart + to];
-    // A drag-set window must not be picked up mid-gesture by a following pinch.
     pendingSpan = null;
     suppressPopoverUntil = performance.now() + 300;
     render();
   });
-  chart.addEventListener('pointercancel', event => { endPointer(event); hideTip(); });
+  chart.addEventListener('pointercancel', event => { endPointer(event); showRange(); });
 
-  stackedCheckbox?.addEventListener('change', () => {
-    layout = stackedCheckbox.checked ? 'stacked' : 'grouped';
-    render();
+  // Pointing at a list row lights its series and dims the rest.
+  function highlight(series) {
+    chart.querySelectorAll('.ac-model-analytics-svg [data-model-series]').forEach(el => {
+      el.classList.toggle('is-dim', !!series && el.dataset.modelSeries !== series);
+    });
+  }
+  // A touch has no hover, so only a mouse or pen lights a series.
+  chart.addEventListener('pointerover', event => {
+    if (event.pointerType === 'touch') return;
+    const row = event.target.closest('.ac-model-analytics-row');
+    if (row) highlight(row.dataset.modelSeries);
   });
+  chart.addEventListener('pointerout', event => {
+    const row = event.target.closest('.ac-model-analytics-row');
+    if (row && !row.contains(event.relatedTarget)) highlight('');
+  });
+
+  layoutButtons.forEach(button => button.addEventListener('click', () => {
+    layout = button.dataset.modelAnalyticsLayout === 'lines' ? 'lines' : 'stacked';
+    setRadio(layoutButtons, button);
+    render();
+  }));
 
   host.querySelector('[data-model-analytics-interval]').addEventListener('change', event => {
     interval = event.target.value;
@@ -841,11 +900,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     const next = button.dataset.modelAnalyticsGroup;
     if (next === groupBy || !GROUP_NOUNS[next]) return;
     groupBy = next;
-    groupButtons.forEach(item => {
-      const selected = item === button;
-      item.classList.toggle('active', selected);
-      item.setAttribute('aria-checked', String(selected));
-    });
+    setRadio(groupButtons, button);
     // Series keys are not comparable across groupings (a model name is not a
     // session id), so the previous visibility selection and zoom must not leak.
     visibleModels = null;
@@ -855,17 +910,52 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
 
   metricButtons.forEach(button => button.addEventListener('click', () => {
     metric = button.dataset.modelAnalyticsMetric;
-    metricButtons.forEach(item => {
-      const selected = item === button;
-      item.classList.toggle('active', selected);
-      item.setAttribute('aria-checked', String(selected));
-    });
+    setRadio(metricButtons, button);
     render();
   }));
+
+  function setRange(mode, custom = null) {
+    rangeMode = mode;
+    customRange = mode === 'custom' ? custom : null;
+    setRadio(rangeButtons, rangeButtons.find(button => button.dataset.modelAnalyticsRange === mode));
+    selectedBuckets = null;
+    if (payload) render();
+  }
+
+  rangeButtons.forEach(button => button.addEventListener('click', () => {
+    const mode = button.dataset.modelAnalyticsRange;
+    if (mode !== 'custom') setRange(mode);
+  }));
+
+  function fillCustomInputs() {
+    const { from, to } = dayWindow();
+    const today = isoDay(Date.now());
+    fromInput.value = from;
+    toInput.value = to;
+    fromInput.max = today;
+    toInput.max = today;
+  }
+
+  host.querySelector('[data-model-analytics-apply]').addEventListener('click', () => {
+    let from = fromInput.value;
+    let to = toInput.value || isoDay(Date.now());
+    if (!from) from = to;
+    if (from > to) [from, to] = [to, from];
+    if ((dayMs(to) - dayMs(from)) / DAY_MS >= MAX_CUSTOM_DAYS) from = isoDay(dayMs(to) - (MAX_CUSTOM_DAYS - 1) * DAY_MS);
+    setRange('custom', { from, to });
+    host.querySelector(`#${idBase}-range`)?.hidePopover?.();
+  });
+  host.querySelector('[data-model-analytics-all]').addEventListener('click', () => {
+    const to = isoDay(Date.now());
+    const first = firstUsedDay() || isoDay(Date.now() - 6 * DAY_MS);
+    setRange('custom', { from: first < to ? first : to, to });
+    host.querySelector(`#${idBase}-range`)?.hidePopover?.();
+  });
 
   function openAnchoredPopover(panel, trigger, kind) {
     if (!panel?.showPopover) return;
     host.querySelectorAll('.ac-model-analytics-popover:popover-open').forEach(openPanel => openPanel.hidePopover());
+    if (kind === 'range') fillCustomInputs();
     const anchor = trigger.getBoundingClientRect();
     panel.style.visibility = 'hidden';
     panel.showPopover();
@@ -873,13 +963,11 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     const gap = 8;
     const maxLeft = Math.max(gap, window.innerWidth - rect.width - gap);
     const maxTop = Math.max(gap, window.innerHeight - rect.height - gap);
-    let left = anchor.right + gap;
-    let top = anchor.top - 10;
-    if (kind === 'range') { left = anchor.left + anchor.width / 2 - rect.width / 2; top = anchor.top - rect.height - gap; }
-    else if (kind === 'models') { left = anchor.left; top = anchor.bottom + gap; }
-    // The kebab sits at the panel's top-right, so its menu right-aligns under the
-    // button instead of opening off the right edge of the viewport.
-    else if (kind === 'more') { left = anchor.right - rect.width; top = anchor.bottom + gap; }
+    let left = anchor.left;
+    let top = anchor.bottom + gap;
+    // Header controls sit at the panel's right edge, so their menus right-align.
+    if (kind === 'more' || (kind === 'range' && trigger.closest('.ac-model-analytics-head'))) left = anchor.right - rect.width;
+    else if (kind === 'range') { left = anchor.left + anchor.width / 2 - rect.width / 2; top = anchor.top - rect.height - gap; }
     panel.style.left = `${Math.min(Math.max(gap, left), maxLeft)}px`;
     panel.style.top = `${Math.min(Math.max(gap, top), maxTop)}px`;
     panel.style.visibility = '';
@@ -896,13 +984,12 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
   }
 
   // A native popover light-dismisses on pointerdown, so by the time a click lands
-  // the open panel already reads as closed and the click handler below would just
-  // re-open it — which is why pressing the kebab felt like nothing happened. Catch
+  // the open panel already reads as closed and the click would re-open it. Catch
   // the toggle-off during pointerdown, close explicitly, and suppress the reopen.
   host.addEventListener('pointerdown', event => {
     const trigger = event.target.closest('[data-chart-popover]');
-    if (!trigger) return;
-    const panel = host.querySelector(`#${scaleInputId}-${trigger.dataset.chartPopover}`);
+    if (!trigger || !trigger.dataset.chartPopover) return;
+    const panel = host.querySelector(`#${idBase}-${trigger.dataset.chartPopover}`);
     if (!panel?.matches(':popover-open')) return;
     suppressPopoverUntil = performance.now() + 500;
     panel.hidePopover();
@@ -935,46 +1022,48 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
       });
       return;
     }
+    const listMore = event.target.closest('[data-model-analytics-list-more]');
+    if (listMore) {
+      listOpen = !listOpen;
+      const list = listMore.closest('.ac-model-analytics-list');
+      list?.classList.toggle('is-open', listOpen);
+      listMore.setAttribute('aria-expanded', String(listOpen));
+      const extra = list ? list.querySelectorAll('[data-extra]').length : 0;
+      listMore.textContent = listOpen ? 'Show fewer' : `+${extra} more`;
+      return;
+    }
     const reset = event.target.closest('[data-model-analytics-reset-range]');
     if (reset) { selectedBuckets = null; render(); return; }
     const trigger = event.target.closest('[data-chart-popover]');
-    if (!trigger || performance.now() < suppressPopoverUntil) return;
+    if (!trigger || !trigger.dataset.chartPopover || performance.now() < suppressPopoverUntil) return;
     const kind = trigger.dataset.chartPopover;
-    openAnchoredPopover(host.querySelector(`#${scaleInputId}-${kind}`), trigger, kind);
-  });
-  host.querySelector('[data-model-analytics-range]').addEventListener('change', event => {
-    const nextRange = Number(event.target.value);
-    dateRange = Number.isFinite(nextRange) && nextRange >= 0 ? nextRange : 0;
-    selectedBuckets = null;
-    render();
+    openAnchoredPopover(host.querySelector(`#${idBase}-${kind}`), trigger, kind);
   });
   host.querySelector('[data-model-analytics-models]').addEventListener('change', () => {
-    visibleModels = new Set([...host.querySelectorAll('[data-model-analytics-models] input:checked')].map(input => input.value));
+    const checked = [...host.querySelectorAll('[data-model-analytics-models] input:checked')].map(input => input.value);
+    const all = (payload?.models || []).length;
+    visibleModels = checked.length === all ? null : new Set(checked);
     render();
   });
   // MODEL-LEGEND-ALIAS: the sibling model table owns the roster, so it publishes the
-  // display names here after every load. An empty map — no roster yet, or a model the
-  // roster does not cover — leaves every series labelled by its raw id.
+  // display names here after every load, in roster order.
   function setModelLabels(providers) {
     const next = new Map();
     (Array.isArray(providers) ? providers : []).forEach(row => {
       const model = String(row?.model || '');
       const name = String(row?.display_name || '').trim();
-      // First row wins for a model that appears twice, so the label stays stable
-      // across reorders. A row with no display name never contributes a label.
-      if (model && name && !next.has(model)) next.set(model, name);
+      // First row wins for a model that appears twice, so the label stays stable.
+      if (model && !next.has(model)) next.set(model, name);
     });
-    modelLabels = next;
+    modelLabels = new Map([...next].map(([model, name]) => [model, name]));
     if (!payload) return;
     renderModelPicker();
     render();
   }
 
-  // MODEL-FOCUS-NOTE: the transient "no usage yet" note raised when the row the user
-  // opened names a model the chart cannot plot. It lives in the card HEADER rather
-  // than the chart body, because every render() replaces that body's contents — and
-  // the header's left side is empty (its controls sit right), so the note never
-  // reflows the chart. It clears itself after 2s, and a click dismisses it early.
+  // MODEL-FOCUS-NOTE: the transient "no usage yet" note raised when the row the
+  // user opened names a model the chart cannot plot. It lives in the header,
+  // because every render() replaces the chart body. It clears itself after 2s.
   let focusNoteTimer = 0;
   function flashFocusNote(text) {
     const head = host.querySelector('.ac-model-analytics-head') || host;
@@ -982,8 +1071,6 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     if (!note) {
       note = document.createElement('p');
       note.className = 'ac-model-analytics-note';
-      // role=status makes this an implicit polite live region, so the note is
-      // announced even though no visible control takes focus.
       note.setAttribute('role', 'status');
       note.addEventListener('click', hideFocusNote);
       head.appendChild(note);
@@ -1002,19 +1089,11 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
 
   // MODEL-ROW-FOCUS: the sibling model table points the chart at one model while its
   // row is open, and calls this with '' to hand the whole group back. It drives the
-  // same filter the "Model" picker does, so the picker's checkboxes stay in step.
-  // Sessions/agents groupings key their series by session/agent id rather than by
-  // model, so a model focus cannot apply there and is ignored while one is selected.
-  // A model with no recorded usage is the one case where narrowing would leave the
-  // chart with nothing to draw: there the baseline whole-group view is kept and the
-  // short note above explains why, rather than blanking the plot.
+  // same filter the picker does. A model with no recorded usage keeps the whole
+  // view and says why, rather than blanking the plot.
   function setModelFocus(model) {
     if (model && groupBy !== 'models') return;
     const key = String(model || '').trim();
-    // A series missing from the payload has two possible causes. While the payload is
-    // still null the chart has simply not loaded yet, so the focus is remembered and
-    // applied once the data lands. Once it HAS loaded, an absent series means this
-    // model has no usage to show.
     if (key && payload && !(Array.isArray(payload.models) ? payload.models : []).includes(key)) {
       if (visibleModels) { visibleModels = null; renderModelPicker(); render(); }
       flashFocusNote('Selected model has no usage yet');
@@ -1033,6 +1112,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     setModelLabels,
     destroy() {
       document.removeEventListener('pointerdown', dismissHoverOnOutsidePointer, true);
+      resizeObserver?.disconnect();
       host.replaceChildren();
       delete host.dataset.modelAnalyticsMounted;
     },

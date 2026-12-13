@@ -46,7 +46,8 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   const hero=lookHero(group,{title:'Models',lead:'Pick the models this agent runs on and how each one behaves, then choose which model does each job: every chat mode, summaries, and the app\'s own work.'});
   group.append(hero.element);
   const modelsSection=modelSection(group,'Your models','Exactly one model is the Default (★): open a model\'s ⋯ menu to make it the Default. The first model you add becomes the Default.');
-  modelsSection.append(tableHost);
+  // USAGE-CHART-LAYOUT: the usage chart heads the models it measures.
+  modelsSection.append(analyticsHost,tableHost);
   const jobs=lookColumns({sideLabel:'Compaction'});jobs.element.classList.add('model-jobs');group.append(jobs.element);
   // Each chat mode (Identity → Chat modes) may use its own text model; unset uses the Default.
   const modesSection=modelSection(jobs.main,'Chat modes','Each chat mode uses the Default model unless you pick another.','look-jobs');
@@ -60,7 +61,6 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   // The Compaction model and the agent-wide compaction settings are one card.
   const compactionSection=modelSection(jobs.side,'Compaction','The model that writes history summaries the running model may not write itself, and how every model folds older history.','look-jobs model-compaction-one');
   const compactionPicker=document.createElement('div');compactionSection.append(compactionPicker,compactionHost);
-  const usageSection=modelSection(group,'Usage','');usageSection.append(analyticsHost);
   // OWNER-ONLY-MODELS: only the agent's owner changes its models; everyone else reads them.
   const state=bridge.state()||{};
   const canEdit=state.can_manage===true&&(!state.agent_owner_id||state.agent_owner_id===state.caller_id);

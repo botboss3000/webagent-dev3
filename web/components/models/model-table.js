@@ -108,10 +108,13 @@ function flashCheck(el, ok, errMsg = '') {
     el._fadeT = setTimeout(() => { el.classList.remove('error'); el.textContent = ''; }, 4000);
   }
 }
+// One token format across the table and the usage chart: 950, 9.5K, 66K, 1.2M.
 function fmtTokens(n) {
   if (!n) return '—';
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  const short = (v, unit) => `${v.toFixed(v >= 10 ? 0 : 1).replace(/\.0$/, '')}${unit}`;
+  if (n >= 1_000_000_000) return short(n / 1_000_000_000, 'B');
+  if (n >= 1_000_000) return short(n / 1_000_000, 'M');
+  if (n >= 1000) return short(n / 1000, 'K');
   return String(n);
 }
 function fmtContext(ctx) {
@@ -1861,20 +1864,42 @@ export function mountModelTable(host, opts = {}) {
     else cb.addEventListener('change', () => onChange(cb.checked, cb));
     cell.appendChild(cb); return cell;
   }
-  function usageLine(title) {
-    const line = document.createElement('span'); line.className = 'ac-saved-usage-line'; line.title = title;
+  function usageLine(title, extraClass) {
+    const line = document.createElement('span'); line.className = 'ac-saved-usage-line' + (extraClass ? ' ' + extraClass : ''); line.title = title;
     const val = document.createElement('span'); val.className = 'ac-saved-usage-v'; val.textContent = '—';
     line.appendChild(val); return { line, val };
+  }
+  // USAGE-CELL: a row's usage cell is its total tokens, a bar for its share of
+  // the busiest row's tokens, and its cost. The input/output split stays in the
+  // row's details.
+  function usageCellParts() {
+    const cell = document.createElement('span'); cell.className = 'ac-saved-usage';
+    const tokens = usageLine('Total tokens (input + output)', 'ac-saved-usage-tokens');
+    const bar = document.createElement('span'); bar.className = 'ac-saved-usage-bar'; bar.setAttribute('aria-hidden', 'true');
+    bar.appendChild(document.createElement('i'));
+    const cost = usageLine('Total cost', 'ac-saved-usage-cost');
+    cell.append(tokens.line, bar, cost.line);
+    return { cell, stat: { tokens: tokens.val, cost: cost.val } };
+  }
+  function refreshUsageBars() {
+    const cells = [...(saved?.querySelectorAll('.ac-saved-usage[data-tokens]') || [])];
+    const max = Math.max(0, ...cells.map(cell => Number(cell.dataset.tokens) || 0));
+    cells.forEach(cell => {
+      const share = max > 0 ? (Number(cell.dataset.tokens) || 0) / max : 0;
+      const fill = cell.querySelector('.ac-saved-usage-bar i');
+      if (fill) fill.style.width = `${(share * 100).toFixed(1)}%`;
+    });
   }
   // Canonical cost string: prefer the published-price total_cost_usd (computed
   // per call at its own model's rate, summed across chat + background), falling
   // back to the provider-billed cents only when no USD figure is present.
   function fmtUsageCost(u) {
-    if (u && typeof u.total_cost_usd === 'number' && u.total_cost_usd > 0) {
-      return u.total_cost_usd >= 1 ? `$${u.total_cost_usd.toFixed(2)}` : `$${u.total_cost_usd.toFixed(4)}`;
-    }
-    const c = (u && u.total_cost_cents) || 0;
-    return c >= 100 ? `$${(c / 100).toFixed(2)}` : `${c}¢`;
+    const usd = u && typeof u.total_cost_usd === 'number' && u.total_cost_usd > 0
+      ? u.total_cost_usd
+      : ((u && u.total_cost_cents) || 0) / 100;
+    if (!usd) return '$0';
+    if (usd < 0.01) return `$${usd.toFixed(4)}`;
+    return `$${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
   // Build one role toggle row inside the floating popover: label + capability checkbox.
   // Mirrors the look of the session-dropdown more-menu info rows.
@@ -1945,7 +1970,7 @@ export function mountModelTable(host, opts = {}) {
       ? `usage|${scope}|id|${id}`
       : `usage|${scope}|mp|${p?.provider || ''}|${p?.model || ''}`;
   }
-  async function fillUsage(p, statIn, statOut, statCost, inherited) {
+  async function fillUsage(p, stat, inherited) {
     const k = _usageKey(p, inherited);
     if (!usageCache[k]) {
       // Rows written before entry_id existed carry no row identity. Fold those
@@ -1962,10 +1987,15 @@ export function mountModelTable(host, opts = {}) {
       if (d) usageCache[k] = d;
     }
     const u = usageCache[k] || {};
-    if (u.total_input_tokens != null) {
-      if (statIn) statIn.textContent = fmtTokens(u.total_input_tokens);
-      if (statOut) statOut.textContent = fmtTokens(u.total_output_tokens);
-      if (statCost) statCost.textContent = fmtUsageCost(u);
+    if (u.total_input_tokens != null && stat) {
+      const inT = u.total_input_tokens || 0, outT = u.total_output_tokens || 0;
+      if (stat.tokens) {
+        stat.tokens.textContent = fmtTokens(inT + outT);
+        stat.tokens.parentElement.title = `${fmtTokens(inT)} input · ${fmtTokens(outT)} output tokens`;
+        const cell = stat.tokens.closest('.ac-saved-usage');
+        if (cell) { cell.dataset.tokens = String(inT + outT); refreshUsageBars(); }
+      }
+      if (stat.cost) stat.cost.textContent = fmtUsageCost(u);
     }
   }
 
@@ -2041,7 +2071,7 @@ export function mountModelTable(host, opts = {}) {
     if (!wrap || !provider || !body) return null;
     wrap.classList.add('expanded');
     const stats = wrap.querySelectorAll('.ac-saved-usage-v');
-    await loadSavedDetail(provider, body, stats[0], stats[1], stats[2], false);
+    await loadSavedDetail(provider, body, { tokens: stats[0], cost: stats[1] }, false);
     return body.querySelector('.ac-model-meta-nameline');
   }
   // BRIDGE-ROUTE-CHOICE: the computer and route a saved bridge row runs on, with its sandbox warning.
@@ -2062,8 +2092,8 @@ export function mountModelTable(host, opts = {}) {
     return line;
   }
 
-  async function loadSavedDetail(p, body, statIn, statOut, statCost, readOnly) {
-    await fillUsage(p, statIn, statOut, statCost, readOnly);
+  async function loadSavedDetail(p, body, stat, readOnly) {
+    await fillUsage(p, stat, readOnly);
     const usage = usageCache[_usageKey(p, readOnly)] || {};
     if (body.dataset.loaded === '1') return;
     body.dataset.loaded = '1';
@@ -2796,9 +2826,7 @@ export function mountModelTable(host, opts = {}) {
       else closeRolesPopover?.();
     });
     } // end !catalogOnly role-popover block
-    const usageCell = document.createElement('span'); usageCell.className = 'ac-saved-usage';
-    const statIn = usageLine('Total input tokens'), statOut = usageLine('Total output tokens'), statCost = usageLine('Total provider cost');
-    usageCell.appendChild(statIn.line); usageCell.appendChild(statOut.line); usageCell.appendChild(statCost.line);
+    const { cell: usageCell, stat: usageStat } = usageCellParts();
     row.appendChild(usageCell);
     row.appendChild(rolesCell);
     for (const [, cell] of detailEntry.cells) row.appendChild(cell);
@@ -2814,11 +2842,11 @@ export function mountModelTable(host, opts = {}) {
         if (open) _publishModelFocus(focusKey);
         else _releaseModelFocus();
       }
-      if (open) loadSavedDetail(p, body, statIn.val, statOut.val, statCost.val, readOnly);
+      if (open) loadSavedDetail(p, body, usageStat, readOnly);
     });
     rowWrap.appendChild(row); rowWrap.appendChild(body);
     saved.insertBefore(rowWrap, cfgAnchor);
-    fillUsage(p, statIn.val, statOut.val, statCost.val, readOnly);
+    fillUsage(p, usageStat, readOnly);
     return rowWrap;
   }
 

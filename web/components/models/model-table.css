@@ -310,7 +310,7 @@
 .ac-model-config .ac-saved-row {
   display: grid;
   /* Drag · Model · Flags · Usage · More (JS sets the same grid inline). */
-  grid-template-columns: 20px minmax(0, 1fr) 38px 20px;
+  grid-template-columns: 20px minmax(0, 1fr) 64px 20px;
   align-items: center;
   column-gap: 2px;
   padding-top: 3px;
@@ -599,28 +599,40 @@ body.light-mode .ac-saved-roles-popover {
 .ac-saved-name-click { cursor: pointer; }
 .ac-saved-name-click:hover .ac-saved-model-name { color: var(--accent); }
 
-/* ── Stacked usage block — three tiny labelled lines that sit inside the row
-   height (the row never grows taller than the two-line name cell). ── */
+/* ── USAGE-CELL: total tokens, a thin bar for the row's share of the busiest
+   row's tokens, then the cost. The row never grows past its two-line name. ── */
 .ac-saved-usage {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 1px;
+  align-items: stretch;
+  gap: 2px;
   min-width: 0;
 }
 .ac-saved-usage-line {
   display: flex;
   align-items: baseline;
   justify-content: flex-end;
-  font-size: 9px;
   line-height: 1.15;
   white-space: nowrap;
 }
 .ac-saved-usage-v {
-  font-weight: 600;
-  color: var(--fg-2);
   font-variant-numeric: tabular-nums;
 }
+.ac-saved-usage-tokens { font-size: 12px; }
+.ac-saved-usage-tokens .ac-saved-usage-v { font-weight: 650; color: var(--fg-1); }
+.ac-saved-usage-cost { font-size: 11px; }
+.ac-saved-usage-cost .ac-saved-usage-v { font-weight: 500; color: var(--fg-3); }
+.ac-saved-usage-bar {
+  display: block;
+  height: 3px;
+  margin-left: auto;
+  width: 100%;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+.ac-saved-usage-bar i { display: block; width: 0; height: 100%; margin-left: auto; border-radius: 2px; background: var(--fg-3); }
 
 /* ── Delete control inside the expanded panel ── */
 .ac-saved-del-row { margin-top: 10px; }
@@ -723,7 +735,7 @@ body.light-mode .ac-model-catalog-control:focus-within { border-color: var(--bra
 }
 .ac-model-saved-list.mt-has-cols > .ac-saved-injected > .ac-ability-body { width: 100cqi; }
 .ac-model-config.mt-has-cols .ac-saved-row {
-  grid-template-columns: 20px minmax(0, 1fr) 38px 20px var(--mt-col-tpl);
+  grid-template-columns: 20px minmax(0, 1fr) 64px 20px var(--mt-col-tpl);
 }
 .ac-model-config.mt-has-cols .ac-saved-ctx { display: none; }
 .ac-saved-col {
@@ -742,7 +754,7 @@ body.light-mode .ac-model-catalog-control:focus-within { border-color: var(--bra
 .ac-saved-col[data-col="provider"] { text-align: left; }
 .ac-model-saved-list.mt-wide > .ac-saved-injected { width: auto; }
 .ac-model-config.mt-has-cols.mt-wide .ac-saved-row {
-  grid-template-columns: 20px minmax(0, 1fr) var(--mt-col-tpl) 38px 20px;
+  grid-template-columns: 20px minmax(0, 1fr) var(--mt-col-tpl) 64px 20px;
 }
 .ac-model-config.mt-wide .ac-saved-row > .ac-saved-col { order: 1; }
 .ac-model-config.mt-wide .ac-saved-row > :is(.ac-saved-usage, .ac-saved-usage-th, .ac-saved-roles-cell, .ac-saved-more-th) { order: 2; }
