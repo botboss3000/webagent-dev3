@@ -40,6 +40,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/ui-pages.md](ui-pages.md) | Page/descriptor authoring contract, incl. pages moved to web/ | contract | 2026-11-27 |
 | [docs/widget-triggers.md](widget-triggers.md) | Widget page triggers: events, rules, suggestions, the app's corner chat | spec | 2026-12-11 |
 | [docs/chat-widget.md](chat-widget.md) | Website chat widget config, loader, returning visitors and guest caps | spec | 2026-12-11 |
+| [docs/guest-accounts.md](guest-accounts.md) | Guest accounts: the anonymous-tier marker, open-mode guests, the in-place sign-up upgrade (quota skip, session rotation, kept chats) and the sign-in warning | spec | 2026-12-13 |
 | [docs/desktop-app.md](desktop-app.md) | Desktop app packaging and bridges | spec | 2026-11-20 |
 | [docs/feedback.md](feedback.md) | In-app feedback relay | spec | 2026-11-23 |
 | [docs/public-pages.md](public-pages.md) | Landing page files and fonts, search and link-preview tags, the `search` descriptions in the app settings | living | 2026-12-12 |
