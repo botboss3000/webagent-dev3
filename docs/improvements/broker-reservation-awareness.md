@@ -214,4 +214,42 @@ Items 4-7 were added 2026-12-13 from session `19b28462-57b9-41d9-9b75-ee26f6fa26
 - **Acceptance:** default result under 4 KB on this host.
 - **Release lane:** broker.
 
+## 8. A completed release's closed task keeps its claims with no way to free them
+
+- **Status:** open
+- **Category:** availability, workflow friction
+- **Symptom:** 2026-12-13, task `remove-tier-model-lists` released successfully (job
+  `6c749763`, `promoted: true`, `synchronization: synchronized`) and closed. All 28 of its
+  claims still report `releasable: false`, including `module:general`, so every later write
+  under `src/` in any session queues behind it forever. This session's
+  `guest-upgrade-server` could not edit `src/api/accounts/acceptance_tests.rs`, and its own
+  `module:general` request has no holder that will ever let go; `builds-hold-page` waits
+  behind the same task.
+- **Evidence:** `build_work status task_id=remove-tier-model-lists` (state `owned`, status
+  `closed`, `promoted: true`, 28 claims, all `releasable: false`); `reservations` lists it in
+  `blocked_by` with `clear_with: build_work take_over or abandon`; refusals: `abandon` "only
+  an open task, a closed task whose release failed without effects, ... may be abandoned";
+  `reopen` "Cannot reopen: task is closed, latest job 6c749763 is completed"; `take_over`
+  "only an open isolated task may be taken over"; `reconcile` accepts only an uncertain
+  release; `recover` revives ownership (`orphaned -> owned`) and frees nothing.
+- **Root cause:** `build-service/scheduler.py` `settle()` frees a closed task's claims only
+  when its closeout failed (`closeout_failed`), when it is abandoned, or when it has no work
+  record. A task closed by a completed release with a complete closeout has no branch that
+  retires its claims, and the `host.py` `abandon`/`take_over` guards both reject that state.
+- **Code locations:** `build-service/scheduler.py` `settle()` (closed, failed and adopted
+  branches); `build-service/host.py` `abandon` and `take_over` guards.
+- **Proposed fix:** let `abandon` retire the claims of a closed task whose latest release
+  completed and promoted (nothing to reconcile), recording who freed them; alternatively
+  `settle()` retires the claims of any closed task with no queued or running job whose release
+  promoted. Keep the existing fences: never free while a job is queued or running, and keep
+  the claims when the release is uncertain or its closeout failed.
+  Alternative: a dedicated `release_claims` action for the task's owner or an administrator.
+- **Acceptance:** broker test: complete a release (promoted), close the task, then `abandon`
+  succeeds and frees every claim; a queued job on that task still blocks it; an uncertain
+  release is still refused.
+- **Release lane:** broker (`build-service/`, `tests/test_*.py`).
+- **Pitfalls:** do not free the claims of an uncertain release or of one whose closeout
+  failed, those still need `reconcile`/`adopt`; and retire only the closed task's own claims,
+  never another session's draft.
+
 Back to the [improvement specs](README.md).
