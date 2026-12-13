@@ -47,7 +47,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 6. Job status too large to show its result; checkpoint lost while paused
 
-- **Status:** partly done: detail pages lead with `status`, `reason`, `failure_line` (job 425d72ee). Open: the full `status` reply size and the image checkpoint lost while paused.
+- **Status:** done. Detail pages lead with `status`, `reason`, `failure_line` (job 425d72ee); the default `status` reply is compact (counts plus `detail` pages, `_view` in `build-service/host.py`), and only `detail: "full"` returns everything. A release whose saved images were built from older source now rebuilds them from the merged source instead of failing with "Image checkpoint source changed" (`Runner.build`, counter `stale_images_rebuilt`; task `rebuild-stale-image-checkpoint`, broker install `02dba73f`). The user chose rebuild over asking the sync decision before building.
 - **Category:** token cost, workflow friction
 - **Symptom:** full `status` for `5497bd78` was 131 KB, cut by the preview before `status`/`reason`; only the task-level status showed the failure. The job built images, then waited for a decision while other releases changed source, so the image checkpoint no longer matched.
 - **Fix:** put `status`, `reason` and `failure_line` first and move bulky sections behind `detail`; ask the sync decision before building, or rebuild the checkpoint instead of failing.
@@ -78,6 +78,38 @@ conflicted); editing it here would have overwritten the deployed items.
 - **Fix:** build the `reason`/`failure_line` for `python_test` from the traceback blocks of `python_test_result.new_failures` only (match the `ERROR:`/`FAIL: <name>` header), and put pre-existing failures after them; optionally let `python_tests` take a `module.Class.test` id to run one test.
 - **Code:** `build-service/host.py` python test result and reason assembly (search `failing_on_published_too`).
 - **Release lane:** broker (Python) + test with one new and one pre-existing failure in the log.
+
+## 10. python_test hides errors of tests that also fail on published source
+
+- **Status:** open
+- **Category:** diagnosability
+- **Symptom:** task `admin-build-stale-tests`: three tests failing on published source were listed under `failing_on_published_too` with no traceback. Seeing their errors took temporary renames (`_probe`) and a wrapper test (checks 11d52ca0, a9f4122e, c4fe9af7), each removed before release.
+- **Fix:** include a short traceback tail (exception type, message, last frames) for every failing test, pre-existing ones after new ones.
+- **Release lane:** broker (Python) + test.
+
+## 11. Binary assertion output fills the 3 KB job log
+
+- **Status:** open
+- **Category:** diagnosability
+- **Symptom:** check 11d52ca0's log (3245 bytes) was almost all `\x00` bytes from one assertion printing a tar blob, so neither failure's error was visible.
+- **Fix:** collapse runs of repeated or non-printable bytes in test output before the log cap (e.g. `\x00 x 4096`), and cap each test's block so one test cannot use the whole log.
+- **Release lane:** broker (Python) + test.
+
+## 12. Preflight reply buries tree_hash under a 58-file base_behind list (report r27)
+
+- **Status:** open
+- **Category:** token cost
+- **Symptom:** preflight for `rebuild-stale-image-checkpoint` returned 66 KB; `tree_hash` (needed for `host_admin broker_install`) was at the very end and had to be paged back. `_base_behind_report` (`build-service/host.py` ~L4968) flagged 58 files as `referenced_by_task_edit` because `host.py` names nearly every path in the app.
+- **Fix:** put `tree_hash` and `release_plan` first; cap `base_behind.files`/`releases` to a few entries with totals and a `detail` page; skip the name-stem match for build-service source.
+- **Release lane:** broker (Python) + test.
+
+## 13. Draft file_search refuses regex without saying why (report r26)
+
+- **Status:** open
+- **Category:** workflow friction
+- **Symptom:** `file_search` with `broker_id` and `regex: true` returned only "invalid search options".
+- **Fix:** name the cause (regex is not supported for broker draft search) and the working next call (a literal query, or the same regex without `broker_id` on published source), or support regex in draft search.
+- **Release lane:** Rust (worker files) + test.
 
 ---
 Index: [docs/index.md](../index.md)
