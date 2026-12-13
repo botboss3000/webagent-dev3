@@ -1034,8 +1034,9 @@ body.debug-layout #content *:hover {
 .site-chat-panel .chat-panel-head .sidebar-button { display: none; }
 
 /* The right-click / long-press menu on a sidebar agent row, above the sidebar and widgets. */
-/* A long press opens the menu without also selecting the row's text. */
-.nav-agent-row {
+/* A long press opens the menu without also selecting the row's or the menu's text. */
+.nav-agent-row,
+.nav-agent-menu {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
@@ -1086,6 +1087,8 @@ body.debug-layout #content *:hover {
 }
 .nav-agent-menu-input,
 .nav-agent-rename {
+  -webkit-user-select: text;
+  user-select: text;
   min-width: 0;
   padding: 4px 6px;
   color: var(--fg-1);
@@ -1095,8 +1098,6 @@ body.debug-layout #content *:hover {
   font: inherit;
 }
 .nav-agent-rename {
-  -webkit-user-select: text;
-  user-select: text;
   flex: 1 1 auto;
   margin: 2px 0;
 }
