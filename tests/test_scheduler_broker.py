@@ -513,6 +513,17 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.assertEqual(self.runner.blob,fixtures.context(extra={"v3/README.md":"original\n"}))
         self.assertEqual(len(self.broker.work),0)
 
+    def test_implicit_write_after_failed_release_names_the_reopen(self):
+        """A source write right after the current task's failed release names that task's reopen, not begin."""
+        # Begin as a session does (broker_id=new and a label), so the task becomes current work.
+        self.call("build_work",{"action":"begin","broker_id":"new","label":"failed-current-task","summary":"Failed release fixture","request_id":"failed-current-begin"})
+        item=next(work for work in self.broker.work.values() if work["task_id"]=="failed-current-task");item["status"]="closed"
+        self.broker.scheduler.failed_release=lambda work:work["task_id"]=="failed-current-task"
+        args={"path":"README.md","content":"after failure\n","request_id":"after-failed-write"}
+        with self.assertRaisesRegex(ValueError,"Current broker work failed-current-task: .*Reopen it with build_work action=reopen"):self.call("file_write",args)
+        self.broker.scheduler.failed_release=lambda work:False
+        with self.assertRaisesRegex(ValueError,"start with action=begin"):self.call("file_write",dict(args,request_id="after-closed-write"))
+
     def test_current_state_allows_owned_scope_expansion(self):
         """Creation receipts must not reset ownership to revision zero."""
         item=self.begin("current-state-task");self.write(item,"README.md","first\n")

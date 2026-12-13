@@ -7857,7 +7857,11 @@ class Broker:
             key=hashlib.sha256(canonical([trusted["user_id"],workspace,target])).hexdigest()if target else None
             current=self.work.get(key)
             if selected not in (None,"new")and current is None:raise ValueError("Unknown Broker ID in this caller session")
-            if selected is None and current and current["status"]!="open"and creates:target=None
+            if selected is None and current and current["status"]!="open"and creates:
+                # A source write right after the current task's failed release reopens that task, not new work.
+                if name in files and self.scheduler.failed_release(current):
+                    raise ValueError("Current broker work "+target+": "+failed_release_reopen(self.scheduler.store,current)+" Pass broker_id="+target+".")
+                target=None
             if not target:
                 if not creates:raise ValueError("No current broker work; start with a source operation or broker_id=new")
                 if not rid:raise ValueError("Automatic broker creation requires runtime-generated request_id")
