@@ -146,4 +146,12 @@ Release lane: tool code (file_search in the codebase_admin ability); item 4 is d
 - **Proposed fix:** omit the sandbox paragraph (and the `root` enum value) from the file tools' skill and schema when the agent is not allowed `sandbox_file`, or state it is unavailable for this agent.
 - **Acceptance:** for an agent without `sandbox_file`, the loaded file_write skill text does not offer `root: "sandbox"`.
 
+## 18. A large file_edit result cuts off the new digest the next write needs
+
+- **Status:** open (reports r30, r31)
+- **Category:** tool result shape
+- **Symptom:** a 4-pair `edits` call to `web/shell/agent-sidebar.browser.test.mjs` (task `agent-sidebar-context-menu`, request `menu-browser-test-1`) returned 10046 bytes. The context cut it at about 8192 bytes inside the echoed `diff`, so `workspace_inputs_sha256` (`0bdd1fc6…`), which sits after the diff, was hidden. The next write needs it, so the agent paged the stored result back with `recall_compacted` (`tool_call_id`, `offset_chars: 8800`), which opened r31.
+- **Proposed fix:** in the file_edit/file_write result, put `status`, `workspace_inputs_sha256` and `write_receipt` before `diff`, and cap the echoed diff (e.g. 4 KB, with `diff_truncated: true` and a pointer to `file_read`) so the result stays under the context cut.
+- **Acceptance:** a file_edit whose diff exceeds 8 KB returns a result under 8192 bytes that still contains the new `workspace_inputs_sha256`; a test covers it.
+
 Back to [index](../index.md).
