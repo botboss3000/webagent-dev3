@@ -576,7 +576,9 @@ async fn an_agents_bridge_model_answers_everyone_the_agent_admits() {
         assert_eq!(owner_chat(user.clone()).await, user == link_owner, "{user}");
     }
     assert!(!owner_chat(guest.clone()).await);
-    assert!(answering(outsider.clone()).await.is_err());
+    // The onboarding agent admits every app login as a member, so no signed-in account is
+    // an outsider there.
+    assert_eq!(answering(outsider.clone()).await.unwrap(), "one");
     // A member's own link is never used (owner decision 2026-12-04): the agent owner's
     // partition cannot even hold it, so the agent's link keeps answering the member.
     let mut own = catalog.clone();

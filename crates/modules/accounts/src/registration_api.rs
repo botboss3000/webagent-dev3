@@ -26,7 +26,7 @@ pub async fn access_mode<H: Host>(host: &H) -> Api {
     let policy = host.registration_policy()?;
     let open = RegistrationMode::from_policy(&policy)? == RegistrationMode::Open;
     Ok(Json(
-        json!({"access_mode":if open{"public_registered"}else{"admin_approval"},"guest_access":open,"revision":policy["revision"].as_u64().unwrap_or(0)}),
+        json!({"access_mode":if open{"public_registered"}else{"admin_approval"},"guest_access":open,"onboarding_agent":if open{json!("shared_default")}else{Value::Null},"revision":policy["revision"].as_u64().unwrap_or(0)}),
     ))
 }
 pub async fn set_mode<H: Host>(host: &H, identity: &Value, body: &Value) -> Api {

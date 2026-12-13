@@ -12,6 +12,9 @@ use serde_json::{json, Value};
 pub struct MemberAccess {
     pub visitor_access: bool,
     pub app_login_members: bool,
+    /// Whether a WebAgent app link (/app#/chat/<agent>) opens this agent for the people its
+    /// policy admits; off: signed-out visitors reach it only through its widget sites.
+    pub share_link: bool,
     pub conversation_privacy: ConversationPrivacy,
     /// The owner's own limit on people active on this agent in the last 30 days, below
     /// their tier's (`OwnerLimits::agent_users`); absent: the tier's.
@@ -109,7 +112,9 @@ pub(crate) fn membership_from(
         let (principal, policy) = fallback()?;
         let level = if principal.role != Role::Guest && policy.app_login_members {
             "member"
-        } else if policy.visitor_access {
+        } else if policy.visitor_access && (agent == "shared_default" || policy.share_link) {
+            // Signed-out visitors open an app chat only on the onboarding agent or a shared
+            // link; widget guests carry their own Caller membership and never reach here.
             "visitor"
         } else {
             return Ok(None);
@@ -118,5 +123,41 @@ pub(crate) fn membership_from(
             json!({"user_id":user,"agent_id":agent,"relationship":if level=="member" {Relationship::Member} else {Relationship::Caller},
             "capability_level_id":level,"revision":raw.as_ref().and_then(|v|v["revision"].as_u64()).unwrap_or(1),"origin":if level=="member" {"app_login"} else {"visitor"}}),
         ))
+    }
+}
+
+#[cfg(test)]
+mod app_link_tests {
+    use super::*;
+    use crate::AccountStatus;
+
+    fn person(role: Role) -> Principal {
+        Principal {
+            user_id: "u1".into(),
+            status: AccountStatus::Active,
+            role,
+            tier_id: "anonymous".into(),
+            access_revision: 1,
+            test_account: false,
+        }
+    }
+    fn level(agent: &str, role: Role, policy: MemberAccess) -> Option<String> {
+        membership_from("u1", agent, "owner", None, || Ok((person(role), policy)))
+            .unwrap()
+            .map(|value| value["capability_level_id"].as_str().unwrap().to_owned())
+    }
+
+    #[test]
+    fn guests_reach_only_the_onboarding_agent_or_a_shared_link() {
+        let open = MemberAccess { visitor_access: true, app_login_members: true, ..Default::default() };
+        assert_eq!(level("shared_default", Role::Guest, open.clone()).as_deref(), Some("visitor"));
+        assert_eq!(level("agent-a", Role::Guest, open.clone()), None);
+        let shared = MemberAccess { share_link: true, ..open.clone() };
+        assert_eq!(level("agent-a", Role::Guest, shared).as_deref(), Some("visitor"));
+        // A shared link never admits a visitor the policy refuses.
+        let closed = MemberAccess { share_link: true, ..Default::default() };
+        assert_eq!(level("agent-a", Role::Guest, closed), None);
+        // Signed-in people still join by app login.
+        assert_eq!(level("agent-a", Role::User, open).as_deref(), Some("member"));
     }
 }

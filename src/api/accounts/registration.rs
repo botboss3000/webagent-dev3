@@ -138,7 +138,8 @@ mod tests {
         assert!(!access::Principal::from_account(&account)
             .unwrap()
             .administrator());
-        assert!(!app
+        // The onboarding agent admits signed-out visitors in open mode.
+        assert!(app
             .store
             .live_access(id, "shared_default")
             .await
@@ -203,7 +204,7 @@ mod tests {
         .is_err());
     }
     #[tokio::test]
-    async fn public_signup_uses_regular_cookie_but_has_no_agent_grant() {
+    async fn public_signup_uses_regular_cookie_and_joins_the_onboarding_agent() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         app.store.set_registration_policy("open").unwrap();
         let response = register(
@@ -225,7 +226,8 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(account["status"], "active");
-        assert!(!app
+        // Every app login joins the onboarding agent as a member.
+        assert!(app
             .store
             .live_access(account["user_id"].as_str().unwrap(), "shared_default")
             .await

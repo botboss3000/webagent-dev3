@@ -575,7 +575,9 @@ impl Store {
             }
             let metadata = json!({"discovery_default":"on_request","ability_modes":modes,
                 "skill_modes":old_abilities["skill_visibility"],"tool_modes":{},"ability_access":{},
-                "ability_revision":old_abilities["revision"].as_i64().unwrap_or(0).max(0)});
+                "ability_revision":old_abilities["revision"].as_i64().unwrap_or(0).max(0),
+                // The onboarding agent: signed-out visitors and every app login may chat.
+                "member_access":{"visitor_access":true,"app_login_members":true}});
             let now: i64 = sqlx::query_scalar("SELECT CAST(strftime('%s','now') AS INTEGER)")
                 .fetch_one(&mut *tx)
                 .await?;
