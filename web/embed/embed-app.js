@@ -22,7 +22,14 @@ const namespace = 'webagent.widget', version = 1, channel = crypto.randomUUID();
 const ACTIVE = ['queued', 'running', 'waiting_approval', 'waiting_gate', 'waiting_external'];
 
 // Versioned events go only to the origin the embed URL names.
-const emit = (event, data = {}) => parent.postMessage({ namespace, version, type: 'event', channel, event, data }, hostOrigin);
+// The loader ignores events before the ready handshake, so ones sent earlier (the card's look) wait for it.
+let readySent = false;
+const early = [];
+const emit = (event, data = {}) => {
+  const message = { namespace, version, type: 'event', channel, event, data };
+  if (readySent) parent.postMessage(message, hostOrigin);
+  else early.push(message);
+};
 // The chat sits in the website's corner window: the header's window buttons show (header.css) and
 // their chat:window events go to the website's loader, which moves, minimizes or closes it.
 document.documentElement.dataset.chatWindow = 'yes';
@@ -559,6 +566,8 @@ window.addEventListener('pagehide', () => {
   popup?.close();
 });
 parent.postMessage({ namespace, version, type: 'ready', channel }, hostOrigin);
+readySent = true;
+for (const message of early.splice(0)) parent.postMessage(message, hostOrigin);
 // Suggestions restored from this visit reach the launcher once the host knows the channel.
 renderSuggestions();
 
