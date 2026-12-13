@@ -137,11 +137,24 @@ class Scheduler:
         job=self.broker.jobs.get(item.get("job_id"))or{}
         return(item.get("mode")=="isolated"and item.get("status")=="closed"and job.get("status")=="completed"
                and(job.get("rebuild_closeout")or{}).get("status")=="failed"and self.settled(item))
+    def promoted_release(self,item):
+        """A closed task whose latest release completed and promoted its source, so nothing is left to reconcile."""
+        job=self.broker.jobs.get(item.get("job_id"))or{}
+        return(item.get("mode")=="isolated"and item.get("status")=="closed"and job.get("status")=="completed"
+               and job.get("operation")not in{"check","deploy"}and job.get("checkout_promotion")!="conflicted"
+               and not job.get("operator_not_installed_at")
+               and(job.get("synchronization")or{}).get("status")=="synchronized"and self.settled(item))
+    def closeout_unfinished(self,item):
+        """A promoted release whose commit-and-release closeout never finished, so it holds claims no action can retry."""
+        job=self.broker.jobs.get(item.get("job_id"))or{}
+        return self.promoted_release(item)and(job.get("rebuild_closeout")or{}).get("status")not in{"complete","failed"}
     def settle(self):
         """Closed tasks never keep queued requests. A failed release keeps its claims for the grace window so
         its owner can reopen, fix and resubmit; once that ends or the heartbeat lapses, every claim drops.
         Abandoned tasks keep nothing. Claims of a completed release wait for its commit and release_claims,
-        or expire closeout_grace after a failed closeout.
+        or expire closeout_grace after a failed closeout. A promoted release whose closeout never finished cannot be
+        retried by any action, so once its task is orphaned, or failure_grace ends, its claims are freed and the reason
+        recorded.
         Any other orphan keeps its claims until its owner or an administrator takes it over or abandons it;
         only a claim row with no work record (nothing can resume it) is freed."""
         rows={r["id"]:r for r in self.store.list()if r["scopes"]or r["requested"]}
@@ -164,6 +177,15 @@ class Scheduler:
                 if self.store.clock()-job.get("finished_at",job.get("created_at",0))>self.closeout_grace:
                     reason=("Closeout of release "+job["job_id"][:8]+" failed for over "+str(self.closeout_grace//86400)
                             +" days; claims freed automatically")
+                    item["closeout_waived"]={"by":"broker","reason":reason,"closeout":job.get("rebuild_closeout")}
+                    self.broker._save_work()
+                    self.store.retire(item["key"],reason)
+            elif self.closeout_unfinished(item):
+                # A closeout that never finished (the job ended before it ran, or it stopped part-way) cannot be
+                # retried by abandon; an orphaned task would hold its claims forever without this branch.
+                job=self.broker.jobs[item["job_id"]]
+                if value["state"]=="orphaned"or self.store.clock()-job.get("finished_at",job.get("created_at",0))>self.failure_grace:
+                    reason=("Promoted release "+job["job_id"][:8]+" never finished its closeout; claims freed automatically")
                     item["closeout_waived"]={"by":"broker","reason":reason,"closeout":job.get("rebuild_closeout")}
                     self.broker._save_work()
                     self.store.retire(item["key"],reason)

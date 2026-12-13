@@ -1115,6 +1115,12 @@ and records `closeout_waived` with `by: broker`. Until then the artifact pruner
 keeps that release's job folder and task tree (its report lists them under
 `held_for_closeout`), so a retry still has `candidate.tar` and `base.tar`.
 
+A release that promoted its source but whose closeout never finished (the job ended before
+the closeout ran, or it stopped part-way) cannot be retried by `abandon`. Once that task is
+orphaned, or `scheduler.failure_grace_seconds` ends, housekeeping frees its claims and records
+`closeout_waived` with `by: broker`; the task keeps its draft and tree. The reason names the
+release whose commit was never verified, so the served bytes can be checked against it.
+
 A same-path source conflict (live source changed a path this task changes, so
 neither side can be merged without overwriting the other) is reported as a
 decision object, not a bare error and not a doomed release. `finish` and

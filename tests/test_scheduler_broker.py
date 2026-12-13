@@ -249,6 +249,28 @@ class SchedulerBrokerTests(unittest.TestCase):
         with patch.object(store,"clock",return_value=store.clock()+scheduler.closeout_grace+1):scheduler.settle()
         self.assertEqual(store.get(item["key"])["scopes"],[])
         self.assertEqual(item["closeout_waived"]["by"],"broker");self.assertIn("freed automatically",item["closeout_waived"]["reason"])
+    def promoted_without_closeout(self,label):
+        """A closed task whose release completed and promoted, but whose closeout never ran."""
+        item=self.begin(label);self.write(item,"README.md","edited\n");self.publish(item)
+        self.broker.jobs[item["job_id"]]["finished_at"]=self.broker.scheduler.store.clock()
+        return item
+    def test_a_promoted_release_with_no_closeout_frees_its_claims_once_orphaned(self):
+        """Nothing can retry a closeout that never ran, so an orphaned promoted task's claims are freed by the broker."""
+        item=self.promoted_without_closeout("promoted-no-closeout-task");scheduler=self.broker.scheduler;store=scheduler.store
+        self.assertTrue(store.get(item["key"])["scopes"])
+        scheduler.settle();self.assertTrue(store.get(item["key"])["scopes"])  # Not orphaned yet: nothing is freed.
+        with store.transaction()as db:db.execute("UPDATE tasks SET state='orphaned' WHERE id=?",(item["key"],))
+        scheduler.settle()
+        self.assertEqual(store.get(item["key"])["scopes"],[])
+        self.assertEqual(item["closeout_waived"]["by"],"broker")
+        self.assertIn("never finished its closeout",item["closeout_waived"]["reason"])
+    def test_a_promoted_release_with_no_closeout_keeps_its_claims_for_the_failure_grace(self):
+        """A live promoted task keeps its claims for the grace window, then they are freed with the reason recorded."""
+        item=self.promoted_without_closeout("promoted-closeout-grace-task");scheduler=self.broker.scheduler;store=scheduler.store
+        scheduler.settle();self.assertTrue(store.get(item["key"])["scopes"])
+        with patch.object(store,"clock",return_value=store.clock()+scheduler.failure_grace+1):scheduler.settle()
+        self.assertEqual(store.get(item["key"])["scopes"],[])
+        self.assertIn("never finished its closeout",item["closeout_waived"]["reason"])
     def test_closeout_of_pruned_release_files_names_the_way_out(self):
         self.assertIn("differs",self.closeout("pruned-closeout-task",promoted="edited after release\n"))
         item=next(i for i in self.broker.work.values() if i["task_id"]=="pruned-closeout-task")
