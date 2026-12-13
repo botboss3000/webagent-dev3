@@ -166,6 +166,8 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     else scroll.anchor.changed();
   };
   host.updateRuns = (runs) => scroll.anchor.updateRuns(runs);
+  /* The composer is sending: the next user row to arrive is that message and flies in; others land at once. */
+  host.armSend = () => scroll.anchor.armSend();
   host.hasEarlier = () => scroll.windowing.hasEarlier();
   /* Older messages of a chat opened by its tail: has() whether the server holds more, load() the next page. */
   host.setOlder = ({ has, load }) => scroll.windowing.setOlder({ has, load: async () => ((await load()) || []).filter(shown) });

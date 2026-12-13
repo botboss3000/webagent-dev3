@@ -193,10 +193,14 @@ export function mountTranscriptAnchor({scroller,inner,header,composer,layer,getP
   // header, so the composer moves over the transcript; only content changes follow the tail.
   const observer=new ResizeObserver(entries=>{if(focusedId||entries.some(entry=>entry.target!==scroller))changed();});observer.observe(inner);observer.observe(header);observer.observe(scroller);
   // Polling rechecks focused landings; land honors an active run or the original focus deadline.
+  // Until when a user row that arrives counts as the one this composer just sent.
+  let armedUntil=0;
   const tick=setInterval(()=>{if(focusedId)land();},300);
   return {reset,focus,changed,intent,release,
-    /** Treats a published user row as a new focus target; assistant rows only refresh layout. */
-    published(item){if(item.role==='user')focus(undefined,true);else changed();},
+    /** Marks that this composer just sent a message, so the next user row to arrive flies in (within 15 s). */
+    armSend(){armedUntil=performance.now()+15000;},
+    /** Treats a published user row as a new focus target; only a row this composer just sent animates, any other lands instantly. */
+    published(item){if(item.role==='user'){const animate=performance.now()<armedUntil;armedUntil=0;focus(undefined,animate);}else changed();},
     /** Tracks active run statuses and extends the current focus deadline while work is underway. */
     updateRuns(items){active=items.some(run=>['queued','running','waiting_approval','waiting_gate'].includes(run.status));if(active&&focusedId)deadline=performance.now()+setting('focus_hold_ms',6000);},
     /** Resets state and disconnects listeners, observers, timers, and queued animation frames. */

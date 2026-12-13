@@ -302,6 +302,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     let ids;
     try { ids = attachments.ids(); } catch (error) { progress.note(error.message); return; }
     dictation.cancel();
+    // The next user row to arrive is this message: it flies in from the composer (transcript-anchor.js).
+    transcript.armSend?.();
     field.value = '';
     field.dispatchEvent(new Event('input', { bubbles: true }));
     progress.note('Sending…');

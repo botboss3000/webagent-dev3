@@ -114,7 +114,7 @@ test('tail space accumulates so a landing beyond the scroll range settles instea
 
 test('a sent message glides to its landing spot instead of jumping there',()=>{
   const f=fixture({send_animation:{duration_ms:100,max_glide_px:10000}});
-  f.api.published({role:'user'});
+  f.api.armSend();f.api.published({role:'user'});
   assert.equal(f.scroller.scrollTop,0);
   const seen=[];
   for(const step of [0,25,25,50]){f.advance(step);f.flushFrames();seen.push(f.scroller.scrollTop);}
@@ -124,7 +124,7 @@ test('a sent message glides to its landing spot instead of jumping there',()=>{
 
 test('a reader far above the landing spot is moved near it first, then sees the last stretch glide',()=>{
   const f=fixture({send_animation:{duration_ms:100,max_glide_px:100}},[500,1500]);
-  f.api.published({role:'user'});
+  f.api.armSend();f.api.published({role:'user'});
   assert.equal(f.scroller.scrollTop,1400);
   f.advance(50);f.flushFrames();
   assert.ok(f.scroller.scrollTop>1400&&f.scroller.scrollTop<1500);
@@ -134,14 +134,24 @@ test('a reader far above the landing spot is moved near it first, then sees the 
 
 test('reduced motion and a disabled send animation keep the single-frame landing',()=>{
   const reduced=fixture({send_animation:{duration_ms:100}});reduced.setReduced(true);
-  reduced.api.published({role:'user'});reduced.flushFrames();assert.equal(reduced.scroller.scrollTop,1000);
+  reduced.api.armSend();reduced.api.published({role:'user'});reduced.flushFrames();assert.equal(reduced.scroller.scrollTop,1000);
   const off=fixture({send_animation:{enabled:false}});
-  off.api.published({role:'user'});off.flushFrames();assert.equal(off.scroller.scrollTop,1000);
+  off.api.armSend();off.api.published({role:'user'});off.flushFrames();assert.equal(off.scroller.scrollTop,1000);
+});
+
+test('a user message this composer did not just send lands at once without the fly-in',()=>{
+  const f=fixture({send_animation:{duration_ms:100,max_glide_px:10000}});
+  f.api.published({role:'user'});f.flushFrames();
+  assert.equal(f.scroller.scrollTop,1000);
+  // One send arms only one arrival: a second re-delivered row does not animate either.
+  f.api.armSend();f.api.published({role:'user'});f.advance(100);f.flushFrames();
+  f.api.published({role:'user'});f.flushFrames();
+  assert.equal(f.scroller.scrollTop,1000);
 });
 
 test('reader input during the flight stops it where the reader left the view',()=>{
   const f=fixture({send_animation:{duration_ms:100,max_glide_px:10000}});
-  f.api.published({role:'user'});
+  f.api.armSend();f.api.published({role:'user'});
   f.advance(50);f.flushFrames();
   assert.ok(f.scroller.scrollTop>0&&f.scroller.scrollTop<1000);
   f.move(200,false);
