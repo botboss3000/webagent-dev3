@@ -44,6 +44,7 @@ Keep each row short: a phrase per topic and a one-word status.
 | [session-context-rings](session-context-rings.md) | Per-session context usage in session rows | feature, performance | design |
 | [roadmap/advanced-widget](roadmap/advanced-widget.md) | Widget acting on the host site via named actions | feature, security | roadmap |
 | [friction-review-follow-ups](friction-review-follow-ups.md) | Friction review for non-admins and related gaps | feature, bug | partly done |
+| [loop-gate-stall](loop-gate-stall.md) | Loop hangs on its process-wide gate until the watchdog restarts it | bug, availability | partly done |
 | [notice-delivery-stall](notice-delivery-stall.md) | Background notice stalled the loop dispatcher | bug, availability | open |
 | [agent-follow-through](agent-follow-through.md) | Investigating refusals; dropped specs; unchecked "unavailable" | guidance gap | partly done |
 | [session-4eb24b9d-tool-friction](session-4eb24b9d-tool-friction.md) | Bridge grep, digest races, broker refusals and closeout | workflow friction, bug | partly done |
