@@ -23,12 +23,19 @@ export function mountAttachments({ surface, composer, sessionId, client, note = 
   follow.observe(composer, { childList: true, subtree: true });
   place();
   let items = [];
+  bar.addEventListener('animationend', (event) => { if (event.target === bar) bar.classList.remove('is-opening'); });
 
   function paint() {
+    const opening = bar.childElementCount === 0 && items.length > 0;
     bar.replaceChildren();
     for (const item of items) {
       const card = document.createElement('div');
       card.className = 'chat-preview-item';
+      // A file pops in until its pop has played once; repaints after that keep it still.
+      if (!item.shown) {
+        card.classList.add('is-new');
+        card.addEventListener('animationend', () => { item.shown = true; }, { once: true });
+      }
       card.title = item.error ? `${item.file.name}: ${item.error}` : item.file.name;
       if (item.url) {
         // The tile opens the full-size viewer, paged across the staged images.
@@ -58,6 +65,8 @@ export function mountAttachments({ surface, composer, sessionId, client, note = 
       bar.append(card);
     }
     bar.style.display = items.length ? '' : 'none';
+    // The row grows the composer up when the first file arrives (attachments.css).
+    if (opening) bar.classList.add('is-opening');
   }
 
   function drop(item) {

@@ -83,3 +83,31 @@ test('staged files sit inside the composer bar, follow it across a rebuild and l
   assert.deepEqual(result, { first: true, stacked: 'column', rebuilt: true, above: true });
   await page.close();
 });
+
+test('the first staged file opens the row and only a newly added thumbnail pops in', async () => {
+  const page = await browser.newPage();
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const result = await page.evaluate(async () => {
+    const { mountAttachments } = await import('/web/chat/session/attachments.js');
+    const composer = document.getElementById('composer');
+    const client = { upload: () => new Promise(() => {}), removeUpload: async () => {} };
+    mountAttachments({ surface: document.body, composer, sessionId: 's1', client });
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const attach = async (name) => {
+      document.body.dispatchEvent(new CustomEvent('chat:attach-files', { detail: { files: [new File(['x'], name, { type: 'text/plain' })] } }));
+      await tick();
+    };
+    const fresh = () => [...document.querySelectorAll('.chat-preview-item')].map((card) => card.classList.contains('is-new'));
+    await attach('a.txt');
+    const opening = document.querySelector('.chat-staged-files').classList.contains('is-opening');
+    const one = fresh();
+    // Let the first pop finish (0.12s delay + 0.34s) so only the second file is new.
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await attach('b.txt');
+    return { opening, one, two: fresh() };
+  });
+  assert.equal(result.opening, true, 'row opens on the first file');
+  assert.deepEqual(result.one, [true], 'first thumbnail pops');
+  assert.deepEqual(result.two, [false, true], 'only the second thumbnail pops');
+  await page.close();
+});

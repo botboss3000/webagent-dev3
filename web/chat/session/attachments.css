@@ -21,5 +21,12 @@
 .chat-staged-files .chat-preview-remove:hover,.chat-staged-files .chat-preview-remove:focus-visible {background:var(--danger);}
 .chat-staged-files button {border:0;background:transparent;color:inherit;cursor:pointer;}
 .chat-staged-files .chat-preview-item:focus-within {outline:2px solid var(--brand);outline-offset:1px;}
+/* The first staged file opens the row, growing the composer up; each new thumbnail then pops in
+   from nothing past full size and settles (attachments.js adds is-opening and is-new once). */
+.chat-staged-files.is-opening {animation:chat-att-open .22s ease-out;overflow:hidden;}
+.chat-staged-files .chat-preview-item.is-new {animation:chat-att-pop .34s cubic-bezier(.3,.7,.4,1) .12s backwards;}
+@keyframes chat-att-open {from {max-height:0;padding-top:0;padding-bottom:0;} to {max-height:80px;}}
+@keyframes chat-att-pop {0% {transform:scale(0);} 60% {transform:scale(1.1);} 100% {transform:scale(1);}}
+@media (prefers-reduced-motion: reduce) {.chat-staged-files.is-opening,.chat-staged-files .chat-preview-item.is-new {animation:none;}}
 /* A file dragged over the chat: the old composer's dragover cue. */
 [data-session].is-dragover {outline:2px dashed var(--brand);outline-offset:-4px;}
