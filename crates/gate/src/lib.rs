@@ -17,7 +17,8 @@
 //! each once, and exclusive holders never take them, so no wait can form a cycle.
 //!
 //! Each exclusive hold is counted by its call site (counts and microseconds only, no content),
-//! so the routes that still hold admissions back can be named.
+//! so the routes that still hold admissions back can be named. The holds and waits open now
+//! are listed by [`open_holds`], so a stalled loop's watchdog can name who has the gate.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -58,6 +59,7 @@ pub struct Exclusive<'a> {
     _guard: RwLockWriteGuard<'a, ()>,
     site: &'static Location<'static>,
     since: Instant,
+    _open: Open,
 }
 
 /// A shared hold, taken by a message admission.
@@ -84,8 +86,11 @@ impl Gate {
         self.exclusive.fetch_add(1, Relaxed);
         let asked = Instant::now();
         async move {
+            // Listed as waiting until the hold is taken, and as held until it is dropped.
+            let open = Open::new(site, asked);
             let guard = self.lock.write().await;
             let since = Instant::now();
+            open.taken(since);
             record(site, |counts| {
                 let waited = micros(since - asked);
                 counts.count += 1;
@@ -96,6 +101,7 @@ impl Gate {
                 _guard: guard,
                 site,
                 since,
+                _open: open,
             }
         }
     }
@@ -107,10 +113,14 @@ impl Gate {
         self.exclusive.fetch_add(1, Relaxed);
         let guard = self.lock.try_write()?;
         record(site, |counts| counts.count += 1);
+        let since = Instant::now();
+        let open = Open::new(site, since);
+        open.taken(since);
         Ok(Exclusive {
             _guard: guard,
             site,
-            since: Instant::now(),
+            since,
+            _open: open,
         })
     }
 
@@ -226,6 +236,62 @@ fn micros(elapsed: Duration) -> u64 {
     u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX)
 }
 
+/// An exclusive hold asked or taken and not yet dropped: its site, when it was asked or taken,
+/// and whether it is held.
+type OpenEntry = (&'static Location<'static>, Instant, bool);
+
+static OPEN: StdMutex<BTreeMap<u64, OpenEntry>> = StdMutex::new(BTreeMap::new());
+static OPEN_IDS: AtomicU64 = AtomicU64::new(0);
+
+/// Keeps one exclusive hold in [`OPEN`] until dropped (also when its wait is abandoned).
+struct Open(u64);
+
+impl Open {
+    fn new(site: &'static Location<'static>, at: Instant) -> Self {
+        let id = OPEN_IDS.fetch_add(1, Relaxed);
+        open_map().insert(id, (site, at, false));
+        Self(id)
+    }
+
+    fn taken(&self, at: Instant) {
+        if let Some(entry) = open_map().get_mut(&self.0) {
+            entry.1 = at;
+            entry.2 = true;
+        }
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        open_map().remove(&self.0);
+    }
+}
+
+fn open_map() -> std::sync::MutexGuard<'static, BTreeMap<u64, OpenEntry>> {
+    OPEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The exclusive holds open in this process now, as (file, line, held, seconds): `held` is
+/// true for a holder (seconds held) and false for a waiter (seconds waited). Holders first,
+/// then the longest waits. Call sites only, no content.
+#[must_use]
+pub fn open_holds() -> Vec<(&'static str, u32, bool, u64)> {
+    let now = Instant::now();
+    let mut holds: Vec<_> = open_map()
+        .values()
+        .map(|(site, at, held)| {
+            (
+                site.file(),
+                site.line(),
+                *held,
+                now.duration_since(*at).as_secs(),
+            )
+        })
+        .collect();
+    holds.sort_by(|a, b| b.2.cmp(&a.2).then(b.3.cmp(&a.3)));
+    holds
+}
+
 /// Every call site's exclusive holds in this process, as (file, line, counts).
 #[must_use]
 pub fn sites() -> Vec<(&'static str, u32, SiteCounts)> {
@@ -267,6 +333,36 @@ mod tests {
         assert_eq!(counts.count, 1);
         assert!(counts.max_wait_us >= 10_000, "{counts:?}");
         assert!(counts.wait_us >= counts.max_wait_us);
+    }
+
+    /// A stalled loop's watchdog names the holder and the waiters; both leave the list when
+    /// dropped, an abandoned wait too.
+    #[tokio::test]
+    async fn open_holds_name_the_holder_and_its_waiters() {
+        let gate = std::sync::Arc::new(Gate::new());
+        let held_line = line!() + 1;
+        let held = gate.lock().await;
+        let waiter = {
+            let gate = gate.clone();
+            tokio::spawn(async move { drop(gate.lock().await) })
+        };
+        tokio::time::sleep(SHORT).await;
+        let ours = || -> Vec<(&'static str, u32, bool, u64)> {
+            open_holds()
+                .into_iter()
+                .filter(|h| h.0.ends_with("gate/src/lib.rs"))
+                .collect()
+        };
+        let now = ours();
+        assert!(now.iter().any(|h| h.1 == held_line && h.2), "{now:?}");
+        assert!(now.iter().any(|h| !h.2), "{now:?}");
+        waiter.abort();
+        let _ = waiter.await;
+        drop(held);
+        assert!(
+            ours().iter().all(|h| h.1 != held_line),
+            "the hold left the list"
+        );
     }
 
     #[tokio::test]

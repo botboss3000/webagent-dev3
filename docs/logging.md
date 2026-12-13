@@ -87,7 +87,8 @@ only on a fault, at error level:
   and frees the database's write lock; same fields.
 
 Both lines also carry `taken_by`, empty unless `diagnostics.held_transaction_backtraces` is true
-in `config/storage/storage-settings.json` (off by default; read at process start). When it is on,
+in `config/storage/storage-settings.json` (off by default; on since 2026-12-13 while the loop
+gate stall of that day is traced; read at process start). When it is on,
 each connection keeps a backtrace of the code that last took it from its pool (or opened it), and
 `taken_by` lists that backtrace's `webagent_*` functions, innermost first, joined by ` <- `.
 That names the function that began the transaction even when `kept` matches many call sites (for
@@ -106,6 +107,12 @@ with the stage name and exits at 180 s (`Loop dispatcher stalled; exiting for su
 restart`). The supervisor logs `Loop exited; restarting`. Stage `command_validation` covers
 `acknowledge_loop_commands`, `followup_tick` and `drain_message_queues`; the dispatch-wait warning
 above names which one.
+
+Both watchdog lines also carry `gate`: every exclusive hold of the loop's process-wide gate open at
+that moment (`webagent_gate::open_holds`), as `held <file>:<line> <seconds>s` for the holder and
+`waiting <file>:<line> <seconds>s` for each code site queued behind it, joined by ` | ` (`none`
+when nobody holds or waits). The holder's line is the call site that took the gate, so a stall
+names the code that kept it. Call sites only, no content.
 
 ## Standard error, outside the level settings
 

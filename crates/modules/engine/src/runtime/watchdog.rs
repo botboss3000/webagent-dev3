@@ -107,6 +107,26 @@ impl Monitor {
     }
 }
 
+/// The loop gate's open holds as `held file:line 200s | waiting file:line 150s`, so a
+/// stall names the code holding the gate and the code queued behind it. Reads only the
+/// gate's own bookkeeping mutex, never a runtime lock.
+fn gate_holds() -> String {
+    let holds = webagent_gate::open_holds();
+    if holds.is_empty() {
+        return "none".to_owned();
+    }
+    holds
+        .iter()
+        .map(|(file, line, held, secs)| {
+            format!(
+                "{} {file}:{line} {secs}s",
+                if *held { "held" } else { "waiting" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
 pub struct Watchdog {
     stopped: Arc<AtomicBool>,
 }
@@ -132,12 +152,14 @@ impl Watchdog {
                         Observation::Warn => tracing::warn!(
                             stage,
                             stalled_seconds = 120,
+                            gate = %gate_holds(),
                             "Loop dispatcher has stopped progressing"
                         ),
                         Observation::Exit => {
                             tracing::error!(
                                 stage,
                                 stalled_seconds = 180,
+                                gate = %gate_holds(),
                                 "Loop dispatcher stalled; exiting for supervised restart"
                             );
                             // Graceful shutdown would wait on the same stalled gate.
