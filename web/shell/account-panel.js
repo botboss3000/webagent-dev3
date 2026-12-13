@@ -90,9 +90,10 @@ function feedbackForm(onDone) {
 
 /**
  * Fills `host` and wires `trigger` to open and close it. `getTheme` returns the saved choice
- * ('light', 'dark' or 'system') and `setTheme` stores and applies one. Returns { close, syncTheme }.
+ * ('light', 'dark' or 'system') and `setTheme` stores and applies one. `signedOut` swaps the
+ * account actions for one that opens the sign-in screen. Returns { open, close, syncTheme }.
  */
-export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, beforeOpen }) {
+export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, beforeOpen, signedOut = false }) {
   const items = element('div', 'account-panel-items');
 
   const manage = element('button', 'btn account-panel-manage');
@@ -120,6 +121,14 @@ export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, befor
   const shutoff = action('square', 'Shut off execution', 'account-danger');
   shutoff.hidden = !me?.is_admin;
   const signOut = action('logout', 'Sign Out');
+  // A signed-out visitor (open registration) signs in or creates an account on the sign-in screen.
+  const signIn = action('user', 'Sign in or create account');
+  manage.hidden = signedOut;
+  signOut.hidden = signedOut;
+  signIn.hidden = !signedOut;
+  signIn.addEventListener('click', () => {
+    void import('./sign-in/sign-in.js').then(({ showSignIn }) => showSignIn());
+  });
 
   items.append(
     manage,
@@ -130,6 +139,7 @@ export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, befor
     feedbackButton,
     shutoff,
     signOut,
+    signIn,
   );
   const feedback = feedbackForm(() => {
     feedback.form.hidden = true;
@@ -214,5 +224,5 @@ export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, befor
     }
   });
 
-  return { close, syncTheme };
+  return { open, close, syncTheme };
 }

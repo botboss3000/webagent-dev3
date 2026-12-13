@@ -34,7 +34,7 @@ function stylesheet() {
 const signedIn = () => window.location.reload();
 
 /** The sign-in screen over the whole page; it stays until a sign-in reloads the page. */
-async function showSignIn() {
+export async function showSignIn() {
   stylesheet();
   const overlay = document.createElement('div');
   overlay.id = 'app-restricted-overlay';
@@ -192,6 +192,13 @@ export async function gate() {
     me = await call('/auth/me');
   } catch (error) {
     if (error.status !== 401) return false;
+    // Open registration boots the shell signed out on the onboarding chat; the first send there
+    // creates the guest account (chat/session/session.js). Restricted mode keeps this screen.
+    const policy = await call('/auth/access-mode').catch(() => ({}));
+    if (policy.guest_access && policy.onboarding_agent) {
+      window.__webagentSignedOut = { agent: policy.onboarding_agent };
+      return false;
+    }
     await showSignIn();
     return true;
   }

@@ -5,8 +5,11 @@ import { createChatClient } from '../core/client.js';
 import { enterSubmits } from '../core/composer-enter.js';
 import { saveDraft } from '../core/composer-draft.js';
 
-/** Arms `surface` to create a session on first send or attach; returns the disarm function. */
-export function armNewSession({ surface, composer, agentId, request, attach, note }) {
+/**
+ * Arms `surface` to create a session on first send or attach; returns the disarm function.
+ * `before` runs first on each send (a signed-out visitor's guest sign-in).
+ */
+export function armNewSession({ surface, composer, agentId, request, attach, note, before }) {
   const client = createChatClient({ request, note, createStream: () => ({ addEventListener() {}, close() {} }) });
   let creating = false;
   async function create(files = []) {
@@ -15,6 +18,7 @@ export function armNewSession({ surface, composer, agentId, request, attach, not
     if ((!text && !files.length) || creating) return;
     creating = true;
     try {
+      await before?.();
       const summary = await request(`/agents/${encodeURIComponent(agentId)}/access-summary`);
       const privacy = summary.conversation_privacy;
       if (!privacy) throw new Error('Conversation privacy unavailable; retry before sending.');

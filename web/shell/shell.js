@@ -249,6 +249,13 @@ function renderNav() {
   if (!host) return;
   host.replaceChildren();
 
+  // Signed out (open registration), the onboarding chat is the one usable section.
+  if (window.__webagentSignedOut) {
+    host.append(navGroup('Chat', [{ iconName: 'message', label: state.agents[0]?.name || 'Chat', href: '#/chat' }]));
+    markActive();
+    return;
+  }
+
   if (state.me?.is_admin) {
     host.append(
       navGroup('Administrator', [
@@ -532,7 +539,11 @@ async function boot() {
   const legacy = legacyRoute(window.location.href);
   // The page to show (startHash): a phone link with a session opens its chat page, a desktop
   // shows the list beside the chat column for #/chat; the same 800 px line as the column.
-  const hash = startHash({ legacy, hash: window.location.hash, narrow: window.matchMedia('(max-width: 800px)').matches });
+  // Signed out in open registration (sign-in/sign-in.js gate), a bare /app opens the onboarding
+  // chat page at every width; any other link loads and shows its own errors.
+  const signedOut = window.__webagentSignedOut || null;
+  const hash = signedOut && !legacy && /^(#|#\/chat)?$/.test(window.location.hash) ? '#/chat'
+    : startHash({ legacy, hash: window.location.hash, narrow: window.matchMedia('(max-width: 800px)').matches });
   if (legacy) {
     if (legacy.sessionId) window.__webagentOpenSession = legacy.sessionId;
     if (legacy.invite) window.__webagentInvite = legacy.invite;
@@ -686,20 +697,30 @@ async function boot() {
 
   state.me = await loadMe();
   installLayoutDebug(state.me?.user);
-  state.agents = await loadAgents();
-  await loadAgentSidebar(state.agents, agentColor);
-  // The chat column is part of the signed-in frame: mounting it here, after the gate, keeps a
-  // signed-out visitor from making any protected roster request.
-  const shellConfig = await loadChatShellConfig();
-  await mountChatColumn(shellConfig);
-  // The default agent's corner chat, when its widget allows this origin (shell/site-chat.js).
-  void import('./site-chat.js').then(({ mountSiteChat }) => mountSiteChat()).catch((error) => console.warn('site chat:', error));
+  if (signedOut) {
+    // A signed-out visitor has only the onboarding agent, chatted with on the chat page: no roster,
+    // no column beside it, no corner chat.
+    state.agents = [{ id: signedOut.agent, name: 'WebAgent', owned: false, canManage: false }];
+    for (const id of ['chat-panel', 'chat-divider']) {
+      const node = document.getElementById(id);
+      if (node) node.hidden = true;
+    }
+  } else {
+    state.agents = await loadAgents();
+    await loadAgentSidebar(state.agents, agentColor);
+    // The chat column is part of the signed-in frame: mounting it here, after the gate, keeps a
+    // signed-out visitor from making any protected roster request.
+    const shellConfig = await loadChatShellConfig();
+    await mountChatColumn(shellConfig);
+    // The default agent's corner chat, when its widget allows this origin (shell/site-chat.js).
+    void import('./site-chat.js').then(({ mountSiteChat }) => mountSiteChat()).catch((error) => console.warn('site chat:', error));
+  }
   // The sidebar's account row shows who is signed in and opens the account section.
-  const name = state.me?.display_name || state.me?.user || (state.me?.is_admin ? 'Administrator' : 'Account');
+  const name = signedOut ? 'Guest' : state.me?.display_name || state.me?.user || (state.me?.is_admin ? 'Administrator' : 'Account');
   const nameHost = document.getElementById('account-name');
   if (nameHost) nameHost.textContent = name;
   const roleHost = document.getElementById('account-role');
-  if (roleHost) roleHost.textContent = state.me?.user || (state.me?.is_admin ? 'Administrator' : 'Member');
+  if (roleHost) roleHost.textContent = signedOut ? 'Not signed in' : state.me?.user || (state.me?.is_admin ? 'Administrator' : 'Member');
   const avatarHost = document.querySelector('#account-button .account-avatar');
   if (avatarHost) avatarHost.textContent = name.slice(0, 1).toUpperCase();
   const accountHost = document.getElementById('account-panel');
@@ -707,6 +728,7 @@ async function boot() {
   if (accountHost && accountButton) {
     accountPanel = mountAccountPanel(accountHost, accountButton, {
       me: state.me,
+      signedOut: Boolean(signedOut),
       getTheme: savedTheme,
       setTheme,
       // The icon rail has no room for the section, so opening it widens the rail first.
@@ -718,6 +740,8 @@ async function boot() {
     });
   }
 
+  // A signed-out visitor starts with the account section open, where signing in is offered.
+  if (signedOut) accountPanel?.open();
   renderNav();
 
   // The content shell renders its own header: sidebar button left, chat button right.

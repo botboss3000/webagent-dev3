@@ -46,6 +46,24 @@ function loadScript(src) {
 
 const OPEN_WAIT_MS = 8000;
 
+// Signs a signed-out visitor in as a guest before their first message (open registration only),
+// as the widget does; later sends skip it. The daily new-account cap answers with its own reason.
+async function signInAsGuest() {
+  if (!window.__webagentSignedOut) return;
+  const response = await fetch('/api/v3/auth/guest-login', {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', 'x-csrf-token': '' }, body: '{}',
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const reason = data.error || data.message || `Could not start a guest chat (${response.status}).`;
+    throw Error(response.status === 429 ? `${reason} Create an account from the account panel to chat now.` : reason);
+  }
+  const me = await (await fetch('/api/v3/auth/me', { credentials: 'same-origin', cache: 'no-store' })).json().catch(() => ({}));
+  window.dispatchEvent(new CustomEvent('v3-csrf-changed', { detail: { token: me.csrf_token || '' } }));
+  window.__webagentSignedOut = null;
+}
+
 /** Focuses the composer field when `allowed` and focus is still where opening began (or nowhere). */
 function focusComposer(composer, source, allowed) {
   const active = document.activeElement;
@@ -68,7 +86,18 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const composer = surface.querySelector('#composer');
   if (!transcript?.showTranscript || !composer) return () => {};
   let me;
-  try { me = transport.me || await request('/auth/me'); } catch { transcript.showStatus('Sign in to open this chat.'); return () => {}; }
+  try { me = transport.me || await request('/auth/me'); } catch {
+    // Signed out in open registration with no session: the first send signs in as a guest.
+    if (!window.__webagentSignedOut || chosen || transport.request || !surface.attachChat) {
+      transcript.showStatus('Sign in to open this chat.');
+      return () => {};
+    }
+    await Promise.all(LIBRARIES.map(loadScript));
+    delete surface.dataset.session;
+    transcript.showTranscript([]);
+    return armNewSession({ surface, composer, agentId, request, before: signInAsGuest,
+      attach: (item) => surface.attachChat(item), note: (message) => transcript.showStatus(message) });
+  }
   await Promise.all(LIBRARIES.map(loadScript));
   const session = chosen;
     // Keep the open session in the address bar in the signed-in browser, as the legacy app did,
