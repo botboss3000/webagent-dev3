@@ -315,8 +315,24 @@ pub fn record(
     if !run["retry_guard"].is_object() {
         run["retry_guard"] = json!({"actions":{},"decisions":[]});
     }
+    let task = broker_task(name, args);
+    // A completed reopen starts a new attempt: that task's earlier build_work calls are no longer repeats.
+    if state == "completed" && args["action"] == "reopen" {
+        if let (Some(task), Some(actions)) = (&task, run["retry_guard"]["actions"].as_object_mut()) {
+            actions.retain(|_, entry| entry["broker_task"].as_str() != Some(task.as_str()));
+        }
+        return;
+    }
     run["retry_guard"]["actions"][key(name, args)] =
-        json!({"call_id":call_id,"state":state,"tool":name});
+        json!({"call_id":call_id,"state":state,"tool":name,"broker_task":task});
+}
+
+/// The broker task a build_work call names, if any.
+fn broker_task(name: &str, args: &Value) -> Option<String> {
+    (name == "build_work")
+        .then(|| args["broker_id"].as_str().or_else(|| args["task_id"].as_str()))
+        .flatten()
+        .map(str::to_owned)
 }
 
 /// Record a call that is still running as background task `task_id`, so an identical call
@@ -468,6 +484,22 @@ mod tests {
             admit(&mut run, "build_work", &finish, "c4", &high(), None),
             Admission::Held(_)
         ));
+    }
+
+    #[test]
+    fn a_completed_reopen_lets_the_same_finish_run_again() {
+        let mut run = json!({});
+        let ok = json!({"status":"success"});
+        let finish = json!({"action":"finish","broker_id":"t","expected_inputs_sha256":"a"});
+        let other = json!({"action":"finish","broker_id":"u"});
+        record(&mut run, "build_work", &finish, "c1", Some(&json!({"status":"failed"})), &high());
+        record(&mut run, "build_work", &other, "c2", Some(&ok), &high());
+        assert!(matches!(admit(&mut run, "build_work", &finish, "c3", &high(), None), Admission::Held(_)));
+        let reopen = json!({"action":"reopen","broker_id":"t","request_id":"r1"});
+        record(&mut run, "build_work", &reopen, "c4", Some(&ok), &high());
+        assert_eq!(admit(&mut run, "build_work", &finish, "c5", &high(), None), Admission::Run);
+        // Another task's finish stays guarded.
+        assert!(matches!(admit(&mut run, "build_work", &other, "c6", &high(), None), Admission::Held(_)));
     }
 
     #[test]
