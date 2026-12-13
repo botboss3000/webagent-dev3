@@ -57,7 +57,7 @@
   "mobile": {
     "chat_is": "page",
     "narrow_follows_mobile": true,
-    "surface": { "fill": { "light": "#ffffff", "dark": "elev" }, "radius_px": 16 },
+    "surface": { "fill": { "light": "#ffffff", "dark": "elev" }, "radius_px": 34 },
     "surround": { "background": { "light": "#000000", "dark": "#000000" }, "clip": true },
     "widths": {
       "content_max_width": "100%",

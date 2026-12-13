@@ -129,7 +129,4 @@
 
 [data-frame-clip] > .chat-surface {
   overflow: clip;
-  /* A clipped card's corners sit concentric with the composer pill: composer.js measures the bar's
-     radius plus the gap it keeps to the card's sides and publishes that sum here. */
-  border-radius: var(--chat-card-radius, 16px) !important;
 }

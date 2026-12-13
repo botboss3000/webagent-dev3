@@ -190,26 +190,10 @@ async function applySurface(surface, profile) {
   surface.style.padding = pxBox(spec.padding_px);
   // The gap between the bar and the panel's edges.
   surface.style.margin = pxBox(spec.margin_px);
-  // Inside a clipped card the bar's corners sit concentric with the card's: the card's clip radius
-  // is the bar's radius plus the gap the bar keeps from the card's sides, and the gap below the bar
-  // matches that side gap.
-  const card = surface.closest('.chat-surface');
-  const clipped = card?.parentElement?.hasAttribute('data-frame-clip') ?? false;
-  const concentric = () => {
-    if (!card) return;
-    const style = getComputedStyle(surface);
-    const radius = parseFloat(style.borderTopLeftRadius) || 0;
-    const gap = parseFloat(style.marginLeft) || 0;
-    card.style.setProperty('--chat-card-radius', `${radius + gap}px`);
-    if (clipped) surface.style.marginBottom = `${gap}px`;
-  };
-  concentric();
   // Paint and ink come from the shared resolver: the colour lands synchronously, then the recipe.
-  // The painter writes padding only as one number; a four-sided padding is set again after it, and
-  // it rewrites the margin, so the concentric radius and gap are measured again once it has run.
+  // The painter writes padding only as one number; a four-sided padding is set again after it.
   void paintSurface(surface, spec, profile).then(() => {
     surface.style.padding = pxBox(spec.padding_px);
-    concentric();
   });
   // Every rendered control is painted: its own surface block, else the transparent default.
   // The zones' controls too: they are painted like the bar's.

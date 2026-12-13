@@ -22,20 +22,16 @@ const FILES = ['chat-footer', 'chat-header', 'chat-messages', 'chat-scroll', 'ch
 // tree, so the real config/web/chat files are not there to read; the shapes are the same as theirs
 // (common, then one block per profile) and the stand-in route resolves them the way the Rust route does.
 const BASE = {
-  // The phone mount clips the card to its corners, as the app's config does: this fixture proves the
-  // clipped card's radius follows the composer (see the phone test).
-  'chat-shell': { common: { surface: { style: 'plain' }, widths: { content_max_width: '1000px' } }, desktop: {}, mobile: { surface: { radius_px: 16 }, surround: { clip: true }, widths: { content_max_width: '100%' } }, widget: {} },
+  'chat-shell': { common: { surface: { style: 'plain' }, widths: { content_max_width: '1000px' } }, desktop: {}, mobile: { widths: { content_max_width: '100%' } }, widget: {} },
   'chat-header': { common: { rows: [{ left: [], center: [], right: ['session-title'] }, { left: [], center: [], right: [] }, { left: [], center: [], right: [] }], controls: {} }, desktop: {}, mobile: {}, widget: {} },
   'chat-footer': {
     common: {
-      surface: { style: 'plain', fill: 'page', ink: 'theme', margin_px: [0, 8, 8, 8] },
+      surface: { style: 'plain', fill: 'page', ink: 'theme' },
       controls: {},
       idle: { rows: { 1: { left: [], center: ['input'], right: ['send'] } } },
       active: { rows: { 1: { left: [], center: ['input'], right: [] }, 2: { left: [], center: [], right: ['send'] } } },
     },
-    // On the phone the bar starts with no gap below it; the composer gives it the side gap (its
-    // concentric rule), so the test below fails without that change.
-    desktop: {}, mobile: { surface: { margin_px: [0, 8, 0, 8] } }, widget: {},
+    desktop: {}, mobile: {}, widget: {},
   },
   'chat-messages': {
     common: {
@@ -148,19 +144,7 @@ const paint = (page) => page.evaluate(() => {
   const read = (selector) => document.querySelector(selector)?.style.getPropertyValue('--surface-fill') || null;
   const surface = document.querySelector('.composer-surface');
   const surfaceStyle = surface ? getComputedStyle(surface) : null;
-  const card = document.querySelector('#chat-panel > .chat-surface');
-  const cardBox = card?.getBoundingClientRect();
-  const barBox = surface?.getBoundingClientRect();
-  return {
-    user: read('.bubble-user'), agent: read('.bubble-agent'), bar: read('.composer-surface'),
-    overflow: surfaceStyle?.overflow, radius: surfaceStyle?.borderRadius, clipPath: surfaceStyle?.clipPath,
-    clipped: card?.parentElement?.hasAttribute('data-frame-clip') ?? false,
-    cardRadius: card ? getComputedStyle(card).borderTopLeftRadius : null,
-    barRadius: surfaceStyle?.borderTopLeftRadius,
-    sideGap: surfaceStyle ? parseFloat(surfaceStyle.marginLeft) : null,
-    belowGap: cardBox && barBox ? cardBox.bottom - barBox.bottom : null,
-    profile: document.querySelector('#chat-panel').dataset.profile, agentId: document.querySelector('#chat-panel').dataset.chatAgent,
-  };
+  return { user: read('.bubble-user'), agent: read('.bubble-agent'), bar: read('.composer-surface'), overflow: surfaceStyle?.overflow, radius: surfaceStyle?.borderRadius, clipPath: surfaceStyle?.clipPath, profile: document.querySelector('#chat-panel').dataset.profile, agentId: document.querySelector('#chat-panel').dataset.chatAgent };
 });
 
 for (const [name, viewport, mountName] of [['desktop', { width: 1200, height: 800 }, 'desktop'], ['phone', { width: 390, height: 844 }, 'mobile']]) {
@@ -176,17 +160,6 @@ for (const [name, viewport, mountName] of [['desktop', { width: 1200, height: 80
       assert.equal(now.overflow, 'hidden', 'composer content stays inside the surface boundary');
       assert.notEqual(now.radius, '0px', 'composer surface keeps a rounded boundary');
       assert.match(now.clipPath, /^inset\(0px round [^\)]+\)$/, 'composer content uses an explicit rounded clip');
-      if (mountName === 'mobile') {
-        // The clipped card's corners are the bar's radius plus its side gap, so both arcs share a
-        // centre, and the bar keeps the same gap below itself as at its sides.
-        const pill = parseFloat(now.barRadius);
-        const gap = now.sideGap;
-        assert.equal(now.clipped, true, 'the phone mount clips the card');
-        assert.ok(pill > 0, `the composer bar is a pill: ${now.barRadius}`);
-        assert.ok(gap > 0, `the bar keeps a side gap: ${gap}`);
-        assert.ok(Math.abs(parseFloat(now.cardRadius) - (pill + gap)) < 0.6, `card corners are concentric with the bar: ${now.cardRadius} against ${pill} + ${gap}`);
-        assert.ok(Math.abs(now.belowGap - gap) < 0.6, `the gap below the bar matches the side gap: ${now.belowGap} against ${gap}`);
-      }
       const asked = requests.filter((entry) => entry.path.startsWith('/config/web/chat/chat-messages'));
       assert.ok(asked.some((entry) => entry.query.includes('agent=fixture-a') && entry.query.includes(`profile=${mountName}`)), JSON.stringify(asked));
 

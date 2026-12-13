@@ -62,12 +62,11 @@ shows past the card's margin and corners, and `clip` cuts the card's content to 
 values: desktop has a white (light) or `elev` (dark) card with 16 px corners, a hairline outline,
 `margin_px` `[8, 8, 8, 0]` (the divider is its left gap) and the page as its surround; the phone
 card is full width with a black surround (the installed app's system bars, `theme_color` in
-`web/manifest.webmanifest`) and `clip: true`, and its clipped corners follow the composer: the
-card's radius is the bar's pill radius plus the gap the bar keeps to the card's sides, and the bar
-keeps that same gap below itself, so the card's corners and the pill are concentric. `composer.js`
-measures both after the bar paints and publishes the sum as `--chat-card-radius`, which
-`web/chat/chat.css` applies to a clipped card (`!important`, because the frame writes the configured
-radius inline); the phone's `surface.radius_px` is only the fallback until the composer mounts. The
+`web/manifest.webmanifest`) and `clip: true`. Its 34 px corners match the composer: the bar's pill
+radius on a touch screen is 26 px (44 px buttons plus their 4 px margin, halved) and it keeps an
+8 px gap to the card's sides, so the clipped corners and the pill are concentric; the composer's
+`margin_px` (`[0, 8, 8, 8]` in `chat-footer.json`) leaves the same 8 px below it. Both numbers are
+fixed in the config, so a mount with different control sizes keeps the configured card radius. The
 widget keeps the plain frame
 and no surround, so the widget window shows through. Agents override any of these per layout
 (Chat configurator frame rows; overlay keys `frame.<layer>.surface.*` and
