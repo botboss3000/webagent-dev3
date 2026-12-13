@@ -1,71 +1,34 @@
-/* The band above the chat composer: the above-pill row and the preview bar. */
+/* The top of the chat composer: the notices strip (approval cards, server notices, staged files)
+   and the preview bar. */
 
 /* The composer's stop button shows only while the open session is live (isLive in
    controls/session-dropdown/row.js; chat.js sets .session-live on the chat host). */
 .composer-btn-stop:not(.session-live *) { display: none; }
 
-/* CHAT-ABOVE-PILL: the band directly above the pill that holds the
-   activity bar (the "Thinking…"/tool-call chip + chevron) and the
-   scroll-to-bottom button. #chat-activity is absolutely positioned to
-   fill the band from the left; the scroll button sits on the right edge.
-   Capped to the pill width and centred per CHAT-PILL-ALIGN. pointer-events:none
-   lets the empty band pass clicks through to the messages behind; the
-   bar and panel each re-enable their own. */
-.chat-above-pill {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    justify-content: flex-start;
-    gap: 2px;
-    width: var(--chat-pill-current-width, var(--chat-pill-width, 500px));
-    max-width: 100%;
-    margin-inline: auto;
-    margin-bottom: 2px;
-    z-index: 6;
-    pointer-events: none;
-    /* Smooth transition for idle ↔ active footer mode switches */
-    transition: opacity 0.3s ease, max-height 0.3s ease, margin 0.3s ease;
-    overflow: hidden;
-    /* Room for up to five 28px rows (above_pill.rows; web/chat/session/progress.js sets them).
-       The expanded tool-call panel overrides this via #chat-above-pill.expanded. */
-    max-height: 200px;
-    opacity: 1;
-  }
-  /* The expanded tool-call panel (up to 240px) must never be clipped by the
-     row cap — open it fully, mirroring the idle-mode exception below. */
-  #chat-above-pill.expanded {
-    max-height: none;
-    overflow: visible;
-  }
-  .chat-above-pill.idle-collapsed {
-    max-height: 0;
-    opacity: 0;
-    margin: 0;
-    pointer-events: none;
-  }
-  /* Keep the above-pill visible when it contains the activity bar */
-  .chat-above-pill.idle-collapsed:has(#chat-activity-bar) {
-    max-height: none;
-    opacity: 1;
-    pointer-events: none;
-  }
-  /* Multi-row plan: in idle mode only the activity row stays — any other
-     rows (extra chips) collapse so the idle footer stays minimal. */
-  .chat-above-pill.idle-collapsed .chat-header-row:not(:has(#chat-activity-bar)) {
-    display: none;
-  }
-  .chat-above-pill.idle-collapsed:has(#chat-activity-bar) #chat-activity-bar,
-  .chat-above-pill.idle-collapsed:has(#chat-activity-bar) #chat-activity-panel {
-    pointer-events: auto;
-  }
-/* Hide static controls not yet placed in a row by the builder (same pattern
-   as #chat-header > [data-header-control]). Once reparented into a row they
-   are no longer direct children, so they render normally. */
-.chat-above-pill > .chat-header-row { align-self: stretch; }
-.chat-above-pill > [data-header-control] { display: none !important; }
+/* The notices strip at the top of the composer (chat/session/progress.js). It is pass-through
+   like the composer, so empty space lets clicks reach the messages; its items take clicks. */
+.chat-footer-notices {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+  margin-bottom: 2px;
+  pointer-events: none;
+}
+.chat-footer-notices :is(.chat-action, .chat-preview-item, .chat-band-hint, [role="status"], button, a, input, textarea) {
+  pointer-events: auto;
+}
+/* A card, notice or staged file takes the place of whatever the stage puts above the bar
+   (chat-footer.json above band, such as the progress note), so the two never stack. */
+#composer:has(> .chat-footer-notices :is(.chat-action, .chat-preview-item, .chat-band-hint:not([hidden]))) .composer-zone-above {
+  display: none;
+}
 
-/* ── Preview bar (absolute, sits above the pill, overlaps action row at higher z) ── */
+/* The progress control's slot (controls/progress) spans its band row and centres the note. */
+.composer-progress-slot { display: flex; justify-content: center; width: 100%; min-width: 0; }
+
+/* ── Preview bar (absolute, sits above the composer, overlaps the band at higher z) ── */
   #chat-preview-bar {
     display: none;
     gap: 6px;
@@ -74,8 +37,7 @@
     position: absolute;
     left: 8px;
     right: 8px;
-    /* Pin the bar's bottom to the pill's top edge — extends upward into the
-       action-row / activity zone. Higher z-index makes it visually overlay them. */
+    /* Pin the bar's bottom to the composer's top edge. */
     bottom: 100%;
     z-index: 7;
     pointer-events: none;

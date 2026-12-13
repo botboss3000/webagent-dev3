@@ -1,13 +1,12 @@
-// Locates the composer activity summary and current-run tool details. Placement: the profile's active_footer/idle_footer above_pill rows, which web/chat/session/progress.js sets in code.
+// Locates the composer activity summary and current-run tool details. Placement: wherever chat-footer.json places the progress control; web/chat/session/progress.js moves `host` into it.
 'use strict';
 // V2 centered progress control adapted to V3 snapshots. Never publishes chat.
 import {activityRows,watchActivity} from './activity.js';
 import {createTranscriptRow,patchTranscriptRow} from '../elements/mini-transcript/rows.js';
 import {isLive,PHASE} from '../controls/session-dropdown/row.js';
 // Mount the profile-positioned progress control; its activity details are read-only.
-export function mountComposerProgress({root,getProfile,isAdmin}) {
-  const host=root.querySelector('#chat-above-pill');
-  const wrap=document.createElement('div');wrap.className='chat-activity-wrapper';
+export function mountComposerProgress({host,isAdmin}) {
+  const wrap=document.createElement('div');wrap.className='chat-activity-wrapper';wrap.dataset.presentation='progress-note';
   const panel=document.createElement('div');panel.id='chat-activity-panel';panel.className='chat-activity-panel';panel.hidden=true;panel.setAttribute('role','region');panel.setAttribute('aria-label','Tool calls this run');
   const bar=document.createElement('button');bar.type='button';bar.id='chat-activity-bar';bar.className='chat-activity-bar';bar.setAttribute('aria-controls',panel.id);bar.setAttribute('aria-expanded','false');
   const text=document.createElement('span');text.className='chat-activity-text';text.setAttribute('aria-live','polite');text.setAttribute('aria-atomic','true');
@@ -21,26 +20,16 @@ export function mountComposerProgress({root,getProfile,isAdmin}) {
   // Re-read placement when profile/footer mode changes and update elapsed progress presentation.
   function render(){
     if(disposed)return;
-    const profile=getProfile()||{},footer=profile[root.querySelector('#chat-input-area').classList.contains('footer-mode-active')?'active_footer':'idle_footer'];
-    const cfg=footer?.above_pill;
-    // Resolve the first profile row/zone that assigns the activity control.
-    const placement=(cfg?.rows||[]).flatMap((row,index)=>['left','center','right'].filter(zone=>row[zone]?.includes('activity')).map(zone=>({index,zone})))[0];
-    const control=cfg?.controls?.activity||{};
-    const placed=cfg?.enabled!==false && !!placement && control.enabled!==false;
     // Each value is written only when it changed, so the per-second tick leaves an unchanged control untouched.
-    const data={headerControl:'activity',controlsRow:String(placement?.index??0),zone:placement?.zone||'center',presentation:control.presentation||'progress-note'};
-    for(const [key,value] of Object.entries(data))if(wrap.dataset[key]!==value)wrap.dataset[key]=value;
-    const align=({left:'flex-start',center:'center',right:'flex-end'})[data.zone];
-    if(wrap.style.alignItems!==align)wrap.style.alignItems=align;
-    const hidden=!label||!placed;if(wrap.hidden!==hidden)wrap.hidden=hidden;
-    host.classList.toggle('visible',!!label&&placed);bar.classList.toggle('ambient',!!label&&!run);
+    if(wrap.hidden!==!label)wrap.hidden=!label;
+    host.classList.toggle('visible',!!label);bar.classList.toggle('ambient',!!label&&!run);
     const seconds=started?Math.floor((performance.now()-started)/1000):0;
     // A stopped note is final state, not progress, so it shows no elapsed time.
     const shown=label+(label&&!held&&seconds>=1?' · '+seconds+'s':'');
     if(text.textContent!==shown)text.textContent=shown;
     // A held stop notice may carry extra lines (broker tasks still building).
     text.classList.toggle('multiline',!!held&&label.includes('\n'));
-    root.querySelector('#chat-input-row').classList.toggle('thinking',!!run);
+    host.classList.toggle('thinking',!!run);
   }
   // Reset the elapsed-time origin only when the visible label changes.
   function setLabel(value){if(value!==label){label=value;started=value?performance.now():0;}render();}
@@ -90,12 +79,11 @@ export function mountComposerProgress({root,getProfile,isAdmin}) {
     held=null;if(next?.id!==run?.id)close();run=next||null;optimistic='';watchRun(run?.id||null);details();}
   // Tick the elapsed seconds only while a label is showing; a hidden control needs no repaint.
   const timer=setInterval(()=>{if(label)render();},1000);
-  const observer=new MutationObserver(render);observer.observe(root.querySelector('#chat-input-area'),{attributes:true,attributeFilter:['class']});
   return {open,update,
     // Surface an optimistic action label until the next run update or reset.
     note(value){optimistic=value;setLabel(value);},reset,
     // Freeze progress on a stopped note until a run other than `runId` starts.
     hold(value,runId){held={label:value,run:runId};run=null;optimistic='';close();details();},
     // Stop mount-owned timers/watchers and remove its DOM and stylesheet.
-    destroy(){reset();disposed=true;clearInterval(timer);observer.disconnect();bar.onclick=null;wrap.remove();css.remove();}};
+    destroy(){reset();disposed=true;clearInterval(timer);bar.onclick=null;wrap.remove();css.remove();}};
 }

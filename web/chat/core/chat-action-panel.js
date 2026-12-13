@@ -50,7 +50,7 @@ export function createChatAction({title,message,details,body,actions=[],document
 // the notice when they succeed and show their error otherwise.
 export function showNotification({key,title,message='',actions=[],timeout=10000,documentObject=globalThis.document}) {
   const panel=documentObject.getElementById('chat-action-panel');
-  let host=panel?.closest('#chat-input-area')?.getClientRects().length?panel:documentObject.getElementById('app-notifications');
+  let host=panel?.closest('#composer')?.getClientRects().length?panel:documentObject.getElementById('app-notifications');
   if(!host){host=documentObject.createElement('div');host.id='app-notifications';host.setAttribute('aria-live','polite');documentObject.body.append(host);}
   const chatMount=typeof documentObject.querySelector==='function'?documentObject.querySelector('[data-chat-mount]'):null;
   if(chatMount){host.setAttribute('data-palette','');for(const p of ['--bg-0','--fg-1','--brand','--palette-lift','--palette-tint','--palette-border','--palette-muted','--font-sans','--font-mono','--font-scale']){const v=chatMount.style.getPropertyValue(p);if(v)host.style.setProperty(p,v);else host.style.removeProperty(p);}}
@@ -109,13 +109,13 @@ export function mountChatActionPanel({root,guard,request,note}) {
     for(const [key,entry] of toolCards)if(!done.tools.has(key)){entry.node.remove();toolCards.delete(key);}
     pendingApprovals=toolCards.size>0;updateRoutesVisibility();fitRoom();
   }
-  // Cap each action card to the room left between the chat header and the pill after the band's other rows
-  // (progress line, notices). CSS takes the tighter of this and 35dvh; the card scrolls inside its own border.
-  // The value does not depend on the card's own height, so re-measuring on band resize converges.
-  const band=host.closest?.('#chat-above-pill');
+  // Cap each action card to the room left between the chat header and the composer bar after the notices
+  // strip's other rows. CSS takes the tighter of this and 35dvh; the card scrolls inside its own border.
+  // The value does not depend on the card's own height, so re-measuring on resize converges.
+  const band=host.closest?.('.chat-footer-notices');
   function fitRoom(){
     try{
-      const pill=root.querySelector('#chat-input-row'),header=root.querySelector('#chat-header');
+      const pill=root.querySelector('#composer .composer-surface'),header=root.querySelector('#chat-header');
       if(!band?.style?.setProperty||!pill?.getBoundingClientRect)return;
       const top=header?.getBoundingClientRect?Math.max(0,header.getBoundingClientRect().bottom):0;
       const other=Math.max(0,(band.getBoundingClientRect?.().height||0)-(host.getBoundingClientRect?.().height||0));
@@ -125,8 +125,9 @@ export function mountChatActionPanel({root,guard,request,note}) {
   }
   const roomObserver=typeof ResizeObserver==='function'&&band?new ResizeObserver(()=>fitRoom()):null;
   try{
-    const pill=root.querySelector('#chat-input-row'),panel=band?.closest?.('#chat-panel');
-    if(roomObserver&&pill?.nodeType===1)roomObserver.observe(pill);
+    // The composer rebuilds its bar, so watch the composer itself rather than the bar.
+    const composer=band?.closest?.('#composer'),panel=band?.closest?.('#chat-panel');
+    if(roomObserver&&composer?.nodeType===1)roomObserver.observe(composer);
     if(roomObserver&&panel?.nodeType===1)roomObserver.observe(panel);
     if(roomObserver&&band?.nodeType===1)roomObserver.observe(band);
   }catch{}

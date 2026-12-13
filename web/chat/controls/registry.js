@@ -13,6 +13,7 @@ const CONTROLS = {
   stop: () => import('./stop/stop.js'),
   mic: () => import('./mic/mic.js'),
   send: () => import('./send/send.js'),
+  progress: () => import('./progress/progress.js'),
   sidebar: () => import('./sidebar/sidebar.js'),
   'session-title': () => import('./session-title/session-title.js'),
   details: () => import('./details/details.js'),

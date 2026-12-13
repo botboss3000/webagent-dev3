@@ -13,7 +13,7 @@ import { fontStack } from '../../components/appearance/fonts.js';
 
 // Run states as the activity view names them (the old panel's paintActivity mapping).
 const STATE = { completed: 'completed', failed: 'failed', stopped: 'cancelled', waiting_gate: 'finalizing' };
-/* Paints the buttons in the band above the composer (the activity bar and any chip placed there)
+/* Paints the buttons in the progress note (the activity bar)
    with chat-footer.json's chips.surface, the mount's resolved value; without one they keep their
    own look. A chip added later is painted when it arrives. */
 function paintChips(surface, band) {
@@ -44,9 +44,6 @@ function paintChips(surface, band) {
   });
 }
 
-// The old footer profile the progress control reads: the activity control centred above the pill.
-const PROFILE = { idle_footer: { above_pill: { rows: [{ center: ['activity'] }] } } };
-
 /**
  * Mounts progress for `sessionId` on a chat surface. `runs(items)` takes run snapshots,
  * `paint()` redraws activity after new transcript rows, `note(text)` shows a label until the
@@ -57,21 +54,26 @@ const PROFILE = { idle_footer: { above_pill: { rows: [{ center: ['activity'] }] 
 export function mountProgress(surface, sessionId, me, client, onSnapshot = () => {}) {
   const composer = surface.querySelector('#composer');
   const list = surface.querySelector('#chat-messages-inner');
-  // The old control looks for these regions; above-pill is visible, the other two only carry
-  // the classes it reads and writes.
-  const root = document.createElement('div');
-  root.className = 'chat-progress-root';
-  root.innerHTML = '<div id="chat-above-pill" class="chat-above-pill"></div>'
-    + '<div id="chat-input-area" hidden><div id="chat-input-row"></div></div>';
-  composer.before(root);
-  // The composer is absolute at the bottom and rebuilds its children, so the progress band
-  // sits outside it and follows its height.
-  const follow = new ResizeObserver(() => { root.style.bottom = composer.offsetHeight + 'px'; });
-  follow.observe(composer);
+  // The strip at the top of the composer for approval cards, notices and staged files. The
+  // composer keeps it across rebuilds (data-composer-keep), so the transcript's bottom gap counts it.
+  const band = Object.assign(document.createElement('div'), { id: 'chat-footer-notices', className: 'chat-footer-notices' });
+  band.dataset.composerKeep = '';
+  composer.prepend(band);
+  // The progress note sits wherever chat-footer.json places the progress control: it moves back
+  // into that control after each composer rebuild and is off the page when no stage places it.
+  const holder = Object.assign(document.createElement('div'), { className: 'chat-progress' });
+  const place = () => {
+    const slot = composer.querySelector('.composer-progress-slot');
+    if (!slot) holder.remove();
+    else if (holder.parentElement !== slot) slot.append(holder);
+  };
+  const follow = new MutationObserver(place);
+  follow.observe(composer, { childList: true, subtree: true });
+  place();
 
   const isAdmin = () => me.is_admin === true;
-  const progress = mountComposerProgress({ root, getProfile: () => PROFILE, isAdmin });
-  paintChips(surface, root.querySelector('.chat-above-pill'));
+  const progress = mountComposerProgress({ host: holder, isAdmin });
+  paintChips(surface, holder);
   const elements = createChatElements({
     app: { get currentSessionId() { return sessionId; } },
     isAdmin,
@@ -112,7 +114,7 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
     runs,
     paint,
     poll,
-    band: root.querySelector('#chat-above-pill'),
+    band,
     /** Stops the activity view's own refreshing while the tab is unused. */
     pause() { elements.disconnect(); },
     /** Polls again at once after the tab wakes. */
@@ -124,7 +126,8 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
       follow.disconnect();
       progress.destroy();
       elements.disconnect();
-      root.remove();
+      holder.remove();
+      band.remove();
     },
   };
 }

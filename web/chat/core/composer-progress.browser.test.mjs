@@ -10,7 +10,9 @@ import path from 'node:path';
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const PAGE = `<!doctype html><div id="root"><div id="chat-input-area"><div id="chat-above-pill"></div><div id="chat-input-row"></div></div></div>`;
+const PAGE = `<!doctype html><link rel="stylesheet" href="/web/chat/composer-above.css"><div id="root"></div>`
+  + `<footer id="composer"><div class="chat-footer-notices" data-composer-keep></div><div class="composer-zones">`
+  + `<div class="composer-zone-above">above</div><div class="composer-surface">bar</div></div></footer>`;
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
@@ -32,8 +34,7 @@ test('a non-administrator sees a retrying run as an unreachable model, a plain q
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   const label = await page.evaluate(async () => {
     const { mountComposerProgress } = await import('/web/chat/core/composer-progress.js');
-    const profile = { idle_footer: { above_pill: { rows: [{ center: ['activity'] }] } } };
-    const progress = mountComposerProgress({ root: document.getElementById('root'), getProfile: () => profile, isAdmin: () => false });
+    const progress = mountComposerProgress({ host: document.getElementById('root'), isAdmin: () => false });
     progress.open('s1');
     const text = () => document.querySelector('.chat-activity-text').textContent;
     progress.update([{ id: 'r1', session_id: 's1', status: 'queued', error: 'The model is unreachable' }]);
@@ -43,5 +44,17 @@ test('a non-administrator sees a retrying run as an unreachable model, a plain q
   });
   assert.equal(label.retrying, 'The model is unreachable; retrying…');
   assert.equal(label.queued, 'Queued…');
+  await page.close();
+});
+
+test('an approval card in the notices strip takes the place of the composer above band', async () => {
+  const page = await browser.newPage();
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const shown = () => page.evaluate(() => getComputedStyle(document.querySelector('.composer-zone-above')).display !== 'none');
+  assert.equal(await shown(), true);
+  await page.evaluate(() => { const card = document.createElement('section'); card.className = 'chat-action'; document.querySelector('.chat-footer-notices').append(card); });
+  assert.equal(await shown(), false);
+  await page.evaluate(() => document.querySelector('.chat-action').remove());
+  assert.equal(await shown(), true);
   await page.close();
 });

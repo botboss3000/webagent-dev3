@@ -71,7 +71,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  /* Centred under the transcript, capped like the old chat pill (chat-shell.json widths). */
+  /* Centred under the transcript, capped by chat-shell.json widths. */
   max-width: var(--chat-footer-max-width, 500px);
   margin-inline: auto;
   z-index: var(--z-chat-composer);
@@ -84,21 +84,10 @@
   pointer-events: none;
 }
 
-/* Other panels mounted here (attachments, recovery) stay clickable as before. */
-#composer > :not(.composer-surface, .composer-zones) {
+/* Other panels mounted here stay clickable; the notices strip passes clicks through its gaps
+   (composer-above.css). */
+#composer > :not(.composer-surface, .composer-zones, .chat-footer-notices) {
   pointer-events: auto;
-}
-
-/* Run progress band (chat/session/progress.js): the ported progress bar, just above the
-   composer and pass-through like it. */
-.chat-progress-root {
-  position: absolute;
-  left: 0;
-  right: 0;
-  z-index: var(--z-chat-composer);
-  display: flex;
-  justify-content: center;
-  pointer-events: none;
 }
 
 /* Files on a message (images as tiles, other files as named links), from web/chat/chat.css. */

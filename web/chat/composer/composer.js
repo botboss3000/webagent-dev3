@@ -409,7 +409,8 @@ async function renderComposer(host, profile, state) {
   const middle = Object.assign(document.createElement('div'), { className: 'composer-zones-middle' });
   middle.append(zoneBox('left'), surface, zoneBox('right'));
   frame.append(zoneBox('above'), middle, zoneBox('below'));
-  host.replaceChildren(frame);
+  // Strips other modules put in the composer (data-composer-keep: the notices strip) stay above the frame.
+  host.replaceChildren(...host.querySelectorAll(':scope > [data-composer-keep]'), frame);
   placeControls(grid, profile, state, mounted);
   applyControlSizes(frame, profile);
   await applySurface(surface, profile);

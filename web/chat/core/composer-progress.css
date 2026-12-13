@@ -1,22 +1,19 @@
 /* ── Chat Activity — live tool-call indicator ────────────────────────── */
 /* Panel + bar are wrapped in .chat-activity-wrapper (display:contents). */
-/* Fade-in/out is driven by #chat-above-pill.visible on the bar itself. */
+/* Fade-in/out is driven by .chat-progress.visible (the progress control's note). */
 
 #chat-activity-bar {
     opacity: 0;
     transform: translateY(3px);
     transition: opacity 0.2s ease, transform 0.2s ease;
   }
-#chat-above-pill.visible #chat-activity-bar,
-#chat-above-pill.resting #chat-activity-bar {
+.chat-progress.visible #chat-activity-bar {
     opacity: 1;
     transform: translateY(0);
   }
-/* In zone/carousel context (inline-flex row) — the bar flows as a glass-chip.
-   The zone system already applies inline-flex + pill styling on
-   [data-header-control] children. */
-.chat-header-zone > #chat-activity-bar,
-.chat-pill-zone > #chat-activity-bar {
+/* In the header's zone row the bar flows as a glass chip; the zone styles
+   its [data-header-control] children. */
+.chat-header-zone > #chat-activity-bar {
     position: relative !important;
     left: auto !important;
     right: auto !important;
@@ -32,8 +29,7 @@
     -webkit-backdrop-filter: none !important;
     box-shadow: none !important;
   }
-.chat-header-zone > #chat-activity-bar ~ .chat-activity-panel,
-.chat-pill-zone > #chat-activity-bar ~ .chat-activity-panel {
+.chat-header-zone > #chat-activity-bar ~ .chat-activity-panel {
     position: absolute;
     top: 100%;
     left: 0;
@@ -49,7 +45,7 @@
     margin: 0;
     padding: 5px 16px;
     border-radius: var(--ap-misc-radius, 14px);
-    background: var(--ap-misc-fill, var(--chat-pill-bg, color-mix(in oklab, var(--bg-elev) 82%, transparent)));
+    background: var(--ap-misc-fill, var(--chat-composer-bg, color-mix(in oklab, var(--bg-elev) 82%, transparent)));
     border: var(--border-width) solid var(--ap-misc-border, color-mix(in oklab, currentColor 12%, transparent));
     -webkit-backdrop-filter: var(--ap-misc-backdrop, blur(12px) saturate(140%));
             backdrop-filter: var(--ap-misc-backdrop, blur(12px) saturate(140%));
@@ -80,10 +76,10 @@
     transition: transform 0.18s ease; display: none;
   }
 .chat-activity-bar.has-tools .chat-activity-chevron { display: inline-block; }
-#chat-above-pill.expanded .chat-activity-chevron { transform: rotate(90deg); }
+.chat-progress.expanded .chat-activity-chevron { transform: rotate(90deg); }
 
-/* While the agent is thinking, the bubble glows in lockstep with the chat pill */
-.chat-pill.thinking .chat-activity-bar {
+/* While the agent is thinking, the progress note glows */
+.chat-progress.thinking .chat-activity-bar {
     animation: chatBubbleGlow 1.8s ease-in-out infinite;
   }
 @keyframes chatBubbleGlow {
@@ -91,12 +87,12 @@
     50%      { box-shadow: 0 0 0 1px var(--accent-mid),  0 0 13px 0   var(--accent-line); }
   }
 
-/* V2 shared CSS suppresses legacy direct children; this V3-owned adapter
-   intentionally mounts here rather than in V2's footer row renderer. */
-:is(#chat-panel, .site-chat-panel) #chat-above-pill > .chat-activity-wrapper:not([hidden]) {
+/* The note fills the progress control's slot. */
+.chat-progress { width: 100%; min-width: 0; }
+.chat-progress > .chat-activity-wrapper:not([hidden]) {
     display: flex !important; flex-direction: column; width: 100%; box-sizing: border-box;
 }
-/* above_pill.rows owns placement; controls.activity.presentation owns the surface. */
+/* chat-footer.json places the progress control; the note draws as plain centred text. */
 :is(#chat-panel, .site-chat-panel) .chat-activity-wrapper[data-presentation="progress-note"] #chat-activity-bar {
     background: transparent !important; border: 0 !important; border-radius: 0;
     box-shadow: none !important; backdrop-filter: none !important;
@@ -121,4 +117,4 @@
 .chat-activity-panel[hidden] { display: none; }
 
 .chat-activity-wrapper[hidden]{display:none!important}
-@media(prefers-reduced-motion:reduce){.chat-pill.thinking .chat-activity-bar{animation:none}#chat-activity-bar{transition:none}}
+@media(prefers-reduced-motion:reduce){.chat-progress.thinking .chat-activity-bar{animation:none}#chat-activity-bar{transition:none}}
