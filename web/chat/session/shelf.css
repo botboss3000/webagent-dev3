@@ -150,6 +150,11 @@
 .chat-shelf-row .session-row-agent-icon {
   border-radius: 50%;
 }
+/* A pinned session's orange halo, drawn here because the Sessions page's stylesheet
+   is only loaded while that page is open; it sits inside the live context ring. */
+.chat-shelf-row .sess-title-agent-warning {
+  box-shadow: 0 0 0 1.25px var(--warning), 0 0 4px rgba(var(--warning-rgb), 0.55);
+}
 
 /* A row is opaque so that, swiped aside, it covers the action buttons behind it. */
 .chat-shelf-row {
