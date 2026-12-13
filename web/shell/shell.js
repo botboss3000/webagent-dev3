@@ -535,6 +535,9 @@ async function boot() {
   // shows the list beside the chat column for #/chat; the same 800 px line as the column.
   // A signed-out visitor (open registration, sign-in/sign-in.js gate) starts on the same page as a member.
   const signedOut = window.__webagentSignedOut || null;
+  // A shared WebAgent link (/app#/chat/<agent>) opens that agent's chat; the server decides who may use it.
+  const linked = window.location.hash.match(/^#\/chat\/([^/?#]+)/);
+  if (linked) window.__webagentChatAgent = decodeURIComponent(linked[1]);
   const hash = startHash({ legacy, hash: window.location.hash, narrow: window.matchMedia('(max-width: 800px)').matches });
   if (legacy) {
     if (legacy.sessionId) window.__webagentOpenSession = legacy.sessionId;
@@ -847,7 +850,7 @@ async function mountChatColumn(config) {
   await paintFrame(host, profile);
   const { mountChat } = await import('../chat/chat.js');
   const agent = state.agents.find((entry) => entry.id === 'shared_default') || state.agents[0] || null;
-  await mountChat(host, 'desktop', '', null, null,
+  await mountChat(host, 'desktop', window.__webagentChatAgent || '', null, null,
     agent ? { name: agent.name, avatar_color: agent.avatarColor } : null, narrow);
   wireChatDivider(profile);
 }

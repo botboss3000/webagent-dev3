@@ -19,7 +19,8 @@ export async function start(host) {
   window.addEventListener('hashchange', () => {
     if (window.location.hash.startsWith('#/chat') && window.__webagentOpenSession) void openRequested(page);
   });
-  await mountChat(page, 'mobile');
+  // A shared link (/app#/chat/<agent>, read by shell.js) opens that agent's chat.
+  await mountChat(page, 'mobile', window.__webagentChatAgent || undefined);
 }
 
 /* The session list asked for a session after the first mount: attach it, or remount for its agent. */

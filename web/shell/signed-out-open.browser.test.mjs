@@ -42,6 +42,17 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
 test.after(async () => { await browser.close(); await new Promise((resolve) => server.close(resolve)); });
 
+// A shared WebAgent link names its agent: the shell opens that agent's chat (the server decides access).
+test('a shared /app#/chat/<agent> link opens that agent\'s chat', async () => {
+  guest = false;
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(8000);
+  await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/agent-shared`);
+  await page.locator('#boot-curtain').waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.__webagentChatAgent), 'agent-shared');
+  await page.close();
+});
+
 for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'desktop', width: 1280, height: 720 }]) {
   test(`open mode, signed out at ${viewport.name} width: member app, sign-in form in the account section, guest made on first send`, async () => {
     guest = false;
