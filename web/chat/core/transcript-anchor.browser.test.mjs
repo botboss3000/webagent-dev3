@@ -57,6 +57,22 @@ window.send = () => new Promise((resolve) => {
   };
   requestAnimationFrame(sample);
 });
+// Overlays the composer as the chat does, sets a 16px gap, then grows the composer by 60px at the end or scrolled up.
+window.growComposer = async (scrolledUp) => {
+  const frames = (n) => new Promise((resolve) => { const step = () => (n-- > 0 ? requestAnimationFrame(step) : resolve()); step(); });
+  const composer = document.querySelector('#composer'), field = composer.querySelector('textarea');
+  composer.style.cssText = 'position:absolute;left:0;right:0;bottom:0';
+  anchor.setBottomGap(16);
+  await frames(2);
+  scroller.scrollTop = scrolledUp ? 200 : scroller.scrollHeight;
+  await frames(2);
+  const measure = () => ({ scrollTop: scroller.scrollTop, gap: composer.getBoundingClientRect().top - inner.lastElementChild.getBoundingClientRect().bottom,
+    rowTop: inner.children[3].getBoundingClientRect().top });
+  const before = measure();
+  field.style.height = '120px';
+  await frames(3);
+  return { before, after: measure() };
+};
 window.ready = true;
 </script>`;
 
@@ -103,6 +119,25 @@ test('a sent bubble rises straight up from the composer at its final left edge a
     assert.ok(Math.abs(result.end.top - result.scrollerTop - 62) <= 2, `the bubble lands 62px below the header (${result.end.top - result.scrollerTop})`);
     assert.equal(result.overlayLeft, false, 'the flying copy is removed');
     assert.equal(result.hidden, '', 'the real bubble is shown again');
+    assert.deepEqual(errors, []);
+  });
+});
+
+test('at the end, the last message stays the gap above a growing composer', async () => {
+  await withPage(async (page, errors) => {
+    const { before, after } = await page.evaluate(() => window.growComposer(false));
+    assert.ok(Math.abs(before.gap - 16) <= 1, `16px above the composer before (${before.gap})`);
+    assert.ok(Math.abs(after.gap - 16) <= 1, `16px above the taller composer (${after.gap})`);
+    assert.ok(after.scrollTop > before.scrollTop, 'the view moved up with the composer');
+    assert.deepEqual(errors, []);
+  });
+});
+
+test('scrolled up, a growing composer leaves the view where it is', async () => {
+  await withPage(async (page, errors) => {
+    const { before, after } = await page.evaluate(() => window.growComposer(true));
+    assert.equal(after.scrollTop, before.scrollTop, 'scroll position unchanged');
+    assert.ok(Math.abs(after.rowTop - before.rowTop) <= 0.5, `rows stay under the header (${before.rowTop} -> ${after.rowTop})`);
     assert.deepEqual(errors, []);
   });
 });

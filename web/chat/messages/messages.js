@@ -52,10 +52,10 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
   }
   // The rows go into the transcript's inner list, which carries the column gap.
   const list = host.querySelector('.chat-messages-inner') || host;
-  // Room above the first message and below the last, inside the scroll: 0 unless configured.
-  for (const [key, side] of [['padding_top_px', 'paddingTop'], ['padding_bottom_px', 'paddingBottom']]) {
-    list.style[side] = typeof spec[key] === 'number' && spec[key] >= 0 ? `${spec[key]}px` : '';
-  }
+  // Room above the first message, inside the scroll: 0 unless configured. The room below the last
+  // follows the composer's height (the anchor's setBottomGap, after the scroll mounts).
+  const sizePx = (key) => (typeof spec[key] === 'number' && spec[key] >= 0 ? spec[key] : null);
+  list.style.paddingTop = sizePx('padding_top_px') === null ? '' : `${sizePx('padding_top_px')}px`;
   // Messages fade out over the top and bottom edges of the scroll, fixed to the edges as they
   // scroll, so text dissolves under the header and composer instead of being cut. 0 is no fade.
   const fade = (key) => (typeof spec[key] === 'number' && spec[key] > 0 ? spec[key] : 0);
@@ -103,6 +103,7 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     render: draw, paint: () => { place(); host.onBatch?.(); },
     replaced: (held, message) => replacedBy(held, message, similarity),
   });
+  scroll.anchor.setBottomGap(sizePx('padding_bottom_px') ?? 0);
   const stopZoom = mountZoom({
     root: surface || host, scroller: host, inner: list, header: surface?.querySelector('.chat-panel-head') || host,
     config: (await loadSessionConfig(profile)).zoom,

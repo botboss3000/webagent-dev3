@@ -1099,9 +1099,10 @@ test('chat text stays readable in both themes and across a theme switch', async 
       assert.equal(fills.agent, 'rgba(0, 0, 0, 0)', `agent replies have no bubble in ${theme} ${JSON.stringify(fills)}`);
       assert.notEqual(fills.user, fills.page, `user bubbles stand off the page in ${theme} ${JSON.stringify(fills)}`);
       assert.notEqual(fills.user, fills.composer, `user bubbles differ from the composer in ${theme} ${JSON.stringify(fills)}`);
-      // padding_top_px / padding_bottom_px space the transcript inside its scroll.
-      const pads = await page.$eval('#chat-panel .chat-messages-inner', (node) => [getComputedStyle(node).paddingTop, getComputedStyle(node).paddingBottom]);
-      assert.deepEqual(pads, ['24px', '80px'], `transcript padding comes from config in ${theme}`);
+      // padding_top_px spaces the transcript under the header; padding_bottom_px is the gap above the composer's top edge.
+      const pads = await page.$eval('#chat-panel .chat-messages-inner', (node) => [getComputedStyle(node).paddingTop, getComputedStyle(node).paddingBottom,
+        `${document.querySelector('#chat-panel #composer').offsetHeight + 80}px`]);
+      assert.deepEqual(pads.slice(0, 2), ['24px', pads[2]], `transcript padding comes from config in ${theme}`);
       // fade_top_px / fade_bottom_px mask the scroll's edges.
       const mask = await page.$eval('#chat-panel .chat-messages', (node) => getComputedStyle(node).maskImage || getComputedStyle(node).webkitMaskImage);
       assert.ok(mask.includes('20px') && mask.includes('calc(100% - 60px)'), `the transcript fades at both edges in ${theme}: ${mask}`);
@@ -1157,9 +1158,10 @@ test('with no chat config the composer and bubbles use the coded defaults', asyn
     });
     assert.ok(looks.length > 2, 'bubbles and buttons are rendered');
     // A surface with no fill of its own paints nothing, even inside a filled one.
-    // With no config the transcript has no top or bottom padding.
-    const pads = await page.$eval('.chat-messages-inner', (node) => [getComputedStyle(node).paddingTop, getComputedStyle(node).paddingBottom]);
-    assert.deepEqual(pads, ['0px', '0px'], 'no config means no transcript padding');
+    // With no config the transcript has no top padding, and the last message sits right on the composer's top edge.
+    const pads = await page.$eval('.chat-messages-inner', (node) => [getComputedStyle(node).paddingTop, getComputedStyle(node).paddingBottom,
+      `${document.querySelector('#composer').offsetHeight}px`]);
+    assert.deepEqual(pads.slice(0, 2), ['0px', pads[2]], 'no config means no gap beyond the composer');
     const mask = await page.$eval('.chat-messages', (node) => getComputedStyle(node).maskImage || getComputedStyle(node).webkitMaskImage);
     assert.equal(mask, 'none', 'no config means no fade');
     const inputFill = await page.$eval('.composer-input', (node) => getComputedStyle(node).backgroundColor);

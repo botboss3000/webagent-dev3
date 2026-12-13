@@ -191,14 +191,28 @@ export function mountTranscriptAnchor({scroller,inner,header,composer,layer,getP
   scroller.addEventListener('scrollend',finishSnap,{signal:abort.signal});
   // A scroller-only resize (mobile keyboard, browser chrome) keeps rows fixed under the
   // header, so the composer moves over the transcript; only content changes follow the tail.
-  const observer=new ResizeObserver(entries=>{if(focusedId||entries.some(entry=>entry.target!==scroller))changed();});observer.observe(inner);observer.observe(header);observer.observe(scroller);
+  // A composer resize only refits the room under the last message (fitBottom), so a reader scrolled up stays put.
+  const observer=new ResizeObserver(entries=>{if(entries.some(entry=>entry.target===composer))fitBottom();if(focusedId||entries.some(entry=>entry.target!==scroller&&entry.target!==composer))changed();});observer.observe(inner);observer.observe(header);observer.observe(scroller);
+  if(composer&&composer!==scroller)observer.observe(composer);
   // Polling rechecks focused landings; land honors an active run or the original focus deadline.
   // Until when a user row that arrives counts as the one this composer just sent.
   let armedUntil=0;
   // The id of the user message last landed on, so the same message delivered again does not land twice.
   let lastPublished=null;
   const tick=setInterval(()=>{if(focusedId)land();},300);
+  // Space below the last message, measured from the composer's top edge (chat-messages.json padding_bottom_px); null until set.
+  let bottomGap=null;
+  /** Keeps the room under the last message at the composer's height plus the gap; a reader at the end stays at the end, anyone else keeps their place. */
+  function fitBottom(){
+    if(bottomGap===null)return;
+    const atEnd=!focusedId&&!flight&&scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<=setting('tail_follow_distance_px',12);
+    const height=composer&&composer!==scroller?composer.offsetHeight:0;
+    inner.style.paddingBottom=(height+bottomGap)+'px';
+    if(atEnd)scroller.scrollTop=scroller.scrollHeight;
+  }
   return {reset,focus,changed,intent,release,
+    /** Sets the gap (px) between the last message and the composer's top edge and applies it now. */
+    setBottomGap(px){bottomGap=px;fitBottom();},
     /** Marks that this composer just sent a message, so the next user row to arrive flies in (within 15 s). */
     armSend(){armedUntil=performance.now()+15000;},
     /** Lands on the user row that just arrived when this composer sent it or the reader is following the end; a message from elsewhere (another tab, the API, a delegation) leaves a reader scrolled up in place, as do a repeat delivery and a row not drawn. Only a row this composer just sent animates. */
