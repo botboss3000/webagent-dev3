@@ -154,4 +154,12 @@ Release lane: tool code (file_search in the codebase_admin ability); item 4 is d
 - **Proposed fix:** in the file_edit/file_write result, put `status`, `workspace_inputs_sha256` and `write_receipt` before `diff`, and cap the echoed diff (e.g. 4 KB, with `diff_truncated: true` and a pointer to `file_read`) so the result stays under the context cut.
 - **Acceptance:** a file_edit whose diff exceeds 8 KB returns a result under 8192 bytes that still contains the new `workspace_inputs_sha256`; a test covers it.
 
+## 19. browser_input cannot right-click or long-press
+
+- **Status:** open (user request, no report)
+- **Category:** tool capability gap
+- **Symptom:** the sidebar agent menu (task `agent-sidebar-context-menu`, release `5ff09318`) opens on `contextmenu` (desktop) and on a 500 ms touch hold (phone). `browser_input` offers click, type, press, touch (tap or drag), wheel, pinch and hover only, so the agent could not open the menu on the live site and the release stayed unverified until the user tried it. A `script` with raw JavaScript is refused ("a script needs 1 to 20 steps"); there is no way to dispatch the event.
+- **Proposed fix:** add `"button": "right"` to `click` (a real right mouse press that fires `contextmenu`), and `hold_ms` (e.g. 100–3000) to `touch` without `dx`/`dy` so it presses, waits, then lifts. Both go through the same fresh-read and approval rules as `click`/`touch`; document them in the browser_input skill table and add `hints` for the new arguments.
+- **Acceptance:** a browser-control test page that logs `contextmenu` and a held touch sees one `contextmenu` from `click` with `button: right`, and a `touch` with `hold_ms: 600` on a phone screen produces pointerdown, no pointerup for at least 600 ms, then pointerup; on the live app, right-click and long-press each open `.nav-agent-menu`.
+
 Back to [index](../index.md).
