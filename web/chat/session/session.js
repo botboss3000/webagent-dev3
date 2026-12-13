@@ -207,7 +207,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     followups.update(data);
   };
   void notices.refresh();
-  const attachments = mountAttachments({ surface, band: progress.band, sessionId: session.id, client, note: (message) => progress.note(message) });
+  const attachments = mountAttachments({ surface, composer: surface.querySelector('#composer'), sessionId: session.id, client, note: (message) => progress.note(message) });
   // Panels stage and send files through the same staging (panels/panels.js).
   surface.chatAttachments = attachments;
   const runCache = createRunCache();

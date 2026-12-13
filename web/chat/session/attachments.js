@@ -1,6 +1,6 @@
 // Attachments for the open session, ported from web/chat/controls/composer-media.js: files picked
-// with the composer's + button (a chat:attach-files event) upload at once and wait as chips above
-// the composer, with the old preview-bar look; Send carries their ids and retires them.
+// with the composer's + button (a chat:attach-files event) upload at once and wait as chips inside
+// the composer bar, above its controls, with the old preview-bar look; Send carries their ids and retires them.
 
 import { encodeBytes } from '../controls/audio-capture.js';
 import { allowedFile, inferMedia } from '../controls/composer-media.js';
@@ -8,13 +8,20 @@ import { openChatImageGallery } from '../core/image-preview.js';
 
 const CSS = new URL('./attachments.css', import.meta.url).href;
 
-/** Mounts staging for `sessionId` in `band` (the strip above the composer). */
-export function mountAttachments({ surface, band, sessionId, client, note = () => {} }) {
+/** Mounts staging for `sessionId` inside the bar of `composer`, so the bar grows to hold the files. */
+export function mountAttachments({ surface, composer, sessionId, client, note = () => {} }) {
   if (!document.querySelector(`link[href="${CSS}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: CSS }));
   const bar = document.createElement('div');
   bar.className = 'chat-staged-files';
   bar.style.display = 'none';
-  band.append(bar);
+  // The composer rebuilds its bar on each layout change, so the row moves back to the top of the new bar.
+  const place = () => {
+    const host = composer.querySelector('.composer-surface');
+    if (host && host.firstElementChild !== bar) host.prepend(bar);
+  };
+  const follow = new MutationObserver(place);
+  follow.observe(composer, { childList: true, subtree: true });
+  place();
   let items = [];
 
   function paint() {
@@ -135,6 +142,7 @@ export function mountAttachments({ surface, band, sessionId, client, note = () =
       surface.removeEventListener('dragleave', onDragLeave);
       surface.removeEventListener('drop', onDrop);
       for (const item of items) if (item.url) URL.revokeObjectURL(item.url);
+      follow.disconnect();
       bar.remove();
     },
   };

@@ -356,9 +356,11 @@ configurator page").
 ## Chips above the composer
 
 `chat-footer.json` owns a `chips` component (`components.chips: ["chips"]`): `chips.surface`
-paints every button in the band directly above the composer (`.chat-above-pill`: the activity
-bar and any chip placed there), read from the mount's resolved footer by
-`web/chat/session/progress.js` and applied to chips that arrive later too. With no surface the
+paints the progress control's activity bar (`.chat-progress`, placed by the `progress` control
+in a stage's rows or bands), read from the mount's resolved footer by
+`web/chat/session/progress.js` and applied to buttons that arrive later too. Approval cards and
+server notices sit in the composer's notices strip (`.chat-footer-notices`, kept across composer
+rebuilds) and hide the above band while shown; staged files sit inside the composer bar. With no surface the
 chips keep their own look; an agent sets it in its overlay as
 `{"chips": {"common": {"chips": {"surface": {…}}}}}`.
 

@@ -82,7 +82,7 @@
       min-height: var(--chat-tabs-size, 26px);
       border-radius: var(--ap-misc-radius, 14px);
       background: var(--ap-misc-fill, var(--chat-composer-bg, color-mix(in oklab, var(--bg-elev) 82%, transparent)));
-      /* Match the chat composer’s visible pill border on each individual tab. */
+      /* Match the chat composer’s visible border on each individual tab. */
       border: var(--border-width) solid var(--ap-misc-border, color-mix(in oklab, var(--fg-1) 22%, transparent));
       backdrop-filter: var(--ap-misc-backdrop, blur(12px) saturate(140%));
       -webkit-backdrop-filter: var(--ap-misc-backdrop, blur(12px) saturate(140%));

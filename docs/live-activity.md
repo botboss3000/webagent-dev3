@@ -83,8 +83,15 @@ while one is:
 - While running: **Calling *tool*…**, **Compacting…**, and **Recovering… / Retrying
   connection…** for a queued run that is retrying.
 
-Its visibility therefore follows its label (`#chat-above-pill.visible`), not `.session-live`.
-No other element reads `#chat-above-pill.visible` for activity.
+Its visibility therefore follows its label (`.chat-progress.visible`), not `.session-live`.
+No other element reads `.chat-progress.visible` for activity.
+
+The bar is the `progress` control (`web/chat/controls/progress/`): `chat-footer.json` places it
+like any composer control (by default centred in the above band of the idle and primary stages),
+and `web/chat/session/progress.js` moves the note into that slot after each composer rebuild. A
+stage that does not place it shows no progress. While an approval card or server notice shows in
+the composer's notices strip (`.chat-footer-notices`), the above band is hidden and the card takes
+its place; staged files sit inside the composer bar and leave the band shown.
 
 ### What the activity group adds
 

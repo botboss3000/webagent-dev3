@@ -1,4 +1,4 @@
-/* The top of the chat composer: the notices strip (approval cards, server notices, staged files)
+/* The top of the chat composer: the notices strip (approval cards, server notices)
    and the preview bar. */
 
 /* The composer's stop button shows only while the open session is live (isLive in
@@ -16,12 +16,12 @@
   margin-bottom: 2px;
   pointer-events: none;
 }
-.chat-footer-notices :is(.chat-action, .chat-preview-item, .chat-band-hint, [role="status"], button, a, input, textarea) {
+.chat-footer-notices :is(.chat-action, .chat-band-hint, [role="status"], button, a, input, textarea) {
   pointer-events: auto;
 }
-/* A card, notice or staged file takes the place of whatever the stage puts above the bar
-   (chat-footer.json above band, such as the progress note), so the two never stack. */
-#composer:has(> .chat-footer-notices :is(.chat-action, .chat-preview-item, .chat-band-hint:not([hidden]))) .composer-zone-above {
+/* A card or notice takes the place of whatever the stage puts above the bar (chat-footer.json
+   above band, such as the progress note), so the two never stack. Staged files sit inside the bar. */
+#composer:has(> .chat-footer-notices :is(.chat-action, .chat-band-hint:not([hidden]))) .composer-zone-above {
   display: none;
 }
 

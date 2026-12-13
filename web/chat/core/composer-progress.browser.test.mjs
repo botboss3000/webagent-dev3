@@ -10,7 +10,7 @@ import path from 'node:path';
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const PAGE = `<!doctype html><link rel="stylesheet" href="/web/chat/composer-above.css"><div id="root"></div>`
+const PAGE = `<!doctype html><link rel="stylesheet" href="/web/chat/composer-above.css"><link rel="stylesheet" href="/web/chat/session/attachments.css"><div id="root"></div>`
   + `<footer id="composer"><div class="chat-footer-notices" data-composer-keep></div><div class="composer-zones">`
   + `<div class="composer-zone-above">above</div><div class="composer-surface">bar</div></div></footer>`;
 
@@ -56,5 +56,30 @@ test('an approval card in the notices strip takes the place of the composer abov
   assert.equal(await shown(), false);
   await page.evaluate(() => document.querySelector('.chat-action').remove());
   assert.equal(await shown(), true);
+  await page.close();
+});
+
+test('staged files sit inside the composer bar, follow it across a rebuild and leave the above band shown', async () => {
+  const page = await browser.newPage();
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const result = await page.evaluate(async () => {
+    const { mountAttachments } = await import('/web/chat/session/attachments.js');
+    const composer = document.getElementById('composer');
+    const client = { upload: () => new Promise(() => {}), removeUpload: async () => {} };
+    const staging = mountAttachments({ surface: document.body, composer, sessionId: 's1', client });
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const inBar = () => document.querySelector('.chat-staged-files')?.parentElement === composer.querySelector('.composer-surface');
+    document.body.dispatchEvent(new CustomEvent('chat:attach-files', { detail: { files: [new File(['x'], 'a.txt', { type: 'text/plain' })] } }));
+    await tick();
+    const first = inBar();
+    const stacked = getComputedStyle(composer.querySelector('.composer-surface')).flexDirection;
+    const next = Object.assign(document.createElement('div'), { className: 'composer-surface' });
+    composer.querySelector('.composer-surface').replaceWith(next);
+    await tick();
+    const rebuilt = inBar() && staging.count() === 1;
+    const above = getComputedStyle(composer.querySelector('.composer-zone-above')).display !== 'none';
+    return { first, stacked, rebuilt, above };
+  });
+  assert.deepEqual(result, { first: true, stacked: 'column', rebuilt: true, above: true });
   await page.close();
 });

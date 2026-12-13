@@ -1,4 +1,11 @@
-/* Staged attachments above the composer, with the old #chat-preview-bar rules (web/chat/chat.css). */
+/* Staged attachments inside the composer bar, above its controls, with the old #chat-preview-bar rules. */
+/* While files are staged the bar stacks them over its controls and grows, with a rounded box
+   instead of a full pill so the corners do not clip the thumbnails. */
+.composer-surface:has(> .chat-staged-files:not([style*="display: none"])) {
+  flex-direction: column; align-items: stretch;
+  --composer-radius: 18px;
+}
+.composer-surface > .chat-staged-files { box-sizing: border-box; padding: 8px 10px 2px; }
 .chat-staged-files { --chat-att-thumb: 56px; --chat-attachment-frame: var(--border); --chat-att-radius: var(--r-sm); width: 100%; }
 .chat-staged-files {pointer-events:auto;gap:6px;flex-wrap:nowrap;align-items:flex-start;padding:6px 4px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:thin;scroll-snap-type:x proximity;}
 .chat-staged-files:not([style*="display: none"]):not([style*="display:none"]) {display:flex;}
