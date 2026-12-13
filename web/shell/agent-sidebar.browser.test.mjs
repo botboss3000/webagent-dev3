@@ -269,6 +269,23 @@ test('a long press opens the agent menu on a phone', async () => {
   const menu = await page.locator('.nav-agent-menu').boundingBox();
   assert.ok(menu.x >= 0 && menu.x + menu.width <= 390, `menu inside the screen: ${menu.x}+${menu.width}`);
 
+  // A simulated keyboard shrinks the visible area to 300px; the delete name box must stay above it.
+  await page.keyboard.press('Escape');
+  const kbRow = row(page, 'alpha').locator('.nav-label');
+  const kbAt = await kbRow.boundingBox();
+  await kbRow.dispatchEvent('pointerdown', { pointerType: 'touch', clientX: kbAt.x + 5, clientY: kbAt.y + 5, bubbles: true });
+  await page.waitForSelector('.nav-agent-menu [data-action="delete"]');
+  await page.locator('.nav-agent-menu [data-action="delete"]').click();
+  await page.waitForSelector('.nav-agent-menu-input');
+  await page.evaluate(() => {
+    Object.defineProperty(window.visualViewport, 'height', { configurable: true, get: () => 300 });
+    window.visualViewport.dispatchEvent(new Event('resize'));
+  });
+  const kbBox = await page.locator('.nav-agent-menu-input').boundingBox();
+  assert.ok(kbBox.y >= 0 && kbBox.y + kbBox.height <= 300, `delete name box above the keyboard: ${kbBox.y}+${kbBox.height}`);
+  await page.evaluate(() => { delete window.visualViewport.height; window.visualViewport.dispatchEvent(new Event('resize')); });
+  await page.keyboard.press('Escape');
+
   // Renaming lifts the row to the top of the sidebar's scroller, so the keyboard cannot cover it.
   await page.keyboard.press('Escape');
   const alpha = row(page, 'alpha').locator('.nav-label');
