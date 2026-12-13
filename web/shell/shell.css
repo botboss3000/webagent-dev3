@@ -118,6 +118,9 @@ body.sidebar-collapsed #sidebar {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  /* A thin, always-reserved scrollbar, so the right padding can give back its width. */
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
 }
 
 .nav-group + .nav-group {
@@ -228,6 +231,17 @@ body.sidebar-collapsed #sidebar {
 /* Row controls stay narrow so the agent's name keeps most of the row. */
 .nav-agent-control {
   width: 24px;
+}
+
+/* The new-chat button is inset from the row's right edge by the same gap as above and below it. */
+.nav-agent-chat {
+  height: 24px;
+  margin-right: 4px;
+}
+
+/* With editing off the filter follows the inset chat button; with editing on it lines up with the star. */
+.nav-group-title > .nav-group-action:not([aria-pressed="true"]) {
+  margin-right: 4px;
 }
 
 .nav-agent-handle {
@@ -740,8 +754,9 @@ body.page-full-bleed .content-body {
   padding-inline: var(--sidebar-pad);
 }
 
+/* The right side gives back the thin scrollbar's width so rows sit evenly between both edges. */
 .sidebar-scroll {
-  padding: var(--space-1) var(--sidebar-pad) var(--sidebar-pad);
+  padding: var(--space-1) max(2px, calc(var(--sidebar-pad) - 8px)) var(--sidebar-pad) var(--sidebar-pad);
 }
 
 .sidebar-foot {
