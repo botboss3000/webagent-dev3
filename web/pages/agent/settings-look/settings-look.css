@@ -124,8 +124,13 @@
 .agent-look .look-cols { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--look-gap) 24px; }
 .agent-look .look-main { flex: 999 1 600px; min-width: 0; display: flex; flex-direction: column; gap: var(--look-gap); }
 .agent-look .look-main > .look-card + .look-card { margin-top: 0; }
-.agent-look .look-side { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: var(--look-gap); }
+.agent-look .look-side { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: var(--look-gap); }
 .agent-look .look-side:empty { display: none; }
+/* Rows in the narrow side column keep whole words in their names, and the control drops
+   under the name when both don't fit on one line. */
+.agent-look .look-side .cfr-row { flex-wrap: wrap; }
+.agent-look .look-side .cfr-row > .cfr-label { flex: 1 1 150px; }
+.agent-look .look-side .ac-ability-name { overflow-wrap: normal; word-break: normal; }
 /* A status line with nothing to say takes no room between the cards. */
 .agent-look .look-main > p:empty { display: none; }
 
@@ -196,3 +201,10 @@
   .agent-look .look-card-title { font-size: 26px; }
   .agent-look .look-card { padding-top: 16px; }
 }
+
+/* The side column is too narrow for the context readout's two halves or the level
+   picker's label beside it, so both stack there as they do on a phone. */
+.agent-look .look-side .agent-context-composition { grid-template-columns: minmax(0, 1fr); }
+.agent-look .look-side .agent-context-composition-primary { order: -1; }
+.agent-look .look-side .member-policy-selector { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.agent-look .look-side .member-policy-select { width: 100%; }

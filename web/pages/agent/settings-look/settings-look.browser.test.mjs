@@ -13,7 +13,7 @@ const server=http.createServer(async(req,res)=>{
   const u=new URL(req.url,'http://localhost').pathname;
   if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
    +'<link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css">'
-   +'<link rel="stylesheet" href="/web/components/config-rows/config-rows.css"><link rel="stylesheet" href="/web/pages/agent/model/model.css">'
+   +'<link rel="stylesheet" href="/web/components/config-rows/config-rows.css"><link rel="stylesheet" href="/web/pages/agent/agents.css"><link rel="stylesheet" href="/web/pages/agent/model/model.css">'
    +'<link rel="stylesheet" href="/web/pages/agent/settings-look/settings-look.css"><main id="host" style="padding:12px"></main>');return;}
   const file=path.resolve(root,'.'+u);
   if(!file.startsWith(path.join(root,'web')+'/'))throw Error('outside');
@@ -45,6 +45,11 @@ try{
     renderPickers(body,draft,[['mode','ask','Ask','Investigate and answer.','text'],['mode','plan','Plan','Plan first.','text'],['mode','auto','Auto','Work on its own.','text']],{canEdit:true});
     const side=look.lookCard({title:'Usage',hint:'Recent use.'});cols.side.append(side.element);
     side.body.textContent='No recorded model usage.';
+    // The abilities context readout and level picker, which sit in the side column there.
+    const ctx=look.lookCard({title:'Context'});cols.side.append(ctx.element);
+    ctx.body.innerHTML='<section class="agent-context-composition"><aside class="agent-context-composition-details">Legend</aside>'
+     +'<div class="agent-context-composition-primary"><div style="width:188px;height:188px"></div></div></section>'
+     +'<div class="member-policy-selector"><label>Level</label><select class="member-policy-select"><option>Operator</option></select></div>';
     await document.fonts.ready;
     const card=body.closest('.look-card');const cs=getComputedStyle(card);
     const rows=[...body.querySelectorAll('.look-job-list > .ac-ability-row')];
@@ -61,6 +66,11 @@ try{
      ringDiffers:getComputedStyle(rows[0]).boxShadow!==getComputedStyle(rows[1]).boxShadow,
      selects:rows.map(r=>r.querySelector('select')?.value),
      sideBelow:cols.side.getBoundingClientRect().top>=cols.main.getBoundingClientRect().bottom-1,
+     sideStacks:[ctx.body.querySelector('.agent-context-composition'),ctx.body.querySelector('.member-policy-selector')]
+      .map(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),
+     chartFirst:ctx.body.querySelector('.agent-context-composition-primary').getBoundingClientRect().top
+      <ctx.body.querySelector('.agent-context-composition-details').getBoundingClientRect().top,
+     sideFits:ctx.element.scrollWidth<=ctx.element.clientWidth+1,
      overflow:document.documentElement.scrollWidth>innerWidth};
    });
    const where=label+(light?' light':' dark');
@@ -76,6 +86,9 @@ try{
    assert.deepEqual(facts.picked,[true,false,false],where+': a job with its own model is marked');
    assert.ok(facts.ringDiffers,where+': the marked job is ringed');
    assert.deepEqual(facts.selects,['b','','']);
+   assert.deepEqual(facts.sideStacks,[1,1],where+': context readout and level picker stack in the side column');
+   assert.ok(facts.chartFirst,where+': the context chart leads its legend');
+   assert.ok(facts.sideFits,where+': the context card fits its column');
    if(label==='desktop'){
     assert.ok(facts.gridColumns>=2,where+': job tiles side by side');
     assert.equal(facts.cardPad,22,where+': roomy card');
