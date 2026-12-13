@@ -1032,3 +1032,71 @@ body.debug-layout #content *:hover {
 .site-chat-panel { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .site-chat-panel > .chat-surface { flex: 1; min-height: 0; }
 .site-chat-panel .chat-panel-head .sidebar-button { display: none; }
+
+/* The right-click / long-press menu on a sidebar agent row, above the sidebar and widgets. */
+.nav-agent-row {
+  -webkit-touch-callout: none;
+}
+.nav-agent-menu {
+  position: fixed;
+  z-index: 10001;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  max-width: min(280px, calc(100vw - 8px));
+  padding: var(--space-1);
+  background: var(--bg-elev);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  -webkit-tap-highlight-color: transparent;
+}
+.nav-agent-menu-item {
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  text-align: left;
+  color: var(--fg-1);
+  background: none;
+  border: none;
+  border-radius: var(--r-sm);
+  font: inherit;
+  cursor: pointer;
+}
+.nav-agent-menu-item:hover:not(:disabled),
+.nav-agent-menu-item:focus-visible {
+  background: var(--bg-tint);
+}
+.nav-agent-menu-item.is-danger {
+  color: var(--danger);
+}
+.nav-agent-menu-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.nav-agent-menu-label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.nav-agent-menu-input,
+.nav-agent-rename {
+  min-width: 0;
+  padding: 4px 6px;
+  color: var(--fg-1);
+  background: var(--bg-0);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--r-sm);
+  font: inherit;
+}
+.nav-agent-rename {
+  flex: 1 1 auto;
+  margin: 2px 0;
+}
+.nav-agent-menu-status {
+  margin: var(--space-1) var(--space-2);
+  color: var(--fg-2);
+  font-size: 12px;
+}

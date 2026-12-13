@@ -11,12 +11,14 @@ import path from 'node:path';
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml' };
-const ACTIVE = [{ id: 'alpha', name: 'Alpha', status: 'active' }, { id: 'beta', name: 'Beta', status: 'active' }, { id: 'gamma', name: 'Gamma', status: 'active' }];
+const ACTIVE = [{ id: 'alpha', name: 'Alpha', status: 'active', is_owner: true, revision: 3 }, { id: 'beta', name: 'Beta', status: 'active', is_owner: false, revision: 7 }, { id: 'gamma', name: 'Gamma', status: 'active', is_owner: false, revision: 1 }];
 const ARCHIVED = [{ id: 'old', name: 'Old One', status: 'archived' }];
 
 let saved;
 let puts;
 let sessions;
+let writes = [];
+const CHATS = [{ id: 's1', agent_id: 'beta', metadata_revision: 2 }, { id: 's2', agent_id: 'beta', metadata_revision: 5, main_chat: true }, { id: 's3', agent_id: 'gamma', metadata_revision: 1 }];
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
   const json = (status, body) => { response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); response.end(JSON.stringify(body)); };
@@ -29,8 +31,19 @@ const server = createServer(async (request, response) => {
     const next = await body();
     puts.push({ ...next, csrf: request.headers['x-csrf-token'] });
     if (next.expected_revision !== saved.revision) return json(409, { error: 'Agent sidebar changed; reload before saving' });
-    saved = { order: next.order, starred: next.starred, hide_unstarred: next.hide_unstarred, revision: saved.revision + 1, configured: true };
+    saved = { order: next.order, starred: next.starred, archived: next.archived || [], hide_unstarred: next.hide_unstarred, revision: saved.revision + 1, configured: true };
     return json(200, saved);
+  }
+  if (url.pathname === '/api/v3/sessions/stats') return json(200, { sessions: CHATS, next_offset: null });
+  if (/^\/api\/v3\/(sessions\/[^/]+\/archive|models\/agents\/[^/]+\/identity)$/.test(url.pathname)) {
+    const next = await body();
+    writes.push({ path: url.pathname, method: request.method, body: next });
+    if (url.pathname.endsWith('/identity')) {
+      const agent = ACTIVE.find((item) => item.id === url.pathname.split('/')[5]);
+      agent.name = next.name;
+      return json(200, agent);
+    }
+    return json(200, { session: { metadata_revision: next.expected_revision + 1, status: 'archived' } });
   }
   if (url.pathname === '/api/v3/sessions' && request.method === 'POST') {
     const next = await body();
@@ -128,7 +141,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
     await page.waitForFunction(() => document.querySelector('.nav-agent-row[data-agent-id="alpha"] .nav-agent-star').getAttribute('aria-pressed') === 'true');
     await page.waitForFunction(() => window.fetch && true);
     await expectPuts(page, 1);
-    assert.deepEqual(puts[0], { order: ['gamma', 'alpha', 'beta'], starred: ['gamma', 'alpha', 'beta'], hide_unstarred: false, expected_revision: 4, csrf: 'fixture' });
+    assert.deepEqual(puts[0], { order: ['gamma', 'alpha', 'beta'], starred: ['gamma', 'alpha', 'beta'], archived: [], hide_unstarred: false, expected_revision: 4, csrf: 'fixture' });
     assert.equal(await page.evaluate(() => location.hash), before);
 
     // Unstar Beta; leaving editing hides it and the controls, without reordering anything.
@@ -181,6 +194,79 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 900, touch: fals
     await context.close();
   });
 }
+
+test('the agent menu renames, confirms deletes by name and leaves into the personal archive', async () => {
+  saved = { order: ['alpha', 'beta', 'gamma'], starred: ['alpha', 'beta', 'gamma'], archived: [], hide_unstarred: false, revision: 1, configured: true };
+  puts = [];
+  writes = [];
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(`http://127.0.0.1:${server.address().port}/web/index.html#/sessions`);
+  await page.waitForSelector('#sidebar-nav .nav-agent-row');
+  const items = () => page.$$eval('.nav-agent-menu [role="menuitem"]', (nodes) => nodes.map((node) => node.dataset.action));
+
+  // An owner's menu; a right-click never navigates.
+  const before = await page.evaluate(() => location.hash);
+  await row(page, 'alpha').click({ button: 'right' });
+  assert.deepEqual(await items(), ['open', 'rename', 'archive', 'delete']);
+  assert.equal(await page.evaluate(() => location.hash), before);
+
+  // Permanent delete waits for the exact agent name.
+  await page.locator('.nav-agent-menu [data-action="delete"]').click();
+  const confirm = page.locator('.nav-agent-menu .nav-agent-menu-item.is-danger');
+  assert.equal(await confirm.isDisabled(), true);
+  await page.locator('.nav-agent-menu-input').fill('alpha');
+  assert.equal(await confirm.isDisabled(), true);
+  await page.locator('.nav-agent-menu-input').fill('Alpha');
+  assert.equal(await confirm.isDisabled(), false);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.nav-agent-menu').count(), 0);
+
+  // Rename edits the name in the row and saves it with the agent's current revision.
+  await row(page, 'alpha').click({ button: 'right' });
+  await page.locator('.nav-agent-menu [data-action="rename"]').click();
+  await page.locator('.nav-agent-rename').fill('Alpha Two');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('.nav-agent-row[data-agent-id="alpha"] .nav-label')?.textContent === 'Alpha Two');
+  assert.deepEqual(writes[0].body, { revision: 3, name: 'Alpha Two' });
+
+  // Leaving into the archive archives the caller's sessions with that agent (not Main Chat)
+  // and saves the agent in the personal archived list.
+  await row(page, 'beta').click({ button: 'right' });
+  assert.deepEqual(await items(), ['open', 'leave-archive', 'leave']);
+  await page.locator('.nav-agent-menu [data-action="leave-archive"]').click();
+  await page.waitForFunction(() => document.querySelector('.nav-agent-row.is-archived[data-agent-id="beta"]'));
+  // Main Chat was kept, and the menu says so.
+  await page.waitForFunction(() => /Main Chat/.test(document.querySelector('.nav-agent-menu-status')?.textContent || ''));
+  assert.deepEqual(writes.slice(1).map((write) => write.path), ['/api/v3/sessions/s1/archive']);
+  assert.equal(writes[1].body.expected_revision, 2);
+  assert.deepEqual(puts.at(-1).archived, ['beta']);
+  assert.deepEqual(await names(page), ['Alpha Two', 'Gamma']);
+  ACTIVE[0].name = 'Alpha';
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('a long press opens the agent menu on a phone', async () => {
+  saved = { order: ['alpha', 'beta', 'gamma'], starred: ['alpha', 'beta', 'gamma'], archived: [], hide_unstarred: false, revision: 1, configured: true };
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  await page.goto(`http://127.0.0.1:${server.address().port}/web/index.html#/sessions`);
+  await page.waitForSelector('#sidebar-nav .nav-agent-row', { state: 'attached' });
+  await page.click('#sidebar-button');
+  await page.waitForFunction(() => document.querySelector('#sidebar').getBoundingClientRect().x === 0);
+  const box = await row(page, 'gamma').locator('.nav-label').boundingBox();
+  const point = { pointerType: 'touch', clientX: box.x + 5, clientY: box.y + 5, bubbles: true };
+  await row(page, 'gamma').locator('.nav-label').dispatchEvent('pointerdown', point);
+  await page.waitForSelector('.nav-agent-menu');
+  assert.deepEqual(await page.$$eval('.nav-agent-menu [role="menuitem"]', (nodes) => nodes.map((node) => node.dataset.action)), ['open', 'leave-archive', 'leave']);
+  const menu = await page.locator('.nav-agent-menu').boundingBox();
+  assert.ok(menu.x >= 0 && menu.x + menu.width <= 390, `menu inside the screen: ${menu.x}+${menu.width}`);
+  await context.close();
+});
 
 test('a stale save reloads the saved sidebar', async () => {
   saved = { order: ['alpha', 'beta', 'gamma'], starred: ['alpha', 'beta', 'gamma'], hide_unstarred: false, revision: 1, configured: true };

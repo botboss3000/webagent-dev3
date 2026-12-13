@@ -1,16 +1,19 @@
 // The sidebar's agent rows: the agent link and a new-chat button, plus a drag handle and star
-// while editing, and the archived agents. Order and stars are saved per user.
+// while editing, and the archived agents. Order, stars and the agents the caller archived for
+// themselves (`mine`, saved as `archived`) are saved per user.
 import { api } from './api.js';
 import { icon } from '../components/icon/icon.js';
 import { arrange, visibleIds, moveBy, moveTo, toggleStar } from './agent-sidebar-state.js';
+import { wireAgentMenu } from './agent-menu.js';
 
-let sidebar = { order: [], starred: [], hide_unstarred: false, revision: 0, loaded: false };
+let sidebar = { order: [], starred: [], mine: [], hide_unstarred: false, revision: 0, loaded: false };
 let archived = [];
+let roster = new Map();
 let saving = Promise.resolve();
 // Editing shows every agent with its handle and star; otherwise only starred agents show.
 let editing = false;
 
-const shownIds = () => visibleIds({ ...sidebar, hide_unstarred: !editing });
+const shownIds = () => visibleIds({ ...sidebar, hide_unstarred: !editing }).filter((id) => !sidebar.mine.includes(id));
 
 // Read the saved order, stars and filter and the caller's archived agents; either may fail.
 export async function loadAgentSidebar(agents, colorOf) {
@@ -18,12 +21,13 @@ export async function loadAgentSidebar(agents, colorOf) {
     api('/user/agent-sidebar').catch(() => null),
     api('/models/agents?archived=true').catch(() => null),
   ]);
-  sidebar = { ...arrange(agents, saved || {}), revision: saved?.revision ?? 0, loaded: Boolean(saved) };
+  const mine = Array.isArray(saved?.archived) ? saved.archived.filter((id) => typeof id === 'string') : [];
+  sidebar = { ...arrange(agents, saved || {}), mine, revision: saved?.revision ?? 0, loaded: Boolean(saved) };
   const active = new Set(agents.map((agent) => agent.id));
   const list = Array.isArray(rest) ? rest : rest?.agents || [];
   archived = list
     .filter((agent) => agent.status && agent.status !== 'active' && !active.has(String(agent.id)))
-    .map((agent) => ({ id: String(agent.id), name: String(agent.name ?? 'Agent'), avatarColor: colorOf(agent.avatar_color) }));
+    .map((agent) => ({ id: String(agent.id), name: String(agent.name ?? 'Agent'), avatarColor: colorOf(agent.avatar_color), owned: agent.is_owner === true }));
 }
 
 // Keep the saved order in step with a changed roster (a new or removed agent).
@@ -44,6 +48,7 @@ function control(className, iconName, label) {
 // The agent rows in sidebar order (only starred ones unless editing), then the archived rows.
 export function agentRows(agents, link) {
   const byId = new Map(agents.map((agent) => [agent.id, agent]));
+  roster = byId;
   const active = shownIds().map((id) => byId.get(id)).filter(Boolean).map((agent) => {
     const row = document.createElement('div');
     row.className = editing ? 'nav-agent-row is-editing' : 'nav-agent-row';
@@ -61,7 +66,8 @@ export function agentRows(agents, link) {
     row.append(handle, link(agent), chat, star);
     return row;
   });
-  const old = archived.map((agent) => {
+  const mine = sidebar.mine.map((id) => byId.get(id)).filter(Boolean);
+  const old = [...mine, ...archived].map((agent) => {
     const row = document.createElement('div');
     row.className = 'nav-agent-row is-archived';
     row.dataset.agentId = agent.id;
@@ -83,11 +89,11 @@ async function save() {
   if (!sidebar.loaded) return;
   try {
     const body = await api('/user/agent-sidebar', 'PUT', {
-      order: sidebar.order, starred: sidebar.starred, hide_unstarred: sidebar.hide_unstarred, expected_revision: sidebar.revision,
+      order: sidebar.order, starred: sidebar.starred, archived: sidebar.mine, hide_unstarred: sidebar.hide_unstarred, expected_revision: sidebar.revision,
     });
     sidebar.revision = typeof body.revision === 'number' ? body.revision : sidebar.revision + 1;
   } catch (error) {
-    if (error.status === 409) return 'stale';
+    return error.status === 409 ? 'stale' : 'failed';
   }
 }
 
@@ -107,7 +113,27 @@ async function newChatWith(agentId) {
 }
 
 // Star, filter, new-chat, keyboard reorder and drag on the sidebar's agent rows.
-export function wireAgentSidebar(host, { redraw, reload }) {
+export function wireAgentSidebar(host, { redraw, reload, refresh }) {
+  // Archive or restore an agent for the caller only; a stale save reloads and reports it.
+  const setPersonal = async (id, on) => {
+    const mine = sidebar.mine.filter((item) => item !== id);
+    if (on) mine.push(id);
+    sidebar.mine = mine;
+    await saving;
+    const result = await save();
+    if (result === 'stale') { await reload(); redraw(); throw Error('The sidebar changed in another tab; try again.'); }
+    if (result === 'failed') { await reload(); redraw(); throw Error('Your sidebar could not be saved; try again.'); }
+  };
+  wireAgentMenu(host, {
+    info: (id) => {
+      const old = archived.find((agent) => agent.id === id);
+      if (old) return { ...old, archived: true };
+      const agent = roster.get(id);
+      return agent && { ...agent, personal: sidebar.mine.includes(id) };
+    },
+    setPersonal,
+    refresh: refresh || (async () => { await reload(); redraw(); }),
+  });
   const update = (change, focus) => {
     Object.assign(sidebar, change);
     redraw();

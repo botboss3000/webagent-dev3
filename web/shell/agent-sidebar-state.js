@@ -41,6 +41,23 @@ export function moveTo(order, id, target, after) {
   return next;
 }
 
+// The right-click / long-press menu entries for one agent: owners manage it, others leave it,
+// archived agents come back, and the default agent can only be opened.
+export function menuItems({ id, owned, archived, personal }) {
+  if (id === 'shared_default') return [{ action: 'open', label: 'Open in chat panel' }];
+  if (archived) {
+    return owned
+      ? [{ action: 'unarchive', label: 'Unarchive' }, { action: 'delete', label: 'Permanent delete' }]
+      : [];
+  }
+  if (personal) return [{ action: 'restore', label: 'Unarchive' }];
+  return owned
+    ? [{ action: 'open', label: 'Open in chat panel' }, { action: 'rename', label: 'Rename' },
+      { action: 'archive', label: 'Archive' }, { action: 'delete', label: 'Permanent delete' }]
+    : [{ action: 'open', label: 'Open in chat panel' }, { action: 'leave-archive', label: 'Leave in archive' },
+      { action: 'leave', label: 'Leave permanently' }];
+}
+
 // Star or unstar one agent, keeping the starred list in sidebar order.
 export function toggleStar({ order, starred }, id) {
   const set = new Set(starred);

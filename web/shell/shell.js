@@ -614,7 +614,16 @@ async function boot() {
 
   const sidebarNav = document.getElementById('sidebar-nav');
   if (sidebarNav) {
-    wireAgentSidebar(sidebarNav, { redraw: renderNav, reload: () => loadAgentSidebar(state.agents, agentColor) });
+    wireAgentSidebar(sidebarNav, {
+      redraw: renderNav,
+      reload: () => loadAgentSidebar(state.agents, agentColor),
+      // After an agent is renamed, archived, deleted or left, reread the roster and redraw.
+      refresh: async () => {
+        state.agents = await loadAgents();
+        await loadAgentSidebar(state.agents, agentColor);
+        renderNav();
+      },
+    });
   }
   sidebarNav?.addEventListener('click', (event) => {
     const item = event.target.closest('.nav-item');

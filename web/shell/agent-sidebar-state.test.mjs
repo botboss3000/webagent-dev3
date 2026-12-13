@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { arrange, visibleIds, moveBy, moveTo, toggleStar } from './agent-sidebar-state.js';
+import { arrange, visibleIds, moveBy, moveTo, toggleStar, menuItems } from './agent-sidebar-state.js';
+
+const actions = (agent) => menuItems(agent).map((item) => item.action);
+
+test('the agent menu offers owners management, others leaving, and the default agent only opening', () => {
+  assert.deepEqual(actions({ id: 'a', owned: true }), ['open', 'rename', 'archive', 'delete']);
+  assert.deepEqual(actions({ id: 'a', owned: false }), ['open', 'leave-archive', 'leave']);
+  assert.deepEqual(actions({ id: 'a', owned: false, personal: true }), ['restore']);
+  assert.deepEqual(actions({ id: 'a', owned: true, archived: true }), ['unarchive', 'delete']);
+  assert.deepEqual(actions({ id: 'a', owned: false, archived: true }), []);
+  assert.deepEqual(actions({ id: 'shared_default', owned: true }), ['open']);
+});
 
 const agents = (...ids) => ids.map((id) => ({ id }));
 
