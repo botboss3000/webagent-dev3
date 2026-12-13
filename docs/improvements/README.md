@@ -53,7 +53,7 @@ Keep each row short: a phrase per topic and a one-word status.
 | [bridge-client-prompts](bridge-client-prompts.md) | One system prompt per bridge client | feature | partly done |
 | [tool-failure-visibility](tool-failure-visibility.md) | Hidden native tool errors; `check=crate` for ability crates | diagnosability | open |
 | [reservation-awareness](reservation-awareness.md) | Claim awareness; adopted tasks keep claims; release friction | workflow friction | partly done |
-| [session-a3317c77-tool-friction](session-a3317c77-tool-friction.md) | Root regex search timeout; empty searches; README size; broker sync/notice gaps; file-tool `new` and sandbox guidance | workflow friction, token cost | open |
+| [session-a3317c77-tool-friction](session-a3317c77-tool-friction.md) | Root regex search timeout; empty searches; README size; broker sync/notice gaps; file-tool `new` and sandbox guidance; file_edit result size; browser right-click/long-press; ui_test load errors and notice outcomes; browser-test scope guidance | workflow friction, token cost | open |
 | [roadmap/improvement-reports](roadmap/improvement-reports.md) | Final Improvement Reports design | feature | proposed |
 | [roadmap/schema-aware-repeat-normalization](roadmap/schema-aware-repeat-normalization.md) | Schema-aware repeat-guard identity | correctness risk | proposed |
 
