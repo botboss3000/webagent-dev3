@@ -54,6 +54,7 @@ Keep each row short: a phrase per topic and a one-word status.
 | [reservation-awareness](reservation-awareness.md) | Claim awareness; adopted tasks keep claims; release friction | workflow friction | partly done |
 | [session-a3317c77-tool-friction](session-a3317c77-tool-friction.md) | Root regex search timeout; empty searches; README size; broker sync/notice gaps; file-tool `new` and sandbox guidance; file_edit result size; browser right-click/long-press; ui_test load errors and notice outcomes; browser-test scope guidance | workflow friction, token cost | open |
 | [web-asset-stamp-bump](web-asset-stamp-bump.md) | Bumping one `?v=` stamp fails; stamp must move everywhere at once | workflow friction | open |
+| [broker-queue-visibility](broker-queue-visibility.md) | Queued check names no gate; 97 KB `resources`; stale `docs/index.md` hold | diagnosability, token cost | open |
 | [roadmap/improvement-reports](roadmap/improvement-reports.md) | Final Improvement Reports design | feature | proposed |
 | [roadmap/schema-aware-repeat-normalization](roadmap/schema-aware-repeat-normalization.md) | Schema-aware repeat-guard identity | correctness risk | proposed |
 
