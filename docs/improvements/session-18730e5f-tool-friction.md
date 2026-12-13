@@ -34,4 +34,36 @@ Status: proposed · Found: 2026-12-13 session 18730e5f
 - **Acceptance:** a Rust test: a successful reply whose diff contains "No current broker work"
   gets no `next`; a refusal with that text still does.
 
+## 3. A tool skill loads whole, 20 KB at a time
+
+- **Lane:** Rust, `load_skill` in `crates/modules/abilities/host/base/skills_adapter.rs` (`work`, around
+  line 700), and the bundled `build_work` skill text.
+- **Symptom:** to answer "how do I resume a waiting task" I called `load_skill` with
+  `tool_name: "build_work"`. The result was 20,558 bytes (the skill text alone is 19,720) and almost
+  all of it was irrelevant to the one action needed; the run then recorded "load_skill: result over
+  8192 bytes".
+- **Cost:** about 5k tokens for one answer, crowding the conversation, plus a friction report (r21).
+- **Proposed fix:** let `load_skill` return one named section of a large tool skill
+  (`section: "<exact heading>"`; a wrong heading is refused with the headings), keeping the
+  whole-skill call working. Alternatively move `build_work`'s long action table into an appendix
+  the base prompt points at, so the common "resume/continue" question needs no full load.
+- **Acceptance:** loading by tool name alone still returns the whole skill; with `section` the
+  result holds only that heading's text and states the bytes returned; an unknown heading names the
+  available headings.
+
+## 4. `recall_compacted` cannot search a stored tool result
+
+- **Lane:** Rust, `recall_compacted` (`abilities/Core/base/tools/recall_compacted/recall_compacted.rs`,
+  dispatched from `crates/modules/abilities/host/base/recall_adapter.rs:81`).
+- **Symptom:** the failed release `92144c2f` log is 252,495 bytes. `build_work status` returned only
+  a cut preview, and `recall_compacted` pages a stored result in 4,096-character pieces; its `query`
+  search does not accept `tool_call_id`, so finding the panic message's second line meant paging
+  blindly. I gave up and looked for other evidence.
+- **Cost:** several 4 KB pages, no answer, plus a friction report (r22).
+- **Proposed fix:** accept `query` together with `tool_call_id` and return matching excerpts with
+  their `offset_chars`, so one call finds a line in a large log; keep paging as it is.
+- **Acceptance:** a stored 250 KB result with a unique line deep inside is found by one
+  `tool_call_id` + `query` call returning that excerpt and its offset; a query with no match returns
+  none rather than the whole result.
+
 Back to the [index](../index.md).

@@ -57,6 +57,7 @@ Keep each row short: a phrase per topic and a one-word status.
 | [broker-queue-visibility](broker-queue-visibility.md) | Queued check names no gate; 97 KB `resources`; stale `docs/index.md` hold | diagnosability, token cost | open |
 | [broker-restart-repeat-guard](broker-restart-repeat-guard.md) | `outcome_unknown` during broker install; repeat guard holds refused or never-run calls | diagnosability, workflow friction | open |
 | [session-f756e50f-tool-friction](session-f756e50f-tool-friction.md) | Playwright selectors in browser_input; task_list_write after restart; 142 KB build status; stale test sign-in | workflow friction, token cost | open |
+| [session-18730e5f-tool-friction](session-18730e5f-tool-friction.md) | Ambiguous publish refusal; wrong write hints; 20 KB `load_skill`; no search over a stored result | workflow friction, token cost | open |
 | [roadmap/improvement-reports](roadmap/improvement-reports.md) | Final Improvement Reports design | feature | proposed |
 | [roadmap/schema-aware-repeat-normalization](roadmap/schema-aware-repeat-normalization.md) | Schema-aware repeat-guard identity | correctness risk | proposed |
 
