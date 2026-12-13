@@ -7827,7 +7827,7 @@ class Broker:
         if selected is not None and legacy is not None:raise ValueError("Use broker_id or legacy task_id, not both")
         # Legacy calls preserve their exact protocol and never redirect a branch's current selection.
         if selected is None and legacy is not None:return args,None
-        implicit=name in files or(name in {"build_work","v3_build_work"}and args.get("action")in {"begin","review","preflight","finish","decide","check","receipt","abandon","continue","acceptance","complete","heartbeat","reserve"})
+        implicit=name in files or(name in {"build_work","v3_build_work"}and args.get("action")in {"begin","review","preflight","finish","decide","check","receipt","abandon","continue","acceptance","complete","heartbeat","reserve","note","notes","note_remove"})
         if selected is None and not implicit:return args,None
         if selected is not None and(not isinstance(selected,str)or(selected!="new"and not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",selected))):raise ValueError("Broker ID must be new or a returned ID")
         self._incoming_lease(trusted)
@@ -7845,9 +7845,9 @@ class Broker:
         receipt_key=hashlib.sha256(canonical([name,rid])).hexdigest()if rid else None
         fingerprint=hashlib.sha256(canonical([name,args])).hexdigest()
         receipt=state["requests"].get(receipt_key)if receipt_key else None
-        creates=name in files or args.get("action")=="begin"
+        creates=name in files or args.get("action")=="begin";fresh=None
         if receipt:
-            if receipt["fingerprint"]!=fingerprint:raise ValueError("Broker request ID reused with changed operation; a refused or stale request ID is spent, so send the corrected call with a new request_id")
+            if receipt["fingerprint"]!=fingerprint:raise ValueError("Broker request ID reused with changed operation; this request ID's call already took effect, so send the corrected call with a new request_id")
             target=receipt["broker_id"];selection=receipt["selection"]
         else:
             target=selected if selected not in (None,"new")else state["current"]
@@ -7872,7 +7872,7 @@ class Broker:
             if receipt_key:
                 if len(state["requests"])>=10000:raise ValueError("Broker binding receipt limit reached; maintenance required")
                 state["requests"][receipt_key]={"broker_id":target,"fingerprint":fingerprint,"selection":selection}
-                self.scheduler.write_record(path,state)
+                self.scheduler.write_record(path,state);fresh=(str(path),receipt_key)
         key=hashlib.sha256(canonical([trusted["user_id"],workspace,target])).hexdigest();item=self.work.get(key)
         if item is None:
             if selection!="created":raise ValueError("Selected broker work is unavailable")
@@ -7894,7 +7894,14 @@ class Broker:
             normalized.pop("request_id",None);normalized.setdefault("summary",item["summary"])
             if name=="v3_build_work":normalized.setdefault("mode","isolated")
             else:normalized.pop("mode",None)
-        return normalized,{"broker_id":target,"selection":selection,"provenance":item.get("provenance",{}),"state":item["status"]}
+        return normalized,{"broker_id":target,"selection":selection,"provenance":item.get("provenance",{}),"state":item["status"],"_fresh":fresh}
+
+    # A refused call that changed nothing gives its request_id back, so the corrected retry can reuse it.
+    def release_refused_request(self,fresh,before):
+        path,receipt_key=fresh
+        if canonical(self.work)!=before[0] or len(self.jobs)!=before[1]:return
+        state=json.loads(Path(path).read_bytes())
+        if state["requests"].pop(receipt_key,None)is not None:self.scheduler.write_record(Path(path),state)
 
     def handle(self, request):
         """Authorize broker operations and classify actual compiler consumers before a frozen release is admitted."""
@@ -7920,7 +7927,13 @@ class Broker:
         with self.lock:
             normalized,context=self.broker_arguments(request,args)
         if context is not None:
-            result=self.handle({**request,"arguments":normalized})
+            fresh=context.pop("_fresh")
+            before=(canonical(self.work),len(self.jobs))if fresh else None
+            try:result=self.handle({**request,"arguments":normalized})
+            except ValueError:
+                if fresh:
+                    with self.lock:self.release_refused_request(fresh,before)
+                raise
             if isinstance(result,dict):
                 result=dict(result);result["broker_id"]=context["broker_id"]
                 if name in {"file_list","file_read","file_search","file_edit","file_write"}:result["task_created"]=context["selection"]=="created"

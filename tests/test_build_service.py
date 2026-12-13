@@ -1733,6 +1733,20 @@ class AutomaticBrokerIdentityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"not both"):self.call("file_read",{"path":"README.md","broker_id":bid,"task_id":bid})
         with self.assertRaisesRegex(ValueError,"never a release"):self.call("build_work",{"action":"finish","broker_id":"new","request_id":"automatic-bad-finish"})
 
+    def test_a_note_without_broker_id_comes_from_the_current_work(self):
+        self._base.board(self);begun=self.begin_new("note-author","automatic-note-begin")
+        posted=self.call("build_work",{"action":"note","reason":"Waiting on docs/index.md","request_id":"automatic-note-post"})
+        self.assertEqual(posted["status"],"posted");self.assertEqual(posted["broker_id"],begun["broker_id"])
+
+    def test_a_refused_call_that_changed_nothing_keeps_its_request_id_usable(self):
+        begun=self.begin_new("ticket-refused","automatic-ticket-begin")
+        args={"path":"docs/ticket.md","content":"x\n","broker_id":begun["broker_id"],"request_id":"automatic-ticket-write"}
+        with self.assertRaises(ValueError):self.call("file_write",{**args,"expected_inputs_sha256":"0"*64})
+        written=self.call("file_write",{**args,"expected_inputs_sha256":self.digest(begun)})
+        self.assertEqual(written["broker_id"],begun["broker_id"])
+        # A call that took effect keeps its request ID spent.
+        with self.assertRaisesRegex(ValueError,"reused"):self.call("file_write",{**args,"content":"y\n","expected_inputs_sha256":self.digest(begun)})
+
     def test_existing_work_keeps_digest_and_ownership_gates(self):
         first=self.write_new();bid=first["broker_id"]
         args={"path":"docs/first.md","content":"changed\n","broker_id":bid,"request_id":"automatic-second-edit"}
@@ -1744,7 +1758,9 @@ class AutomaticBrokerIdentityTests(unittest.TestCase):
         first=self.write_new();bid=first["broker_id"]
         args={"path":"docs/first.md","content":"changed\n","broker_id":bid,"request_id":"automatic-spent-request"}
         with self.assertRaisesRegex(ValueError,r"current expected_inputs_sha256 is [0-9a-f]{64}"):self.call("file_write",{**args,"expected_inputs_sha256":"0"*64})
-        with self.assertRaisesRegex(ValueError,"send the corrected call with a new request_id"):self.call("file_write",{**args,"expected_inputs_sha256":first["workspace_inputs_sha256"]})
+        # The stale refusal changed nothing, so the corrected call reuses its request ID; once it took effect the ID is spent.
+        written=self.call("file_write",{**args,"expected_inputs_sha256":first["workspace_inputs_sha256"]})
+        with self.assertRaisesRegex(ValueError,"send the corrected call with a new request_id"):self.call("file_write",{**args,"content":"again\n","expected_inputs_sha256":written["workspace_inputs_sha256"]})
 
     def test_preflight_names_the_unsupported_field_and_accepts_either_selector(self):
         begun=self.begin_new("preflight-selector","automatic-preflight-begin")
