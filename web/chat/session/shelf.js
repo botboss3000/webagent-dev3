@@ -361,9 +361,11 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     fresh.disabled = true;
     try {
       const item = await request('/sessions', 'POST', { agent_id: agent, client_request_id: crypto.randomUUID(), reuse_draft: true });
+      // The shelf closes before the session opens, as choosing a row does, so the opening
+      // session finds focus settled and its composer takes it.
+      done();
       if (startAgent) await startAgent(agent, item);
       else select(item);
-      done();
     } catch (error) {
       fresh.disabled = false;
       status.textContent = 'Could not start a session: ' + error.message;

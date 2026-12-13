@@ -75,7 +75,7 @@ try {
         request: window.request,
         agents: withAgents ? window.agents : null,
         agentMeta: { name: 'WebAgent', avatar_color: '#1D4ED8' },
-        startAgent: withAgents ? async (agent, item) => { window.started = { agent, item }; } : null,
+        startAgent: withAgents ? async (agent, item) => { window.focusAtStart = document.activeElement?.id || ''; window.started = { agent, item }; } : null,
         select: (item) => { window.selected = item; },
       });
       window.openIt();
@@ -194,6 +194,9 @@ try {
     await page.waitForSelector('.popover', { state: 'detached' });
     const firstPost = (await page.evaluate(() => window.calls)).find((call) => call.method === 'POST' && call.url === '/sessions');
     assert.equal(firstPost.body.agent_id, 'shared_default', 'double-plus starts a session for the current agent');
+    // The shelf has closed and handed focus back before the session opens, so the opening
+    // session's composer can take focus (focusComposer in session.js).
+    assert.equal(await page.evaluate(() => window.focusAtStart), 'trigger', 'focus is settled on the trigger before the new session opens');
     // Reopen: choosing a different agent still starts its session and closes the shelf.
     await page.evaluate(() => { window.started = null; window.openIt(); });
     await page.waitForFunction(() => document.querySelectorAll('.chat-shelf-row').length === 2);
