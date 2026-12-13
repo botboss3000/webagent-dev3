@@ -22,7 +22,9 @@ const MAX_EVIDENCE: usize = 16;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
+    /// `pending`, the plan checklist's word for a step not yet started, means open.
     #[default]
+    #[serde(alias = "pending")]
     Open,
     InProgress,
     Blocked,
@@ -2047,6 +2049,13 @@ mod tests {
         .unwrap();
         assert_eq!(same.sections[0].status, Status::Open);
         assert_eq!(changes, vec!["s1 notes updated"]);
+        let (planned, _) = apply(
+            &list,
+            write(serde_json::json!({"section":{"id":"s1"},"steps":[{"label":"Verify","status":"pending"}]})),
+            5,
+        )
+        .unwrap();
+        assert_eq!(planned.sections[0].steps[1].status, Status::Open);
     }
 
     /// The turn end closes open sections with no unfinished step, the reply as summary, in
