@@ -111,3 +111,30 @@ test('the first staged file opens the row and only a newly added thumbnail pops 
   assert.deepEqual(result.two, [false, true], 'only the second thumbnail pops');
   await page.close();
 });
+
+test('removing the last staged file shrinks it out and closes the row before it goes', async () => {
+  const page = await browser.newPage();
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const result = await page.evaluate(async () => {
+    const { mountAttachments } = await import('/web/chat/session/attachments.js');
+    const composer = document.getElementById('composer');
+    const client = { upload: () => new Promise(() => {}), removeUpload: async () => {} };
+    const staging = mountAttachments({ surface: document.body, composer, sessionId: 's1', client });
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    document.body.dispatchEvent(new CustomEvent('chat:attach-files', { detail: { files: [new File(['x'], 'a.txt', { type: 'text/plain' })] } }));
+    await wait(700);
+    const bar = document.querySelector('.chat-staged-files');
+    document.querySelector('.chat-preview-remove').click();
+    const leaving = document.querySelector('.chat-preview-item')?.classList.contains('is-leaving') ?? false;
+    const closing = bar.classList.contains('is-closing');
+    const count = staging.count();
+    await wait(600);
+    return { leaving, closing, count, cards: bar.childElementCount, hidden: bar.style.display === 'none' };
+  });
+  assert.equal(result.leaving, true, 'the removed thumbnail shrinks out');
+  assert.equal(result.closing, true, 'the last removal closes the row');
+  assert.equal(result.count, 0, 'the file leaves the staged list at once');
+  assert.equal(result.cards, 0, 'the thumbnail is gone after the animation');
+  assert.equal(result.hidden, true, 'the row is hidden after the animation');
+  await page.close();
+});

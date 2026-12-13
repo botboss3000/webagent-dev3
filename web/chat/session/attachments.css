@@ -27,6 +27,12 @@
 .chat-staged-files .chat-preview-item.is-new {animation:chat-att-pop .34s cubic-bezier(.3,.7,.4,1) .12s backwards;}
 @keyframes chat-att-open {from {max-height:0;padding-top:0;padding-bottom:0;} to {max-height:80px;}}
 @keyframes chat-att-pop {0% {transform:scale(0);} 60% {transform:scale(1.1);} 100% {transform:scale(1);}}
-@media (prefers-reduced-motion: reduce) {.chat-staged-files.is-opening,.chat-staged-files .chat-preview-item.is-new {animation:none;}}
+/* A removed thumbnail swells slightly and shrinks to nothing while its neighbours close the gap;
+   removing the last one then closes the row, shrinking the composer down (attachments.js drop). */
+.chat-staged-files .chat-preview-item.is-leaving {animation:chat-att-leave .2s ease-in forwards;pointer-events:none;}
+.chat-staged-files.is-closing {animation:chat-att-close .22s ease-in .12s forwards;overflow:hidden;}
+@keyframes chat-att-leave {0% {transform:scale(1);} 30% {transform:scale(1.1);} 100% {transform:scale(0);margin-inline-end:calc(-1 * (var(--chat-att-thumb) + 6px));}}
+@keyframes chat-att-close {from {max-height:80px;} to {max-height:0;padding-top:0;padding-bottom:0;}}
+@media (prefers-reduced-motion: reduce) {.chat-staged-files.is-opening,.chat-staged-files.is-closing,.chat-staged-files .chat-preview-item:is(.is-new,.is-leaving) {animation:none;}}
 /* A file dragged over the chat: the old composer's dragover cue. */
 [data-session].is-dragover {outline:2px dashed var(--brand);outline-offset:-4px;}

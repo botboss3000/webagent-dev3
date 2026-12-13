@@ -23,10 +23,12 @@ export function mountAttachments({ surface, composer, sessionId, client, note = 
   follow.observe(composer, { childList: true, subtree: true });
   place();
   let items = [];
+  const LEAVE_MS = 360;
   bar.addEventListener('animationend', (event) => { if (event.target === bar) bar.classList.remove('is-opening'); });
 
   function paint() {
     const opening = bar.childElementCount === 0 && items.length > 0;
+    bar.classList.remove('is-closing');
     bar.replaceChildren();
     for (const item of items) {
       const card = document.createElement('div');
@@ -62,6 +64,7 @@ export function mountAttachments({ surface, composer, sessionId, client, note = 
       remove.setAttribute('aria-label', 'Remove ' + item.file.name);
       remove.onclick = () => drop(item);
       card.append(remove);
+      item.card = card;
       bar.append(card);
     }
     bar.style.display = items.length ? '' : 'none';
@@ -74,7 +77,12 @@ export function mountAttachments({ surface, composer, sessionId, client, note = 
     if (item.url) URL.revokeObjectURL(item.url);
     if (item.uploaded) void client.removeUpload(sessionId, item.id).catch(() => {});
     item.removed = true;
-    paint();
+    // The thumbnail shrinks out first, and the last one also closes the row so the composer
+    // shrinks down (attachments.css); then the row repaints without it.
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || !item.card?.isConnected) { paint(); return; }
+    item.card.classList.add('is-leaving');
+    if (!items.length) bar.classList.add('is-closing');
+    setTimeout(paint, LEAVE_MS);
   }
 
   async function upload(item) {
