@@ -168,6 +168,8 @@ async function applySurface(surface, profile) {
   if (shape === 'docked' || shape === 'line') {
     spec.radius_px = 0;
     spec.margin_px = 0;
+    // The room the margin gave moves inside, so the controls keep off the card's edges.
+    spec.padding_px = own.padding_px ?? [4, 8, 8, 8];
   }
   if (shape === 'box') spec.radius_px = own.radius_px ?? 14;
   surface.dataset.shape = shape;
