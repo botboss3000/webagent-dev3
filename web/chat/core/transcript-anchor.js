@@ -201,10 +201,11 @@ export function mountTranscriptAnchor({scroller,inner,header,composer,layer,getP
   return {reset,focus,changed,intent,release,
     /** Marks that this composer just sent a message, so the next user row to arrive flies in (within 15 s). */
     armSend(){armedUntil=performance.now()+15000;},
-    /** Lands on the user row that just arrived (only one this composer just sent animates); a repeat delivery or a row not drawn leaves the view where it is. */
+    /** Lands on the user row that just arrived when this composer sent it or the reader is following the end; a message from elsewhere (another tab, the API, a delegation) leaves a reader scrolled up in place, as do a repeat delivery and a row not drawn. Only a row this composer just sent animates. */
     published(item){
       if(item.role!=='user'){changed();return;}
       if(item.id&&item.id===lastPublished){changed();return;}
+      if(!(performance.now()<armedUntil)&&!following){changed();return;}
       const row=item.id?users().find(candidate=>candidate.dataset.publicId===item.id):users().at(-1);
       if(!row){changed();return;}
       lastPublished=item.id;

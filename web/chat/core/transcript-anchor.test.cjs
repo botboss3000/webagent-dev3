@@ -160,6 +160,15 @@ test('a user message lands on its own row, and the same message delivered again 
   assert.equal(f.scroller.scrollTop,1200);
 });
 
+test('a user message from elsewhere leaves a reader scrolled up in place, but this composer\'s send still lands',()=>{
+  const f=fixture({send_animation:{enabled:false}});
+  f.move(300,false);f.advance(3000);
+  f.api.published({role:'user',id:'1'});f.flushFrames();
+  assert.equal(f.scroller.scrollTop,300);
+  f.api.armSend();f.api.published({role:'user',id:'1'});f.flushFrames();
+  assert.equal(f.scroller.scrollTop,1000);
+});
+
 test('reader input during the flight stops it where the reader left the view',()=>{
   const f=fixture({send_animation:{duration_ms:100,max_glide_px:10000}});
   f.api.armSend();f.api.published({role:'user'});
