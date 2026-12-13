@@ -15,6 +15,7 @@ import { buildSkillRow, makeRowExpandable, rowSection, readOnlyText, parameterLi
 import { createSubpageLinks, createSubpageList, createSubpage } from '../../../components/subpage-list/subpage-list.js';
 import { createPageSearch } from '../../../components/page-search/page-search.js';
 import { _markSaving, _flashSaveCheck } from '../../../components/models/dom-utils.js';
+import { lookHero, lookCard, lookColumns, count } from '../settings-look/settings-look.js';
 
 const node = (tag, className = '', text = '') => {
   const element = document.createElement(tag);
@@ -110,6 +111,17 @@ export async function renderAbilities(host, request, options) {
     group.items.push(ability);
   }
   const page = node('div', 'conn-tab-content v3-abilities-page');
+  // The settings look: a hero, the ability register in the main card, and the context chart
+  // with the level selector in a side card beside it when the page is wide enough.
+  const hero = lookHero(page, { title: 'Abilities',
+    lead: 'Choose what this agent can do, set each ability up, and decide how each tool runs: on its own, after approval, or not at all.' });
+  const columns = lookColumns({ sideLabel: 'Context and capability level' });
+  const registerCard = lookCard({ title: 'Ability groups', className: 'ab-register-card',
+    hint: 'Open a group, then an ability, for its skills, tools and settings.' });
+  const contextCard = lookCard({ title: 'Context', className: 'ab-context-card',
+    hint: 'What the abilities add to every request now, and the level these settings are for.' });
+  columns.main.append(registerCard.element);
+  columns.side.append(contextCard.element);
   const overview = buildAbilitiesOverview();
   overview.update(compositionResult, abilities, slots);
   // The composition carries one entry per ability and every figure reads it, so a
@@ -252,6 +264,8 @@ export async function renderAbilities(host, request, options) {
       .find(item => (item.skill_id || 'core') === (name || 'core'));
     if (skill) skill.mode = mode;
   };
+  // Repaints the hero's chips; set once the page is built.
+  let paintHeroStats = () => {};
   const status = node('p', 'v3-ability-status');
   status.setAttribute('role', 'status');
   status.textContent = options.administratorNotice || '';
@@ -297,6 +311,7 @@ export async function renderAbilities(host, request, options) {
         data.revision = saved.revision;
       }
       applySavedMode(ability, kind, mode, toolName);
+      if (kind === 'ability') paintHeroStats();
       // The save changed the persisted configuration this estimate is computed from.
       refreshComposition();
       if (input.type === 'checkbox') {
@@ -483,11 +498,13 @@ export async function renderAbilities(host, request, options) {
     lucide: 'file-text',
     figure: tokenFigure('prompts'),
   });
-  page.append(overview, search.element);
+  page.append(hero.element, columns.element);
+  contextCard.body.append(overview);
+  registerCard.body.append(search.element);
   // Saved settings that name a renamed or removed tool, ability or skill no longer apply.
   const stale = canManage ? buildStaleSettings({ data, abilities: data.abilities || [], request, scope, rerender, status }) : null;
-  if (stale) page.append(stale);
-  const register = createSubpageList(page, {label: 'Ability groups', categories,
+  if (stale) registerCard.body.append(stale);
+  const register = createSubpageList(registerCard.body, {label: 'Ability groups', categories,
     onCategory: id => scopeChart(id?.startsWith('g-') ? id.slice(2) : null, null)});
   const abilityPages = new Map();
   for (const [groupId, group] of groups) {
@@ -646,7 +663,7 @@ export async function renderAbilities(host, request, options) {
     prompts._setExpanded(true);
     prompts.querySelector('.ac-group-head')?.remove();
   }
-  page.append(status);
+  columns.main.append(status);
   const style = node('style');
   style.textContent = '.v3-abilities-page .spl-shell{margin-top:2px}'
     // Every level shares the group list's inset: the register's page body adds 2px
@@ -658,6 +675,14 @@ export async function renderAbilities(host, request, options) {
     // the rows it opened from instead of being indented into the card.
     + '.v3-abilities-page .ab-page{padding:0;margin:0}';
   page.append(style);
+  // The hero's chips: abilities on, the level being edited, and read-only access.
+  const levelName = levelId === 'operator' ? '' : (selectedLevel?.name || levelId);
+  paintHeroStats = () => hero.setStats([{ text: abilities.filter(ability => ability.visibility !== 'off').length + ' of ' + count(abilities.length, 'ability', 'abilities') + ' on', tone: 'accent' },
+    count(groups.size, 'group'),
+    slots.length ? count(slots.length, 'prompt slot') : null,
+    levelName ? { text: 'Editing level: ' + levelName, tone: 'warning' } : null,
+    canManage ? null : { text: 'Read only', title: 'Only this agent’s managers can change its abilities.' }]);
+  paintHeroStats();
   closeFloatingMenu();
   host.replaceChildren(page);
   window.lucide?.createIcons({ nodes: [...page.querySelectorAll('[data-lucide]:not(.lucide)')] });

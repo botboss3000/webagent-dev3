@@ -7,15 +7,17 @@ import { mountDraftShelf, draftedEntries } from './draft-shelf.js';
 import { _markDrafted } from '../../../components/models/dom-utils.js';
 import { mountCompactionCard, createRowCompaction } from './compaction.js';
 import { modelSection, renderPickers, SYSTEM_SLOTS } from './pickers.js';
+import { lookHero, lookColumns, count } from '../settings-look/settings-look.js';
 
-// Agent Models mount: usage and analytics, then the Models list (one marked Default), Modes,
-// Compaction and System sections, and the save shelf, through the agent catalog adapter. Edits save to the shared model draft; Save publishes it.
+// Agent Models mount, in the settings look: a hero with summary chips, the Models list (one marked
+// Default), then the jobs (chat Modes and System pickers, beside Compaction), the usage graph, and
+// the save shelf, through the agent catalog adapter. Edits save to the shared model draft; Save publishes it.
 export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
-  let shelf=null,card=null,rowCompaction=null,table=null,paintPickers=()=>{};
+  let shelf=null,card=null,rowCompaction=null,table=null,paintPickers=()=>{},paintStats=()=>{};
   const bridge=createModelAdapter(request,agentId,onAssignment,{
-    onDraft:()=>{shelf?.update();rowCompaction?.refresh();card?.tint();tintRows();paintPickers();},
+    onDraft:()=>{shelf?.update();rowCompaction?.refresh();card?.tint();tintRows();paintPickers();paintStats();},
     // Another manager saved the draft first: show theirs.
-    onConflict:()=>{card?.refresh();table?.reload();paintPickers();}});
+    onConflict:()=>{card?.refresh();table?.reload();paintPickers();paintStats();}});
   // BRIDGE-SHARING: an agent open to other people or visitors, or with the website widget on,
   // shows the bridge model warning more prominently. Reads a manager may make; refused ones count as not shared.
   // Tints each model row the draft changes; repainted after every draft change and table redraw.
@@ -40,20 +42,24 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   const analyticsHost=document.createElement('div');analyticsHost.className='agent-model-analytics-host';
   const compactionHost=document.createElement('div');compactionHost.className='model-compaction-host';
   tableHost=document.createElement('div');tableHost.style.marginTop='8px';
-  group.append(analyticsHost);host.append(css,pendingCss,modelCss,shelfCss,group);
-  const modelsSection=modelSection(group,'Models','Exactly one model is the Default (★): open a model\'s ⋯ menu to make it the Default. The first model you add becomes the Default.');
+  host.append(css,pendingCss,modelCss,shelfCss,group);
+  const hero=lookHero(group,{title:'Models',lead:'Pick the models this agent runs on and how each one behaves, then choose which model does each job: every chat mode, summaries, and the app\'s own work.'});
+  group.append(hero.element);
+  const modelsSection=modelSection(group,'Your models','Exactly one model is the Default (★): open a model\'s ⋯ menu to make it the Default. The first model you add becomes the Default.');
   modelsSection.append(tableHost);
+  const jobs=lookColumns({sideLabel:'Compaction'});jobs.element.classList.add('model-jobs');group.append(jobs.element);
   // Each chat mode (Identity → Chat modes) may use its own text model; unset uses the Default.
-  const modesSection=modelSection(group,'Modes','Each chat mode uses the Default model unless you pick another.');
+  const modesSection=modelSection(jobs.main,'Chat modes','Each chat mode uses the Default model unless you pick another.','look-jobs');
   const modesHost=document.createElement('div');modesSection.append(modesHost);
-  const modesLink=document.createElement('p');modesLink.className='ac-hint';modesLink.style.margin='8px 0 0';
+  const modesLink=document.createElement('p');modesLink.className='ac-hint';modesLink.style.margin='10px 0 0';
   const modesAnchor=document.createElement('a');modesAnchor.textContent='Edit chat modes';
   modesAnchor.href='/app?tab=agents&agent='+encodeURIComponent(agentId)+'&agentView=identity&identitySection=chat-modes';
   modesLink.append(modesAnchor,' (names, prompts, custom modes) in Identity.');modesSection.append(modesLink);
-  const compactionSection=modelSection(group,'Compaction','The model that writes history summaries the running model may not write itself.');
-  const compactionPicker=document.createElement('div');compactionSection.append(compactionPicker,compactionHost);
-  const systemSection=modelSection(group,'System','Models for app tasks. Each uses the Default model unless you pick another; voice, dictation and image generation list only capable models.');
+  const systemSection=modelSection(jobs.main,'App jobs','Models for app tasks. Each uses the Default model unless you pick another; voice, dictation and image generation list only capable models.','look-jobs');
   const systemHost=document.createElement('div');systemSection.append(systemHost);
+  const compactionSection=modelSection(jobs.side,'Compaction','The model that writes history summaries the running model may not write itself.','look-jobs');
+  const compactionPicker=document.createElement('div');compactionSection.append(compactionPicker,compactionHost);
+  const usageSection=modelSection(group,'Usage','');usageSection.append(analyticsHost);
   // OWNER-ONLY-MODELS: only the agent's owner changes its models; everyone else reads them.
   const state=bridge.state()||{};
   const canEdit=state.can_manage===true&&(!state.agent_owner_id||state.agent_owner_id===state.caller_id);
@@ -62,6 +68,17 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   else{const mine=document.createElement('p');mine.className='ac-hint';mine.style.margin='8px 0 0';
     const a=document.createElement('a');a.href='/app?tab=account';a.textContent='My models';
     mine.append('Add your own models in ',a,'.');modelsSection.insertBefore(mine,tableHost);}
+  // The hero's chips: how many models, which is the Default, how many jobs have their own model.
+  paintStats=()=>{
+    const roster=bridge.draft.roster()||{};const ids=roster.entry_ids||[];
+    const standard=roster.roles?.standard?.entry_id;
+    const picked=Object.entries(roster.roles||{}).filter(([role,value])=>role!=='standard'&&value?.entry_id).length+Object.values(roster.mode_models||{}).filter(Boolean).length;
+    hero.setStats([count(ids.length,'model'),
+      standard?{text:'Default: '+bridge.draft.modelName(standard),tone:'accent'}:(ids.length?{text:'No Default model',tone:'warning'}:null),
+      picked?count(picked,'job')+' on their own model':'Every job uses the Default',
+      canEdit?null:{text:'Read only',title:'Only the agent\'s owner can change its models.'}]);
+  };
+  paintStats();
   const managed=canEdit&&!!bridge.draft.view();
   if(managed){
     rowCompaction=createRowCompaction(bridge.draft);
@@ -100,6 +117,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
       body.append(row);
     }});
   await table.reload();
+  paintStats();
   let stopped=false;
   function markPending(el){if(el)el.classList.add('v3-pending-feature');}
   function pending(){
