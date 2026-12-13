@@ -146,6 +146,11 @@
   padding: 0 var(--space-2) var(--space-3);
 }
 
+/* Round a shelf row's agent avatar so a pinned session's halo draws as a circle. */
+.chat-shelf-row .session-row-agent-icon {
+  border-radius: 50%;
+}
+
 /* A row is opaque so that, swiped aside, it covers the action buttons behind it. */
 .chat-shelf-row {
   display: flex;

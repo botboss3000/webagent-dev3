@@ -561,6 +561,7 @@ body.light-mode .sessions-tb-btn { color: var(--fg-2); border-color: rgba(var(--
   height: 18px !important;
 }
 .sess-title-agent-warning {
+  border-radius: 50%;
   box-shadow: 0 0 0 1.25px var(--warning),
               0 0 4px rgba(var(--warning-rgb), 0.55);
 }
