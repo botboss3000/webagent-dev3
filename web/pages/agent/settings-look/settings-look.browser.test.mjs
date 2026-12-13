@@ -54,6 +54,13 @@ try{
     ctx.body.innerHTML='<section class="agent-context-composition"><aside class="agent-context-composition-details">Legend</aside>'
      +'<div class="agent-context-composition-primary"><div style="width:188px;height:188px"></div></div></section>'
      +'<div class="member-policy-selector"><label>Level</label><select class="member-policy-select"><option>Operator</option></select></div>';
+    // Compaction: the picker and the agent-wide settings in one card.
+    const comp=modelSection(cols.side,'Compaction','Who writes summaries, and how history folds.','look-jobs model-compaction-one');
+    const compPicker=document.createElement('div');comp.append(compPicker);
+    renderPickers(compPicker,draft,[['role','compaction','Compaction model','Starts on the Default model.','text']],{canEdit:true});
+    const compHost=document.createElement('div');compHost.className='model-compaction-host';comp.append(compHost);
+    compHost.innerHTML='<section class="card mt-card model-compaction-card"><div class="card-head"><h3 class="card-title">Context compaction</h3></div>'
+     +'<div class="ac-list"><div class="ac-ability-row">Fold boundary</div></div></section>';
     await document.fonts.ready;
     const card=body.closest('.look-card');const cs=getComputedStyle(card);
     const rows=[...body.querySelectorAll('.look-job-list > .ac-ability-row')];
@@ -65,13 +72,18 @@ try{
      stats:[...hero.stats.children].map(li=>[li.textContent,li.className]),statsHidden:hero.stats.hidden,
      cardTitle:card.querySelector('h2.look-card-title')?.textContent,
      cardBg:cs.backgroundColor,cardShadow:cs.boxShadow,tokenBg,cardPad:parseFloat(cs.paddingLeft),
-     tileBg:getComputedStyle(rows[0]).backgroundColor,tileRadius:parseFloat(getComputedStyle(rows[0]).borderTopLeftRadius),
+     tile:(c=>[c.backgroundColor,c.boxShadow])(getComputedStyle(rows[0])),
+     jobList:(c=>[c.backgroundColor,c.boxShadow!=='none',parseFloat(c.borderTopLeftRadius)])(getComputedStyle(body.querySelector('.look-job-list'))),
+     compBox:(c=>[c.backgroundColor,c.boxShadow!=='none'])(getComputedStyle(comp)),
+     compInner:[comp.querySelector('.look-job-list'),comp.querySelector('.model-compaction-card .ac-list')]
+      .map(el=>(c=>[c.backgroundColor,c.boxShadow])(getComputedStyle(el))),
+     compPickerHeight:comp.querySelector('.look-job-list > .ac-ability-row').getBoundingClientRect().height,
      wrapper:(c=>[c.backgroundColor,c.boxShadow,parseFloat(c.paddingLeft)])(getComputedStyle(table.body.querySelector('.mt-card'))),
      list:(c=>[c.backgroundColor,parseFloat(c.borderTopWidth),c.boxShadow!=='none',parseFloat(c.borderTopLeftRadius)])(getComputedStyle(table.body.querySelector('.ac-list'))),
      headLine:parseFloat(getComputedStyle(table.body.querySelector('.ac-saved-head')).borderTopWidth),
      gridColumns:getComputedStyle(body.querySelector('.look-job-list')).gridTemplateColumns.split(' ').length,
      picked:rows.map(r=>r.hasAttribute('data-picked')),
-     ringDiffers:getComputedStyle(rows[0]).boxShadow!==getComputedStyle(rows[1]).boxShadow,
+     ringDiffers:getComputedStyle(rows[0].querySelector('select')).boxShadow!==getComputedStyle(rows[1].querySelector('select')).boxShadow,
      selects:rows.map(r=>r.querySelector('select')?.value),
      sideBelow:cols.side.getBoundingClientRect().top>=cols.main.getBoundingClientRect().bottom-1,
      sideStacks:[ctx.body.querySelector('.agent-context-composition'),ctx.body.querySelector('.member-policy-selector')]
@@ -92,14 +104,18 @@ try{
    assert.equal(facts.cardBg,'rgba(0, 0, 0, 0)',where+': a section sits open on the page');
    assert.equal(facts.cardShadow,'none',where+': a section draws no box');
    assert.equal(facts.cardPad,0,where+': a section adds no inset');
-   assert.equal(facts.tileBg,facts.tokenBg,where+': a job tile is the box, coloured from the theme token');
-   assert.ok(facts.tileRadius>=16,where+': rounded tile');
+   assert.deepEqual(facts.tile,['rgba(0, 0, 0, 0)','none'],where+': a job sits on its list with no box of its own');
+   assert.deepEqual(facts.jobList.slice(0,2),[facts.tokenBg,true],where+': the job list is the one box, coloured from the theme token');
+   assert.ok(facts.jobList[2]>=16,where+': rounded job list');
+   assert.deepEqual(facts.compBox,[facts.tokenBg,true],where+': compaction is one card');
+   assert.deepEqual(facts.compInner,[['rgba(0, 0, 0, 0)','none'],['rgba(0, 0, 0, 0)','none']],where+': nothing is boxed inside the compaction card');
+   assert.ok(facts.compPickerHeight<130,where+': the compaction picker is not stretched ('+facts.compPickerHeight+'px)');
    assert.deepEqual(facts.wrapper,['rgba(0, 0, 0, 0)','none',0],where+': the card around the table only holds it');
    assert.deepEqual(facts.list.slice(0,3),[facts.tokenBg,0,true],where+': the table is one box with no border inside it');
    assert.ok(facts.list[3]>=16,where+': rounded table');
    assert.equal(facts.headLine,0,where+': no line across the top of the table header');
    assert.deepEqual(facts.picked,[true,false,false],where+': a job with its own model is marked');
-   assert.ok(facts.ringDiffers,where+': the marked job is ringed');
+   assert.ok(facts.ringDiffers,where+': the marked job\'s picker is ringed');
    assert.deepEqual(facts.selects,['b','','']);
    assert.deepEqual(facts.sideStacks,[1,1],where+': context readout and level picker stack in the side column');
    assert.ok(facts.chartFirst,where+': the context chart leads its legend');

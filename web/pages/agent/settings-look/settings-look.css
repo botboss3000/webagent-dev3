@@ -125,7 +125,7 @@
 /* Rows in the narrow side column keep whole words in their names, and the control drops
    under the name when both don't fit on one line. */
 .agent-look .look-side .cfr-row { flex-wrap: wrap; }
-.agent-look .look-side .cfr-row > .cfr-label { flex: 1 1 150px; }
+.agent-look .look-side .cfr-row:not(.cfr-stacked) > .cfr-label { flex: 1 1 150px; }
 .agent-look .look-side .ac-ability-name { overflow-wrap: normal; word-break: normal; }
 /* A status line with nothing to say takes no room between the cards. */
 .agent-look .look-main > p:empty { display: none; }
@@ -177,33 +177,66 @@
 .agent-look .ac-btn-primary { font-weight: 600; }
 .agent-look .conn-toggle:checked + .conn-toggle-track { background: var(--accent); border-color: var(--accent); }
 
-/* Job tiles: a list of model pickers (Modes, Compaction, System) laid out as cards. */
+/* Job tiles: a list of model pickers (Modes, App jobs, Compaction). The list is the one box;
+   each job sits on it with no box of its own. */
 .agent-look .look-jobs .ac-list.look-job-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
-  gap: 12px;
+  gap: 0 12px;
+  padding: 6px;
   border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
+  border-radius: var(--look-radius-sm);
+  background: var(--look-card-bg);
+  box-shadow: var(--look-card-shadow);
   overflow: visible;
 }
 .agent-look .look-jobs .ac-list.look-job-list > * + * { border-top: 0; }
 .agent-look .look-jobs .look-job-list > .ac-ability-row {
   align-content: flex-start;
-  padding: 14px;
-  border-radius: var(--look-radius-sm);
-  background: var(--look-card-bg);
-  box-shadow: var(--look-card-shadow);
+  padding: 12px 10px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .agent-look .look-jobs .look-job-list .ac-ability-name { font-size: 14px; }
 .agent-look .look-jobs .look-job-list .ac-ability-desc { margin-left: 0; font-size: 12.5px; }
 .agent-look .look-jobs .look-job-list select,
 .agent-look .look-jobs .look-job-list .ac-input { border-radius: 12px; }
-/* A job given its own model, not the Default, is ringed in the accent. */
-.agent-look .look-jobs .look-job-list > .ac-ability-row[data-picked] {
-  box-shadow: 0 20px 50px -34px rgba(var(--shadow-rgb), calc(0.55 * var(--shadow-strength, 1))),
-    0 0 0 calc(var(--border-width, 1px) * 1.5) color-mix(in oklab, var(--accent) 45%, transparent);
+/* A job given its own model, not the Default, has its picker ringed in the accent. */
+.agent-look .look-jobs .look-job-list > .ac-ability-row[data-picked] select {
+  border-color: color-mix(in oklab, var(--accent) 60%, var(--border));
+  box-shadow: 0 0 0 var(--border-width, 1px) color-mix(in oklab, var(--accent) 45%, transparent);
+}
+
+/* Compaction: the Compaction model and the agent-wide settings are one card. Its body is
+   the box; the picker and the setting lists sit on it, split by lines. */
+.agent-look .model-compaction-one > .look-card-body {
+  overflow: hidden;
+  border-radius: var(--look-radius-sm);
+  background: var(--look-card-bg);
+  box-shadow: var(--look-card-shadow);
+}
+.agent-look .look-jobs.model-compaction-one .ac-list.look-job-list {
+  display: block;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.agent-look .look-jobs.model-compaction-one .look-job-list > .ac-ability-row { padding: 14px 16px; }
+.agent-look .model-compaction-one .model-compaction-host {
+  margin-top: 0;
+  border-top: var(--border-width, 1px) solid var(--look-card-ring);
+}
+.agent-look .model-compaction-one .look-card-body .model-compaction-card { gap: 8px; padding: 14px 16px 0; }
+.agent-look .model-compaction-one .model-compaction-card .card-title { font-size: 14px; }
+.agent-look .look-card.model-compaction-one .model-compaction-card .ac-list:not(.ac-list .ac-list) {
+  margin: 0 -16px;
+  border: 0;
+  border-top: var(--border-width, 1px) solid var(--look-card-ring);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .agent-look .look-jobs-group + .look-jobs-group { margin-top: 18px; }
 .agent-look .look-jobs-label {

@@ -697,3 +697,76 @@ body.light-mode .ac-model-catalog-control:focus-within { border-color: var(--bra
 .ac-bridge-route-warning { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--danger); box-shadow: inset 0 0 0 1px currentColor; }
 .model-bridge-route-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .model-bridge-route-pick select { min-width: 0; max-width: 100%; }
+
+/* ── MODEL-DETAIL-COLUMNS: one column per model detail (model-table.js) ──────────
+   Narrow (the default): each row is the visible width plus the detail columns, so
+   Model, Usage and More fill the view and the list scrolls sideways to the details
+   after More, as the Sessions page does. Wide (.mt-wide, set when every column fits):
+   the details sit between the name and Usage with no scrolling. Rows' details panels
+   and the list's other rows stay pinned to the visible width while it scrolls. */
+.ac-model-saved-list.mt-has-cols {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  container: mt-saved / inline-size;
+}
+.ac-model-saved-list.mt-has-cols > .ac-saved-injected {
+  box-sizing: border-box;
+  width: calc(100cqi + var(--mt-cols-w, 0px));
+}
+.ac-model-saved-list.mt-has-cols > :not(.ac-saved-injected),
+.ac-model-saved-list.mt-has-cols > .ac-saved-injected > .ac-ability-body {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  max-width: 100cqi;
+}
+.ac-model-saved-list.mt-has-cols > .ac-saved-injected > .ac-ability-body { width: 100cqi; }
+.ac-model-config.mt-has-cols .ac-saved-row {
+  grid-template-columns: 20px minmax(0, 1fr) 38px 20px var(--mt-col-tpl);
+}
+.ac-model-config.mt-has-cols .ac-saved-ctx { display: none; }
+.ac-saved-col {
+  min-width: 0;
+  padding: 0 6px;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-2);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ac-saved-col.ac-saved-th { color: var(--fg-3); font-size: 10px; font-weight: 700; }
+.ac-saved-col[data-col="provider"] { text-align: left; }
+.ac-model-saved-list.mt-wide > .ac-saved-injected { width: auto; }
+.ac-model-config.mt-has-cols.mt-wide .ac-saved-row {
+  grid-template-columns: 20px minmax(0, 1fr) var(--mt-col-tpl) 38px 20px;
+}
+.ac-model-config.mt-wide .ac-saved-row > .ac-saved-col { order: 1; }
+.ac-model-config.mt-wide .ac-saved-row > :is(.ac-saved-usage, .ac-saved-usage-th, .ac-saved-roles-cell, .ac-saved-more-th) { order: 2; }
+
+/* MODEL-ROW-MENU: the More menu's effort slider and its Remove / Delete actions. */
+.ac-saved-roles-popover { max-width: 260px; }
+.ac-saved-roles-popover:has(.ac-pm-effort) { min-width: 240px; }
+.ac-pm-effort { padding: 2px 0; }
+.ac-pm-action {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  color: var(--fg-1);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.ac-pm-action:hover { background: var(--bg-tint); }
+.ac-pm-action:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ac-pm-action:disabled { opacity: 0.5; cursor: default; }
+.ac-pm-danger { color: var(--danger); }
+.ac-pm-danger[data-armed="1"] { background: var(--danger-soft); }
