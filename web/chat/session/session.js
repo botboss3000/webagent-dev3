@@ -289,8 +289,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const sessionConfig = await loadSessionConfig(surface.dataset.profile || 'desktop');
   const idle = mountIdlePause({ config: sessionConfig, client, progress, reopen: openClient, note });
   if (!transport.request && sessionConfig.browser_link?.enabled !== false) linkBrowserExtension(request);
-  // An embedded chat never takes focus from the page around it.
-  if (!transport.request) focusComposer(composer, focusSource, sessionConfig.composer_focus?.[empty ? 'new_session' : 'existing_session'] !== false);
+  // An embedded chat takes focus only when the visitor opened the session from inside it (its
+  // shelf), never from the page around it.
+  if (!transport.request || surface.contains(focusSource)) focusComposer(composer, focusSource, sessionConfig.composer_focus?.[empty ? 'new_session' : 'existing_session'] !== false);
   surface.dispatchEvent(new CustomEvent('chat:session', { bubbles: true, detail: { session } }));
 
   async function send() {

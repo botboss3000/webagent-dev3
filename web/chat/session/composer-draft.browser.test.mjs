@@ -142,6 +142,25 @@ test('composer padding and top/bottom fades follow configuration and scroll stat
   });
 });
 
+test('an embedded chat focuses its composer only for a session opened from inside it', async () => {
+  await withPage(async (page, load, errors) => {
+    const focused = () => page.evaluate(() => document.activeElement?.classList.contains('composer-input') === true);
+    // Opened while focus is on the page around the chat (a widget loading): focus stays put.
+    await page.evaluate(() => document.activeElement?.blur());
+    await open(page, 'p1');
+    assert.equal(await focused(), false, 'an embedded chat does not take focus from the page');
+    // Opened from a control inside the chat (its session shelf): the composer takes focus.
+    await page.evaluate(() => {
+      const button = Object.assign(document.createElement('button'), { id: 'inside', type: 'button', textContent: 'Sessions' });
+      document.querySelector('#composer').parentElement.append(button);
+      button.focus();
+    });
+    await open(page, 'p2');
+    assert.equal(await focused(), true, 'a session opened from inside the chat focuses its composer');
+    assert.deepEqual(errors, []);
+  });
+});
+
 test('drafts are kept per session, per agent new chat, across a reload, and cleared by a send', async () => {
   await withPage(async (page, load, errors) => {
     // Existing sessions: each keeps its own draft when switching between them.
