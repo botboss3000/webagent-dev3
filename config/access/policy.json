@@ -119,9 +119,6 @@
   ],
   "tiers": {
     "administrator": {
-      "allowed_models": [
-        "*"
-      ],
       "id": "administrator",
       "max_active_runs": 200,
       "max_sessions": 10000,
@@ -129,9 +126,6 @@
       "revision": 17
     },
     "anonymous": {
-      "allowed_models": [
-        "deepseek-flash"
-      ],
       "daily_turns": 60,
       "id": "anonymous",
       "max_active_runs": 2,
@@ -144,9 +138,6 @@
       "revision": 10
     },
     "free": {
-      "allowed_models": [
-        "deepseek-flash"
-      ],
       "daily_turns": 300,
       "id": "free",
       "max_active_runs": 2,
@@ -166,9 +157,6 @@
       "revision": 12
     },
     "plus": {
-      "allowed_models": [
-        "*"
-      ],
       "id": "plus",
       "max_active_runs": 9,
       "max_sessions": 100,
