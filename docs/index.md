@@ -57,7 +57,7 @@ Deleted 2026-11-24 (v2-era or superseded): `ui-theming-design-history.md`,
 | [docs/diagnostics-parity.md](diagnostics-parity.md) | Diagnostics parity roadmap | roadmap | 2026-10-18 |
 | [docs/outbound-notifications.md](outbound-notifications.md) | Outbound notifications contract, including per-session callbacks | contract | 2026-12-02 |
 | [docs/person-limits.md](person-limits.md) | Per-person message limits: operator levels, owner plan ceilings, who pays for guests | spec | 2026-12-11 |
-| [docs/main-chat-main-notes.md](main-chat-main-notes.md) | Main chat / main notes settings, one per user per agent | spec | 2026-12-11 |
+| [docs/main-chat-main-notes.md](main-chat-main-notes.md) | Main chat / main notes settings, one per user per agent | spec | 2026-12-13 |
 | [docs/removable-modules.md](removable-modules.md) | Removable module lifecycle | product | 2026-10-18 |
 | [docs/code-tour.md](code-tour.md) | Plain-language architecture tour | living | 2026-12-10 |
 | [docs/improvements/README.md](improvements/README.md) | How to write, pick up and close improvement specs, and a short table of open topics (done topics move to `improvements/archive/`) | working specs | 2026-12-12 |
