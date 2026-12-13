@@ -3,6 +3,7 @@
 ## Usage
 
 - Change this session to an agent execution mode ID (ask, plan, auto, or custom); legacy read_only/write are supported at a revision checkpoint.
+- Send `plan` and no `mode` to save the session plan in any mode without changing it.
 - Entering Auto needs human approval.
 - Leaving Plan needs plan: the agreed plan, shown to the user on the approval card and saved as the session's plan artifact when they let the work start.
 

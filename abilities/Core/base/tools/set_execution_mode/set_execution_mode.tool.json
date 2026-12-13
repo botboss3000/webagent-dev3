@@ -70,9 +70,7 @@
         }
       }
     },
-    "required": [
-      "mode"
-    ],
+    "required": [],
     "additionalProperties": false
   },
   "effect": "read",

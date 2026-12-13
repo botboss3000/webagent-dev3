@@ -136,5 +136,37 @@ conflicted); editing it here would have overwritten the deployed items.
 - **Fix:** include each unresolved release (release/job id, task, owner session) and the working next step (`build_work reconcile` with `reconcile: adopt|mark_not_installed` for the owner, or ask the operator) in the refusal, and classify it in the notice as "blocked by another release", not a test failure.
 - **Release lane:** Python broker + `tests/test_*.py` case asserting the message names the release.
 
+## 17. "Write a plan" saved only as task-list steps, and saving one switched the mode
+
+- **Status:** done (task `save-plan-without-mode`): the tool accepts a plan alone without changing the execution mode, and its skill says so. A base-skill rule was dropped: any growth in the always-loaded text or the tool description tipped three runtime tests over the context budget (`summary_reserve_unavailable`).
+- **Category:** guidance gap
+- **Symptom:** the user asked "write a plan for all these now for this session to complete in phases"; the agent wrote task-list section s7 only, so no session plan existed until the user asked. `mode` was required, so the only way to save a plan also changed the session's execution mode.
+- **Fix:** the tool change: `mode` is optional, and a call with `plan` and no `mode` saves the plan artifact and seeds the task-list section while leaving the mode as it is.
+- **Release lane:** Rust (native tool) + tool skill + docs.
+
+## 18. `build_work note` demands an explicit broker_id it says is "yours" (report r30)
+
+- **Status:** open
+- **Category:** workflow friction
+- **Symptom:** a `note` call with `target_task_id` and `reason` was refused with "Bounded task ID required. note takes broker_id (yours), target_task_id (the blocking task) and reason"; a retry that still omitted `broker_id` waited for approval and failed the same way, so two calls were spent on one note.
+- **Fix:** default `broker_id` to the current work item for `note` (as `file_edit` and others do), or make the refusal say "send broker_id: <current task id>".
+- **Release lane:** Rust (build_work broker) + test.
+
+## 19. A refused `reopen` spends its request_id, then the retry fails as stale (report r31)
+
+- **Status:** open
+- **Category:** workflow friction
+- **Symptom:** `reopen` with an unexpected `reason` argument was refused ("unexpected: reason; current expected_revision 5, expected_epoch 1"); the corrected retry with the same `request_id` returned "Broker request ID reused with changed operation; a refused or stale request ID is spent, so send the corrected call with a new request_id". The first refusal did not say the id was spent.
+- **Fix:** do not spend a `request_id` when the call is refused for an unsupported argument, or say so in that first refusal.
+- **Release lane:** Rust (build_work broker) + test.
+
+## 20. `task_list_write` step statuses differ from the plan checklist's `pending` (report r32)
+
+- **Status:** open
+- **Category:** workflow friction, guidance gap
+- **Symptom:** a `task_list_write` with `"status":"pending"` (the value `set_execution_mode`'s plan checklist accepts) was refused: argument `steps[1].status` must be one of "open", "in_progress", "blocked", "done", "cancelled".
+- **Fix:** use one step-status enum for both, or name both in the refusal and in the `task_list_write` skill.
+- **Release lane:** Rust (task list tool schema and refusal) + test.
+
 ---
 Index: [docs/index.md](../index.md)
