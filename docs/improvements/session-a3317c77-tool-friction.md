@@ -162,4 +162,36 @@ Release lane: tool code (file_search in the codebase_admin ability); item 4 is d
 - **Proposed fix:** add `"button": "right"` to `click` (a real right mouse press that fires `contextmenu`), and `hold_ms` (e.g. 100–3000) to `touch` without `dx`/`dy` so it presses, waits, then lifts. Both go through the same fresh-read and approval rules as `click`/`touch`; document them in the browser_input skill table and add `hints` for the new arguments.
 - **Acceptance:** a browser-control test page that logs `contextmenu` and a held touch sees one `contextmenu` from `click` with `button: right`, and a `touch` with `hold_ms: 600` on a phone screen produces pointerdown, no pointerup for at least 600 ms, then pointerup; on the live app, right-click and long-press each open `.nav-agent-menu`.
 
+## 20. A ui_test file that fails to load reports only the stack tail
+
+- **Status:** open (no report; found in task `agent-menu-keyboard-test`)
+- **Category:** notice content
+- **Symptom:** jobs `ed4dc25c` and `d83047c5` failed in about 32 ms while Node loaded `web/shell/agent-sidebar.browser.test.mjs`. The notice and `build_work status detail=tests` showed only the end of the ESM loader stack (`afterResolve … getOrCreateModuleJob`); `entries` was empty and `failure_line` was `""`. The error line naming the cause (most likely a duplicate `const` in the same test scope) was cut off. The agent spent a third run (`10f8624a`, an untouched fixture) to rule out the test machine, then fixed it by guessing (renaming variables; `efc27121` passed).
+- **Proposed fix:** when a fixture file fails before any test runs, set `failure_line` to the first `SyntaxError`/`Error` line of its output (with file:line when given) and put it at the start of the notice, not the tail.
+- **Acceptance:** a Python test feeds a load-failure output with a leading `SyntaxError: Identifier 'x' has already been declared` and a long stack; the summary and `failure_line` contain that line.
+
+## 21. A claim-grant notice does not say whether the queued edit was applied
+
+- **Status:** open (no report; task `ui-check-summary-skipped-count`)
+- **Category:** notice content / queued edits
+- **Symptom:** a `file_edit` to `build-service/host.py` (request `ui-summary-skip-count-1`) was refused behind task `clearer-ui-test-and-task-refusals` and queued; `build_work wait` said the broker would apply it at its turn and the notice would say whether it did or which files to redo. The claims_granted notice said only "Repeat the call that was refused … edits already in your draft are kept". The edit was not in the draft (a search for its text found nothing), so the agent re-sent it (`ui-summary-skip-count-2`).
+- **Proposed fix:** the claims_granted notice states `queued edit applied` or `queued edit not applied: <reason>; redo <paths>`, as the wait result promises.
+- **Acceptance:** a test grants claims to a task with a queued patch that still fits (notice says applied, draft has it) and one that no longer fits (notice names the path to redo).
+
+## 22. Broker-code release notices show only Docker build output
+
+- **Status:** open (no report)
+- **Category:** notice content
+- **Symptom:** the completion notice for release `5d2cf875` (a `build-service/host.py` change) was a page of image-build log lines ending "Verified existing loop image reused"; it did not say in one line that the change was live. UI releases say "UI assets served from frozen release".
+- **Proposed fix:** start every release completion notice with a one-line outcome (what was promoted and where it now runs), and drop or cap the build log tail on success.
+- **Acceptance:** a completed broker-code release notice's first line names the outcome; a test covers the summary.
+
+## 23. Guidance: new steps in long browser tests can clash with earlier names
+
+- **Status:** open (no report)
+- **Category:** guidance gap
+- **Symptom:** a step added inside a long test in `web/shell/agent-sidebar.browser.test.mjs` declared `const` names that were most likely already used in the same test function, so the file failed to load (see item 20). Nothing in the `ui_design` guidance warns about this.
+- **Proposed fix:** one line in the `ui_design` skill's verification section: wrap a step added to an existing long test in its own `{ … }` block, or give its names a distinct prefix.
+- **Acceptance:** the line is in the skill; its size stays within the limit tracked by item 12.
+
 Back to [index](../index.md).
