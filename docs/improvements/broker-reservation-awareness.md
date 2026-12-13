@@ -6,6 +6,8 @@ improvement specs (tasks `session-review-specs-redo`, `session-review-specs-curr
 item 1: "this is a gap that you and other working sessions are unaware that you guys are
 each reserving the same document even during drafting. I think there should be a
 reservation system to notify each other that that file is being used elsewhere".
+Items 4-7 were added 2026-12-13 from session `19b28462-57b9-41d9-9b75-ee26f6fa2697`
+(renamed from `reservation-awareness.md` at the user's request).
 
 ## 1. A session learns another holds its file only when its write is refused
 
@@ -89,7 +91,7 @@ reservation system to notify each other that that file is being used elsewhere".
   file and refused the patch as stale; see
   [session-4eb24b9d-tool-friction](session-4eb24b9d-tool-friction.md) item 7c.
 - **f. A task-draft read reported a claim wait that did not exist.** On 2026-12-12 a
-  `file_read` of `docs/improvements/reservation-awareness.md` with `broker_id`
+  `file_read` of `docs/improvements/reservation-awareness.md` (now this file) with `broker_id`
   `docs-improvements-checkout-sync` returned the file plus `next`: "Your task is now queued
   for these files behind the blockers named here. Call build_work wait…", naming no
   blockers. `build_work reservations` then showed no task holding the file and nothing
@@ -112,11 +114,104 @@ reservation system to notify each other that that file is being used elsewhere".
 - **i. An orphaned task's claims block docs edits.** The same session's edit `send-anim-imp-1`
   to `docs/improvements/archive/session-42594818-tool-friction.md` was queued behind task
   `friction-docs-redo`, an orphaned task (no live owner session), so it could not be applied
-  and the spec was written to a new file instead. Fix: release an orphaned task's claims
-  (or let a waiter take over) after a timeout, and name the orphan state in the refusal.
+  and the spec was written to a new file instead. Superseded by item 4, which replaces the
+  timeout with a release driven by whether the owner can be reached.
 - Repeats already specced: refused calls held as duplicates (tool-friction 5b); a notice
   saying "task stays open" for a closed task (tool-friction 5a).
 - **Acceptance:** broker tests for a, b and c.
 - **Release lane:** broker (`build-service/host.py`) plus `tests/test_*.py`.
+
+## 4. An orphaned task holds its files forever; release them when its owner cannot be reached
+
+- **Status:** open
+- **Category:** workflow friction, feature
+- **Symptom:** 2026-12-13, task `spec-focus-session-follow-through`: `file_edit` of
+  `docs/index.md` (request `spec-index-row-1`) was refused `ownership_conflict` behind
+  `doc-chat-scrolling` (session "Chat scroll position", `state: orphaned`). The same hold
+  blocked task `shared-session-avatar` earlier that day
+  ([broker-queue-visibility](broker-queue-visibility.md) item 3). Every doc change updates its
+  `docs/index.md` row, so one stale hold blocks all doc work.
+- **Evidence (verified in code):**
+  - `ownership.py` `orphan()` (~545) marks a task `orphaned` once its heartbeat is older than
+    `orphan_after_seconds` (default 300). `keep_alive()` (~512) renews heartbeats only while
+    the session's app lease is live *and* the task had an audit event recently, and "never
+    revives an orphaned task". So a live but idle session's task goes orphaned in ~5 minutes:
+    `orphaned` means "quiet", not "owner gone".
+  - `scheduler.py` `settle()` (~140): "Any other orphan keeps its claims until its owner or an
+    administrator takes it over or abandons it". `config.py` (~130): `orphan_release_seconds`
+    is retired.
+  - Board notes already reach the owner: `crates/modules/engine/src/runtime/board_delivery.rs`
+    shows each undelivered note on an app-owned task in its owning chat as a background
+    notice ("which wakes an idle agent"), at most `WAKES_PER_HOUR` = 5 per chat; "for a
+    stopped, inactive or deleted chat the board answers the sender automatically"
+    (`tests/test_scheduler_broker.py` `test_board_delivers_notes_into_app_chats_once`,
+    outcomes `stopped` / `gone`). That reply changes nothing about the claims.
+- **Unknowns:** whether the board's `tasks live` list includes orphaned tasks (if not, a note
+  to an orphan is never delivered); whether `doc-chat-scrolling` got the automatic note and
+  why it did not answer (its session said it closed after adopting release `cf439533`, so
+  item 2 may be the real cause there).
+- **Proposed fix:** drive claim release by the note's delivery outcome, never by quiet alone.
+  The draft is always kept, so the owner can `recover` and rebase later.
+  1. Note delivered and the agent woke: it has **5 minutes** to finish, release the paths
+     (`abandon` or a narrower claim) or answer on the board. No answer in time: the contested
+     claims are freed and the owner's chat gets a notice saying which paths went to whom.
+  2. Delivery outcome `gone` (chat deleted or archived) or `stopped`/inactive: free the
+     contested claims at once and record why. Archiving or deleting a chat also frees the
+     claims of its open tasks directly.
+  3. The woken run fails (no model, every backup down): free the claims after the same
+     5-minute window. Model backups are the agent owner's responsibility.
+  4. Never free claims while the task has a running check or release job; the window starts
+     when that job ends.
+  Alternative: free only the contested paths, never the whole task's claims.
+- **Acceptance:** broker tests: a waiter's note to an owned-but-quiet task with no answer frees
+  the contested claims after 5 minutes and keeps the draft; a `gone` outcome frees them at
+  once; a running job defers release; the old owner's `recover` reports the lost paths.
+- **Release lane:** broker (`build-service/`, `tests/test_*.py`) plus the engine's board
+  delivery (Rust) for the outcome callback.
+- **Pitfalls:** the 5-minute window must count from the delivered notice, not from the post,
+  or rate-limited wakes (5 per hour) would release claims the owner never heard about.
+
+## 5. `finish` silently drops a task's queued edit
+
+- **Status:** open
+- **Category:** data loss risk, workflow friction
+- **Symptom:** 2026-12-13, task `spec-focus-session-follow-through`: the `docs/index.md` row
+  edit `spec-index-row-1` was queued (`queued_patch`, `fits: true`). The agent then ran
+  `finish`; release `09ed1f7a` completed and closed the task, and the queued edit vanished
+  without a word (`settle()`: "Closed tasks never keep queued requests"). The user found it
+  by asking.
+- **Proposed fix:** `finish` on a task with a queued patch refuses (or warns in the result)
+  and names the patch and its paths; the agent either waits, drops it explicitly, or moves
+  it to a new task.
+- **Acceptance:** broker test: queue a patch, `finish` names it; with an explicit drop it
+  proceeds.
+- **Release lane:** broker.
+- **Pitfalls:** do not block `finish` forever behind an orphan; naming the patch is enough.
+
+## 6. `reservations` ignores the path asked about
+
+- **Status:** open
+- **Category:** diagnosability, token cost
+- **Symptom:** 2026-12-13: `build_work reservations` with `paths: ["docs/index.md"]` returned
+  the first 20 of 41 open tasks (mostly October `waiting` tasks with no claims or session)
+  and not `doc-chat-scrolling`, the task actually holding the file.
+- **Proposed fix:** filter by `paths`; per holder show label, session title, state (active,
+  draft only, orphaned), idle time and queued waiters. Hide claimless `waiting` tasks by
+  default.
+- **Acceptance:** broker test: two tasks, one holding the path; the filtered call returns
+  only the holder.
+- **Release lane:** broker.
+
+## 7. `status` without a task returns every owned task (28 KB)
+
+- **Status:** open
+- **Category:** token cost
+- **Symptom:** 2026-12-13: `build_work status` with no `task_id`, asked to find this session's
+  claims, returned 28,419 bytes covering the whole account's tasks and was cut (report r9).
+  Each task then had to be queried alone.
+- **Proposed fix:** default to the calling session's open tasks and any task holding claims,
+  compactly (label, state, claims, last job); the full list behind `limit`/`offset`.
+- **Acceptance:** default result under 4 KB on this host.
+- **Release lane:** broker.
 
 Back to the [improvement specs](README.md).

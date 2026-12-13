@@ -51,7 +51,7 @@ Keep each row short: a phrase per topic and a one-word status.
 | [file-edit-diff-echo](file-edit-diff-echo.md) | A multi-replacement `file_edit` echoes its whole diff (14 KB for 6 small edits), so the result is cut and the next digest can fall past the cut | token cost, workflow friction | open |
 | [bridge-client-prompts](bridge-client-prompts.md) | One system prompt per bridge client | feature | partly done |
 | [tool-failure-visibility](tool-failure-visibility.md) | Hidden native tool errors; `check=crate` for ability crates | diagnosability | open |
-| [reservation-awareness](reservation-awareness.md) | Claim awareness; adopted tasks keep claims; release friction | workflow friction | partly done |
+| [broker-reservation-awareness](broker-reservation-awareness.md) | Claim awareness; adopted tasks keep claims; release friction; note-driven release of unreachable owners' claims; dropped queued edits; reservations/status output | workflow friction | partly done |
 | [session-a3317c77-tool-friction](session-a3317c77-tool-friction.md) | Root regex search timeout; empty searches; README size; broker sync/notice gaps; file-tool `new` and sandbox guidance; file_edit result size; browser right-click/long-press; ui_test load errors and notice outcomes; browser-test scope guidance | workflow friction, token cost | open |
 | [web-asset-stamp-bump](web-asset-stamp-bump.md) | Bumping one `?v=` stamp fails; stamp must move everywhere at once | workflow friction | open |
 | [broker-queue-visibility](broker-queue-visibility.md) | Queued check names no gate; 97 KB `resources`; stale `docs/index.md` hold | diagnosability, token cost | open |

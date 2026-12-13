@@ -33,7 +33,7 @@ Found 2026-12-13 in session "Pinned Session Circle Rendering Bug" (task `shared-
 - **Proposed fix:** release a task's claims once its release is adopted and it is closed or orphaned. Alternatively, let `docs/index.md` row edits merge as non-conflicting line edits instead of taking a file claim.
 - **Acceptance:** after a task closes, another task can edit `docs/index.md` at once, and a test covers it.
 - **Release lane:** broker (Python test).
-- **Pitfalls:** never drop the live claims of a task that is still editing. Related: [reservation-awareness](reservation-awareness.md).
+- **Pitfalls:** never drop the live claims of a task that is still editing. Related: [broker-reservation-awareness](broker-reservation-awareness.md) item 4 (release driven by whether the owner can be reached).
 
 ## 4. `finish` returns `not_submitted` with no cause or next step
 

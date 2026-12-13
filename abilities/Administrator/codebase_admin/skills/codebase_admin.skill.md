@@ -61,7 +61,9 @@ the agent in time, and keep nothing in two places. Details: `docs/tool-policy.md
   `docs/capacity.md`; a change to any of those settings or limits updates it.
 - `docs/index.md` indexes every document with its status and last-updated.
   When a change edits any indexed doc, update that doc's row in `docs/index.md`
-  in the same patch (and the doc's footer points back at the index).
+  in the same patch (and the doc's footer points back at the index). Make shared-file edits
+  (`docs/index.md`, `docs/improvements/README.md`) the task's last step; if another task
+  holds one, release the rest and give that edit its own small task.
 - Always keep `docs/` current for back-end design and strategy. A change to how
   something works behind the UI (what fills a model call, limits and compaction,
   which model serves each kind of call, run limits, policies, storage, recovery,
