@@ -36,7 +36,8 @@ export function mountTranscriptWindow({scroller,inner,getProfile,render,paint,re
     if(index>=0){start=Math.max(0,index-c.above);end=Math.min(all.length,index+c.below+1);}
     else{end=all.length;start=Math.max(0,end-c.above);}
     draw(start,end);
-    return index>=0&&end<all.length?rowFor(all[index])||null:null;
+    // A saved place lands even near the end; otherwise the reopened chat follows the tail and the place is lost.
+    return index>=0?rowFor(all[index])||null:null;
   }
   /** Drops the messages past the window's size from the bottom of the drawn rows, after rows were added at the top. */
   function trimBelow(c){const to=start+c.above+c.below+2*c.step;if(end>to){drop(to,end);end=to;paint();}}

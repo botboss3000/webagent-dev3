@@ -26,6 +26,10 @@ test('restores the saved position with rows above and below',()=>{
   const f=fixture({},new Map([['webagent.chat.position.s','10']]));const row=f.api.open('s',history(20));
   assert.deepEqual(f.seqs(),[7,8,9,10,11,12]);assert.equal(row.dataset.seq,'10');
 });
+test('a saved position near the end still lands instead of opening at the tail',()=>{
+  const f=fixture({},new Map([['webagent.chat.position.s','18']]));const row=f.api.open('s',history(20));
+  assert.deepEqual(f.seqs().slice(-1),[20]);assert.equal(row?.dataset.seq,'18');
+});
 test('remember_position false ignores a saved position',()=>{
   const f=fixture({remember_position:false},new Map([['webagent.chat.position.s','10']]));assert.equal(f.api.open('s',history(20)),null);assert.deepEqual(f.seqs(),[18,19,20]);
 });

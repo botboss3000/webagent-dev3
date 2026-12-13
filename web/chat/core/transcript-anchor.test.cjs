@@ -149,6 +149,17 @@ test('a user message this composer did not just send lands at once without the f
   assert.equal(f.scroller.scrollTop,1000);
 });
 
+test('a user message lands on its own row, and the same message delivered again or an undrawn one does not move the view',()=>{
+  const f=fixture({send_animation:{enabled:false}});
+  f.api.published({role:'user',id:'0'});f.flushFrames();
+  assert.equal(f.scroller.scrollTop,500);
+  f.move(1200,false);f.advance(3000);
+  f.api.published({role:'user',id:'0'});f.flushFrames();
+  assert.equal(f.scroller.scrollTop,1200);
+  f.api.published({role:'user',id:'missing'});f.flushFrames();
+  assert.equal(f.scroller.scrollTop,1200);
+});
+
 test('reader input during the flight stops it where the reader left the view',()=>{
   const f=fixture({send_animation:{duration_ms:100,max_glide_px:10000}});
   f.api.armSend();f.api.published({role:'user'});

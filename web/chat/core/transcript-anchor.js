@@ -195,12 +195,21 @@ export function mountTranscriptAnchor({scroller,inner,header,composer,layer,getP
   // Polling rechecks focused landings; land honors an active run or the original focus deadline.
   // Until when a user row that arrives counts as the one this composer just sent.
   let armedUntil=0;
+  // The id of the user message last landed on, so the same message delivered again does not land twice.
+  let lastPublished=null;
   const tick=setInterval(()=>{if(focusedId)land();},300);
   return {reset,focus,changed,intent,release,
     /** Marks that this composer just sent a message, so the next user row to arrive flies in (within 15 s). */
     armSend(){armedUntil=performance.now()+15000;},
-    /** Treats a published user row as a new focus target; only a row this composer just sent animates, any other lands instantly. */
-    published(item){if(item.role==='user'){const animate=performance.now()<armedUntil;armedUntil=0;focus(undefined,animate);}else changed();},
+    /** Lands on the user row that just arrived (only one this composer just sent animates); a repeat delivery or a row not drawn leaves the view where it is. */
+    published(item){
+      if(item.role!=='user'){changed();return;}
+      if(item.id&&item.id===lastPublished){changed();return;}
+      const row=item.id?users().find(candidate=>candidate.dataset.publicId===item.id):users().at(-1);
+      if(!row){changed();return;}
+      lastPublished=item.id;
+      const animate=performance.now()<armedUntil;armedUntil=0;focus(row,animate);
+    },
     /** Tracks active run statuses and extends the current focus deadline while work is underway. */
     updateRuns(items){active=items.some(run=>['queued','running','waiting_approval','waiting_gate'].includes(run.status));if(active&&focusedId)deadline=performance.now()+setting('focus_hold_ms',6000);},
     /** Resets state and disconnects listeners, observers, timers, and queued animation frames. */

@@ -115,7 +115,15 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     const name = (node) => node ? node.tagName?.toLowerCase() + (node.id ? '#' + node.id : '') + [...(node.classList || [])].map(c => '.' + c).join('') : 'none';
     const caller = () => new Error().stack.split('\n').slice(2, 6).map(line => line.trim()).join(' < ');
     let last = host.scrollTop;
-    host.addEventListener('scroll', () => { console.log('[focus-debug] scroll', last, '→', host.scrollTop, caller()); last = host.scrollTop; }, { passive: true });
+    host.addEventListener('scroll', () => { console.log('[focus-debug] scroll', last, '→', host.scrollTop); last = host.scrollTop; }, { passive: true });
+    // Scroll events arrive after the move, so the code that moved the view is logged where it writes the position.
+    const top = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    Object.defineProperty(host, 'scrollTop', { configurable: true, get() { return top.get.call(this); },
+      set(value) { console.log('[focus-debug] set scrollTop', top.get.call(this), '→', value, caller()); top.set.call(this, value); } });
+    const scrollTo = host.scrollTo.bind(host);
+    host.scrollTo = (...args) => { console.log('[focus-debug] scrollTo', JSON.stringify(args[0]), caller()); scrollTo(...args); };
+    const intoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (...args) { if (list.contains(this)) console.log('[focus-debug] scrollIntoView', name(this), this.dataset?.publicId || '', caller()); return intoView.apply(this, args); };
     document.addEventListener('focusout', (event) => console.log('[focus-debug] blur', name(event.target), 'to', name(event.relatedTarget), 'connected', event.target.isConnected, caller()), true);
     new MutationObserver((records) => {
       for (const record of records) for (const node of record.removedNodes) {
