@@ -29,7 +29,7 @@ into code yet (all root causes are assumed).
 
 ## 3. browser_read script: `text` taken for the script body (report r5)
 
-- **Status:** open
+- **Status:** closed, agent error: the call put a JS body in `text` instead of `steps`, and the refusal named the steps requirement; nothing to build
 - **Category:** guidance gap
 - **Symptom:** `browser_read` `action: "script"` with a JS body in `text` refused: "a script needs 1 to 20 steps".
 - **Proposed fix:** the refusal shows the `steps` shape and lists the step actions; the skill gives one example.
@@ -37,7 +37,7 @@ into code yet (all root causes are assumed).
 
 ## 4. Many one-call round trips (report r4)
 
-- **Status:** open
+- **Status:** closed, agent error: base guidance already says to batch independent calls; nothing to build
 - **Category:** token cost
 - **Symptom:** 15+ tool calls, largely read → click → screenshot round trips in the browser.
 - **Proposed fix:** document batching read+input+screenshot in one `browser_input` `steps` call (if supported) in the skill, or support it.
@@ -45,7 +45,7 @@ into code yet (all root causes are assumed).
 
 ## 5. build_work finish exposes fields it refuses (report r6)
 
-- **Status:** open
+- **Status:** closed, agent error: the refusal named the accepted fields; nothing to build
 - **Category:** guidance gap
 - **Symptom:** `finish` with `summary` and `acceptance` refused: "finish takes broker_id and expected_inputs_sha256 ... and nothing else". The schema offers both fields.
 - **Proposed fix:** the build_work skill shows the exact two-field finish call; `acceptance` docs say which action takes it.
@@ -73,7 +73,7 @@ into code yet (all root causes are assumed).
 
 ## 11. file_write result over the preview hides the new digest (reports r11, r12)
 
-- **Status:** open
+- **Status:** done (job 7819eea6): echoed diff cut at 4000 characters, see release-friction item 15
 - **Category:** token cost
 - **Symptom:** a whole-file `file_write` result (with its diff) exceeded the tool-result preview, so `workspace_inputs_sha256` was cut off and the next edit needed a `build_work status` call to get it.
 - **Fix:** put `workspace_inputs_sha256` first in the write result and bound the diff.
@@ -90,7 +90,7 @@ into code yet (all root causes are assumed).
 
 ## 13. Partly applied release: blocker and reconcile choices unclear (reports r14, r15)
 
-- **Status:** open
+- **Status:** done (job 7f7fac37): `_unresolved_release_error` in `build-service/host.py` names the job and the reconcile choices that can work
 - **Category:** workflow friction
 - **Symptom:** release `8dd7d859` ended uncertain (checkout changed during promotion); the next release `dd52c8b3` built fully and failed at publish with "Reconcile uncertain publication first", naming no job. `reconcile` `mark_not_installed` was then refused ("release assets are active; adopt it instead"); `adopt` worked but left `checkout_promotion: conflicted`, and the closed task kept its claims until abandoned.
 - **Fix:** name the blocking job and the working `reconcile` call in the publish refusal; offer only the choices that can work; check reconcile before the slow build, not after.
@@ -98,7 +98,7 @@ into code yet (all root causes are assumed).
 
 ## 14. Draft file_search refuses regex (report r16)
 
-- **Status:** open
+- **Status:** done (job 65d3d4a6), see release-friction item 13
 - **Category:** guidance gap
 - **Symptom:** `file_search` with `broker_id` and `regex: true` refused: "A private-draft file_search accepts limit, path, query". Published search takes regex and treats `|` as alternation.
 - **Fix:** accept regex in draft search, or state the limit in the file_search skill.
@@ -106,7 +106,7 @@ into code yet (all root causes are assumed).
 
 ## 15. Queued patch refusal needs a reread (report r17)
 
-- **Status:** open
+- **Status:** done (job 7f7fac37): `queued_patch_fit` says when the refreshed file already contains the change
 - **Category:** token cost
 - **Symptom:** a queued `file_edit` was refused twice after the task was refreshed to new source ("changed upstream in or next to the patched lines"); the refreshed file already held the change, found only by rereading it.
 - **Fix:** say in the refusal when the refreshed file already contains the patch's new text.
@@ -114,7 +114,7 @@ into code yet (all root causes are assumed).
 
 ## 16. An abandoned task's preserved draft cannot be read (report r23)
 
-- **Status:** open
+- **Status:** done (job 7f7fac37): `broker_arguments` refuses only writes and begin on a closed task; no dedicated test
 - **Category:** workflow friction
 - **Symptom:** `abandon` of `friction-docs-redo` returned `draft_preserved: true`, but `file_read` with that `broker_id` was refused "Broker work is closed; use broker_id=new for separate work", so lost spec text had to be searched for in compacted history.
 - **Fix:** allow read-only `file_read`/`file_search` on a closed or abandoned task's preserved draft.

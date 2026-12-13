@@ -7,7 +7,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 1. Reconcile refused while the queue is busy names no job (report r18)
 
-- **Status:** open
+- **Status:** done (install 9ad73195, job 6f5fe6a0): `_queue_busy_error` in `build-service/host.py` names the running job and `build_work action=wait`; an unknown job says "Unknown broker job"
 - **Category:** workflow friction
 - **Symptom:** `reconcile` `adopt` for `140025c6` refused "release queue must be idle" without naming the running job; `build_work status` (28 KB, cut by the preview) and `maintenance status` (`busy: true`, `task_id: null`) did not name it either. A later retry worked.
 - **Fix:** name the running job in the refusal and offer a `wait` that wakes when the queue is idle.
@@ -15,7 +15,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 2. Repeat guard holds finish after a reopen (report r19)
 
-- **Status:** open
+- **Status:** done (job 81f0659c): a completed `reopen` clears that task's records in `crates/modules/engine/src/tools/retry_guard.rs` (`broker_task`)
 - **Category:** workflow friction
 - **Symptom:** `finish` on closed task `search-fits-preview-budget` returned only the old failure; after `reopen`, the identical `finish` was held as `possible_duplicate` and needed `_repeat_of`.
 - **Fix:** key the repeat guard for `build_work finish` on the task's revision/epoch, so a reopen makes the next finish a new call.
@@ -23,7 +23,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 3. New draft starts from source that lags the running release (report r20)
 
-- **Status:** open
+- **Status:** done, no new build: every task starts from the deployed release (`rebuild_checkout` docstring, `build-service/host.py`), from the Step 2 sync fix
 - **Category:** workflow friction, data-loss risk
 - **Symptom:** after adopted release `140025c6` (checkout promotion conflicted), a new draft held the old 63-line spec, so `file_edit` matched 0 times; releasing an edit to that file would have overwritten deployed items 12-15.
 - **Fix:** start new drafts from the deployed release when the checkout promotion conflicted, or warn in `begin` and in the zero-match refusal which files differ from the running release.
@@ -64,7 +64,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 8. file_read pages huge files to reach one function (report r21)
 
-- **Status:** open
+- **Status:** done, no build: `file_search` already returns each match's enclosing block with its line range, which `file_read` then reads exactly
 - **Category:** token cost
 - **Symptom:** reading the `synchronize` branch of `build-service/host.py` (over 8000 lines) took three or more `file_read` pages.
 - **Fix:** let `file_read` take a symbol or `outline` entry and return that block, or point `file_search` matches at the enclosing block's line range.
@@ -72,7 +72,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 9. python_test failure notice quotes an old failure, not the new one (report r25)
 
-- **Status:** open
+- **Status:** done (install 1811273d, job 2dadb2c4): `python_failure_report` in `build-service/host.py`
 - **Category:** diagnosability, token cost
 - **Symptom:** check jobs `9066f189` and `b9ca2aaf` (task `phases-show-job-outcome`) each had one new failure (`test_status_is_compact_and_detail_pages_long_lists`). The notice and the job `reason` quoted the first traceback in the log instead: an unrelated `release mount input unavailable` error, then `test_queue_preflight_authority_and_started_build_reasons`, both listed under `failing_on_published_too`. `detail: "tests"` returned 0 entries, and `test_filter` is refused for `python_test` ("Test filters apply only to test checks"). Finding the real error took a full `status` read (job log), and one wrong guessed fix was released into the draft and later reverted.
 - **Fix:** build the `reason`/`failure_line` for `python_test` from the traceback blocks of `python_test_result.new_failures` only (match the `ERROR:`/`FAIL: <name>` header), and put pre-existing failures after them; optionally let `python_tests` take a `module.Class.test` id to run one test.
@@ -81,7 +81,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 10. python_test hides errors of tests that also fail on published source
 
-- **Status:** open
+- **Status:** done (job 2dadb2c4, with item 9)
 - **Category:** diagnosability
 - **Symptom:** task `admin-build-stale-tests`: three tests failing on published source were listed under `failing_on_published_too` with no traceback. Seeing their errors took temporary renames (`_probe`) and a wrapper test (checks 11d52ca0, a9f4122e, c4fe9af7), each removed before release.
 - **Fix:** include a short traceback tail (exception type, message, last frames) for every failing test, pre-existing ones after new ones.
@@ -89,7 +89,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 11. Binary assertion output fills the 3 KB job log
 
-- **Status:** open
+- **Status:** done (job 2dadb2c4): `readable_log` collapses binary runs
 - **Category:** diagnosability
 - **Symptom:** check 11d52ca0's log (3245 bytes) was almost all `\x00` bytes from one assertion printing a tar blob, so neither failure's error was visible.
 - **Fix:** collapse runs of repeated or non-printable bytes in test output before the log cap (e.g. `\x00 x 4096`), and cap each test's block so one test cannot use the whole log.
@@ -97,7 +97,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 12. Preflight reply buries tree_hash under a 58-file base_behind list (report r27)
 
-- **Status:** open
+- **Status:** done (job 2dadb2c4): base_behind lists at most 10 files and 5 releases with `releases_total`; replies dropped from about 67 KB to 4 KB
 - **Category:** token cost
 - **Symptom:** preflight for `rebuild-stale-image-checkpoint` returned 66 KB; `tree_hash` (needed for `host_admin broker_install`) was at the very end and had to be paged back. `_base_behind_report` (`build-service/host.py` ~L4968) flagged 58 files as `referenced_by_task_edit` because `host.py` names nearly every path in the app.
 - **Fix:** put `tree_hash` and `release_plan` first; cap `base_behind.files`/`releases` to a few entries with totals and a `detail` page; skip the name-stem match for build-service source.
@@ -105,7 +105,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 13. Draft file_search refuses regex without saying why (report r26)
 
-- **Status:** open
+- **Status:** done (job 65d3d4a6): null options count as absent and the refusal names the bad option (`search()` in `crates/modules/worker/src/files/mod.rs`); null options as the cause is unconfirmed
 - **Category:** workflow friction
 - **Symptom:** `file_search` with `broker_id` and `regex: true` returned only "invalid search options".
 - **Fix:** name the cause (regex is not supported for broker draft search) and the working next call (a literal query, or the same regex without `broker_id` on published source), or support regex in draft search.
@@ -113,7 +113,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 14. task_list_write refusal hides a missing section id (report r28)
 
-- **Status:** open
+- **Status:** done, no build: `crates/modules/chat/src/task_list.rs` already says "A new section needs a title; to change an existing section, give its id"
 - **Category:** workflow friction
 - **Symptom:** a `task_list_write` with `steps` and `docs` but no `section.id` was refused with only "A new section needs a title"; the real cause was the missing `section: {"id": "s5"}`.
 - **Fix:** when steps carry ids or docs are given without `section.id`, say "steps and docs need section.id (for example s5), or a title for a new section".
@@ -121,7 +121,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 15. file_edit result over the preview hides the new inputs digest (report r29)
 
-- **Status:** open
+- **Status:** done (install d8bcee94, job 7819eea6): `unified_files` cuts the echoed diff at 4000 characters
 - **Category:** token cost, workflow friction
 - **Symptom:** a five-pair `edits` call on `build-service/host.py` (task `sync-question-only-when-affected`) returned 8629 bytes; the preview cut it inside the echoed diff, so `workspace_inputs_sha256`, needed for the next write, had to be paged back with `recall_compacted`.
 - **Fix:** put `status`, `workspace_inputs_sha256` and `paths` first in the file_edit/file_write result, and cap the echoed diff (hunk headers plus counts past the cap).
@@ -129,7 +129,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 16. "Reconcile uncertain publication first" names no publication or next call (report r24, session 5f244dd1)
 
-- **Status:** open
+- **Status:** done (install b6a5fc8b, job 7f7fac37): `_unresolved_release_error` names the job and the reconcile choices that can work
 - **Category:** workflow friction, diagnosability
 - **Symptom:** release job `43d9d0c1` (task `clearer-ui-test-and-task-refusals`, inputs `ed4c2c93…`) failed in phase `preparing_plugins` with only "Reconcile uncertain publication first". Neither the notice nor `build_work status` said which release is uncertain, who owns it, or which call reconciles it; the notice's generic next step (fix failing tests, rerun) did not apply.
 - **Where:** `build-service/ui_publication.py` `_admit` (near lines 156 and 221) raises it when `Broker._has_unresolved_release(job_id)` (`host.py` near line 5211) is true; `_unresolved_releases` already returns the list.
