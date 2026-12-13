@@ -842,6 +842,24 @@ fn search_stays_inside_the_context_preview_and_says_it_is_incomplete() {
 }
 
 #[test]
+fn search_treats_null_options_as_absent_and_names_a_wrong_one() {
+    let fixture = fixture();
+    std::fs::create_dir_all(&fixture.workspace).expect("workspace");
+    std::fs::write(fixture.workspace.join("a.txt"), "needle\n").expect("file");
+    let path = fixture.workspace.to_string_lossy().to_string();
+    let found = fixture.call(
+        "file_search",
+        json!({"path":path,"query":"needle","regex":null,"file_glob":null,"find":null}),
+    );
+    assert!(found.to_string().contains("a.txt"), "{found}");
+    let refused = fixture.call(
+        "file_search",
+        json!({"path":path,"query":"needle","regex":"yes"}),
+    );
+    assert!(refused.to_string().contains("invalid search options: regex"), "{refused}");
+}
+
+#[test]
 fn cut_short_search_names_the_rest_and_the_next_call() {
     let fixture = fixture();
     for folder in ["a", "b", "c"] {

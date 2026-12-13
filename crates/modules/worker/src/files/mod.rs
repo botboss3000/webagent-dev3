@@ -2036,12 +2036,13 @@ fn search(
     sent: Option<&Value>,
     scan_limited: &mut bool,
 ) -> Outcome<Written> {
+    // A null option counts as absent, so callers that forward unset fields are not refused.
     let text = |key: &str| match args.get(key) {
-        None => Some(""),
+        None | Some(Value::Null) => Some(""),
         Some(value) => value.as_str().filter(|text| text.chars().count() <= 200),
     };
     let flag = |key: &str| match args.get(key) {
-        None => Some(false),
+        None | Some(Value::Null) => Some(false),
         Some(value) => value.as_bool(),
     };
     let (
@@ -2060,7 +2061,19 @@ fn search(
         flag("find"),
     )
     else {
-        return Err(rejected("invalid search options"));
+        let bad = ["query", "file_glob"]
+            .into_iter()
+            .filter(|key| text(key).is_none())
+            .chain(
+                ["regex", "comments_only", "names_only", "find"]
+                    .into_iter()
+                    .filter(|key| flag(key).is_none()),
+            )
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(rejected(&format!(
+            "invalid search options: {bad} (text up to 200 characters; flags true or false)"
+        )));
     };
     // Agents write `a|b` meaning alternation and forget `regex`; a literal pipe search is rare.
     let regex = regex || query.contains('|');
