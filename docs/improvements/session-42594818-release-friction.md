@@ -55,7 +55,7 @@ conflicted); editing it here would have overwritten the deployed items.
 
 ## 7. Synchronize can never restore checkout drift below a live-file pattern
 
-- **Status:** done (job `a447de4a`, broker install `9c1ba572`): adopt and reconcile copy every non-conflicting file to the checkout and return `unpromoted_paths` for a manual merge; both `synchronize` replies say it copies nothing and name the next step. `synchronize` itself still copies nothing, by design.
+- **Status:** done (job `a447de4a`, broker install `9c1ba572`): adopt and reconcile copy every non-conflicting file to the checkout and return `unpromoted_paths` for a manual merge; both `synchronize` replies say it copies nothing and name the next step. Follow-up (task `sync-question-only-when-affected`): a release now pauses only when drift touches files it changes (`affected`); `synchronize` copies deployed files missing from the checkout back (`_synchronize_checkout`) and returns the rest as `left_for_merge`, then proceeds when no affected drift remains.
 - **Category:** workflow friction
 - **Symptom:** `docs/improvements/archive/README.md` existed only in the deployed release (jobs `140025c6`, `3b471c10` ended uncertain at `promoting_checkout`). Every later release paused for a sync decision; `synchronize` always returned `needs_synchronization`, and the file is not a live file (`live-files.json` covers `docs/*.md`, `docs/*/*.md`, not `docs/*/*/*.md`), so it could not be written in place. A footer edit to it ended with a promotion conflict because the checkout lacked the file. Fixed only by deleting the file (job `27a0da0d`). Reconciling also dropped unpromoted spec items (tool-friction 7-15, release-friction 7-8), which had to be restored by hand.
 - **Code:** `build-service/host.py` ~L8621-8625 (`synchronize` returns `needs_synchronization` without copying); `rebuild_checkout` (~L6045-6145) releases the checkout over the deployed release and would delete the file instead.
@@ -118,6 +118,14 @@ conflicted); editing it here would have overwritten the deployed items.
 - **Symptom:** a `task_list_write` with `steps` and `docs` but no `section.id` was refused with only "A new section needs a title"; the real cause was the missing `section: {"id": "s5"}`.
 - **Fix:** when steps carry ids or docs are given without `section.id`, say "steps and docs need section.id (for example s5), or a title for a new section".
 - **Release lane:** Rust (task_progress module) + test.
+
+## 15. file_edit result over the preview hides the new inputs digest (report r29)
+
+- **Status:** open
+- **Category:** token cost, workflow friction
+- **Symptom:** a five-pair `edits` call on `build-service/host.py` (task `sync-question-only-when-affected`) returned 8629 bytes; the preview cut it inside the echoed diff, so `workspace_inputs_sha256`, needed for the next write, had to be paged back with `recall_compacted`.
+- **Fix:** put `status`, `workspace_inputs_sha256` and `paths` first in the file_edit/file_write result, and cap the echoed diff (hunk headers plus counts past the cap).
+- **Release lane:** Rust (worker files / broker result shaping) + test.
 
 ---
 Index: [docs/index.md](../index.md)
