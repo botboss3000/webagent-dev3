@@ -1726,7 +1726,8 @@ def ui_check_summary(result):
     if result.get("partial"):status="PARTIAL run, not a full gate: "+status
     log=status+": "+", ".join(result["executed_tests"])+("; reused: "+", ".join(result["reused_tests"])if result["reused_tests"]else"")
     if result.get("test_names"):log+="; only tests named: "+" | ".join(result["test_names"])
-    if result.get("skipped_tests"):log+="; skipped fixtures: "+", ".join(result["skipped_tests"])
+    # A count, not the list: notices keep only the log's end, and a long skipped list hid the tests that ran.
+    if result.get("skipped_tests"):log+="; skipped "+str(len(result["skipped_tests"]))+" other fixtures"
     for w in result.get("waived",()):log+="; waived "+w["test"]+"::"+w["name"]+" ("+w["outcome"]+"): "+w["reason"]
     return log
 

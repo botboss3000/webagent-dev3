@@ -95,7 +95,9 @@ class SurfaceTests(unittest.TestCase):
         self.assertIn("waived " + A + "::" + SWIPE + " (failed)", host.ui_check_summary(waived))
         partial = {"status": "passed", "executed_tests": [A], "reused_tests": [], "partial": True, "skipped_tests": [B]}
         self.assertTrue(host.ui_check_summary(partial).startswith("PARTIAL run, not a full gate"))
-        self.assertIn("skipped fixtures: " + B, host.ui_check_summary(partial))
+        # Skipped fixtures are counted, not named, so the notice's tail still shows the tests that ran.
+        self.assertIn("skipped 1 other fixtures", host.ui_check_summary(partial))
+        self.assertNotIn(B, host.ui_check_summary(partial))
 
 
 if __name__ == "__main__":
