@@ -10,7 +10,7 @@ import { createBlock, fillBlock, isLive, setLiveRing, tickTimes } from '../sessi
 
 // The avatar ring and the two-line block come from the session list styles.
 const STYLES = ['row.css', 'session-list.css'].map((name) => `/web/chat/controls/session-dropdown/${name}`)
-  .concat('/web/chat/main-chat-avatar/main-chat-avatar.css');
+  .concat('/web/chat/session-avatar/session-avatar.css');
 
 export function create() {
   for (const href of STYLES) {

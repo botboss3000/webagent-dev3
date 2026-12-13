@@ -208,7 +208,7 @@ on the next open while a fresh one loads (`web/chat/session/shelf-pages.js`).
 | sessions/js/adapter.js::compareSessionsByPinnedOrder | Main Chat, pins, descending last_active_at, then stable ID tie-breaks. Archived-origin rows receive neither role nor pin priority. Inputs are not mutated. |
 | sessions/js/sessions-page.js::_applySort | Sorts a copy using the adapter for default recent order. Explicit column sorts retain Main Chat/pin priority, existing pinned sort_order and column handling within groups. |
 | sessions/js/sessions-page.js::_renderTitleCell | Chooses the wavy Main Chat class or existing pinned halo; retains escaped labels, avatar slots and family disclosure controls. |
-| chat/main-chat-avatar/main-chat-avatar.css | Imported by both dropdown and Sessions styles. The static SVG mask on .session-row-agent-main::after draws a wavy ring at inset -3px, using --warning with yellow fallback. No animation; pointer-events:none keeps actions unobstructed and the avatar slot unchanged. |
+| chat/session-avatar/session-avatar.css | The one stylesheet for session avatar rings, loaded by the session shelf (shelf.js), the chat header (session-title.js) and the Sessions page (@import in sessions.css). It also holds the pinned halo (.sess-title-agent-warning: round, orange box-shadow). The static SVG mask on .session-row-agent-main::after draws a wavy ring at inset -3px, using --warning with yellow fallback. No animation; pointer-events:none keeps actions unobstructed and the avatar slot unchanged. |
 
 Config: the dropdown's former avatar/ring visibility settings
 (`session-dropdown.json` -> `trigger.agent_icon`, `menu.agent_icons`) were retired

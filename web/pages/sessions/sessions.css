@@ -1,4 +1,4 @@
-@import url("/web/chat/main-chat-avatar/main-chat-avatar.css");
+@import url("/web/chat/session-avatar/session-avatar.css");
 @import url("/web/chat/controls/session-dropdown/row.css");
 /* ── Sessions Panel ──────────────────────────────────────────────── */
 /* ---- HARMONY: toolbar action styles (sessions-tb-btn, sessions-tb-archive,
@@ -559,11 +559,6 @@ body.light-mode .sessions-tb-btn { color: var(--fg-2); border-color: rgba(var(--
 .sess-title-agent-slot i {
   width: 18px !important;
   height: 18px !important;
-}
-.sess-title-agent-warning {
-  border-radius: 50%;
-  box-shadow: 0 0 0 1.25px var(--warning),
-              0 0 4px rgba(var(--warning-rgb), 0.55);
 }
 /* Parent-session avatars are the family disclosure control. Reset the button
    chrome so the icon keeps the shared title-row geometry. */

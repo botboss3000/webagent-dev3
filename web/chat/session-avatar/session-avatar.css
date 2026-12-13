@@ -1,5 +1,14 @@
-/* Canonical Main Chat uses a static wavy halo, independent of its title or pin flag.
-   Shared by the session dropdown (including its trigger) and Sessions table. */
+/* Session avatar rings: the one stylesheet for the rings drawn around a session's agent avatar.
+   Every place that draws a session avatar loads it itself (the session shelf, the chat header's
+   session title and the Sessions page), so a ring never depends on another page having loaded. */
+
+/* A pinned session's orange halo: a circle hugging the avatar's edge, inside the live ring. */
+.sess-title-agent-warning {
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.25px var(--warning), 0 0 4px rgba(var(--warning-rgb), 0.55);
+}
+
+/* Canonical Main Chat uses a static wavy halo, independent of its title or pin flag. */
 .session-row-agent-main { position:relative; box-shadow:none; overflow:visible; }
 .session-row-agent-main::after {
   content:""; position:absolute; inset:-3px; pointer-events:none;

@@ -25,7 +25,7 @@ import { createBlock, fillBlock, isLive, liveRingHTML, setFlagCatalog, tickTimes
 
 // The agent avatar and its Main Chat and live-run treatments come from the session list styles.
 const STYLES = ['row.css', 'session-list.css', 'menu.css'].map((name) => `/web/chat/controls/session-dropdown/${name}`)
-  .concat('/web/chat/main-chat-avatar/main-chat-avatar.css');
+  .concat('/web/chat/session-avatar/session-avatar.css');
 
 // Width of one swipe action button's slot, in CSS px.
 const ACTION_W = 72;

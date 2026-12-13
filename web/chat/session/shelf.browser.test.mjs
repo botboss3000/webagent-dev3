@@ -46,7 +46,7 @@ try {
       window.selected = null;
       window.allSessions = [
         { id: 's1', agent_id: 'shared_default', title: 'First session', last_active_at: 20, run_status: 'running' },
-        { id: 's2', agent_id: 'agent-b', title: 'Beta session', last_active_at: 10 },
+        { id: 's2', agent_id: 'agent-b', title: 'Beta session', last_active_at: 10, pinned: true },
       ];
       window.delay = 0;
       window.request = async (url, method = 'GET', body) => {
@@ -90,6 +90,14 @@ try {
     assert.equal(await firstAvatar.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(29, 78, 216)', 'the row uses the stored agent colour');
     assert.equal(await betaAvatar.innerText(), 'B');
     assert.equal(await betaAvatar.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(21, 128, 61)');
+    // A pinned row draws a round orange halo from the shelf's own styles: this page never loads
+    // the Sessions page stylesheet, which once held the only copy of the rule.
+    const pinnedIcon = page.locator('.chat-shelf-row[data-id="s2"] .session-row-agent-icon');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.chat-shelf-row[data-id="s2"] .session-row-agent-icon')).boxShadow !== 'none');
+    const pinnedStyle = await pinnedIcon.evaluate((el) => ({ shadow: getComputedStyle(el).boxShadow, radius: getComputedStyle(el).borderTopLeftRadius }));
+    assert.match(pinnedStyle.shadow, /1\.25px/, 'the pinned row draws its orange halo');
+    assert.equal(pinnedStyle.radius, '50%', 'the pinned halo is a circle, not a square');
+    assert.equal(await page.locator('.chat-shelf-row[data-id="s1"] .session-row-agent-icon').evaluate((el) => getComputedStyle(el).boxShadow), 'none', 'an unpinned row has no halo');
     // A running session's avatar carries the Chat options context ring spinner; an idle one does not.
     assert.equal(await page.locator('.chat-shelf-row[data-id="s1"] .session-live-ring').count(), 1, 'the running session shows the context ring spinner');
     assert.equal(await page.locator('.chat-shelf-row[data-id="s2"] .session-live-ring').count(), 0, 'an idle session shows no ring');

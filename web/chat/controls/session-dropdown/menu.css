@@ -196,13 +196,6 @@ body.light-mode .session-dropdown-menu::-webkit-scrollbar-thumb {
     .session-dropdown-loading-icon,
     .session-dropdown-loading-line { animation: none; }
 }
-/* Pinned sessions reuse the Sessions-page warning halo around their agent
-   avatar; no separate pin glyph occupies a column in the dropdown. */
-.session-row-agent-warning {
-    border-radius: 50%;
-    box-shadow: 0 0 0 1.25px var(--warning),
-                0 0 4px rgba(var(--warning-rgb), 0.55);
-}
 /* Status icon inside a dropdown row title — sits after the label text and
    stays visible even when the title text truncates (flex-shrink: 0). */
 #session-dropdown-menu .session-row-kebab + .session-row-delete {
