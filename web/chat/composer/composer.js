@@ -214,6 +214,14 @@ function applyField(surface, profile) {
   const input = profile?.controls?.input || {};
   field.dataset.fieldStyle = ['plain', 'filled', 'underline'].includes(input.field_style) ? input.field_style : 'plain';
   field.style.fontFamily = fontStack(input.font) || '';
+  // placeholder_tone { light, dark } (CSS colours): composer.css picks the pair by theme.
+  const tone = input.placeholder_tone && typeof input.placeholder_tone === 'object' ? input.placeholder_tone : {};
+  const valid = (value) => typeof value === 'string' && globalThis.CSS?.supports?.('color', value);
+  const light = valid(tone.light) ? tone.light : '', dark = valid(tone.dark) ? tone.dark : light;
+  field.style.setProperty('--composer-placeholder-light', light || dark);
+  field.style.setProperty('--composer-placeholder-dark', dark);
+  if (light || dark) field.dataset.placeholderTone = '';
+  else delete field.dataset.placeholderTone;
 }
 
 /* The line above the bar (divider.surface: border_width_px, border_style, border_tone), set in

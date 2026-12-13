@@ -257,3 +257,6 @@
   border-bottom: 1.5px solid currentColor;
   border-radius: 0;
 }
+/* controls.input.placeholder_tone: the placeholder colour per theme (composer.js applyField). */
+.composer-input[data-placeholder-tone]::placeholder { color: var(--composer-placeholder-dark); opacity: 1; }
+body.light-mode .composer-input[data-placeholder-tone]::placeholder { color: var(--composer-placeholder-light); }
