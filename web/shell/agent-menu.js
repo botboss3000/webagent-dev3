@@ -57,14 +57,41 @@ async function openInPanel(agentId) {
   }
 }
 
+let lifted = null;
+let follow = null;
+
+// On a phone, scroll an agent row near the top of the sidebar before a field takes the keyboard,
+// padding the sidebar's scroller so even the last row can rise; `drop()` undoes the padding.
+function lift(row) {
+  if (innerWidth > 800) return;
+  let scroller = row.parentElement;
+  while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+  if (!scroller) return;
+  if (!lifted) { lifted = { scroller, padding: scroller.style.paddingBottom }; scroller.style.paddingBottom = innerHeight + 'px'; }
+  scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 8;
+}
+
+function drop() {
+  if (follow) window.visualViewport?.removeEventListener('resize', follow);
+  follow = null;
+  if (!lifted) return;
+  lifted.scroller.style.paddingBottom = lifted.padding;
+  lifted = null;
+}
+
 function close() {
   open?.remove();
   open = null;
+  drop();
 }
 
+// Keep the menu inside the visible area, which shrinks above the phone keyboard.
 function place(menu, x, y) {
+  const view = window.visualViewport;
+  const top = view ? view.offsetTop : 0;
+  const bottom = top + (view ? view.height : innerHeight);
   menu.style.left = Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4)) + 'px';
-  menu.style.top = Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4)) + 'px';
+  menu.style.top = Math.max(top + 4, Math.min(y, bottom - menu.offsetHeight - 4)) + 'px';
 }
 
 function status(menu, text) {
@@ -110,6 +137,7 @@ function rename(row, agent, refresh) {
   input.maxLength = 120;
   link.hidden = true;
   link.after(input);
+  lift(row);
   input.focus();
   input.select();
   let done = false;
@@ -128,6 +156,7 @@ function rename(row, agent, refresh) {
     }
     input.remove();
     link.hidden = false;
+    drop();
     await refresh();
   };
   input.addEventListener('keydown', (event) => {
@@ -188,7 +217,15 @@ function show(row, x, y, { info, setPersonal, refresh }) {
     button.textContent = item.label;
     button.addEventListener('click', () => {
       if (item.action === 'rename') { close(); rename(row, agent, refresh); return; }
-      if (item.action === 'delete') { confirmDelete(menu, agent, () => act('delete')); place(menu, x, y); return; }
+      if (item.action === 'delete') {
+        // Lift the row first so the menu, placed just under it, stays above the keyboard.
+        lift(row);
+        confirmDelete(menu, agent, () => act('delete'));
+        follow = () => { if (open === menu) place(menu, x, row.getBoundingClientRect().bottom); };
+        follow();
+        window.visualViewport?.addEventListener('resize', follow);
+        return;
+      }
       void act(item.action);
     });
     menu.append(button);

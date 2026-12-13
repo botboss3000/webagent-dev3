@@ -267,6 +267,22 @@ test('a long press opens the agent menu on a phone', async () => {
   assert.equal(await row(page, 'gamma').evaluate((node) => getComputedStyle(node).userSelect), 'none');
   const menu = await page.locator('.nav-agent-menu').boundingBox();
   assert.ok(menu.x >= 0 && menu.x + menu.width <= 390, `menu inside the screen: ${menu.x}+${menu.width}`);
+
+  // Renaming lifts the row to the top of the sidebar's scroller, so the keyboard cannot cover it.
+  await page.keyboard.press('Escape');
+  const alpha = row(page, 'alpha').locator('.nav-label');
+  const at = await alpha.boundingBox();
+  await alpha.dispatchEvent('pointerdown', { pointerType: 'touch', clientX: at.x + 5, clientY: at.y + 5, bubbles: true });
+  await page.waitForSelector('.nav-agent-menu [data-action="rename"]');
+  await page.locator('.nav-agent-menu [data-action="rename"]').click();
+  await page.waitForSelector('.nav-agent-rename');
+  const gap = await page.evaluate(() => {
+    const field = document.querySelector('.nav-agent-rename').closest('.nav-agent-row');
+    let scroller = field.parentElement;
+    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    return field.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  });
+  assert.ok(gap >= 0 && gap <= 24, `renamed row near the top of the sidebar: ${gap}`);
   await context.close();
 });
 
