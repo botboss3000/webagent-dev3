@@ -65,9 +65,10 @@ const layoutOf = (profile, state) => (profile?.[state]?.rows ? state : 'primary'
 // rows are required; a stage without zones shows the bar alone, as before.
 const SIDES = ['left', 'right'];
 const BANDS = ['above', 'below'];
-// Below this width a side column's controls fold into the bar's last row (zone.fold: false keeps
-// the column), so a phone never squeezes the field between two columns.
-const FOLD_BELOW_PX = 480;
+// On a screen narrower than this (a phone) a side column's controls fold into the bar's last row
+// (zone.fold: false keeps the column), so the field is never squeezed between two columns. The
+// screen, not the composer: a desktop chat column's composer is often narrower than this too.
+const FOLD_BELOW_PX = 600;
 const idList = (value) => (Array.isArray(value) ? value.filter((id) => typeof id === 'string') : []);
 
 /* The stage's zones: per side its rows of ids, per band its rows of {controls, wrap, align}. */
@@ -288,8 +289,7 @@ function fillZone(box, name, zone, mounted, profile, used) {
 function placeControls(grid, profile, state, mounted) {
   const host = grid.closest('.composer-zones')?.parentElement;
   const zones = zonesOf(profile, state);
-  const width = host?.getBoundingClientRect().width || innerWidth;
-  const fold = width > 0 && width < FOLD_BELOW_PX;
+  const fold = innerWidth < FOLD_BELOW_PX;
   const final = planState(profile, state, mounted, zones, fold);
   grid.style.gridTemplateAreas = final.areas;
   grid.style.gridTemplateColumns = final.columns;
