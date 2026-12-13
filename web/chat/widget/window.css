@@ -54,3 +54,5 @@ body.light-mode .wa-launcher-main,:host([data-theme=light]) .wa-launcher-main{co
 /* A run finished while the chat was closed: a ring in the flag's colour and its note on top. */
 .wa-chat-launcher[data-flag]>.wa-launcher-main{outline:3px solid var(--wa-flag,#8caaff);outline-offset:3px}.wa-chat-launcher[data-flag=complete]{--wa-flag:#4ade80}.wa-chat-launcher[data-flag=needs_input],.wa-chat-launcher[data-flag=waiting]{--wa-flag:#facc15}.wa-chat-launcher[data-flag=unverified],.wa-chat-launcher[data-flag=incomplete]{--wa-flag:#fb923c}.wa-chat-launcher[data-flag=failed],.wa-chat-launcher[data-flag=error]{--wa-flag:#f87171}.wa-attention-bubble{border-color:var(--wa-flag,#8caaff)}
 @keyframes wa-bubble-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.wa-suggest-bubble{animation:none}}
+/* The chat card draws the look (window.js action look): the window only clips and casts the shadow. */
+.wa-chat-window[data-look=true]{border:0;background:transparent}

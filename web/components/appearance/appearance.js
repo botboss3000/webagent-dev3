@@ -250,6 +250,7 @@ function watchTheme() {
       const spec = painted.get(element);
       if (spec) applySurface(element, spec);
     }
+    for (const host of document.querySelectorAll('[data-frame-surround]')) announceLook(host);
   }).observe(body, { attributes: true, attributeFilter: ['class'] });
 }
 
@@ -322,6 +323,35 @@ export async function paintFrame(host, frame, agentStyles) {
   paintSurround(host, frame?.surround || {});
   const card = host.querySelector(':scope > .chat-surface');
   if (card) await paintSurface(card, frame?.surface || { style: 'plain' }, agentStyles);
+  announceLook(host);
+}
+
+/* A chat in a floating window (chat/widget/window.js, directly or through a website's loader):
+   the window takes the card's corners and outer shadows, so its clip matches the card and the
+   shadow falls outside the window instead of being cut off. Elsewhere nothing listens. */
+function announceLook(host) {
+  const card = host.querySelector(':scope > .chat-surface');
+  if (!card || !host.isConnected) return;
+  const style = getComputedStyle(card);
+  const outer = splitShadows(style.boxShadow).filter((part) => !/\binset\b/.test(part));
+  host.dispatchEvent(new CustomEvent('chat:window', {
+    bubbles: true,
+    detail: { action: 'look', radius: style.borderTopLeftRadius, shadow: outer.join(', ') },
+  }));
+}
+
+// Splits a computed box-shadow list at its top-level commas (colours hold commas too).
+function splitShadows(value) {
+  if (!value || value === 'none') return [];
+  const parts = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    if (value[i] === '(') depth += 1;
+    else if (value[i] === ')') depth -= 1;
+    else if (value[i] === ',' && depth === 0) { parts.push(value.slice(start, i).trim()); start = i + 1; }
+  }
+  parts.push(value.slice(start).trim());
+  return parts.filter(Boolean);
 }
 
 // Kept per mount so a theme flip repaints a { light, dark } surround with the card.

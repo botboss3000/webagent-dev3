@@ -13,7 +13,8 @@ export function clampGeometry(value,profile={},viewport={width:innerWidth,height
 /** Applies window.radius (px) and window.background (CSS colour) to the shell; invalid or unset values keep the stylesheet defaults. */
 export function applyWindowStyle(shell,profile={}){
  const cfg=profile.window||{},unset=cfg.radius===null||cfg.radius===undefined||cfg.radius==='',radius=Number(cfg.radius),background=typeof cfg.background==='string'?cfg.background.trim():'';
- shell.style.borderRadius=!unset&&Number.isFinite(radius)?Math.max(0,Math.min(64,radius))+'px':'';
+ // A chat card's own corners (action look) win over window.radius.
+ if(shell.dataset?.look!=='true')shell.style.borderRadius=!unset&&Number.isFinite(radius)?Math.max(0,Math.min(64,radius))+'px':'';
  const colour=background&&globalThis.CSS?.supports?.('color',background)?background:'';
  for(const token of ['--bg-1','--bg-elev'])colour?shell.style.setProperty(token,colour):shell.style.removeProperty(token);
 }
@@ -59,6 +60,9 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
  let moveStart=null;
  api.handle=(detail={})=>{const action=detail.action;
   if(action==='controls'){bar.hidden=detail.present===true;shell.dataset.headerControls=String(detail.present===true);fit();return}
+  // The chat card's corners and outer shadow (appearance.js announceLook): the window clips to the
+  // card's corners and casts its shadow; without a usable look the stylesheet defaults stay.
+  if(action==='look'){const radius=String(detail.radius||''),shadow=String(detail.shadow||''),ok=/^\d+(\.\d+)?px$/.test(radius);shell.dataset.look=String(ok);if(!ok){applyWindowStyle(shell,profile);shell.style.boxShadow='';return}shell.style.borderRadius=radius;shell.style.boxShadow=shadow&&globalThis.CSS?.supports?.('box-shadow',shadow)?shadow:'';return}
   if(action==='minimize')api.minimize();else if(action==='close')api.close();else if(action==='dock'&&!embedded)api.dock();
   else if(action==='move'&&profile.window?.movable!==false){
    if(detail.phase==='start')moveStart={...geometry};
