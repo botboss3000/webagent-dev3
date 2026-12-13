@@ -49,6 +49,7 @@ Keep each row short: a phrase per topic and a one-word status.
 | [session-4eb24b9d-tool-friction](session-4eb24b9d-tool-friction.md) | Bridge grep, digest races, broker refusals and closeout | workflow friction, bug | partly done |
 | [session-42594818-tool-friction](session-42594818-tool-friction.md) | file_search, browser refusals, build_work, README size | workflow friction, token cost | partly done |
 | [session-42594818-release-friction](session-42594818-release-friction.md) | Release notices, stage list, synchronize, large-file reads | workflow friction, diagnosability | open |
+| [file-edit-diff-echo](file-edit-diff-echo.md) | A multi-replacement `file_edit` echoes its whole diff (14 KB for 6 small edits), so the result is cut and the next digest can fall past the cut | token cost, workflow friction | open |
 | [bridge-client-prompts](bridge-client-prompts.md) | One system prompt per bridge client | feature | partly done |
 | [tool-failure-visibility](tool-failure-visibility.md) | Hidden native tool errors; `check=crate` for ability crates | diagnosability | open |
 | [reservation-awareness](reservation-awareness.md) | Claim awareness; adopted tasks keep claims; release friction | workflow friction | partly done |
