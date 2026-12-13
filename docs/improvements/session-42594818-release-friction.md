@@ -111,5 +111,13 @@ conflicted); editing it here would have overwritten the deployed items.
 - **Fix:** name the cause (regex is not supported for broker draft search) and the working next call (a literal query, or the same regex without `broker_id` on published source), or support regex in draft search.
 - **Release lane:** Rust (worker files) + test.
 
+## 14. task_list_write refusal hides a missing section id (report r28)
+
+- **Status:** open
+- **Category:** workflow friction
+- **Symptom:** a `task_list_write` with `steps` and `docs` but no `section.id` was refused with only "A new section needs a title"; the real cause was the missing `section: {"id": "s5"}`.
+- **Fix:** when steps carry ids or docs are given without `section.id`, say "steps and docs need section.id (for example s5), or a title for a new section".
+- **Release lane:** Rust (task_progress module) + test.
+
 ---
 Index: [docs/index.md](../index.md)
