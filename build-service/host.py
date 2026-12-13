@@ -5150,9 +5150,10 @@ class Broker:
         # Recheck at admission and before the first external effect.
         report = self._sync_report(live, candidate, changed, base=self._task_base(job))
         job["synchronization"] = report
-        if report["total"] and job.get("sync_ack_digest") != report["digest"]:
+        # Drift in files this release does not change never pauses it; the report still lists it.
+        if report["affected"] and job.get("sync_ack_digest") != report["digest"]:
             job.update(status="needs_decision", phase="checking_checkout",
-                       reason="Checkout differs from the deployed release; choose synchronize, proceed or cancel")
+                       reason="Checkout differs from the deployed release in files this release changes; choose synchronize, proceed or cancel")
             self._save(job)
             return False
         return True
@@ -6406,6 +6407,27 @@ class Broker:
         except ValueError:
             return sorted(changed)
         return skipped
+
+    def _synchronize_checkout(self, live, candidate, changed, base=None):
+        """Copy deployed files the checkout is missing back into it; return the drifted files left for a manual merge."""
+        rows, offset = [], 0
+        while offset is not None:
+            page = self._sync_report(live, candidate, changed, offset, base)
+            rows += page["files"]
+            offset = page["next_offset"]
+        missing = ["v3/" + row["path"] for row in rows if row["kind"] == "missing"]
+        skipped = []
+        if missing:
+            # A file written in the checkout since the snapshot is skipped, never overwritten.
+            self.runner.promote_checkout(self.runner.snapshot(), live, missing, skipped=skipped)
+        return sorted({row["path"] for row in rows if row["kind"] != "missing"}
+                      | {name.removeprefix("v3/") for name in skipped})
+
+    def _sync_left_reply(self, task_id, report, left):
+        return {"task_id": task_id, "status": "needs_synchronization", "synchronization": report, "left_for_merge": left[:40],
+                "next": ("synchronize copied deployed files missing from the checkout; files this release changes still differ "
+                         "(see left_for_merge): merge them into this task's draft and finish again, or finish again with "
+                         "sync_decision proceed and this report's digest as expected_sync_digest to release over them")}
 
     def _adopt_verified_release(self, job):
         """Promote the exact source of a release that is already serving, or adopt it as the queue base."""
@@ -8641,12 +8663,12 @@ class Broker:
                         return {"task_id": task_id, "status": "needs_decision", "reason": "Synchronization decision is stale", "synchronization": report}
                     decision = args.get("sync_decision")
                     if decision == "synchronize":
-                        # The drift is committed source that should ship: it is not this
-                        # task's candidate, so resolving the checkout comes first. Say so
-                        # instead of sealing a release that could never be accepted.
-                        return {"task_id": task_id, "status": "needs_synchronization", "synchronization": report,
-                                "next": ("synchronize copies nothing: merge the drifted files into this task's draft and "
-                                         "finish again, or finish with sync_decision proceed to release over the drift")}
+                        # Copy deployed files the checkout lacks; ask again only if files this release changes still differ.
+                        left = self._synchronize_checkout(live, candidate, changed, self._task_base(job))
+                        report = self._sync_report(live, candidate, changed, base=self._task_base(job))
+                        if report["affected"]:
+                            return self._sync_left_reply(task_id, report, left)
+                        decision = "proceed"
                     if decision == "cancel":
                         job.update(status="cancelled", phase="finished", reason="Cancelled before deployment", finished_at=time.time())
                     elif decision == "proceed":
@@ -8986,7 +9008,8 @@ class Broker:
                     decision = args.get("sync_decision")
                     if decision is not None and decision not in ("synchronize", "proceed", "cancel"):
                         raise ValueError("Choose synchronize, proceed or cancel")
-                    if report["total"] or decision is not None:
+                    # Only drift in files this release changes needs a decision.
+                    if report["affected"] or decision is not None:
                         if args.get("expected_sync_digest") != report["digest"]:
                             return {"task_id": task_id, "status": "needs_decision", "reason": "Fresh synchronization decision required", "synchronization": report,
                                     "next": "Send finish again with sync_decision (synchronize, proceed or cancel) and expected_sync_digest from this report; decide answers only a paused job."}
@@ -8997,9 +9020,13 @@ class Broker:
                         if decision is None:
                             return {"task_id": task_id, "status": "needs_decision", "synchronization": report, "next": "Send finish again with sync_decision (synchronize, proceed or cancel) and expected_sync_digest from this report; decide answers only a paused job."}
                         if decision == "synchronize":
-                            return {"task_id": task_id, "status": "needs_synchronization", "synchronization": report,
-                                    "next": ("synchronize copies nothing: merge the drifted files into this task's draft and "
-                                             "finish again, or finish with sync_decision proceed to release over the drift")}
+                            left = self._synchronize_checkout(live, candidate, current_changed, base_blob)
+                            report = self._sync_report(live, candidate, current_changed, base=base_blob)
+                            item["synchronization"] = report
+                            self._save_work()
+                            if report["affected"]:
+                                return self._sync_left_reply(task_id, report, left)
+                            decision = "proceed"
                     package_cap=executor_module.package_cap(args.get("package_memory_cap"))
                     if package_cap is not None and (trusted.get("local_caller")is not True or not self.resources.enabled):raise PermissionError("Enforced package cap requires local operator")
                     cap=executor_module.compiler_cap(args.get("compiler_memory_cap"),CONFIG.get("scheduler",{}))

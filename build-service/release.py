@@ -1035,7 +1035,7 @@ def checkout_drift(live_blob, checkout_blob, candidate_blob, changed, validate, 
         "files": rows[offset:offset+40], "offset": offset,
         "next_offset": offset+40 if len(rows)>offset+40 else None,
         "choices": ["synchronize", "proceed", "cancel"] if rows else [],
-        "guidance": "Synchronize the listed source first, proceed using the frozen deployed release without overwriting conflicts, or cancel. Proceed preserves deployed changes but does not repair checkout drift." if rows else "Checkout source matches the deployed release."}
+        "guidance": "Only drift in files this release changes (affected_by_build) needs a decision; other drift is listed and the release goes on. Synchronize copies deployed files missing from the checkout back and lists the rest for a manual merge; proceed releases without overwriting conflicts but does not repair drift; cancel stops." if rows else "Checkout source matches the deployed release."}
 
 
 def proposal_patch(before_blob,after_blob,validate):

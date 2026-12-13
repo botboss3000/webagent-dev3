@@ -148,9 +148,15 @@ class FakeRunner:
                 return False
         return self.containers[name]["Image"] == expected and self.containers[name]["State"]["Status"] == "running"
 
-    def promote_checkout(self, before, after, changed, base=None):
+    def promote_checkout(self, before, after, changed, base=None, skipped=None):
         self.calls.append(("promote", tuple(changed)))
-        self.blob = after
+        if skipped is None:
+            self.blob = after
+            return
+        # Synchronize copies only the named files, like the real checkout promotion.
+        files = host.release.entries(self.blob, host.context_digest)
+        files.update({name: value for name, value in host.release.entries(after, host.context_digest).items() if name in changed})
+        self.blob = host.release.archive(files, host.context_digest)
 
     def promote_live_ui(self, before, after, changed, base=None):
         return False
@@ -446,11 +452,24 @@ class BuildTests(unittest.TestCase):
         self.assertEqual("open", self.call("v3_build_work", {"action":"status", "task_id":"sync-task"})["own"][0]["status"])
         choice = dict(action="finish", task_id="sync-task", expected_inputs_sha256=digest,
                       expected_sync_digest=report["digest"], sync_decision="synchronize")
-        self.assertEqual("needs_synchronization", self.call("v3_build_work", choice)["status"])
-        self.assertFalse(self.runner.calls)
-        choice["sync_decision"] = "cancel"
+        synced = self.call("v3_build_work", choice)
+        # Synchronize copies the deployed file the checkout lacks; the locally edited README is left for a merge.
+        self.assertEqual("needs_synchronization", synced["status"])
+        self.assertEqual([("promote", ("v3/src/release.rs",))], self.runner.calls)
+        self.assertIn("README.md", synced["left_for_merge"])
+        self.assertEqual(1, synced["synchronization"]["total"])
+        self.runner.calls.clear()
+        choice.update(sync_decision="cancel", expected_sync_digest=synced["synchronization"]["digest"])
         self.assertEqual("abandoned", self.call("v3_build_work", choice)["status"])
         self.assertFalse(self.runner.calls)
+
+    def test_drift_in_files_the_release_does_not_change_releases_without_asking(self):
+        base, digest = self.drift_fixture()
+        # The checkout lacks a deployed file this task never touches.
+        self.runner.blob = context(extra={"v3/README.md":"released seed"})
+        result = self.call("v3_build_work", {"action":"finish", "task_id":"sync-task", "expected_inputs_sha256":digest})
+        self.assertNotIn(result["status"], ("needs_decision", "needs_synchronization"))
+        self.assertEqual("completed", self.wait(result)["status"])
 
     def test_preflight_reports_the_checkout_drift_digest_rebuild_checkout_accepts(self):
         self.drift_fixture()
