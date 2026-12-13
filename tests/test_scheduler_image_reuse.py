@@ -535,3 +535,12 @@ class OverlappedPackagingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"image build failed"):runner.build(b"source",job["job_id"],"api")
         self.assertIn("compiler_checkpoint",job);self.assertNotIn("image_receipts",job)
         self.assertEqual(list((root/"execution"/job["job_id"]).glob("package-*.tar")),[])
+    def test_images_saved_from_older_source_are_rebuilt_from_the_merged_source(self):
+        runner,job,daemons,root=self.runner(SimpleNamespace(result=lambda:"suite log\n"))
+        from test_admin_build import host
+        stale=host.image_reuse_module.digest(b"older source")
+        job["image_receipts"]={r:{"role":r,"source_sha256":stale,"image_id":"sha256:"+"c"*64}for r in("api","loop")}
+        job["images"]={"api":"sha256:"+"c"*64,"loop":"sha256:"+"c"*64}
+        image,log=runner.build(b"source",job["job_id"],"api")
+        self.assertEqual(image,"sha256:"+"a"*64);self.assertEqual(self.order,["clear","api","loop"])
+        self.assertEqual(job["images"]["loop"],"sha256:"+"b"*64);self.assertEqual(job["stale_images_rebuilt"],1)

@@ -3212,6 +3212,11 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         if hasattr(self,"resources")and self.resources.enabled:
             job=getattr(self.job_context,"job",None)
             if not job or job["job_id"]!=job_id:raise PermissionError("Bound compiler job required")
+            # Source merged while the job waited: drop images built from the older source and rebuild from this one.
+            receipts=job.get("image_receipts")or{}
+            if any(row.get("source_sha256")!=image_reuse_module.digest(blob)for row in receipts.values()):
+                job.pop("image_receipts",None);job.pop("images",None);job.pop("packaging_resume",None)
+                job["stale_images_rebuilt"]=job.get("stale_images_rebuilt",0)+1
             if job.get("image_receipts",{}).get(role):
                 image=image_reuse_module.reuse(self,job,blob,role)
                 self.retain_image(image,job_id)
