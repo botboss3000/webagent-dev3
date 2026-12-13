@@ -638,6 +638,10 @@ fn check_component(
                 check_rows(context, &format!("{name}.{layer_name}.{key}"), value)?;
                 continue;
             }
+            if matches!(key.as_str(), "idle" | "compact" | "primary") {
+                check_stage(context, &format!("{name}.{layer_name}.{key}"), value)?;
+                continue;
+            }
             check_value(
                 context,
                 &format!("{name}.{layer_name}.{key}"),
@@ -1003,9 +1007,143 @@ fn check_value(
 
 /// A row layout: at most three rows, each with left, center and right cells listing control ids
 /// and an optional surface. An id the app does not have is dropped when resolved, not refused.
+/// A list of control ids, each a short lowercase name; an id the app does not have is dropped when
+/// resolved, not refused.
+fn check_ids(path: &str, value: &Value) -> Check<()> {
+    const MAX_CELL_IDS: usize = 16;
+    let ids = value
+        .as_array()
+        .ok_or_else(|| Invalid::new(format!("{path} must be a list of control ids")))?;
+    if ids.len() > MAX_CELL_IDS {
+        return Err(Invalid::new(format!("{path} has too many controls")));
+    }
+    for id in ids {
+        let ok = id.as_str().is_some_and(|id| {
+            !id.is_empty()
+                && id.len() <= 40
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        });
+        if !ok {
+            return Err(Invalid::new(format!("{path} must list control ids")));
+        }
+    }
+    Ok(())
+}
+
+/// A surface block, or the none marker.
+fn check_optional_surface(context: &Context<'_>, path: &str, value: &Value) -> Check<()> {
+    if is_none(value) {
+        return Ok(());
+    }
+    let surface = value
+        .as_object()
+        .ok_or_else(|| Invalid::new(format!("{path} must be an object")))?;
+    check_surface(context, path, surface)
+}
+
+/// One of `allowed` words.
+fn check_word(path: &str, value: &Value, allowed: &[&str]) -> Check<()> {
+    match value.as_str() {
+        Some(word) if allowed.contains(&word) => Ok(()),
+        _ => Err(Invalid::new(format!(
+            "{path} must be one of {}",
+            allowed.join(", ")
+        ))),
+    }
+}
+
+/// Numbered rows ("1" to "3"), each checked by `row`.
+fn check_numbered(
+    path: &str,
+    value: &Value,
+    mut row: impl FnMut(&str, &Value) -> Check<()>,
+) -> Check<()> {
+    let rows = value
+        .as_object()
+        .ok_or_else(|| Invalid::new(format!("{path} must be an object of numbered rows")))?;
+    for (key, spec) in rows {
+        if !["1", "2", "3"].contains(&key.as_str()) {
+            return Err(Invalid::new(format!("{path}.{key} must be row 1, 2 or 3")));
+        }
+        row(&format!("{path}.{key}"), spec)?;
+    }
+    Ok(())
+}
+
+/// A composer stage (chat-footer.json idle, compact or primary): the bar's numbered rows of
+/// left, center and right cells, the `left` / `right` side columns (numbered rows of ids, align
+/// top/middle/bottom, fold) and the `above` / `below` bands (numbered rows of controls with wrap
+/// and align), each with an optional surface.
+fn check_stage(context: &Context<'_>, path: &str, value: &Value) -> Check<()> {
+    let stage = value
+        .as_object()
+        .ok_or_else(|| Invalid::new(format!("{path} must be an object")))?;
+    for (key, part) in stage {
+        let at = format!("{path}.{key}");
+        match key.as_str() {
+            "rows" => check_numbered(&at, part, |row_at, row| {
+                let row = row
+                    .as_object()
+                    .ok_or_else(|| Invalid::new(format!("{row_at} must be an object")))?;
+                for (cell, ids) in row {
+                    let cell_at = format!("{row_at}.{cell}");
+                    match cell.as_str() {
+                        "left" | "center" | "right" => check_ids(&cell_at, ids)?,
+                        _ => return Err(Invalid::new(format!("{cell_at} is not a row setting"))),
+                    }
+                }
+                Ok(())
+            })?,
+            "left" | "right" | "above" | "below" => {
+                let side = matches!(key.as_str(), "left" | "right");
+                let zone = part
+                    .as_object()
+                    .ok_or_else(|| Invalid::new(format!("{at} must be an object")))?;
+                for (setting, item) in zone {
+                    let item_at = format!("{at}.{setting}");
+                    match (side, setting.as_str()) {
+                        (_, "surface") => check_optional_surface(context, &item_at, item)?,
+                        (true, "align") => {
+                            check_word(&item_at, item, &["top", "middle", "bottom"])?
+                        }
+                        (true, "fold") if item.is_boolean() => {}
+                        (true, "rows") => check_numbered(&item_at, item, check_ids)?,
+                        (false, "rows") => check_numbered(&item_at, item, |row_at, row| {
+                            let row = row.as_object().ok_or_else(|| {
+                                Invalid::new(format!("{row_at} must be an object"))
+                            })?;
+                            for (name, field) in row {
+                                let field_at = format!("{row_at}.{name}");
+                                match name.as_str() {
+                                    "controls" => check_ids(&field_at, field)?,
+                                    "wrap" => check_word(&field_at, field, &["wrap", "scroll"])?,
+                                    "align" => {
+                                        check_word(&field_at, field, &["start", "center", "end"])?
+                                    }
+                                    "surface" => check_optional_surface(context, &field_at, field)?,
+                                    _ => {
+                                        return Err(Invalid::new(format!(
+                                            "{field_at} is not a band row setting"
+                                        )))
+                                    }
+                                }
+                            }
+                            Ok(())
+                        })?,
+                        _ => return Err(Invalid::new(format!("{item_at} is not a {key} setting"))),
+                    }
+                }
+            }
+            _ => return Err(Invalid::new(format!("{at} is not a stage setting"))),
+        }
+    }
+    Ok(())
+}
+
 fn check_rows(context: &Context<'_>, path: &str, value: &Value) -> Check<()> {
     const MAX_ROWS: usize = 3;
-    const MAX_CELL_IDS: usize = 16;
     let rows = value
         .as_array()
         .ok_or_else(|| Invalid::new(format!("{path} must be a list of rows")))?;
@@ -1022,33 +1160,8 @@ fn check_rows(context: &Context<'_>, path: &str, value: &Value) -> Check<()> {
         for (cell, ids) in row {
             let cell_at = format!("{at}.{cell}");
             match cell.as_str() {
-                "left" | "center" | "right" => {
-                    let ids = ids.as_array().ok_or_else(|| {
-                        Invalid::new(format!("{cell_at} must be a list of control ids"))
-                    })?;
-                    if ids.len() > MAX_CELL_IDS {
-                        return Err(Invalid::new(format!("{cell_at} has too many controls")));
-                    }
-                    for id in ids {
-                        let ok = id.as_str().is_some_and(|id| {
-                            !id.is_empty()
-                                && id.len() <= 40
-                                && id.bytes().all(|b| {
-                                    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'
-                                })
-                        });
-                        if !ok {
-                            return Err(Invalid::new(format!("{cell_at} must list control ids")));
-                        }
-                    }
-                }
-                "surface" if is_none(ids) => {}
-                "surface" => {
-                    let surface = ids
-                        .as_object()
-                        .ok_or_else(|| Invalid::new(format!("{cell_at} must be an object")))?;
-                    check_surface(context, &cell_at, surface)?;
-                }
+                "left" | "center" | "right" => check_ids(&cell_at, ids)?,
+                "surface" => check_optional_surface(context, &cell_at, ids)?,
                 _ => return Err(Invalid::new(format!("{cell_at} is not a row setting"))),
             }
         }

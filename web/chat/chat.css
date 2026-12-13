@@ -85,7 +85,7 @@
 }
 
 /* Other panels mounted here (attachments, recovery) stay clickable as before. */
-#composer > :not(.composer-surface) {
+#composer > :not(.composer-surface, .composer-zones) {
   pointer-events: auto;
 }
 

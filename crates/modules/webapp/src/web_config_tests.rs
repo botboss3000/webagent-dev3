@@ -119,6 +119,17 @@ fn valid_overlays_pass() {
             "controls": {"agent-name": {"subtitle": "Replies in minutes", "dot": true},
                 "agent-avatar": {"corners": "rounded", "size_px": 32}},
             "rows": [{"left": ["agent-avatar"], "center": ["agent-name"], "right": ["window-close"]}]}}}),
+        json!({"composer": {"common": {
+            "compact": {"rows": {"1": {"left": ["chat-options"], "center": ["input"], "right": ["send"]}}},
+            "primary": {
+                "rows": {"1": {"left": [], "center": ["input"], "right": []},
+                    "2": {"left": [], "center": [], "right": ["mic"]}},
+                "left": {"rows": {"1": ["chat-options"]}, "align": "bottom", "fold": true},
+                "right": {"rows": {"1": ["send"]}, "surface": {"fill": "accent", "ink": "auto"}},
+                "above": {"rows": {"1": {"controls": ["mode", "models"], "wrap": "scroll", "align": "center"}}},
+                "below": {"rows": {"1": {"controls": ["context-summary"], "align": "end"}}}}},
+            "mobile": {"idle": {"rows": {"1": {"left": [], "center": ["input"], "right": ["send"]}}}}},
+            "controls": {"common": {"controls": {"chat-options": {"icon": "plus", "context_ring": false}}}}}),
         json!({"frame": {"common": {"surface": {"style": "raised", "fill": "elev", "height_px": 120, "padding_px": 8}}}}),
         json!({"frame": {"desktop": {"surface": {"fill": {"light": "#ffffff", "dark": "elev"}, "radius_px": 16,
             "margin_px": [8, 8, 8, 0], "border_tone": {"light": "#121212", "dark": "#f5f5f5"},
@@ -257,6 +268,18 @@ fn invalid_overlays_are_refused_with_a_reason() {
         (
             json!({"header": {"common": {"rows": [{"left": [{"id": "x"}]}]}}}),
             "control ids",
+        ),
+        (
+            json!({"composer": {"common": {"primary": {"left": {"align": "sideways"}}}}}),
+            "must be one of top",
+        ),
+        (
+            json!({"composer": {"common": {"compact": {"rows": {"4": {"center": ["input"]}}}}}}),
+            "row 1, 2 or 3",
+        ),
+        (
+            json!({"composer": {"common": {"primary": {"above": {"rows": {"1": {"controls": "mode"}}}}}}}),
+            "list of control ids",
         ),
         (
             json!({"header": {"common": {"rows": [{"middle": []}]}}}),

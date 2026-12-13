@@ -1,7 +1,8 @@
 // Chat options: the composer button that opens a panel of other controls' rows (attach, mode,
 // models, context-summary, ...), each supplied by that control's panelItem(context).
 // chat-footer.json sets it: controls.chat-options.icon is "avatar" (the open chat's agent, a
-// coloured circle with its initial) or any icon name; controls.chat-options.items lists the
+// coloured circle with its initial) or any icon name such as "plus"; controls.chat-options.context_ring
+// (default true) draws the session's context usage around either face; controls.chat-options.items lists the
 // rows in order. The avatar is ringed by the session's context usage (controls/context-summary).
 
 import { agentAvatarElement } from '../../../components/agent-avatar/agent-avatar.js';
@@ -24,8 +25,9 @@ async function itemFor(id, context) {
   }
 }
 
-/* The button's face: the agent's avatar inside the context ring, or the configured icon. */
-function faceFor(glyph, agent) {
+/* The button's face: the agent's avatar or the configured icon, inside the context ring unless
+   the config turns the ring off. */
+function faceFor(glyph, agent, ring) {
   const face = document.createElement('span');
   face.className = 'chat-options-face';
   const avatar = document.createElement('span');
@@ -33,12 +35,13 @@ function faceFor(glyph, agent) {
   if (glyph === 'avatar' && agent?.name) avatar.append(agentAvatarElement(agent, AVATAR_SIZE));
   else avatar.append(icon(glyph === 'avatar' ? 'plus' : glyph, 18));
   face.append(avatar);
-  if (glyph === 'avatar') face.append(contextRing());
+  if (ring) face.append(contextRing());
   return face;
 }
 
 export function create(settings = {}) {
   const glyph = typeof settings.icon === 'string' && settings.icon ? settings.icon : 'avatar';
+  const ring = settings.context_ring !== false;
   const items = Array.isArray(settings.items) ? settings.items.filter((id) => typeof id === 'string') : DEFAULT_ITEMS;
   const button = document.createElement('button');
   button.type = 'button';
@@ -49,11 +52,10 @@ export function create(settings = {}) {
   button.title = 'Chat options';
   // The avatar shows once the chat knows its agent (chat.js calls showAgent); until then the
   // plus sits inside the context ring.
-  button.append(faceFor(glyph, null));
+  button.append(faceFor(glyph, null, ring));
   button.showAgent = (agent) => {
-    if (glyph !== 'avatar') return;
-    button.replaceChildren(faceFor(glyph, agent?.name ? agent : null));
-    paintContextRing(button);
+    if (glyph === 'avatar') button.replaceChildren(faceFor(glyph, agent?.name ? agent : null, ring));
+    if (ring) paintContextRing(button);
   };
   let panel = null;
   let opening = false;

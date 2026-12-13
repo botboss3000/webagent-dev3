@@ -2,7 +2,7 @@
    primitive every composer control is built from.
 
    Every control is mounted once and placed by name (composer.js builds grid-template-areas from
-   chat-footer.json for the idle and active shapes), so a state change moves the same elements
+   chat-footer.json for each stage: idle, compact and primary), so a state change moves the same elements
    and the field keeps focus. An empty row takes no space. */
 
 .composer-grid {
@@ -168,3 +168,71 @@
 @media (prefers-reduced-motion: reduce) {
   .dictation-pill { animation: none; }
 }
+
+/* Footer zones (composer.js): rows above the bar, the left column, the bar and the right column,
+   then rows below. Pass-through like the bar: only controls take clicks. */
+.composer-zones {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  pointer-events: none;
+}
+
+.composer-zones-middle {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.composer-zones-middle > .composer-surface {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* An empty zone takes no space; this outranks each zone's own display below. */
+.composer-zones .composer-zone[hidden] {
+  display: none;
+}
+
+.composer-zone-left,
+.composer-zone-right {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: none;
+}
+
+.composer-zone-left[data-align="top"],
+.composer-zone-right[data-align="top"] { align-self: flex-start; }
+.composer-zone-left[data-align="middle"],
+.composer-zone-right[data-align="middle"] { align-self: center; }
+.composer-zone-left[data-align="bottom"],
+.composer-zone-right[data-align="bottom"] { align-self: flex-end; }
+
+.composer-zone-above,
+.composer-zone-below {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  max-width: var(--composer-max-width, 760px);
+  margin-inline: auto;
+}
+
+.composer-zone-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.composer-zone-row > * {
+  pointer-events: auto;
+}
+
+.composer-zone-row[data-wrap="wrap"] { flex-wrap: wrap; }
+.composer-zone-row[data-wrap="scroll"] { overflow-x: auto; scrollbar-width: none; pointer-events: auto; }
+.composer-zone-row[data-align="center"] { justify-content: center; }
+.composer-zone-row[data-align="end"] { justify-content: flex-end; }

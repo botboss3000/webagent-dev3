@@ -60,6 +60,41 @@ const STAGES = ['idle', 'compact', 'primary'];
 const stageOf = (state) => (STAGES.includes(state) ? state : 'primary');
 const layoutOf = (profile, state) => (profile?.[state]?.rows ? state : 'primary');
 
+// Footer zones around the bar (chat-footer.json, per stage): `left` and `right` columns of up to
+// three rows beside the bar, and `above` / `below` rows over and under it. Only the bar's own
+// rows are required; a stage without zones shows the bar alone, as before.
+const SIDES = ['left', 'right'];
+const BANDS = ['above', 'below'];
+// Below this width a side column's controls fold into the bar's last row (zone.fold: false keeps
+// the column), so a phone never squeezes the field between two columns.
+const FOLD_BELOW_PX = 480;
+const idList = (value) => (Array.isArray(value) ? value.filter((id) => typeof id === 'string') : []);
+
+/* The stage's zones: per side its rows of ids, per band its rows of {controls, wrap, align}. */
+function zonesOf(profile, state) {
+  const stage = profile?.[layoutOf(profile, state)] || {};
+  const zones = {};
+  for (const side of SIDES) {
+    const zone = stage[side];
+    if (!zone || typeof zone !== 'object') continue;
+    zones[side] = { ...zone, rows: rowSpecs(zone.rows).map(idList).filter((ids) => ids.length) };
+  }
+  for (const band of BANDS) {
+    const zone = stage[band];
+    if (!zone || typeof zone !== 'object') continue;
+    zones[band] = { ...zone, rows: rowSpecs(zone.rows).map((row) => ({ ...row, controls: idList(row?.controls) })).filter((row) => row.controls.length) };
+  }
+  return zones;
+}
+
+/* Every id a stage places outside the bar. */
+function zoneIds(zones) {
+  const ids = [];
+  for (const side of SIDES) for (const row of zones[side]?.rows || []) ids.push(...row);
+  for (const band of BANDS) for (const row of zones[band]?.rows || []) ids.push(...row.controls);
+  return ids;
+}
+
 /* The surface painter: the agent's own style recipes lie over the shared ones. */
 const paintSurface = (element, surface, profile) => paintWithStyles(element, surface, agentStylesOf(profile));
 
@@ -125,7 +160,8 @@ async function applySurface(surface, profile) {
   // Paint and ink come from the shared resolver: the colour lands synchronously, then the recipe.
   void paintSurface(surface, spec, profile);
   // Every rendered control is painted: its own surface block, else the transparent default.
-  for (const painted of surface.querySelectorAll('.composer-btn, .composer-input')) {
+  // The zones' controls too: they are painted like the bar's.
+  for (const painted of (surface.closest('.composer-zones') || surface).querySelectorAll('.composer-btn, .composer-input')) {
     const id = painted.classList.contains('composer-input')
       ? 'input'
       : [...painted.classList].find((name) => name.startsWith('composer-btn-'))?.slice('composer-btn-'.length);
@@ -150,7 +186,12 @@ async function mountControls(profile) {
     for (const row of rowSpecs(profile?.[state]?.rows)) {
       for (const cell of CELLS) for (const id of row[cell] || []) if (!ids.includes(id)) ids.push(id);
     }
+    for (const id of zoneIds(zonesOf(profile, state))) if (!ids.includes(id)) ids.push(id);
   }
+  // The field and Send are always mounted: a chat cannot be used without them (planState puts
+  // them back when a layout leaves them out). Added last, so the configured order stays the
+  // page order.
+  for (const id of ['input', 'send']) if (!ids.includes(id)) ids.push(id);
   const mounted = new Map();
   for (const id of ids) {
     const element = await control(id, profile?.controls?.[id] || {});
@@ -163,10 +204,26 @@ async function mountControls(profile) {
    its own named area. Rows line up on shared tracks: left controls take auto tracks from the
    left, right controls from the right, and the centre control spans whatever is between. A row
    with no mounted control is left out and takes no space. */
-function planState(profile, state, mounted) {
+function planState(profile, state, mounted, zones = {}, fold = false) {
+  // A control placed in a zone is not also in the bar; the field always stays in the bar.
+  const outside = new Set(zoneIds(zones).filter((id) => id !== 'input'));
   const rows = rowSpecs(profile?.[layoutOf(profile, state)]?.rows)
-    .map((row) => Object.fromEntries(CELLS.map((cell) => [cell, (row[cell] || []).filter((id) => mounted.has(id))])))
+    .map((row) => Object.fromEntries(CELLS.map((cell) => [cell, (row[cell] || []).filter((id) => mounted.has(id) && !outside.has(id))])))
     .filter((row) => CELLS.some((cell) => row[cell].length));
+  // Folding (narrow screens): the side columns' controls join the bar's last row.
+  if (fold) {
+    const last = rows.at(-1) || (rows.push({ left: [], center: [], right: [] }), rows.at(-1));
+    for (const ids of zones.left?.rows || []) if (zones.left.fold !== false) last.left.unshift(...ids.filter((id) => mounted.has(id)).reverse());
+    for (const ids of zones.right?.rows || []) if (zones.right.fold !== false) last.right.push(...ids.filter((id) => mounted.has(id)));
+  }
+  // The field and Send are put back when the layout lost them: the field as the first row's
+  // centre, Send at the end of the last row.
+  const placed = new Set([...rows.flatMap((row) => CELLS.flatMap((cell) => row[cell])), ...outside]);
+  if (mounted.has('input') && !rows.some((row) => CELLS.some((cell) => row[cell].includes('input')))) {
+    if (rows[0] && !rows[0].center.length) rows[0].center.push('input');
+    else rows.unshift({ left: [], center: ['input'], right: [] });
+  }
+  if (mounted.has('send') && !placed.has('send')) (rows.at(-1).right).push('send');
   const maxLeft = Math.max(0, ...rows.map((row) => row.left.length));
   const maxRight = Math.max(0, ...rows.map((row) => row.right.length));
   const tracks = maxLeft + 1 + maxRight;
@@ -186,17 +243,76 @@ function planState(profile, state, mounted) {
   return { areas: areas.join(' '), columns, align };
 }
 
-/* Places the mounted controls for one state and hides the ones it does not use. */
+/* The zone containers around the bar (renderComposer builds them once). */
+function zoneBoxes(host) {
+  const box = (name) => host.querySelector(`:scope > .composer-zones .composer-zone-${name}`);
+  return Object.fromEntries([...SIDES, ...BANDS].map((name) => [name, box(name)]));
+}
+
+/* Fills one zone: a row element per configured row, its controls moved into it. Side rows stack
+   in a column aligned top, middle or bottom against the bar; band rows wrap or scroll and align
+   start, centre or end. */
+function fillZone(box, name, zone, mounted, profile, used) {
+  if (!box) return;
+  box.replaceChildren();
+  box.hidden = !zone?.rows?.length;
+  if (box.hidden) return;
+  const side = SIDES.includes(name);
+  if (side) box.dataset.align = ['top', 'middle', 'bottom'].includes(zone.align) ? zone.align : 'bottom';
+  for (const row of zone.rows) {
+    const line = document.createElement('div');
+    line.className = 'composer-zone-row';
+    const ids = side ? row : row.controls;
+    if (!side) {
+      line.dataset.wrap = row.wrap === 'scroll' ? 'scroll' : 'wrap';
+      line.dataset.align = ['start', 'center', 'end'].includes(row.align) ? row.align : 'start';
+    }
+    for (const id of ids) {
+      const element = mounted.get(id);
+      if (!element || id === 'input' || used.has(id)) continue;
+      used.add(id);
+      element.hidden = false;
+      element.style.gridArea = '';
+      element.style.justifySelf = '';
+      line.append(element);
+    }
+    if (line.childElementCount) box.append(line);
+    if (!side && row.surface) void paintSurface(line, { style: 'plain', ...row.surface }, profile);
+  }
+  if (zone.surface) void paintSurface(box, { style: 'plain', ...zone.surface }, profile);
+  box.hidden = !box.childElementCount;
+}
+
+/* Places the mounted controls for one state: the bar's grid and the zones around it. A control
+   no part of the stage names is hidden. */
 function placeControls(grid, profile, state, mounted) {
-  const plan = planState(profile, state, mounted);
-  grid.style.gridTemplateAreas = plan.areas;
-  grid.style.gridTemplateColumns = plan.columns;
+  const host = grid.closest('.composer-zones')?.parentElement;
+  const zones = zonesOf(profile, state);
+  const width = host?.getBoundingClientRect().width || innerWidth;
+  const fold = width > 0 && width < FOLD_BELOW_PX;
+  const final = planState(profile, state, mounted, zones, fold);
+  grid.style.gridTemplateAreas = final.areas;
+  grid.style.gridTemplateColumns = final.columns;
   grid.dataset.composerState = state;
+  const used = new Set(final.align.keys());
   for (const [id, element] of mounted) {
-    const used = plan.align.has(id);
-    element.hidden = !used;
-    element.style.gridArea = used ? id : '';
-    element.style.justifySelf = plan.align.get(id) || '';
+    if (!used.has(id)) continue;
+    if (element.parentElement !== grid) grid.append(element);
+    element.hidden = false;
+    element.style.gridArea = id;
+    element.style.justifySelf = final.align.get(id) || '';
+  }
+  const boxes = host ? zoneBoxes(host) : {};
+  for (const name of [...SIDES, ...BANDS]) {
+    const zone = zones[name];
+    const folded = fold && SIDES.includes(name) && zone?.fold !== false;
+    fillZone(boxes[name], name, folded ? null : zone, mounted, profile, used);
+  }
+  for (const [id, element] of mounted) {
+    if (used.has(id)) continue;
+    element.hidden = true;
+    element.style.gridArea = '';
+    if (element.parentElement !== grid) grid.append(element);
   }
 }
 
@@ -210,12 +326,19 @@ async function renderComposer(host, profile, state) {
     element.dataset.composerControl = id;
     grid.append(element);
   }
-  placeControls(grid, profile, state, mounted);
   const surface = document.createElement('div');
   surface.className = 'composer-surface';
   surface.append(grid);
-  applyControlSizes(surface, profile);
-  host.replaceChildren(surface);
+  // The zones frame the bar: rows above, then the left column, the bar and the right column,
+  // then rows below. Empty zones are hidden and take no space.
+  const zoneBox = (name) => Object.assign(document.createElement('div'), { className: `composer-zone composer-zone-${name}`, hidden: true });
+  const frame = Object.assign(document.createElement('div'), { className: 'composer-zones' });
+  const middle = Object.assign(document.createElement('div'), { className: 'composer-zones-middle' });
+  middle.append(zoneBox('left'), surface, zoneBox('right'));
+  frame.append(zoneBox('above'), middle, zoneBox('below'));
+  host.replaceChildren(frame);
+  placeControls(grid, profile, state, mounted);
+  applyControlSizes(frame, profile);
   await applySurface(surface, profile);
   mountOf(host).profile = profile;
   host.dataset.composerState = state;
@@ -409,7 +532,7 @@ function measure(host) {
   if (!surface) return null;
   const box = surface.getBoundingClientRect();
   const parts = new Map();
-  for (const element of surface.querySelectorAll('[data-composer-control]')) {
+  for (const element of (surface.closest('.composer-zones') || surface).querySelectorAll('[data-composer-control]')) {
     if (element.hidden) continue;
     const rect = element.getBoundingClientRect();
     parts.set(element.dataset.composerControl, { x: rect.left, y: rect.top });
@@ -432,7 +555,7 @@ function glide(host, before, motion) {
   const box = surface.getBoundingClientRect();
   const options = { duration, easing, fill: 'backwards' };
   // Where each control ends up, before the bar animation moves the rows.
-  const final = new Map([...surface.querySelectorAll('[data-composer-control]')]
+  const final = new Map([...(surface.closest('.composer-zones') || surface).querySelectorAll('[data-composer-control]')]
     .filter((element) => !element.hidden).map((element) => [element, element.getBoundingClientRect()]));
   // min-height sets the bar's size (composer.css), so the animation lifts it while it runs.
   const bar = Math.abs(before.height - box.height) > 1
@@ -445,7 +568,7 @@ function glide(host, before, motion) {
   bar?.pause();
   const blur = typeof motion.reveal_blur_px === 'number' ? motion.reveal_blur_px : 0;
   const slides = [];
-  for (const element of surface.querySelectorAll('[data-composer-control]')) {
+  for (const element of (surface.closest('.composer-zones') || surface).querySelectorAll('[data-composer-control]')) {
     if (element.hidden) continue;
     const was = before.parts.get(element.dataset.composerControl);
     const rect = element.getBoundingClientRect();
