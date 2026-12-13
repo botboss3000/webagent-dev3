@@ -391,7 +391,7 @@ pub fn apply(list: &List, mut write: Write, now: u64) -> Result<(List, Vec<Strin
                 .section
                 .title
                 .as_deref()
-                .ok_or_else(|| anyhow!("A new section needs a title"))?;
+                .ok_or_else(|| anyhow!("A new section needs a title; to change an existing section, give its id (section: {{\"id\": \"s3\"}})"))?;
             next.next_section += 1;
             let section = Section {
                 id: format!("s{}", next.next_section),
@@ -1768,6 +1768,12 @@ mod tests {
             assert!(apply(&list, write(bad.clone()), 2).is_err(), "{bad}");
         }
         assert!(serde_json::from_value::<Write>(serde_json::json!({"section":{"x":1}})).is_err());
+    }
+
+    #[test]
+    fn a_write_without_section_id_or_title_names_the_missing_id() {
+        let error = apply(&List::default(), write(serde_json::json!({"section":{},"steps":[{"label":"One"}]})), 1).unwrap_err().to_string();
+        assert!(error.contains("give its id"), "{error}");
     }
 
     #[test]

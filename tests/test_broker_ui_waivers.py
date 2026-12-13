@@ -84,6 +84,10 @@ class SurfaceTests(unittest.TestCase):
         for bad in ("src/main.rs::x", "web/../x.mjs", "web/a.test.mjs::", 7):
             with self.assertRaises(ValueError): host.Broker._ui_test_id(bad)
 
+    def test_a_node_test_id_says_the_full_check_runs_it(self):
+        with self.assertRaisesRegex(ValueError, "omit ui_tests"):
+            host.Broker._ui_test_id("web/chat/core/transcript-anchor.test.cjs")
+
     def test_summary_never_reads_as_a_plain_full_pass(self):
         waived = {"status": "passed_with_waivers", "executed_tests": [A], "reused_tests": [],
                   "waived": [{"test": A, "name": SWIPE, "outcome": "failed", "reason": "known flaky swipe fixture"}]}

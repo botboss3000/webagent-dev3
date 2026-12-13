@@ -5438,6 +5438,10 @@ class Broker:
             raise ValueError("UI test IDs are FILE or FILE::exact test name")
         path, _, name = value.partition("::")
         path = path if path.startswith("v3/") else "v3/" + path
+        # A node test (.cjs) cannot be picked, but the full ui_test run (ui_tests omitted) runs it; say so.
+        if path.endswith(".cjs") and path.startswith(UI_SOURCE_PREFIXES):
+            raise ValueError("ui_tests picks only .mjs or .js test files; " + value + " is a node test that the full "
+                             "ui_test check runs: omit ui_tests to run it")
         if (not path.startswith(UI_SOURCE_PREFIXES) or ".." in Path(path).parts or not path.endswith((".mjs", ".js"))
                 or (_ and not 1 <= len(name.strip()) <= 300)):
             raise ValueError("UI test IDs are FILE or FILE::exact test name under web/ or ui/: " + value)
