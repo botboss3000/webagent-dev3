@@ -57,11 +57,15 @@ async function signInAsGuest() {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const reason = data.error || data.message || `Could not start a guest chat (${response.status}).`;
-    throw Error(response.status === 429 ? `${reason} Create an account from the account panel to chat now.` : reason);
+    // At the daily cap the shell opens the sidebar's account section on Create account.
+    if (response.status === 429) window.dispatchEvent(new CustomEvent('v3-guest-cap'));
+    throw Error(response.status === 429 ? `${reason} Create an account in the sidebar to chat now.` : reason);
   }
   const me = await (await fetch('/api/v3/auth/me', { credentials: 'same-origin', cache: 'no-store' })).json().catch(() => ({}));
   window.dispatchEvent(new CustomEvent('v3-csrf-changed', { detail: { token: me.csrf_token || '' } }));
   window.__webagentSignedOut = null;
+  // The shell rereads the account and agents and redraws the sidebar for the new guest.
+  window.dispatchEvent(new CustomEvent('v3-guest-signed-in'));
 }
 
 /** Focuses the composer field when `allowed` and focus is still where opening began (or nowhere). */

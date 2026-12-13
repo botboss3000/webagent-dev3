@@ -76,6 +76,8 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     await field.fill('Hello');
     await page.locator('#chat-panel .composer-btn-send').first().click();
     await page.waitForFunction(() => window.__webagentSignedOut === null);
+    // The sidebar refreshes for the new guest without a reload.
+    await page.waitForFunction(() => document.getElementById('account-role')?.textContent === 'Guest account');
     assert.equal(apiCalls.filter((call) => call === 'POST /api/v3/auth/guest-login').length, 1, 'the first send makes one guest');
     await page.close();
   });

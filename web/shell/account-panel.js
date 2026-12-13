@@ -123,6 +123,8 @@ function sidebarSignIn() {
     name.row.hidden = !register;
     password.control.autocomplete = register ? 'new-password' : 'current-password';
   });
+  // At the daily guest cap (chat/session/session.js) the form switches to Create account.
+  window.addEventListener('v3-guest-cap', () => { if (!register) toggle.click(); });
 
   async function submit(values) {
     {
