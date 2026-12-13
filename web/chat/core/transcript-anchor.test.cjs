@@ -5,7 +5,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const element=(own={})=>({getBoundingClientRect:()=>({top:0,bottom:0,left:0,right:0,width:0,height:0}),
   style:{getPropertyValue:()=>'',setProperty(){},removeProperty(){}},addEventListener(){},removeEventListener(){},querySelector:()=>null,...own});
 function fixture(profile={},positions=[500,1000]) {
-  const timers=new Map(),frames=new Map();let serial=0,rows=[],calls=[],resized=null,clock=10,reduced=false;
+  const timers=new Map(),frames=new Map();let serial=0,rows=[],calls=[],resized=[],clock=10,reduced=false;
   const listeners={};
   const scroller=element({scrollTop:0,scrollHeight:2000,clientHeight:400,
     scrollTo({top,behavior}){this.scrollTop=top;if(behavior!=='instant')calls.push(top);},
@@ -14,7 +14,8 @@ function fixture(profile={},positions=[500,1000]) {
   const row=(id,top)=>element({dataset:{publicId:id},getBoundingClientRect:()=>({top:top-scroller.scrollTop+62})});
   rows=positions.map((top,i)=>row(String(i),top));
   const context={AbortController,performance:{now:()=>clock},matchMedia:()=>({matches:reduced}),getComputedStyle:()=>new Proxy({},{get:(_,name)=>typeof name==='string'&&!name.startsWith('get')?'0px':()=>'0px'}),
-    ResizeObserver:class{constructor(fn){resized=fn;}observe(){}disconnect(){}},
+    // Every observer the module creates is kept, and a resize notifies them all, as a browser would.
+    ResizeObserver:class{constructor(fn){resized.push(fn);}observe(){}disconnect(){}},
     setTimeout(fn){const id=++serial;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),
     requestAnimationFrame(fn){const id=++serial;frames.set(id,fn);return id;},cancelAnimationFrame:id=>frames.delete(id),
     setInterval:()=>0,clearInterval(){}};
@@ -24,7 +25,7 @@ function fixture(profile={},positions=[500,1000]) {
   const flush=map=>{const tasks=[...map.values()];map.clear();tasks.forEach(fn=>fn(clock));};
   function move(top,settle=true){listeners.wheel();scroller.scrollTop=top;listeners.scroll();if(settle)flush(timers);}
   // Clock and motion stand-ins for the send flight: performance.now and the animation frames both read `clock`.
-  return {api,move,calls,scroller,inner,resize:targets=>resized(targets.map(target=>({target}))),flushFrames:()=>flush(frames),finish:()=>listeners.scrollend(),
+  return {api,move,calls,scroller,inner,resize:targets=>resized.forEach(fn=>fn(targets.map(target=>({target})))),flushFrames:()=>flush(frames),finish:()=>listeners.scrollend(),
     advance:ms=>{clock+=ms;},setReduced:value=>{reduced=value;},reproject:next=>{rows=(next||positions).map((top,i)=>row(String(i),top));}};
 }
 test('snap once, ignore nearby movement, rearm at 100px in either direction',()=>{
