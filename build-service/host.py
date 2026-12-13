@@ -6350,14 +6350,22 @@ class Broker:
         self._start_next()
         return {"job_id":job["job_id"],"status":"completed","effects_replayed":False,"checkout_promotion":"promoted"}
 
+    # The refusal for reconciling while a release runs: names the running job(s) and the next call.
+    def _queue_busy_error(self):
+        running = ", ".join(j for j in (self.active, self.active_ui) if j)
+        return ValueError("release queue must be idle: release job %s is running; build_work action=wait with that job_id, "
+                          "then reconcile again" % running)
+
     def _mark_not_installed(self, job_id):
         """Close an uncertain hot UI release whose assets never went live, so the queue resumes.
 
         Only when the active asset snapshot is not this release and every path it changed is
         still served exactly as the active snapshot holds it; never replays or rolls back."""
         job = self.jobs.get(job_id) if isinstance(job_id, str) else None
-        if self.active is not None or self.active_ui is not None or not job:
-            raise ValueError("release queue must be idle")
+        if self.active is not None or self.active_ui is not None:
+            raise self._queue_busy_error()
+        if not job:
+            raise ValueError("Unknown broker job")
         if (not job.get("isolated") or job["status"] != "uncertain"
                 or job["operation"] not in HOT_OPERATIONS or job.get("operator_adopted_at")):
             raise ValueError("only an uncertain hot UI release can be marked not installed")
@@ -6415,7 +6423,7 @@ class Broker:
         if not 3 <= len(reason) <= 500:
             raise ValueError("reason is 3 to 500 characters")
         if self.active is not None or self.active_ui is not None:
-            raise ValueError("release queue must be idle")
+            raise self._queue_busy_error()
         if job.get("status") != "uncertain" or not job.get("effects_started"):
             raise ValueError("only an uncertain release whose effects started can be reconciled")
         if any(other.get("status") == "uncertain" and other.get("effects_started")
@@ -7980,8 +7988,10 @@ class Broker:
                 if "accept_ui_failure" in args:
                     return self._accept_ui_failure(args, trusted, workspace)
                 job = self.jobs.get(args["job_id"])
-                if self.active is not None or self.active_ui is not None or not job:
-                    raise ValueError("release queue must be idle")
+                if self.active is not None or self.active_ui is not None:
+                    raise self._queue_busy_error()
+                if not job:
+                    raise ValueError("Unknown broker job")
                 if any(other["status"] == "uncertain" and other.get("effects_started")
                        and other.get("finished_at", 0) > job.get("finished_at", 0)
                        for other in self.jobs.values()):

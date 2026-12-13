@@ -70,5 +70,14 @@ class BaseBehindTests(unittest.TestCase):
         self.assertIsNone(result)
 
 
+class QueueBusyTests(unittest.TestCase):
+    def test_busy_refusal_names_the_running_job_and_the_wait_call(self):
+        me = types.SimpleNamespace(active="job-main-1", active_ui="job-ui-2")
+        text = str(SERVICE._queue_busy_error(me))
+        self.assertTrue(text.startswith("release queue must be idle"))
+        self.assertIn("job-main-1, job-ui-2", text)
+        self.assertIn("action=wait", text)
+
+
 if __name__ == "__main__":
     unittest.main()
