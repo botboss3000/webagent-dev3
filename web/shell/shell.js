@@ -249,13 +249,6 @@ function renderNav() {
   if (!host) return;
   host.replaceChildren();
 
-  // Signed out (open registration), the onboarding chat is the one usable section.
-  if (window.__webagentSignedOut) {
-    host.append(navGroup('Chat', [{ iconName: 'message', label: state.agents[0]?.name || 'Chat', href: '#/chat' }]));
-    markActive();
-    return;
-  }
-
   if (state.me?.is_admin) {
     host.append(
       navGroup('Administrator', [
@@ -280,11 +273,14 @@ function renderNav() {
     );
   }
 
-  host.append(
-    navGroup('Session Management', [
-      { iconName: 'message', label: 'All sessions', href: '#/sessions' },
-    ]),
-  );
+  // Session Management is for administrators; members and visitors see the rest of the same sidebar.
+  if (state.me?.is_admin) {
+    host.append(
+      navGroup('Session Management', [
+        { iconName: 'message', label: 'All sessions', href: '#/sessions' },
+      ]),
+    );
+  }
 
   syncAgentSidebar(state.agents);
   const link = (agent) => navItem({
@@ -539,11 +535,9 @@ async function boot() {
   const legacy = legacyRoute(window.location.href);
   // The page to show (startHash): a phone link with a session opens its chat page, a desktop
   // shows the list beside the chat column for #/chat; the same 800 px line as the column.
-  // Signed out in open registration (sign-in/sign-in.js gate), a bare /app opens the onboarding
-  // chat page at every width; any other link loads and shows its own errors.
+  // A signed-out visitor (open registration, sign-in/sign-in.js gate) starts on the same page as a member.
   const signedOut = window.__webagentSignedOut || null;
-  const hash = signedOut && !legacy && /^(#|#\/chat)?$/.test(window.location.hash) ? '#/chat'
-    : startHash({ legacy, hash: window.location.hash, narrow: window.matchMedia('(max-width: 800px)').matches });
+  const hash = startHash({ legacy, hash: window.location.hash, narrow: window.matchMedia('(max-width: 800px)').matches });
   if (legacy) {
     if (legacy.sessionId) window.__webagentOpenSession = legacy.sessionId;
     if (legacy.invite) window.__webagentInvite = legacy.invite;
@@ -698,20 +692,15 @@ async function boot() {
   state.me = await loadMe();
   installLayoutDebug(state.me?.user);
   if (signedOut) {
-    // A signed-out visitor has only the onboarding agent, chatted with on the chat page: no roster,
-    // no column beside it, no corner chat.
+    // A signed-out visitor has only the onboarding agent until the first send creates the guest account.
     state.agents = [{ id: signedOut.agent, name: 'WebAgent', owned: false, canManage: false }];
-    for (const id of ['chat-panel', 'chat-divider']) {
-      const node = document.getElementById(id);
-      if (node) node.hidden = true;
-    }
   } else {
     state.agents = await loadAgents();
     await loadAgentSidebar(state.agents, agentColor);
-    // The chat column is part of the signed-in frame: mounting it here, after the gate, keeps a
-    // signed-out visitor from making any protected roster request.
-    const shellConfig = await loadChatShellConfig();
-    await mountChatColumn(shellConfig);
+  }
+  // The chat column is the same for members and visitors; a visitor's first send signs in as a guest.
+  await mountChatColumn(await loadChatShellConfig());
+  if (!signedOut) {
     // The default agent's corner chat, when its widget allows this origin (shell/site-chat.js).
     void import('./site-chat.js').then(({ mountSiteChat }) => mountSiteChat()).catch((error) => console.warn('site chat:', error));
   }

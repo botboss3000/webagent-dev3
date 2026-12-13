@@ -1,7 +1,7 @@
-// Open registration: a signed-out visitor gets the app, not the sign-in screen. /app opens the
-// onboarding chat with the account section open (offering sign-in), no guest account is made on
-// load, and the first send signs in as a guest before creating the chat. Restricted mode is
-// covered by signed-out.browser.test.mjs.
+// Open registration: a signed-out visitor gets the same app as a member, not the sign-in screen.
+// The account section starts open with a sign-in form that signs in there (no full-page screen),
+// Session Management is not shown, no guest account is made on load, and on desktop the first send
+// in the chat column signs in as a guest. Restricted mode is covered by signed-out.browser.test.mjs.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -43,7 +43,7 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 test.after(async () => { await browser.close(); await new Promise((resolve) => server.close(resolve)); });
 
 for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'desktop', width: 1280, height: 720 }]) {
-  test(`open mode, signed out at ${viewport.name} width: onboarding chat, account section open, guest made on first send`, async () => {
+  test(`open mode, signed out at ${viewport.name} width: member app, sign-in form in the account section, guest made on first send`, async () => {
     guest = false;
     apiCalls.length = 0;
     const page = await browser.newPage({ viewport });
@@ -51,14 +51,24 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     await page.goto(`http://127.0.0.1:${server.address().port}/app`);
     await page.locator('#boot-curtain').waitFor({ state: 'detached' });
     assert.equal(await page.locator('#app-restricted-overlay').count(), 0, 'no sign-in screen');
-    assert.match(new URL(page.url()).hash, /^#\/chat$/);
-    await page.getByRole('button', { name: 'Sign in or create account' }).waitFor();
+    assert.notEqual(new URL(page.url()).hash, '#/chat', 'the visitor starts on the member start page');
+    assert.equal(await page.locator('#sidebar-nav').getByText('Session Management').count(), 0, 'no Session Management');
     assert.equal(await page.locator('#account-panel').isVisible(), true, 'the account section starts open');
-    const field = page.locator('.composer-input:visible').first();
+    // At phone width the sidebar is a drawer: the visitor opens it to reach the sign-in form.
+    if (viewport.name === 'phone') await page.click('#sidebar-button');
+    const form = page.locator('#account-panel form.account-sign-in');
+    await form.locator('[name=username]').fill('someone');
+    await form.locator('[name=password]').fill('wrong-password');
+    await form.locator('[data-submit]').click();
+    await form.getByText('Incorrect username or password').waitFor();
+    assert.equal(apiCalls.includes('POST /api/v3/auth/login'), true, 'the panel form signs in');
+    assert.equal(await page.locator('#app-restricted-overlay').count(), 0, 'signing in never opens the full-page screen');
+    if (viewport.name === 'phone') { await page.close(); return; }
+    const field = page.locator('#chat-panel .composer-input').first();
     await field.waitFor();
     assert.equal(apiCalls.includes('POST /api/v3/auth/guest-login'), false, 'opening the app makes no guest');
     await field.fill('Hello');
-    await page.locator('.composer-btn-send:visible').first().click();
+    await page.locator('#chat-panel .composer-btn-send').first().click();
     await page.waitForFunction(() => window.__webagentSignedOut === null);
     assert.equal(apiCalls.filter((call) => call === 'POST /api/v3/auth/guest-login').length, 1, 'the first send makes one guest');
     await page.close();

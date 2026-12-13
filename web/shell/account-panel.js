@@ -88,10 +88,75 @@ function feedbackForm(onDone) {
   return { form, reset, focus: () => body.focus() };
 }
 
+/* The sidebar footer's sign-in and create-account form for a signed-out visitor; a finished sign-in reloads. */
+function sidebarSignIn() {
+  const form = element('form', 'account-sign-in');
+  form.innerHTML = `<strong class="account-panel-label" data-title>Sign in</strong>
+    <label>Username <input name="username" autocomplete="username" required></label>
+    <label data-name hidden>Display name <input name="display_name" autocomplete="name" disabled></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <p class="account-sign-in-status" role="status"></p>
+    <button class="btn" type="submit" data-submit>Sign in</button>
+    <button class="btn account-sign-in-toggle" type="button" data-toggle>Create an account</button>`;
+  const $ = (selector) => form.querySelector(selector);
+  const status = $('.account-sign-in-status');
+  let register = false;
+  $('[data-toggle]').addEventListener('click', () => {
+    register = !register;
+    status.textContent = '';
+    $('[data-title]').textContent = register ? 'Create account' : 'Sign in';
+    $('[data-submit]').textContent = register ? 'Create account' : 'Sign in';
+    $('[data-toggle]').textContent = register ? 'Back to sign in' : 'Create an account';
+    $('[data-name]').hidden = !register;
+    $('[name=display_name]').disabled = !register;
+    $('[name=display_name]').required = register;
+    $('[name=password]').autocomplete = register ? 'new-password' : 'current-password';
+    $('[name=password]').minLength = register ? 8 : 0;
+  });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const submit = $('[data-submit]');
+    submit.disabled = true;
+    status.textContent = register ? 'Creating account…' : 'Signing in…';
+    try {
+      const data = new FormData(form);
+      const body = { username: String(data.get('username')).trim(), password: data.get('password') };
+      if (register) body.display_name = String(data.get('display_name')).trim();
+      const response = await fetch(`/api/v3/auth/${register ? 'register' : 'login'}`, {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', 'x-csrf-token': '' },
+        body: JSON.stringify(body),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw Error(!register && response.status === 401 ? 'Incorrect username or password. Please try again.'
+          : result.error || result.message || `Request failed (${response.status})`);
+      }
+      if (result.second_factor) {
+        status.textContent = '';
+        const { secondStep } = await import('./sign-in/email-link.js');
+        if (await secondStep(result.step, result.methods)) window.location.reload();
+        return;
+      }
+      if (result.pending_approval) {
+        $('[name=password]').value = '';
+        status.textContent = 'Account created and waiting for administrator approval.';
+        return;
+      }
+      window.location.reload();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  return form;
+}
+
 /**
  * Fills `host` and wires `trigger` to open and close it. `getTheme` returns the saved choice
  * ('light', 'dark' or 'system') and `setTheme` stores and applies one. `signedOut` swaps the
- * account actions for one that opens the sign-in screen. Returns { open, close, syncTheme }.
+ * account actions for a sign-in and create-account form in the panel. Returns { open, close, syncTheme }.
  */
 export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, beforeOpen, signedOut = false }) {
   const items = element('div', 'account-panel-items');
@@ -121,15 +186,11 @@ export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, befor
   const shutoff = action('square', 'Shut off execution', 'account-danger');
   shutoff.hidden = !me?.is_admin;
   const signOut = action('logout', 'Sign Out');
-  // A signed-out visitor (open registration) signs in or creates an account on the sign-in screen.
-  const signIn = action('user', 'Sign in or create account');
   manage.hidden = signedOut;
   signOut.hidden = signedOut;
-  signIn.hidden = !signedOut;
-  signIn.addEventListener('click', () => {
-    void import('./sign-in/sign-in.js').then(({ showSignIn }) => showSignIn());
-  });
 
+  // A signed-out visitor (open registration) signs in or creates an account here, not on a full-page screen.
+  if (signedOut) items.append(sidebarSignIn());
   items.append(
     manage,
     element('div', 'account-panel-divider'),
@@ -139,7 +200,6 @@ export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, befor
     feedbackButton,
     shutoff,
     signOut,
-    signIn,
   );
   const feedback = feedbackForm(() => {
     feedback.form.hidden = true;
