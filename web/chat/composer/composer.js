@@ -122,7 +122,7 @@ const BUTTON_STYLES = {
 };
 
 // Bar shapes (chat-footer.json bar_shape): pill is the coded default. box rounds to radius_px (14 by
-// default); docked sits flush to the card with square corners; line drops the box entirely.
+// default); docked sits flush to the card (no margin, square corners); line drops the box entirely.
 const SHAPES = ['pill', 'box', 'docked', 'line'];
 const LINE_BAR = { style: 'plain', fill: null, backdrop: null, highlight: null, border: null, elevation: 0 };
 
@@ -164,9 +164,10 @@ async function applySurface(surface, profile) {
   const shape = SHAPES.includes(profile?.bar_shape) ? profile.bar_shape : 'pill';
   const own = profile?.surface || {};
   const spec = { ...BAR_DEFAULT, ...own, ...(shape === 'line' ? LINE_BAR : {}) };
+  // Flush to the card: the base file's floating margin and the pill radius never apply here.
   if (shape === 'docked' || shape === 'line') {
-    spec.radius_px = own.radius_px ?? 0;
-    spec.margin_px = own.margin_px ?? 0;
+    spec.radius_px = 0;
+    spec.margin_px = 0;
   }
   if (shape === 'box') spec.radius_px = own.radius_px ?? 14;
   surface.dataset.shape = shape;
