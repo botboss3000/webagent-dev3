@@ -207,6 +207,12 @@ pub async fn in_scope(host: &dyn NativeHost, sid: &str, target: &str) -> Result<
     Ok(session)
 }
 
+/// A readable refusal when `name` targets the current session, which errors would hide.
+pub(crate) fn own_session_refusal(sid: &str, target: &str, name: &str) -> Option<Value> {
+    (target == sid).then(|| json!({"status":"failed","error_kind":"own_session","output":format!(
+        "{name} cannot target the current conversation; use search_this_session to find its messages")}))
+}
+
 /// Active owner-private sub agents of session `sid`.
 pub async fn children(host: &dyn NativeHost, sid: &str) -> Result<Vec<Value>> {
     owner_required(host)?;
@@ -435,6 +441,9 @@ pub async fn execute(
                 .session_id
                 .as_deref()
                 .ok_or_else(|| anyhow!("Session ID required"))?;
+            if let Some(refusal) = own_session_refusal(sid, target, name) {
+                return Ok(refusal);
+            }
             if name == "read_session" {
                 read_session::run(host, sid, target, &q).await?
             } else {

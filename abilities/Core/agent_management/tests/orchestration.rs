@@ -18,6 +18,14 @@ fn start_tools_run_through_messaging_and_queue_ids_are_route_safe() {
 }
 
 #[test]
+fn targeting_the_current_session_returns_a_readable_refusal() {
+    let refusal = own_session_refusal("s1", "s1", "read_session").unwrap();
+    assert_eq!(refusal["status"], "failed");
+    assert!(refusal["output"].as_str().unwrap().contains("search_this_session"));
+    assert!(own_session_refusal("s1", "s2", "read_session").is_none());
+}
+
+#[test]
 fn turns_pair_tool_results_and_clip_items() {
     let long = "x".repeat(300);
     let items = vec![
