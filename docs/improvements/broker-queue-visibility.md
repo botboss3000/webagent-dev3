@@ -35,4 +35,15 @@ Found 2026-12-13 in session "Pinned Session Circle Rendering Bug" (task `shared-
 - **Release lane:** broker (Python test).
 - **Pitfalls:** never drop the live claims of a task that is still editing. Related: [reservation-awareness](reservation-awareness.md).
 
+## 4. `finish` returns `not_submitted` with no cause or next step
+
+- **Status:** open
+- **Category:** diagnosability, workflow friction
+- **Symptom:** right after check `675b870f` passed, `build_work finish` (task `shared-session-avatar`, digest `ac14ae66…`) returned `{"status":"not_submitted","reason":"Task remains open; no build was submitted"}`. `status` then showed the task `open` with `job_id: null`, `busy: true`, and no finish attempt in `release_attempts`. An identical finish sent with `_repeat_of` was admitted at once and released as job `78281e01`.
+- **Root cause (partly verified):** the text comes from `build_result` in `crates/modules/engine/src/runtime/recovery.rs` (near line 631). It runs on the recovery path when the pending finish has no `job_id`, so the broker never admitted the finish. Why it was not admitted is unknown; `busy: true` suggests the broker was busy.
+- **Proposed fix:** carry the broker's admission refusal (busy, claims, digest) into the result, and add the safe next step: "Nothing was built; status shows no release attempt, so finish again with the same digest."
+- **Acceptance:** a Rust test of `build_result` with an open task and no job id checks that the result names the next call.
+- **Release lane:** engine crate (Rust, `check test`).
+- **Pitfalls:** say "retry" only when `release_attempts` has no new entry, never for an uncertain finish.
+
 Back to the [improvements README](README.md).
