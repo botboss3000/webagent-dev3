@@ -22,8 +22,10 @@ async function sessionsWith(agentId) {
   let offset = 0;
   for (;;) {
     const data = await api(`/sessions/stats?status=active&limit=100&offset=${offset}`);
-    found.push(...(data.sessions || []).filter((session) => session.agent_id === agentId));
-    if (data.next_offset == null || data.next_offset <= offset) return found;
+    const page = data.sessions || [];
+    found.push(...page.filter((session) => session.agent_id === agentId));
+    // Stop on an empty page too, so a server that always names a next page cannot loop forever.
+    if (!page.length || typeof data.next_offset !== 'number' || data.next_offset <= offset) return found;
     offset = data.next_offset;
   }
 }
@@ -169,8 +171,10 @@ function show(row, x, y, { info, setPersonal, refresh }) {
         await setPersonal(agent.id, false);
         if (kept) note = 'Your Main Chat with this agent was kept.';
       }
-      await refresh();
+      // Close (or show the note) as soon as the change is saved; the sidebar redraws behind it.
+      if (action !== 'open' && action !== 'restore') row.hidden = true;
       if (note) status(menu, note); else close();
+      refresh().catch((error) => console.warn('sidebar: refresh failed', error));
     } catch (error) {
       status(menu, error.message || 'That did not work. Try again.');
     }

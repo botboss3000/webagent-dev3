@@ -1034,8 +1034,11 @@ body.debug-layout #content *:hover {
 .site-chat-panel .chat-panel-head .sidebar-button { display: none; }
 
 /* The right-click / long-press menu on a sidebar agent row, above the sidebar and widgets. */
+/* A long press opens the menu without also selecting the row's text. */
 .nav-agent-row {
   -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .nav-agent-menu {
   position: fixed;
@@ -1092,6 +1095,8 @@ body.debug-layout #content *:hover {
   font: inherit;
 }
 .nav-agent-rename {
+  -webkit-user-select: text;
+  user-select: text;
   flex: 1 1 auto;
   margin: 2px 0;
 }

@@ -263,6 +263,8 @@ test('a long press opens the agent menu on a phone', async () => {
   await row(page, 'gamma').locator('.nav-label').dispatchEvent('pointerdown', point);
   await page.waitForSelector('.nav-agent-menu');
   assert.deepEqual(await page.$$eval('.nav-agent-menu [role="menuitem"]', (nodes) => nodes.map((node) => node.dataset.action)), ['open', 'leave-archive', 'leave']);
+  // The long press must not select the row's text.
+  assert.equal(await row(page, 'gamma').evaluate((node) => getComputedStyle(node).userSelect), 'none');
   const menu = await page.locator('.nav-agent-menu').boundingBox();
   assert.ok(menu.x >= 0 && menu.x + menu.width <= 390, `menu inside the screen: ${menu.x}+${menu.width}`);
   await context.close();
