@@ -127,5 +127,14 @@ conflicted); editing it here would have overwritten the deployed items.
 - **Fix:** put `status`, `workspace_inputs_sha256` and `paths` first in the file_edit/file_write result, and cap the echoed diff (hunk headers plus counts past the cap).
 - **Release lane:** Rust (worker files / broker result shaping) + test.
 
+## 16. "Reconcile uncertain publication first" names no publication or next call (report r24, session 5f244dd1)
+
+- **Status:** open
+- **Category:** workflow friction, diagnosability
+- **Symptom:** release job `43d9d0c1` (task `clearer-ui-test-and-task-refusals`, inputs `ed4c2c93…`) failed in phase `preparing_plugins` with only "Reconcile uncertain publication first". Neither the notice nor `build_work status` said which release is uncertain, who owns it, or which call reconciles it; the notice's generic next step (fix failing tests, rerun) did not apply.
+- **Where:** `build-service/ui_publication.py` `_admit` (near lines 156 and 221) raises it when `Broker._has_unresolved_release(job_id)` (`host.py` near line 5211) is true; `_unresolved_releases` already returns the list.
+- **Fix:** include each unresolved release (release/job id, task, owner session) and the working next step (`build_work reconcile` with `reconcile: adopt|mark_not_installed` for the owner, or ask the operator) in the refusal, and classify it in the notice as "blocked by another release", not a test failure.
+- **Release lane:** Python broker + `tests/test_*.py` case asserting the message names the release.
+
 ---
 Index: [docs/index.md](../index.md)
