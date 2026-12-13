@@ -101,11 +101,20 @@ export function innerScrolls(target, scroller, delta, axis = 'y') {
   return false;
 }
 
+// Tells a touchpad scroll from a mouse wheel notch: mouse wheels report line or page steps, or
+// pixel steps whose legacy wheelDelta is a whole multiple of 120; touchpads send fine pixel steps.
+export function isTouchpadWheel(event) {
+  if (event.deltaMode) return false;
+  const legacy = event.wheelDeltaY || event.wheelDeltaX || event.wheelDelta;
+  return !(legacy && legacy % 120 === 0);
+}
+
 /**
  * Overscroll on a scroll container: a touch drag (or wheel, through wheel()) past either end of
  * `scroller` along `axis` stretches `target` on the edge profile and springs it back on release.
  * `busy()` true leaves the touch to someone else. Returns { wheel(delta, event), destroy() };
- * wheel() returns true when it took the delta as a pull, false when the scroller should scroll.
+ * wheel() returns true when it took the delta as a pull, false when the scroller should scroll;
+ * touchpad scrolls never pull (their stream of tiny momentum steps made the band jumpy).
  */
 export function overscroll(scroller, { axis = 'y', target = scroller, busy = () => false } = {}) {
   const stretch = stretchable(target, { axis });
@@ -140,6 +149,7 @@ export function overscroll(scroller, { axis = 'y', target = scroller, busy = () 
   // wheel turns away from the end, pauses for wheel_settle_ms or a new flick starts. Averaging keeps one noisy step
   // from releasing a pull; slow pulls release when the wheel stops for 120 ms.
   const wheel = (delta, event) => {
+    if (isTouchpadWheel(event)) { if (pulled) release(); return false; }
     const size = Math.abs(delta);
     if (settling) {
       clearTimeout(settleTimer);
