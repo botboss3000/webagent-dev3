@@ -5271,6 +5271,12 @@ class Broker:
             hold["serving"] = self._runtime_release_matches(job)
         return hold
 
+    def _hold_hint(self):
+        """A refusal's pointer to the release actually holding the queue, or nothing."""
+        hold = self._queue_hold()
+        return "" if hold is None else "; the release holding the queue is job %s (%s)" % (
+            hold["job_id"], hold["operation"])
+
     def _show_queue_hold(self):
         """Name the holding release on every queued job, and drop that reason once the hold clears."""
         hold = self._queue_hold()
@@ -5928,7 +5934,8 @@ class Broker:
         elif section == "phases":
             # Timings hold only finished stages, so the job's current or failed stage comes last.
             rows = list(job.get("phase_timings") or [])
-            rows.append({"phase": job.get("phase"), "outcome": job.get("status"), "reason": job.get("reason"), "current": True})
+            rows.append({"phase": job.get("phase"), "outcome": job.get("status"),
+                         "reason": job.get("reason") or job.get("waiting_reason"), "current": True})
         else:
             rows = [{"kind": "plugin", **(row if isinstance(row, dict) else {"artifact": row})}
                     for row in job.get("plugin_artifacts") or []]
@@ -6459,7 +6466,8 @@ class Broker:
         if policy not in ("own", "confirm"):
             raise PermissionError("Session release reconciliation is off")
         if not self.administrator(trusted):
-            raise PermissionError("Administrator release reconciliation required")
+            raise PermissionError("Administrator release reconciliation required: tell the user an administrator "
+                                  "session or the local operator must reconcile it")
         # adopt is the default so a caller whose tool schema predates this action still unblocks a
         # queue; closing a release as never installed always names it explicitly.
         mode = args.get("reconcile") or "adopt"
@@ -6467,24 +6475,33 @@ class Broker:
             raise ValueError("reconcile is adopt or mark_not_installed")
         job = self.jobs.get(args.get("job_id")) if isinstance(args.get("job_id"), str) else None
         if not job:
-            raise ValueError("Unknown broker job")
+            raise ValueError("Unknown broker job" + self._hold_hint())
         if not self._owned(job, trusted, workspace):
             raise PermissionError("job is outside this caller namespace")
         # Another session's release only with this call's approved host lease; its task is told who and why.
         foreign = job.get("workspace") != workspace and trusted.get("local_caller") is not True
         if foreign:
-            self._incoming_lease(trusted)
+            try:
+                self._incoming_lease(trusted)
+            except ValueError:
+                raise PermissionError("release %s belongs to another session (%s): reconciling it needs your user's "
+                                      "approval of this call. Ask them to approve it, then call again"
+                                      % (job["job_id"], task_session(self.work.get(job.get("ownership_id")))
+                                         or "task " + str(job.get("task_id")))) from None
         reason = (args.get("reason") or "").strip()
         if not 3 <= len(reason) <= 500:
             raise ValueError("reason is 3 to 500 characters")
         if self.active is not None or self.active_ui is not None:
             raise self._queue_busy_error()
         if job.get("status") != "uncertain" or not job.get("effects_started"):
-            raise ValueError("only an uncertain release whose effects started can be reconciled")
-        if any(other.get("status") == "uncertain" and other.get("effects_started")
-               and other.get("finished_at", 0) > job.get("finished_at", 0)
-               for other in self.jobs.values()):
-            raise ValueError("newer uncertain release requires review")
+            raise ValueError("only an uncertain release whose effects started can be reconciled"
+                             + self._hold_hint())
+        newer = [other["job_id"] for other in self.jobs.values()
+                 if other.get("status") == "uncertain" and other.get("effects_started")
+                 and other.get("finished_at", 0) > job.get("finished_at", 0)]
+        if newer:
+            raise ValueError("newer uncertain release requires review: reconcile job %s first, then this one"
+                             % newer[0])
         if policy == "confirm":
             # An approved host action's bounded lease is this caller's consent.
             self._incoming_lease(trusted)
@@ -6540,7 +6557,11 @@ class Broker:
                 and (self.state / job["job_id"] / "admitted_base.tar").is_file()):
             return self._reconcile_build_promotion(job)
         if not self._runtime_release_matches(job):
-            raise ValueError("uncertain release does not match healthy runtime")
+            raise ValueError("uncertain release does not match healthy runtime, so adopt cannot accept it: "
+                             + ("its UI assets are not the ones served; use reconcile=mark_not_installed"
+                                if job.get("hot_assets") else
+                                "its images are not the ones running; backend recovery stays with the local "
+                                "operator, so tell the user"))
         folder = self.state / job["job_id"]
         baseline = folder / "publication-base.tar"
         before = (baseline if baseline.is_file() else folder / "base.tar").read_bytes()
@@ -7117,7 +7138,15 @@ class Broker:
             result = call("v3_worker_job", {"job_id": args["job_id"],
                 **{key: args[key] for key in ("detail", "offset") if key in args}})
             # In-app agents are woken by the job's end notice; without saying so here they poll.
-            if not request["trusted"].get("local_caller") and result.get("status") in ("queued", "running"):
+            with self.lock:
+                hold = self._queue_hold(args["job_id"]) if result.get("status") == "queued" else None
+            if hold is not None:
+                # Waiting on its end notice would never end: nothing starts until the hold is reconciled.
+                result = {**result, "queue_held_by": hold, "next": "This job cannot start: the whole queue is held by "
+                    "uncertain release %s (task %s, session %s). %s. As an administrator, read maintenance status "
+                    "(held_by.serving) and reconcile it; otherwise tell the user an administrator must."
+                    % (hold["job_id"], hold["task_id"], hold["session"], hold["next"])}
+            elif not request["trusted"].get("local_caller") and result.get("status") in ("queued", "running"):
                 result = {**result, "next": "This job is still %s. Do not poll status again: a job this chat started "
                     "or waits on posts its end notice here by itself, so end your turn or do other work. Only for "
                     "a job this chat is not following, call action=wait with this job_id once." % result["status"]}

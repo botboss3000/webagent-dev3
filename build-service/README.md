@@ -1153,7 +1153,9 @@ which demands the lease for the caller's own release too.
 
 While the queue is held, every queued job's `waiting_reason` names the holding release
 (job, task, owning session) and the reconcile call; the reason is dropped once the hold
-clears. `finish` and `check` replies carry the same detail as `queue_held_by`, and
+clears. `finish` and `check` replies, and `status` of a queued job (whose `next` then says it
+cannot start, and whose `detail=phases` row shows the reason), carry the same detail as
+`queue_held_by`; reconcile refusals name the holding or newer release and the next step; and
 `maintenance` `status` returns it as `held_by` with `serving`: whether that release's
 images are the ones running now (the adopt check, read-only). `serving: true` means
 `adopt`; for a hot UI release with `serving: false`, `mark_not_installed`.

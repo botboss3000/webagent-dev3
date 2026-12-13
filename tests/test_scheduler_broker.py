@@ -1039,9 +1039,42 @@ class QueueHoldTests(unittest.TestCase):
         self.as_app(False,lease=True)
         with self.assertRaises(PermissionError):self.call("build_work",reconcile)
         self.as_app(True,workspace=str(uuid.uuid4()),lease=False)
-        with self.assertRaisesRegex(ValueError,"lease required"):self.call("build_work",reconcile)
+        with self.assertRaisesRegex(PermissionError,"another session.*tier-lists.*approval of this call"):self.call("build_work",reconcile)
         self.as_app(True,lease=True)
         with patch.object(self.broker,"_adopt_verified_release",return_value={"status":"completed"}),\
              patch.object(self.broker.scheduler.board,"call",side_effect=posted.append):
             self.assertEqual(self.call("build_work",reconcile)["status"],"completed")
         self.assertEqual(posted[0]["to_task"],"tier-lists");self.assertIn("release is serving",posted[0]["text"])
+
+    def test_refusals_name_the_holding_release_and_the_next_step(self):
+        uncertain,_=self.hold();self.as_app(True)
+        base={"action":"reconcile","reconcile":"adopt","reason":"release is serving"}
+        with self.assertRaisesRegex(ValueError,"Unknown broker job; the release holding the queue is job held-release"):
+            self.call("build_work",{**base,"job_id":"no-such-job"})
+        with self.assertRaisesRegex(ValueError,"can be reconciled; the release holding the queue is job held-release"):
+            self.call("build_work",{**base,"job_id":"waiting-docs"})
+        newer={**uncertain,"job_id":"newer-release","finished_at":uncertain["finished_at"]+5}
+        self.broker.jobs["newer-release"]=newer
+        with self.assertRaisesRegex(ValueError,"reconcile job newer-release first"):
+            self.call("build_work",{**base,"job_id":"held-release"})
+        del self.broker.jobs["newer-release"]
+        with patch.object(self.broker,"_runtime_release_matches",return_value=False):
+            with self.assertRaisesRegex(ValueError,"backend recovery stays with the local operator"):
+                self.call("build_work",{**base,"job_id":"held-release"})
+            uncertain["hot_assets"]=True
+            with self.assertRaisesRegex(ValueError,"use reconcile=mark_not_installed"):
+                self.call("build_work",{**base,"job_id":"held-release"})
+        self.as_app(False)
+        with self.assertRaisesRegex(PermissionError,"an administrator session or the local operator must"):
+            self.call("build_work",{**base,"job_id":"held-release"})
+    def test_status_of_a_held_job_says_it_cannot_start_and_phases_show_why(self):
+        self.hold();self.as_app(True);self.broker._start_next()
+        original=self.broker._handle
+        def fake(request):
+            if request.get("name")=="v3_worker_job":return {"status":"queued","job_id":"waiting-docs"}
+            return original(request)
+        with patch.object(self.broker,"_handle",side_effect=fake):
+            result=self.call("build_work",{"action":"status","job_id":"waiting-docs"})
+        self.assertIn("cannot start",result["next"]);self.assertEqual(result["queue_held_by"]["job_id"],"held-release")
+        rows=json.dumps(self.broker.detail_page(self.broker.jobs["waiting-docs"],"phases"))
+        self.assertIn("queue held by uncertain release held-release",rows)
