@@ -48,10 +48,11 @@ pub fn validate_pages(kind: Navigation, pages: &[String]) -> bool {
 fn default_preferences() -> Value {
     json!({"page_ids":["config"],"revision":0,"configured":false})
 }
-/// The caller's sidebar agent order, starred agents and starred-only filter, in their own database.
+/// The caller's sidebar agent order, starred agents, starred-only filter and the agents they
+/// archived for themselves, in their own database.
 const SIDEBAR_KEY: &str = "user_agent_sidebar:v1";
 fn default_sidebar() -> Value {
-    json!({"order":[],"starred":[],"hide_unstarred":false,"revision":0,"configured":false})
+    json!({"order":[],"starred":[],"archived":[],"hide_unstarred":false,"revision":0,"configured":false})
 }
 /// Agent id lists are bounded, unique and made of id characters only.
 pub fn validate_agent_ids(ids: &[String]) -> bool {
@@ -107,11 +108,12 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         &self,
         order: &[String],
         starred: &[String],
+        archived: &[String],
         hide_unstarred: bool,
         expected: u64,
     ) -> Result<Option<Value>> {
         self.put_fenced(SIDEBAR_KEY, default_sidebar(), expected, |revision| {
-            json!({"order":order,"starred":starred,"hide_unstarred":hide_unstarred,
+            json!({"order":order,"starred":starred,"archived":archived,"hide_unstarred":hide_unstarred,
                 "revision":revision,"configured":true})
         })
         .await

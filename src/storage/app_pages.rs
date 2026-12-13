@@ -11,8 +11,8 @@ impl Store {
     pub async fn agent_sidebar(&self)->Result<Value> {
         webagent_webapp::preferences::Repository::new(&self.pool,self).read_sidebar().await
     }
-    pub async fn save_agent_sidebar(&self,order:&[String],starred:&[String],hide_unstarred:bool,expected:u64)->Result<Option<Value>> {
+    pub async fn save_agent_sidebar(&self,order:&[String],starred:&[String],archived:&[String],hide_unstarred:bool,expected:u64)->Result<Option<Value>> {
         webagent_webapp::preferences::Repository::new(&self.pool,self)
-            .save_sidebar(order,starred,hide_unstarred,expected).await
+            .save_sidebar(order,starred,archived,hide_unstarred,expected).await
     }
 }

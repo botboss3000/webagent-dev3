@@ -1,4 +1,5 @@
-//! The caller's sidebar agent order, starred agents and starred-only filter, in their own database.
+//! The caller's sidebar agent order, starred agents, starred-only filter and personally archived
+//! agents, in their own database.
 use super::*;
 use axum::Extension;
 use webagent_webapp::preferences::validate_agent_ids;
@@ -7,6 +8,8 @@ use webagent_webapp::preferences::validate_agent_ids;
 pub struct Update {
     order: Vec<String>,
     starred: Vec<String>,
+    #[serde(default)]
+    archived: Vec<String>,
     hide_unstarred: bool,
     expected_revision: u64,
 }
@@ -24,7 +27,10 @@ pub async fn save(
     let user = identity["_user_id"]
         .as_str()
         .ok_or_else(|| bad("Missing account identity"))?;
-    if !validate_agent_ids(&input.order) || !validate_agent_ids(&input.starred) {
+    if !validate_agent_ids(&input.order)
+        || !validate_agent_ids(&input.starred)
+        || !validate_agent_ids(&input.archived)
+    {
         return Err(bad("Invalid agent sidebar order or stars"));
     }
     let saved = app
@@ -34,6 +40,7 @@ pub async fn save(
         .save_agent_sidebar(
             &input.order,
             &input.starred,
+            &input.archived,
             input.hide_unstarred,
             input.expected_revision,
         )
@@ -48,6 +55,7 @@ mod tests {
         Json(Update {
             order: order.iter().map(|s| s.to_string()).collect(),
             starred: starred.iter().map(|s| s.to_string()).collect(),
+            archived: vec!["b".to_string()],
             hide_unstarred: true,
             expected_revision: expected,
         })
@@ -68,6 +76,8 @@ mod tests {
         assert_eq!(again["order"], json!(["b", "a"]));
         assert_eq!(again["starred"], json!(["a"]));
         assert_eq!(again["hide_unstarred"], true);
+        assert_eq!(again["archived"], json!(["b"]));
+        assert_eq!(fresh["archived"], json!([]));
         // A stale revision, duplicate ids and bad characters are all refused.
         assert!(save(State(app.clone()), Extension(admin.clone()), update(&["a"], &[], 0)).await.is_err());
         assert!(save(State(app.clone()), Extension(admin.clone()), update(&["a", "a"], &[], 1)).await.is_err());
