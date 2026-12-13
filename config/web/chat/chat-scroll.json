@@ -25,7 +25,7 @@
       "snap_rearm_distance_px": 500,
       "snap_settle_ms": 120,
       "snap_tolerance_px": 2,
-      "tail_follow_distance_px": 12,
+      "tail_follow_distance_px": 24,
       "up": {
         "snap_distance_px": 100,
         "snap_enabled": true,
