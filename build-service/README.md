@@ -1142,11 +1142,21 @@ can now do that itself as an administrator: `build_work action=reconcile` with
 `{job_id, reconcile: "adopt", reason}` verifies the release already serving and promotes
 its exact checked source (or accepts it as the queue base while the checkout still
 conflicts), and `{job_id, reconcile: "mark_not_installed", reason}` closes a hot UI
-release whose assets never went live. Both are bounded to the caller's own job, to a
-release whose effects started, and to an idle queue; they never rebuild, restore or roll
-back, so backend recovery and a checkout the caller does not own stay with the local
-operator. `scheduler.session_reconcile` is `off` (operator-only), `own` (default) or
-`confirm`, which additionally demands a bounded host-authorization lease.
+release whose assets never went live. Both are bounded to a release whose effects
+started and to an idle queue; they never rebuild, restore or roll back, so backend
+recovery and a checkout the caller does not own stay with the local operator. Another
+session's release can be reconciled by any administrator only with that call's bounded
+host-authorization lease (its approval in the app); the broker then leaves a blocker-board
+note on the release's task naming the reconciling session and its reason.
+`scheduler.session_reconcile` is `off` (operator-only), `own` (default) or `confirm`,
+which demands the lease for the caller's own release too.
+
+While the queue is held, every queued job's `waiting_reason` names the holding release
+(job, task, owning session) and the reconcile call; the reason is dropped once the hold
+clears. `finish` and `check` replies carry the same detail as `queue_held_by`, and
+`maintenance` `status` returns it as `held_by` with `serving`: whether that release's
+images are the ones running now (the adopt check, read-only). `serving: true` means
+`adopt`; for a hot UI release with `serving: false`, `mark_not_installed`.
 
 Any other orphaned task keeps its claims until its owner or an administrator
 runs `take_over` (any time, no stall wait; the reply carries `warning` when the

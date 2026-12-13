@@ -998,3 +998,50 @@ class DependencyPreparationAccessTests(unittest.TestCase):
             running["phase"]="verifying_dependency_cache";self.broker._lease(running)
             with self.assertRaisesRegex(ValueError,"already running"):
                 self.call("build_work",{"action":"prepare_dependency_cache","task_id":"admin-prepare","request_id":"admin-refresh-3"})
+
+class QueueHoldTests(unittest.TestCase):
+    """An uncertain release holding the whole queue is named to every caller, and admins can reconcile it."""
+    def setUp(self):SchedulerBrokerTests.setUp(self)
+    def tearDown(self):SchedulerBrokerTests.tearDown(self)
+    def call(self,*args):return SchedulerBrokerTests.call(self,*args)
+    def hold(self,workspace=None):
+        """A build_deploy that went live and ended uncertain, plus a non-isolated queued job behind it."""
+        now=time.time();uncertain={"job_id":"held-release","status":"uncertain","isolated":True,"effects_started":True,
+            "operation":"build_deploy","created_at":now-60,"finished_at":now,"reason":"host job authorization expired",
+            "workspace":workspace or self.workspace,"task_id":"tier-lists","user_id":"admin-user"}
+        queued={"job_id":"waiting-docs","status":"queued","operation":"plugin_deploy","created_at":now}
+        self.broker.jobs.update({j["job_id"]:j for j in (uncertain,queued)})
+        return uncertain,queued
+    def as_app(self,administrator,workspace=None,lease=True):
+        self.workspace=workspace or self.workspace
+        self.trusted={"user_id":"admin-user"if administrator else"member-user","session_id":self.workspace,
+            "administrator":administrator,**({"lease_until":time.time()+120,"access_fingerprint":"f"*64}if lease else{})}
+    def test_queued_jobs_name_the_holding_release_until_it_is_adopted(self):
+        uncertain,queued=self.hold()
+        self.broker._start_next()
+        self.assertIn("held-release",queued["waiting_reason"]);self.assertIn("reconcile=adopt",queued["waiting_reason"])
+        uncertain["operator_adopted_at"]=time.time();self.broker._start_next()
+        self.assertNotIn("waiting_reason",queued)
+    def test_maintenance_status_reports_the_hold_and_whether_it_serves(self):
+        self.hold()
+        with patch.object(self.broker,"_runtime_release_matches",return_value=True):
+            held=self.call("build_service_maintenance",{"action":"status"})["held_by"]
+        self.assertEqual((held["job_id"],held["operation"],held["serving"]),("held-release","build_deploy",True))
+    def test_finish_and_check_replies_carry_the_hold(self):
+        self.hold()
+        with patch.object(self.broker,"_handle",return_value={"status":"queued","job_id":"waiting-docs"}):
+            for action in ("finish","check"):
+                self.assertEqual(self.call("build_work",{"action":action})["queue_held_by"]["job_id"],"held-release")
+            self.assertNotIn("queue_held_by",self.call("build_work",{"action":"status"}))
+    def test_another_sessions_release_needs_an_approved_lease_and_tells_its_task(self):
+        owner=str(uuid.uuid4());self.hold(workspace=owner);posted=[]
+        reconcile={"action":"reconcile","job_id":"held-release","reconcile":"adopt","reason":"release is serving"}
+        self.as_app(False,lease=True)
+        with self.assertRaises(PermissionError):self.call("build_work",reconcile)
+        self.as_app(True,workspace=str(uuid.uuid4()),lease=False)
+        with self.assertRaisesRegex(ValueError,"lease required"):self.call("build_work",reconcile)
+        self.as_app(True,lease=True)
+        with patch.object(self.broker,"_adopt_verified_release",return_value={"status":"completed"}),\
+             patch.object(self.broker.scheduler.board,"call",side_effect=posted.append):
+            self.assertEqual(self.call("build_work",reconcile)["status"],"completed")
+        self.assertEqual(posted[0]["to_task"],"tier-lists");self.assertIn("release is serving",posted[0]["text"])

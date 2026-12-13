@@ -5254,6 +5254,41 @@ class Broker:
         return ValueError("Reconcile uncertain publication first: release job %s ended uncertain; call build_work "
                           "action=reconcile job_id=%s with %s" % (job["job_id"], job["job_id"], choices))
 
+    def _queue_hold(self, current=None, serving=False):
+        """The uncertain release holding the whole queue, with what an agent needs to reconcile it.
+
+        serving=True adds whether its release is the one running now (the adopt check, read-only)."""
+        jobs = self._unresolved_releases(current)
+        if not jobs:
+            return None
+        job = jobs[0]
+        item = self.work.get(job.get("ownership_id")) or {}
+        hold = {"job_id": job["job_id"], "task_id": item.get("task_id") or job.get("task_id"),
+                "session": task_session(item), "operation": job.get("operation"),
+                "finished_at": job.get("finished_at"), "reason": job.get("reason", ""),
+                "next": str(self._unresolved_release_error(current))}
+        if serving:
+            hold["serving"] = self._runtime_release_matches(job)
+        return hold
+
+    def _show_queue_hold(self):
+        """Name the holding release on every queued job, and drop that reason once the hold clears."""
+        hold = self._queue_hold()
+        text = None if hold is None else (
+            "queue held by uncertain release %s (task %s, session %s); %s"
+            % (hold["job_id"], hold["task_id"], hold["session"], hold["next"]))
+        for job in self.jobs.values():
+            if job["status"] != "queued":
+                continue
+            current = job.get("waiting_reason")
+            if text is not None and current != text:
+                job["waiting_reason"] = text
+                self._save(job)
+            elif text is None and isinstance(current, str) and current.startswith("queue held by uncertain release"):
+                job.pop("waiting_reason")
+                self._save(job)
+        return hold is not None
+
     def _unresolved_releases(self, current=None):
         """Uncertain releases that hold the whole queue until reconciled (adopted, marked not installed or retried)."""
         completed = [job.get("finished_at", 0) for job in self.jobs.values()
@@ -5334,7 +5369,7 @@ class Broker:
     def _start_next(self):
         self.scheduler.housekeeping()
         controlled=self.scheduler.mode=="enforce"
-        if self.stopping or self._has_unresolved_release()or (not controlled and(self.active is not None or self.active_ui is not None)):
+        if self.stopping or self._show_queue_hold()or (not controlled and(self.active is not None or self.active_ui is not None)):
             return
         if controlled and len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]:return
         # UI releases pass queued image builds, but never an active release.
@@ -6435,6 +6470,10 @@ class Broker:
             raise ValueError("Unknown broker job")
         if not self._owned(job, trusted, workspace):
             raise PermissionError("job is outside this caller namespace")
+        # Another session's release only with this call's approved host lease; its task is told who and why.
+        foreign = job.get("workspace") != workspace and trusted.get("local_caller") is not True
+        if foreign:
+            self._incoming_lease(trusted)
         reason = (args.get("reason") or "").strip()
         if not 3 <= len(reason) <= 500:
             raise ValueError("reason is 3 to 500 characters")
@@ -6452,6 +6491,15 @@ class Broker:
         job.update(session_reconcile={"mode": mode, "reason": reason, "user": trusted["user_id"],
                                       "workspace": workspace, "at": time.time()})
         self._save(job)
+        if foreign:
+            item = self.work.get(job.get("ownership_id")) or {}
+            text = ("Release %s of this task held the queue as uncertain; session %s reconciled it (%s): %s"
+                    % (job["job_id"], session_name(trusted) or workspace[:8], mode, reason))[:1000]
+            try:
+                self.scheduler.board.call({"action": "post", "author": "broker", "verified": True,
+                                           "to_task": item.get("task_id") or job.get("task_id"), "text": text})
+            except ValueError:
+                pass  # Board away: the job's session_reconcile record still names the caller.
         if mode == "mark_not_installed":
             return self._mark_not_installed(job["job_id"])
         return self._adopt_verified_release(job)
@@ -7908,6 +7956,18 @@ class Broker:
         if state["requests"].pop(receipt_key,None)is not None:self.scheduler.write_record(Path(path),state)
 
     def handle(self, request):
+        """Answer one broker request; finish and check replies name an uncertain release holding the queue."""
+        result = self._handle(request)
+        args = request.get("arguments")
+        if (isinstance(result, dict) and isinstance(args, dict) and request.get("name") in {"build_work", "v3_build_work"}
+                and args.get("action") in {"finish", "check"}):
+            with self.lock:
+                hold = self._queue_hold()
+            if hold is not None:
+                result = {**result, "queue_held_by": hold}
+        return result
+
+    def _handle(self, request):
         """Authorize broker operations and classify actual compiler consumers before a frozen release is admitted."""
         if not isinstance(request, dict) or set(request) - {"id", "name", "arguments", "workspace", "timeout_seconds", "trusted"}:
             raise ValueError("invalid broker request")
@@ -7997,7 +8057,7 @@ class Broker:
                     os.replace(temporary,self.maintenance_file)
                     if not state["drained"]:
                         self._start_next()
-                return {**self._maintenance(),"busy":bool(self.active or self.active_ui or any(j["status"]=="running"for j in self.jobs.values())),"queued":sum(j["status"]=="queued" for j in self.jobs.values())}
+                return {**self._maintenance(),"held_by":self._queue_hold(serving=True),"busy":bool(self.active or self.active_ui or any(j["status"]=="running"for j in self.jobs.values())),"queued":sum(j["status"]=="queued" for j in self.jobs.values())}
             read_actions={"heartbeat","status","review","preflight","receipt","list","get","read","search","job","artifact","reservations","resources","takeover_preview","note","notes"}
             read_names={"v3_build_status","v3_worker_job","v3_build_dashboard","v3_supply_chain","v3_opt_in_tests","v3_build_result","administrator_host_lease","administrator_host_revoke","v3_build_cancel","v3_build_leftovers","v3_build_progress","v3_source_list","v3_source_read","v3_source_read_batch","v3_source_search","v3_source_receipt","file_list","file_read","file_search"}
             # Isolated task work (edits, checks, finish) is admitted while drained; _start_next holds its jobs until resume.
