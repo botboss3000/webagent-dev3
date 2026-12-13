@@ -194,4 +194,21 @@ Release lane: tool code (file_search in the codebase_admin ability); item 4 is d
 - **Proposed fix:** one line in the `ui_design` skill's verification section: wrap a step added to an existing long test in its own `{ … }` block, or give its names a distinct prefix.
 - **Acceptance:** the line is in the skill; its size stays within the limit tracked by item 12.
 
+## 24. Long docs and topic files exceed one read page
+
+- **Status:** open (reports r1, r2)
+- **Category:** token cost, workflow friction
+- **Symptom:** answering "how does a run resume after a restart" needed three `file_read` pages of `docs/recovery-policy.md` (21 353 bytes, 285 lines; 8 674 + 9 570 + 6 475 bytes), one page of `docs/improvements/README.md` (5 573) and two of this 18 913-byte file; the step ran 15+ tool calls. Passing `limit: 120` to `file_read` returns over the default 6 000-byte page and, at 200 lines, over 8 KB, so a "one page" read is not guaranteed.
+- **Proposed fix:** (a) `file_read` applies its byte cap even when `limit` is given, refusing or truncating to the cap with `next_offset`; (b) `file_read` gains `outline: true` for markdown and source, returning heading or function, line and offset so one call targets the right section; (c) keep new docs under about 8 KB, splitting long reference material (recovery-policy's sections already stand alone).
+- **Acceptance:** `outline` on `docs/recovery-policy.md` lists every section heading under 2 KB; a `limit: 200` read of a 21 KB file returns at most 8 192 bytes plus `next_offset`.
+- **Lane:** tool code (`file_read` in the `codebase_admin` ability), plus docs edits.
+
+## 25. `build_work status` returns every open task's full record
+
+- **Status:** open (report r3)
+- **Category:** token cost, tool result shape
+- **Symptom:** `build_work status` with 42 open tasks returned 31 405 bytes (context cut at 8 KB; `own` listed complete closed tasks with their whole release history) when the call was only checking for open work before a docs-only task.
+- **Proposed fix:** default `status` to the current task plus a one-line row per other open task (id, task_id, state), capped under 8 KB with `next_offset`; keep full records behind `detail` or a named broker task.
+- **Acceptance:** with 40+ open tasks, `status` returns under 8 KB, names the current task, and pages the rest with `next_offset`; a test covers the summary.
+
 Back to [index](../index.md).
