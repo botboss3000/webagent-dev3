@@ -120,4 +120,46 @@ an assumed one, and handing the problem to the user.
 - **Pitfalls:** must not push the agent to call tools it was not asked to use; the rule only
   applies before it claims a tool cannot be used.
 
+## 4. UI bug diagnosed by reading code instead of the focus trace
+
+- **Status:** guidance done (job `3ca7ecbc`, task `focus-guidance-and-config-note`): the
+  Codebase Admin Specialised guidance row now sends "diagnosing a UI bug (focus, scroll,
+  layout)" to `ui_design`, whose "Diagnosing focus and scroll bugs without a release"
+  section names the `webagent.debug.focus` trace. Open: acceptance below.
+- **Category:** guidance gap, workflow friction
+- **Symptom:** session `19b28462-57b9-41d9-9b75-ee26f6fa2697` (2026-12-13): the composer did
+  not take focus after New session in the shelf. The agent read code for ~25 calls, named a
+  wrong cause (shelf `done()` refocusing its trigger) and asked the user to press Tab; the
+  user's answer (whole panel highlighted, so focus was nowhere) disproved it. The real cause
+  was the shelf staying open while the session attached (fixed in task
+  `shelf-new-session-focus`, job `6b183a80`).
+- **Root cause:** the table row read "Any UI change", so a diagnosis-only question never
+  loaded `ui_design`; the focus trace exists (archive/agent-tool-gaps item 3) but nothing
+  pointed to it.
+- **Proposed fix:** the guidance row above. Alternative: name the trace in the Evidence
+  section's "cheapest observation" line.
+- **Acceptance:** a test chat asked "why does the composer lose focus after X" loads
+  `ui_design` and uses the trace or the browser before naming a cause.
+- **Release lane:** live guidance.
+- **Pitfalls:** keep the row short; the trace is described once, in `ui_design`.
+
+## 5. New tests never run against the published source
+
+- **Status:** guidance done (job `3ca7ecbc`): Evidence now says to run a new `ui_test` with
+  `source: "published"` and see it fail before finishing. Open: a `finish` reminder.
+- **Category:** guidance gap, verification
+- **Symptom:** same session: two fixes (`shelf-new-session-focus`, `widget-shelf-composer-focus`)
+  shipped with new browser assertions that were only run on the draft; neither was shown to
+  fail without the fix. Only the user's manual check proved the bugs gone.
+- **Root cause:** guidance said a check must reproduce the failure but not how; `build_work
+  check` `source: "published"` was not named.
+- **Proposed fix:** guidance (done); optionally `finish` notes when a changed `ui_test` file
+  was never checked with `source: "published"`.
+- **Acceptance:** guidance present; a test chat fixing a UI bug runs the published probe.
+- **Release lane:** live guidance; the `finish` note in the broker lane.
+- **Pitfalls:** the probe fails on missing new fixtures too; read its failure line.
+
+Also seen in that session: report r3 ("15+ tool calls") was settled `expected` though the
+calls came from the gap in item 4, a repeat of item 2 despite its released guidance.
+
 Back to the [improvement specs](README.md).
