@@ -60,7 +60,8 @@ export function mountComposerProgress({root,getProfile,isAdmin}) {
     const compaction=runRows.filter(r=>r.compaction).at(-1);
     // A queued run whose latest row is a scheduled retry is reconnecting, not waiting its turn.
     const last=runRows.at(-1);
-    const retrying=run?.status==='queued'&&last?.retry?(last.autoResume?'Recovering…':'Retrying connection…'):'';
+    // Everyone else has no run log: a queued run carrying an error is waiting to retry its model call.
+    const retrying=run?.status!=='queued'?'':last?.retry?(last.autoResume?'Recovering…':'Retrying connection…'):run.error?'The model is unreachable; retrying…':'';
     const compacting=compaction?compaction.events.length===1:run?.phase==='compacting';
     setLabel(held?.label||optimistic||(run?(retrying||run.status!=='running'?retrying||PHASE[run.status]:compacting?'Compacting…':pending?'Calling '+pending.events[0].payload.tool+'…':'Working…'):''));
   }
